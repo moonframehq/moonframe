@@ -33,6 +33,9 @@ pub struct Roots {
     entries: BTreeMap<String, crate::entries::Entry>,
     sent_states: BTreeMap<String, crate::workspace::SentState>,
     pub(crate) on_mount: BTreeSet<String>,
+    /// The mods of the app's own that load as they are first used, by name
+    /// (`window-*`); see [`Roots::loading_on_mount`].
+    lazy: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +59,15 @@ pub struct Grants {
     pub read_chats: bool,
     /// Puts text in the message box, with `app:suggest`.
     pub suggest: bool,
+    /// Gives the agents of the user's chats tools (`agents.tools`).
+    pub tools: bool,
+    /// Tells the agent of each new chat something, with `app:brief`.
+    pub brief: bool,
+    /// Starts a chat with its own words on the user's click, with
+    /// `app:start-chat`.
+    pub start_chats: bool,
+    /// Keeps a chat from being deleted for its age, with `app:keep-chat`.
+    pub keep_chats: bool,
 }
 
 impl Grants {
@@ -64,8 +76,17 @@ impl Grants {
         let Self {
             read_chats,
             suggest,
+            tools,
+            brief,
+            start_chats,
+            keep_chats,
         } = other;
-        self.read_chats >= read_chats && self.suggest >= suggest
+        self.read_chats >= read_chats
+            && self.suggest >= suggest
+            && self.tools >= tools
+            && self.brief >= brief
+            && self.start_chats >= start_chats
+            && self.keep_chats >= keep_chats
     }
 }
 
@@ -76,6 +97,16 @@ pub(crate) struct Plugin<'a> {
     /// Its folder's name, as the Plugins window shows it.
     pub(crate) name: &'a str,
     pub(crate) grants: Grants,
+}
+
+impl Layer {
+    fn as_plugin(&self) -> Option<Plugin<'_>> {
+        Some(Plugin {
+            folder: &self.path,
+            name: self.path.file_name()?.to_str()?,
+            grants: self.plugin?,
+        })
+    }
 }
 
 /// Which of the app's components a package brings its own in place of. A
@@ -196,6 +227,7 @@ impl Roots {
             entries: BTreeMap::new(),
             sent_states: BTreeMap::new(),
             on_mount: BTreeSet::new(),
+            lazy: Vec::new(),
         }
     }
 
@@ -385,11 +417,24 @@ impl Roots {
         self.in_app_layer(source) && self.layer_of(source).is_some_and(|layer| !layer.user)
     }
 
+    /// Whether `source` is the app's: shipped with it, or in a package it
+    /// requires or turns on. Neither the user's folder nor a plugin of theirs.
+    pub(crate) fn is_the_apps(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| !layer.user && layer.plugin.is_none())
+    }
+
     /// The folder of the package `source` is in, if it is in one.
     pub(crate) fn package_of(&self, source: &Path) -> Option<&Path> {
         self.layer_of(source)
             .filter(|layer| layer.role == Role::Package)
             .map(|layer| layer.path.as_path())
+    }
+
+    /// Whether `a` and `b` came together: in one package, or one app folder.
+    pub(crate) fn together(&self, a: &Path, b: &Path) -> bool {
+        let folder = |source| self.layer_of(source).map(|layer| layer.path.as_path());
+        folder(a).is_some_and(|a| folder(b) == Some(a))
     }
 
     /// The deepest layer holding `source`.
@@ -411,12 +456,12 @@ impl Roots {
 
     /// The installed package `source` is in, if it is in one.
     pub(crate) fn plugin(&self, source: &Path) -> Option<Plugin<'_>> {
-        let layer = self.layer_of(source)?;
-        Some(Plugin {
-            folder: &layer.path,
-            name: layer.path.file_name()?.to_str()?,
-            grants: layer.plugin?,
-        })
+        self.layer_of(source)?.as_plugin()
+    }
+
+    /// Every installed package.
+    pub(crate) fn plugins(&self) -> impl Iterator<Item = Plugin<'_>> {
+        self.layers.iter().filter_map(Layer::as_plugin)
     }
 
     /// Whether the app has the `chat` provider: then packages may do with
@@ -597,6 +642,31 @@ impl Roots {
 
     pub fn on_mount(&self) -> &BTreeSet<String> {
         &self.on_mount
+    }
+
+    /// Has a live window load the mods named by `patterns` only when they are
+    /// first mounted without an `id`, sent a message or given a window: for
+    /// mods an app shows only as instances (`ui.mount { name, id = .. }`,
+    /// which load by themselves), whose own copy would run unseen. A `*` at
+    /// a pattern's end stands for any ending. Such a mod fills no region,
+    /// adds no tab and hears no topic until then. Checks load them all.
+    #[must_use]
+    pub fn loading_on_mount(mut self, patterns: impl IntoIterator<Item = String>) -> Self {
+        self.lazy = patterns.into_iter().collect();
+        self
+    }
+
+    /// Whether the mod `name` waits for its first use to load.
+    pub(crate) fn loads_on_mount(&self, name: &str) -> bool {
+        if self.entries.contains_key(name) {
+            return self.on_mount.contains(name);
+        }
+        self.lazy
+            .iter()
+            .any(|pattern| match pattern.strip_suffix('*') {
+                Some(start) => name.starts_with(start),
+                None => name == pattern,
+            })
     }
 
     /// Each file `dir/<name>.<extension>`, by name; a higher layer's file

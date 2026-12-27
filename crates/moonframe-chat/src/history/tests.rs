@@ -628,6 +628,18 @@ fn old_chats_go_only_once_the_user_confirmed() {
     assert_eq!(asked["would_delete"], 0);
     let asked = app.ask(json!({ "keep_chats": pick(90, false) }));
     assert_eq!(asked["would_delete"], 5);
+    // One a plugin keeps stays, whatever is picked, until it lets go or is
+    // gone itself.
+    let hold = |on: bool| json!({ "keep_chat": ids[2], "on": on, "by": "crew" });
+    let mut would = |ask: Value| {
+        app.ask(ask);
+        app.ask(json!({ "keep_chats": pick(90, false) }))["would_delete"].clone()
+    };
+    assert_eq!(would(hold(true)), 4);
+    assert_eq!(would(json!({ "keep_only": ["crew", "notes"] })), 4);
+    assert_eq!(would(json!({ "keep_only": {} })), 5);
+    assert_eq!(would(hold(true)), 4);
+    assert_eq!(would(hold(false)), 5);
     // One runs, and one is open in a window: neither goes.
     {
         let mut state = lock(&app.chats.state);
@@ -817,4 +829,33 @@ fn what_the_agent_does_not_tell_again_stays_shown() {
     app.rows("recent");
     assert_eq!(said(&app)[..6], all);
     assert_eq!(said(&app)[6..], ["Four", "Fourth", "Five", "Fifth"]);
+}
+
+/// The app opens on the chat it was left on: what was said in it is in the
+/// first thing shared, before its agent starts and before a window asks.
+#[test]
+fn the_chat_left_on_is_back_with_its_words_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let (other, id) = (app.start(), app.start());
+    app.turn(&other, "Elsewhere", "Nowhere");
+    app.turn(&id, "Plan a trip", "To the coast");
+    app.send(&json!({ "focus": other }));
+    app.send(&json!({ "focus": id }));
+    app.rows("recent");
+    drop(app);
+
+    let app = App::open(dir.path(), SETTINGS);
+    let first = published(&app.seen);
+    let chats = first["chats"].as_array().unwrap();
+    let back = chats.iter().find(|chat| chat["id"] == id).unwrap();
+    assert!(back["view"].to_string().contains("To the coast"), "{back}");
+    drop(app);
+
+    // Deleted from the history, nothing of it is left to show.
+    let db = Db::open(&dir.path().join("chats.sqlite")).unwrap();
+    db.sqlite.execute("DELETE FROM messages", []).unwrap();
+    drop(db);
+    let app = App::open(dir.path(), SETTINGS);
+    assert!(!published(&app.seen).to_string().contains("To the coast"));
 }

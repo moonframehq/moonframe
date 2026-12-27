@@ -1,10 +1,10 @@
 //! Compile-time capabilities, shared before the first Luau view runs.
 
-use moonframe_core::{Persist, Roots, Workspace};
+use moonframe_core::{Persist, ReadAhead, Roots, Workspace};
 
 /// Keep the names identical to Cargo's features. These describe what was
 /// compiled in, not whether a provider is configured or a backend installed.
-fn compiled() -> std::collections::BTreeMap<String, bool> {
+pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
     macro_rules! features {
         ($($name:literal),* $(,)?) => {
             std::collections::BTreeMap::from([$(($name.to_owned(), cfg!(feature = $name))),*])
@@ -15,6 +15,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "accounts",
         "acp",
         "agent-map",
+        "agent-skill",
         "alacritty",
         "audio",
         "awake",
@@ -57,6 +58,7 @@ fn compiled() -> std::collections::BTreeMap<String, bool> {
         "http",
         "launcher",
         "location",
+        "machine",
         "map",
         "map-benchmark",
         "map-vector",
@@ -131,6 +133,17 @@ pub(crate) fn open_for_window(
     persist: Option<Box<dyn Persist>>,
 ) -> Workspace {
     let workspace = Workspace::open_for_window(roots, dark, persist, compiled());
+    crate::assets::load_app_folders(workspace.roots());
+    workspace
+}
+
+/// [`open_for_window`], from files already read.
+pub(crate) fn open_for_window_read(
+    ahead: ReadAhead,
+    dark: bool,
+    persist: Option<Box<dyn Persist>>,
+) -> Workspace {
+    let workspace = Workspace::open_for_window_read(ahead, dark, persist, compiled());
     crate::assets::load_app_folders(workspace.roots());
     workspace
 }

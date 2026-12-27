@@ -1,0 +1,18 @@
+# The skill that teaches coding agents to build plugins for Simple
+# (`simple-plugins` beside this file). Simple's own chats read it here. For
+# Claude Code, Codex and others, it is copied to the user's `~/.claude/skills`
+# and `~/.agents/skills` once they say so: in Settings, or on the card a chat
+# shows after their first plugin. `app.agent_skill` says where it is. An
+# installed copy follows Simple's version; one the user changed is left alone.
+# Native: Rust built into the app (crates/moonframe-agent-skill, the
+# `agent-skill` feature).
+interval = 60.0
+kind     = "native"
+# At launch, whatever window shows: a new version updates the copies then.
+start = "always"
+
+[settings]
+skill = "simple-plugins"
+# Only the user's own clicks install or remove it: no window an agent wrote,
+# and Settings, General, gives agents no command for it.
+writers = ["settings-general", "shell"]

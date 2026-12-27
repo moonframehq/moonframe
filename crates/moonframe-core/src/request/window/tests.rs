@@ -357,7 +357,7 @@ fn a_mod_can_hide_its_windows_title_bar() {
     assert_eq!(
         meta.window,
         Some(crate::ModWindowSize {
-            titlebar: crate::Titlebar::Hidden,
+            titlebar: Some(crate::Titlebar::Hidden),
             traffic_lights: Some((20., 18.)),
             material: Some(crate::Material::Sidebar),
             ..Default::default()
@@ -400,4 +400,22 @@ fn a_mods_window_size_is_checked() {
             .join("\n");
         assert!(problems.contains(problem), "{window}: {problems}");
     }
+}
+
+#[test]
+fn the_connections_of_settings_open_by_name_and_with_nothing_else() {
+    let open = ("open", Data::from(SETTINGS_CONNECTIONS));
+    assert_eq!(
+        window(&Data::map([open.clone()])),
+        Ok(WindowRequest::Open {
+            name: SETTINGS_CONNECTIONS.to_owned(),
+            send: None,
+            place: None,
+            size: None,
+            closed: None,
+        })
+    );
+    assert!(window(&Data::map([open, ("send", "x".into())])).is_err());
+    assert!(window(&Data::map([("open", "settings/other".into())])).is_err());
+    assert!(window(&Data::map([("close", SETTINGS_CONNECTIONS.into())])).is_err());
 }

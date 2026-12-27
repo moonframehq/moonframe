@@ -9,9 +9,14 @@
 //! more: the view sends `{ look = stale }` once for each new one, and only
 //! while it is drawn, so a map no one sees asks for nothing.
 
+// keep-sorted start
 #[cfg(all(test, unix, feature = "capture"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod bench;
+mod film;
+#[cfg(test)]
+mod tests;
+// keep-sorted end
 
 use {
     crate::hosted::{HostView, Messenger, Registry, ViewInit},
@@ -43,6 +48,8 @@ pub(crate) struct AgentMapHost {
     stale: Option<Data>,
     selected: Data,
     playing: Option<bool>,
+    /// The film being made or the last one made.
+    film: Option<film::Making>,
     _events: Subscription,
 }
 
@@ -71,10 +78,29 @@ impl AgentMapHost {
             stale: None,
             selected: Data::Nil,
             playing: None,
+            film: None,
             _events: events,
         };
         host.set_props(init.props(), cx);
         host
+    }
+
+    /// Starts the film asked for by a new `seq`; one no longer asked for stops.
+    fn shoot(&mut self, film: &Data, cx: &mut Context<Self>) {
+        let Some(asked) = film::Asked::read(film) else {
+            self.film = None;
+            return;
+        };
+        if self.film.as_ref().is_some_and(|film| film.seq == asked.seq) {
+            return;
+        }
+        if !asked.may(self.messenger.owner()) {
+            let problem = "`to` is a file the user just picked to save to (`app:pick`)";
+            let problem = film::told(&asked.seq, "error", problem.into());
+            return self.messenger.send(problem);
+        }
+        let film = self.view.read(cx).film(asked.names, cx);
+        self.film = Some(film::make(asked, film, self.messenger.clone(), cx));
     }
 
     fn read(&mut self, data: &Data, cx: &mut Context<Self>) {
@@ -137,6 +163,7 @@ impl HostView for AgentMapHost {
             if let Some(picked) = picked {
                 view.set_selected(picked, cx);
             }
+            view.set_speed(number(&get("speed")).unwrap_or(1.0));
             if played {
                 view.play(playing, cx);
             }
@@ -153,6 +180,8 @@ impl HostView for AgentMapHost {
                 }
             }
         });
+        // Of what it shows now.
+        self.shoot(&get("film"), cx);
     }
 }
 

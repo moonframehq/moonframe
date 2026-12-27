@@ -132,6 +132,7 @@ mod export;
 mod history;
 mod hold;
 mod keep;
+mod kept;
 mod launch;
 mod link;
 mod missing;
@@ -311,6 +312,8 @@ pub(crate) struct State {
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
+    /// Those a plugin keeps however old.
+    pub(crate) kept: kept::Kept,
     /// A new chat from any other app.
     pub(crate) quick: quick::Quick,
 }
@@ -515,6 +518,8 @@ impl Native for Chats {
             Some(store) => Some(PathBuf::from(store)),
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
+        let saved = self.saved();
+        lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
         // Where the chats that are not loaded work, unless nobody can tell.
         let unloaded = if on("history") {
             self.open_history(host, &settings)
@@ -530,7 +535,7 @@ impl Native for Chats {
             lock(&self.state).scheduler.begin_recovery();
         }
         self.find_hosts(&settings);
-        self.restore(host);
+        self.restore(&saved, host);
         self.launched();
         let kept = self
             .store
@@ -705,7 +710,7 @@ impl Chats {
         if let Some(chat) = text("focus") {
             {
                 let mut state = lock(&self.state);
-                state.shown.show(chat);
+                state.show(chat);
                 state.fill(chat);
                 state.copies.unpin(host.origin().window());
             }
@@ -775,6 +780,9 @@ impl Chats {
             action if setup::ACTIONS.contains(&action) => self.set_up(host, action, message),
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            "keep_chat" | "keep_only" => {
+                kept::handle(&self.state, host, (from, owner), action, message)
+            },
             action if quick::ACTIONS.contains(&action) => {
                 quick::handle(&self.state, action, message)
             },

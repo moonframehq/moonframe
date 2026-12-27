@@ -155,6 +155,12 @@ viewbench *args:
     cargo build --quiet --release -p moonframe-app
     python3 -B scripts/viewbench.py {{args}}
 
+# How long Simple takes to open with many chat windows kept, as medians over
+# several launches; `--before BINARY` runs another build alternately.
+startbench *args:
+    cargo build --quiet --release -p moonframe-app
+    python3 -B scripts/startbench.py {{args}}
+
 # Browse reusable patterns in their own app, alongside the app being built.
 patterns:
     python3 scripts/patterns-data.py
@@ -270,6 +276,7 @@ providers-examples:
     cargo test --quiet --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers
     cargo clippy --quiet --all-targets --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers -- -D warnings
     cargo test --quiet --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers
+    for provider in fleet issues; do cargo test --quiet --manifest-path "examples/kiln/providers/$provider/Cargo.toml" --target-dir target/providers || exit; done
     # The help desk's output against its published.json, natively.
     cargo test --quiet --manifest-path examples/helpdesk/providers/desk/Cargo.toml --target-dir target/providers
     cargo clippy --quiet --all-targets --manifest-path examples/portable/bench/providers/digest/Cargo.toml --target-dir target/providers -- -D warnings
@@ -310,6 +317,10 @@ commonplace-plugin-check:
 # Check the T3 process provider against a local HTTP fixture.
 test-t3:
     python3 -I scripts/test_t3_provider.py
+
+# The machines process provider, against a fake sheprd.
+test-machines:
+    python3 -I scripts/test_machines_provider.py
 
 # Type-check the app's Luau against types/moonframe.d.luau in strict mode;
 # an app with its own typed providers, against those types too.
@@ -494,7 +505,7 @@ release:
     gh workflow run release.yml --ref main -f expected_sha="$sha"
     gh workflow run release-apps.yml --ref main -f expected_sha="$sha"
 
-ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
+ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 test-machines rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
 
 # Run a product, or a recipe of its own justfile.
 [positional-arguments]

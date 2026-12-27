@@ -34,7 +34,7 @@
 mod read;
 
 use {
-    crate::{Border, FontSize, Weight},
+    crate::{Border, FontSize, Weight, component::later::Later},
     std::{
         collections::{BTreeMap, HashMap},
         time::Duration,
@@ -97,6 +97,8 @@ tokens! {
         Image = "image",
         Line = "line",
         Paths = "paths",
+        /// A `ui.cells`'s box; its squares have the colors of their looks.
+        Cells = "cells",
         RevisionTimeline = "revision-timeline",
         Hatch = "hatch",
         /// A `ui.map`'s box; its `color` strokes routes without their own.
@@ -107,6 +109,8 @@ tokens! {
         Document = "document",
         /// A `ui.video`'s box.
         Video = "video",
+        /// A `ui.machine`'s box, around a virtual machine's screen.
+        Machine = "machine",
         View = "view",
         /// A `ui.luau`'s box, around its code or what it draws.
         Luau = "luau",
@@ -501,6 +505,8 @@ pub(crate) struct Names {
     pub(crate) speeds: BTreeMap<String, Duration>,
     /// Divides every duration: 2 is twice as fast, 0 turns animations off.
     pub(crate) animation_speed: f32,
+    /// The components whose rules are not in the stylesheet yet.
+    pub(crate) later: Later,
 }
 
 impl Names {
@@ -509,6 +515,7 @@ impl Names {
         colors: BTreeMap::new(),
         speeds: BTreeMap::new(),
         animation_speed: 1.0,
+        later: Later::NONE,
     };
 
     /// A named speed, the stylesheet's or a default one.
@@ -799,6 +806,11 @@ pub struct Stylesheet {
 impl Stylesheet {
     pub(crate) fn names(&self) -> &Names {
         &self.names
+    }
+
+    /// Has [`Later::take`] name `later`'s components as views draw them.
+    pub(crate) fn wait_for(&mut self, later: Later) {
+        self.names.later = later;
     }
 
     /// Whether a renderer should animate changes with its own default motion.

@@ -2,8 +2,8 @@
 
 use {
     crate::{
-        Chat, Chats, Phase, State, attach, bar::Bar, lock, program, quick::Quick, recording,
-        remote, wake, warm,
+        Chat, Chats, Phase, State, attach, bar::Bar, kept::Kept, lock, program, quick::Quick,
+        recording, remote, wake, warm,
     },
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
@@ -47,7 +47,8 @@ impl Chats {
             &partial,
             json!({
                 "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
-                "quick": state.quick.record(),
+                "quick": state.quick.record(), "kept": state.kept.record(),
+                "shown": state.shown.record(|id| state.chats.iter().any(|chat| chat.id == id)),
             })
             .to_string(),
         )
@@ -57,17 +58,20 @@ impl Chats {
         }
     }
 
-    /// The chats saved at the last launch: attached again where their
+    /// What the last launch saved; null without one.
+    pub(crate) fn saved(&self) -> Value {
+        let store = self.store.as_ref();
+        let text = store.and_then(|store| std::fs::read_to_string(store).ok());
+        text.and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// The chats `saved` at the last launch: attached again where their
     /// program still runs, ended (and resumable) where it does not.
-    pub(crate) fn restore(&mut self, host: &Handle) {
-        let Some(saved) = self
-            .store
-            .as_ref()
-            .and_then(|store| std::fs::read_to_string(store).ok())
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        else {
+    pub(crate) fn restore(&mut self, saved: &Value, host: &Handle) {
+        if saved.is_null() {
             return;
-        };
+        }
         if let Some(left) = saved.get("warm") {
             warm::end_left(left);
         }
@@ -83,6 +87,7 @@ impl Chats {
         state.remote.leaving = leaving.filter_map(remote::Leaving::restore).collect();
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
         state.quick = Quick::restore(&saved["quick"]);
+        state.kept = Kept::restore(&saved["kept"]);
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
             let (Some(id), Some(owner), Some(agent), Some(cwd)) =
@@ -132,6 +137,7 @@ impl Chats {
             if chat.host.is_some() {
                 chat.show_kept_window();
             }
+            state.recall_ahead(&mut chat);
             state.chats.push(chat);
         }
         drop(state);

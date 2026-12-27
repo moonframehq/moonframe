@@ -165,6 +165,7 @@ fn catalogue(roots: Roots) -> ExitCode {
 
 /// What `Moonframe::run` does.
 pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
+    moonframe_core::perf::startup::mark("main_start");
     // An MCP server speaks on stdout: before anything else can print.
     if let Some(code) = crate::mcp::run_if_asked() {
         return code;
@@ -301,6 +302,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             &own,
             folders.known_shipped().as_deref(),
             &folders.bundled_plugins(),
+            &folders.plugins_on(),
             words,
         );
     }
@@ -400,19 +402,21 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             },
         }
     }
+    let ahead = window::read_ahead(&launch.entries, &launch.providers, &folders);
+    moonframe_core::perf::startup::mark("gpui_application_new");
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
     let application = crate::launcher::windowing(application, launcher.is_some());
     crate::app::links::listen(&application, folders.schemes());
     crate::app::links::opened(links);
     crate::panel::listen(&application);
+    moonframe_core::perf::startup::mark("gpui_application_run");
     application.run(move |cx| {
         crate::app::list_fonts_ahead(cx);
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
         crate::signals::listen(cx);
         crate::variants::start(cx);
-        crate::host_menus::install(&[], cx);
         // A panel app has no Dock icon, from before its window opens.
         if let Some(owner) = &panel {
             crate::panel::start(owner, cx);
@@ -424,6 +428,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         cx.on_action(|_: &crate::actions::Quit, cx| crate::app::guard::quit(cx));
         cx.on_window_closed(|cx, id| {
             crate::video::window_closed(id);
+            crate::machine::window_closed(id);
             if cx.windows().is_empty() {
                 crate::app::guard::last_window_closed(cx);
             }
@@ -447,108 +452,112 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             .as_ref()
             .filter(|_| !crate::variants::running())
             .and_then(|_| crate::persist::open(&backends, folders.profile.as_deref()));
-        // The shell says what window it wants, so it loads first.
-        let workspace = window::load(
-            &launch.entries,
-            &launch.providers,
-            launch.visible_mods_only,
-            launch.view_diagnostics.as_ref(),
-            &folders,
-            persist,
-            cx,
-        );
-        let provider_options = window::provider_options(&launch.providers, &folders);
-        let chrome = workspace.chrome();
-        // Before the providers start: a window asks for its days at once.
-        #[cfg(feature = "connections")]
-        {
-            crate::connection_access::tell_parts_apart(&folders, &launch.entries);
-            crate::connection_access::serve(launch.windows.clone(), cx);
-        }
-        // What every main window shares: the providers first.
-        crate::app::Hub::install(
-            &workspace,
-            natives,
-            crate::app::Launch {
-                entries: launch.entries.clone(),
-                view_diagnostics: launch.view_diagnostics.clone(),
-                providers: provider_options,
-                folders: folders.clone(),
-                backends: backends.clone(),
-                views: views.clone(),
-                chrome,
-                windows: launch.windows.clone(),
-            },
-            cx,
-        );
-        #[cfg(any(feature = "acp", feature = "chat"))]
-        crate::agent_access::listen(launch.windows.clone());
-        // A panel hangs under its item: no place to remember.
-        let placement =
-            placement.filter(|_| chrome.remember != moonframe_core::Remember::Never && !panel);
-        let saved = placement.as_ref().and_then(|(_, saved)| saved.as_ref());
-        let options = WindowOptions {
-            focus: !background && !panel,
-            show: !panel && !crate::variants::hidden(),
-            ..window::placed(chrome, saved, cx)
-        };
-        let options = crate::launcher::options(options);
-        #[cfg(feature = "profiler")]
-        let options = crate::frame_log::window_options(options);
-        crate::opening::window(
-            options,
-            move |window, cx| {
-                if panel {
-                    crate::panel::attach(window, cx);
-                }
-                let view = cx.new(|cx| {
-                    let mut app = MoonframeApp::new(
-                        workspace,
-                        chrome,
-                        folders.clone(),
-                        backends,
-                        views,
-                        window,
-                        cx,
-                    );
-                    if let Some(name) = &component {
-                        app.show_component(name, cx);
+        window::once_read(ahead, cx, move |ahead, cx| {
+            // The shell says what window it wants, so it loads first.
+            let (workspace, found) = window::load(
+                ahead,
+                &launch.entries,
+                &launch.providers,
+                launch.visible_mods_only,
+                launch.view_diagnostics.as_ref(),
+                &folders,
+                persist,
+                cx,
+            );
+            let provider_options = window::provider_options(&launch.providers, &folders);
+            let chrome = workspace.chrome();
+            // Before the providers start: a window asks for its days at once.
+            #[cfg(feature = "connections")]
+            {
+                crate::connection_access::tell_parts_apart(&folders, &launch.entries);
+                crate::connection_access::serve(launch.windows.clone(), cx);
+            }
+            // What every main window shares: the providers first.
+            crate::app::Hub::install_found(
+                &workspace,
+                natives,
+                crate::app::Launch {
+                    entries: launch.entries.clone(),
+                    view_diagnostics: launch.view_diagnostics.clone(),
+                    providers: provider_options,
+                    folders: folders.clone(),
+                    backends: backends.clone(),
+                    views: views.clone(),
+                    chrome,
+                    windows: launch.windows.clone(),
+                },
+                found,
+                cx,
+            );
+            #[cfg(any(feature = "acp", feature = "chat"))]
+            crate::agent_access::listen(launch.windows.clone());
+            // A panel hangs under its item: no place to remember.
+            let placement =
+                placement.filter(|_| chrome.remember != moonframe_core::Remember::Never && !panel);
+            let saved = placement.as_ref().and_then(|(_, saved)| saved.as_ref());
+            let options = WindowOptions {
+                focus: !background && !panel,
+                show: !panel && !crate::variants::hidden(),
+                ..window::placed(chrome, saved, cx)
+            };
+            let options = crate::launcher::options(options);
+            #[cfg(feature = "profiler")]
+            let options = crate::frame_log::window_options(options);
+            crate::opening::window(
+                options,
+                move |window, cx| {
+                    if panel {
+                        crate::panel::attach(window, cx);
                     }
-                    app
-                });
-                let kept = placement.map(|(path, _)| path);
-                let view = cx.new(|cx| {
-                    let mut main = crate::app::MainWindow::new(view, kept, window, cx);
-                    if let Some(capture) = launch.capture {
-                        main.install_capture(capture, cx);
+                    let view = cx.new(|cx| {
+                        let mut app = MoonframeApp::new(
+                            workspace,
+                            chrome,
+                            folders.clone(),
+                            backends,
+                            views,
+                            window,
+                            cx,
+                        );
+                        if let Some(name) = &component {
+                            app.show_component_loaded(name, cx);
+                        }
+                        app
+                    });
+                    let kept = placement.map(|(path, _)| path);
+                    let view = cx.new(|cx| {
+                        let mut main = crate::app::MainWindow::new(view, kept, window, cx);
+                        if let Some(capture) = launch.capture {
+                            main.install_capture(capture, cx);
+                        }
+                        main
+                    });
+                    cx.new(|cx| {
+                        let root = Root::new(view, window, cx);
+                        if crate::launcher::on() {
+                            crate::launcher::follow(window, cx);
+                            root.bg(gpui_kit::transparent_black())
+                        } else {
+                            root
+                        }
+                    })
+                },
+                move |opened, cx| {
+                    if let Err(error) = opened {
+                        eprintln!("{}: unable to open a window: {error}", paths::name());
+                        cx.quit();
                     }
-                    main
-                });
-                cx.new(|cx| {
-                    let root = Root::new(view, window, cx);
-                    if crate::launcher::on() {
-                        crate::launcher::follow(window, cx);
-                        root.bg(gpui_kit::transparent_black())
-                    } else {
-                        root
+                    if !background && !panel {
+                        cx.activate(true);
                     }
-                })
-            },
-            move |opened, cx| {
-                if let Err(error) = opened {
-                    eprintln!("{}: unable to open a window: {error}", paths::name());
-                    cx.quit();
-                }
-                if !background && !panel {
-                    cx.activate(true);
-                }
-                // After the window: nothing waits for it, and it takes a while.
-                if let Err(problem) = crate::dock::set_icon(icon.as_deref()) {
-                    tracing::warn!("{problem}");
-                }
-            },
-            cx,
-        );
+                    // After the window: nothing waits for it, and it takes a while.
+                    if let Err(problem) = crate::dock::set_icon(icon.as_deref()) {
+                        tracing::warn!("{problem}");
+                    }
+                },
+                cx,
+            );
+        });
     });
     ExitCode::SUCCESS
 }

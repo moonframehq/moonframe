@@ -1,0 +1,21 @@
+[package]
+description            = "The user's other computers, and a script run on one: over the SSH login Sheprd's client keeps, or by a command the settings name"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-reach"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+moonframe-providers.workspace = true
+serde_json.workspace          = true
+sheprd-client.workspace       = true
+tracing.workspace             = true
+
+[dev-dependencies]
+tempfile.workspace = true

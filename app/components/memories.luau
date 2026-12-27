@@ -16,12 +16,14 @@ type Memory = { id: string, text: string, every: boolean, pinned: boolean, waiti
 
 type Props = {
 	id: string?,
+	bare: boolean?,
 	memories: any?,
 	titles: { [string]: string }?,
 	name: string?,
 	room: { width: number, height: number }?,
 	opened: any,
 	closed: any,
+	learn: any,
 	to: string?,
 }
 
@@ -86,12 +88,22 @@ local function editor(state: State, props: Props): Element
 	}
 end
 
+-- Who it is from: the window `past` is no chat's, but the user's chats in other
+-- apps, out of which they picked it.
+local function origin(memory: Memory, titles: { [string]: string }): string
+	if memory.window == "past" then
+		return "From your past chats"
+	elseif memory.agent == nil then
+		return "You wrote it"
+	end
+	return memory.window and titles[memory.window] or "From a chat"
+end
+
 local function row(memory: Memory, state: State, props: Props): Element
 	if state.editing == memory.id then
 		return editor(state, props)
 	end
-	local titles = props.titles or {}
-	local from = if memory.agent == nil then "You wrote it" else memory.window and titles[memory.window] or "From a chat"
+	local from = origin(memory, props.titles or {})
 	return ui.row {
 		key = `memory-{memory.id}`,
 		class = "memories-row",
@@ -209,12 +221,14 @@ return component {
 	when = "In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself.",
 	props = {
 		["id"] = "names it, as an app draws one: \"memories\"",
+		["bare"] = "only what the panel shows, for an app that draws the button and the popover itself: it sends `closed` as Escape leaves an empty search",
 		["memories"] = "`app.memories`; nothing shows without it, nor until there is a memory",
 		["titles"] = "the chats' names by the window each writes, to say where a memory is from",
 		["name"] = "the app's name, for the memories that are only its own",
 		["room"] = "what the app's window grows to, at least, for the panel to fit: { width, height }",
 		["opened"] = "sent to the parent as the panel opens",
 		["closed"] = "and as it closes",
+		["learn"] = "sent to the parent by a link that offers to learn from the user's chats in other apps; no link without it",
 		["to"] = "where changes go (default \"provider:memories\")",
 	},
 	styles = {
@@ -253,9 +267,11 @@ local memories = use "memories"
 memories { id = "memories", memories = app.memories, name = "Simple" }
 ]],
 
-	init = function(previous: any): State
+	init = function(previous: any, props: Props): any
 		local state = previous or {}
-		return { open = false, query = "", all = false, draft = state.draft or "", editing = nil, every = state.every == true, seq = 0, seen = state.seen or 0 }
+		local fresh: State = { open = props.bare == true, query = "", all = false, draft = state.draft or "", editing = nil, every = state.every == true, seq = 0, seen = state.seen or 0 }
+		-- Drawn is open; another app may have changed them.
+		return fresh, if props.bare then { tell(props, { look = true }) } else nil
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -292,11 +308,20 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			return state, { tell(props, { search = state.query }) }
 		elseif kind == "clear" then
 			if state.query == "" then
-				state.open = false
+				-- Bare, it is open until its parent takes it away.
+				state.open = props.bare == true
 				state.seen = news(props, state.seen)
 				return state, if props.closed ~= nil then { { to = "parent", msg = props.closed } } else nil
 			end
 			state.query, state.found = "", nil
+		elseif kind == "learn" and props.learn ~= nil then
+			state.open, state.query, state.found = false, "", nil
+			state.seen = news(props, state.seen)
+			local sends: { any } = { { to = "parent", msg = props.learn } }
+			if props.closed ~= nil then
+				table.insert(sends, 1, { to = "parent", msg = props.closed })
+			end
+			return state, sends
 		elseif kind == "all" then
 			state.all = true
 		elseif kind == "new" then
@@ -358,6 +383,9 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 
 	build = function(props: Props, state: State): any
 		local memories = props.memories
+		if memories == nil and props.bare then
+			return ui.text { "Memories aren't there. Turn the plugin off and on again.", size = "small", tone = "muted", wrap = true }
+		end
 		if memories == nil then
 			-- A build, or an app, without the provider.
 			return ui.row { float = "top-left", width = 0, shrink = false }
@@ -446,8 +474,12 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 				ui.spacer(),
 				ui.button { "Undo", small = true, variant = "ghost", msg = "undo" },
 			},
+			props.learn ~= nil and memories.available and ui.row { ui.button { "Learn from My Past Chats…", icon = "history", small = true, variant = "ghost", msg = "learn" } },
 			(state.problem or memories.error) and ui.text { state.problem or memories.error, size = "small", tone = "danger", wrap = true },
 		}
+		if props.bare then
+			return content
+		end
 		return bar(ui.popover {
 			open = true,
 			dismiss = "close",

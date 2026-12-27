@@ -36,7 +36,7 @@ impl PluginsWindow {
             .font_weight(FontWeight::SEMIBOLD)
     }
 
-    fn header(&self, cx: &Context<Self>) -> Div {
+    fn header(&self, named: bool, cx: &Context<Self>) -> Div {
         div()
             .flex_none()
             .pt_4()
@@ -46,13 +46,15 @@ impl PluginsWindow {
             .flex()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .flex_none()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Plugins"),
-            )
+            .when(named, |header| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child("Plugins"),
+                )
+            })
             .child(div().flex_1())
             .child(
                 div().min_w(px(120.)).w(px(220.)).child(
@@ -497,7 +499,8 @@ impl PluginsWindow {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(more)
+            // What comes with the app is turned off, never removed.
+            .children((!plugin.shipped_on).then_some(more))
             .child(switch)
             .into_any_element()
     }
@@ -530,6 +533,10 @@ impl PluginsWindow {
                 asks.as_slice(),
                 "Allow and Install",
             ),
+            Question::Rivals { title, rivals, .. } => {
+                let (heading, body) = rivals::words(title, rivals);
+                (heading, body, &[][..], "Use Only the New One")
+            },
             Question::Add => (
                 "Add a plugin from Git".to_owned(),
                 "A GitHub owner/repo, or the address of any git repository. End it with @ and a \
@@ -621,6 +628,18 @@ impl PluginsWindow {
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.answer(false, cx))),
                     )
+                    .when(
+                        matches!(self.question, Some(Question::Rivals { .. })),
+                        |row| {
+                            row.child(
+                                Button::new("plugins-both")
+                                    .debug_selector(|| "plugins-both".to_owned())
+                                    .small()
+                                    .label("Keep Both")
+                                    .on_click(cx.listener(|this, _, _, cx| this.keep_both(cx))),
+                            )
+                        },
+                    )
                     .child(
                         Button::new("plugins-yes")
                             .debug_selector(|| "plugins-yes".to_owned())
@@ -693,6 +712,7 @@ impl Render for PluginsWindow {
             };
             rows.push(empty(title, hint, cx).into_any_element());
         }
+        let barred = window_bar::shown(self.barred, window);
         let theme = cx.theme();
         div()
             .key_context("Plugins")
@@ -706,7 +726,10 @@ impl Render for PluginsWindow {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .when(!paged, |view| view.child(self.header(cx)))
+            .when(barred && !self.within, |view| {
+                view.child(WindowBar::new("Plugins"))
+            })
+            .when(!paged, |view| view.child(self.header(!barred, cx)))
             .when_some(self.problem.clone(), |view, problem| {
                 view.child(
                     div()

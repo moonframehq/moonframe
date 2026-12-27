@@ -1,8 +1,9 @@
-//! Settings' page of connections: each one at the left, and at the right
-//! what it is, who may read it, and how to end it.
+//! Settings' page of connections: each one the user added at the left, and at
+//! the right what it is, who may read it, and how to end it. What could be
+//! added shows only once they press Add.
 
 use {
-    crate::connection_access::one_line,
+    crate::{connection_access::one_line, window_bar},
     futures::{
         StreamExt as _,
         channel::{mpsc::unbounded, oneshot},
@@ -17,29 +18,59 @@ use {
         *,
     },
     moonframe_connections::{Act, Connection, Connections, Listed, Reader, State, Who},
+    std::collections::HashMap,
 };
+
+// keep-sorted start
+mod adding;
+mod reading;
+// keep-sorted end
+
+/// What the page asks of the window: to show what can be added, or no longer.
+pub(super) enum AddAsked {
+    Done,
+    Open,
+}
+
+impl EventEmitter<AddAsked> for ConnectionsPage {}
 
 /// A connection by its service and its own id.
 type Key = (String, String);
 
+/// Why an act failed, and on which connection.
+struct Problem {
+    key: Key,
+    /// It was to add it: Add says so even if it is among the added ones now,
+    /// as one whose choice could not be saved is.
+    adding: bool,
+    why: String,
+}
+
 pub(super) struct ConnectionsPage {
     connections: Connections,
-    /// Nothing until each service answered once.
-    listed: Option<Vec<Listed>>,
+    /// The window has a bar that names this page.
+    barred: bool,
+    /// The services there are, in the order they show.
+    services: Vec<String>,
+    /// What each that answered has, in that order.
+    listed: Vec<Listed>,
     selected: Option<Key>,
-    /// The list is being read, and whether to read it again after.
-    reading: bool,
-    again: bool,
+    /// The services being read, and whether to read each again after.
+    reading: HashMap<String, bool>,
+    /// The first read took long enough to say so.
+    slow: bool,
+    /// A switch the user turned, until its service was read again.
+    turned: Option<(Key, Act)>,
     /// An act is under way: one at a time.
     busy: bool,
     /// Asks whether to disconnect the selected one.
     confirm: bool,
-    /// Why the last act failed.
-    problem: Option<String>,
+    /// Why the last act failed, and on which.
+    problem: Option<Problem>,
 }
 
 impl ConnectionsPage {
-    pub(super) fn new(connections: Connections, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(connections: Connections, barred: bool, cx: &mut Context<Self>) -> Self {
         let (wake, mut woken) = unbounded();
         let watching = connections.watch(move || {
             let _ = wake.unbounded_send(());
@@ -53,45 +84,32 @@ impl ConnectionsPage {
             }
         })
         .detach();
-        let mut this = Self {
+        Self::say_if_slow(cx);
+        Self {
             connections,
-            listed: None,
+            barred,
+            services: Vec::new(),
+            listed: Vec::new(),
             selected: None,
-            reading: false,
-            again: false,
+            reading: HashMap::new(),
+            slow: false,
+            turned: None,
             busy: false,
             confirm: false,
             problem: None,
-        };
-        this.read(cx);
-        this
+        }
     }
 
-    /// Asks every service, on a thread, as any may take its time.
-    fn read(&mut self, cx: &mut Context<Self>) {
-        if self.reading {
-            self.again = true;
-            return;
-        }
-        self.reading = true;
-        let connections = self.connections.clone();
-        self.on_thread(
-            move || connections.list(),
-            |this, listed, cx| {
-                this.reading = false;
-                if let Some(listed) = listed {
-                    this.show(listed);
-                }
-                if std::mem::take(&mut this.again) {
-                    this.read(cx);
-                }
-            },
-            cx,
-        );
+    /// The list or Add takes the window: what failed before is over, and what
+    /// each connection is may have changed.
+    pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.read(cx);
     }
 
     /// Runs `work` on a thread of its own: it may wait for minutes on the
-    /// user, which would hold up the app's few background threads.
+    /// user, which would hold up the app's few background threads. `then`
+    /// draws the page again if it changed.
     fn on_thread<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -109,40 +127,43 @@ impl ConnectionsPage {
         }
         cx.spawn(async move |this, cx| {
             let done = finished.await.ok();
-            let _ = this.update(cx, |this, cx| {
-                then(this, done, cx);
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| then(this, done, cx));
         })
         .detach();
     }
 
-    fn show(&mut self, listed: Vec<Listed>) {
-        let keys: Vec<Key> = all(&listed).map(|(key, _)| key).collect();
-        if !(self.selected.as_ref()).is_some_and(|selected| keys.contains(selected)) {
-            self.selected = keys.into_iter().next();
-            self.confirm = false;
+    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        if let Some(key) = self.selected.clone() {
+            self.act_on(key, act, cx);
         }
-        self.listed = Some(listed);
     }
 
-    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
-        let Some((service, id)) = self.selected.clone().filter(|_| !self.busy) else {
+    fn act_on(&mut self, (service, id): Key, act: Act, cx: &mut Context<Self>) {
+        if self.busy {
             return;
-        };
+        }
         self.busy = true;
         self.confirm = false;
         self.problem = None;
         let connections = self.connections.clone();
+        let key = (service.clone(), id.clone());
+        let adding = act == Act::Connect;
+        let turned = self.turned(&key, &act);
         self.on_thread(
             move || connections.act(&service, &id, act),
-            |this, done, cx| {
+            move |this, done, cx| {
                 this.busy = false;
                 this.problem = done
                     .unwrap_or_else(|| Err("it stopped before it was done".to_owned()))
-                    .err();
+                    .err()
+                    .map(|why| Problem { key, adding, why });
+                // An earlier switch may still wait for its service to be read.
+                if turned && this.problem.is_some() {
+                    this.turn_back();
+                }
                 // A service that says nothing of its change shows it too.
                 this.read(cx);
+                cx.notify();
             },
             cx,
         );
@@ -155,56 +176,59 @@ impl ConnectionsPage {
         std::mem::take(&mut self.confirm)
     }
 
-    fn list(&self, listed: &[Listed], cx: &Context<Self>) -> Div {
+    fn list(&self, named: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let rows = all(listed).enumerate().map(|(index, (key, connection))| {
-            let shown = self.selected.as_ref() == Some(&key);
-            let (line, tone) = summary(connection);
-            div()
-                .id(("connection", index))
-                .debug_selector(move || format!("connection-{index}"))
-                .p(px(10.))
-                .flex()
-                .items_center()
-                .gap_3()
-                .rounded(px(10.))
-                .when(shown, |row| row.bg(theme.list_active))
-                .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
-                .child(tile(connection, 36., cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(connection.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_sm()
-                                .text_color(if tone {
-                                    theme.warning
-                                } else {
-                                    theme.muted_foreground
-                                })
-                                .child(line),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = Some(key.clone());
-                    this.confirm = false;
-                    this.problem = None;
-                    cx.notify();
-                }))
-        });
+        let rows = added(&self.listed)
+            .enumerate()
+            .map(|(index, (key, connection))| {
+                let shown = self.selected.as_ref() == Some(&key);
+                let (line, tone) = summary(connection);
+                div()
+                    .id(("connection", index))
+                    .debug_selector(move || format!("connection-{index}"))
+                    .p(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(10.))
+                    .when(shown, |row| row.bg(theme.list_active))
+                    .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
+                    .child(tile(connection, 36., cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(connection.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(if tone {
+                                        theme.warning
+                                    } else {
+                                        theme.muted_foreground
+                                    })
+                                    .child(line),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(key.clone());
+                        this.confirm = false;
+                        this.problem = None;
+                        cx.notify();
+                    }))
+            });
         // A service that does not answer says so where its rows would be.
-        let silent = listed.iter().filter_map(|listed| {
+        let silent = self.listed.iter().filter_map(|listed| {
             let problem = listed.connections.as_ref().err()?;
             Some(
                 div()
+                    .debug_selector(|| "service-problem".to_owned())
                     .p(px(10.))
                     .text_sm()
                     .text_color(theme.warning)
@@ -220,14 +244,31 @@ impl ConnectionsPage {
             .border_r_1()
             .border_color(theme.border)
             .child(
+                // The button ends where the rows' highlight does.
                 div()
                     .flex_none()
-                    .px(px(18.))
+                    .pl(px(18.))
+                    .pr_2()
                     .pt_4()
                     .pb_2()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Connections"),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    // The window's bar names the page, where it has one.
+                    .child(div().when(named, |title| {
+                        title
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Connections")
+                    }))
+                    .child(
+                        Button::new("add-connection")
+                            .debug_selector(|| "add-connection".to_owned())
+                            .small()
+                            .outline()
+                            .label("Add")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(AddAsked::Open))),
+                    ),
             )
             .child(
                 div()
@@ -241,7 +282,15 @@ impl ConnectionsPage {
                     .flex_col()
                     .gap_1()
                     .children(rows)
-                    .children(silent),
+                    .children(silent)
+                    .when(self.slow && self.unanswered(), |rows| {
+                        rows.child(
+                            div()
+                                .debug_selector(|| "connections-slow".to_owned())
+                                .p(px(10.))
+                                .child(muted("Still reading your connections…", cx)),
+                        )
+                    }),
             )
     }
 
@@ -267,6 +316,7 @@ impl ConnectionsPage {
                     .child(tile(connection, 44., cx))
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .child(
                                 div()
@@ -275,7 +325,20 @@ impl ConnectionsPage {
                                     .child(connection.title.clone()),
                             )
                             .child(muted(about.join(" · "), cx)),
-                    ),
+                    )
+                    .children(connection.on.map(|on| {
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "connection-on".to_owned())
+                            .child(
+                                Switch::new("connection-on")
+                                    .checked(on)
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                        this.act(Act::Turn(*on), cx);
+                                    })),
+                            )
+                    })),
             )
             .child(
                 div()
@@ -307,6 +370,14 @@ impl ConnectionsPage {
                         .child(trouble),
                 )
             })
+            .when(for_everyone(connection), |page| {
+                page.child(
+                    div()
+                        .pt_5()
+                        .child("Every chat can use it")
+                        .child(muted("Here and in Sheprd, without asking you", cx)),
+                )
+            })
             .when(!connection.readers.is_empty(), |page| {
                 page.child(
                     div()
@@ -315,7 +386,7 @@ impl ConnectionsPage {
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.muted_foreground)
-                        .child("Can read it"),
+                        .child("Can use it"),
                 )
                 .children(
                     (connection.readers.iter().enumerate())
@@ -326,12 +397,58 @@ impl ConnectionsPage {
             .child(self.ending(connection, cx))
     }
 
-    /// What is wrong with it: its own trouble, or the last act's.
+    /// What is wrong with the one that shows: why the last act on it failed,
+    /// or its own trouble, which was there before.
     fn trouble(&self, connection: &Connection) -> Option<String> {
-        match &connection.state {
+        self.failed().or_else(|| match &connection.state {
             State::Failed(why) => Some(why.clone()),
-            _ => self.problem.clone(),
-        }
+            _ => None,
+        })
+    }
+
+    /// Why the last act on the selected one failed.
+    fn failed(&self) -> Option<String> {
+        (self.problem.as_ref())
+            .filter(|problem| self.selected.as_ref() == Some(&problem.key))
+            .map(|problem| problem.why.clone())
+    }
+
+    /// Beside the list while none of it shows.
+    fn nothing(&self, cx: &Context<Self>) -> Div {
+        let unread = (self.listed.iter()).any(|listed| listed.connections.is_err());
+        div()
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_2()
+            // The one it was on may be of a service that can't be read now.
+            .when_some(self.failed(), |side, why| {
+                side.child(
+                    div()
+                        .debug_selector(|| "connection-problem".to_owned())
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(why),
+                )
+            })
+            .map(|side| {
+                if unread {
+                    // The list says why, where they would be.
+                    let text = muted("Not all connections could be read.", cx);
+                    return side.child(
+                        div()
+                            .debug_selector(|| "connections-unread".to_owned())
+                            .child(text),
+                    );
+                }
+                if self.unanswered() {
+                    return side;
+                }
+                side.child(muted(
+                    "Press Add to connect mail, calendars, tools and more.",
+                    cx,
+                ))
+            })
     }
 
     fn reader(&self, index: usize, reader: &Reader, cx: &Context<Self>) -> Div {
@@ -344,9 +461,11 @@ impl ConnectionsPage {
             ),
             Who::Part(name) => {
                 // A mod picks its own title, so its name is there too.
-                let (title, detail) = match crate::app::plugins::mod_title(name, cx) {
-                    Some(title) => (one_line(&title), format!("The window named {name}")),
-                    None => (one_line(name), "A window of this app".to_owned()),
+                let chat = crate::app::plugins::chat_title(name, cx);
+                let (title, detail) = match (chat, crate::app::plugins::mod_title(name, cx)) {
+                    (Some(title), _) => (one_line(&title), format!("Chat, {name}")),
+                    (None, Some(title)) => (one_line(&title), format!("The window named {name}")),
+                    (None, None) => (one_line(name), "A window of this app".to_owned()),
                 };
                 ("icons/layout-grid.svg", title, detail)
             },
@@ -409,7 +528,11 @@ impl ConnectionsPage {
         if self.confirm {
             return row
                 .child(div().flex_1().child(muted(
-                    "Nothing in this app will read it until you allow it again.",
+                    if connection.everyone {
+                        "It goes from every chat, here and in Sheprd."
+                    } else {
+                        "Nothing in this app will use it until you allow it again."
+                    },
                     cx,
                 )))
                 .child(
@@ -420,9 +543,16 @@ impl ConnectionsPage {
                         })),
                 )
                 .child(
-                    button("disconnect-yes", "Disconnect")
-                        .danger()
-                        .on_click(cx.listener(|this, _, _, cx| this.act(Act::Disconnect, cx))),
+                    button(
+                        "disconnect-yes",
+                        if connection.everyone {
+                            "Remove"
+                        } else {
+                            "Disconnect"
+                        },
+                    )
+                    .danger()
+                    .on_click(cx.listener(|this, _, _, cx| this.act(Act::Disconnect, cx))),
                 );
         }
         let connect = |act: Act, label| {
@@ -432,22 +562,38 @@ impl ConnectionsPage {
         };
         let ends = connection.state == State::Connected
             || connection.state == State::SignIn
+            || connection.everyone
             || !connection.readers.is_empty();
+        let form = connection.form;
         row.when(ends, |row| {
             row.child(
-                button("disconnect", "Disconnect…")
-                    .outline()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm = true;
-                        cx.notify();
-                    })),
+                button(
+                    "disconnect",
+                    if connection.everyone {
+                        "Remove…"
+                    } else {
+                        "Disconnect…"
+                    },
+                )
+                .outline()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm = true;
+                    cx.notify();
+                })),
             )
         })
         .when(connection.state == State::Available, |row| {
             row.child(connect(Act::Connect, "Connect"))
         })
         .when(connection.state == State::SignIn, |row| {
-            row.child(connect(Act::SignIn, "Sign In"))
+            if !form {
+                return row.child(connect(Act::SignIn, "Sign In"));
+            }
+            row.child(
+                button("connect", "Sign In")
+                    .primary()
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(AddAsked::Open))),
+            )
         })
     }
 }
@@ -460,12 +606,26 @@ fn all(listed: &[Listed]) -> impl Iterator<Item = (Key, &Connection)> {
     })
 }
 
+/// Those the user added.
+fn added(listed: &[Listed]) -> impl Iterator<Item = (Key, &Connection)> {
+    all(listed).filter(|(_, connection)| connection.added())
+}
+
+/// Whether every chat can use it as it is now.
+fn for_everyone(connection: &Connection) -> bool {
+    connection.everyone && connection.on != Some(false) && connection.state == State::Connected
+}
+
 /// A row's second line, and whether it wants the user's attention.
 fn summary(connection: &Connection) -> (String, bool) {
+    if connection.on == Some(false) {
+        return ("Off".to_owned(), false);
+    }
     match &connection.state {
         State::Available => ("Not connected".to_owned(), false),
-        State::SignIn => ("Sign in again".to_owned(), true),
+        State::SignIn => ("Needs sign-in".to_owned(), true),
         State::Failed(_) => ("Not working".to_owned(), true),
+        State::Connected if connection.everyone => ("Every chat".to_owned(), false),
         State::Connected => {
             let agents = connection
                 .readers
@@ -482,7 +642,7 @@ fn summary(connection: &Connection) -> (String, bool) {
                 (Some(parts), false) => parts,
                 (None, true) => "The agents".to_owned(),
                 (None, false) => {
-                    (connection.account.clone()).unwrap_or_else(|| "Nothing reads it".to_owned())
+                    (connection.account.clone()).unwrap_or_else(|| "Asks for each chat".to_owned())
                 },
             };
             (line, false)
@@ -518,36 +678,31 @@ fn tile(connection: &Connection, side: f32, cx: &App) -> Div {
 }
 
 impl Render for ConnectionsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = div().size_full().flex();
-        let Some(listed) = &self.listed else {
-            return page;
-        };
-        let shown = (self.selected.as_ref())
-            .and_then(|selected| all(listed).find(|(key, _)| key == selected));
-        page.child(self.list(listed, cx)).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .when_some(shown, |side, (_, connection)| {
-                    side.child(self.details(connection, cx))
-                }),
-        )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let named = !window_bar::shown(self.barred, window);
+        let side = div().flex_1().min_w_0().h_full();
+        div()
+            .size_full()
+            .flex()
+            .child(self.list(named, cx))
+            .child(match self.shown() {
+                Some(connection) => side.child(self.details(connection, cx)),
+                None => side.child(self.nothing(cx)),
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     // Not all of them: GPUI has a `test` of its own.
-    use super::{Connection, Reader, State, Who, summary};
+    use super::{Connection, Reader, State, Who, for_everyone, summary};
 
     #[test]
     fn a_row_says_who_reads_and_what_needs_the_user() {
         let mut connection = Connection::new("mac", "calendar", "Calendars");
         assert_eq!(summary(&connection), ("Not connected".to_owned(), false));
         connection.state = State::Connected;
-        assert_eq!(summary(&connection).0, "Nothing reads it");
+        assert_eq!(summary(&connection).0, "Asks for each chat");
         let reader = |who, allowed| Reader { who, allowed };
         connection.readers = vec![
             reader(Who::Agents, true),
@@ -557,5 +712,22 @@ mod tests {
         assert_eq!(summary(&connection).0, "1 window and the agents");
         connection.state = State::SignIn;
         assert!(summary(&connection).1);
+        connection.on = Some(false);
+        assert_eq!(summary(&connection), ("Off".to_owned(), false));
+    }
+
+    #[test]
+    fn every_chat_can_use_only_one_that_works_and_is_on() {
+        let mut connection = Connection::new("linear", "mcp", "linear");
+        connection.state = State::Connected;
+        assert!(!for_everyone(&connection));
+        connection.everyone = true;
+        connection.on = Some(true);
+        assert!(for_everyone(&connection));
+        connection.on = Some(false);
+        assert!(!for_everyone(&connection));
+        connection.on = None;
+        connection.state = State::Failed("Approve it".to_owned());
+        assert!(!for_everyone(&connection));
     }
 }

@@ -24,7 +24,7 @@ export type Edge = "none" | "all" | "top" | "bottom" | "left" | "right"
 export type Border = boolean | Edge
 export type Direction = "row" | "column"
 export type Variant = "normal" | "primary" | "ghost" | "outline" | "danger"
-export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-themes" | "inspect" | "inspect-layout" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
+export type Command = "quit" | "relaunch" | "reload" | "toggle-theme" | "show-plugins" | "show-themes" | "inspect" | "inspect-layout" | "minimize" | "maximize" | "toggle-fullscreen" | "close-window" | "check-for-updates" | "forget-sign-ins" | "new-window" | "activate" | BrowserCommand
 -- Run on the `ui.browser` the control's `browser` key names.
 export type BrowserCommand = "browser-back" | "browser-forward" | "browser-reload" | "browser-stop" | "browser-open"
 
@@ -383,11 +383,19 @@ export type StackProps = {
 	-- As a mod's whole view in a row region, each child is a member of it:
 	-- it fits or leaves the row by itself.
 	spread: boolean?,
+	-- A row that keeps to the room it has, so nothing in it overlaps:
+	-- "one" draws the first of its children that fits, versions of one
+	-- thing from the widest to the narrowest (the last when none does);
+	-- "all" draws them side by side, the last giving way first, to the
+	-- narrower versions in it, then the one before it, and what still does
+	-- not fit is left out whole, from the last. It neither wraps nor
+	-- scrolls. Rune draws the widest and clips.
+	fit: ("one" | "all")?,
 	-- Matches `:selected` rules, as on an item: tabs, segments, tiles.
 	selected: boolean?,
 	-- Use instead of selected to declare the comparison that determined it.
 	selection: RowSelection?,
-	-- Extras: shown under the pointer; sent on a right-click; copied on a click.
+	-- Extras: shown under the pointer, lines after the first quieter; sent on a right-click; copied on a click.
 	tooltip: string?,
 	context: Data,
 	copy: string?,
@@ -2804,6 +2812,31 @@ export type Polyline = {
 	arrow: ("end" | "start" | "both")?,
 }
 
+-- Many small squares in rows as one element, a letter each: a fleet's
+-- machines, jobs or sandboxes at a glance. It costs a fraction of a box per
+-- square, so it can change several times a second. As large as its squares;
+-- it takes no clicks.
+export type CellsProps = {
+	class: Class?,
+	style: Style?,
+	-- A letter (ASCII) per square, row by row, at most 10,000. One without a
+	-- look, such as a space, leaves its place empty.
+	cells: string,
+	-- Squares in a row, 1 to 1,000.
+	columns: number,
+	-- A square's side, 1 to 256 pixels (default 14), the room between two, 0
+	-- to 64 (default 3), and how round its corners are (default a quarter of
+	-- the side).
+	size: number?,
+	gap: number?,
+	radius: number?,
+	-- By letter: a color, or `{ color, scale }` for a smaller square in the
+	-- middle of its place (`scale` 0.05 to 1).
+	looks: { read [string]: string | CellLook },
+}
+
+export type CellLook = { color: string, scale: number? }
+
 -- A box of diagonal stripes in its style's `color` over its `background`.
 export type HatchProps = {
 	class: Class?,
@@ -3079,7 +3112,7 @@ export type DiagramDocument = {
 -- `ui.diagram` (the `diagram` feature): a diagram drawn, laid out and
 -- edited in Rust. The mod keeps the document and applies what it hears:
 -- `selected`, `moved`, `resized`, `created`, `connected`, `deleted`,
--- `edited`, `opened`, `zoom`, `tool`.
+-- `edited`, `opened`, `zoom`, `tool`, `pin`, `spots`.
 export type DiagramProps = {
 	id: string?,
 	class: Class?,
@@ -3102,6 +3135,15 @@ export type DiagramProps = {
 	selected: { string }?,
 	-- Nodes and edges drawn in the accent.
 	highlight: { string }?,
+	-- Numbered pins on the nodes something is said about, `tone` as a node's;
+	-- a click tells `{ pin = id }`. While `pinned` names one, its nodes are
+	-- brought into view and the mod hears where they are, for a card over the
+	-- view: `{ spots = { id, x, y, w, h, width, height } }`, in pixels of a
+	-- view that wide and high, and `{ spots = { id } }` while the view moves.
+	pins: { { id: string, label: string?, tone: string?, about: { string } } }?,
+	pinned: string?,
+	-- A new one opens the same pin again: into view, and told anew.
+	pinned_seq: number?,
 	-- Asked again with each new `seq`.
 	camera: { fit: boolean?, keep_fit: boolean?, zoom: number?, zoom_by: number?, seq: any }?,
 	-- "focus": scrolling pans only after a click inside (in a page that
@@ -3125,7 +3167,7 @@ export type DiagramProps = {
 -- Rust: panning, zooming, scrubbing and playing run no Luau, so it takes
 -- thousands. The mod hears `{ now = AgentMapNow }` (as the data, a pick or the
 -- playhead change, at most five times a second while that moves), `{ selected
--- = id | false }` and `{ playing = boolean }`.
+-- = id | false }`, `{ playing = boolean }` and what `film` came to.
 export type AgentMapProps = {
 	id: string?,
 	class: Class?,
@@ -3145,11 +3187,23 @@ export type AgentMapProps = {
 	-- A session's id.
 	selected: string?,
 	playing: boolean?,
+	-- How many times faster than usual it plays; 1, all the days in a minute,
+	-- unless given. It may change while it plays.
+	speed: number?,
 	-- For a provider that says when it has more: the map sends `{ look =
 	-- stale }` once for each new one, and only while it is on screen.
 	stale: any?,
 	-- Each is done once per new `seq`: back to now, all in view, a zoom.
 	camera: { live: boolean?, fit: boolean?, zoom_by: number?, seq: any }?,
+	-- Saves the days shown as a video to share (macOS): an .mp4 of 1920 by
+	-- 1080, played at `speed` but in at most 15 seconds, made once per new
+	-- `seq` while the map goes on. `to` is the path of a save panel's answer
+	-- (`app:pick`), good for one video. `names = false` leaves out what
+	-- sessions, projects and computers are called. The mod hears `{ film = {
+	-- progress, seq } }` from 0 to 1 as it goes, then `{ film = { path, seq }
+	-- }`, a file it may pass to `app:share`, or `{ film = { error, seq } }`.
+	-- Without `film`, or with another `seq`, the one being made stops.
+	film: { to: string, seq: any, names: boolean? }?,
 }
 
 -- One session in what `ui.agent_map` tells.
@@ -3621,6 +3675,36 @@ export type VideoProps = {
 	[number]: string,
 }
 
+-- `ui.machine { name = "default" }`: a Sheprd virtual machine's screen,
+-- live, captured only while it shows. With `control`, clicks, drags, the
+-- wheel and (once clicked) keys and typed text go to the guest.
+export type MachineProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	-- The Sheprd machine's name.
+	name: string,
+	-- Another computer's machine: its host id or label (`--host`).
+	host: string?,
+	control: boolean?,
+	fit: ("contain" | "cover")?,
+	-- Frames a second at most, 0.2 to 10 (default 10).
+	fps: number?,
+	-- Sent as the stream changes, with `state` ("connecting" | "live" |
+	-- "unavailable") added, `reason` when unavailable, and `width` and
+	-- `height` (guest pixels) when live.
+	status: Data?,
+	id: string?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+	tooltip: string?,
+	context: Data?,
+	copy: string?,
+	to: string?,
+	[number]: string,
+}
+
 -- Where a `ui.map` gets its tiles. `openstreetmap`, the `carto-*` maps and
 -- the `vector-*` maps need no key; the others need the provider's API key in
 -- `key`. The `vector-*` maps are OpenFreeMap vector tiles drawn on the GPU by
@@ -3759,6 +3843,7 @@ declare ui: {
 	image: (props: string | ImageProps) -> Element,
 	line: (props: LineProps) -> Element,
 	paths: (props: PathsProps) -> Element,
+	cells: (props: CellsProps) -> Element,
 	revision_timeline: (props: RevisionTimelineProps) -> Element,
 	hatch: (props: HatchProps) -> Element,
 	map: (props: MapProps) -> Element,
@@ -3766,6 +3851,7 @@ declare ui: {
 	browser: (props: string | BrowserProps) -> Element,
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
+	machine: (props: string | MachineProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
@@ -4302,7 +4388,9 @@ export type UsageProvider = {
 }
 
 -- Plan usage of the AI services signed in on `host` (the `usage` provider),
--- read every 10 minutes at most. Any message to `provider:usage` refreshes.
+-- read every 10 minutes at most. `provider:usage` sleeps
+-- in between, so `age` and `resets_in` are as old as its last wake: send it
+-- "show" to bring them up to date. Any other message refreshes.
 export type Usage = {
 	available: boolean,
 	-- "local", "ssh:<target>" or "wsl:<distro>".
@@ -4959,6 +5047,45 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
+-- of the mod's (`agents.tools`): `call` is the message's, with the answer in
+-- `text` (up to 32 KB), or why there is none in `error`.
+export type AnswerMsg = {
+	call: string,
+	text: string?,
+	error: string?,
+}
+
+-- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
+-- before the user's first message, until it is sent again: up to 4000
+-- characters; no `text` takes it back. The app forgets it as it closes, so
+-- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
+-- mod the app ships.
+export type BriefMsg = {
+	text: string?,
+}
+
+-- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
+-- message is `text`, within the limits of `SuggestMsg`. Only a mod of an
+-- installed package the user gave `chats.start` may, in the `update` their
+-- own click in it, or Enter in its field, set off, once for each; the app's shell hears
+-- `{ text, by }` on `app/start-chat`. `reply` comes back as `SuggestMsg`'s.
+export type StartChatMsg = {
+	text: string,
+	reply: Data?,
+}
+
+-- What `{ to = "app:keep-chat", msg = ... }` says: that the chat `chat` is
+-- not to be deleted for its age, or, with `on = false`, may be again. Only a
+-- mod of an installed package the user gave `chats.keep` may; the app's shell
+-- hears `{ chat, on, by }` on `app/keep-chat`, and on `app/keepers` the names
+-- of the packages that may, as it loads and as they change.
+export type KeepChatMsg = {
+	chat: string,
+	on: boolean,
+	reply: Data?,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -5011,6 +5138,9 @@ export type EditMsg = {
 -- forward and the window that had the keyboard keeps it. At most 12 at once, and
 -- none on Rune: one refused sends `closed` at once, with `refused` saying
 -- why.
+--
+-- `{ open = "settings/connections" }`, and nothing else with it, opens the
+-- app's Settings on what it is connected to, in a build with `connections`.
 export type WindowMsg =
 	string
 	| {
@@ -5068,7 +5198,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5516,6 +5646,8 @@ export type ModWindow = {
 	display: ("primary" | "external" | number)?,
 	-- Opens filling its screen.
 	fullscreen: boolean?,
+	-- Unset, the host draws it: like the shell's own on macOS where the shell
+	-- hides the system's, else the system's.
 	titlebar: Titlebar?,
 	traffic_lights: { x: number?, y: number? }?,
 	-- What shows wherever the layout paints no background: "sidebar" is
@@ -5610,6 +5742,33 @@ export type AgentCommand = {
 	asks: boolean?,
 }
 
+-- What an agent passes a tool: what it is, in words, or a table that says its
+-- type too ("string" if none).
+export type AgentToolField = string | {
+	about: string,
+	type: ("string" | "number" | "boolean")?,
+	optional: boolean?,
+}
+
+-- A tool of the mod's for the agents in the user's chats, under the plugin's
+-- name. A call arrives in `update` as `{ tool = name, args = { ... }, call =
+-- "..." }`; answer it with `app:answer` within a minute. Only of a plugin the
+-- user gave `chats.tools`, or of a mod the app ships. A mod gives up to 20, with
+-- 8000 characters in all their names and descriptions: every chat pays for them. The mods of a
+-- plugin share these limits.
+export type AgentTool = {
+	-- a-z, 0-9 and _, up to 32 characters.
+	name: string,
+	-- What it does and when to use it, for the agent.
+	about: string,
+	-- Up to 16.
+	takes: { [string]: AgentToolField }?,
+	-- It changes nothing.
+	reads: boolean?,
+	-- The app asks the user each time.
+	asks: boolean?,
+}
+
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
 -- `run`). `view`: read and use what it draws, as a person would. `tells`
 -- returns what they should know, as data. `question` words what the user is
@@ -5617,6 +5776,7 @@ export type AgentCommand = {
 export type AgentAccess<State> = {
 	view: boolean?,
 	commands: { AgentCommand }?,
+	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
 	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
 }
@@ -5637,7 +5797,9 @@ export type Mod<State> = {
 	-- own controls, each other, the app, providers and topics reach them.
 	-- For a mod trusted with more than the ones beside it, such as one a
 	-- provider's settings name: what drives it would borrow its rights.
-	guarded: boolean?,
+	-- `"package"` lets the mods of its own package (or app folder) message
+	-- it too: for one made of several.
+	guarded: (boolean | "package")?,
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
@@ -6391,8 +6553,10 @@ type UseChatMarkdownProps = {
 	read link: any,
 	read to: string?,
 	read tooltips: { [string]: string }?,
+	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
 	read author: string?,
@@ -7611,6 +7775,21 @@ type UseLoadingProps = {
 	read count: number?,
 	read widths: { number }?,
 }
+type UseMachineScreenStream = any
+type UseMachineScreenState = any
+type UseMachineScreenProps = {
+	read id: string?,
+	read name: string?,
+	read host: string?,
+	read compact: boolean?,
+	read expand: any,
+	read title: string?,
+	read control: boolean?,
+	read fps: number?,
+	read change: any,
+	read width: number?,
+	read height: number?,
+}
 type UseMailRowTag = any
 type UseMailRowProps = {
 	read from: string,
@@ -7724,12 +7903,14 @@ type UseMemberRowProps = {
 type UseMemoriesMemory = any
 type UseMemoriesProps = {
 	read id: string?,
+	read bare: boolean?,
 	read memories: any?,
 	read titles: { [string]: string }?,
 	read name: string?,
 	read room: { read width: number, read height: number }?,
 	read opened: any,
 	read closed: any,
+	read learn: any,
 	read to: string?,
 }
 type UseMemoriesState = any
@@ -9783,6 +9964,7 @@ type UseProps = {
 	["listing-console"]: UseListingConsoleProps,
 	["listing"]: UseListingProps,
 	["loading"]: UseLoadingProps,
+	["machine-screen"]: UseMachineScreenProps,
 	["mail-row"]: UseMailRowProps,
 	["markdown-editor"]: UseMarkdownEditorProps,
 	["markdown"]: UseMarkdownProps,

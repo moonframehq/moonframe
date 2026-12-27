@@ -92,9 +92,14 @@ impl Store<'_> {
         Ok(())
     }
 
-    pub fn cancel_unissued(&self, field: &str, key: &str) -> Result<()> {
+    /// Withdraws what no receiver may have submitted yet, saying why if there
+    /// is a `reason`.
+    pub fn cancel_unissued(&self, field: &str, key: &str, reason: Option<&str>) -> Result<()> {
         for mut d in self.outstanding()? {
             if d[field] == key && before_dispatch(&d) {
+                if let Some(reason) = reason {
+                    d["reason"] = json!(reason);
+                }
                 self.transition(&mut d, DeliveryState::Canceled)?;
             }
         }
@@ -102,7 +107,7 @@ impl Store<'_> {
     }
 
     fn revoke(&self, key: &str) -> Result<()> {
-        self.cancel_unissued("binding_id", key)?;
+        self.cancel_unissued("binding_id", key, None)?;
         self.delete("binding", key)?;
         self.db.execute(
             "DELETE FROM grants WHERE scope=? AND binding=? AND role=? AND binding!=''",

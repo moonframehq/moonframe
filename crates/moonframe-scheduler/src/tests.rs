@@ -1,5 +1,7 @@
 use super::*;
 
+mod waiting;
+
 const NOW: i64 = 1800000000;
 
 fn at(db: &Connection, now: i64) -> Store<'_> {

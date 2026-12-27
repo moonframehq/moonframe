@@ -84,8 +84,7 @@ impl MoonframeApp {
             self.chosen = name.to_owned();
         }
         // The demos run only while their window is open.
-        self.workspace.show_demos(true);
-        self.flush("gallery", cx);
+        self.load_gallery(cx);
         // Both after this update: the action may have come from the
         // browser's own window, which cannot be updated while it is busy,
         // and a new window draws by asking the app. Look up the handle then
@@ -186,8 +185,13 @@ impl MoonframeApp {
                         .filter(|pane| !pane.focus)
                         .and_then(|_| cx.active_window())
                         .filter(|active| active.window_id() != handle.window_id());
+                    let barred = crate::mod_window::is_barred(&sizing, &app, cx);
                     let _ = handle.update(cx, |_, window, _| {
-                        if let Some(size) = size {
+                        if let Some((width, mut height)) = size {
+                            if barred {
+                                height += crate::window_bar::HEIGHT;
+                            }
+                            let size = (width, height);
                             grow(window, size);
                         }
                         window.activate_window();
@@ -262,6 +266,10 @@ impl MoonframeApp {
             return;
         }
         match request {
+            #[cfg(feature = "connections")]
+            WindowRequest::Open { name, .. } if name == moonframe_core::SETTINGS_CONNECTIONS => {
+                self.show_settings(crate::settings_window::Page::Connections, cx);
+            },
             WindowRequest::Open { name, .. } if self.workspace.slot(&name).is_none() => {
                 self.workspace.refuse(
                     from,
@@ -373,7 +381,7 @@ impl MoonframeApp {
         self.terminals.end_window_frame();
         let animating = self.after_frame(frame, window, cx);
         let inspector = if inspected {
-            self.inspector_layers(window.viewport_size(), cx)
+            self.inspector_layers(crate::render::area(window), cx)
         } else {
             self.inspector_catcher(id, cx).into_iter().collect()
         };
@@ -496,7 +504,8 @@ impl MoonframeApp {
         let content = painter.gallery(&self.chosen, query, search, cx);
         let frame = painter.finish();
         self.request_list_rows(frame.list_requests, cx);
-        (content, frame.animating)
+        let loading = self.workspace.catalogue_progress().is_some();
+        (content, frame.animating || loading)
     }
 
     /// Asks an agent to add the component `name`, at the selection if any.

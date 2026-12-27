@@ -3,8 +3,11 @@
 -- a component with no look: `local chats: any = chats_data {}`.
 
 export type Chat = {
-	-- `simple:<id>`, or `<app>:<session>` of another app's.
+	-- `simple:<id>`, or `<app>:<session>` of another app's, or
+	-- `<app>@<computer>:<session>` where that was had on another computer.
 	id: string,
+	session: string?,
+	computer: string?,
 	app: string,
 	name: string,
 	title: string,
@@ -15,6 +18,8 @@ export type Chat = {
 	unread: boolean?,
 	working: boolean?,
 	gone: boolean?,
+	-- The computer it was had on, if that is another.
+	host: string?,
 	window: number?,
 	before: string?,
 	found: string?,
@@ -36,8 +41,9 @@ export type Held = {
 }
 
 -- The most the chats held may weigh, in bytes. A component has 8 MB, of which
--- what is no longer held, and not cleared yet, may take over half.
-local ROOM = 2200000
+-- what is no longer held, and not cleared yet, may take over half: at this
+-- the most seen in use is about 6.5 MB, and it differs from run to run.
+local ROOM = 1700000
 -- What a chat weighs besides its longer texts.
 local WEIGHT = 750
 

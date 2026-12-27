@@ -28,6 +28,7 @@ fn grants(own: &Path, folder: &Path) -> Grants {
     (all.map(|(read_chats, suggest)| Grants {
         read_chats,
         suggest,
+        ..Grants::default()
     }))
     .into_iter()
     .find(|grants| got == roots.clone().granting(folder, *grants))
@@ -79,6 +80,7 @@ fn a_plugin_that_asks_for_chats_installs_only_once_allowed() {
     assert_eq!(grants(&own, &folder), Grants {
         read_chats: true,
         suggest: true,
+        ..Grants::default()
     });
     // Turned off in the file, it is taken away.
     let file = own.join(CAPABILITIES_FILE);
@@ -223,4 +225,33 @@ fn a_package_the_app_requires_is_trusted() {
     assert_eq!(granted(None), roots());
     write(&shared, "moonframe.toml", READS);
     assert_eq!(granted(Some(&*app)), roots());
+}
+
+#[test]
+fn a_plugin_gives_agents_tools_and_words_only_once_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own");
+    let source = repo(dir.path(), "brain", &[
+        ("mods/brain/main.luau", MOD),
+        (
+            "moonframe.toml",
+            "[plugin]\npermissions = ['chats.tools', 'chats.brief']\n",
+        ),
+    ]);
+    let asked = RefCell::new(Vec::new());
+    install_address(&own, &[], source.to_str().unwrap(), &|asks| {
+        *asked.borrow_mut() = asks;
+        true
+    })
+    .unwrap();
+    assert_eq!(asked.borrow().len(), 2);
+    let folder = own.join("packages/local/brain");
+    let roots = Roots::with_packages("/app".into(), vec![folder.clone()], Some(own.clone()));
+    let both = Grants {
+        tools: true,
+        brief: true,
+        ..Grants::default()
+    };
+    let got = granted(roots.clone(), &own, None);
+    assert_eq!(got, roots.granting(&folder, both));
 }

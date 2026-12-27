@@ -109,10 +109,20 @@ connections = ["dep:moonframe-connections"]
 crash = []
 # `ui.agent_map`: agent sessions over time, drawn by moonframe-agent-map.
 # Off by default; the starter turns it on.
-agent-map = ["dep:moonframe-agent-map", "moonframe-agent-map/view"]
+agent-map = [
+  "dep:moonframe-agent-map",
+  "dep:objc2-av-foundation",
+  "dep:objc2-core-media",
+  "dep:objc2-core-video",
+  "moonframe-agent-map/view",
+]
 # The `runs` native provider: when the agent sessions on this computer
 # worked and who started them, for `ui.agent_map` (apps/simple).
 runs = ["dep:moonframe-runs"]
+# The `agent_skill` native provider: installs the skill an app ships for
+# coding agents where they look for skills (apps/simple). Off by default; the
+# starter turns it on.
+agent-skill = ["dep:moonframe-agent-skill"]
 # `ui.diagram`: diagrams drawn, laid out and edited by moonframe-diagram.
 # Off by default; the starter turns it on.
 diagram = ["dep:image", "dep:moonframe-diagram", "dep:moonframe-diagrams", "moonframe-diagram/view"]
@@ -200,6 +210,9 @@ http = ["moonframe-providers/http"]
 # State kept by herdr-core (`hc`) when installed; with `terminal`, it also
 # keeps shells across launches. tmux and local PTYs only need `terminal`.
 herdr-core = ["dep:moonframe-mux", "moonframe-mux/herdr-core"]
+# `ui.machine`: a Sheprd virtual machine's screen, live, captured with its
+# `sheprd` command while shown. Off by default; the starter turns it on.
+machine = ["dep:image"]
 # `ui.map`: street maps from tile providers, fetched over HTTP. Off by
 # default, as few apps need one; the starter turns it on, and so do sealed
 # apps whose Luau uses `ui.map`.
@@ -388,6 +401,7 @@ moonframe-accounts            = { optional = true, workspace = true }
 moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
 moonframe-agent-map           = { optional = true, workspace = true }
+moonframe-agent-skill         = { optional = true, workspace = true }
 moonframe-audio               = { optional = true, workspace = true }
 moonframe-boards              = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
@@ -488,6 +502,10 @@ objc2-core-graphics.workspace        = true
 # program started it.
 base64.workspace = true
 libc.workspace   = true
+# `ui.agent_map`'s film, as an .mp4 the system encodes (src/movie.rs).
+objc2-av-foundation = { features = ["AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "block2", "objc2-core-media", "objc2-core-video"], optional = true, workspace = true }
+objc2-core-media    = { features = ["CMTime"], optional = true, workspace = true }
+objc2-core-video    = { features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"], optional = true, workspace = true }
 # `app:capture`'s text: Vision's on-device recognition.
 objc2-vision.workspace = true
 # `ui.browser`'s kept sign-ins, where the app keeps its secrets.

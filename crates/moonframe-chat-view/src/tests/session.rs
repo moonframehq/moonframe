@@ -225,3 +225,39 @@ fn the_clock_says_how_long_the_turn_and_activities_have_run() {
     clock(&mut view, 1_200);
     assert_eq!(view.working_for.as_deref(), Some("0s"));
 }
+
+#[test]
+fn every_running_sub_agent_is_counted_past_those_listed() {
+    let mut chat = transcript(vec![user("hi")]);
+    let activity = |number: usize, kind, state| Activity {
+        call_id: format!("a{number}"),
+        detail: None,
+        finished_ms: None,
+        kind,
+        label: "work".to_owned(),
+        started_ms: 5,
+        state,
+        stoppable: false,
+    };
+    // Shells first: they alone fill the list.
+    for number in 0..20 {
+        chat.activities.push(activity(
+            number,
+            ActivityKind::Shell,
+            ActivityState::Running,
+        ));
+    }
+    assert_eq!(prepare(&chat, &Limits::FULL).running_subagents, 0);
+    for number in 20..23 {
+        chat.activities.push(activity(
+            number,
+            ActivityKind::Subagent,
+            ActivityState::Running,
+        ));
+    }
+    chat.activities
+        .push(activity(23, ActivityKind::Subagent, ActivityState::Killed));
+    let view = prepare(&chat, &Limits::FULL);
+    assert!(view.activities.iter().all(|one| one.kind == "shell"));
+    assert_eq!(view.running_subagents, 3);
+}

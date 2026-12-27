@@ -61,9 +61,11 @@ Moonframe's workflow:
    [our own machines](self-hosted-runners.md) too, so nothing it built is
    shipped;
 3. meanwhile waits for CI's checks of Moonframe to pass on that same commit
-   (its **Moonframe passed** job): nothing is signed or published before. The
-   products' own tests take longer, so only the products wait for those, and
-   Moonframe can ship from a commit where one of them fails. When CI failed, or a newer merge took its place, the run
+   (its **Moonframe passed** job): nothing is signed or published before. Its
+   tests on ARM Linux and Windows (`checks-slow`) and the products' own take
+   most of an hour, so only the products wait for those. Moonframe can ship from
+   a commit where one of them fails: `main` turns red, and the fix is the next
+   release. When CI failed, or a newer merge took its place, the run
    cancels itself, and the next one ships both (CI that passes only when re-run
    is released by the next merge, or `just release`);
 4. signs the app with the Developer ID, notarizes and staples it, and builds
@@ -206,6 +208,22 @@ cosign verify-blob Moonframe-<v>-universal-apple-darwin.dmg \
 
 An app's identity ends in `publish-apps.yml` instead of `release.yml`, but for
 the oldest, from before that workflow.
+
+## Reading a crash report
+
+What ships is stripped, so a release's crash reports list addresses instead
+of functions. `scripts/release/split-symbols.sh` splits the symbols off each
+build before it is packaged, and the run that built it keeps them for 90 days
+as `symbols-*` artifacts: a `.dSYM` for each macOS architecture, a `.debug`
+for each Linux one and a `.pdb` for Windows. Download those of the report's
+version and architecture, and name its functions:
+
+    gh run download RUN_ID -n symbols-aarch64-apple-darwin
+    scripts/release/symbolicate.py REPORT moonframe-aarch64-apple-darwin.dSYM
+
+The products' are `symbols-APP-RUNNER`, such as `symbols-moonmail-macos-15`.
+A Windows report takes a debugger, such as WinDbg, with the `.pdb`. Symbols
+gone after 90 days cannot be made again exactly: download the ones to keep.
 
 ## Setting up macOS signing
 

@@ -56,9 +56,11 @@ impl Workspace {
             .iter()
             .map(|(name, value)| (format!("{PROVIDER_TOPIC}{name}"), value.as_ref()));
         let list = std::cell::OnceCell::new();
+        let keepers = (key == SHELL).then(|| self.keepers()).flatten();
         topics
             .chain(providers)
             .filter_map(|(name, value)| self.delivery(&name, value, (key, module), &list))
+            .chain(keepers)
             .collect()
     }
 
@@ -295,6 +297,7 @@ impl Workspace {
                 self.activate(&name);
             }
         }
+        self.describe_drawn();
         self.report_views();
         self.publish_views();
     }
@@ -578,7 +581,7 @@ impl Workspace {
                 view.mounts(&mut |node| match node {
                     Node::Instance(instance) => queue.push((owner.to_owned(), instance.clone())),
                     Node::Mount(name) => {
-                        if deferred && name.contains(':') {
+                        if deferred {
                             needed.insert(name.clone());
                         }
                         mounted_mods.push(name.clone());
@@ -745,7 +748,13 @@ impl Workspace {
                 }
             }
         }
-        self.take_leave(|key| drawn.contains(key) || kept.contains(key));
+        let stays = |key: &str| drawn.contains(key) || kept.contains(key);
+        // A message can change an instance and close it, as sending a field's
+        // words clears it: opened again, it starts from that last state.
+        if self.instances.keys().any(|key| !stays(key)) {
+            self.save();
+        }
+        self.take_leave(stays);
         self.instances.retain(|key, mount| {
             let keep = drawn.contains(key) || kept.contains(key);
             if !keep {

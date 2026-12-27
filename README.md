@@ -422,6 +422,7 @@ keep = ["terminal"]              # built-in mods it shows; it brings the rest
 requires = ["owner/repo@v1"]     # packages it installs with it, or "../shared"
 version = "1.0.0"                # its version, for its bundle and updates
 updates = "owner/my-app"         # the GitHub repository it is released from
+on_mount = ["window-*"]          # mods to load only once a view shows them
 ```
 
 With `updates`, the app menu gets **Check for Updates…**, which offers the
@@ -637,6 +638,13 @@ feedback, shows at once.
       <img src="docs/screenshots/apps/cutaway.png" alt="Cutaway: an agent chat on the left, the preview and its shots on the right, and a timeline of captions, titles, B-roll, camera, voice and music below">
       <br>
       <sub><b>Cutaway</b> (<code>cutaway</code>): an agent-first video editor. Tell the assistant what to make and it cuts the edit on a multitrack timeline (<code>ui.tracks</code>) you can always change by hand, through the <code>edit</code> provider; View switches between Talk and Edit layouts. Its assistant needs Claude Code, Codex or Gemini, signed in.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/apps/kiln.png" alt="Kiln: a grid of about eight hundred live sandboxes over a chart and a table on the left, an issue board with Todo, In Progress and Done on the right">
+      <br>
+      <sub><b>Kiln</b> (<code>kiln</code>): sandboxes for coding agents, live, a square for each, beside the issue board those agents work through, whose cards move by themselves. Simulated data.</sub>
     </td>
   </tr>
 </table>

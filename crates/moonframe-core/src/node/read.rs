@@ -4,6 +4,7 @@
 
 // keep-sorted start
 mod blocking;
+mod cells;
 mod common;
 mod confined;
 mod content;
@@ -16,6 +17,7 @@ mod input;
 mod layout;
 mod list_scroll;
 mod luau_mount;
+mod machine;
 mod map;
 mod pointer;
 mod reuse;
@@ -234,6 +236,7 @@ pub(crate) fn element_keys() -> Vec<(&'static str, &'static [&'static [&'static 
                 Element::Image => of::<Image>(),
                 Element::Line => of::<Line>(),
                 Element::Paths => of::<Paths>(),
+                Element::Cells => of::<Cells>(),
                 Element::RevisionTimeline => of::<RevisionTimeline>(),
                 Element::Hatch => of::<Hatch>(),
                 Element::Map => of::<Map>(),
@@ -241,6 +244,7 @@ pub(crate) fn element_keys() -> Vec<(&'static str, &'static [&'static [&'static 
                 Element::Browser => of::<Browser>(),
                 Element::Document => of::<Document>(),
                 Element::Video => of::<Video>(),
+                Element::Machine => of::<Machine>(),
                 Element::View => of::<View>(),
                 Element::Luau => of::<LuauMount>(),
                 Element::Input => of::<Input>(),
@@ -316,6 +320,7 @@ impl Tree<'_> {
             Element::Image => Node::Image(self.build(kind, value, &cx)?),
             Element::Line => Node::Line(self.build(kind, value, &cx)?),
             Element::Paths => Node::Paths(self.build(kind, value, &cx)?),
+            Element::Cells => Node::Cells(self.build(kind, value, &cx)?),
             Element::RevisionTimeline => Node::RevisionTimeline(self.build(kind, value, &cx)?),
             Element::Hatch => Node::Hatch(self.build(kind, value, &cx)?),
             Element::Map => Node::Map(self.build(kind, value, &cx)?),
@@ -323,6 +328,7 @@ impl Tree<'_> {
             Element::Browser => Node::Browser(self.build(kind, value, &cx)?),
             Element::Document => Node::Document(self.build(kind, value, &cx)?),
             Element::Video => Node::Video(self.build(kind, value, &cx)?),
+            Element::Machine => Node::Machine(self.build(kind, value, &cx)?),
             Element::View => Node::View(self.build(kind, value, &cx)?),
             Element::Luau => Node::Luau(self.build(kind, value, &cx)?),
             Element::Input => Node::Input(self.build(kind, value, &cx)?),

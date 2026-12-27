@@ -113,6 +113,12 @@ impl Entry {
             user.join(DIR).join(id)
         }
     }
+
+    /// Only says that the user turned off a plugin that ships on: there is
+    /// no copy of it. An older Moonframe reads it as a package that is off.
+    fn only_off(&self, user: &Path, id: &str) -> bool {
+        self.bundled && !self.enabled && !self.folder(user, id).is_dir()
+    }
 }
 
 impl List {
@@ -235,6 +241,17 @@ pub fn package_folders(user: &Path) -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The folders used in place as packages in `user` and enabled, apps left
+/// out: a mod someone develops, or one an app ships beside it.
+pub fn linked_folders(user: &Path) -> Vec<PathBuf> {
+    let list = List::read(user).unwrap_or_default();
+    let linked = (list.package.into_values()).filter(|entry| entry.link && entry.enabled);
+    linked
+        .map(|entry| PathBuf::from(entry.url))
+        .filter(|folder| matches!(App::read(folder), Ok(None)))
+        .collect()
 }
 
 pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer>) {
@@ -431,7 +448,7 @@ const GATED: &[(&str, &str, &[&str])] = &[
     ),
     (
         "memories",
-        include_str!("../../../apps/simple/providers/memories/provider.toml"),
+        include_str!("../../../examples/plugins/memories/providers/memories/provider.toml"),
         &["managers"],
     ),
     (

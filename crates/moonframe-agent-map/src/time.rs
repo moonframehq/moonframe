@@ -97,6 +97,15 @@ pub fn bars(
     out
 }
 
+/// How long playing takes at its usual speed, however many days it shows.
+pub(crate) const PLAY: f64 = 60.0;
+
+/// How far of `span` the playhead goes in `seconds`, at `speed` times the
+/// usual.
+pub fn played(span: i64, seconds: f64, speed: f64) -> i64 {
+    (span as f64 * seconds * speed / PLAY) as i64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +144,12 @@ mod tests {
         assert_eq!(bars[1], [0.5, 1.0]);
         assert_eq!(bars[2], [0.0, 1.0]);
         assert_eq!(bars[9], [1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_minute_plays_all_of_it_and_speed_divides_that() {
+        assert_eq!(played(172_800_000, 60.0, 1.0), 172_800_000);
+        assert_eq!(played(172_800_000, 6.0, 10.0), 172_800_000);
+        assert_eq!(played(60_000, 1.0, 2.0), 2000);
     }
 }

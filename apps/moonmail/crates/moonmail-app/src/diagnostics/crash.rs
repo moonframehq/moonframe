@@ -7,7 +7,6 @@
 use {
     super::{Profile, file_timestamp, prune_reports, redact::Redactor, write_private_file},
     std::{
-        backtrace::Backtrace,
         fmt::Write as _,
         fs, io,
         panic::PanicHookInfo,
@@ -71,7 +70,7 @@ fn format_panic_report(
         .map_or_else(|| "unknown".to_owned(), ToString::to_string);
     let thread = std::thread::current();
     let thread_name = thread.name().unwrap_or("unnamed");
-    let backtrace = Backtrace::force_capture().to_string();
+    let backtrace = moonframe::crash_trace();
 
     build_report(
         context,

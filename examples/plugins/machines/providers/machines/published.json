@@ -1,0 +1,16 @@
+{
+  "available": true,
+  "slots": "1 of 29 in use, 28 available",
+  "machines": [
+    {
+      "name": "default",
+      "state": "running",
+      "cpus": 4,
+      "memory": 4,
+      "display": "2560x1600",
+      "disk": 13.9,
+      "reservation": "unreserved",
+      "reserved": false
+    }
+  ]
+}

@@ -46,12 +46,13 @@ mod worker;
 pub(crate) use past::Past;
 
 use {
-    crate::{Chats, State, lock, now_ms, place, recording},
+    crate::{Chat, Chats, State, lock, now_ms, place, recording},
     chrono::Local,
     db::{Db, Record},
     herdr_chat_protocol::{Change, EntryKind, ServerMessage, Transcript},
     moonframe_providers::{Handle, Origin},
     past::Stands,
+    said::Said,
     save::{When, Words},
     serde_json::{Value, json},
     std::{
@@ -161,6 +162,8 @@ struct Wake {
 pub(crate) struct History {
     /// None without a history.
     jobs: Option<Sender<Job>>,
+    /// The app keeps one, whether or not it could be opened.
+    wanted: bool,
     /// `app.chat.history`.
     pub(crate) shared: Value,
     /// What the user sees in each window.
@@ -182,6 +185,9 @@ pub(crate) struct History {
     failing: bool,
     /// Later than the time in the id of any chat the history had at launch.
     pub(crate) ids_from: u64,
+    /// What was said in the chats shown at the last launch, until they are
+    /// back.
+    ahead: Vec<(String, Vec<Said>)>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -200,6 +206,16 @@ impl History {
         if let Some(jobs) = &self.jobs {
             let _ = jobs.send(job);
         }
+    }
+
+    /// There should be one and there is none: which chats exist is not known.
+    pub(crate) fn is_missing(&self) -> bool {
+        self.wanted && !self.on()
+    }
+
+    /// Has `ask` answered from the database's thread.
+    pub(crate) fn ask(&self, ask: Ask) {
+        self.send(Job::Ask(ask));
     }
 
     /// The mod of a window shows `chat` now, or none.
@@ -416,6 +432,7 @@ impl Chats {
             return Some(Vec::new());
         };
         let mut state = lock(&self.state);
+        state.history.wanted = true;
         let opened = Db::open(&store.with_extension("sqlite"))
             .and_then(|db| Ok((db.summary()?, db.cwds()?, db.ids_from()?, db)));
         let (summary, cwds, ids_from, db) = match opened {
@@ -430,6 +447,14 @@ impl Chats {
                 return None;
             },
         };
+        // The app opens on these: read before anything is shared, so that its
+        // first frame has them, whatever their agents take to start.
+        for id in state.shown.ids().to_vec() {
+            match db.said(&id) {
+                Ok(words) => state.history.ahead.push((id, words)),
+                Err(error) => tracing::warn!("chat: what was said is read later: {error}"),
+            }
+        }
         let (jobs, asked) = mpsc::channel();
         let worker = worker::Worker {
             db,
@@ -543,7 +568,7 @@ impl Chats {
             && let Some(id) = named
             && state.chats.iter().any(|chat| chat.id == id)
         {
-            state.shown.show(id);
+            state.show(id);
             state.fill(id);
             drop(state);
             if message.get("wake") == Some(&Value::Bool(true)) {
@@ -559,6 +584,20 @@ impl Chats {
 }
 
 impl State {
+    /// A view shows the chat `id` now, and the next launch opens on it.
+    pub(crate) fn show(&mut self, id: &str) {
+        self.unsaved |= self.shown.show(id);
+    }
+
+    /// Shows in `chat`, back from the last launch, what was read of it as the
+    /// history opened.
+    pub(crate) fn recall_ahead(&mut self, chat: &mut Chat) {
+        let ahead = &mut self.history.ahead;
+        if let Some(at) = ahead.iter().position(|(id, _)| *id == chat.id) {
+            chat.recall(ahead.swap_remove(at).1);
+        }
+    }
+
     /// Has all that was said in the chat `id` shown, where its agent may tell
     /// less.
     pub(crate) fn fill(&self, id: &str) {

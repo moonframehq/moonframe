@@ -23,10 +23,18 @@ use {
 // keep-sorted start
 mod bundled;
 mod icon;
+mod on;
+mod rivals;
 // keep-sorted end
 
 pub(super) use bundled::refresh;
-pub use {bundled::bundled, icon::OwnIcon};
+pub(crate) use on::{layers, named, turn};
+pub use {
+    bundled::bundled,
+    icon::OwnIcon,
+    on::{installed_with, set_enabled_with},
+    rivals::{Meets, Rival, rivals},
+};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";
@@ -230,6 +238,9 @@ pub struct Plugin {
     pub link: bool,
     /// The app requires it, so it is not the user's to take away here.
     pub needed: bool,
+    /// The app ships it turned on, and it runs from there: the user turns
+    /// it off, and there is nothing to remove.
+    pub shipped_on: bool,
     /// Why it does not load, if it does not.
     pub problem: Option<String>,
     /// The mods it brings, by the names they run under.
@@ -249,6 +260,7 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
             enabled: package.enabled,
             link: package.link,
             needed: needed.contains(&package.id),
+            shipped_on: false,
             folder: std::path::absolute(&package.folder).unwrap_or_else(|_| package.folder.clone()),
             icon: OwnIcon::read(&package.folder)
                 .inspect_err(|problem| tracing::warn!("{}: {problem}", package.id))
@@ -338,31 +350,34 @@ fn alone<T>(own: &Path, change: impl FnOnce() -> Result<T, String>) -> Result<T,
 /// `shipped` folders (see [`super::writers_over`]). `ask` is given a
 /// line for each thing the package asks to do beyond Luau in the app's
 /// window, as [`super::approve`] prints them, and answers whether it may;
-/// nothing is asked of a package that needs none.
-pub fn install(
+/// nothing is asked of a package that needs none. `meets` is asked next, and
+/// nothing is installed before both answers.
+pub fn install_with(
     own: &Path,
     shipped: &[PathBuf],
     listing: &Listing,
     ask: &dyn Fn(Vec<String>) -> bool,
+    meets: &Meets,
 ) -> Result<(), String> {
     if let Some(folder) = &listing.bundled {
-        return bundled::install(own, shipped, &listing.repository, folder, ask);
+        return bundled::install(own, shipped, &listing.repository, folder, ask, meets);
     }
     listing.check()?;
     let source = format!("{}@{}", listing.id(), listing.commit);
-    install_from(own, shipped, &source, false, ask)
+    install_from(own, shipped, &source, false, ask, meets)
 }
 
 /// Installs the plugin at `address`, any repository `moonframe mod install`
 /// takes. Nobody reviewed it, so `ask` is always asked, with no lines when
 /// the package needs nothing beyond the app's window.
-pub fn install_address(
+pub fn install_address_with(
     own: &Path,
     shipped: &[PathBuf],
     address: &str,
     ask: &dyn Fn(Vec<String>) -> bool,
+    meets: &Meets,
 ) -> Result<(), String> {
-    install_from(own, shipped, address, true, ask)
+    install_from(own, shipped, address, true, ask, meets)
 }
 
 fn install_from(
@@ -371,8 +386,10 @@ fn install_from(
     source: &str,
     always: bool,
     ask: &dyn Fn(Vec<String>) -> bool,
+    meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
+        let id = super::source_id(source)?;
         let writers = super::writers_over(own, shipped);
         super::install(own, source, &|contents| {
             debug_assert_eq!(contents.asking, Asking::Fresh);
@@ -383,6 +400,7 @@ fn install_from(
             if (always || !asks.is_empty()) && !ask(asks) {
                 return Err(DECLINED.to_owned());
             }
+            meets.agree(own, &id, contents)?;
             super::replaced::keep(contents, own, &writers)?;
             // Every capability was on the list the user just allowed.
             super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
@@ -455,6 +473,34 @@ pub fn set_enabled(own: &Path, id: &str, enabled: bool) -> Result<(), String> {
         super::set_enabled(own, id, enabled).map(drop)
     })
 }
+
+/// [`install_with`], beside whatever is on.
+#[cfg(test)]
+fn install(
+    own: &Path,
+    shipped: &[PathBuf],
+    listing: &Listing,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    install_with(own, shipped, listing, ask, &ANY)
+}
+
+/// [`install_address_with`], beside whatever is on.
+#[cfg(test)]
+pub(super) fn install_address(
+    own: &Path,
+    shipped: &[PathBuf],
+    address: &str,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    install_address_with(own, shipped, address, ask, &ANY)
+}
+
+#[cfg(test)]
+const ANY: Meets = Meets {
+    on: &[],
+    ask: &|_| true,
+};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

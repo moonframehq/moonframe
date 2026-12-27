@@ -16,6 +16,7 @@ mod causal_query;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod causal_tests;
+mod cells;
 mod document;
 mod embed;
 mod ends;
@@ -29,6 +30,7 @@ mod layout_constraints;
 mod layout_hit;
 mod list_scroll;
 mod luau_mount;
+mod machine;
 mod map;
 mod pointer;
 mod read;
@@ -44,10 +46,10 @@ mod width;
 // keep-sorted end
 
 pub use {
-    blocking::*, causal::*, document::*, embed::*, ends::*, font_size::*, gesture::*, icon::*,
-    input::*, instance::*, layout::*, layout_constraints::*, layout_hit::LayoutHit, list_scroll::*,
-    luau_mount::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
-    style_provenance::*, tokens::*, transition::*, video::*, width::WidthDecision,
+    blocking::*, causal::*, cells::*, document::*, embed::*, ends::*, font_size::*, gesture::*,
+    icon::*, input::*, instance::*, layout::*, layout_constraints::*, layout_hit::LayoutHit,
+    list_scroll::*, luau_mount::*, machine::*, map::*, pointer::*, revision_timeline::*, rows::*,
+    snapshot::*, style_provenance::*, tokens::*, transition::*, video::*, width::WidthDecision,
 };
 
 pub(crate) use read::{
@@ -67,6 +69,8 @@ pub enum Node {
     Image(Image),
     Line(Line),
     Paths(Paths),
+    /// Many small squares, a letter each.
+    Cells(Cells),
     RevisionTimeline(RevisionTimeline),
     Hatch(Hatch),
     /// A street map from a tile provider, with pins and routes.
@@ -77,6 +81,8 @@ pub enum Node {
     Document(Document),
     /// Frames from another process, from a ring in shared memory.
     Video(Video),
+    /// A Sheprd virtual machine's screen, live.
+    Machine(Machine),
     /// A view the app writes in Rust, by name.
     View(View),
     /// A Luau component run from source text, on a worker thread.

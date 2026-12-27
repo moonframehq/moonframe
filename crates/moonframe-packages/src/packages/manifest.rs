@@ -39,6 +39,10 @@ pub(super) struct Plugin {
     /// What it asks to do with the app's chats (see [`super::permissions`]).
     #[serde(default)]
     pub(super) permissions: Vec<String>,
+    /// The jobs it does that one plugin is enough for, such as `memory`
+    /// (see [`super::plugins::rivals`]).
+    #[serde(default)]
+    pub(super) provides: Vec<String>,
 }
 
 impl ManifestFile {
@@ -68,7 +72,16 @@ impl ManifestFile {
 
 /// The `[plugin]` metadata of the package in `folder`, if it has one.
 pub(super) fn plugin(folder: &Path) -> Result<Option<Plugin>, String> {
-    Ok(ManifestFile::read(folder)?.and_then(|file| file.plugin))
+    let plugin = ManifestFile::read(folder)?.and_then(|file| file.plugin);
+    let jobs = plugin.iter().flat_map(|plugin| &plugin.provides);
+    if let Some(job) = jobs.into_iter().find(|job| !valid_name(job)) {
+        return Err(format!(
+            "{}: provides: `{}` is not a name of a-z, 0-9, - and _",
+            folder.join(MANIFEST).display(),
+            printable(job)
+        ));
+    }
+    Ok(plugin)
 }
 
 /// The permissions the plugin in `folder` names, as written.
@@ -96,13 +109,22 @@ pub struct App {
     /// Boolean preferences this app accepts from the config command.
     #[serde(default)]
     pub(crate) config: Vec<String>,
+    /// Its mods that load only as they are first used, by name or by how
+    /// their names start (`window-*`): those it shows as instances only.
+    #[serde(default)]
+    pub(crate) on_mount: Vec<String>,
     /// Packages it needs, as `moonframe mod install` takes them.
     #[serde(default)]
     pub requires: Vec<String>,
-    /// Optional plugins it ships with, off by default in Plugins…: `./` or
-    /// `../` paths inside its repository.
+    /// Optional plugins it ships with, off by default in Plugins… unless
+    /// `plugins_on` names them: `./` or `../` paths inside its repository.
     #[serde(default)]
     pub plugins: Vec<String>,
+    /// Those of `plugins`, by their folder's name, that are on until the
+    /// user turns them off: they run where they ship, so they change with
+    /// the app, and nothing is installed or asked.
+    #[serde(default)]
+    pub plugins_on: Vec<String>,
     /// Its version (`1.2.0`): the About panel's, a bundle's, and the one
     /// Check for Updates compares with its releases.
     #[serde(default)]
@@ -123,6 +145,16 @@ pub struct App {
 }
 
 impl App {
+    /// The paths in `plugins` that `plugins_on` turns on, which run without
+    /// the user installing them: reviewed with the app.
+    pub(crate) fn plugins_that_are_on(&self) -> impl Iterator<Item = &String> {
+        self.plugins.iter().filter(|source| {
+            Path::new(source.trim())
+                .file_name()
+                .is_some_and(|name| self.plugins_on.iter().any(|one| name == one.as_str()))
+        })
+    }
+
     /// The `[app]` of the package in `folder`, if it is an app.
     pub fn read(folder: &Path) -> Result<Option<Self>, String> {
         let path = folder.join(MANIFEST);

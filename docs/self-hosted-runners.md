@@ -24,8 +24,8 @@ of runner labels:
 ["self-hosted", "macOS", "ARM64", "tart"]
 ```
 
-The `changes` job picks the runners once per run, and `checks`, `rune`,
-`desktop`, `smoke` (Load affected products), the `features` shards, and
+The `changes` job picks the runners once per run, and `checks`,
+`checks-slow` (ARM Linux and Windows), `rune`, `desktop`, `smoke` (Load affected products), the `features` shards, and
 the apps' test legs in `products.yml` read them: the `macos-15` legs go to
 runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs
 to `CI_LINUX_ARM_RUNNER`, and the `ubuntu-24.04` legs to `CI_LINUX_RUNNER`.
@@ -92,6 +92,10 @@ variable is set:
   quietly taking forks' work. Installing it belongs in the runners'
   provisioning (herdr-gpui's `scripts/ci-runners/runners.sh`), and a change
   to the hook means copying it to every runner.
+  On a Mac shared with Sheprd's runner, herdr-gpui's
+  `scripts/ci-runners/macos/install-job-slot.sh` adds a wait for the Mac's
+  one build slot after the hook's own checks. The cleanup accepts those exact
+  lines too; run the installer again after copying a new hook there.
 - **Approval for every outside contributor.** Settings > Actions > General
   > "Require approval for all external contributors", so no fork's run
   starts unseen.
@@ -128,9 +132,12 @@ The Mac minis' Tart VMs are managed from herdr-gpui
 - Keep the cache's `AWS_*` keys out of the runner's `.env`: jobs inherit
   it, and a tool that finds AWS credentials may act on them (pi then picks
   an Amazon Bedrock model, failing Pilot's test). `RUSTC_WRAPPER` names
-  `~/.local/bin/sccache-wrap`, a copy of `scripts/ci-sccache-wrap.sh`, on
-  macOS and Linux: it loads the keys and runs `sccache`, or the compiler
-  itself while the cache does not answer.
+  `~/.local/lib/sccache-wrap/sccache`, a copy of
+  `scripts/ci-sccache-wrap.sh`, on macOS and Linux: it loads the keys and
+  runs the real `sccache`, or the compiler itself while the cache does not
+  answer. The file must be named `sccache`: the `cc` crate, which build
+  scripts compile C and C++ with, uses `RUSTC_WRAPPER` only under that name,
+  so as `sccache-wrap` it cached Rust alone.
 - The keys and the cache's address are in `~/.config/sccache-aws.env` (mode
   600): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `SCCACHE_ENDPOINT`.
   Name the cache by its host name, not its IP, which changes with the

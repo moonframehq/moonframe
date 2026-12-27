@@ -467,6 +467,12 @@ fn compiled(source: &str) -> Option<Compiled> {
     Some(Compiled { source, bytecode })
 }
 
+/// Compiles `source` now, so that running it later on this thread, or on
+/// one its [`PreviewCache`] is installed in, does not.
+pub(crate) fn compile(source: &str) {
+    let _ = compiled(source);
+}
+
 #[cfg(test)]
 pub(crate) fn clear_compiled_cache() {
     COMPILED.with_borrow_mut(|cache| {

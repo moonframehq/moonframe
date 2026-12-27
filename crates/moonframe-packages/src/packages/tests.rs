@@ -834,6 +834,18 @@ fn an_app_requires_only_what_ships_in_its_repository() {
     ] {
         assert!(beside(Some(&app), bad).is_err(), "{bad}");
     }
+    // So it does from a worktree, whose `.git` is a file.
+    let tree = dir.path().join("tree");
+    run_git(&mono, &[
+        "worktree",
+        "add",
+        "--quiet",
+        tree.to_str().unwrap(),
+    ]);
+    let projects = tree.join("examples/projects").canonicalize().unwrap();
+    let app = tree.join("examples/pi");
+    assert_eq!(beside(Some(&app), "../projects").unwrap(), Some(projects));
+    assert!(beside(Some(&app), "../../../mono/examples/projects").is_err());
     // Outside a repository, the app's own folder is the bound.
     let loose = dir.path().join("loose/app");
     fs::create_dir_all(&loose).unwrap();

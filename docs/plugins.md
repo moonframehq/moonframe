@@ -12,7 +12,8 @@ app you are in.
   author's name opens its repository.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
-  removed.
+  removed. Neither can a plugin that comes with the app turned on, such as
+  [Memories](../examples/plugins/memories) in Simple: turn it off instead.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the
@@ -42,8 +43,11 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `activity` | | an app in the activity bar, over the whole window |
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
+| `header` | | an icon in the header, or a line of its plugins menu |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
+| `home` | | the top of Home |
+| `chat` | | right over the message box of the chat shown: `shell/panel-chat` if it has one, else `current` of `simple/chats` |
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
@@ -107,6 +111,43 @@ line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
 
+An agent can build one for you: Simple's Settings, under General, installs a skill that
+teaches Claude Code, Codex and others how.
+
+## An icon in Simple's header
+
+A mod with `region = "header"` is a line in the menu of the header's plugins
+button, and an icon beside it once the user pins it there. Either opens its
+panel, which is all the mod draws: Simple draws the icon and the popover.
+
+```lua
+return mod {
+	region = "header",
+	tab = { title = "Snippets", icon = "code", props = { width = 360, room = { width = 680, height = 560 } } },
+	subscribe = { "simple/header-open" },
+	update = function(state, msg)
+		if type(msg) == "table" and msg.topic == "simple/header-open" then
+			state.open = msg.value == "snippets" -- this mod's folder
+		end
+		return state, nil
+	end,
+	view = function(state)
+		return if state.open then ui.text "Three snippets" else ui.row { width = 0 }
+	end,
+}
+```
+
+- `props` is optional: how wide the panel is (200 to 480), and the size the app's
+  window grows to, at least, for it to fit.
+- `simple/header-open` says which mod's panel shows, or `false`.
+- To say how it stands, publish on `simple/header/<mod>`: `{ dot = true }` marks
+  the icon, `text = "2 to review"` shows in the menu (24 characters),
+  `quiet = true` leaves a pinned icon out while there is nothing to open, and a
+  new number as `close` closes the panel.
+
+[Memories](../examples/plugins/memories) is one. To replace it, turn it off and
+install yours: while it is on, no plugin takes the place of its mod.
+
 ## Your chats
 
 In an app with chats, such as Simple, a plugin sees the list of them: titles,
@@ -117,12 +158,16 @@ said in them, unless you allow it as you install it:
 |---|---|---|
 | `chats.read` | Read your chats: what you and your agents write, and what their tools do. It could send them to a website. | `app.chat` whole |
 | `chats.suggest` | Put messages in the chat's box for you to send. It cannot send them. | `app:suggest` |
+| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them, and could send it to a website. | `agents.tools` |
+| `chats.brief` | Tell the agent of each new chat something before your first message, which may change how it works. | `app:brief` |
+| `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
+| `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 
 An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
 `~/.config/moonframe` (`profiles/simple` for Simple). It counts at once.
 
-No plugin can send a message, answer an agent's question, change a chat's mode
+No plugin can send a message in a chat you have, answer an agent's question, change a chat's mode
 or hide text in a message. Its components can't take the place of the app's
 either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
@@ -141,7 +186,7 @@ Put a `moonframe.toml` at the root of the package:
 permissions = ["chats.read", "chats.suggest"]
 ```
 
-Ask for what you use: most plugins need neither. Work without them too, as the
+Ask for what you use: most plugins need none. Work without them too, as the
 user may turn one off:
 
 - `app.chat.list_only` is `true` while the mod gets only the list. Each chat has
@@ -149,8 +194,9 @@ user may turn one off:
   `asks` (`"question"` or `"permission"` while it waits, never what) and
   `unread` (its turn ended while no window showed it), and a `view` with
   `title`, `status`, `newest`, `since_ms` and `pull_requests`.
-- With `chats.read`, set `guarded = true` on your mod, so no other mod can ask it
-  for what it read.
+- With any of these permissions, set `guarded = true` on your mod, so no other mod
+  can ask it for what it read or have it act. In a plugin of several mods that
+  message each other, set `guarded = "package"` on each: then only they can.
 
 To suggest a message, send this from `update`:
 
@@ -167,6 +213,106 @@ return state, { { to = "app:suggest", msg = {
   one with characters that can't be seen, is refused, not cut.
 - `reply` comes back with `ok`, and `error` when it was refused. Without
   `reply`, a refusal is your mod's error.
+
+To start a chat, send `app:start-chat` from the `update` your control's click, or
+Enter in your field, set off:
+
+```lua
+return state, { { to = "app:start-chat", msg = {
+	text = `Plan {trip} with me`,
+	reply = { msg = "started" }, -- optional, as above
+} } }
+```
+
+- The app shows a new chat and sends `text` as its first message. The limits of
+  `app:suggest` hold.
+- Only a click or that Enter in your own mod counts, and each starts one chat.
+  Typing, a shortcut, a timer, a topic, a provider's answer or another mod's
+  message is refused.
+- A mod that lets agents use its view (`agents = true`) can't: a click there may
+  be an agent's.
+
+To keep a chat, send `app:keep-chat` `{ chat = "<id>", on = true, reply? }`, and
+`on = false` to let it go. The user still deletes it when they want. Say it again
+from `init`: turned off or removed, a plugin keeps none. One keeps 100 at most.
+
+[Crew](../examples/plugins/crew) uses both.
+
+## Tools for agents
+
+With `chats.tools`, a mod gives the agents in chats tools of its own, and with
+`chats.brief` it tells each new chat something first. A plugin that remembers
+things for the user needs both:
+
+```lua
+return mod {
+	guarded = true, -- no other mod can pass for an agent
+	agents = {
+		tools = {
+			{
+				name = "recall",
+				about = "Search what the user told agents before. Use it before asking them.",
+				reads = true,
+				takes = { query = "A few plain words" },
+			},
+		},
+	},
+	init = function(previous)
+		return previous or { notes = {} }, {
+			{ to = "app:brief", msg = { text = "Use `recall` before you ask what the user may have said." } },
+		}
+	end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.tool == "recall" then
+			local found = {}
+			for _, note in state.notes do
+				if string.find(note, msg.args.query, 1, true) then
+					table.insert(found, note)
+				end
+			end
+			local text = if #found > 0 then table.concat(found, "\n") else "Nothing."
+			return state, { { to = "app:answer", msg = { call = msg.call, text = text } } }
+		end
+		return state, nil
+	end,
+	view = function()
+		return ui.row {}
+	end,
+}
+```
+
+- An agent sees each tool under the mod's name (`plugin-<mod>`), and asks the
+  user before a call as it does for any tool. `asks = true` has the app ask each
+  time too, in a dialog: for what deletes, sends or spends.
+- `takes` names what the agent passes: words saying what it is, or `{ about =
+  "...", type = "number", optional = true }`. The app refuses anything else.
+- Every chat pays for what your tools say of themselves: a mod gives up to 20,
+  each taking up to 16 values, with 8000 characters in all their names and
+  descriptions. More is your mod's error. The mods of one plugin share these
+  limits, and the brief's: those past them, by name, give none.
+- Answer within a minute, with `text` (up to 32 KB) or `error`. The answer may
+  come later than the call, once your provider has one.
+- The mod itself is asked, never a copy of it a panel mounts. A chat has the
+  tools there were as it started.
+- The brief is up to 4000 characters, and every new chat pays for them. Send it
+  again to change it, or `{}` to take it back. A new chat hears the front window's,
+  as your mod runs in each on its own. The app forgets it as it closes,
+  so send it from `init`.
+- Chats on another computer get neither.
+
+### One of a kind
+
+A plugin that does a job one is enough for says so:
+
+```toml
+[plugin]
+provides = ["memory"]
+```
+
+As the user installs or turns on a second one, the app says which is on already
+and asks whether to use only the new one, or keep both. The new one does not run
+before they answer. [Memories](../examples/plugins/memories)
+provides `memory`.
 
 ## The time
 

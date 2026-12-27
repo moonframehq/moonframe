@@ -11,12 +11,14 @@ mod anchor;
 mod browser;
 pub(crate) mod cached;
 mod carry;
+mod cells;
 mod confined;
 mod divider;
 mod document;
 mod elements;
 mod ends;
 mod extras;
+mod fit;
 mod floating;
 mod focus_keys;
 mod gallery;
@@ -26,6 +28,8 @@ mod keyed;
 mod layered;
 mod list;
 mod luau_mount;
+#[cfg_attr(not(feature = "machine"), path = "render/machine_left_out.rs")]
+mod machine;
 #[cfg_attr(not(feature = "map"), path = "render/map_left_out.rs")]
 mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
@@ -91,7 +95,7 @@ pub(crate) use divider::kept as dividers_kept;
 pub(crate) use viewer::forget_window;
 pub(crate) use {
     carry::cancel as cancel_carry,
-    confined::{confine, flatten, unconfine},
+    confined::{area, confine, flatten, unconfine},
     divider::{
         closed as dividers_closed, frame_drawn as dividers_drawn, keystroke as divider_keystroke,
     },
@@ -163,6 +167,8 @@ pub(crate) struct KeyLayer {
     /// It blocks the window behind (a backdrop), so a terminal there gets
     /// no keys while it is open.
     pub(crate) modal: bool,
+    /// For a popover a `fit` row may leave out: whether this frame shows it.
+    pub(crate) shown: Option<Rc<Cell<bool>>>,
 }
 
 /// What a click outside an open popover sends, and the layer it is in.
@@ -242,7 +248,7 @@ impl<'w> Place<'w> {
                 },
                 action => action.clone(),
             };
-            this.dispatch(&owner, &action, window, cx)
+            this.press(&owner, &action, window, cx)
         })
     }
 }
@@ -321,6 +327,9 @@ pub(crate) struct Painter<'w, 'm> {
     /// Drawing inside a `drag = true` stack: controls cover it, so a press
     /// on one is a click and not the start of a window move.
     in_drag: bool,
+    /// Drawing inside a `fit` row, which may leave out what is drawn: a
+    /// popover there keeps its layers with it.
+    in_fit: bool,
     /// The pages browsers show; none in previews.
     browsers: Option<&'m mut Browsers>,
     /// The app's own views; none in previews.
@@ -409,6 +418,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             inputs: inputs.clone(),
             preview: false,
             in_drag: false,
+            in_fit: false,
             browsers: None,
             views: None,
             last_keyed: None,
@@ -516,26 +526,10 @@ impl<'w, 'm> Painter<'w, 'm> {
             .into_iter()
             .enumerate()
             .map(|(index, backdrop)| {
-                let action = Action::Send {
-                    to: backdrop.to,
-                    msg: backdrop.msg,
-                };
-                let owner = backdrop.owner.to_owned();
+                let priority = backdrop.priority;
+                let layer = backdrop.layer(("popover-backdrop", index), cx);
                 // Under the popover's content, over the rest of its layer.
-                confined::deferred(
-                    div()
-                        .id(("popover-backdrop", index))
-                        .absolute()
-                        .inset_0()
-                        .occlude()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                                this.dispatch(&owner, &action, window, cx)
-                            }),
-                        ),
-                )
-                .with_priority(backdrop.priority)
+                confined::deferred(layer.absolute().inset_0()).with_priority(priority)
             })
             .collect();
         let overlays = std::mem::take(&mut self.overlays).into_iter().flatten();
@@ -698,12 +692,7 @@ impl<'w, 'm> Painter<'w, 'm> {
     fn folder(&self, owner: &str) -> Option<&'w Path> {
         let source = match self.workspace.slot(owner) {
             Some(slot) => slot.source(),
-            None => self
-                .workspace
-                .components()
-                .iter()
-                .find(|component| component.name == owner)
-                .map(|component| component.path.as_path()),
+            None => self.workspace.component_path(owner),
         };
         source.and_then(Path::parent)
     }
@@ -852,6 +841,7 @@ fn draw_node<'w>(
         Node::Image(image) => image.draw(painter, place, cx),
         Node::Line(line) => line.draw(painter, place, cx),
         Node::Paths(paths) => paths.draw(painter, place, cx),
+        Node::Cells(cells) => cells.draw(painter, place, cx),
         Node::RevisionTimeline(timeline) => timeline.draw(painter, place, cx),
         Node::Hatch(hatch) => hatch.draw(painter, place, cx),
         Node::Map(map) => map.draw(painter, place, cx),
@@ -859,6 +849,7 @@ fn draw_node<'w>(
         Node::Browser(browser) => browser.draw(painter, place, cx),
         Node::Document(document) => document.draw(painter, place, cx),
         Node::Video(video) => video.draw(painter, place, cx),
+        Node::Machine(machine) => machine.draw(painter, place, cx),
         Node::View(view) => view.draw(painter, place, cx),
         Node::Luau(mount) => mount.draw(painter, place, cx),
         Node::Input(input) => input.draw(painter, place, cx),
