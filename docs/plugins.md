@@ -48,6 +48,8 @@ files as they are, whoever wrote them: what an agent may write is up to the
 chat's mode.
 
 - It cannot add a plugin from elsewhere, nor remove one.
+- It can change none while a plugin, or code of yours, is or holds a link to
+  another folder, or is too large to check: the app can't tell what would load.
 - `moonframe mod update` may replace what it changed, or stop on it. To keep
   your changes, `moonframe mod link` a copy of the plugin's folder.
 - Another app allows this with `agents = { plugins = true }` in its

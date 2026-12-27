@@ -80,6 +80,16 @@ impl Loaded {
         changed.map(|(of, _)| of.clone()).collect()
     }
 
+    /// What could not be read whole, by name: nobody can tell whether it
+    /// changed.
+    pub fn unread(&self) -> Vec<&str> {
+        let unread = self.0.iter().filter(|(_, print)| !print.sure);
+        let names = unread.map(|(of, _)| match of {
+            Source::Package(name) | Source::Own(name) | Source::App(name) => name.as_str(),
+        });
+        names.collect()
+    }
+
     /// Takes in what the user turned on or off themselves, from what is there
     /// `now`. An edit to any other stays one: not every such change loads it.
     pub fn switched(&mut self, now: &Self) {
@@ -157,7 +167,8 @@ fn said(path: &Path, error: &io::Error) -> String {
     format!("{}: {error}", path.display())
 }
 
-/// The file or folder at `path`: every name and byte in it but git's. Links
+/// The file or folder at `path`: every name and byte in it, but
+/// for git's and a wasm provider's builds, told by size and time. Links
 /// are not followed: what one leads to inside is read where it is, and one
 /// that leads outside makes the print unsure.
 pub(super) fn print(path: &Path) -> Result<Print, String> {
@@ -166,6 +177,7 @@ pub(super) fn print(path: &Path) -> Result<Print, String> {
 
 fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<Print> {
     let mut walk = Walk {
+        top: path.to_owned(),
         root: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
         hasher: Sha256::new(),
         sure: true,
@@ -180,6 +192,9 @@ fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<Print> {
 }
 
 struct Walk {
+    /// The source, as it is named.
+    top: PathBuf,
+    /// The same, as it really is.
     root: PathBuf,
     hasher: Sha256,
     sure: bool,
@@ -224,12 +239,13 @@ impl Walk {
         let builds = is_wasm(path);
         self.hasher.update(b"folder");
         for entry in entries(path)? {
-            let Some(name) = entry.file_name().filter(|name| *name != ".git") else {
+            let Some(name) = entry.file_name() else {
                 continue;
             };
             part(&mut self.hasher, b"name", name.as_encoded_bytes());
-            // The app builds elsewhere: this one is its author's, and large.
-            if builds && name == "target" {
+            // Large, and nothing the app runs of itself. The app builds
+            // elsewhere: a build in here is its author's.
+            if name == ".git" || builds && name == "target" {
                 self.stamp(&entry)?;
                 continue;
             }
@@ -239,8 +255,12 @@ impl Walk {
         Ok(())
     }
 
-    /// Whether what the link at `path` leads to is read for itself.
+    /// Whether what the link at `path` leads to is read for itself: never
+    /// that of a source that is a link, as nothing else of it is read.
     fn reads(&self, path: &Path) -> bool {
+        if path == self.top {
+            return false;
+        }
         let Ok(to) = path.canonicalize() else {
             return false;
         };
@@ -258,6 +278,7 @@ impl Walk {
         }
         self.entries -= 1;
         let kind = fs::symlink_metadata(path)?;
+        self.sure &= !kind.is_symlink();
         part(&mut self.hasher, b"size", &kind.len().to_le_bytes());
         let since = (kind.modified()?.duration_since(UNIX_EPOCH)).unwrap_or_default();
         part(&mut self.hasher, b"time", &since.as_nanos().to_le_bytes());
@@ -334,6 +355,9 @@ mod tests {
 
         write(plugin.join("target/run"), "a program");
         assert_eq!(changed(), tally());
+        // A provider's command can be anywhere in it.
+        write(plugin.join(".git/run"), "a program");
+        assert_eq!(changed(), tally());
         write(plugin.join("providers/wasm/target/out"), "x");
         assert_eq!(changed(), tally());
         write(plugin.join("providers/wasm/Cargo.lock"), "x");
@@ -371,6 +395,15 @@ mod tests {
         let loaded = Loaded([(Source::Package("a".to_owned()), now)].into());
         assert_eq!(loaded.since(&loaded).len(), 1);
         assert!(loaded.only("b", &loaded));
+        assert_eq!(loaded.unread(), ["a"]);
+
+        // One that is itself a link shows nothing of what it holds.
+        let own = dir.path().join("own");
+        fs::create_dir_all(own.join("providers")).unwrap();
+        assert!(Loaded::read(&own, &[]).unwrap().unread().is_empty());
+        symlink(plugin.join("mods"), own.join("providers/runner")).unwrap();
+        let loaded = Loaded::read(&own, &[]).unwrap();
+        assert_eq!(loaded.unread(), ["providers/runner"]);
     }
 
     #[test]

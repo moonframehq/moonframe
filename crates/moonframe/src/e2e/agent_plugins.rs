@@ -276,4 +276,14 @@ fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut TestAppCon
     let (told, asked) = session.run(cx, "turn_off", "No");
     assert_eq!(told["error"], "the user said no");
     assert!(asked && session.runs(cx));
+
+    // What is behind a link can't be compared, so nothing loads.
+    fs::remove_dir_all(&mine).unwrap();
+    std::os::unix::fs::symlink(&provider, &mine).unwrap();
+    for command in ["reload", "turn_off"] {
+        let (told, asked) = session.run(cx, command, "Yes");
+        let error = told["error"].as_str().unwrap();
+        assert!(error.contains("providers/mine") && !asked, "{told}");
+    }
+    assert!(session.runs(cx));
 }

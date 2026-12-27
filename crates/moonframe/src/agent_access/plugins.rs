@@ -170,8 +170,18 @@ impl Reach {
         })
     }
 
+    /// What there is to load; an error if any of it can't be read whole, as
+    /// then nobody can tell that what the user agreed to is what loads.
     fn read(&self) -> Result<Loaded, String> {
-        Loaded::read(&self.own, &self.folders.shipped())
+        let now = Loaded::read(&self.own, &self.folders.shipped())?;
+        let unread = now.unread();
+        if !unread.is_empty() {
+            let unread = crate::packages::printable(&unread.join(", "));
+            return Err(format!(
+                "it can't be told what would load: {unread} is or holds a link to another folder, or is too large to check. The user does this in Plugins…, in the app's menu"
+            ));
+        }
+        Ok(now)
     }
 
     fn plugins(&self) -> Result<Vec<Managed>, String> {
