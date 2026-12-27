@@ -91,6 +91,7 @@ fn a_link_is_the_users() {
 }
 
 fn aside(target: &Path, what: &str) -> PathBuf {
+    prepare(target).unwrap();
     beside(target, what).unwrap()
 }
 
@@ -143,4 +144,28 @@ fn what_a_stopped_run_left_is_finished() {
     install(&source, &aside(&target, OLD), "1.1.0").unwrap();
     recover(&target).unwrap();
     assert_eq!(beside_it(&target), ["build"]);
+}
+
+/// Folders of the user's that are named like the app's working one.
+#[test]
+fn a_working_folder_of_another_is_never_deleted() {
+    let (_dir, source, target) = skill();
+    let theirs = work(&target).unwrap();
+    for name in [NEW, OLD, GONE] {
+        fs::create_dir_all(theirs.join(name)).unwrap();
+        fs::write(theirs.join(name).join("SKILL.md"), "backup").unwrap();
+    }
+    assert!(recover(&target).is_err());
+    let problem = install(&source, &target, "1.2.0").unwrap_err();
+    assert!(problem.contains("is not the app's"), "{problem}");
+    for name in [NEW, OLD, GONE] {
+        let text = fs::read_to_string(theirs.join(name).join("SKILL.md"));
+        assert_eq!(text.unwrap(), "backup");
+    }
+    // Nor is what they put in the app's own.
+    fs::remove_dir_all(&theirs).unwrap();
+    prepare(&target).unwrap();
+    fs::write(theirs.join("notes.md"), "mine").unwrap();
+    install(&source, &target, "1.2.0").unwrap();
+    assert!(theirs.join("notes.md").is_file());
 }

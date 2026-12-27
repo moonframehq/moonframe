@@ -184,9 +184,6 @@ impl AgentSkill {
         let Some((source, _)) = &self.skill else {
             return Err("this build has no skill for agents".to_owned());
         };
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
-        }
         copy::install(source, target, env!("CARGO_PKG_VERSION"))
     }
 

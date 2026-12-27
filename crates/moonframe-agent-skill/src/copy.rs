@@ -97,6 +97,7 @@ pub(crate) fn install(source: &Path, target: &Path, version: &str) -> Result<(),
         return Err(yours(target));
     }
     let files = files(source).map_err(at(source))?;
+    prepare(target)?;
     let fresh = beside(target, NEW)?;
     let write = || -> io::Result<()> {
         for (path, text) in &files {
@@ -111,35 +112,92 @@ pub(crate) fn install(source: &Path, target: &Path, version: &str) -> Result<(),
     let done = write()
         .map_err(at(target))
         .and_then(|()| swap(target, Some(&fresh)));
-    if done.is_err() {
-        let _ = fs::remove_dir_all(&fresh);
-    }
-    done
+    finish(target).and(done)
 }
 
 /// Takes away the app's copy at `target`, never another.
 pub(crate) fn remove(target: &Path) -> Result<(), String> {
     recover(target)?;
-    if find(target) == Found::Yours {
-        return Err(yours(target));
+    match find(target) {
+        Found::Missing => return Ok(()),
+        Found::Yours => return Err(yours(target)),
+        Found::Installed(_) => {},
     }
-    swap(target, None)
+    prepare(target)?;
+    let done = swap(target, None);
+    finish(target).and(done)
 }
 
 /// Finishes what a run that was stopped left: the copy it had moved aside
 /// goes back if nothing took its place, and what it was writing or deleting
 /// goes away. A copy moved aside that the user changed is kept.
 pub(crate) fn recover(target: &Path) -> Result<(), String> {
-    for what in [NEW, GONE] {
-        clear(&beside(target, what)?)?;
+    if !working(target)? {
+        return Ok(());
     }
     let old = beside(target, OLD)?;
     match (find(&old), find(target)) {
-        (Found::Missing, _) => Ok(()),
-        (_, Found::Missing) => fs::rename(&old, target).map_err(at(target)),
-        (Found::Installed(_), _) => discard(&old, target),
-        (Found::Yours, _) => Err(kept(&old)),
+        (Found::Missing, _) => {},
+        (_, Found::Missing) => fs::rename(&old, target).map_err(at(target))?,
+        (Found::Installed(_), _) => {
+            clear(&beside(target, GONE)?)?;
+            discard(&old, target)?;
+        },
+        (Found::Yours, _) => return Err(kept(&old)),
     }
+    finish(target)
+}
+
+/// Whether the app's working folder for `target` is there. Another's folder
+/// of that name, without the app's note in it, is an error and stays.
+fn working(target: &Path) -> Result<bool, String> {
+    let work = work(target)?;
+    match fs::symlink_metadata(&work) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(at(&work)(error)),
+        Ok(meta) if meta.is_dir() && work.join(NOTE).is_file() => return Ok(true),
+        Ok(_) => {},
+    }
+    // One made just before the app was stopped has nothing in it: this
+    // deletes no folder that has.
+    fs::remove_dir(&work).map(|()| false).map_err(|_| {
+        format!(
+            "{} is not the app's, and in its way: move it elsewhere first",
+            work.display()
+        )
+    })
+}
+
+/// Makes the working folder, with the note that says whose it is.
+fn prepare(target: &Path) -> Result<(), String> {
+    if working(target)? {
+        return Ok(());
+    }
+    let work = work(target)?;
+    let parent = work.parent().map_or(Ok(()), fs::create_dir_all);
+    parent
+        .and_then(|()| fs::create_dir(&work))
+        .and_then(|()| fs::write(work.join(NOTE), NOTE_TEXT))
+        .map_err(at(&work))
+}
+
+/// Takes the working folder away, unless it holds a copy that was kept, or
+/// anything the app did not put there.
+fn finish(target: &Path) -> Result<(), String> {
+    if !working(target)? {
+        return Ok(());
+    }
+    for what in [NEW, GONE] {
+        clear(&beside(target, what)?)?;
+    }
+    let work = work(target)?;
+    let left = fs::read_dir(&work).map_err(at(&work))?.count();
+    if left > 1 {
+        return Ok(());
+    }
+    fs::remove_file(work.join(NOTE))
+        .and_then(|()| fs::remove_dir(&work))
+        .map_err(at(&work))
 }
 
 /// Puts `fresh`, or nothing, where the app's copy at `target` is. The copy is
@@ -170,15 +228,14 @@ fn swap(target: &Path, fresh: Option<&Path>) -> Result<(), String> {
 }
 
 /// Deletes the app's copy that was moved aside to `old`, unless a program
-/// that still had a file of it open changed it there. It gets another name
-/// first, so one deleted in part is not taken for an edited one.
+/// that still had a file of it open changed it there. It is
+/// moved first, so one deleted in part is not taken for an edited one.
 fn discard(old: &Path, target: &Path) -> Result<(), String> {
-    let gone = beside(target, GONE)?;
-    fs::rename(old, &gone).map_err(at(old))?;
-    if find(&gone) == Found::Yours {
-        fs::rename(&gone, old).map_err(|_| kept(&gone))?;
+    if find(old) == Found::Yours {
         return Err(kept(old));
     }
+    let gone = beside(target, GONE)?;
+    fs::rename(old, &gone).map_err(at(old))?;
     clear(&gone)
 }
 
@@ -207,17 +264,27 @@ fn kept(old: &Path) -> String {
     )
 }
 
-/// What is being written, what was moved aside, and what is being deleted.
+/// In the working folder: what is being written, what was moved aside, and
+/// what is being deleted.
 const NEW: &str = "new";
 const OLD: &str = "old";
 const GONE: &str = "gone";
+/// The app writes this in its working folder before anything else.
+const NOTE: &str = "made-by-the-app.txt";
+const NOTE_TEXT: &str =
+    "The app keeps a skill here while it replaces it, then deletes this folder.\n";
 
-/// The hidden name beside `target` for `what`.
-fn beside(target: &Path, what: &str) -> Result<PathBuf, String> {
+/// The working folder: hidden beside `target`, as only a move on one disk is
+/// whole.
+fn work(target: &Path) -> Result<PathBuf, String> {
     let name = target
         .file_name()
         .ok_or_else(|| format!("{} has no name", target.display()))?;
-    Ok(target.with_file_name(format!(".{}.{what}", name.to_string_lossy())))
+    Ok(target.with_file_name(format!(".{}.app-work", name.to_string_lossy())))
+}
+
+fn beside(target: &Path, what: &str) -> Result<PathBuf, String> {
+    Ok(work(target)?.join(what))
 }
 
 #[cfg(test)]
