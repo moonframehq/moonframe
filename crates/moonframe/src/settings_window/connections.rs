@@ -243,6 +243,7 @@ impl ConnectionsPage {
             let problem = listed.connections.as_ref().err()?;
             Some(
                 div()
+                    .debug_selector(|| "service-problem".to_owned())
                     .p(px(10.))
                     .text_sm()
                     .text_color(theme.warning)
@@ -376,7 +377,7 @@ impl ConnectionsPage {
                         .child(trouble),
                 )
             })
-            .when(connection.everyone, |page| {
+            .when(for_everyone(connection), |page| {
                 page.child(
                     div()
                         .pt_5()
@@ -403,15 +404,16 @@ impl ConnectionsPage {
             .child(self.ending(connection, cx))
     }
 
-    /// What is wrong with it: its own trouble, or the last act's.
+    /// What is wrong with the one that shows: why the last act on it failed,
+    /// or its own trouble, which was there before.
     fn trouble(&self, connection: &Connection) -> Option<String> {
-        match &connection.state {
+        let failed = (self.problem.as_ref())
+            .filter(|problem| self.selected.as_ref() == Some(&problem.key))
+            .map(|problem| problem.why.clone());
+        failed.or_else(|| match &connection.state {
             State::Failed(why) => Some(why.clone()),
-            _ => {
-                let problem = self.problem.as_ref()?;
-                (self.selected.as_ref() == Some(&problem.key)).then(|| problem.why.clone())
-            },
-        }
+            _ => None,
+        })
     }
 
     fn reader(&self, index: usize, reader: &Reader, cx: &Context<Self>) -> Div {
@@ -574,6 +576,11 @@ fn added(listed: &[Listed]) -> impl Iterator<Item = (Key, &Connection)> {
     all(listed).filter(|(_, connection)| connection.added())
 }
 
+/// Whether every chat can use it as it is now.
+fn for_everyone(connection: &Connection) -> bool {
+    connection.everyone && connection.on != Some(false) && connection.state == State::Connected
+}
+
 /// A row's second line, and whether it wants the user's attention.
 fn summary(connection: &Connection) -> (String, bool) {
     if connection.on == Some(false) {
@@ -645,12 +652,21 @@ impl Render for ConnectionsPage {
             .and_then(|selected| added(listed).find(|(key, _)| key == selected));
         let named = !window_bar::shown(self.barred, window);
         page.child(self.list(listed, named, cx))
-            .child(div().flex_1().min_w_0().h_full().map(|side| match shown {
-                Some((_, connection)) => side.child(self.details(connection, cx)),
-                None => side.child(div().p_5().child(muted(
-                    "Press Add to connect mail, calendars, tools and more.",
-                    cx,
-                ))),
+            .child(div().flex_1().min_w_0().h_full().map(|side| {
+                match shown {
+                    Some((_, connection)) => side.child(self.details(connection, cx)),
+                    // The list says why, where they would be.
+                    None if listed.iter().any(|listed| listed.connections.is_err()) => side.child(
+                        div()
+                            .debug_selector(|| "connections-unread".to_owned())
+                            .p_5()
+                            .child(muted("Not all connections could be read.", cx)),
+                    ),
+                    None => side.child(div().p_5().child(muted(
+                        "Press Add to connect mail, calendars, tools and more.",
+                        cx,
+                    ))),
+                }
             }))
     }
 }
@@ -658,7 +674,7 @@ impl Render for ConnectionsPage {
 #[cfg(test)]
 mod tests {
     // Not all of them: GPUI has a `test` of its own.
-    use super::{Connection, Reader, State, Who, summary};
+    use super::{Connection, Reader, State, Who, for_everyone, summary};
 
     #[test]
     fn a_row_says_who_reads_and_what_needs_the_user() {
@@ -677,5 +693,20 @@ mod tests {
         assert!(summary(&connection).1);
         connection.on = Some(false);
         assert_eq!(summary(&connection), ("Off".to_owned(), false));
+    }
+
+    #[test]
+    fn every_chat_can_use_only_one_that_works_and_is_on() {
+        let mut connection = Connection::new("linear", "mcp", "linear");
+        connection.state = State::Connected;
+        assert!(!for_everyone(&connection));
+        connection.everyone = true;
+        connection.on = Some(true);
+        assert!(for_everyone(&connection));
+        connection.on = Some(false);
+        assert!(!for_everyone(&connection));
+        connection.on = None;
+        connection.state = State::Failed("Approve it".to_owned());
+        assert!(!for_everyone(&connection));
     }
 }

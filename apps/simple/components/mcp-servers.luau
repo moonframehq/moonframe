@@ -99,7 +99,7 @@ local function adding(mcp: any, state: State): Element
 	local found: { any } = {}
 	for _, import in mcp.imports or {} do
 		table.insert(found, ui.row {
-			key = `import-{import.name}`,
+			key = `import-{import.id or import.name}`,
 			class = "mcp-row",
 			align = "center",
 			gap = "small",
@@ -110,7 +110,7 @@ local function adding(mcp: any, state: State): Element
 				ui.text { import.name, truncate = true },
 				ui.text { `{import.target} · from {import.source}`, size = "small", tone = "muted", truncate = true },
 			},
-			ui.button { "Add", small = true, variant = "ghost", disabled = state.busy, msg = { import = import.name } },
+			ui.button { "Add", small = true, variant = "ghost", disabled = state.busy, msg = { import = import.name, source = import.source } },
 		})
 	end
 	return ui.column {

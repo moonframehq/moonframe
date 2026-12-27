@@ -26,6 +26,36 @@ struct Server {
     home: Arc<AtomicBool>,
 }
 
+/// One server its user has yet to approve, which cannot be removed now.
+struct Waiting;
+
+impl Service for Waiting {
+    fn connections(&self) -> Result<Vec<Connection>, String> {
+        let mut one = Connection::new("shop", "mcp", "shop");
+        one.everyone = true;
+        one.state = State::Failed("Approve it first.".to_owned());
+        Ok(vec![one])
+    }
+
+    fn act(&self, _: &str, _: Act) -> Result<(), String> {
+        // Longer than its own trouble: it takes more lines.
+        Err("It could not be removed. ".repeat(20))
+    }
+}
+
+/// A service that can't say what it has.
+struct Unread;
+
+impl Service for Unread {
+    fn connections(&self) -> Result<Vec<Connection>, String> {
+        Err("The keychain is locked.".to_owned())
+    }
+
+    fn act(&self, _: &str, _: Act) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 impl Server {
     fn asked(&self) -> Vec<(String, Act)> {
         self.asked.lock().unwrap().clone()
@@ -94,8 +124,12 @@ fn answered(cx: &mut VisualTestContext) {
     });
 }
 
-#[gpui_kit::test]
-fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext) {
+/// Settings at its connections, over an empty app folder that lasts as long
+/// as what holds it.
+fn open(
+    cx: &mut TestAppContext,
+    connections: Connections,
+) -> (tempfile::TempDir, VisualTestContext) {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let list = dir.path().join("plugins.json");
@@ -107,9 +141,6 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
         profile: None,
         bundled: None,
     };
-    let connections = Connections::default();
-    let server = Server::default();
-    let _added = connections.add("server", server.clone());
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
@@ -125,7 +156,44 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     });
     cx.run_until_parked();
     let window = cx.windows()[0];
-    let mut cx = VisualTestContext::from_window(window, cx);
+    (dir, VisualTestContext::from_window(window, cx))
+}
+
+#[gpui_kit::test]
+fn why_it_was_not_removed_shows_over_what_was_wrong_before(cx: &mut TestAppContext) {
+    let connections = Connections::default();
+    let _added = connections.add("waiting", Waiting);
+    let (_dir, mut cx) = open(cx, connections);
+    let cx = &mut cx;
+    let height = |cx: &mut VisualTestContext| {
+        let shown = cx.debug_bounds("connection-problem");
+        shown.map_or(0., |bounds| f32::from(bounds.size.height))
+    };
+    until(cx, "its own trouble", |cx| height(cx) > 0.);
+    let before = height(cx);
+    click(cx, "disconnect");
+    click(cx, "disconnect-yes");
+    until(cx, "why it failed", |cx| height(cx) > before);
+}
+
+#[gpui_kit::test]
+fn a_service_that_cannot_be_read_is_not_shown_as_nothing_connected(cx: &mut TestAppContext) {
+    let connections = Connections::default();
+    let _added = connections.add("unread", Unread);
+    let (_dir, mut cx) = open(cx, connections);
+    let cx = &mut cx;
+    until(cx, "what went wrong", |cx| {
+        cx.debug_bounds("service-problem").is_some()
+    });
+    assert!(cx.debug_bounds("connections-unread").is_some());
+}
+
+#[gpui_kit::test]
+fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext) {
+    let connections = Connections::default();
+    let server = Server::default();
+    let _added = connections.add("server", server.clone());
+    let (_dir, mut cx) = open(cx, connections);
     let cx = &mut cx;
 
     // The first one shows; its switch asks the service, which decides.

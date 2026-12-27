@@ -443,3 +443,29 @@ fn a_url_by_hand_says_how_it_signs_in() {
     );
     assert_eq!(server(&view, "open")["state"], "ready");
 }
+
+/// Claude and Codex may each have a server of the same name.
+#[test]
+fn an_import_is_the_one_of_the_agent_it_names() {
+    let mut harness = Harness::new();
+    let found = |url: &str| Server {
+        name: "shop".to_owned(),
+        url: Some(url.to_owned()),
+        ..Server::default()
+    };
+    harness.provider.imports = Some(vec![
+        ("Claude", found("https://claude.example.com/mcp")),
+        ("Codex", found("https://codex.example.com/mcp")),
+    ]);
+    let view = harness.send("shell", json!({}));
+    assert_eq!(view["imports"][0]["id"], "claude-shop");
+    assert_eq!(view["imports"][1]["id"], "codex-shop");
+    let view = harness.send("shell", json!({ "import": "shop", "source": "Codex" }));
+    let target = server(&view, "shop")["target"].as_str().unwrap();
+    assert!(target.contains("codex.example.com"), "{target}");
+    harness.send(
+        "shell",
+        json!({ "import": "shop", "source": "Pi", "id": "x" }),
+    );
+    assert_eq!(harness.answer()["ok"], false);
+}

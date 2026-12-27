@@ -41,7 +41,8 @@ end
 
 local function server(one: any, state: State, about: string, icon: string, msg: any): any
 	return ui.row {
-		key = `server-{one.name}`,
+		-- A preset's name may have a space, which a key may not.
+		key = `server-{one.id or one.name}`,
 		class = "catalogue-row",
 		align = "center",
 		shrink = false,
@@ -79,7 +80,7 @@ return component {
 		mcp = {
 			available = true,
 			presets = { { id = "linear", name = "Linear", kind = "http", target = "https://mcp.linear.app", added = false } },
-			imports = { { name = "computer-use", kind = "command", target = "SkyComputerUseClient", source = "Codex" } },
+			imports = { { id = "codex-computer-use", name = "computer-use", kind = "command", target = "SkyComputerUseClient", source = "Codex" } },
 		},
 	},
 
@@ -101,7 +102,7 @@ return component {
 		elseif msg.add or msg.import then
 			state.busy = true
 			state.problem = nil
-			return state, { { to = "provider:mcp", msg = { add = msg.add, import = msg.import, id = "change" } } }
+			return state, { { to = "provider:mcp", msg = { add = msg.add, import = msg.import, source = msg.source, id = "change" } } }
 		elseif msg.reply == "change" then
 			state.busy = false
 			state.problem = if msg.ok then nil else msg.error or "That did not work."
@@ -119,7 +120,7 @@ return component {
 		local found: { any } = {}
 		for _, one in mcp.imports or {} do
 			if matches(state, one.name, one.target, one.source) then
-				table.insert(found, server(one, state, `Set up in {one.source}`, "download", { import = one.name }))
+				table.insert(found, server(one, state, `Set up in {one.source}`, "download", { import = one.name, source = one.source }))
 			end
 		end
 		local services: { any } = {}
