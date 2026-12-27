@@ -39,23 +39,16 @@ impl MoonframeApp {
 
     /// Keeps what the mod `from` tells new chats, if it may.
     pub(super) fn brief_request(&mut self, from: &str, text: Option<String>) {
-        let told = self.workspace.may_brief(from).and_then(|()| {
-            let beside: Vec<&str> = self.workspace.of_its_plugin(from).collect();
-            crate::agent_access::tools::brief(from, &beside, text)
-        });
-        if let Err(problem) = told {
+        if let Err(problem) = self.workspace.brief(from, text) {
             let problem = Error::new(format!("`app:brief`: {problem}"));
             self.workspace.refuse(from, problem);
         }
     }
 
-    /// Follows a reload in what new chats are given: forgets what mods told
-    /// them that no longer may, or are gone, and has none take an agent
-    /// started with other tools.
+    /// Follows a reload in the tools new chats are given: none takes an agent
+    /// started with others.
     pub(super) fn sweep_agents(&self) {
-        use crate::agent_access::tools;
-        tools::keep_briefs(|name| self.workspace.may_brief(name).is_ok());
-        tools::offered(self.workspace.agent_tools());
+        crate::agent_access::tools::offered(self.workspace.agent_tools());
     }
 
     /// The mod `asked` names, as it shows, and those agents may use the

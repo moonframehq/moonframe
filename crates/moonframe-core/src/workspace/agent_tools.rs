@@ -5,7 +5,7 @@
 use {
     super::Workspace,
     crate::{
-        AgentTool, Data, Grants,
+        AgentTool, Data, Grants, MAX_BRIEF,
         module::{
             Module,
             agent_tools::{MAX_TOOLS, MAX_WORDS},
@@ -72,8 +72,38 @@ impl Workspace {
         ]))
     }
 
-    /// Whether the mod `name` may tell new chats something (`app:brief`).
-    pub fn may_brief(&self, name: &str) -> Result<(), String> {
+    /// Keeps what the mod `name` tells new chats from now on, if it may
+    /// (`app:brief`); none forgets it. A plugin's mods share one's length.
+    pub fn brief(&mut self, name: &str, text: Option<String>) -> Result<(), String> {
+        self.may_brief(name)?;
+        let long = |text: &String| text.chars().count();
+        let others: usize = (self.of_its_plugin(name).filter(|other| *other != name))
+            .filter_map(|other| self.mods.get(other)?.brief.as_ref().map(long))
+            .sum();
+        if text
+            .as_ref()
+            .is_some_and(|text| others + long(text) > MAX_BRIEF)
+        {
+            return Err(format!(
+                "the mods of a plugin tell new chats up to {MAX_BRIEF} characters together"
+            ));
+        }
+        if let Some(slot) = self.mods.get_mut(name) {
+            slot.brief = text;
+        }
+        Ok(())
+    }
+
+    /// What each mod that may tells new chats now, by its name.
+    pub fn briefs(&self) -> Vec<(String, String)> {
+        self.mods
+            .iter()
+            .filter_map(|(name, slot)| Some((name.clone(), slot.brief.clone()?)))
+            .filter(|(name, _)| self.may_brief(name).is_ok())
+            .collect()
+    }
+
+    fn may_brief(&self, name: &str) -> Result<(), String> {
         self.speaks(name, |grants| grants.brief, "chats.brief")
     }
 
@@ -99,7 +129,7 @@ impl Workspace {
 
     /// The mods of the plugin the mod `name` is in, itself among them; none
     /// for a mod of the app's.
-    pub fn of_its_plugin(&self, name: &str) -> impl Iterator<Item = &str> {
+    fn of_its_plugin(&self, name: &str) -> impl Iterator<Item = &str> {
         let source = self.mods.get(name).and_then(|slot| slot.source());
         let source = source.filter(|source| self.roots.plugin(source).is_some());
         self.mods.iter().filter_map(move |(other, slot)| {

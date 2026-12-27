@@ -292,7 +292,8 @@ return mod {
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it
-  again to change it, or `{}` to take it back. The app forgets it as it closes,
+  again to change it, or `{}` to take it back. A new chat hears the front window's,
+  as your mod runs in each on its own. The app forgets it as it closes,
   so send it from `init`.
 - Chats on another computer get neither.
 

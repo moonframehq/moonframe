@@ -89,22 +89,22 @@ fn a_tool_that_changed_since_it_was_shown_is_not_called() {
 fn a_plugin_gives_tools_only_once_allowed() {
     let dir = tempfile::tempdir().unwrap();
     let (roots, plugin) = app(dir.path());
-    let ws = Workspace::open(roots.clone(), false);
+    let mut ws = Workspace::open(roots.clone(), false);
     assert!(ws.agent_tools().is_empty());
-    assert!(ws.may_brief("brain").unwrap_err().contains("chats.brief"));
+    assert!(ws.brief("brain", None).unwrap_err().contains("chats.brief"));
     let refused = call(&ws, "wipe", Data::Nil, true).unwrap_err();
     assert!(refused.contains("chats.tools"), "{refused}");
 
-    let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
+    let mut ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
     let given = ws.agent_tools();
     // Not the user's folder: agents write windows there.
     let names: Vec<&str> = given.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(names, ["brain"]);
     let tools: Vec<&str> = given[0].tools.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(tools, ["recall", "wipe"]);
-    assert!(ws.may_brief("brain").is_ok());
-    assert!(ws.may_brief("window-1").is_err());
-    assert!(ws.may_brief("gone").is_err());
+    assert!(ws.brief("brain", None).is_ok());
+    assert!(ws.brief("window-1", None).is_err());
+    assert!(ws.brief("gone", None).is_err());
 
     // One the app turns on is the app's.
     let ws = Workspace::open(roots.trusting(&plugin), false);
@@ -186,6 +186,36 @@ fn tools_that_would_fill_every_chat_are_an_error() {
     assert_eq!(refused(&takes(16, "Fine.")), "[]");
     assert!(refused(&takes(17, "x")).contains("up to 16, not 17"));
     assert!(refused(&takes(10, &"x".repeat(900))).contains("every chat pays"));
+}
+
+#[test]
+fn each_window_s_mods_tell_chats_their_own_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    write(dir.path(), "brain/mods/second/main.luau", BRAIN);
+    let open = || Workspace::open(roots.clone().granting(&plugin, ALL), false);
+    let mut ws = open();
+    let say = |ws: &mut Workspace, name: &str, text: &str| ws.brief(name, Some(text.to_owned()));
+    say(&mut ws, "brain", "Likes tea.").unwrap();
+    // Another window starts from its own first words.
+    let mut other = open();
+    say(&mut other, "brain", "Nothing yet.").unwrap();
+    let told = |ws: &Workspace| ws.briefs();
+    assert_eq!(told(&ws), [("brain".to_owned(), "Likes tea.".to_owned())]);
+
+    // The mods of one plugin share its length; saying it again is no more.
+    let long = "a".repeat(crate::MAX_BRIEF - 10);
+    say(&mut ws, "brain", &long).unwrap();
+    say(&mut ws, "brain", &long).unwrap();
+    let refused = say(&mut ws, "second", &long).unwrap_err();
+    assert!(refused.contains("together"), "{refused}");
+    say(&mut ws, "second", "Short.").unwrap();
+    assert_eq!(told(&ws).len(), 2);
+    ws.brief("brain", None).unwrap();
+    assert_eq!(told(&ws), [("second".to_owned(), "Short.".to_owned())]);
+    // Taken back with the permission.
+    ws.set_roots(roots.clone());
+    assert!(told(&ws).is_empty());
 }
 
 /// Splitting them over many mods gives a plugin no more.

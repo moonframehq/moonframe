@@ -342,6 +342,7 @@ pub(crate) fn scratch(name: &str) -> bool {
 /// the last good view instead of blanking the window.
 #[derive(Default)]
 pub struct Slot {
+    brief: Option<String>, // what it tells new chats (`app:brief`)
     personal: Option<Box<personal::Overrides>>,
     /// The last working module and its file path until the new module's first
     /// view succeeds.

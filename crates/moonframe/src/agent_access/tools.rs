@@ -9,7 +9,7 @@
 use {
     super::{Chosen, MAX_QUESTION, WAIT, Which, Windows, asker, confirmed, unasked},
     crate::presence,
-    moonframe_core::{AgentTool, AgentTools, MAX_BRIEF, ToolAnswer},
+    moonframe_core::{AgentTool, AgentTools, ToolAnswer},
     moonframe_providers::mcp::{socket, stdio::Server},
     serde::Deserialize,
     serde_json::{Map, Value, json},
@@ -41,9 +41,6 @@ struct Call {
 }
 
 static CALLS: Mutex<BTreeMap<String, Call>> = Mutex::new(BTreeMap::new());
-
-/// What each mod tells new chats, by its name.
-static BRIEFS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 fn locked<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
@@ -236,28 +233,6 @@ pub(crate) fn answered(from: &str, answer: ToolAnswer) {
     let _ = call.tell.send(answer.told);
 }
 
-/// Keeps what the mod `from` tells new chats from now on; none forgets it.
-/// The mods of its plugin, `beside`, share one mod's length.
-pub(crate) fn brief(from: &str, beside: &[&str], text: Option<String>) -> Result<(), String> {
-    let mut briefs = locked(&BRIEFS);
-    let Some(text) = text else {
-        briefs.remove(from);
-        return Ok(());
-    };
-    let others = beside.iter().filter(|other| **other != from);
-    let told: usize = others
-        .filter_map(|other| briefs.get(*other))
-        .map(|text| text.chars().count())
-        .sum();
-    if told + text.chars().count() > MAX_BRIEF {
-        return Err(format!(
-            "the mods of a plugin tell new chats up to {MAX_BRIEF} characters together"
-        ));
-    }
-    briefs.insert(from.to_owned(), text);
-    Ok(())
-}
-
 /// Notes the tools mods give now: none taken by a chat that was offered
 /// others.
 pub(crate) fn offered(tools: Vec<AgentTools>) {
@@ -269,14 +244,22 @@ pub(crate) fn offered(tools: Vec<AgentTools>) {
     }
 }
 
-/// Forgets what mods that are gone, or may no longer, told new chats.
-pub(crate) fn keep_briefs(may: impl Fn(&str) -> bool) {
-    locked(&BRIEFS).retain(|name, _| may(name));
+/// What a new chat is told by plugins, each under its name: as they say in the
+/// front window, whose mods its tools are of too. Waits on the app's window:
+/// never for its thread.
+pub(crate) fn briefs() -> Option<String> {
+    let windows = WINDOWS.get().map(|windows| locked(windows).clone())?;
+    let told = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.workspace.briefs()));
+    match told {
+        Ok((told, _)) => told_by(&told),
+        Err(error) => {
+            tracing::warn!("a chat is told nothing by plugins: {error}");
+            None
+        },
+    }
 }
 
-/// What a new chat is told by plugins, each under its name.
-pub(crate) fn briefs() -> Option<String> {
-    let briefs = locked(&BRIEFS);
+fn told_by(briefs: &[(String, String)]) -> Option<String> {
     let told: Vec<String> = briefs
         .iter()
         .map(|(name, text)| format!("# From the plugin {name}\n{text}"))
@@ -377,32 +360,14 @@ mod tests {
     }
 
     #[test]
-    fn new_chats_hear_each_plugin_until_it_is_gone() {
-        brief("brain", &[], Some("Likes tea.".to_owned())).unwrap();
-        brief("crew", &[], Some("Be kind.".to_owned())).unwrap();
-        let told = briefs().unwrap();
-        assert!(
-            told.contains("# From the plugin brain\nLikes tea."),
-            "{told}"
+    fn new_chats_hear_each_plugin_under_its_name() {
+        let brief = |name: &str, text: &str| (name.to_owned(), text.to_owned());
+        assert_eq!(told_by(&[]), None);
+        let told = told_by(&[brief("brain", "Likes tea."), brief("crew", "Be kind.")]);
+        assert_eq!(
+            told.unwrap(),
+            "# From the plugin brain\nLikes tea.\n\n# From the plugin crew\nBe kind."
         );
-        keep_briefs(|name| name == "crew");
-        assert!(!briefs().unwrap().contains("brain"));
-        brief("crew", &[], None).unwrap();
-        assert_eq!(briefs(), None);
-
-        // The mods of one plugin share its length; saying it again is no more.
-        let beside = ["one", "two"];
-        let long = || Some("a".repeat(MAX_BRIEF - 10));
-        brief("one", &beside, long()).unwrap();
-        brief("one", &beside, long()).unwrap();
-        assert!(
-            brief("two", &beside, long())
-                .unwrap_err()
-                .contains("together")
-        );
-        brief("two", &beside, Some("Short.".to_owned())).unwrap();
-        brief("else", &["else"], long()).unwrap();
-        keep_briefs(|_| false);
     }
 
     #[test]
