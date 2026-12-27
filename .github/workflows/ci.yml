@@ -15,14 +15,11 @@ permissions: {}
 
 # A newer push cancels a pull request's run, and so does closing or merging
 # it: main's own run checks what was merged. The group is the number, as a
-# merged pull request's `github.ref` is main's. On main a started run always
-# finishes, but a newer push replaces the one still waiting, so a burst of
-# merges queues one run, for the newest commit, rather than one each: the
-# hosted runners take 20 jobs at a time (5 on macOS) and a full run is about
-# 66. Changes diffs from the last commit that passed, so a replaced commit's
-# files are still checked. A commit that passes is released by release.yml.
+# merged pull request's `github.ref` is main's. On main each push has a group of
+# its own, as they take turns by their `Changes` job instead. A commit that
+# passes is released by release.yml.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
 env:
@@ -55,11 +52,21 @@ jobs:
   # the commits its event recorded, so re-running an old run checks the
   # code that run checks out.
   #
+  # On main a started run always finishes, and this job holds the next one back
+  # until Moonframe's own checks in it are done (wait-for-turn.sh). Its slow
+  # tests, on ARM Linux and Windows, and the products' then run beside the next
+  # one's: that one's release is not kept waiting for them. Of the pushes that
+  # wait only the newest is kept, so a burst of merges is one run rather than
+  # one each: a full one is about 66 jobs. A replaced commit's files are still
+  # checked, by the comparison above.
   changes:
     name: Changes
     if: github.event.action != 'closed'
+    concurrency:
+      group: ci-changes-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: ${{ github.event_name == 'push' && 180 || 5 }}
     permissions:
       contents: read # compare commits
       actions: read # find main's commits whose CI passed
@@ -148,6 +155,11 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: Let the run before this one finish Moonframe's checks
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/wait-for-turn.sh
       - id: classify
         env:
           GH_TOKEN: ${{ github.token }}
@@ -852,7 +864,7 @@ jobs:
   moonframe-passed:
     name: Moonframe passed
     needs: [changes, zizmor, lint, checks, features, desktop, rune, repository, ui, kotlin, swift, mail, audits, package, wasm-guide]
-    if: "!cancelled() && github.event_name == 'push'"
+    if: "!cancelled() && github.event_name == 'push' && needs.changes.result != 'cancelled'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -872,10 +884,12 @@ jobs:
   # was skipped because Changes found nothing for it to check. Not `always()`:
   # a cancelled run would then wait for a runner to say so, and hold back the
   # run that replaces it until it got one. Cancelled, this has not passed.
+  # A push replaced while it waited its turn has only `changes` cancelled. Not
+  # so a pull request's: skipped, this would count as passed there.
   ci-passed:
     name: CI passed
     needs: [changes, zizmor, lint, checks, checks-slow, features, desktop, rune, repository, ui, smoke, products, kotlin, swift, mail, audits, package, wasm-guide]
-    if: "!cancelled() && github.event.action != 'closed'"
+    if: "!cancelled() && github.event.action != 'closed' && !(github.event_name == 'push' && needs.changes.result == 'cancelled')"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
