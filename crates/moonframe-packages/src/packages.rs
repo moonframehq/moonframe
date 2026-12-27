@@ -531,6 +531,11 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             toml::Value::Table(table) => table.keys().cloned().collect(),
             _ => Vec::new(),
         })
+        // An instance the shell mounts (`agents#shown`) is the mod before it.
+        .map(|name| match name.split_once('#') {
+            Some((name, _)) => name.to_owned(),
+            None => name,
+        })
         .collect();
     writers.extend(apps.iter().flat_map(|app| drawn(app)));
     writers.sort();

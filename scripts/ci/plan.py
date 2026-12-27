@@ -60,6 +60,8 @@ DOC_GLOBS = (
     "design/*.luau",
     "design/*.md",
     "design/*.png",
+    "design/*.py",
+    "design/*.sh",
     "design/*.svg",
     "design/*.txt",
     "design/*.webp",

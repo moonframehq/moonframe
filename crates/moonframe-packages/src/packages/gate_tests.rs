@@ -188,3 +188,21 @@ fn a_component_that_replaces_one_the_app_draws_is_named() {
     link(&user, app.to_str().unwrap(), &|_| Ok(())).unwrap();
     assert!(writers_over(&user, &[]).contains(&"drawn/dialog".to_owned()));
 }
+
+/// A provider trusts an instance the shell mounts (`agent-talk#shown`): a
+/// package's own mod of that name would be mounted so too, and is asked about.
+#[test]
+fn a_mod_that_takes_the_place_of_a_trusted_instance_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
+    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    for name in ["agents", "agent-talk"] {
+        let own = dir.path().join(name);
+        let main = own.join("mods").join(name).join("main.luau");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        fs::write(main, "return mod {}").unwrap();
+        let own = Contents::read(&own, name).unwrap();
+        assert_eq!(own.writers(&trusted).collect::<Vec<_>>(), [name]);
+        assert!(!plugins::asks(&own, &trusted).is_empty());
+    }
+}
