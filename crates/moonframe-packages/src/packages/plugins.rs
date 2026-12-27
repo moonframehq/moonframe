@@ -35,7 +35,7 @@ pub use {
     bundled::bundled,
     icon::OwnIcon,
     loaded::{Loaded, Print, Source},
-    managed::{Managed, Parts, managed, pick},
+    managed::{Managed, Parts, SwitchedBack, managed, pick},
     on::{installed_with, set_enabled_with},
 };
 

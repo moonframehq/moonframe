@@ -283,15 +283,23 @@ impl Global for ChangedByAgent {}
 
 /// Lays every window over the plugins an agent turned on or off, and reads
 /// their files again if it `edited` one; false, with nothing laid, if what was
-/// there is not what was `agreed`.
+/// there is not what was `agreed`. The plugin is then switched `back`.
 #[cfg(any(feature = "acp", feature = "chat"))]
 pub(crate) async fn changed_by_agent(
     folders: Folders,
     edited: bool,
     agreed: Agreed,
+    back: packages::plugins::SwitchedBack,
     cx: &mut AsyncApp,
 ) -> bool {
     let laid = lay_again(folders, edited, Some(agreed), cx).await;
+    if laid {
+        back.keep();
+    } else {
+        cx.background_executor()
+            .spawn(async move { drop(back) })
+            .await;
+    }
     // The list may have changed all the same.
     cx.update(|cx| cx.set_global(ChangedByAgent));
     laid

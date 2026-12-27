@@ -341,12 +341,19 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
         starts: Vec::new(),
     };
     says(&session._dirs[2].path().join("threads"), "return nonsense(");
+    // Nor does the list then say that the plugin is off, while it runs.
+    let list = || packages::plugins::managed(user, &[], &[]).unwrap();
+    let threads = packages::plugins::pick(&list(), "threads").unwrap().clone();
+    let back = threads.switched_back(user);
+    threads.turn(user, &[], false, &[]).unwrap();
+    assert!(!packages::plugins::pick(&list(), "threads").unwrap().on);
     let laid = cx.update(|cx| {
         cx.spawn(async move |cx| {
-            crate::app::plugins::changed_by_agent(folders, true, agreed, cx).await
+            crate::app::plugins::changed_by_agent(folders, true, agreed, back, cx).await
         })
     });
     assert!(!laid.await);
+    assert!(packages::plugins::pick(&list(), "threads").unwrap().on && session.runs(cx));
     let problems = |cx: &mut TestAppContext| {
         session
             .app
