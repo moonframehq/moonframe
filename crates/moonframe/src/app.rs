@@ -469,6 +469,8 @@ impl MoonframeApp {
         app.apply_theme(cx);
         // What the mods' `init` sent providers as they started.
         app.forward("start", cx);
+        #[cfg(any(feature = "acp", feature = "chat"))]
+        app.sweep_agents();
         app
     }
 

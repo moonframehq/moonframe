@@ -27,7 +27,6 @@ mod on;
 mod rivals;
 // keep-sorted end
 
-pub(super) use bundled::refresh;
 pub(crate) use on::{layers, named, turn};
 pub use {
     bundled::bundled,
@@ -35,6 +34,7 @@ pub use {
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
 };
+pub(super) use {bundled::refresh, on::id as shipped_id};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";
@@ -241,6 +241,8 @@ pub struct Plugin {
     /// The app ships it turned on, and it runs from there: the user turns
     /// it off, and there is nothing to remove.
     pub shipped_on: bool,
+    /// Agents use its tools without asking, as the user said.
+    pub unasked: bool,
     /// Why it does not load, if it does not.
     pub problem: Option<String>,
     /// The mods it brings, by the names they run under.
@@ -252,6 +254,7 @@ pub struct Plugin {
 /// What is installed in `own`, the app's own folder, by name.
 pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
     let needed = needed(own)?;
+    let unasked = super::unasked::read_or_none(own);
     let mut plugins: Vec<Plugin> = super::installed(own)?
         .into_iter()
         .filter(|package| !matches!(&package.contents, Ok(contents) if contents.app.is_some()))
@@ -261,6 +264,7 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
             link: package.link,
             needed: needed.contains(&package.id),
             shipped_on: false,
+            unasked: unasked.contains(&package.id),
             folder: std::path::absolute(&package.folder).unwrap_or_else(|_| package.folder.clone()),
             icon: OwnIcon::read(&package.folder)
                 .inspect_err(|problem| tracing::warn!("{}: {problem}", package.id))
@@ -472,6 +476,11 @@ pub fn set_enabled(own: &Path, id: &str, enabled: bool) -> Result<(), String> {
         }
         super::set_enabled(own, id, enabled).map(drop)
     })
+}
+
+/// Keeps whether agents may use the tools of the plugin `id` without asking.
+pub fn set_unasked(own: &Path, id: &str, unasked: bool) -> Result<(), String> {
+    alone(own, || super::unasked::set(own, id, unasked))
 }
 
 /// [`install_with`], beside whatever is on.

@@ -14,6 +14,9 @@
 //! - the command that checks the app, as the app gives it, or with its output
 //!   cut by `tail` or `head`.
 //!
+//! In any chat of this computer's, so is a question about a plugin's tool, where
+//! the user lets agents use that plugin's without asking ([`plugins`]).
+//!
 //! All else waits on the user, as does an edit that doesn't show each file
 //! it touches. A window's Luau has no files or commands of its own, and
 //! providers grant what they do by a mod's name, which its folder is. It can
@@ -84,6 +87,19 @@ pub(crate) fn answers(
                     || checks(tool, &editable.check)
             })
         })
+        .filter_map(once)
+        .collect()
+}
+
+/// The answers to what `transcript` asks of plugins' tools that the user lets
+/// agents use without asking, in any chat of this computer's. A tool that
+/// asks each time still does: the app asks then, not the agent.
+pub(crate) fn plugins(transcript: &Transcript) -> Vec<Command> {
+    let trusted = |tool| named(tool).is_some_and(moonframe_providers::mcp::is_trusted);
+    transcript
+        .permissions
+        .iter()
+        .filter(|asked| call(transcript, asked).is_some_and(trusted))
         .filter_map(once)
         .collect()
 }
@@ -233,43 +249,45 @@ fn odd(name: &std::ffi::OsStr) -> bool {
     cfg!(windows) && name.to_string_lossy().contains([':', '/'])
 }
 
+/// What a server's tool is called, if `tool` is one: an agent names it by its
+/// title, and gives a command, a file or a sub-agent another kind.
+fn named(tool: &Tool) -> Option<&str> {
+    let changes = |part: &ToolContent| matches!(part, ToolContent::Diff { .. });
+    let plain = tool.kind == ToolKind::Other
+        && tool.locations.is_empty()
+        && !tool.content.iter().any(changes);
+    plain.then_some(tool.title.as_str())
+}
+
 /// Whether `tool` is one the app gives its agents to manage it (`moonframe
-/// mcp app`). An agent names a server's tool so, and gives a command, a file
-/// or a sub-agent another kind. `memory_add` and `memory_update` only
+/// mcp app`). `memory_add` and `memory_update` only
 /// propose: the user is shown the words, and no other chat hears of them, nor
 /// does anything change, until they keep them.
 fn manages(tool: &Tool) -> bool {
-    tool.kind == ToolKind::Other
-        && tool.locations.is_empty()
-        && !tool
-            .content
-            .iter()
-            .any(|part| matches!(part, ToolContent::Diff { .. }))
-        && tool
-            .title
-            .strip_prefix("mcp__moonframe-")
-            .is_some_and(|name| {
-                matches!(
-                    name,
-                    "accounts__account_request"
-                        | "accounts__accounts"
-                        | "app__act"
-                        | "app__appear"
-                        | "app__look"
-                        | "app__run"
-                        | "boards__board_change"
-                        | "boards__board_list"
-                        | "boards__board_note"
-                        | "boards__board_open"
-                        | "boards__board_read"
-                        | "boards__board_undo"
-                        | "boards__progress_open"
-                        | "boards__progress_report"
-                        | "memories__memory_add"
-                        | "memories__memory_search"
-                        | "memories__memory_update"
-                )
-            })
+    named(tool)
+        .and_then(|title| title.strip_prefix("mcp__moonframe-"))
+        .is_some_and(|name| {
+            matches!(
+                name,
+                "accounts__account_request"
+                    | "accounts__accounts"
+                    | "app__act"
+                    | "app__appear"
+                    | "app__look"
+                    | "app__run"
+                    | "boards__board_change"
+                    | "boards__board_list"
+                    | "boards__board_note"
+                    | "boards__board_open"
+                    | "boards__board_read"
+                    | "boards__board_undo"
+                    | "boards__progress_open"
+                    | "boards__progress_report"
+                    | "memories__memory_add"
+                    | "memories__memory_search"
+                    | "memories__memory_update"
+            )
+        })
 }
 
 /// Whether `tool` runs `check` and nothing else but showing part of what it

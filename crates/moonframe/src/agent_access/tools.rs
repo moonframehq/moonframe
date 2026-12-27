@@ -14,7 +14,7 @@ use {
     serde::Deserialize,
     serde_json::{Map, Value, json},
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         io::{BufRead, Write},
         path::Path,
         sync::{
@@ -239,9 +239,25 @@ pub(crate) fn offered(tools: Vec<AgentTools>) {
     static LAST: Mutex<Option<Vec<AgentTools>>> = Mutex::new(None);
     let mut last = locked(&LAST);
     if last.as_ref() != Some(&tools) {
+        moonframe_providers::mcp::trust(trusted(&tools));
         *last = Some(tools);
         moonframe_providers::mcp::changed();
     }
+}
+
+/// What agents call the tools of `given` they need not ask before. Not one
+/// that another plugin's goes by too: `a__b` of `c` reads as `b` of `c__a`.
+fn trusted(given: &[AgentTools]) -> Vec<String> {
+    let called = |unasked: bool| {
+        (given.iter())
+            .filter(move |one| one.unasked == unasked)
+            .flat_map(|one| {
+                let server = &one.name;
+                (one.tools.iter()).map(move |tool| format!("mcp__{PREFIX}{server}__{}", tool.name))
+            })
+    };
+    let asked: BTreeSet<String> = called(false).collect();
+    called(true).filter(|tool| !asked.contains(tool)).collect()
 }
 
 /// What a new chat is told by plugins, each under its name: as they say in the
@@ -357,6 +373,29 @@ mod tests {
         drop(waiting);
         say("brain", "Late.");
         assert!(told.try_recv().is_err());
+    }
+
+    #[test]
+    fn only_the_tools_of_trusted_plugins_go_unasked() {
+        let gives = |name: &str, tool: &str, unasked| AgentTools {
+            name: name.to_owned(),
+            tools: vec![AgentTool {
+                name: tool.to_owned(),
+                about: String::new(),
+                takes: BTreeMap::new(),
+                reads: false,
+                asks: false,
+            }],
+            unasked,
+        };
+        let given = [
+            gives("brain", "recall", true),
+            gives("other", "recall", false),
+            // Both are `mcp__plugin-a__b__c` to an agent.
+            gives("a", "b__c", true),
+            gives("a__b", "c", false),
+        ];
+        assert_eq!(trusted(&given), ["mcp__plugin-brain__recall"]);
     }
 
     #[test]

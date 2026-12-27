@@ -463,6 +463,7 @@ impl Folders {
                 let roots =
                     (shipped.iter().chain(&on)).fold(roots, |roots, folder| roots.trusting(folder));
                 let roots = packages::permissions::granted(roots, &own, running.as_deref());
+                let roots = packages::unasked::apply(roots, &own, &on);
                 self.with_shipped(packages::allow_replacing(roots, &own, &packages))
             },
             (user, _) => {
@@ -481,6 +482,7 @@ impl Folders {
                 match user {
                     Some(user) => {
                         let roots = packages::permissions::granted(roots, user, None);
+                        let roots = packages::unasked::apply(roots, user, &on);
                         packages::allow_replacing(roots, user, &packages)
                     },
                     None => roots,

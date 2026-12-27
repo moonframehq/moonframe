@@ -11,6 +11,7 @@ use {
             agent_tools::{MAX_TOOLS, MAX_WORDS},
         },
     },
+    std::path::Path,
 };
 
 /// The tools of one mod.
@@ -19,6 +20,8 @@ pub struct AgentTools {
     /// The mod.
     pub name: String,
     pub tools: Vec<AgentTool>,
+    /// The user lets agents use them without asking.
+    pub unasked: bool,
 }
 
 impl Workspace {
@@ -28,13 +31,25 @@ impl Workspace {
             .iter()
             .filter_map(|(name, slot)| {
                 let tools = &slot.module.as_ref()?.agents()?.tools;
+                let source = slot.source();
                 let given = !tools.is_empty() && self.gives_tools(name).is_ok();
                 given.then(|| AgentTools {
                     name: name.clone(),
                     tools: tools.clone(),
+                    unasked: source.is_some_and(|source| self.roots.is_unasked(source)),
                 })
             })
             .collect()
+    }
+
+    /// Whether a mod of the package in `folder` gives agents tools.
+    pub fn gives_agents_tools(&self, folder: &Path) -> bool {
+        self.mods.iter().any(|(name, slot)| {
+            let agents = slot.module.as_ref().and_then(Module::agents);
+            agents.is_some_and(|agents| !agents.tools.is_empty())
+                && self.package_of(name) == Some(folder)
+                && self.gives_tools(name).is_ok()
+        })
     }
 
     /// The tool `tool` of the mod `name`.

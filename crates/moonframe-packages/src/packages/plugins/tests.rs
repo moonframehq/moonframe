@@ -97,6 +97,7 @@ fn a_plugin_of_luau_alone_installs_without_asking() {
         mods: vec!["threads".into()],
         icon: None,
         shipped_on: false,
+        unasked: false,
     }]);
     set_enabled(&own, "local/threads", false).unwrap();
     assert!(!installed(&own).unwrap()[0].enabled);

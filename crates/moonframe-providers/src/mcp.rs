@@ -69,6 +69,23 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
+/// See [`trust`].
+static TRUSTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Names every tool of the servers offered that the user lets agents use
+/// without asking, as agents name them: `mcp__<server>__<tool>`.
+pub fn trust(tools: Vec<String>) {
+    if let Ok(mut trusted) = TRUSTED.lock() {
+        *trusted = tools;
+    }
+}
+
+/// Whether `tool` is one of those [`trust`] named last.
+pub fn is_trusted(tool: &str) -> bool {
+    let trusted = TRUSTED.lock();
+    trusted.is_ok_and(|trusted| trusted.iter().any(|one| one == tool))
+}
+
 type Words = fn() -> Option<String>;
 static WORDS: Mutex<Vec<Words>> = Mutex::new(Vec::new());
 
