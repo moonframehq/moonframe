@@ -282,7 +282,7 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
     says(&session._dirs[2].path().join("threads"), "return nonsense(");
     let laid = cx.update(|cx| {
         cx.spawn(async move |cx| {
-            crate::app::plugins::changed_by_agent(folders, true, || false, cx).await
+            crate::app::plugins::changed_by_agent(folders, true, || None::<()>, cx).await
         })
     });
     assert!(!laid.await);

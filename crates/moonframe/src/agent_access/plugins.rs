@@ -11,7 +11,7 @@ use {
     super::{WAIT, confirmed, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows},
-        packages::plugins::{Loaded, Managed, Source, managed, named},
+        packages::plugins::{Loaded, Managed, Print, Source, managed, named},
         paths::Folders,
         presence,
     },
@@ -130,17 +130,23 @@ impl Others {
     /// An error if files changed since, so what the user agreed to is what
     /// loads.
     fn still(&self, reach: &Reach) -> Result<(), String> {
-        match reach.read()? == self.now {
+        match reach.read()?.same(&self.now) {
             true => Ok(()),
             false => Err("files changed while the user was asked: try again".to_owned()),
         }
     }
 
     /// What is there, now that `plugin` was turned on or off; an error if
-    /// anything else changed meanwhile.
-    fn settled(&self, reach: &Reach, plugin: &Managed) -> Result<Loaded, String> {
+    /// anything else changed meanwhile, or it is not `expected`.
+    fn settled(
+        &self,
+        reach: &Reach,
+        plugin: &Managed,
+        expected: Option<Print>,
+    ) -> Result<Loaded, String> {
         let now = reach.read()?;
-        match now.only(&plugin.id, &self.now) {
+        let folder = plugin.place(&reach.own);
+        match now.only(&plugin.id, (&reach.own, &folder), expected, &self.now) {
             true => Ok(now),
             false => Err(MOVED.to_owned()),
         }
@@ -280,11 +286,12 @@ fn turn_on(
     confirmed(windows, reach.window, &question, &about(&all)?, None)?;
     presence::may_act(who)?;
     others.still(reach)?;
+    let expected = plugin.expected()?;
     if plugin.print()? != print {
         return Err("it changed while the user was asked: try again".to_owned());
     }
     plugin.turn(&reach.own, &shipped, true, &asks)?;
-    let now = others.settled(reach, plugin)?;
+    let now = others.settled(reach, plugin, Some(expected))?;
     load(windows, reach, false, now)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("{title} is on.\n{wrong}"))
@@ -310,7 +317,7 @@ fn turn_off(
     others.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), false, &[])?;
-    let now = others.settled(reach, plugin)?;
+    let now = others.settled(reach, plugin, others.now.package(&plugin.id))?;
     load(windows, reach, false, now)?;
     Ok(format!("{title} is off. It stays installed."))
 }
@@ -337,7 +344,7 @@ fn reload(
     }
     others.still(reach)?;
     plugin.allow(&reach.own, &shipped, &asks)?;
-    let now = others.settled(reach, plugin)?;
+    let now = others.settled(reach, plugin, others.now.package(&plugin.id))?;
     load(windows, reach, true, now)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("Loaded {title} again.\n{wrong}"))
@@ -371,7 +378,7 @@ fn load(windows: &Windows, reach: &Reach, edited: bool, now: Loaded) -> Result<(
             let folders = reach.folders.clone();
             let own = reach.own.clone();
             let expected = now.clone();
-            let same = move || reach.read().is_ok_and(|read| read == expected);
+            let same = move || reach.read().ok().filter(|read| read.same(&expected));
             let loaded = crate::app::plugins::changed_by_agent(folders, edited, same, cx).await;
             if loaded {
                 keep(own, now);

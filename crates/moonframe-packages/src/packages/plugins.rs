@@ -25,13 +25,14 @@ mod bundled;
 mod icon;
 mod loaded;
 mod managed;
+mod rules;
 // keep-sorted end
 
 pub(super) use bundled::refresh;
 pub use {
     bundled::bundled,
     icon::OwnIcon,
-    loaded::{Loaded, Source},
+    loaded::{Loaded, Print, Source},
     managed::{Managed, Parts, managed, named},
 };
 

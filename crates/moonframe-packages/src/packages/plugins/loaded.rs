@@ -2,14 +2,19 @@
 //! plugin again reads them all, so whoever asks for that must say so.
 
 use {
-    super::super::{DIR, List, replaced::REPLACES_FILE},
+    super::{
+        super::{DIR, List, replaced::REPLACES_FILE},
+        rules::{self, Rules},
+    },
     moonframe_providers::CAPABILITIES_FILE,
     sha2::{Digest as _, Sha256},
     std::{
         collections::BTreeMap,
         fs,
         io::{self, Read as _},
+        iter,
         path::{Path, PathBuf},
+        time::UNIX_EPOCH,
     },
 };
 
@@ -39,16 +44,37 @@ pub enum Source {
 /// The files of each [`Source`], as digests. Reading them blocks: call it
 /// off the main thread.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Loaded(BTreeMap<Source, Print>);
+pub struct Loaded {
+    found: BTreeMap<Source, Print>,
+    rules: Rules,
+    /// When each was last touched, and which file it is: an edit undone
+    /// again shows here alone.
+    touched: [u8; 32],
+}
 
 impl Loaded {
     /// What is in `own` and the app's own folders, `shipped`, now. Chats' windows are left out: agents write them,
     /// and they load as they are saved.
     pub fn read(own: &Path, shipped: &[PathBuf]) -> Result<Self, String> {
         let mut found = BTreeMap::new();
+        let mut touched = Sha256::new();
+        let mut print = |path: &Path| {
+            let (print, at) =
+                print_at(path, MAX_ENTRIES, MAX_BYTES).map_err(|error| said(path, &error))?;
+            touched.update(at);
+            Ok::<_, String>(print)
+        };
+        // Those that hold what is read: one can be swapped whole.
+        let mut around: Vec<PathBuf> = rules::FILES.map(|file| own.join(file)).into();
+        for folder in iter::once(own).chain(shipped.iter().map(PathBuf::as_path)) {
+            around.push(folder.to_owned());
+            around.extend(FOLDERS.map(|name| folder.join(name)));
+        }
         for (id, entry) in &List::read(own)?.package {
             if entry.enabled {
-                let print = print(&entry.folder(own, id))?;
+                let folder = entry.folder(own, id);
+                around.extend(folder.parent().map(Path::to_owned));
+                let print = print(&folder)?;
                 found.insert(Source::Package(id.clone()), print);
             }
         }
@@ -69,20 +95,31 @@ impl Loaded {
                 found.insert(source, print);
             }
         }
-        Ok(Self(found))
+        for path in around {
+            // One that is not there is no less told by that.
+            if let Ok(kind) = fs::symlink_metadata(&path) {
+                stamp(&kind, &mut touched);
+            }
+            touched.update(b"next");
+        }
+        Ok(Self {
+            found,
+            rules: Rules::read(own)?,
+            touched: touched.finalize().into(),
+        })
     }
 
     /// What is new or different here since `before`, or may be.
     pub fn since(&self, before: &Self) -> Vec<Source> {
         let changed =
-            (self.0.iter()).filter(|(of, now)| !now.sure || before.0.get(of) != Some(now));
+            (self.found.iter()).filter(|(of, now)| !now.sure || before.found.get(of) != Some(now));
         changed.map(|(of, _)| of.clone()).collect()
     }
 
     /// What could not be read whole, by name: nobody can tell whether it
     /// changed.
     pub fn unread(&self) -> Vec<&str> {
-        let unread = self.0.iter().filter(|(_, print)| !print.sure);
+        let unread = self.found.iter().filter(|(_, print)| !print.sure);
         let names = unread.map(|(of, _)| match of {
             Source::Package(name) | Source::Own(name) | Source::App(name) => name.as_str(),
         });
@@ -98,24 +135,43 @@ impl Loaded {
             Source::Own(name) => is_rules(name),
             Source::App(_) => false,
         };
-        self.0.retain(|of, _| !taken(of) || now.0.contains_key(of));
-        for (of, print) in now.0.iter().filter(|(of, _)| taken(of)) {
-            let kept = self.0.entry(of.clone()).or_insert(*print);
+        self.found
+            .retain(|of, _| !taken(of) || now.found.contains_key(of));
+        for (of, print) in now.found.iter().filter(|(of, _)| taken(of)) {
+            let kept = self.found.entry(of.clone()).or_insert(*print);
             if matches!(of, Source::Own(_)) {
                 *kept = *print;
             }
         }
     }
 
-    /// Whether turning `id` on or off since `before` is all that changed: it
-    /// may bring packages it needs, and what the user allows is kept.
-    pub fn only(&self, id: &str, before: &Self) -> bool {
-        let mut changed = (self.0.iter()).filter(|(of, now)| before.0.get(of) != Some(now));
-        changed.all(|(source, _)| match source {
-            Source::Package(other) => other == id || !before.0.contains_key(source),
-            Source::Own(name) => is_rules(name),
-            Source::App(_) => false,
-        })
+    /// Whether the files are the same, whenever they were written.
+    pub fn same(&self, other: &Self) -> bool {
+        self.found == other.found && self.rules == other.rules
+    }
+
+    /// Whether turning `id`, whose files are in `folder` in `own`, on or off
+    /// since `before` is all that changed, and it is `expected`.
+    pub fn only(
+        &self,
+        id: &str,
+        (own, folder): (&Path, &Path),
+        expected: Option<Print>,
+        before: &Self,
+    ) -> bool {
+        let place = moonframe_providers::place(own, folder);
+        self.rules.only(id, &place, &before.rules)
+            && self.found.iter().all(|(source, print)| match source {
+                Source::Package(other) if other == id => expected == Some(*print),
+                // Told apart by package above.
+                Source::Own(name) if is_rules(name) => true,
+                _ => before.found.get(source) == Some(print),
+            })
+    }
+
+    /// What the package `id` holds, if it is on.
+    pub fn package(&self, id: &str) -> Option<Print> {
+        self.found.get(&Source::Package(id.to_owned())).copied()
     }
 }
 
@@ -123,6 +179,9 @@ impl Loaded {
 fn is_rules(name: &str) -> bool {
     [CAPABILITIES_FILE, REPLACES_FILE].contains(&name)
 }
+
+/// The folders of what the app loads.
+const FOLDERS: [&str; 3] = ["components", "mods", "providers"];
 
 /// What the user's folder holds that runs, or says what may.
 fn own_code(own: &Path) -> Result<Vec<String>, String> {
@@ -132,7 +191,7 @@ fn own_code(own: &Path) -> Result<Vec<String>, String> {
         .map(str::to_owned)
         .collect();
     debug_assert!(!names.iter().any(|name| name == DIR));
-    for folder in ["components", "mods", "providers"] {
+    for folder in FOLDERS {
         for entry in entries(&own.join(folder)).map_err(|error| said(&own.join(folder), &error))? {
             let Some(name) = entry.file_name().map(|name| name.to_string_lossy()) else {
                 continue;
@@ -171,23 +230,28 @@ fn said(path: &Path, error: &io::Error) -> String {
 /// leads to inside is read where it is, and one that leads outside makes the
 /// print unsure.
 pub(super) fn print(path: &Path) -> Result<Print, String> {
-    print_at(path, MAX_ENTRIES, MAX_BYTES).map_err(|error| said(path, &error))
+    let read = print_at(path, MAX_ENTRIES, MAX_BYTES);
+    read.map(|(print, _)| print)
+        .map_err(|error| said(path, &error))
 }
 
-fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<Print> {
+/// With when what is in it was last touched.
+fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<(Print, [u8; 32])> {
     let mut walk = Walk {
         top: path.to_owned(),
         root: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
         hasher: Sha256::new(),
+        touched: Sha256::new(),
         sure: true,
         entries,
         bytes,
     };
     walk.add(path)?;
-    Ok(Print {
+    let print = Print {
         digest: walk.hasher.finalize().into(),
         sure: walk.sure,
-    })
+    };
+    Ok((print, walk.touched.finalize().into()))
 }
 
 struct Walk {
@@ -196,6 +260,7 @@ struct Walk {
     /// The same, as it really is.
     root: PathBuf,
     hasher: Sha256,
+    touched: Sha256,
     sure: bool,
     /// How many more names and bytes are read.
     entries: usize,
@@ -217,6 +282,7 @@ impl Walk {
             },
             Err(error) => return Err(error),
         };
+        stamp(&kind, &mut self.touched);
         if kind.is_symlink() {
             let to = fs::read_link(path)?;
             part(&mut self.hasher, b"link", to.as_os_str().as_encoded_bytes());
@@ -259,6 +325,23 @@ impl Walk {
     }
 }
 
+/// Adds which file `kind` is of, and when it last changed: the system's own
+/// time of that, where it keeps one, which no program can set back.
+fn stamp(kind: &fs::Metadata, touched: &mut Sha256) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        touched.update(kind.dev().to_le_bytes());
+        touched.update(kind.ino().to_le_bytes());
+        touched.update(kind.ctime().to_le_bytes());
+        touched.update(kind.ctime_nsec().to_le_bytes());
+    }
+    touched.update(kind.len().to_le_bytes());
+    let written = kind.modified().ok();
+    let since = written.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+    touched.update(since.unwrap_or_default().as_nanos().to_le_bytes());
+}
+
 /// Adds `bytes` with their length, so no two trees read the same.
 fn part(hasher: &mut Sha256, kind: &[u8], bytes: &[u8]) {
     hasher.update(kind);
@@ -276,7 +359,10 @@ mod tests {
             digest: [digest; 32],
             sure: true,
         };
-        Loaded((of.iter().cloned()).map(|(of, n)| (of, print(n))).collect())
+        Loaded {
+            found: (of.iter().cloned()).map(|(of, n)| (of, print(n))).collect(),
+            ..Loaded::default()
+        }
     }
 
     #[test]
@@ -332,7 +418,7 @@ mod tests {
         assert_eq!(changed(), mine("providers/mine"));
         write(own.join("mods/settings-chats/main.luau"), "x");
         assert_eq!(changed(), mine("mods/settings-chats"));
-        write(own.join(CAPABILITIES_FILE), "x");
+        write(own.join(CAPABILITIES_FILE), "x = 1");
         assert_eq!(changed(), mine(CAPABILITIES_FILE));
         write(app[0].join("providers/chat/provider.toml"), "x");
         let chat = Source::App("providers/chat".to_owned());
@@ -361,9 +447,11 @@ mod tests {
         let now = print(&plugin).unwrap();
         assert!(!now.sure);
         assert_eq!(print(&plugin).unwrap(), now);
-        let loaded = Loaded([(Source::Package("a".to_owned()), now)].into());
+        let loaded = Loaded {
+            found: [(Source::Package("a".to_owned()), now)].into(),
+            ..Loaded::default()
+        };
         assert_eq!(loaded.since(&loaded).len(), 1);
-        assert!(loaded.only("b", &loaded));
         assert_eq!(loaded.unread(), ["a"]);
 
         // One that is itself a link shows nothing of what it holds.
@@ -381,10 +469,10 @@ mod tests {
         for name in ["a", "b", "c"] {
             fs::write(dir.path().join(name), "xxxx").unwrap();
         }
-        assert!(print_at(dir.path(), 4, 13).unwrap().sure);
-        assert!(!print_at(dir.path(), 3, 13).unwrap().sure);
-        assert!(!print_at(dir.path(), 4, 8).unwrap().sure);
-        assert!(!print_at(dir.path(), 4, 10).unwrap().sure);
+        assert!(print_at(dir.path(), 4, 13).unwrap().0.sure);
+        assert!(!print_at(dir.path(), 3, 13).unwrap().0.sure);
+        assert!(!print_at(dir.path(), 4, 8).unwrap().0.sure);
+        assert!(!print_at(dir.path(), 4, 10).unwrap().0.sure);
     }
 
     #[test]
@@ -403,17 +491,44 @@ mod tests {
         ]);
         before.switched(&now);
         assert_eq!(now.since(&before), [package("a"), own()]);
-        assert!(!before.0.contains_key(&package("b")));
+        assert!(!before.found.contains_key(&package("b")));
     }
 
     #[test]
-    fn turning_one_on_covers_what_it_brings_and_nothing_else() {
+    fn turning_one_on_covers_it_and_nothing_else() {
         let package = |id: &str| Source::Package(id.to_owned());
-        let before = loaded(&[(package("a"), 0), (package("b"), 0)]);
-        let brought = [(package("a"), 1), (package("b"), 0), (package("c"), 0)];
-        assert!(loaded(&brought).only("a", &before));
-        assert!(!loaded(&[(package("a"), 1), (package("b"), 1)]).only("a", &before));
-        let own = (Source::Own("providers/x".to_owned()), 0);
-        assert!(!loaded(&[(package("a"), 1), own]).only("a", &before));
+        let before = loaded(&[(package("b"), 0)]);
+        let a = loaded(&[(package("a"), 1)]).package("a");
+        let only = |of: &[(Source, u8)]| {
+            let at = (Path::new("/own"), Path::new("/own/packages/a"));
+            loaded(of).only("a", at, a, &before)
+        };
+        assert!(only(&[(package("a"), 1), (package("b"), 0)]));
+        // Not as it was agreed to, another changed, and others put there.
+        assert!(!only(&[(package("a"), 2), (package("b"), 0)]));
+        assert!(!only(&[(package("a"), 1), (package("b"), 1)]));
+        assert!(!only(&[(package("a"), 1), (package("c"), 0)]));
+        let own = Source::Own("providers/x".to_owned());
+        assert!(!only(&[(package("a"), 1), (own, 0)]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_undone_again_still_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("mods/a/main.luau");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        fs::write(&main, "one").unwrap();
+        let read = || Loaded::read(dir.path(), &[]).unwrap();
+        let before = read();
+        assert_eq!(read(), before);
+        let old = fs::metadata(&main).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&main, "two").unwrap();
+        fs::write(&main, "one").unwrap();
+        let file = fs::File::options().write(true).open(&main).unwrap();
+        file.set_modified(old).unwrap();
+        let now = read();
+        assert!(now.same(&before) && now != before);
     }
 }

@@ -4,9 +4,9 @@
 
 use {
     super::{
-        super::{Contents, consent, replaced, source::package_name, writers_over},
+        super::{Contents, DIR, consent, replaced, source::package_name, writers_over},
         Listing, alone, asks,
-        bundled::read_listing,
+        bundled::{self, read_listing},
         install, installed,
         loaded::{self, Print},
         set_enabled,
@@ -151,6 +151,22 @@ impl Managed {
     pub fn print(&self) -> Result<Print, String> {
         let (From::Shipped(_, folder) | From::Installed(folder)) = &self.from;
         loaded::print(folder)
+    }
+
+    /// What its files are once it is on: a copy, for one the app ships.
+    pub fn expected(&self) -> Result<Print, String> {
+        match &self.from {
+            From::Shipped(_, folder) => bundled::copied(folder),
+            From::Installed(folder) => loaded::print(folder),
+        }
+    }
+
+    /// Where its files are once it is installed in `own`.
+    pub fn place(&self, own: &Path) -> PathBuf {
+        match &self.from {
+            From::Shipped(..) => own.join(DIR).join(&self.id),
+            From::Installed(folder) => folder.clone(),
+        }
     }
 
     /// Turns it on or off; one the app ships is installed first. `agreed` is

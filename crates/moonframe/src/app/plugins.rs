@@ -179,27 +179,43 @@ pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
             .spawn(async move { crate::agent_access::plugins::switched(&folders) })
             .await;
     }
-    lay_again(folders, false, || true, cx).await;
+    lay_again(folders, false, || Some(()), cx).await;
 }
 
+/// How often files touched while they are read are read again.
+const MAX_TRIES: usize = 5;
+
 /// [`packages_changed`], over the same layers too if a package was `edited`.
-/// `same` is asked off the main thread once the files are read: with a no,
-/// nothing is laid, and this is false.
-async fn lay_again(
+/// `same` is asked off the main thread before and after the files are read:
+/// with none, nothing is laid, and this is false. Where the two differ, a file
+/// was touched meanwhile, and they are read again.
+async fn lay_again<T: PartialEq + Send + 'static>(
     folders: Folders,
     edited: bool,
-    same: impl Fn() -> bool + Clone + Send + 'static,
+    same: impl Fn() -> Option<T> + Clone + Send + 'static,
     cx: &mut AsyncApp,
 ) -> bool {
+    let mut tries = 0;
     loop {
+        let asked = same.clone();
+        let Some(before) = cx.background_executor().spawn(async move { asked() }).await else {
+            return false;
+        };
         let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
         let Some(ahead) = ahead else {
             return true;
         };
         let mut ahead = ahead.await;
-        let same = same.clone();
-        if !cx.background_executor().spawn(async move { same() }).await {
+        let asked = same.clone();
+        let Some(after) = cx.background_executor().spawn(async move { asked() }).await else {
             return false;
+        };
+        if before != after {
+            tries += 1;
+            if tries == MAX_TRIES {
+                return false;
+            }
+            continue;
         }
         ahead.edited = edited;
         // What a host allows, or a file, may have changed meanwhile.
@@ -220,10 +236,10 @@ impl Global for ChangedByAgent {}
 /// their files again if it `edited` one; false, with nothing laid, if what was
 /// read is not the `same` the user agreed to.
 #[cfg(any(feature = "acp", feature = "chat"))]
-pub(crate) async fn changed_by_agent(
+pub(crate) async fn changed_by_agent<T: PartialEq + Send + 'static>(
     folders: Folders,
     edited: bool,
-    same: impl Fn() -> bool + Clone + Send + 'static,
+    same: impl Fn() -> Option<T> + Clone + Send + 'static,
     cx: &mut AsyncApp,
 ) -> bool {
     let laid = lay_again(folders, edited, same, cx).await;
