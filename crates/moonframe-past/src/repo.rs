@@ -28,7 +28,9 @@ impl Repo {
 
 /// The project of a chat had in `cwd`, for the user whose home is `home`.
 pub(crate) fn of(cwd: &str, home: &Path) -> Repo {
-    let cwd = Path::new(cwd);
+    // Windows takes either separator, and a repository has one key.
+    let (cwd, home) = (plain(Path::new(cwd)), plain(home));
+    let cwd = cwd.as_path();
     // The home folder may be a repository itself, of settings.
     let above = |folder: &&Path| home.starts_with(folder);
     let mut folders = cwd.ancestors().take_while(|folder| !above(folder));
@@ -178,6 +180,12 @@ mod tests {
         ] {
             assert_eq!(of(cwd.to_str().unwrap(), &home), Repo::default(), "{cwd:?}");
         }
-        assert_eq!(name(Path::new("/srv/notes"), &home), "notes");
+        // Windows has no absolute path without a drive.
+        let notes = if cfg!(windows) {
+            "C:/srv/notes"
+        } else {
+            "/srv/notes"
+        };
+        assert_eq!(name(Path::new(notes), &home), "notes");
     }
 }
