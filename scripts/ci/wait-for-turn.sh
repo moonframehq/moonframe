@@ -11,15 +11,16 @@ runs="repos/$GITHUB_REPOSITORY/actions"
 
 while :; do
     # By their status, not their age: a run started again keeps its first date.
-    # GitHub calls one queued while any of its jobs waits for a runner.
+    # GitHub calls one queued while any of its jobs waits for a runner, and it
+    # may go from either to the other between two questions: hence the third.
     earlier=
-    for status in in_progress queued; do
+    for status in in_progress queued in_progress; do
         found=$("$here/release/gh-api.sh" "$runs/workflows/ci.yml/runs?branch=main&event=push&per_page=100&status=$status" \
             --jq ".workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER) | .id")
         earlier+=" $found"
     done
     ahead=
-    for id in $earlier; do
+    for id in $(tr ' ' '\n' <<<"$earlier" | sort -u); do
         ended=$("$here/release/gh-api.sh" --paginate "$runs/runs/$id/jobs?per_page=100" \
             --jq '.jobs[] | select(.status == "completed") | .name')
         if grep -qx "Changes" <<<"$ended" && ! grep -qx "Moonframe passed" <<<"$ended"; then

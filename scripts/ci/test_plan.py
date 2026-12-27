@@ -284,10 +284,12 @@ class Selection(unittest.TestCase):
 asked=$*
 case $asked in
   */jobs*) id=${asked#*/runs/}; file=jobs$look-${id%%/*} ;;
-  *status=*) file=runs$look; status=${asked#*status=}; status=${status%% *} ;;
+  *status=*) file=runs$look; status=${asked#*status=}; status=${status%% *}
+    # "moving" is queued at the first question of a look, and then no more.
+    now=in_progress; [[ -e $DIR/asked$look ]] || now=queued; touch "$DIR/asked$look" ;;
 esac
 while [[ $1 != --jq ]]; do shift; done
-jq --arg status "${status:-}" 'if .workflow_runs then .workflow_runs |= map(select(.status == $status)) else . end' \\
+jq --arg status "${status:-}" --arg now "${now:-}" '(.workflow_runs[]?.status | select(. == "moving")) |= $now | if .workflow_runs then .workflow_runs |= map(select(.status == $status)) else . end' \\
     "$DIR/$file" | jq -r "$2"
 """), ("sleep", 'echo $(($(<"$DIR/look") + 1)) > "$DIR/look"\n')):
                 with open(f"{directory}/{name}", "w") as file:
@@ -306,6 +308,7 @@ jq --arg status "${status:-}" 'if .workflow_runs then .workflow_runs |= map(sele
         self.assertEqual(self.turn({9: busy}, {9: busy}, {9: slow}), 2)
         self.assertEqual(self.turn({9: busy}, {9: ("completed", ["Changes"])}), 1)
         self.assertEqual(self.turn({9: slow, 8: busy}, {9: slow, 8: slow}), 1)
+        self.assertEqual(self.turn({9: ("moving", ["Changes"])}, {9: slow}), 1)
         # Its jobs wait for runners.
         self.assertEqual(self.turn({9: ("queued", ["Changes"])}, {9: slow}), 1)
         # A later one, or one that has yet to take its turn, waits for this.
