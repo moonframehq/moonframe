@@ -179,7 +179,8 @@ mod tests {
         let then = |found, tools| Install::new(&roots, found, FORMULA, tools).command;
         assert_eq!(then(true, false), "brew install ffmpeg@7");
         assert_eq!(then(true, true), "brew install ffmpeg@7 pkgconf");
-        let whole = format!("{}/bin/brew install ffmpeg@7", dir.path().display());
+        let brew = dir.path().join("bin/brew");
+        let whole = format!("{} install ffmpeg@7", brew.display());
         assert_eq!(then(false, false), whole);
     }
 
