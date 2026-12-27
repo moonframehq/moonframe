@@ -84,6 +84,11 @@ impl MoonframeApp {
         (workspace.region("settings").into_iter())
             .find(|name| workspace.package_of(name) == Some(folder))
     }
+
+    /// Whether the installed plugin in `folder` gives agents tools now.
+    pub(crate) fn plugin_gives_tools(&self, folder: &Path) -> bool {
+        self.workspace.gives_agents_tools(folder)
+    }
 }
 
 #[cfg(feature = "connections")]

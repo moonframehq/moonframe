@@ -6,14 +6,14 @@
 
 use {
     super::{
-        super::{Contents, Entry, List},
+        super::{Contents, Entry, List, unasked},
         OwnIcon, Plugin, alone,
     },
     std::path::{Path, PathBuf},
 };
 
 /// The id of the shipped plugin in `folder`: as if it were installed.
-fn id(folder: &Path) -> Option<String> {
+pub(crate) fn id(folder: &Path) -> Option<String> {
     let name = folder.file_name()?.to_str()?;
     Some(format!("bundled/{name}"))
 }
@@ -49,6 +49,7 @@ pub(crate) fn layers(own: Option<&Path>, shipped: Vec<PathBuf>) -> Vec<PathBuf> 
 pub fn installed_with(own: &Path, shipped: &[PathBuf]) -> Result<Vec<Plugin>, String> {
     let list = List::read(own)?;
     let mut plugins = super::installed(own)?;
+    let unasked = unasked::read_or_none(own);
     for folder in shipped {
         let Some(id) = id(folder) else {
             continue;
@@ -63,6 +64,7 @@ pub fn installed_with(own: &Path, shipped: &[PathBuf]) -> Result<Vec<Plugin>, St
             link: false,
             needed: false,
             shipped_on: true,
+            unasked: unasked.contains(&id),
             folder: folder.clone(),
             icon: OwnIcon::read(folder).unwrap_or_default(),
             mods: (contents.as_ref())

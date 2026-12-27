@@ -346,8 +346,8 @@ pub(crate) fn recover_permissions(
 }
 
 /// Answers what the chat's agent needs no user for (see `own`), once each:
-/// all it asks in a mode that never asks, else, where it `builds`, what
-/// changes its window; false when the connection dropped.
+/// all it asks in a mode that never asks, else the tools of plugins the user
+/// trusts with that and, where it `builds`, what changes its window; false when the connection dropped.
 fn answer_own(chat: &mut Chat, builds: bool) -> bool {
     let (Some(transcript), Some(writer)) = (&chat.transcript, &mut chat.writer) else {
         return true;
@@ -360,6 +360,9 @@ fn answer_own(chat: &mut Chat, builds: bool) -> bool {
     }
     let cwd = Path::new(&chat.cwd);
     let mut answers = own::freely(transcript);
+    if chat.host.is_none() {
+        answers.extend(own::plugins(transcript, &chat.given));
+    }
     // One elsewhere has its edits looked at there first (`remote::edits`).
     if builds && chat.host.is_none() {
         answers.extend(own::answers(

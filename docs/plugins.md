@@ -311,6 +311,10 @@ return mod {
 - An agent sees each tool under the mod's name (`plugin-<mod>`), and asks the
   user before a call as it does for any tool. `asks = true` has the app ask each
   time too, in a dialog: for what deletes, sends or spends.
+- The user can let agents use a plugin's tools without asking, to read and to
+  change things: on its page in **Plugins…**, which every plugin with tools has.
+  It is off until they turn it on, and `asks = true` still asks. A plugin that is
+  removed and installed again starts over.
 - `takes` names what the agent passes: words saying what it is, or `{ about =
   "...", type = "number", optional = true }`. The app refuses anything else.
 - Every chat pays for what your tools say of themselves: a mod gives up to 20,

@@ -2,6 +2,7 @@
 //! plugin off or removing it lays the app over again.
 
 mod rivals;
+mod unasked;
 
 use {
     super::folder,

@@ -45,6 +45,8 @@ struct Layer {
     /// What the user allows a package they installed; none for a layer of
     /// the app's own, such as a package it requires.
     plugin: Option<Grants>,
+    /// The user lets agents use a package's tools without asking them.
+    unasked: bool,
     /// For a package.
     replaces: Replaces,
     /// The user's own folder, or a profile's: where they and agents write.
@@ -152,6 +154,7 @@ impl Layer {
             path: std::path::absolute(&path).unwrap_or(path),
             plugin: (role == Role::Package).then(Grants::default),
             role,
+            unasked: false,
             replaces: Replaces::These(BTreeSet::new()),
             user: false,
         }
@@ -343,6 +346,22 @@ impl Roots {
     #[must_use]
     pub fn trusting(self, folder: &Path) -> Self {
         self.with_plugin(folder, None)
+    }
+
+    /// These roots with agents using the tools of the package laid from
+    /// `folder` without asking, as the user said.
+    #[must_use]
+    pub fn unasking(mut self, folder: &Path) -> Self {
+        let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
+        for layer in &mut self.layers {
+            layer.unasked |= layer.role == Role::Package && layer.path == folder;
+        }
+        self
+    }
+
+    /// Whether `source` is in a package [`Roots::unasking`] named.
+    pub fn is_unasked(&self, source: &Path) -> bool {
+        self.layer_of(source).is_some_and(|layer| layer.unasked)
     }
 
     fn with_plugin(mut self, folder: &Path, plugin: Option<Grants>) -> Self {

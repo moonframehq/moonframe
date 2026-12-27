@@ -256,20 +256,28 @@ pub(crate) struct Spawn<'a> {
     pub mcp_servers: &'a [serde_json::Value],
 }
 
+/// A chat's program, once it listens.
+pub(crate) struct Started {
+    pub pid: u32,
+    pub endpoint: EndpointId,
+    /// The names of the MCP servers it took.
+    pub given: Vec<String>,
+}
+
 /// Starts the chat program with no view, in a process group of its own so
 /// it outlives the app (the next launch attaches again) and ends whole.
-/// Tells `runs` its process id at once, and answers that and the endpoint it
-/// listens on.
+/// Tells `runs` its process id at once.
 pub(crate) fn spawn(
     spawn: &Spawn<'_>,
     runs: impl FnOnce(u32),
     cancelled: impl Fn() -> bool,
-) -> Result<(u32, EndpointId), String> {
+) -> Result<Started, String> {
     let told = EndpointId::random();
     if endpoint::address(&told).is_none() {
         return Err("Sheprd's chat folder is unknown here".to_owned());
     }
     let mut command = Command::new(spawn.program);
+    let mut given = Vec::new();
     if let Some(path) = spawn.fixture {
         command.args(["mockup", "--headless"]).arg(path);
     } else {
@@ -278,6 +286,7 @@ pub(crate) fn spawn(
             if takes_mcp_servers(spawn.program, spawn.path) {
                 for server in spawn.mcp_servers {
                     command.arg(MCP_OPTION).arg(server.to_string());
+                    given.extend(server["name"].as_str().map(str::to_owned));
                 }
             } else {
                 tracing::info!(
@@ -349,7 +358,11 @@ pub(crate) fn spawn(
             let _ = thread::Builder::new()
                 .name("chat-reap".to_owned())
                 .spawn(move || child.wait());
-            return Ok((pid, endpoint));
+            return Ok(Started {
+                pid,
+                endpoint,
+                given,
+            });
         }
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!(
