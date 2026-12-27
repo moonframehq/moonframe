@@ -28,6 +28,7 @@ for n = 1, 500 do
     local reply = n % 5 == 0
     items[n] = {{ id = `m{{n}}`, from = `Sender {{n % 40}}`, unread = n % 7 == 0,
         subject = if reply then `Re: Subject {{n - 1}}` else `Subject {{n}}`, text = "The start of the message",
+        body = string.rep("A line of the message, long enough to wrap in the reader.\n", 40),
         sent = `2026-{{string.format("%02d", 12 - (n - 1) // 50)}}-{{string.format("%02d", 28 - n % 28)}}` }}
 end
 return mod {{ view = function()
