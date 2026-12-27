@@ -545,6 +545,8 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 end
 
 return component {
+	-- What it sends counts as typed (`!` runs): no other mod may message it.
+	guarded = true,
 	title = "Agent Chat",
 	category = "Data",
 	icon = "messages-square",
@@ -674,8 +676,6 @@ end
 		elseif kind == "send-draft" then
 			sends = send_prompt(props, state, state.draft, not (state.from or state.borrowed))
 		elseif kind == "paste" or (type(msg) == "table" and msg.drop) then
-			-- A long paste is told as its saving starts and as it ends, and
-			-- its file always fits: the text is in no field.
 			if msg.long then
 				local saving = (state.saving or 0) + (if msg.saving then 1 else -1)
 				state.saving = if saving > 0 then saving else nil
@@ -689,7 +689,7 @@ end
 			table.insert(sends, { to = "app:pick", msg = { kind = "open", multiple = true, prompt = "Add", reply = { drop = true } } })
 		elseif type(msg) == "table" and msg.unfile then
 			table.remove(state.files, msg.unfile)
-		elseif type(msg) == "table" and msg.suggest then
+		elseif type(msg) == "table" and msg.suggest and not state.saving then
 			-- Gone at once, so a second click sends nothing.
 			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
 			sends = send_prompt(props, state, msg.suggest)

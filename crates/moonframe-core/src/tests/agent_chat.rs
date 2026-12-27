@@ -495,6 +495,8 @@ end }
     let again = || Data::map([("msg", "send".into()), ("value", "why".into())]);
     assert_eq!(sent(paste(&[("saving", true.into())])), None);
     assert_eq!(sent(again()), None);
+    // A clicked suggestion stays to be clicked again, not put away.
+    assert_eq!(sent(Data::map([("suggest", "go on".into())])), None);
     let file = Data::List(vec!["/tmp/pasted-1.txt".into()]);
     assert_eq!(sent(paste(&[("files", file)])), None);
     assert!(sent(again()).is_some());
@@ -553,4 +555,39 @@ end }
             .iter()
             .any(|(_, _, msg)| msg.get("prompt") == Some(&"".into()) && msg.get("files").is_some())
     );
+}
+
+/// What the chat sends counts as typed, so no other mod may type in it, even
+/// where the mod drawing it takes anyone's messages.
+#[test]
+fn another_mod_cannot_type_in_a_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod { view = function()
+    return chat {id="test", view={id="c", status="live", view={status="idle", accepts=true, rows={}}}}
+end }
+"#,
+    );
+    write(
+        dir.path(),
+        "mods/other/main.luau",
+        r#"return mod { view = function() return ui.text "other" end }"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut workspace = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    workspace.take_outbox();
+    let typed = Data::map([("msg", "send".into()), ("value", "!ls".into())]);
+    workspace.send("other", "shell/agent-chat#test", typed);
+    let prompted = |(_, _, msg): &(String, String, Data)| msg.get("prompt").is_some();
+    assert!(!workspace.take_outbox().iter().any(prompted));
 }
