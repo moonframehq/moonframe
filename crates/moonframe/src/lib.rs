@@ -89,6 +89,8 @@ mod mcp;
 mod mockup;
 mod mod_window;
 mod motion;
+#[cfg(all(feature = "agent-map", target_os = "macos"))]
+mod movie;
 mod natives;
 mod opening;
 mod overlay;

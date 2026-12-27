@@ -109,7 +109,13 @@ connections = ["dep:moonframe-connections"]
 crash = []
 # `ui.agent_map`: agent sessions over time, drawn by moonframe-agent-map.
 # Off by default; the starter turns it on.
-agent-map = ["dep:moonframe-agent-map", "moonframe-agent-map/view"]
+agent-map = [
+  "dep:moonframe-agent-map",
+  "dep:objc2-av-foundation",
+  "dep:objc2-core-media",
+  "dep:objc2-core-video",
+  "moonframe-agent-map/view",
+]
 # The `runs` native provider: when the agent sessions on this computer
 # worked and who started them, for `ui.agent_map` (apps/simple).
 runs = ["dep:moonframe-runs"]
@@ -485,6 +491,10 @@ objc2-core-graphics.workspace        = true
 # program started it.
 base64.workspace = true
 libc.workspace   = true
+# `ui.agent_map`'s film, as an .mp4 the system encodes (src/movie.rs).
+objc2-av-foundation = { features = ["AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "block2", "objc2-core-media", "objc2-core-video"], optional = true, workspace = true }
+objc2-core-media    = { features = ["CMTime"], optional = true, workspace = true }
+objc2-core-video    = { features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"], optional = true, workspace = true }
 # `app:capture`'s text: Vision's on-device recognition.
 objc2-vision.workspace = true
 # `ui.browser`'s kept sign-ins, where the app keeps its secrets.
