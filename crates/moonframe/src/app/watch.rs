@@ -180,6 +180,18 @@ impl MoonframeApp {
         Ok((events, reloads))
     }
 
+    /// Hears no more OS events. A burst already queued still reloads once
+    /// the clock passes `SETTLE`.
+    #[cfg(all(
+        test,
+        feature = "messaging",
+        feature = "studio",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    pub(crate) fn stop_watching(&mut self) {
+        self._watcher = None;
+    }
+
     /// Watches again: the folders or Developer Mode changed.
     pub(super) fn rewatch(&mut self, cx: &mut Context<Self>) {
         self._watcher = watching(&self.workspace, &self.folders, cx);

@@ -68,9 +68,10 @@ pub struct Source {
     pub(crate) repo: String,
     /// The version running now.
     pub version: String,
-    /// Optional release tag prefix (such as `"apps-v"` for Moonframe's bundled
-    /// example apps). `None` matches standard `v<version>` tags via `/latest`.
-    pub(crate) tag_prefix: Option<String>,
+    /// What the tags of its releases may start with: `"apps-v"` and
+    /// `"simple-v"` for Simple, which Moonframe releases with its other apps
+    /// and on its own. Empty matches standard `v<version>` tags via `/latest`.
+    pub(crate) tag_prefixes: Vec<String>,
     /// Optional asset filename prefix (such as `"Commonplace-"`), used when
     /// several apps share a release.
     pub(crate) asset_prefix: Option<String>,

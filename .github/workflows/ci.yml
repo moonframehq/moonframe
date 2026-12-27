@@ -811,6 +811,27 @@ jobs:
               fi
             done
 
+  # Moonframe's own release waits for this rather than for the whole run: the
+  # products of apps/ take the longest, and are released on their own.
+  moonframe-passed:
+    name: Moonframe passed
+    needs: [changes, zizmor, lint, checks, features, desktop, rune, repository, ui, kotlin, swift, mail, audits, package, wasm-guide]
+    if: "!cancelled() && github.event_name == 'push'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require all selected jobs but the products' to succeed
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '
+            . as $jobs |
+            .changes.result == "success" and
+            all(.[]; .result == "success" or .result == "skipped") and
+            all(.changes.outputs.required | fromjson - ["products", "smoke"] | .[]; $jobs[.].result == "success")
+          ' <<<"$JOBS"
+
   # One stable context for branch protection: every job above passed, or
   # was skipped because Changes found nothing for it to check. Not `always()`:
   # a cancelled run would then wait for a runner to say so, and hold back the

@@ -119,6 +119,21 @@ fn a_page_stays_within_the_values_a_message_holds() {
 }
 
 #[test]
+fn a_page_of_long_messages_has_fewer_of_them() {
+    let long = "word ".repeat(8 * 1024);
+    let mut entries = said(1..61);
+    for entry in &mut entries {
+        entry.kind = EntryKind::Agent { text: long.clone() };
+    }
+    let shared = state(entries, false);
+    let answer = asks(&shared, "e61").unwrap().unwrap();
+    let page = keys(&answer);
+    assert!(page.len() > 1 && page.len() * long.len() <= MAX_BYTES);
+    assert_eq!(page.last(), Some(&"e60"));
+    assert_eq!(answer["more"], true);
+}
+
+#[test]
 fn a_group_too_large_for_a_message_names_fewer_files() {
     let mut entries: Vec<_> = (1..25).map(|id| call(id, 100)).collect();
     entries.extend(said(25..26));

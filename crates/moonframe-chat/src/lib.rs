@@ -76,15 +76,16 @@
 //!   window, are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
+//! - What `setup` lists: installing an agent here, and signing in to one.
 //! - What `versions` lists: a window's versions, and the UIs saved from them.
 //! - Anything else looks for agents again and publishes.
 //!
 //! `app.chat` is `{ available, reason?, warning?, program, agents, default,
-//! cwd, chats, controls, hosts, list_only_mods? }`, where `controls[agent]` is `{ name,
+//! cwd, chats, controls, hosts, setup, list_only_mods? }`, where `controls[agent]` is `{ name,
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
-//! asks?, unread, view?, host? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! asks?, unread, view?, host?, sign_in? }`, with `status` `"starting" "live" "reconnecting" "ended"
 //! "failed"`, `waiting` while its agent asks something, `asks` what kind of
 //! thing (`"question"`, one with choices, or `"permission"`), `unread` once
 //! a turn ended while no window showed it, until one does (only in an app
@@ -147,6 +148,7 @@ mod remote;
 mod room;
 #[cfg(unix)]
 mod scheduler;
+mod setup;
 mod shown;
 mod start;
 mod store;
@@ -277,6 +279,8 @@ pub(crate) struct State {
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
     pub(crate) controls: Data,
+    /// Installing an agent, and signing in to one.
+    pub(crate) setup: setup::Setup,
     pub(crate) shown: shown::Shown,
     /// Something changed since the last publish.
     pub(crate) dirty: bool,
@@ -556,7 +560,7 @@ impl Native for Chats {
         if scheduler_enabled && let Some(store) = &self.store {
             self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
         }
-        self.look_for_agents();
+        self.look_for_agents(host);
         lock(&self.state).dirty = true;
         self.publish(host);
         Ok(())
@@ -571,6 +575,7 @@ impl Native for Chats {
         #[cfg(unix)]
         self.tick_scheduler(host);
         self.tick_history(host);
+        self.tick_setup(host);
         {
             let mut state = lock(&self.state);
             if state.ticking && now_ms().saturating_sub(state.published_ms) >= 1000 {
@@ -641,7 +646,9 @@ impl Drop for Chats {
             .collect();
         let warm = state.warm.take();
         let history = state.close_history();
+        let setup = state.setup.stop();
         drop(state);
+        setup::wait(setup);
         for mut chat in recordings {
             end_chat(&mut chat);
         }
@@ -676,11 +683,12 @@ impl Chats {
         let action = ["focus"]
             .iter()
             .chain(commands::ACTIONS)
+            .chain(setup::ACTIONS)
             .chain(versions::ACTIONS)
             .copied()
             .find(|key| message.get(*key).is_some());
         let Some(action) = action else {
-            self.look_for_agents();
+            self.look_for_agents(host);
             return None;
         };
         // Focus too: the chats shown are shared whole, so a mod that could
@@ -763,6 +771,8 @@ impl Chats {
             action if versions::ACTIONS.contains(&action) => {
                 versions::handle(&self.state, host, (from, owner), action, message)
             },
+            _ if setup::asks_chat(action, message) => self.sign_in_to_chat(from, action, message),
+            action if setup::ACTIONS.contains(&action) => self.set_up(host, action, message),
             "favorite" => keep::favorite(&self.state, owner, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
             action if quick::ACTIONS.contains(&action) => {
@@ -822,6 +832,28 @@ impl Chats {
         action: &'static str,
     ) -> Result<Option<Value>, String> {
         send_command(&mut lock(&self.state), from, id, command, (reply, action))
+    }
+
+    /// Passes one of [`setup`]'s messages about signing in on to a chat.
+    fn sign_in_to_chat(
+        &self,
+        from: &str,
+        action: &'static str,
+        message: &Value,
+    ) -> Result<Option<Value>, String> {
+        let id = commands::chat_of(action, message).unwrap_or_default();
+        let mut state = lock(&self.state);
+        let prompt = state.chat(id).and_then(|chat| chat.transcript.as_ref());
+        let asked = setup::commands(
+            action,
+            message,
+            prompt.and_then(|transcript| transcript.auth.as_ref()),
+        )?;
+        let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+        for command in asked {
+            send_command(&mut state, from, id, command, (reply.clone(), action))?;
+        }
+        Ok(None)
     }
 
     /// `context`, after the words the app has for new chats while `id` is one.

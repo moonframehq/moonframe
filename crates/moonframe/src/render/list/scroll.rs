@@ -1,7 +1,9 @@
 //! Where a `ui.list` scrolls besides the wheel: to a row or a `y` its
 //! `scroll_to` asks for, once each time that changes, and, while scrolled
 //! down, along with the row it showed first, so rows arriving above do not
-//! push what is being read away. At the top, arrivals join the top.
+//! push what is being read away. At the top, arrivals join the top, except
+//! in a list with `follow`: it grows at its end, so what arrives above is
+//! older, and leaves what is being read where it is there too.
 //!
 //! Prefer an explicit row key, which also supports estimating large prepends
 //! beyond the built window. Otherwise follow a unique semantic action and ID
@@ -78,6 +80,8 @@ pub(super) struct Placed {
     pub again: bool,
     /// True when a new `scroll_to` moved the list this frame.
     pub jumped: bool,
+    /// The row, from 0, it moved to, if it asked for one.
+    pub row: Option<usize>,
 }
 
 /// Read-only prediction of where [`place`] will position `list` this frame.
@@ -98,7 +102,7 @@ fn resolve_anchor(
     was: f32,
     list: &List,
 ) -> (f32, f32) {
-    if was <= SLACK {
+    if was <= SLACK && !list.frame.follow {
         return (was, 0.0);
     }
     let base = match synced {
@@ -166,7 +170,7 @@ pub(super) fn after_sync(
     window: Option<WindowId>,
     path: &str,
     anchor_delta: f32,
-    scrolled: f32,
+    (scrolled, height): (f32, f32),
 ) {
     let key = format!("{window:?}/{path}");
     let now = Instant::now();
@@ -183,7 +187,7 @@ pub(super) fn after_sync(
             delta: anchor_delta,
             count: list.count,
         });
-        entry.anchor = anchor(scrolled, pad, list);
+        entry.anchor = anchor(scrolled, height, pad, list);
     });
 }
 
@@ -226,30 +230,46 @@ pub(super) fn place(
         }
         let known = (height > 0.0).then_some(height);
         let mut jumped = false;
+        let mut row = None;
         if let Some(to) = entry.pending
             && (known.is_some() || matches!(to, ListScroll::Y(_)))
         {
             scrolled = target(to, scrolled, known, pad, heights, list.count);
             entry.pending = None;
             jumped = true;
+            if let ListScroll::Row(to) = to {
+                row = to.min(list.count).checked_sub(1);
+            }
         }
         if let Some(height) = known {
             let content = pad.top + heights.total(list.count) + pad.bottom;
             scrolled = scrolled.min((content - height).max(0.0));
         }
-        entry.anchor = anchor(scrolled, pad, list);
+        entry.anchor = anchor(scrolled, height, pad, list);
         let again = entry.pending.is_some() && !entry.redrawn;
         entry.redrawn |= again;
         Placed {
             scrolled,
             again,
             jumped,
+            row,
         }
     });
     if (placed.scrolled - was).abs() > SLACK {
         handle.set_offset(point(handle.offset().x, crate::zoom::px(-placed.scrolled)));
     }
     placed
+}
+
+/// Follows the row kept in place to where it starts now that the list at
+/// `path` has measured its rows, having scrolled along itself.
+pub(super) fn measured(window: Option<WindowId>, path: &str, heights: &RowHeights) {
+    let key = format!("{window:?}/{path}");
+    KEPT.with_borrow_mut(|kept| {
+        if let Some(anchor) = kept.get_mut(&key).and_then(|entry| entry.anchor.as_mut()) {
+            anchor.top = heights.top(anchor.index);
+        }
+    });
 }
 
 /// How far down to show `to`, from `scrolled`, in a box `height` high
@@ -277,6 +297,10 @@ pub(super) fn target(
 fn anchored(anchor: &Anchor, scrolled: f32, list: &List) -> Option<f32> {
     let count = list.count;
     let shifted = || {
+        // One that follows its end also lets go of rows at its start.
+        if count < anchor.count && list.frame.follow {
+            return anchor.index.checked_sub(anchor.count - count);
+        }
         let more = count.checked_sub(anchor.count).filter(|more| *more > 0)?;
         anchor
             .index
@@ -297,19 +321,27 @@ fn anchored(anchor: &Anchor, scrolled: f32, list: &List) -> Option<f32> {
     (moved.abs() > SLACK).then(|| (scrolled + moved).max(0.0))
 }
 
-/// The row to follow from `scrolled`: the first that shows below `pad`, if
-/// it has a key; none at the top, where arrivals join it.
-fn anchor(scrolled: f32, pad: Pad, list: &List) -> Option<Anchor> {
+/// The row to follow from `scrolled`, in a box `height` high: the first that
+/// shows below `pad`, if it has a key; none at the top, where arrivals join
+/// it. In a list with `follow`, the first that has one, at the top too.
+fn anchor(scrolled: f32, height: f32, pad: Pad, list: &List) -> Option<Anchor> {
     let count = list.count;
     let heights = &list.row_height;
-    if scrolled <= SLACK || count == 0 {
+    let follow = list.frame.follow;
+    if (scrolled <= SLACK && !follow) || count == 0 {
         return None;
     }
-    let index = heights
-        .at((scrolled - pad.top).max(0.0) + SLACK, count)
-        .min(count - 1);
+    let top = (scrolled - pad.top).max(0.0);
+    let first = heights.at(top + SLACK, count).min(count - 1);
+    let (index, key) = if follow {
+        (first..count)
+            .take_while(|index| *index == first || heights.top(*index) < top + height)
+            .find_map(|index| Some((index, list.row_anchor(index)?)))?
+    } else {
+        (first, list.row_anchor(first)?)
+    };
     Some(Anchor {
-        key: list.row_anchor(index)?,
+        key,
         index,
         top: heights.top(index),
         count,

@@ -1,7 +1,10 @@
 //! Settings' Environment page in Simple (`components/simple-environment`):
 //! what it asks the `env` provider for, and what it does with the answers.
 //! The provider decides (crates/moonframe-env).
-use super::{simple_plugins::simple, *};
+use {
+    super::{simple_plugins::simple, *},
+    crate::{Acting, ViewAct},
+};
 
 const PAGE: &str = "settings-environment";
 const FORM: &str = "settings-environment/simple-environment#page";
@@ -137,4 +140,79 @@ fn a_secret_made_plain_asks_for_its_value_and_says_why() {
 fn a_name_no_longer_taken_says_it_is_not_given() {
     let (_dir, ws) = page();
     assert_eq!(lines(&ws).matches("Not given").count(), 1);
+}
+
+#[test]
+fn a_rows_menu_deletes_it_at_once() {
+    let (_dir, mut ws) = page();
+    tell(&mut ws, Data::map([("edit", Data::Integer(1))]));
+    assert!(!lines(&ws).contains("Delete"));
+    tell(&mut ws, Data::map([("menu", Data::Integer(1))]));
+    assert!(lines(&ws).contains("Delete"));
+    let delete = Data::map([("delete", Data::Integer(1))]);
+    tell(&mut ws, delete.clone());
+    assert_eq!(asked(&mut ws), vec![delete]);
+    // The menu and the editor of what is gone are closed.
+    let shown = lines(&ws);
+    assert!(!shown.contains("Delete") && !shown.contains("Save"));
+}
+
+#[test]
+fn an_empty_page_shows_examples_until_something_is_added() {
+    let (_dir, mut ws) = page();
+    assert!(!lines(&ws).contains("GITHUB_TOKEN"));
+    ws.set_host("env", Data::map([("vars", Data::List(vec![]))]));
+    let shown = lines(&ws);
+    assert!(shown.contains("GITHUB_TOKEN") && shown.contains("Add variable"));
+    assert!(!shown.contains("Secrets 0"));
+    tell(&mut ws, "add".into());
+    assert!(!lines(&ws).contains("GITHUB_TOKEN"));
+    // Some may be kept, so nothing stands in for them.
+    tell(&mut ws, "cancel".into());
+    let unread = Data::map([("vars", Data::List(vec![])), ("unread", "locked".into())]);
+    ws.set_host("env", unread);
+    assert!(!lines(&ws).contains("GITHUB_TOKEN"));
+}
+
+#[test]
+fn a_filter_left_on_does_not_hide_the_first_variable_added() {
+    let (_dir, mut ws) = page();
+    tell(&mut ws, field("query", "nothing"));
+    assert!(!lines(&ws).contains("TOKEN"));
+    ws.set_host("env", Data::map([("vars", Data::List(vec![]))]));
+    tell(&mut ws, "add".into());
+    ws.set_host("env", env());
+    assert!(lines(&ws).contains("TOKEN"));
+}
+
+/// Clicks the row of the open menu called `label`.
+fn pick(ws: &mut Workspace, label: &str) {
+    let tree = ws.view_tree(PAGE, &|_| true, &|_, _| None).unwrap();
+    let node = tree.nodes.iter().find(|node| node.name.trim() == label);
+    let reference = &node
+        .unwrap_or_else(|| panic!("no {label}: {}", tree.lines()))
+        .reference;
+    let acting = ws.view_act(PAGE, &|_| true, reference, &ViewAct::Click);
+    let Ok(Acting::Send { owner, action }) = acting else {
+        panic!("{label} takes no click");
+    };
+    ws.dispatch(&owner, &action);
+}
+
+#[test]
+fn edit_in_a_rows_menu_never_closes_its_editor() {
+    let (_dir, mut ws) = page();
+    let menu = || Data::map([("menu", Data::Integer(1))]);
+    tell(&mut ws, menu());
+    pick(&mut ws, "Edit");
+    assert!(lines(&ws).contains("Save"));
+    tell(&mut ws, field("value", "typed"));
+    tell(&mut ws, menu());
+    pick(&mut ws, "Edit");
+    let shown = lines(&ws);
+    assert!(shown.contains("Save") && !shown.contains("Copy name"));
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    let save = sent[0].get("save").unwrap();
+    assert_eq!(save.get("value"), Some(&"typed".into()));
 }

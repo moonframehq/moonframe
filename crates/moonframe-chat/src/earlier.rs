@@ -28,6 +28,9 @@ const LIMITS: Limits = Limits {
 };
 /// The values a page's rows may take, of `moonframe_providers::MAX_ENTRIES`.
 const MAX_VALUES: usize = 8_000;
+/// About how many bytes of text a page's rows may take: who reads it back
+/// keeps the pages in a component's own 8 MiB.
+const MAX_BYTES: usize = 512 * 1024;
 /// The files one call of a group names, and the diagrams a group does, where
 /// a row alone would take more values than that.
 const MAX_FILES: usize = 40;
@@ -108,7 +111,7 @@ pub(crate) fn arrived(
 }
 
 fn answer(chat: &str, page: Page, more: bool, missing: bool) -> Value {
-    let mut left = MAX_VALUES;
+    let mut left = (MAX_VALUES, MAX_BYTES);
     let mut rows: Vec<Value> = Vec::new();
     let count = page.rows.len();
     for row in page.rows.into_iter().rev() {
@@ -119,15 +122,26 @@ fn answer(chat: &str, page: Page, more: bool, missing: bool) -> Value {
             size = room::values(&row);
         }
         // The rest comes with the next page.
-        if size > left && !rows.is_empty() {
+        let text = text(&row);
+        if (size > left.0 || text > left.1) && !rows.is_empty() {
             break;
         }
-        left = left.saturating_sub(size);
+        left = (left.0.saturating_sub(size), left.1.saturating_sub(text));
         rows.push(row);
     }
     rows.reverse();
     let more = more || rows.len() < count;
     json!({ "chat": chat, "rows": rows, "more": more, "missing": missing && !more })
+}
+
+/// The bytes of text in `value`.
+fn text(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(text).sum(),
+        Value::Object(fields) => fields.values().map(text).sum(),
+        _ => 0,
+    }
 }
 
 /// Cuts the lists within a group of calls that have no bound of their own; a

@@ -48,12 +48,16 @@ The workflow:
 
 1. runs zizmor on itself, and compares the commit with the last tags to find
    what to release;
-2. waits for CI to pass on that same commit. When CI failed, or a newer merge
-   took its place, the run ends there, and the next one ships both (CI that
-   passes only when re-run is released by the next merge, or `just release`);
-3. builds every package (`package.yml`) and the CycloneDX SBOMs, on hosted
-   runners only: CI runs on [our own machines](self-hosted-runners.md) too, so
-   nothing it built is shipped;
+2. builds Moonframe's packages (`package.yml`) and the CycloneDX SBOMs, then
+   the apps' packages, on hosted runners only: CI runs on
+   [our own machines](self-hosted-runners.md) too, so nothing it built is
+   shipped;
+3. meanwhile waits for CI's checks of Moonframe to pass on that same commit
+   (its **Moonframe passed** job): nothing is signed or published before. The
+   products' own tests take longer, so only the products wait for those, and
+   Moonframe can ship from a commit where one of them fails. When CI failed, or a newer merge took its place, the run
+   cancels itself, and the next one ships both (CI that passes only when re-run
+   is released by the next merge, or `just release`);
 4. signs the app with the Developer ID, notarizes and staples it, and builds
    the disk image around it, signed, notarized and stapled too; and signs
    the Windows executable with Authenticode (each when its signing is set
@@ -67,8 +71,8 @@ The workflow:
 7. promotes it, and points the Homebrew cask, `Casks/moonframe.rb` in
    [moonframehq/homebrew-tap](https://github.com/moonframehq/homebrew-tap), at the
    published disk image (only for a notarized disk image);
-8. once Moonframe is out, does the same for the apps: their own release,
-   `apps-v<version>`, and their casks. The products are packaged once
+8. once Moonframe is out and the apps are packaged, does the same for them:
+   their own release, `apps-v<version>`, and their casks. The products are packaged once
    the apps are signed, as they would take every hosted macOS runner, and
    released each on its own.
 
@@ -183,14 +187,16 @@ environment:
 `MACOS_SIGNING_IDENTITY` is read outside the environment too, to decide
 whether to sign, so set it as a repository variable as well.
 
-The disk image opens on a laid-out window: the app and an Applications
-shortcut over a background with an arrow between them, no toolbar, and the
-app's icon on the volume. `scripts/release/make-dmg.sh` builds it with
-dmgbuild, pinned by hash in `assets/macos/dmg/requirements.txt` and
-installed as wheels into a throwaway virtualenv, because only a layout
-written against the volume being built keeps its background. The window is
-`assets/macos/dmg/settings.py`; the background is drawn by
-`scripts/draw-dmg-background.swift`.
+Every disk image, Moonframe's, its apps' and the products', opens on the same
+laid-out window: the app on a coloured pennant pointing at an Applications
+shortcut, no toolbar, and the app's icon on the volume.
+`scripts/release/make-dmg.sh` builds it with dmgbuild, pinned by hash in
+`assets/macos/dmg/requirements.txt` and installed as wheels into a throwaway
+virtualenv, because only a layout written against the volume being built
+keeps its background. The window is `assets/macos/dmg/settings.py`;
+`scripts/draw-dmg-background.swift` draws the background for each app from
+its name and icon, on a panel the icon's edge stands out on. To choose an
+app's panel yourself, add it to `chosen` there.
 
 The app runs under the hardened runtime with the entitlements in
 `assets/macos/Moonframe.entitlements`: wasmtime compiles the WASM providers
