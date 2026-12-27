@@ -18,13 +18,46 @@ pub(super) fn watching(
     if cfg!(test) {
         return None;
     }
-    watch(folders, cx)
+    let (sender, mut changes) = futures::channel::mpsc::unbounded();
+    let watcher = watch(folders, sender)
         .inspect_err(|error| tracing::warn!("not following settings.toml: {error}"))
-        .ok()
+        .ok();
+    // Read once even when watching is unavailable. Serialize the reads so
+    // a save during startup always wins over the initial value.
+    let folders = folders.clone();
+    cx.spawn(async move |this, cx| {
+        let mut initial = true;
+        loop {
+            let source = folders.clone();
+            let config = cx
+                .background_spawn(async move { settings::config::read(&source) })
+                .await;
+            let updated = this.update(cx, |app, cx| {
+                if let Some(config) = config
+                    && app.workspace.set_host("config", config) > 0
+                {
+                    cx.notify();
+                }
+                if !initial {
+                    app.reload_settings(cx);
+                }
+            });
+            if updated.is_err() || changes.next().await.is_none() {
+                break;
+            }
+            initial = false;
+            cx.background_executor().timer(SETTLE).await;
+            while changes.try_recv().is_ok() {}
+        }
+    })
+    .detach();
+    watcher
 }
 
-fn watch(folders: &Folders, cx: &mut Context<MoonframeApp>) -> notify::Result<RecommendedWatcher> {
-    let (sender, mut changes) = futures::channel::mpsc::unbounded();
+fn watch(
+    folders: &Folders,
+    sender: futures::channel::mpsc::UnboundedSender<()>,
+) -> notify::Result<RecommendedWatcher> {
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         let touched = event.is_ok_and(|event| {
             !event.kind.is_access()
@@ -42,19 +75,6 @@ fn watch(folders: &Folders, cx: &mut Context<MoonframeApp>) -> notify::Result<Re
             watcher.watch(folder, RecursiveMode::NonRecursive)?;
         }
     }
-    cx.spawn(async move |this, cx| {
-        while changes.next().await.is_some() {
-            cx.background_executor().timer(SETTLE).await;
-            while changes.try_recv().is_ok() {}
-            if this
-                .update(cx, |this, cx| this.reload_settings(cx))
-                .is_err()
-            {
-                break;
-            }
-        }
-    })
-    .detach();
     Ok(watcher)
 }
 

@@ -1,5 +1,6 @@
 use {
     super::*,
+    moonkit_schedule::{Claim, Phase, State, UnixMillis},
     store::{RETAIN, fields},
 };
 
@@ -13,7 +14,7 @@ pub(super) fn actions() -> V {
 }
 
 fn due(job: &V) -> Option<i64> {
-    if job["state"] != "active" {
+    if job["state"] != JobState::Active {
         return None;
     }
     [job["next"].as_i64(), job["expires"].as_i64()]
@@ -25,7 +26,7 @@ fn due(job: &V) -> Option<i64> {
 pub(super) fn summary(job: &V) -> V {
     let mut s = fields(job, "job_id revision state");
     s["title"] = job["plan"]["title"].clone();
-    if job["state"] == "active"
+    if job["state"] == JobState::Active
         && let Some(t) = job["next"].as_i64()
         && job["expires"].as_i64().is_none_or(|end| t <= end)
     {
@@ -57,9 +58,8 @@ impl Store<'_> {
         ensure!(source || d["when"] == "success", "invalid");
         let ttl = clock::ttl(d)?;
         self.validate_target(d, current)?;
-        let trigger = &p["trigger"];
-        let next = clock::next(trigger, self.now, self.now)?;
-        if trigger["kind"] == "at" {
+        let next = clock::next(p, self.now)?;
+        if p["trigger"]["kind"] == "at" {
             ensure!(
                 next.is_some() && p["delivery"]["mode"] != "repeat",
                 "invalid"
@@ -107,30 +107,30 @@ impl Store<'_> {
             a
         };
         let operation = if p.is_null() {
-            name.trim_start_matches("schedule_")
+            Operation::parse(name.trim_start_matches("schedule_")).context("invalid")?
         } else if target["job_id"].is_string() {
-            "edit"
+            Operation::Edit
         } else {
-            "create"
+            Operation::Create
         };
         let pending:i64=self.db.query_row(
             "SELECT count(*) FROM records WHERE scope=? AND kind='review' AND json_extract(body,'$.status')='pending'",
             [self.scope],|r|r.get(0))?;
         ensure!(pending < 100, "rate_limited");
         let key = id();
-        let mut r = json!({"review_id":key,"status":"pending","operation":operation,"expires_at":timestamp(self.now+600),
+        let mut r = json!({"review_id":key,"status":V::from(ReviewStatus::Pending),"operation":V::from(operation),"expires_at":timestamp(self.now+600),
                          "permissions":[],"warnings":[],"similar":[],"next_times":[]});
-        if operation != "create" {
+        if operation != Operation::Create {
             let j = self.get("job", text(target, "job_id"))?;
             ensure!(
-                j["state"] != "deleted" && j["revision"] == target["if_revision"],
+                j["state"] != JobState::Deleted && j["revision"] == target["if_revision"],
                 "conflict"
             );
-            if operation == "resume" {
-                ensure!(j["state"] == "paused", "conflict")
+            if operation == Operation::Resume {
+                ensure!(j["state"] == JobState::Paused, "conflict")
             }
-            if matches!(operation, "pause" | "run_now") {
-                ensure!(j["state"] == "active", "conflict")
+            if matches!(operation, Operation::Pause | Operation::RunNow) {
+                ensure!(j["state"] == JobState::Active, "conflict")
             }
             if !current.is_empty() && j["plan"]["delivery"]["target"].is_string() {
                 ensure!(j["plan"]["delivery"]["target"] == current, "denied");
@@ -141,21 +141,16 @@ impl Store<'_> {
                 p = j["plan"].clone()
             }
         }
-        if !matches!(operation, "delete" | "pause") {
+        if !matches!(operation, Operation::Delete | Operation::Pause) {
             self.validate_plan(&mut p, current)?;
-            let mut t = self.now;
             let end = clock::ttl(&p["delivery"])?.map(|ttl| self.now + ttl);
-            let mut times = vec![];
-            for _ in 0..3 {
-                let Some(n) = clock::next(&p["trigger"], t, t)? else {
-                    break;
-                };
-                if end.is_some_and(|end| n > end) {
-                    break;
-                }
-                times.push(timestamp(n));
-                t = n;
-            }
+            let times = clock::trigger(&p)?
+                .upcoming(UnixMillis::from_secs(self.now))
+                .map(UnixMillis::as_secs)
+                .take_while(|&t| end.is_none_or(|end| t <= end))
+                .take(3)
+                .map(timestamp)
+                .collect::<Vec<_>>();
             r["next_times"] = json!(times);
         }
         let mut permissions = vec![format!("Deliver via {}", text(&p["delivery"], "kind"))];
@@ -167,7 +162,7 @@ impl Store<'_> {
             .rows("job")?
             .into_iter()
             .filter(|j| {
-                j["state"] == "active"
+                j["state"] == JobState::Active
                     && j["plan"]["action"] == p["action"]
                     && j["job_id"] != r["job_id"]
             })
@@ -197,40 +192,42 @@ impl Store<'_> {
 
     pub fn decide(&self, key: &str, approve: bool) -> Result<V> {
         let mut r = self.get("review", key)?;
-        if r["status"] != "pending" {
+        if r["status"] != ReviewStatus::Pending {
             return Ok(r);
         }
         let status = self.apply_review(&mut r, approve)?;
-        r["status"] = json!(status);
+        r["status"] = status.into();
         self.put("review", key, &r, Some(self.now + RETAIN))?;
         self.event("review.updated", &r)?;
         Ok(r)
     }
 
-    fn apply_review(&self, r: &mut V, approve: bool) -> Result<&'static str> {
+    fn apply_review(&self, r: &mut V, approve: bool) -> Result<ReviewStatus> {
         if !approve {
-            return Ok("declined");
+            return Ok(ReviewStatus::Declined);
         }
         if self.now >= clock::instant(text(r, "expires_at"))? {
-            return Ok("expired");
+            return Ok(ReviewStatus::Expired);
         }
-        let op = text(r, "operation");
-        let mut job = if op == "create" {
+        let op = Operation::read(r, "operation").context("invalid")?;
+        let mut job = if op == Operation::Create {
             json!({"job_id":id(),"revision":0})
         } else {
             self.get("job", text(r, "job_id"))?
         };
-        if op != "create" && job["revision"] != r["revision"] {
-            return Ok("stale");
+        if op != Operation::Create && job["revision"] != r["revision"] {
+            return Ok(ReviewStatus::Stale);
         }
-        if matches!(op, "pause" | "run_now") && job["state"] != "active" {
-            return Ok("stale");
+        if matches!(op, Operation::Pause | Operation::RunNow) && job["state"] != JobState::Active {
+            return Ok(ReviewStatus::Stale);
         }
         let mut plan = r["plan"].clone();
-        if !matches!(op, "pause" | "delete") && self.validate_plan(&mut plan, "").is_err() {
-            return Ok("stale");
+        if !matches!(op, Operation::Pause | Operation::Delete)
+            && self.validate_plan(&mut plan, "").is_err()
+        {
+            return Ok(ReviewStatus::Stale);
         }
-        if op == "run_now" {
+        if op == Operation::RunNow {
             r["run_id"] = json!(self.execute(&mut job, self.now)?);
         } else {
             self.revise_job(&mut job, op, plan)?;
@@ -238,11 +235,11 @@ impl Store<'_> {
         self.save_job(&job)?;
         r["job_id"] = job["job_id"].take();
         r["revision"] = job["revision"].take();
-        Ok("approved")
+        Ok(ReviewStatus::Approved)
     }
 
-    fn revise_job(&self, job: &mut V, op: &str, plan: V) -> Result<()> {
-        if op == "create" {
+    fn revise_job(&self, job: &mut V, op: Operation, plan: V) -> Result<()> {
+        if op == Operation::Create {
             let count: i64 = self.db.query_row(
                 "SELECT count(*) FROM records WHERE scope=? AND kind='job' AND json_extract(body,'$.state')!='deleted'",
                 [self.scope], |row| row.get(0)
@@ -253,16 +250,19 @@ impl Store<'_> {
         }
         job["revision"] = json!(number(job, "revision") + 1);
         job["plan"] = plan;
-        job["state"] = json!(match op {
-            "pause" => "paused",
-            "delete" => "deleted",
-            _ => "active",
-        });
-        if job["state"] != "active" {
+        job["state"] = match op {
+            Operation::Pause => JobState::Paused,
+            Operation::Delete => JobState::Deleted,
+            Operation::Create | Operation::Edit | Operation::Resume | Operation::RunNow => {
+                JobState::Active
+            },
+        }
+        .into();
+        if job["state"] != JobState::Active {
             return Ok(());
         }
-        job["next"] = json!(clock::next(&job["plan"]["trigger"], self.now, self.now)?);
-        if op == "resume" {
+        job["next"] = json!(clock::next(&job["plan"], self.now)?);
+        if op == Operation::Resume {
             return Ok(());
         }
         job["expires"] = json!(clock::ttl(&job["plan"]["delivery"])?.map(|ttl| self.now + ttl));
@@ -277,7 +277,7 @@ impl Store<'_> {
     }
 
     fn save_job(&self, j: &V) -> Result<()> {
-        let timer = if j["state"] == "deleted" {
+        let timer = if j["state"] == JobState::Deleted {
             Some(self.now + RETAIN)
         } else {
             due(j)
@@ -289,43 +289,46 @@ impl Store<'_> {
 
     pub fn fire(&self, key: &str) -> Result<()> {
         let mut j = self.get("job", key)?;
-        if j["state"] == "deleted" {
+        if j["state"] == JobState::Deleted {
             return self.delete("job", key);
         }
-        let at = number(&j, "next");
-        if j["expires"]
-            .as_i64()
-            .is_some_and(|t| t < self.now || (t == self.now && at != t))
-        {
-            j["state"] = json!("expired");
-            return self.save_job(&j);
+        let trigger = clock::trigger(&j["plan"])?;
+        let mut timing = clock::timing(&j);
+        let now = UnixMillis::from_secs(self.now);
+        match timing.claim(&trigger, clock::missed(&j["plan"]), now) {
+            Claim::Idle | Claim::Skipped { .. } => {},
+            Claim::Expired => {
+                j["state"] = JobState::Expired.into();
+                return self.save_job(&j);
+            },
+            Claim::Run { scheduled_at } => {
+                self.execute(&mut j, scheduled_at.as_secs())?;
+                timing.finish(&trigger, Phase::Scheduled, now);
+            },
         }
-        let p = j["plan"].clone();
-        if p["missed"] != "skip" || self.now - at < 60 {
-            self.execute(&mut j, at)?;
-        }
-        j["next"] = json!(clock::next(&p["trigger"], at, self.now)?);
-        if j["next"].is_null() && j["state"] == "active" {
-            j["state"] = json!("disarmed")
+        j["next"] = json!(timing.next_at.map(UnixMillis::as_secs));
+        // A run that delivered once has disarmed the job already.
+        if timing.state == State::Done && j["state"] == JobState::Active {
+            j["state"] = JobState::Disarmed.into()
         }
         self.save_job(&j)
     }
 
-    fn run_action(&self, job: &mut V) -> Result<(&'static str, V)> {
+    fn run_action(&self, job: &mut V) -> Result<(RunState, V)> {
         let action = &job["plan"]["action"];
         if action["id"] != "source.latest" {
-            return Ok(("unchanged", action["input"].clone()));
+            return Ok((RunState::Unchanged, action["input"].clone()));
         }
         let key = text(&action["input"], "source");
         let Some(mut source) = self.find("source", key)? else {
-            return Ok(("failed", json!({"error":"source unavailable"})));
+            return Ok((RunState::Failed, json!({"error":"source unavailable"})));
         };
         let changed = job["version"] != source["version"];
         job["version"] = source["version"].take();
         let state = if changed {
-            "changed"
+            RunState::Changed
         } else {
-            "unchanged"
+            RunState::Unchanged
         };
         Ok((state, source["result"].take()))
     }
@@ -336,15 +339,15 @@ impl Store<'_> {
         let d = &p["delivery"];
         let run_id = id();
         let mut run = fields(j, "job_id revision");
-        run["state"] = json!(state);
+        run["state"] = state.into();
         run["run_id"] = json!(run_id);
         run["due_at"] = json!(timestamp(at));
         run["finished_at"] = json!(timestamp(self.now));
         run["delivery_ids"] = json!([]);
         let matches = match text(d, "when") {
-            "success" => state != "failed",
-            "failure" => state == "failed",
-            _ => state == "changed",
+            "success" => state != RunState::Failed,
+            "failure" => state == RunState::Failed,
+            _ => state == RunState::Changed,
         };
         let mut e = fields(&run, "job_id revision run_id");
         let delivery = id();
@@ -352,14 +355,14 @@ impl Store<'_> {
             e["delivery_id"] = json!(delivery)
         }
         let event = self.event(
-            if state == "changed" {
+            if state == RunState::Changed {
                 "action.changed"
             } else {
                 "run.finished"
             },
             &e,
         )?;
-        if state == "changed" {
+        if state == RunState::Changed {
             self.event("run.finished", &e)?;
         }
         if matches {
@@ -374,7 +377,7 @@ impl Store<'_> {
             }
             self.enqueue(&e, &event, d, result)?;
             if d["mode"] == "once" {
-                j["state"] = json!("disarmed")
+                j["state"] = JobState::Disarmed.into()
             }
         }
         self.put("run", &run_id, &run, Some(self.now + RETAIN))?;

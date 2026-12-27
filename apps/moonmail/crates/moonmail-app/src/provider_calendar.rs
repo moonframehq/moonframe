@@ -5,7 +5,7 @@ mod layout;
 mod state;
 // keep-sorted end
 use {
-    super::{Data, Mail},
+    super::{Action, Data, Mail},
     anyhow::{Context, Result, bail, ensure},
     chrono::{Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, Utc},
     layout::{Layout, Mode, TimedSpan},
@@ -539,27 +539,23 @@ impl Native for CalendarProvider {
         let action = message
             .get("action")
             .and_then(Data::as_str)
-            .unwrap_or_default();
+            .and_then(Action::parse);
         let publish = self.slot.with(|cal| {
             let had_error = !cal.error.is_empty();
             cal.error.clear();
-            let changed = if action == "calendar_leave" {
-                cal.active = false;
-                false
-            } else {
-                let result = if action == "calendar_jump" {
-                    cal.jump(&message)
-                } else {
-                    cal.handle(action, &message)
-                };
-                match result {
-                    Ok(changed) => changed,
-                    Err(error) => {
-                        cal.error = format!("{error:#}");
-                        true
-                    },
-                }
+            let result = match action {
+                Some(Action::CalendarLeave) => {
+                    cal.active = false;
+                    Ok(false)
+                },
+                Some(Action::CalendarJump) => cal.jump(&message),
+                Some(action) => cal.handle(action, &message),
+                None => Err(anyhow::anyhow!("Unknown calendar action")),
             };
+            let changed = result.unwrap_or_else(|error| {
+                cal.error = format!("{error:#}");
+                true
+            });
             (changed || had_error).then(|| cal.snapshot())
         });
         if let Some(snapshot) = publish {
@@ -615,7 +611,7 @@ impl Mail {
         })
     }
 
-    pub(super) fn handle_calendar(&mut self, action: &str, msg: &Data) -> Result<bool> {
+    pub(super) fn handle_calendar(&mut self, action: Action, msg: &Data) -> Result<bool> {
         self.calendar_slot.with(|cal| {
             let changed = cal.handle(action, msg)?;
             if changed {

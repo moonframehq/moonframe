@@ -15,7 +15,8 @@
 //!   (`module/confine.rs`);
 //! - **draw**: no page, shell, file, remote picture or other mod, and a map only from
 //!   the app's own providers that take no key
-//!   (`node/read/confined.rs`);
+//!   (`node/read/confined.rs`), and drag only within itself
+//!   ([`crate::entries::carries_to`]);
 //! - **send**: only to itself, the components it drew included
 //!   ([`reaches`]), and its controls run no app command.
 

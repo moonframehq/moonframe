@@ -172,7 +172,7 @@ fn journal_replay_and_outbox_crash_recovery() -> Result {
     drop(archive);
     let archive = Archive::open(dir.path())?;
     archive.recover_interrupted_sends()?;
-    assert_eq!(archive.outbox()?[0].state, "unknown");
+    assert_eq!(archive.outbox()?[0].state.as_str(), "unknown");
     assert!(
         !archive.claim_send(id)?,
         "uncertain attempts cannot be resent"

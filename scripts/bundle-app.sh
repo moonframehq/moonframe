@@ -4,9 +4,10 @@
 # prebuilt, no sources), and the icon. On macOS it is NAME.app, with an
 # Info.plist, signed ad hoc so it runs on this Mac; on Linux a folder laid
 # out like a prefix (bin/, share/moonframe/, share/applications/ with a
-# .desktop file, share/icons/) to copy under /usr/local or ~/.local; on
-# Windows (Git Bash) one folder, TITLE, with TITLE.exe and the app's files
-# beside it (app/, bundle/), where the executable looks for them.
+# .desktop file claiming its URL schemes, share/icons/) to copy under
+# /usr/local or ~/.local; on Windows (Git Bash) one folder, TITLE, with
+# TITLE.exe and the app's files beside it (app/, bundle/), where the
+# executable looks for them.
 #
 # With no PROFILE it is Moonframe.app, the starter: the user's mods,
 # providers and stylesheet live in ~/.config/moonframe, never here.
@@ -157,7 +158,7 @@ dist() {
         archive="${name%.app}-$version-$target.dmg"
         archive=${archive// /-}
         rm -f "$DIST/$archive"
-        scripts/release/make-app-dmg.sh "$bundle" "$DIST/$archive" >/dev/null
+        scripts/release/make-dmg.sh "$bundle" "$DIST/$archive" >/dev/null
         add_sum "$archive"
     elif [ "$windows" = true ]; then
         archive="$name-$version-$(uname -m)-pc-windows-msvc.zip"
@@ -258,20 +259,31 @@ if [ "$(uname)" != Darwin ]; then
     mkdir -p "$bundle/bin" "$bundle/share/$bin" "$bundle/share/applications" \
         "$bundle/share/icons/hicolor/512x512/apps"
     cp "$binary" "$bundle/bin/$bin"
+    # Keep the original binary name for resources, updates and desktop files.
+    if [ "$profile" = simple ]; then
+        ln -s "$bin" "$bundle/bin/simple"
+    fi
     stage "$bundle/share/$bin"
     chat_program "$bundle/share/$bin" "$bundle/share/$bin"
     cp "$icon" "$bundle/share/icons/hicolor/512x512/apps/$id.png"
     if [ -n "${MOONFRAME_STAGED_RESOURCES:-}" ]; then
         "$bundle/bin/$bin" --no-user --check
     fi
+    # Its URL schemes (the manifest checked them), which the desktop then
+    # opens as `$bin <link>`.
+    handlers=
+    for scheme in ${schemes[@]+"${schemes[@]}"}; do
+        handlers="${handlers}x-scheme-handler/$scheme;"
+    done
     cat > "$bundle/share/applications/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=$title
-Exec=$bin
+Exec=$bin${handlers:+ %u}
 Icon=$id
 StartupWMClass=$id
 Categories=Development;
+${handlers:+MimeType=$handlers}
 DESKTOP
     dist "$bundle"
     echo "$bundle"

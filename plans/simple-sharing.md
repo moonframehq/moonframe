@@ -242,9 +242,12 @@ test of a Luau mod using it in a window (`e2e::shared_documents`). It
 publishes every document whole after each burst, `publish = "latest"`, so a
 burst costs the window one update. Not yet:
 
-- Simple's agent is not told of it. First, a chat's documents must go when the
-  chat is deleted, and its window's name (`window-<number>`) must not be
-  reused by a later chat that would find them.
+- Simple's agent is not told of it. A chat's documents already go as Simple's
+  shell deletes it (`{ forget = "window-<number>" }`, allowed only to the
+  provider's `managers`), and window numbers are never reused. Chats removed
+  by the history's retention sweep, in Rust, skip the shell and keep theirs,
+  as they keep their accounts and msgvault grants: the sweep should tell the
+  shell.
 - Publishing only what changed, for documents large enough for it to matter:
   measure first.
 - Per-person undo, and presence.

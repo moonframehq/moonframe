@@ -203,8 +203,7 @@ impl Provider {
         if let Some(guard) = &self.guard
             && guard.holds()
         {
-            let state = guard.json();
-            found.push(collect::vpn(state["state"].as_str().unwrap_or("")));
+            found.push(collect::vpn(guard.state()));
         }
         // What an engine that does not answer last said is stale: say only
         // that it does not answer.

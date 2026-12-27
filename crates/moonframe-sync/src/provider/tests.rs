@@ -1,6 +1,5 @@
 use {
     super::{Shared, doc_id, names},
-    moonframe_core::Data,
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
     serde_json::{Value, json},
     std::{
@@ -21,10 +20,11 @@ struct Rig {
 fn rig(dir: &Path) -> Result<Rig, Box<dyn std::error::Error>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let events = Arc::clone(&seen);
+    let settings = from_json(&json!({ "managers": ["shell"] }))?;
     let host = Handle::new(
         "shared",
         dir,
-        Data::Nil,
+        settings,
         Arc::new(move |event| {
             if let Ok(mut seen) = events.lock() {
                 seen.push(event);
@@ -186,9 +186,21 @@ fn a_mod_writes_only_its_own_documents() -> TestResult {
         json!({ "doc": "plan", "set": ["m"], "value": 2 }),
     )?;
     rig.tell("other", json!({ "doc": "plan", "set": ["n"], "value": 3 }))?;
-    let all = rig.settled()?;
+    // An instance another mod mounted (`ui.mount { "trip", id = "x" }`)
+    // keeps its own, and so does a chat's window anyone but the shell
+    // mounted, which core names under its mounter.
+    rig.tell("trip#x", json!({ "doc": "plan", "set": ["n"], "value": 4 }))?;
+    rig.tell(
+        "other/window-1#x",
+        json!({ "doc": "plan", "set": ["o"], "value": 5, "id": "last-edit" }),
+    )?;
+    // The worker replies during the edit, then publishes the whole burst.
+    assert_eq!(rig.reply("last-edit")?["ok"], true);
+    let all = rig.published()?;
     assert_eq!(all["trip"]["plan"], json!({ "n": 1, "m": 2 }));
-    assert_eq!(all["other"]["plan"], json!({ "n": 3 }));
+    assert_eq!(all["trip#x"]["plan"], json!({ "n": 4 }));
+    assert_eq!(all["other"]["plan"], json!({ "n": 3, "o": 5 }));
+    assert!(all.get("window-1").is_none(), "{all}");
     Ok(())
 }
 
@@ -286,6 +298,96 @@ fn an_unreadable_document_is_answered() -> TestResult {
     );
     // Its file is left for the user to recover, never replaced by an empty one.
     assert_eq!(std::fs::read(&file)?, b"not a document");
+    Ok(())
+}
+
+#[test]
+fn a_manager_forgets_a_mods_documents() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut rig = rig(dir.path())?;
+    // As Simple shows a chat: its window mounted as `window-N#shown`.
+    for (from, doc) in [
+        ("window-1#shown", "plan"),
+        ("window-1/chat-stage#stage", "notes"),
+        ("window-2#shown", "plan"),
+        ("window-10#shown", "plan"),
+    ] {
+        rig.tell(
+            from,
+            json!({ "doc": doc, "set": ["n"], "value": 1, "id": "made" }),
+        )?;
+        rig.reply("made")?;
+    }
+    rig.settled()?;
+    // Only a manager may.
+    rig.tell(
+        "window-2",
+        json!({ "forget": "window-1", "id": "not-yours" }),
+    )?;
+    assert_eq!(rig.reply("not-yours")?["ok"], false);
+
+    // One not saved yet goes too.
+    rig.tell(
+        "window-1",
+        json!({ "doc": "late", "set": ["n"], "value": 1 }),
+    )?;
+    rig.tell("shell", json!({ "forget": "window-1", "id": "gone" }))?;
+    let gone = rig.reply("gone")?;
+    assert_eq!(
+        (gone["ok"].clone(), gone["removed"].clone()),
+        (json!(true), json!(3))
+    );
+    let all = rig.settled()?;
+    assert!(all.get("window-1").is_none(), "{all}");
+    assert_eq!(all["window-2"]["plan"], json!({ "n": 1 }));
+    assert_eq!(all["window-10"]["plan"], json!({ "n": 1 }));
+    drop(rig);
+
+    // Gone from disk too: a later launch doesn't bring them back.
+    let again = self::rig(dir.path())?;
+    let all = again.settled()?;
+    assert!(
+        all.get("window-1").is_none() && all.get("window-2").is_some(),
+        "{all}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_document_that_stays_on_disk_stays_shown() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir()?;
+    let mut rig = rig(dir.path())?;
+    rig.tell(
+        "window-1",
+        json!({ "doc": "plan", "set": ["n"], "value": 1, "id": "made" }),
+    )?;
+    rig.reply("made")?;
+    rig.settled()?;
+    // Files can't be removed from a folder that can't be written (unless
+    // the tests run as root, which may remove anything).
+    let folder = dir.path().join("shared");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))?;
+    if std::fs::write(folder.join("probe"), b"").is_ok() {
+        // Root writes anyway: nothing to test.
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))?;
+        return Ok(());
+    }
+    rig.tell("shell", json!({ "forget": "window-1", "id": "gone" }))?;
+    let gone = rig.reply("gone");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))?;
+    let gone = gone?;
+    assert_eq!(gone["ok"], false, "{gone}");
+    assert!(gone.get("removed").is_none(), "{gone}");
+    rig.tell(
+        "window-1",
+        json!({ "doc": "plan", "set": ["m"], "value": 2 }),
+    )?;
+    assert_eq!(
+        rig.settled()?["window-1"]["plan"],
+        json!({ "n": 1, "m": 2 })
+    );
     Ok(())
 }
 

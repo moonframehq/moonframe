@@ -49,6 +49,7 @@ fn bench_conditions_and_groups() {
     for (name, setup) in [
         ("plain", vec![]),
         ("conditions", vec![search.clone()]),
+        ("sorted by speed", vec![json!({"sort": "down"})]),
         ("words", vec![json!({"query": "show 1080p -s01"})]),
         ("grouped by status", vec![json!({"group": "status"})]),
         ("grouped by tracker", vec![json!({"group": "tracker"})]),

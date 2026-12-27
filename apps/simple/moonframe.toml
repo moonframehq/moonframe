@@ -2,6 +2,7 @@
 # A small chat for a quick idea, whose agent builds the window it needs: a map
 # for a trip, files and a terminal for a project.
 # `moonframe --profile simple` opens it.
+config = ["show_unread_count"]
 keep = []
 name = "simple"
 plugins = [
@@ -10,14 +11,19 @@ plugins = [
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
+  "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/notes",
+  "../../examples/plugins/usage",
   "../../examples/plugins/weather",
   "../../examples/simple-threads",
   # keep-sorted end
 ]
 requires = ["../../examples/projects"]
-title = "Simple"
+# Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
+# saved UI: components/simple-links. They never start an agent.
+schemes = ["simple"]
+title   = "Simple"
 
 [release]
 cask        = "moonframe-simple"
@@ -26,11 +32,20 @@ description = "Small chat whose agent builds the window you need beside it"
 windows = false
 
 # Its chat is handed all of `app`, and reads these. An agent's window uses the
-# reader and the listings, which nothing here does.
+# reader, the video editor and the listings, which nothing here does.
 [bundle.dynamic]
-components = ["account-mail", "feed-reader", "folder-window", "listing"]
+components = [
+  "account-mail",
+  "account-work",
+  "clip-editor",
+  "feed-reader",
+  "folder-window",
+  "listing",
+  "work-list",
+]
 providers = [
   "acp",
+  "boards",
   "calendars",
   "chat",
   "connections",
@@ -38,6 +53,7 @@ providers = [
   "folders",
   "location",
   "mcp",
+  "media",
   "memories",
   "msgvault",
   "places",

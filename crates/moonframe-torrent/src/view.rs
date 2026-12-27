@@ -4,8 +4,9 @@
 
 use {
     crate::{
+        column::{Column, Sort},
         format,
-        model::{STATUSES, Torrent},
+        model::{STATUSES, Status, Torrent},
         search::Search,
         sync::Maindata,
     },
@@ -21,7 +22,7 @@ pub(crate) struct Choice {
     pub filter_kind: String,
     pub filter_id: String,
     pub query: String,
-    pub sort: String,
+    pub sort: Column,
     pub descending: bool,
     pub selected: Option<String>,
     /// The detail tab: general, trackers, peers or files.
@@ -38,7 +39,7 @@ impl Default for Choice {
             filter_kind: "status".to_owned(),
             filter_id: "all".to_owned(),
             query: String::new(),
-            sort: "name".to_owned(),
+            sort: Column::Name,
             descending: false,
             selected: None,
             tab: "general".to_owned(),
@@ -53,8 +54,8 @@ impl Default for Choice {
 pub(crate) fn filters(data: &Maindata, all: &[Torrent]) -> Value {
     let status: Vec<Value> = STATUSES
         .iter()
-        .map(|&(id, label, icon)| {
-            let count = all.iter().filter(|t| t.in_status(id)).count();
+        .map(|&(status, id, label, icon)| {
+            let count = all.iter().filter(|t| t.in_status(status)).count();
             json!({ "id": id, "label": label, "icon": icon, "count": count })
         })
         .collect();
@@ -137,10 +138,57 @@ fn trackers(data: &Maindata, all: &[Torrent]) -> Vec<Value> {
     out
 }
 
+/// One filter of the sidebar, read once for a pass over the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group<'a> {
+    // keep-sorted start
+    /// Torrents of this category; `""` those of none.
+    Category(&'a str),
+    /// Torrents under a status; `None` is one Riptide does not know, which
+    /// leaves nothing out.
+    Status(Option<Status>),
+    /// Torrents with this tag; `""` those with none.
+    Tag(&'a str),
+    /// Torrents of this tracker's host; `""` those of none.
+    Tracker(&'a str),
+    // keep-sorted end
+}
+
+impl<'a> Group<'a> {
+    pub(crate) fn new(kind: &str, id: &'a str) -> Self {
+        match kind {
+            "category" => Self::Category(id),
+            "tag" => Self::Tag(id),
+            "tracker" => Self::Tracker(id),
+            _ => Self::Status(Status::parse(id)),
+        }
+    }
+
+    pub(crate) fn holds(self, data: &Maindata, torrent: &Torrent) -> bool {
+        match self {
+            Self::Category(name) => torrent.category == name,
+            Self::Status(status) => status.is_none_or(|status| torrent.in_status(status)),
+            Self::Tag("") => torrent.tags.is_empty(),
+            Self::Tag(name) => torrent.tags.iter().any(|tag| tag == name),
+            Self::Tracker(host) => {
+                let mut urls = data
+                    .trackers
+                    .iter()
+                    .filter(|(_, hashes)| hashes.contains(&torrent.hash))
+                    .map(|(url, _)| url);
+                if host.is_empty() {
+                    return urls.next().is_none();
+                }
+                urls.any(|url| format::tracker_name(url) == host)
+            },
+        }
+    }
+}
+
 /// The filter and the search, read once for a pass over the list.
 pub(crate) struct Filter<'a> {
     data: &'a Maindata,
-    choice: &'a Choice,
+    group: Group<'a>,
     search: Search,
 }
 
@@ -148,97 +196,36 @@ impl<'a> Filter<'a> {
     pub(crate) fn new(data: &'a Maindata, choice: &'a Choice) -> Self {
         Self {
             data,
-            choice,
+            group: Group::new(&choice.filter_kind, &choice.filter_id),
             search: Search::new(&choice.query, data, crate::now()),
         }
     }
 
     /// Whether `torrent` passes the filter and the search.
     pub(crate) fn shows(&self, torrent: &Torrent) -> bool {
-        in_filter(
-            self.data,
-            &self.choice.filter_kind,
-            &self.choice.filter_id,
-            torrent,
-        ) && (self.search.is_empty() || self.search.matches(torrent))
+        self.group.holds(self.data, torrent)
+            && (self.search.is_empty() || self.search.matches(torrent))
     }
 }
-
-/// Whether `torrent` is in the sidebar's filter `kind` `id`.
-pub(crate) fn in_filter(data: &Maindata, kind: &str, id: &str, torrent: &Torrent) -> bool {
-    match kind {
-        "category" => torrent.category == id,
-        "tag" if id.is_empty() => torrent.tags.is_empty(),
-        "tag" => torrent.tags.iter().any(|tag| tag == id),
-        "tracker" => {
-            let mut urls = data
-                .trackers
-                .iter()
-                .filter(|(_, hashes)| hashes.contains(&torrent.hash))
-                .map(|(url, _)| url);
-            if id.is_empty() {
-                urls.next().is_none()
-            } else {
-                urls.any(|url| format::tracker_name(url) == id)
-            }
-        },
-        _ => torrent.in_status(id),
-    }
-}
-
-fn compare(a: &Torrent, b: &Torrent, key: &str) -> Ordering {
-    match key {
-        "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        "tracker" => format::tracker_name(&a.tracker).cmp(&format::tracker_name(&b.tracker)),
-        "size" => a.size.cmp(&b.size),
-        "progress" => a.progress.total_cmp(&b.progress),
-        "status" => a.look().0.cmp(b.look().0),
-        "seeds" => a.seeds.cmp(&b.seeds),
-        "peers" => a.peers.cmp(&b.peers),
-        "down" => a.down.cmp(&b.down),
-        "up" => a.up.cmp(&b.up),
-        "ratio" => a.ratio.total_cmp(&b.ratio),
-        "eta" => a.eta.cmp(&b.eta),
-        "added" => a.added.cmp(&b.added),
-        "completed" => a.completed.cmp(&b.completed),
-        "seeded" => a.seeding_time.cmp(&b.seeding_time),
-        "category" => a.category.cmp(&b.category),
-        "tags" => a.tags.cmp(&b.tags),
-        "save_path" => a.save_path.cmp(&b.save_path),
-        // Queued first, in their places; the rest after.
-        "queue" => (a.queue == 0, a.queue).cmp(&(b.queue == 0, b.queue)),
-        "availability" => a.availability.total_cmp(&b.availability),
-        "ratio_limit" => a.ratio_limit.total_cmp(&b.ratio_limit),
-        "uploaded" => a.uploaded.cmp(&b.uploaded),
-        "downloaded" => a.downloaded.cmp(&b.downloaded),
-        _ => Ordering::Equal,
-    }
-}
-
-/// A sort: the column and whether it runs the other way.
-pub(crate) type Sort<'a> = (&'a str, bool);
 
 /// Whether the change from `a` to `b` leaves it in the same place.
-pub(crate) fn same_order(a: &Torrent, b: &Torrent, keys: &[&str]) -> bool {
+pub(crate) fn same_order(a: &Torrent, b: &Torrent, columns: &[Column]) -> bool {
     a.name == b.name
-        && keys.iter().all(|key| {
-            (*key != "tracker" || a.tracker == b.tracker) && compare(a, b, key) == Ordering::Equal
+        && columns.iter().all(|column| match column {
+            Column::Tracker => a.tracker == b.tracker,
+            column => column.compare(a, b) == Ordering::Equal,
         })
 }
 
 /// Sort indices once. A speed delta need not sort a library ordered by
 /// name. `then` breaks ties before the name does.
-pub(crate) fn order(
-    all: &[Torrent],
-    (key, descending): Sort<'_>,
-    then: Option<Sort<'_>>,
-) -> Vec<usize> {
+pub(crate) fn order(all: &[Torrent], (column, descending): Sort, then: Option<Sort>) -> Vec<usize> {
     let keys: Vec<_> = all
         .iter()
         .map(|t| {
             (
                 t.name.to_lowercase(),
-                if key == "tracker" {
+                if column == Column::Tracker {
                     format::tracker_name(&t.tracker)
                 } else {
                     String::new()
@@ -255,15 +242,15 @@ pub(crate) fn order(
     };
     let mut order: Vec<usize> = (0..all.len()).collect();
     order.sort_by(|&i, &j| {
-        let primary = match key {
-            "name" => keys[i].0.cmp(&keys[j].0),
-            "tracker" => keys[i].1.cmp(&keys[j].1),
-            _ => compare(&all[i], &all[j], key),
+        let primary = match column {
+            Column::Name => keys[i].0.cmp(&keys[j].0),
+            Column::Tracker => keys[i].1.cmp(&keys[j].1),
+            _ => column.compare(&all[i], &all[j]),
         };
         way(primary, descending)
             .then_with(|| {
-                then.map_or(Ordering::Equal, |(key, descending)| {
-                    way(compare(&all[i], &all[j], key), descending)
+                then.map_or(Ordering::Equal, |(column, descending)| {
+                    way(column.compare(&all[i], &all[j]), descending)
                 })
             })
             .then_with(|| keys[i].0.cmp(&keys[j].0))

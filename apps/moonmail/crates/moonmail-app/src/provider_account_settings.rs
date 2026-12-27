@@ -97,7 +97,7 @@ impl Certificates {
 }
 
 impl Mail {
-    pub(super) fn handle_account_settings(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_account_settings(&mut self, action: Action, message: &Data) -> Result<()> {
         let text = |key| {
             message
                 .get(key)
@@ -106,7 +106,7 @@ impl Mail {
                 .to_owned()
         };
         match action {
-            "certificate_probe" => {
+            Action::CertificateProbe => {
                 let provider = crate::account_setup::provider(&text("provider"))?;
                 anyhow::ensure!(
                     provider == Provider::Other,
@@ -125,13 +125,13 @@ impl Mail {
                     Ok(())
                 });
             },
-            "certificate_trust" => {
+            Action::CertificateTrust => {
                 self.certificates
                     .approve(&text("email"), &text("host"), &text("sha256"))?;
                 self.status = "Certificate exception added. Connect to check the account.".into();
                 return Ok(());
             },
-            "certificate_cancel" => {
+            Action::CertificateCancel => {
                 self.certificates.clear();
                 return Ok(());
             },
@@ -142,7 +142,7 @@ impl Mail {
         let mut account = Account::load_for(&self.root, &text("account"))?
             .context("Choose a connected account")?;
         match action {
-            "account_update" => {
+            Action::AccountUpdate => {
                 account.name = text("name").trim().to_owned();
                 account.label = text("label").trim().to_owned();
                 if let Some(pattern) = message.get("address_pattern").and_then(Data::as_str) {
@@ -150,7 +150,7 @@ impl Mail {
                 }
                 self.status = "Account saved".into();
             },
-            "account_offline" => {
+            Action::AccountOffline => {
                 account.offline = message.get("offline").and_then(Data::as_bool) == Some(true);
                 if account.offline {
                     self.evict_calendar_account(&account.email, false)?;
@@ -161,7 +161,7 @@ impl Mail {
                     "Account is online".into()
                 };
             },
-            "account_read_only" => {
+            Action::AccountReadOnly => {
                 account.read_only = message.get("read_only").and_then(Data::as_bool) == Some(true);
                 // Allowing changes sends everything held back; ask first.
                 if !account.read_only {
@@ -178,7 +178,7 @@ impl Mail {
                     "Account is writable: queued changes go to the server".into()
                 };
             },
-            "mailbox_schedule" => {
+            Action::MailboxSchedule => {
                 let mailbox = text("mailbox");
                 anyhow::ensure!(!mailbox.is_empty(), "Choose a mailbox");
                 match message.get("minutes").and_then(Data::as_i64) {
@@ -195,7 +195,7 @@ impl Mail {
                 }
                 self.status = "Mailbox schedule saved".into();
             },
-            "certificate_forget" => {
+            Action::CertificateForget => {
                 let host = text("host");
                 account
                     .certificate_pins

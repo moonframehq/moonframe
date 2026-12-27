@@ -28,7 +28,7 @@ struct Link {
 }
 
 impl Events for Link {
-    fn changed(&mut self, docs: &[(&DocId, &Document)]) {
+    fn changed(&mut self, docs: &[(&DocId, &Document)], _removed: &[DocId]) {
         if let Ok(mut wakes) = self.wakes.lock() {
             wakes.push(docs.iter().map(|(id, _)| (*id).clone()).collect());
         }

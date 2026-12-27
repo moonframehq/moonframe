@@ -103,6 +103,30 @@ fn an_app_picked_shows_and_is_dropped_by_taking_it_off() {
 }
 
 #[test]
+fn the_sub_agents_of_a_chat_beside_an_app_show_in_that_chat() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "app = true");
+    ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+    let asked = Data::map([
+        ("subagents", "a".into()),
+        ("window", Data::Integer(7)),
+        ("pick", "c3".into()),
+    ]);
+    ws.send(SHELL, SHELL, asked.clone());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let state = |ws: &Workspace| ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    let opened = state(&ws);
+    assert!(matches!(opened.get("app"), None | Some(Data::Nil)));
+    assert_eq!(opened.get("panel"), Some(&Data::Bool(true)));
+    let current = opened.get("current").cloned();
+    assert!(current.is_some());
+    // Asked again in the chat shown, it stays the same one.
+    ws.send(SHELL, SHELL, asked);
+    assert_eq!(state(&ws).get("current").cloned(), current);
+}
+
+#[test]
 fn a_plugin_s_app_taken_off_leaves_the_bar_to_add_it_back_from() {
     let (_dir, mut ws) = simple(&["activity"]);
     chats(&mut ws, &[], &["in-activity"]);
@@ -147,6 +171,46 @@ fn an_app_s_own_menu_keeps_it_and_takes_it_off() {
         let asked = format!("{:?}", ws.take_outbox());
         assert!(asked.contains(asks), "{asks}: {asked}");
     }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+/// Over a chat's window that is no app of its own, and over an app.
+#[test]
+fn the_pin_over_a_window_keeps_it_and_takes_it_off() {
+    let (dir, mut ws) = simple(&[]);
+    chats(&mut ws, &[], &[]);
+    window(&dir, &mut ws, "");
+    let started = Data::map([
+        ("started", 1.into()),
+        ("chat", "a".into()),
+        ("cwd", "/mods/window-7".into()),
+        ("prompt", "Show my issues".into()),
+    ]);
+    ws.send(SHELL, SHELL, started);
+    let click = |ws: &mut Workspace, kept: &[&str], label: &str| {
+        chats(ws, kept, &[]);
+        sized(ws, 1100, 700);
+        ws.take_outbox();
+        let tree = ws.view_tree(SHELL, &|_| true, &|_, _| None).unwrap();
+        let pin = tree
+            .nodes
+            .iter()
+            .find(|node| node.name.contains(label))
+            .unwrap_or_else(|| panic!("no {label} in {}", tree.lines()));
+        let Ok(Acting::Send { owner, action }) =
+            ws.view_act(SHELL, &|_| true, &pin.reference, &ViewAct::Click)
+        else {
+            panic!("{label} takes no click");
+        };
+        ws.dispatch(&owner, &action);
+        format!("{:?}", ws.take_outbox())
+    };
+    let (pin, off) = ("Pin to the bar", "Remove from the bar");
+    assert!(click(&mut ws, &[], pin).contains("keep_app"));
+    assert!(click(&mut ws, &["window-7"], off).contains("drop_app"));
+    chats(&mut ws, &["window-7"], &[]);
+    ws.send(SHELL, SHELL, Data::map([("activity", "window-7".into())]));
+    assert!(click(&mut ws, &["window-7"], off).contains("drop_app"));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

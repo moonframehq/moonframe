@@ -124,7 +124,11 @@ fn permanent_deletion_revalidates_scope_and_never_replays_an_uncertain_write() -
         );
         drop(db);
         let mut db = Archive::open(dir.path())?;
-        assert_eq!(db.remote_operations(None)?[0].state, expected, "{case}");
+        assert_eq!(
+            db.remote_operations(None)?[0].state.as_str(),
+            expected,
+            "{case}"
+        );
         if expected == "unknown" {
             db.jmap_folders(
                 ACCOUNT,
@@ -254,7 +258,7 @@ fn cancelled_or_concurrently_claimed_deletions_cannot_issue_a_second_write() -> 
             )
         );
         assert_eq!(
-            db.remote_operations(None)?[0].state,
+            db.remote_operations(None)?[0].state.as_str(),
             match case {
                 "other_worker" => "unknown",
                 "role_lost" => "stale",
@@ -305,7 +309,7 @@ fn read_only_client_holds_back_jmap_deletions_and_logs_dry_run() -> Result {
         || false,
     )?;
     w.join().unwrap();
-    assert_eq!(db.remote_operations(None)?[0].state, "queued");
+    assert_eq!(db.remote_operations(None)?[0].state.as_str(), "queued");
     assert_eq!(db.held_back(ACCOUNT)?, 1);
     let logged = db.dry_runs(10)?;
     assert_eq!(logged.len(), 1);

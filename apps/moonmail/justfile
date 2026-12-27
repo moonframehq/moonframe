@@ -139,9 +139,13 @@ bench-reader:
 fidelity *args:
     python3 scripts/fidelity/run.py {{args}}
 
-# Time the mail snapshot with 1, 32 and 100 connected accounts; no network.
+# Time the mail snapshot and tick with 1, 32 and 100 connected accounts; no network.
 bench-accounts:
-    cargo test --locked --release -p moonmail-app snapshot_with_many_accounts -- --ignored --nocapture
+    cargo test --locked --release -p moonmail-app _with_many_accounts -- --ignored --nocapture
+
+# Time how long the mail provider takes to find a message's handler; no network.
+bench-dispatch:
+    cargo test --locked --release -p moonmail-app action_dispatch -- --ignored --nocapture
 
 # Time a frame of the Linux menu bar, closed and open, on any system.
 bench-menu:

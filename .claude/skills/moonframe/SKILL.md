@@ -499,7 +499,12 @@ return component {
 live shell. The host runs it, so it can't be written in Luau:
 
 - **What runs:** always the user's login shell. A mod chooses `cwd`, never
-  a command, so the sandbox still can't run programs on its own.
+  a command, so the sandbox still can't run programs on its own. `draft =
+  app.media.install.command` types one line at a new shell's prompt for the
+  user to run with Return, once they have had a moment to see it. Only a
+  command that a native provider offers is typed; with any other the
+  terminal says so and starts no shell, so show your own as text to copy.
+  `use "run-command"` is an overlay around it.
 - **Lifetime:** the host keeps one shell per mod and `id`. It survives
   reloads and hidden panes; with herdr-core or tmux it survives quitting
   the app too, and the next launch attaches to it again. It ends when the
@@ -1000,7 +1005,12 @@ end
 - Add `id` to hear `{ reply = id, ok, error? }`; a row someone removed
   answers `ok = false`.
 - A mod writes only its own documents (its components' messages count as
-  the mod's); every mod reads all of them.
+  the mod's); every mod reads all of them. An instance another mod mounted
+  (`notes#2`) keeps its own, but a chat's window the shell shows
+  (`window-3#shown`) writes its chat's, at `app.shared["window-3"]`.
+- A mod named in the provider's `[settings] managers` may send
+  `{ forget = "<mod>" }` to remove that mod's documents, from disk too;
+  Simple's shell does as a chat is deleted, for its `window-N`.
 
 ## Instances: mods and components with state of their own
 
@@ -2035,7 +2045,7 @@ Text-like elements take their main value positionally:
 | `ui.item { "Label", ... }` | `label`, `detail`, `badge`, `selected`, extras, and `msg`/`to` or `command` | clickable list row for sidebars |
 | `ui.revision_timeline { entries = { { id = "r1", day = "Today", label = "10:30" } }, select = "pick" }` | `entries`, `selected`, `select`, `to`, `id`, `width`, `height`, `grow`, `disabled`, `class`, `style`, `state` | native right-aligned revision ruler, with Dock-like pointer magnification; clicks and keyboard navigation choose revisions or days; `select` adds `revision`, `index`, `day`, `label` |
 | `ui.badge "..."` | `text`, `tone`, extras | pill |
-| `ui.terminal { id = "main", cwd = "~/code", engine = "alacritty" }` | `id`, `cwd`, `engine` (`alacritty` or `ghostty`), `backend` (`auto`, `herdr-core`, `tmux`, `pty`), `class`, `style` | a live shell (the user's login shell) that fills the space it gets; see "Terminals" |
+| `ui.terminal { id = "main", cwd = "~/code", engine = "alacritty" }` | `id`, `cwd`, `engine` (`alacritty` or `ghostty`), `backend` (`auto`, `herdr-core`, `tmux`, `pty`), `draft` (a command a native provider offers, typed at a new shell's prompt; the user presses Return), `class`, `style` | a live shell (the user's login shell) that fills the space it gets; see "Terminals" |
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
@@ -2707,8 +2717,8 @@ No WIT change is needed.
 ## Agents that manage the app
 
 An agent the app runs (`app.acp`, `app.chat`) can do what the user can, where
-a mod says so with `agents`. It gets three tools: `look`, `act` and
-`run`. Give every mod that shows or does something this field, so "hide
+a mod says so with `agents`. It gets four tools: `look`, `act`, `run` and
+`appear`. Give every mod that shows or does something this field, so "hide
 the sidebar" or "tick the first one" works by asking:
 
 ```lua
@@ -2733,7 +2743,14 @@ return mod {
 - `agents = true` alone is `{ view = true }`: enough for a mod whose controls
   have labels. Commands are for what takes several clicks or has no control.
 - `asks = true` for what deletes, sends or spends: the app shows the user a
-  dialog first, whatever the agent may do unasked.
+  dialog first, whatever the agent may do unasked. A control in the view says
+  it with its question, `ui.button { "Delete", msg = "delete", asks = "Delete
+  3 photos?" }`: a key or menu that sends the same message asks the same.
+- The user sees each `act` before it is done: the agent's own pointer goes to
+  the element, which scrolls into view and is outlined. Nothing is needed of
+  the mod. A click or key of theirs in that view pauses the agent, and a pill
+  at its foot has Pause and Stop. In a hidden window an act goes at once.
+  `appear` lets the agent choose its pointer's name, color and cursor.
 - Unset, agents can't touch the mod. Leave it unset for one that shows an
   agent's questions or sets how much it may do, or it would answer itself; such
   a mod is `guarded`, and may offer commands but not its view.
@@ -2823,6 +2840,15 @@ row_height = function(i)
 	return if chats[i].status then 60 else 44
 end,
 ```
+
+Rows whose height only their content knows (a chat's messages, wrapped
+text, markdown) take `row_height = { estimate = 90 }`: each is as tall as
+what it holds, and one not drawn yet counts as 90 pixels. `gap` (or the
+class's) goes between them. Give each a `key`, so its height and what is
+being read stay with it as rows arrive above; such rows do not animate as
+they move or go. With `follow = true` the list opens at its last rows.
+`agent-chat` draws a conversation this way. (On Rune such a list builds at
+most 200 rows: the last with `follow`, else the first.)
 
 When the rows come from a provider that can't publish them all (a
 publish holds at most 10,000 values), give the list `range = msg`: it is
@@ -3333,7 +3359,7 @@ machine with its own sign-ins, one listed in `[settings] hosts`. Only the mods i
 The rest of `[settings]` is herdr's `[usage]` table
 (`show_providers`, `hide_providers`, `browser_cookies`,
 `providers.<id>.<name>`); keys are better left in their environment
-variables. `mods/usage` is the whole example.
+variables. The Usage plugin (`examples/plugins/usage`) is the whole example.
 
 | field | shape |
 |---|---|
@@ -3615,6 +3641,21 @@ text?, every?, pinned? }` (which keeps it too), `{ keep = memory }`, `{ forget =
 `{ search = "<words>" }` (with `found`, ids) and `{ look = true }`, which reads
 what other apps changed.
 
+`app.boards` (boards, native, the `boards` feature, crates/moonframe-boards):
+diagrams that several chats, and the user's other apps, show and change at
+once. `{ available, error? }`, and nothing of a board. Ship
+`providers/boards/provider.toml` as apps/simple does, and draw
+`use "diagram-board"` with `board = "<id>"` in place of `pages`. Agents get
+`board_list`, `board_open`, `board_read`, `board_change` and `board_undo`. The
+window of a chat may use the boards that chat made, and the user is asked for
+another's; `[settings] managers` may use all. A view of your own sends `{ watch
+= "<id>" }` and hears `{ board = { id, state = "ready", revision, view, items,
+removed } }`, then each change with `since`; it sends `{ change = { id, seen,
+ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }`,
+and hears `{ changed = { id, revision | error } }`. `use "board-data"` holds all
+that. A change is refused where it would write over what its writer had not
+seen.
+
 **Listings.** List what has dates, names and titles with `use "listing"`, not
 rows of your own: from its `items`, or from a provider that searches
 (`source = "provider:<name>"`, as `apps/simple/providers/msgvault`).
@@ -3665,7 +3706,7 @@ against the sender, and answer every request, refused ones too.
 **Progress bars and sparklines** are plain stacks: a fixed-`width` track
 row holding a fill row of `width * fraction`, with `.track` and `.fill`
 classes in the stylesheet. Sparkline bars are thin rows of varying `height`
-in a row with `align = "end"`. See `mods/system` and `mods/usage`.
+in a row with `align = "end"`. See `mods/system` and the Usage plugin.
 
 **Sheets and menus from a widget.** Wrap the widget in `ui.popover` and keep
 `open` in the mod's state:

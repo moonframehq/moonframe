@@ -11,9 +11,11 @@ package of its own: one mod, and a provider where it needs one.
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
 | [Commonplace](commonplace) | Simple | Your notes, journal and wiki from your Commonplace vault, as an app in the activity bar. |
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
+| [Draw It](draw-it) | Simple | Draw a window, and the chat's agent builds it, as an app in the activity bar. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
+| [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |

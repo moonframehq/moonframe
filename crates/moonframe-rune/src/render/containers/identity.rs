@@ -62,6 +62,10 @@ impl<'w> Painter<'w> {
             .enumerate()
             .map(|(offset, (node, key))| {
                 let height = list.row_height.height(list.start + offset);
+                let sized = |row: El| match list.row_height.measured() {
+                    true => row.w_full(),
+                    false => row.h(height).w_full(),
+                };
                 let row = if let Some(key) = key {
                     // Rebuild handlers from the current node even on a match.
                     let mut row = scope.descend(|path| segment(path, node, key));
@@ -83,7 +87,7 @@ impl<'w> Painter<'w> {
                     // descendants. Keep the underlying Place for field storage,
                     // inspector hits and scroll handles. A renderer-only repaint
                     // of the same checked tree need not remount anything.
-                    let child = self.node(node, &place.child(offset)).h(height).w_full();
+                    let child = sized(self.node(node, &place.child(offset)));
                     col()
                         .key(format!(
                             "{}?{}:{}:{offset}",
@@ -96,7 +100,7 @@ impl<'w> Painter<'w> {
                 };
                 // Removal from a buffer isn't deletion. Don't leave a ghost
                 // over the replacement or revive it on a quick return.
-                row.transition(Transition::none()).h(height).w_full()
+                sized(row.transition(Transition::none()))
             })
             .collect()
     }

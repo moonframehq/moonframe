@@ -1,6 +1,7 @@
 -- The saved UIs, as cards with their pictures: the second tab of Earlier
 -- Chats. A click opens one beside a new chat; its menu starts a chat on a copy,
--- makes it what Simple opens with, renames or deletes it.
+-- makes it what Simple opens with, copies a simple:// link to it, renames or
+-- deletes it.
 
 local context_menu = use "context-menu"
 local start_picker = use "start-picker"
@@ -41,6 +42,8 @@ local function card(props: Props, state: State, saved: any): Element
 			{ id = "start", label = if props.start == saved.id then "Use Default Home" else "Make This My Home", icon = "house" },
 			"separator",
 			{ id = "rename", label = "Rename…", icon = "pencil" },
+			-- components/simple-links opens it.
+			{ id = "link", label = "Copy Link", icon = "link", copy = `simple://saved/{saved.id}` },
 			{ id = "delete", label = "Delete", icon = "trash-2", danger = true },
 		},
 		ui.column {

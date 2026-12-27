@@ -8,10 +8,10 @@ pub(crate) mod bounded;
 pub(crate) mod endpoint;
 mod process;
 
-pub(crate) use self::process::{Process, end};
+pub(crate) use self::process::{Process, apart, end, kill_and_reap};
 
 use {
-    self::{bounded::Bounds, process::apart},
+    self::bounded::Bounds,
     crate::{
         connection,
         offers::{self, Offer},
@@ -147,12 +147,13 @@ pub(crate) fn find(
 }
 
 /// The agents installed here and what they offer, as the program's `agents
-/// --json` lists them, or their names alone from one that refuses `--json`.
-pub(crate) fn agents(program: &Path, path: &OsStr) -> Vec<Offer> {
-    list_agents(program, path, AGENTS_TIMEOUT, &|| false).unwrap_or_default()
+/// --json` lists them, or their names alone from one that refuses `--json`;
+/// none when it could not tell, which is not the same as no agent.
+pub(crate) fn agents(program: &Path, path: &OsStr) -> Option<Vec<Offer>> {
+    list_agents(program, path, AGENTS_TIMEOUT, &|| false)
 }
 
-/// [`agents`], or none when the program did not list them soon enough or
+/// [`agents`], for a chat's start that waits: sooner none, and none once
 /// nobody waits for it any more (`cancelled`).
 pub(crate) fn installed(
     program: &Path,
@@ -297,6 +298,9 @@ pub(crate) fn spawn(
         ));
     }
     command
+        // The user's variables for this agent and folder, first: what the
+        // app sets after them is its own.
+        .envs(moonframe_env::for_launch(Some(spawn.cwd), Some(spawn.agent)))
         .current_dir(spawn.cwd)
         .env("PATH", spawn.path)
         // Its own, also when the app was launched from inside another chat.

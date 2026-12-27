@@ -684,16 +684,26 @@ fn saved_uis_are_a_tab_of_earlier_chats_and_leave_its_answers_alone() {
 }
 
 #[test]
-fn the_button_counts_unread_chats_or_has_a_dot_for_examples() {
-    let marks = |unread, examples| {
-        let (_user, mut ws) = simple();
-        ws.set_host("chat", service(1, 9, unread, examples));
-        let dots = classed(ws.slot(SHELL).unwrap().view().unwrap(), "unread-dot");
-        (says(&ws, SHELL, "2"), dots)
+fn the_button_marks_only_own_unread_chats_with_a_dot_or_an_opt_in_count() {
+    let (_user, mut ws) = simple();
+    let marks = |ws: &Workspace| {
+        let view = ws.slot(SHELL).unwrap().view().unwrap();
+        (classed(view, "unread-dot"), classed(view, "count-bubble"))
     };
-    assert_eq!(marks(2, 1), (true, 0));
-    assert_eq!(marks(0, 1), (false, 1));
-    assert_eq!(marks(0, 0), (false, 0));
+    ws.set_host("chat", service(1, 9, 0, 1));
+    assert_eq!(marks(&ws), (0, 0));
+    ws.set_host("chat", service(2, 9, 2, 1));
+    assert_eq!(marks(&ws), (1, 0));
+    ws.set_host("config", map([("show_unread_count", true.into())]));
+    assert_eq!(marks(&ws), (0, 1));
+    assert!(says(&ws, SHELL, "2"));
+    ws.set_host("chat", service(3, 9, 0, 1));
+    assert_eq!(marks(&ws), (0, 0));
+    ws.set_host("config", map([("show_unread_count", false.into())]));
+    ws.set_host("chat", service(4, 9, 1, 0));
+    assert_eq!(marks(&ws), (1, 0));
+    ws.set_host("chat", service(5, 9, 0, 0));
+    assert_eq!(marks(&ws), (0, 0));
 }
 
 /// How many stacks are drawn in `class`.

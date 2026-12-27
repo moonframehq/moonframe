@@ -300,6 +300,115 @@ fn a_sidebar_can_only_ask_to_show() {
     }
 }
 
+/// `chat` with `key` set to `value`, as the provider tells more of it.
+fn with(chat: Data, key: &str, value: Data) -> Data {
+    let Data::Map(mut fields) = chat else {
+        panic!("not a chat: {chat:?}");
+    };
+    fields.insert(key.to_owned(), value);
+    Data::Map(fields)
+}
+
+/// What the sidebar asked the app's clock.
+fn timers(ws: &mut Workspace) -> Vec<Data> {
+    (ws.take_outbox().into_iter())
+        .filter(|(provider, ..)| provider == "clock")
+        .map(|(_, _, msg)| msg)
+        .collect()
+}
+
+#[test]
+fn a_row_says_what_its_chat_waits_on_and_the_inbox_puts_that_first() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(true, user.path());
+    publish(&mut ws, vec![
+        chat("read", 1, "idle", false),
+        with(chat("done", 2, "idle", false), "unread", true.into()),
+        with(chat("asks", 3, "idle", true), "asks", "permission".into()),
+        with(chat("picks", 4, "idle", true), "asks", "question".into()),
+    ]);
+    assert_eq!(keys(&ws), [
+        "group-inbox",
+        "thread-asks",
+        "thread-picks",
+        "thread-done",
+        "thread-read",
+    ]);
+    let shown = words(&ws);
+    assert!(
+        shown.contains(&"Permission".to_owned()) && shown.contains(&"Question".to_owned()),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn a_snoozed_chat_waits_for_its_time_unless_it_asks() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(true, user.path());
+    let idle = || chat("a", 1, "idle", false);
+    publish(&mut ws, vec![idle()]);
+    click(&mut ws, Data::map([("menu", "a".into())]));
+    click(&mut ws, Data::map([("snooze_for", "4h".into())]));
+    assert_eq!(timers(&mut ws), [Data::map([
+        ("start", "snooze-a".into()),
+        ("seconds", Data::Integer(4 * 3600)),
+    ])]);
+    assert_eq!(keys(&ws), ["group-snoozed", "thread-a"]);
+    let told = |left: i64| {
+        Data::map([
+            ("clock", "snooze-a".into()),
+            ("left", Data::Integer(left)),
+            ("ends", Data::Integer(1_800_000_000)),
+        ])
+    };
+    ws.send("provider:clock", THREADS, told(3 * 3600));
+    assert!(words(&ws).contains(&"3h".to_owned()), "{:?}", words(&ws));
+    // A finished turn leaves it snoozed; a question brings it back, and once
+    // answered it is put away again until its time.
+    publish(&mut ws, vec![saying("e2", "a", 1, "idle", false)]);
+    assert_eq!(keys(&ws), ["group-snoozed", "thread-a"]);
+    publish(&mut ws, vec![chat("a", 1, "idle", true)]);
+    assert_eq!(keys(&ws), ["group-inbox", "thread-a"]);
+    publish(&mut ws, vec![idle()]);
+    assert_eq!(keys(&ws), ["group-snoozed", "thread-a"]);
+    // Its time came.
+    let done = Data::map([("clock", "snooze-a".into()), ("done", true.into())]);
+    ws.send("provider:clock", THREADS, done);
+    assert_eq!(keys(&ws), ["group-inbox", "thread-a"]);
+    // Woken by hand, the clock is told to stop.
+    click(&mut ws, Data::map([("menu", "a".into())]));
+    click(&mut ws, Data::map([("snooze_for", "1h".into())]));
+    timers(&mut ws);
+    click(&mut ws, Data::map([("wake", "a".into())]));
+    assert_eq!(timers(&mut ws), [Data::map([("stop", "snooze-a".into())])]);
+    assert_eq!(keys(&ws), ["group-inbox", "thread-a"]);
+}
+
+#[test]
+fn snooze_is_offered_while_the_clock_has_a_timer_for_it() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(true, user.path());
+    let chats = (0..18)
+        .map(|n| chat(&format!("c{n}"), n + 1, "idle", false))
+        .collect();
+    publish(&mut ws, chats);
+    for n in 0..17 {
+        click(
+            &mut ws,
+            Data::map([("menu", format!("c{n}").as_str().into())]),
+        );
+        click(&mut ws, Data::map([("snooze_for", "1h".into())]));
+    }
+    // The clock runs 16 for a mod: the 17th was not asked for.
+    assert_eq!(timers(&mut ws).len(), 16);
+    let snoozed = keys(&ws)
+        .iter()
+        .filter(|key| key.starts_with("thread-"))
+        .count();
+    assert_eq!(snoozed, 18);
+    assert!(!format!("{:?}", ws.slot(THREADS).unwrap().view()).contains("\"Snooze\""));
+}
+
 /// What the sidebar adds each time a chat streams, with as many chats as
 /// Simple keeps. Run by hand:
 /// `cargo test --release -p moonframe-core sidebar_cost -- --ignored --nocapture`

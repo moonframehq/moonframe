@@ -99,14 +99,21 @@ test-pilot:
     cargo test --locked -p moonframe-pi -- --include-ignored
 
 # The media engine (crates/moonframe-media/engine), which links FFmpeg and so
-# builds on its own: `brew install ffmpeg pkg-config` first. The `media`
+# builds on its own: `brew install ffmpeg@7 pkg-config` first (its bindings
+# don't build with 8 or later; a Homebrew 7, 6 or 5 is found). The `media`
 # provider builds it by itself in a checkout; this is for trying it.
 media-engine:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$(scripts/media-ffmpeg.sh)"
     cargo build --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
 
 # The engine's lint and tests, on files the `ffmpeg` command makes: `cargo
 # test` leaves it out, as CI has no FFmpeg.
 test-media:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$(scripts/media-ffmpeg.sh)"
     cargo clippy --locked --all-targets --manifest-path crates/moonframe-media/engine/Cargo.toml -- -D warnings
     cargo test --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
     cargo test --locked -p moonframe-media --features native -- --include-ignored
@@ -421,6 +428,7 @@ check-sorted:
 # else's hosted (docs/self-hosted-runners.md).
 test-ci-runners:
     PYTHONDONTWRITEBYTECODE=1 python3 -I scripts/test_ci_runners.py
+    PYTHONDONTWRITEBYTECODE=1 python3 -I scripts/test_ci_sccache_wrap.py
 
 # Fail when architectural or security invariants regress (GATED sync, temp files, URL parsing).
 check-invariants:
@@ -473,17 +481,16 @@ package-macos out="target/dist":
     cargo build --locked --release -p moonframe-app
     scripts/release/package-macos.sh {{out}} target/release/moonframe
 
-# Publish main's HEAD as v<version in Cargo.toml> (bump it first) through the
-# Release workflow, which waits for CI on that commit; see docs/releasing.md.
+# Release main's HEAD by hand, as every merge is on its own: for when that
+# merge's Release run failed. See docs/releasing.md.
 release:
     #!/usr/bin/env bash
     set -euo pipefail
     git fetch --quiet origin main
     sha=$(git rev-parse origin/main)
-    version=$(scripts/release/version.sh)
     test "$(git rev-parse HEAD)" = "$sha" || { echo "check out origin/main ($sha) first" >&2; exit 1; }
     test -z "$(git status --porcelain)" || { echo "the working tree is not clean" >&2; exit 1; }
-    echo "Releasing v$version from $sha"
+    echo "Releasing $sha"
     gh workflow run release.yml --ref main -f expected_sha="$sha"
 
 ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
@@ -535,11 +542,6 @@ check-apps:
 # Compare CI selections with completed checks on recent pull requests.
 ci-replay:
     python3 -B scripts/ci/replay.py
-
-# Release a single product from the checked-out main commit.
-release-product name:
-    python3 -B scripts/ci/product.py {{quote(name)}} matrix --mode package
-    gh workflow run release-product.yml --ref main -f app={{quote(name)}} -f expected_sha="$(git rev-parse HEAD)"
 
 # Inspect the Explorer, record a scenario or verify one offline. No arguments prints the protocol.
 [positional-arguments]

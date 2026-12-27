@@ -114,6 +114,9 @@ pub(super) fn begin(stack: &Stack, painter: &mut Painter<'_, '_>, place: &Place<
     let (handle, pending) = painter
         .motion
         .scroll_to(&place.path, stack.scroll_to.as_ref());
+    if !painter.spots.is_empty() {
+        painter.scrollers.push(handle.clone());
+    }
     let resizing = painter.resizing;
     if let Some(pending) = &pending {
         painter.reveal.push(pending.clone());
@@ -142,6 +145,9 @@ impl Revealing {
         Option<Rc<super::anchor::Anchoring>>,
     ) {
         super::anchor::end(painter, self.anchoring.as_ref());
+        if !painter.spots.is_empty() {
+            painter.scrollers.pop();
+        }
         if let Some(pending) = &self.pending {
             painter.reveal.pop();
             pending.moving.set(painter.resizing);

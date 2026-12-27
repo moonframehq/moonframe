@@ -210,8 +210,8 @@ fn it_draws_nothing_that_reaches_past_it() {
         r#"ui.mount "listener""#,
         r#"ui.mount { "listener", id = "a" }"#,
         r#"ui.region "left""#,
-        r#"ui.row { carry = { text = "x" }, ui.text "x" }"#,
-        r#"ui.row { accept = "over", ui.text "x" }"#,
+        r#"ui.row { carry = { file_drag = true, path = "/etc/hosts" }, ui.text "x" }"#,
+        r#"ui.row { accept = "over", to = "browser", drop = { drop_into = "/etc" }, ui.text "x" }"#,
         r#"ui.terminal { id = "sh" }"#,
         r#"ui.view { name = "diagram" }"#,
     ] {
@@ -232,6 +232,29 @@ fn it_draws_nothing_that_reaches_past_it() {
             );
             assert!(f.workspace.slot("listener#a").is_none());
         }
+    }
+}
+
+#[test]
+fn it_drags_within_itself() {
+    let source = r#"
+return mod {
+  view = function()
+    return ui.column {
+      ui.row { carry = { card = "van" }, ui.text "Book the van" },
+      ui.column { accept = { moved = true }, ui.text "Done" },
+    }
+  end,
+}
+"#;
+    let f = received(&[], source);
+    assert!(shows(&f.workspace, NAME).contains("Book the van"));
+    let carries_to = crate::entries::carries_to;
+    assert!(carries_to(NAME, NAME));
+    assert!(carries_to(NAME, "received:trip/board#1"));
+    assert!(carries_to("shell", "listener"));
+    for (from, to) in [(NAME, "shell"), ("shell", NAME), (NAME, "received:other")] {
+        assert!(!carries_to(from, to), "{from} -> {to}");
     }
 }
 

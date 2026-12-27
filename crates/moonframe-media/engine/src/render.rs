@@ -4,7 +4,7 @@
 //! the ones it hasn't used for a while.
 
 use {
-    crate::{audio::AudioSource, video::VideoSource},
+    crate::{audio::AudioSource, titles::Titles, video::VideoSource},
     moonframe_edit::Document,
     moonframe_media::{
         picture::{Canvas, fit},
@@ -95,6 +95,7 @@ impl<T> Readers<T> {
 /// Draws a document's frames.
 pub struct Compositor {
     readers: Readers<VideoSource>,
+    titles: Titles,
     pub canvas: Canvas,
 }
 
@@ -102,6 +103,7 @@ impl Compositor {
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             readers: Readers::new(),
+            titles: Titles::default(),
             canvas: Canvas::new(width, height),
         }
     }
@@ -127,6 +129,10 @@ impl Compositor {
                 Ok(None) => {},
                 Err(error) => self.readers.noted(format!("{}: {error}", layer.path)),
             }
+        }
+        for (text, opacity) in timeline::titles(document, at) {
+            self.canvas
+                .lay_over(self.titles.frame(text, width, height), opacity);
         }
         self.readers.done();
         &self.canvas

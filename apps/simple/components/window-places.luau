@@ -29,6 +29,10 @@ type State = {
 	open: boolean,
 	-- Counts the times views were placed, so each time is asked once.
 	asked: number,
+	-- The chat last shown, whose windows came forward as it did, and the
+	-- times the chat shown changed, so each is told once.
+	shown: string?,
+	turned: number,
 }
 
 type Props = {
@@ -104,18 +108,35 @@ local function views_of(props: Props): { View }
 end
 
 local function open(state: State, chat: string, view: View, focus: boolean): any
+	-- No chat is beside it there, whichever view it is.
+	local props = table.clone(view.props)
+	props.alone = true
 	return {
 		to = "app:window",
 		msg = {
 			open = state.mods[chat],
 			id = copy_of(view.key),
-			props = view.props,
+			props = props,
 			title = view.title,
 			size = { width = view.width, height = view.height },
 			focus = focus,
 			closed = { closed = view.key, chat = chat },
 		},
 	}
+end
+
+-- The window of an open one comes forward as it is: no `size`, which
+-- would grow one the user made smaller.
+local function raise(state: State, chat: string, view: View): any
+	local ask = open(state, chat, view, false)
+	ask.msg.size = nil
+	return ask
+end
+
+-- The chat on screen: none while Earlier Chats covers it, so coming back
+-- to it brings its windows forward too.
+local function on_screen(props: Props): string?
+	return if props.hidden then nil else props.chat
 end
 
 local function close(state: State, chat: string, key: string): any
@@ -180,6 +201,28 @@ local function put(state: State, props: Props, key: string, at: At, focus: boole
 		table.insert(sends, open(state, chat, view, focus))
 	elseif before == "window" then
 		table.insert(sends, close(state, chat, key))
+	end
+	return sends
+end
+
+-- Brings the windows of the chat that now shows in front of the app's
+-- others, the keyboard staying in the chat. Those that went with the app
+-- open again by themselves (`unplaced`), and `opened`, which just did, are
+-- in front already. Placing views may be heard first and tells this too:
+-- told twice, it does it once.
+local function shown(state: State, props: Props, chat: string?, opened: { [string]: boolean }?): { any }
+	local was = state.shown
+	state.turned += 1
+	state.shown = chat
+	if not chat or chat == was or chat ~= on_screen(props) or not state.mods[chat] then
+		return {}
+	end
+	local sends: { any } = {}
+	for key, now in state.chats[chat] or {} do
+		local view = if now.at == "window" and not now.away and not (opened and opened[key]) then find(props, key) else nil
+		if view then
+			table.insert(sends, raise(state, chat, view))
+		end
 	end
 	return sends
 end
@@ -301,7 +344,8 @@ return component {
 
 	init = function(previous: any, props: Props, restored: boolean)
 		local kept: any = previous or {}
-		local state: State = { chats = kept.chats or {}, mods = kept.mods or {}, asked = kept.asked or 0, open = false }
+		-- At a launch no chat shows yet: the first to brings its windows forward too.
+		local state: State = { chats = kept.chats or {}, mods = kept.mods or {}, asked = kept.asked or 0, shown = if restored then nil else kept.shown, turned = kept.turned or 0, open = false }
 		if restored then
 			-- The windows went with the app. Each chat's come back as it
 			-- shows (`unplaced`).
@@ -326,7 +370,9 @@ return component {
 			local views = state.chats[props.chat] or {}
 			state.chats[props.chat] = views
 			local sends: { any } = {}
+			local opened: { [string]: boolean } = {}
 			for _, change in msg.changes do
+				opened[change.key] = change.at == "window"
 				local now = views[change.key]
 				local view = find(props, change.key)
 				if view and change.listed then
@@ -348,7 +394,12 @@ return component {
 				end
 			end
 			table.insert(sends, placed(state))
+			for _, send in shown(state, props, on_screen(props), opened) do
+				table.insert(sends, send)
+			end
 			return state, sends
+		elseif msg.shown ~= nil then
+			return state, shown(state, props, if msg.shown ~= "" then msg.shown else nil)
 		elseif msg.place then
 			return state, put(state, props, msg.place, msg.at, msg.quiet ~= true)
 		elseif msg.closed then
@@ -381,6 +432,7 @@ return component {
 		local changes = unplaced(state, props, app)
 		-- A view can't send: this does, once for each time.
 		local asks = changes and simple_once { id = `place-{state.asked}`, msg = { changes = changes, chat = props.chat } }
+		local turns = on_screen(props) ~= state.shown and simple_once { id = `shown-{state.turned}`, msg = { shown = on_screen(props) or "" } }
 		local now = (props.chat and state.chats[props.chat]) or {}
 		local rows: { any } = {}
 		local hidden = false
@@ -409,6 +461,7 @@ return component {
 			shrink = false,
 			gap = "none",
 			asks,
+			turns,
 			#rows > 0 and not props.hidden and ui.popover {
 				open = state.open,
 				dismiss = "dismiss",

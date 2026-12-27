@@ -497,6 +497,11 @@ impl Folders {
             .collect()
     }
 
+    /// The flags this app accepts through `config` and reads as `app.config`.
+    pub fn config_keys(&self) -> Vec<String> {
+        self.manifest().map(|app| app.config).unwrap_or_default()
+    }
+
     /// The profile's app package, as the layers have it.
     fn app(&self) -> Option<PathBuf> {
         if let Some(bundled) = &self.bundled {
@@ -526,18 +531,19 @@ impl Folders {
     }
 
     /// Where Check for Updates looks, if anywhere: in a profile, its app's
-    /// `updates` and `version`, or Moonframe's `apps-v<version>` release for
-    /// shipped example apps (`[release]`); else the app's own (the starter's
+    /// `updates` and `version`, or Moonframe's `apps-v<version>` and
+    /// `<name>-v<version>` releases for shipped apps (`[release]`); else the app's own (the starter's
     /// is Moonframe's repository). Only an install running the app being
     /// updated is replaced: the starter's `.app` with a profile in it is
     /// not the profile's app.
     pub fn updates(&self) -> Option<crate::update::Source> {
-        let (repo, version, tag_prefix, asset_prefix) = match &self.profile {
+        let (repo, version, tag_prefixes, asset_prefix) = match &self.profile {
             Some(_) => {
                 let manifest = self.manifest()?;
                 if let Some(repo) = manifest.updates {
-                    (repo, manifest.version?, None, None)
+                    (repo, manifest.version?, Vec::new(), None)
                 } else if manifest.shipped {
+                    let own = format!("{}-v", manifest.name);
                     let title = manifest.title.unwrap_or(manifest.name);
                     let version = manifest
                         .version
@@ -545,7 +551,7 @@ impl Folders {
                     (
                         "moonframehq/moonframe".to_owned(),
                         version,
-                        Some("apps-v".to_owned()),
+                        vec!["apps-v".to_owned(), own],
                         Some(format!("{}-", title.replace(' ', "-"))),
                     )
                 } else {
@@ -555,7 +561,7 @@ impl Folders {
             None => (
                 crate::identity().updates.clone()?,
                 crate::identity().version.clone(),
-                crate::identity().update_tags.clone(),
+                crate::identity().update_tags.clone().into_iter().collect(),
                 None,
             ),
         };
@@ -563,7 +569,7 @@ impl Folders {
         Some(crate::update::Source {
             repo,
             version,
-            tag_prefix,
+            tag_prefixes,
             asset_prefix,
             target: crate::update::running_target().filter(|_| replaceable),
         })

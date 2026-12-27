@@ -11,6 +11,7 @@ local simple_home = use "simple-home"
 
 type Size = { width: number, height: number }
 type Props = {
+	progress: any?,
 	app: any,
 	state: any,
 	custom: any,
@@ -43,6 +44,7 @@ return component {
 	description = "Earlier Chats, or the chat shown with its window beside it.",
 	when = "Simple's shell only: it hears what those send.",
 	props = {
+		["progress"] = "the current chat’s progress and outstanding questions",
 		["app"] = "the shell's `app`",
 		["custom"] = "the saved UI to show full width on Home",
 		["state"] = "the shell's state",
@@ -98,9 +100,9 @@ return component {
 			-- An activity covers Home. Stop watching the archive until it returns.
 			return ui.row {}
 		elseif props.custom then
-			return ui.mount { props.custom.id, id = "shown", props = { shown = true } }
+			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
-			return simple_home { id = "home", start = state.start, service = service, width = width }
+			return simple_home { id = "home", start = state.start, questions = state.questions, service = service, width = width }
 		end
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
@@ -111,6 +113,7 @@ return component {
 			local suggested = state.suggested
 			room = chat and chat.room
 			talk = simple_chat {
+				progress = props.progress, questions = state.questions,
 				app = app,
 				launcher = props.launcher,
 				blank = props.blank,
@@ -126,6 +129,8 @@ return component {
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
 				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
+				-- A saved UI a link or a window opened starts no agent before the user sends.
+				warm = not (state.opened and state.from and state.from.asked),
 			}
 		end
 		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }

@@ -105,6 +105,7 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("map", "bearing") => number(-360.0, 360.0),
         ("map", "provider") => Tokens(token_set!(MapProvider)),
         ("markdown", "scroll") => Bool,
+        ("terminal", "draft") => String,
         ("terminal", "engine") => Tokens(token_set!(TerminalEngine)),
         ("terminal", "backend") => Tokens(token_set!(TerminalBackend)),
         ("video", "filter") => Tokens(token_set!(VideoFilter)),
@@ -116,7 +117,7 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("list", "range") => Data,
         ("input", "caret") => OneOf(vec![String, number(0.0, 1_048_576.0)]),
         ("list", "row") => Function,
-        ("list", "row_height") => OneOf(vec![number(1.0, 10_000.0), Function]),
+        ("list", "row_height") => OneOf(vec![number(1.0, 10_000.0), Function, Data]),
         ("list", "count") => number(0.0, 10_000_000.0),
         ("document", "html" | "src") => String,
         ("document", "link" | "scroll" | "select" | "change" | "done") => Data,
@@ -132,7 +133,7 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
 fn by_key(key: &str) -> KeyType {
     use KeyType::*;
     match key {
-        "accessibility_label" => String,
+        "accessibility_label" | "asks" => String,
         "actions" | "overlay" => Elements,
         "align" | "self_align" => Tokens(token_set!(Align)),
         "anchor_clicks" | "backdrop" | "dashed" | "disabled" | "divider" | "drag" | "extended"

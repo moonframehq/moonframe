@@ -78,7 +78,7 @@ impl Provider {
             "choice": {
                 "filter": { "kind": self.choice.filter_kind, "id": self.choice.filter_id },
                 "query": self.choice.query,
-                "sort": self.choice.sort,
+                "sort": self.choice.sort.word(),
                 "descending": self.choice.descending,
                 "selected": self.choice.selected,
                 "tab": self.choice.tab,

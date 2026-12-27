@@ -1,4 +1,5 @@
 use {
+    crate::action::Action,
     anyhow::{Context, Result, bail},
     moonframe::{Data, Handle, Native},
     moonmail_core::{
@@ -20,6 +21,8 @@ use {
 };
 
 // keep-sorted start
+#[path = "provider_account_actions.rs"]
+mod account_actions;
 #[path = "provider_account_settings.rs"]
 mod account_settings;
 #[path = "provider_accounts.rs"]
@@ -28,6 +31,8 @@ mod accounts;
 mod actions;
 #[path = "provider_agent_settings.rs"]
 mod agent_settings;
+#[path = "provider_archives.rs"]
+mod archives;
 #[path = "provider_attachments.rs"]
 mod attachments;
 #[path = "provider_background.rs"]
@@ -49,6 +54,8 @@ mod drafts;
 #[cfg(test)]
 #[path = "provider_export_tests.rs"]
 mod export_tests;
+#[path = "provider_filing.rs"]
+mod filing;
 #[path = "provider_folders.rs"]
 mod folders;
 #[path = "provider_history.rs"]
@@ -63,8 +70,14 @@ mod junk;
 mod keywords;
 #[path = "provider_lifecycle.rs"]
 mod lifecycle;
+#[path = "provider_list_actions.rs"]
+mod list_actions;
 #[path = "provider_listing.rs"]
 mod listing;
+#[path = "provider_lists.rs"]
+mod lists;
+#[path = "provider_mail_operations.rs"]
+mod mail_operations;
 #[path = "provider_mailboxes.rs"]
 mod mailboxes;
 #[path = "provider_navigation.rs"]
@@ -104,10 +117,16 @@ mod search;
 mod security;
 #[path = "session_search.rs"]
 mod session_search;
+#[path = "provider_settings.rs"]
+mod settings;
+#[path = "provider_snapshot.rs"]
+mod snapshot;
 #[path = "provider_spamsieve.rs"]
 mod spamsieve;
 #[path = "provider_sync.rs"]
 mod sync;
+#[path = "provider_tick.rs"]
+mod tick;
 #[path = "provider_toolbar.rs"]
 mod toolbar;
 #[path = "provider_workers.rs"]
@@ -538,6 +557,9 @@ mod accounts_bench;
 #[cfg(test)]
 #[path = "provider_click_latency_tests.rs"]
 mod click_latency_tests;
+#[cfg(test)]
+#[path = "provider_dispatch_bench.rs"]
+mod dispatch_bench;
 #[cfg(test)]
 #[path = "provider_perf_tests.rs"]
 mod perf_tests;

@@ -115,6 +115,7 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
         "{check}",
         "{parts}",
         "{accounts}",
+        "{diagrams}",
         "{location}",
         "{calendars}",
         "{schedule}",
@@ -122,6 +123,8 @@ fn a_new_chat_asks_first_and_writes_the_window_the_provider_numbers() {
     ] {
         assert!(!brief.contains(left), "{left}");
     }
+    // No boards here: a diagram is written in the window's own file.
+    assert!(brief.contains("remove = { \"u3\" }") && !brief.contains("board_open"));
     started(&mut ws, "c1", "/mods/window-7");
     let chats = chats(&ws);
     assert_eq!(chats.len(), 1);
@@ -295,6 +298,79 @@ end }"#,
     assert_eq!(ids.len(), 3);
     assert_eq!(ids[0], ids[2]);
     assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn the_user_is_asked_about_a_command_by_the_names_they_know() {
+    let (_user, mut ws) = simple(&[]);
+    let text = |fields: &[(&'static str, &str)]| {
+        Data::map(fields.iter().map(|(key, value)| (*key, (*value).into())))
+    };
+    let chat = Data::map([
+        ("id", "a".into()),
+        ("owner", SHELL.into()),
+        ("cwd", "/mods/window-1".into()),
+        ("status", "live".into()),
+        ("view", text(&[("title", "Runs")])),
+    ]);
+    let versions = vec![text(&[("id", "v1"), ("title", "A map")])];
+    let window = Data::map([("list", Data::List(versions))]);
+    ws.set_host(
+        "chat",
+        Data::map([
+            ("available", true.into()),
+            ("default", "claude".into()),
+            ("cwd", "/mods".into()),
+            ("chats", Data::List(vec![chat])),
+            ("versions", Data::map([("window-1", window)])),
+        ]),
+    );
+    let linear = text(&[("id", "linear"), ("name", "Linear"), ("target", "its URL")]);
+    ws.set_host("mcp", Data::map([("presets", Data::List(vec![linear]))]));
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    for (command, value, question) in [
+        (
+            "add_mcp_server",
+            "linear",
+            "Add the MCP server Linear (its URL) for every chat, here and in Sheprd?",
+        ),
+        (
+            "add_mcp_server",
+            "https://a.test",
+            "Add the MCP server https://a.test for every chat, here and in Sheprd?",
+        ),
+        ("use_version", "v1", "Go back to “A map”?"),
+        ("keep_app", "gone", "Keep “gone” in the activity bar?"),
+        ("remove_app", "gone", "Take “gone” off the activity bar?"),
+        ("delete_chat", "1:a", "Delete the chat “Runs”?"),
+        (
+            "set_model",
+            "1:a opus",
+            "Switch the chat “Runs” to the model “opus”?",
+        ),
+        (
+            "set_effort",
+            "1:a high",
+            "Set how hard the model of “Runs” thinks to “high”?",
+        ),
+        // Of what is no longer there, only what the agent wants to run.
+        (
+            "use_version",
+            "v9",
+            "Let the agent run use_version with “v9”?",
+        ),
+        (
+            "delete_chat",
+            "9:z",
+            "Let the agent run delete_chat with “9:z”?",
+        ),
+    ] {
+        let asked = ws.agent_question(SHELL, command, Some(value));
+        assert_eq!(asked.unwrap().0, question, "{command} {value}");
+    }
 }
 
 #[test]
@@ -517,7 +593,32 @@ fn an_empty_chat_has_started_ahead_just_what_its_first_prompt_asks_for() {
     }
     assert_eq!(asked[0].get("context"), None);
     started(&mut ws, "c1", "/mods/window-7");
-    assert!(warmed(&mut ws).is_empty(), "a started chat needs none");
+    let sent = ws.take_outbox();
+    assert!(
+        sent.iter().all(|(to, _, msg)| {
+            (to != "chat" || msg.get("warm").is_none())
+                && (to != "boards" || msg.get("revoke").is_none())
+        }),
+        "keep the agent and the board pass it was launched with: {sent:?}"
+    );
+    let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(7))]);
+    ws.send(SHELL, SHELL, forget);
+    assert!(
+        ws.take_outbox().iter().any(|(to, _, msg)| {
+            to == "boards" && msg.get("revoke") == Some(&"window-7".into())
+        })
+    );
+}
+
+#[test]
+fn an_agent_draws_on_a_board_where_the_app_has_them() {
+    let (_user, mut ws) = simple(&[]);
+    ws.set_host("boards", Data::map([("available", true.into())]));
+    let msg = start(&mut ws);
+    let Some(Data::String(brief)) = msg.get("context") else {
+        panic!("no brief");
+    };
+    assert!(brief.contains("board_open") && !brief.contains("remove = { \"u3\" }"));
 }
 
 /// Agents copy the windows in their brief, so each has to be right.

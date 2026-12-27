@@ -27,6 +27,8 @@ PRODUCT = (ROOT / ".github/workflows/products.yml").read_text().split("\n  produ
 MACOS = '["self-hosted", "macOS", "ARM64", "tart"]'
 LINUX_ARM = '["self-hosted", "Linux", "ARM64", "tart-linux"]'
 LINUX = '["self-hosted", "Linux", "X64", "mf-linux"]'
+# A list of its own, to tell which variable a leg followed.
+XCODE = '["self-hosted", "macOS", "ARM64", "tart", "xcode"]'
 REPO = "moonframehq/moonframe"
 
 
@@ -81,12 +83,12 @@ def members(context):
     return "true" if evaluate(body, context) else "false"
 
 
-def picked(context, macos=MACOS, linux_arm=LINUX_ARM, linux=LINUX):
+def picked(context, macos=MACOS, linux_arm=LINUX_ARM, linux=LINUX, xcode=XCODE):
     """The `changes` job's outputs the step writes, from running it."""
     script = re.search(r"run: \|\n((?:          .*\n|\n)+)", step("changes", "Pick the runners"))[1]
     with tempfile.NamedTemporaryFile("r") as output:
         env = {**os.environ, "MEMBERS": members(context), "MACOS": macos,
-               "LINUX_ARM": linux_arm, "LINUX": linux, "GITHUB_OUTPUT": output.name}
+               "LINUX_ARM": linux_arm, "LINUX": linux, "XCODE": xcode, "GITHUB_OUTPUT": output.name}
         subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
         lines = output.read().splitlines()
     return {f"needs.changes.outputs.{k}": v for k, v in (line.split("=", 1) for line in lines)}
@@ -125,7 +127,8 @@ class RunnerChoice(unittest.TestCase):
                                      ("rune", ("macos-15", "ubuntu-24.04")),
                                      ("desktop", ("macos-15", "ubuntu-24.04")),
                                      ("features", ("ubuntu-24.04",)),
-                                     ("smoke", ("macos-15",)))
+                                     ("smoke", ("macos-15",)),
+                                     ("swift", ("xcode-27",)))
                 for runner in runners}
 
     def assert_ours(self, context):
@@ -138,6 +141,7 @@ class RunnerChoice(unittest.TestCase):
         for leg in (("checks", "ubuntu-24.04"), ("rune", "ubuntu-24.04"), ("desktop", "ubuntu-24.04"),
                     ("features", "ubuntu-24.04")):
             self.assertEqual(legs[leg], json.loads(LINUX), leg)
+        self.assertEqual(legs["swift", "xcode-27"], json.loads(XCODE))
         self.assertEqual(legs["checks", "windows-2025"], "windows-2025")
 
     def assert_hosted(self, context, **variables):
@@ -162,7 +166,12 @@ class RunnerChoice(unittest.TestCase):
             self.assert_hosted({**pull_request(), "github.event_name": event})
 
     def test_unset_variables_leave_everything_hosted(self):
-        self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="", linux="")
+        self.assert_hosted({"github.event_name": "push", "github.repository": REPO}, macos="", linux_arm="", linux="", xcode="")
+
+    def test_swift_waits_for_a_variable_of_its_own(self):
+        outputs = picked({"github.event_name": "push"}, xcode="")
+        self.assertEqual(runs_on("swift", "", outputs), "xcode-27")
+        self.assertEqual(runs_on("smoke", "", outputs), json.loads(MACOS))
 
     def test_a_malformed_variable_fails_the_step(self):
         with self.assertRaises(subprocess.CalledProcessError):
@@ -182,6 +191,8 @@ class RunnerChoice(unittest.TestCase):
         self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), "macos-15")
         self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04", outputs), json.loads(LINUX))
+        # It times disk writes, which other VMs' builds slow on ours.
+        self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04", outputs), "ubuntu-24.04")
         for task in ("build", "package"):
             for runner in ("macos-15", "ubuntu-24.04-arm", "ubuntu-24.04", "windows-2025"):
                 self.assertEqual(product_runs_on("moonmap", task, runner, outputs), runner, (task, runner))
@@ -200,7 +211,8 @@ class RunnerChoice(unittest.TestCase):
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
         for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("smoke", JOBS["smoke"]),
-                          ("desktop", JOBS["desktop"]), ("features", JOBS["features"]), ("product", PRODUCT)):
+                          ("desktop", JOBS["desktop"]), ("features", JOBS["features"]), ("swift", JOBS["swift"]),
+                          ("product", PRODUCT)):
             self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", text, job)
             self.assertIn("run: scripts/ci-clean-self-hosted.sh", text, job)
             for cache in re.findall(r"- uses: Swatinem/rust-cache@.*\n(.*)\n", text):
@@ -272,6 +284,10 @@ class CleanupNeedsTheHook(unittest.TestCase):
     cannot quietly take forks' work."""
 
     def cleans(self, hook):
+        return self.clean(hook)[0].returncode == 0
+
+    def clean(self, hook, **extra):
+        """The cleanup's result, and what it leaves later steps in GITHUB_ENV."""
         with tempfile.TemporaryDirectory() as checkout:
             checkout = Path(checkout)
             (checkout / "scripts").mkdir()
@@ -282,9 +298,14 @@ class CleanupNeedsTheHook(unittest.TestCase):
             subprocess.run([*git, "init", "-q"], check=True)
             subprocess.run([*git, "add", "."], check=True)
             subprocess.run([*git, "commit", "-q", "--no-gpg-sign", "-m", "checkout"], check=True)
-            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout)}
-            return subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
-                                  capture_output=True).returncode == 0
+            later = checkout.parent / f"{checkout.name}-env"
+            later.touch()
+            self.addCleanup(later.unlink)
+            env = {**os.environ, "ACTIONS_RUNNER_HOOK_JOB_STARTED": hook(checkout),
+                   "GITHUB_ENV": str(later), **extra}
+            result = subprocess.run([ROOT / "scripts/ci-clean-self-hosted.sh"], cwd=checkout, env=env,
+                                    capture_output=True, text=True)
+            return result, later.read_text()
 
     def test_a_runner_with_the_current_hook_is_cleaned(self):
         self.assertTrue(self.cleans(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh")))
@@ -300,6 +321,29 @@ class CleanupNeedsTheHook(unittest.TestCase):
             old.chmod(0o755)
             return str(old)
         self.assertFalse(self.cleans(stale))
+
+    def with_wrapper(self, body, **extra):
+        """A cleanup on a runner whose RUSTC_WRAPPER is a script of `body`."""
+        wrapper = Path(self.enterContext(tempfile.TemporaryDirectory())) / "sccache"
+        wrapper.write_text(f"#!/bin/sh\n{body}\n")
+        wrapper.chmod(0o755)
+        result, later = self.clean(lambda checkout: str(checkout / "scripts/ci-runner-job-started.sh"),
+                                   RUSTC_WRAPPER=str(wrapper), **extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout, later
+
+    def test_a_compiler_cache_that_is_down_is_left_out_of_the_job(self):
+        said, later = self.with_wrapper('echo "sccache: error: Timed out" >&2; exit 2')
+        self.assertEqual(later, "RUSTC_WRAPPER=\n")
+        self.assertIn("::warning::The compiler cache", said)
+        self.assertIn("sccache: error: Timed out", said)
+
+    def test_a_working_compiler_cache_is_kept(self):
+        self.assertEqual(self.with_wrapper('exec "$@"'), ("", ""))
+
+    def test_a_broken_compiler_is_not_blamed_on_the_cache(self):
+        # The job's own build reports it.
+        self.assertEqual(self.with_wrapper("exit 2", RUSTC="/missing/rustc"), ("", ""))
 
 
 class JobCompletedHook(unittest.TestCase):

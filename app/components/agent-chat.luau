@@ -36,6 +36,9 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
+	setup: { card: any, waits: string? }?,
+	above: { any }?,
+	no_agents: boolean?,
 	title: string?,
 	started: any,
 	link: any,
@@ -59,10 +62,11 @@ type State = {
 	folds: { [string]: boolean },
 	output: any,
 	open: string,
-	shown: number,
 	pick: number,
 	seq: number,
 	error: string?,
+	-- A prompt was not sent, as there is no agent yet.
+	unsent: boolean?,
 	-- The answer whose suggestions were sent or put away, with its chat.
 	put_away: string?,
 	-- The chat whose Auto was told a draft is being written here.
@@ -75,8 +79,8 @@ type State = {
 	offer: any,
 }
 
--- Rows drawn at first; "Show earlier" adds as many again.
-local PAGE = 60
+-- About how tall a row of the conversation is, until it is drawn.
+local ROW = 90
 -- Prompts the composer recalls.
 local HISTORY = 100
 
@@ -93,6 +97,7 @@ local chat_markdown = use "chat-markdown"
 local chat_mark = use "chat-mark"
 local chat_next = use "chat-next"
 local chat_notice = use "chat-notice"
+local chat_picks: any = use "chat-picks" {}
 local chat_prompt = use "chat-prompt"
 local chat_tool_ask = use "chat-tool-ask"
 local chat_pulls = use "chat-pulls"
@@ -164,24 +169,6 @@ local function auto_of(props: Props, state: State, service: any): any
 	end
 	local id = chat_id(props, state)
 	return id and service and service.auto and service.auto[id] or nil
-end
-
--- The slash commands that complete what is typed, when it is `/word`.
-local function completions(draft: string, view: any): { any }
-	local typed = string.match(draft, "^/(%S*)$")
-	if typed == nil or view == nil then
-		return {}
-	end
-	local found: { any } = {}
-	for _, command in view.commands or {} do
-		if string.sub(command.name, 1, #typed) == typed then
-			table.insert(found, command)
-			if #found == 12 then
-				break
-			end
-		end
-	end
-	return found
 end
 
 -- The id of the other computer a new chat starts on, and what
@@ -271,8 +258,19 @@ local function add_suggested(state: State, suggested: any)
 	state.seq += 1
 end
 
+-- What stands in a new chat's way here, which another computer is not in.
+local function setup_of(props: Props, state: State): any
+	return if chat_id(props, state) == nil and host_of(props, state) == nil then props.setup else nil
+end
+
 -- Sends the draft: to the chat, or a new chat first.
 local function send_prompt(props: Props, state: State, text: string): { any }
+	local card = setup_of(props, state)
+	state.unsent = card ~= nil and card.waits ~= nil
+	if state.unsent then
+		state.draft = text
+		return {}
+	end
 	local prompt = string.gsub(text, "%s+$", "")
 	if prompt == "" then
 		-- A prompt carries files; it is never only files. They stay.
@@ -317,31 +315,6 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 	state.error = nil
 	state.seq += 1
 	return sends
-end
-
--- A picker's choice, `{ ["pick:<send>:<setting id>"] = choice }`: how it is
--- sent ("mode" or "setting"), the setting's id and the choice.
-local function picked(msg: { [any]: any }): (string?, string?, any)
-	for key, choice in msg do
-		if type(key) == "string" then
-			local send, setting = string.match(key, "^pick:(%a+):(.+)$")
-			if send then
-				return send, setting, choice
-			end
-		end
-	end
-	return nil, nil, nil
-end
-
--- Keeps a choice for a new chat, as `start` takes it.
-local function pick(picks: any, send: string?, setting: string, choice: any)
-	if send == "mode" then
-		picks.mode = choice
-	else
-		local settings = picks.settings or {}
-		settings[setting] = choice
-		picks.settings = settings
-	end
 end
 
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any): any
@@ -423,7 +396,7 @@ local function needs_room(state: State): boolean
 end
 
 local function composer(props: Props, state: State, view: any, chat: any, service: any): any
-	local found = completions(state.draft, view)
+	local found = chat_rows.completions(state.draft, view)
 	local completing = #found > 0 and state.open ~= "no-complete"
 	local working = view ~= nil and view.status == "working"
 	local accepts = chat == nil or view == nil or view.accepts
@@ -533,7 +506,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, settings },
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings },
 			typed = string.match(state.draft, "%S") ~= nil,
 			working = working,
 			accepts = accepts,
@@ -588,6 +561,7 @@ return component {
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",
+		["sending"] = "sent to the mod as a first prompt asks for a new chat, before `started` says it did",
 		["asks"] = "false where there is no room for a `connect-card`, what the app asks before its agents read an account (default true)",
 		["warm"] = "starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types",
 		["machines"] = "a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent",
@@ -599,6 +573,9 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
+		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
+		["above"] = "elements right over the message box, in a list, such as what another chat asks",
+		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
@@ -607,7 +584,7 @@ return component {
 	},
 	styles = {
 		[".agent-chat"] = { gap = 0 },
-		[".agent-chat-transcript"] = { padding = { 16, 20 }, gap = 14 },
+		[".agent-chat-transcript"] = { padding = { 16, 20, 31, 20 }, gap = 14 },
 		[".agent-chat-file"] = { background = "muted", radius = 6, padding = { 2, 8 } },
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
 		[".agent-chat-composer"] = { background = "background", border = true, border_color = "border", radius = 14, padding = { 8, 10 }, shadow = "0 2px 8px #0000000d" },
@@ -640,7 +617,7 @@ end
 ]],
 
 	init = function(previous: State?, props: any, restored: boolean)
-		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", shown = PAGE, pick = 1, seq = 0 }
+		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
 			state.open = ""
 			-- The app quit before the chat started: its prompt is a draft again.
@@ -669,7 +646,7 @@ end
 
 	update = function(state: State, msg: any, props: any)
 		local id = chat_id(props, state)
-		local fitted = not needs_room(state)
+		local fitted, idle = not needs_room(state), state.waiting == nil
 		local sends: { any } = {}
 		local function chat_msg(fields: any)
 			if id then
@@ -730,7 +707,9 @@ end
 			if fits then
 				add_suggested(state, suggested)
 			end
-			state.offer = if fits then nil else suggested
+			-- Asked for again while it is still in the box: it is there already.
+			local there = suggested and string.find(state.draft or "", suggested.text, 1, true)
+			state.offer = if there then nil else suggested
 		elseif type(msg) == "table" and msg.close_output then
 			state.output = nil
 		elseif type(msg) == "table" and msg.inspect then
@@ -758,8 +737,6 @@ end
 			else
 				state.folds[msg.fold] = not state.folds[msg.fold]
 			end
-		elseif kind == "show-earlier" then
-			state.shown += PAGE
 		elseif type(msg) == "table" and msg.open then
 			state.open = msg.open
 		elseif kind == "complete-up" then
@@ -792,21 +769,21 @@ end
 			else
 				picks_of(props, state).auto_accept = msg.auto_accept
 			end
-		elseif type(msg) == "table" and picked(msg) then
-			local send, setting, choice = picked(msg)
+		elseif type(msg) == "table" and chat_picks.picked(msg) then
+			local send, setting, choice = chat_picks.picked(msg)
 			if send == "mode" then
 				chat_msg({ mode = choice })
 			else
 				chat_msg({ setting = setting, value = choice })
 			end
 			if not id and setting then
-				pick(picks_of(props, state), send, setting, choice)
+				chat_picks.pick(picks_of(props, state), send, setting, choice)
 			end
 			state.open = ""
 		elseif type(msg) == "table" and msg.toggle_setting then
 			chat_msg({ setting = msg.toggle_setting, value = msg.on })
 			if not id then
-				pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
+				chat_picks.pick(picks_of(props, state), "setting", msg.toggle_setting, msg.on)
 			end
 		elseif type(msg) == "table" and msg.machine then
 			state.open = ""
@@ -875,6 +852,8 @@ end
 		if props.room ~= nil and fitted and needs_room(state) then
 			table.insert(sends, { to = "parent", msg = props.room })
 		end
+		-- A first prompt just asked for a new chat, which is not there yet.
+		if props.sending ~= nil and idle and state.waiting then table.insert(sends, { to = "parent", msg = props.sending }) end
 		return state, sends
 	end,
 
@@ -887,64 +866,70 @@ end
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
 			-- A suggestion may need all the room there is to show whole.
-			body = if state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
+			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
 		else
-			local children: { any } = {}
+			-- What stands in the conversation, in order: an element, or a
+			-- row to build once it is near the screen.
+			local entries: { any } = {}
 			local rows = (view and view.rows) or {}
-			local first = math.max(1, #rows - state.shown + 1)
-			local earlier = first - 1 + ((view and view.hidden) or 0)
+			local first = 1
+			local earlier = (view and view.hidden) or 0
 			-- A continued session's conversation from before this chat
 			-- stays folded until asked for.
 			local before = chat_rows.continued(rows, view)
-			if before > 0 and not props.continued and not state.folds["continued"] and first <= before then
+			if before > 0 and not props.continued and not state.folds["continued"] then
 				first = before + 1
-				table.insert(children, ui.row {
-					justify = "center",
-					ui.button {
-						`Show the conversation before this chat ({before})`,
-						icon = "history",
-						small = true,
-						variant = "ghost",
-						msg = { fold = "continued" },
+				table.insert(entries, {
+					element = ui.row {
+						justify = "center",
+						ui.button {
+							`Show the conversation before this chat ({before})`,
+							icon = "history",
+							small = true,
+							variant = "ghost",
+							msg = { fold = "continued" },
+						},
 					},
 				})
-			elseif first > 1 then
-				table.insert(children, ui.row {
-					justify = "center",
-					ui.button { `Show earlier ({earlier})`, small = true, variant = "ghost", msg = "show-earlier" },
-				})
 			elseif earlier > 0 then
-				table.insert(children, ui.row {
-					justify = "center",
-					ui.text { `{earlier} earlier rows are not kept`, size = "small", tone = "muted" },
+				table.insert(entries, {
+					element = ui.row {
+						justify = "center",
+						ui.text { `{earlier} earlier rows are not kept`, size = "small", tone = "muted" },
+					},
 				})
 			end
 			local diagrams = app.diagrams and app.diagrams.diagrams
 			local owners = chat_rows.card_owners(rows, first, diagrams)
+			local memories = app.memories
 			for index = first, #rows do
-				local element = row_element(rows[index], state, props, diagrams, owners, app.memories)
-				if element then
-					table.insert(children, element)
+				local row = rows[index]
+				if chat_rows.draws(row.type) then
+					table.insert(entries, { row = row })
 				end
-				if props.card and props.card.key == rows[index].key then
-					table.insert(children, props.card.element)
+				if props.card and props.card.key == row.key then
+					table.insert(entries, { element = props.card.element })
 				end
 			end
 			if state.waiting then
-				table.insert(children, chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil })
+				table.insert(entries, { element = chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil } })
 			end
-			local status = chat and chat_status { chat = chat, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
+			local status = chat and chat_status { chat = chat, no_agents = props.no_agents, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
 			if status then
-				table.insert(children, status)
+				table.insert(entries, { element = status })
 			end
-			table.insert(children, ui.column { key = "agent-chat-end", height = 1 })
-			body = ui.column {
+			body = ui.list {
+				id = "transcript",
 				class = "agent-chat-transcript",
 				grow = true,
-				scroll = true,
 				follow = true,
-				scroll_to = { key = "agent-chat-end", seq = state.seq },
-				table.unpack(children),
+				scroll_end = { seq = state.seq },
+				count = #entries,
+				row_height = { estimate = ROW },
+				row = function(i)
+					local entry = entries[i]
+					return entry.element or row_element(entry.row, state, props, diagrams, owners, memories)
+				end,
 			}
 			if view then
 				if #(view.pull_requests or {}) > 0 then
@@ -982,6 +967,13 @@ end
 		end
 		if state.error then
 			table.insert(bottom, ui.text { state.error, size = "small", class = "agent-chat-error", wrap = true })
+		end
+		local blocked = setup_of(props, state)
+		if state.unsent and blocked and blocked.waits then
+			table.insert(bottom, ui.text { blocked.waits, size = "small", tone = "muted", wrap = true })
+		end
+		for _, element in props.above or {} do
+			table.insert(bottom, element)
 		end
 		table.insert(bottom, chat_tool_ask { chat = chat, to = props.to })
 		table.insert(bottom, connect_card { asks = props.asks ~= false and app and app.connections and app.connections.asks })

@@ -4,7 +4,8 @@
 //! protocol's.
 //!
 //!   moonframe mcp accounts --socket PATH --window NAME --pass-file FILE
-//!   moonframe mcp app --socket PATH
+//!   moonframe mcp app --socket PATH [--window NAME --pass-file FILE]
+//!   moonframe mcp boards --socket PATH --window NAME --pass-file FILE
 //!   moonframe mcp calendars --socket PATH
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
@@ -44,11 +45,10 @@ fn run(words: &[String]) -> ExitCode {
         },
         #[cfg(feature = "accounts")]
         Some("accounts") => accounts(&words.map(String::as_str).collect::<Vec<_>>()),
+        #[cfg(feature = "boards")]
+        Some("boards") => boards(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]
-        Some("app") => at_socket("app", words, |socket| {
-            let (input, output) = (std::io::stdin(), std::io::stdout());
-            crate::agent_access::serve(socket, input.lock(), output.lock())
-        }),
+        Some("app") => app(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "calendars")]
         Some("calendars") => at_socket("calendars", words, |socket| {
             let (input, output) = (std::io::stdin(), std::io::stdout());
@@ -131,6 +131,7 @@ fn run(words: &[String]) -> ExitCode {
             let has: Vec<&str> = [
                 (cfg!(feature = "accounts"), "accounts"),
                 (cfg!(any(feature = "acp", feature = "chat")), "app"),
+                (cfg!(feature = "boards"), "boards"),
                 (cfg!(feature = "calendars"), "calendars"),
                 (cfg!(feature = "diagram"), "diagrams"),
                 (cfg!(feature = "tracks"), "edit"),
@@ -183,6 +184,26 @@ fn accounts(words: &[&str]) -> ExitCode {
     }
 }
 
+/// Runs the boards' server, for the chat of one window.
+#[cfg(feature = "boards")]
+fn boards(words: &[&str]) -> ExitCode {
+    let ["--socket", socket, "--window", window, "--pass-file", file] = words else {
+        eprintln!("moonframe mcp boards: takes `--socket PATH --window NAME --pass-file FILE`");
+        return ExitCode::from(2);
+    };
+    let (input, output) = (std::io::stdin(), std::io::stdout());
+    let served = std::fs::read_to_string(file).and_then(|pass| {
+        moonframe_boards::mcp::serve(socket.as_ref(), window, &pass, input.lock(), output)
+    });
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp boards: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
 /// Runs the memories' server, for the chat of one agent.
 #[cfg(feature = "memories")]
 fn memories(words: &[&str]) -> ExitCode {
@@ -221,13 +242,37 @@ fn msgvault(words: &[&str]) -> ExitCode {
     }
 }
 
+/// Runs the app's own server, for the chat of one window. One started before
+/// the app said which has none.
+#[cfg(any(feature = "acp", feature = "chat"))]
+fn app(words: &[&str]) -> ExitCode {
+    let (socket, window, file) = match words {
+        ["--socket", socket] => (socket, "", None),
+        ["--socket", socket, "--window", window, "--pass-file", file] => {
+            (socket, *window, Some(file))
+        },
+        _ => {
+            eprintln!("moonframe mcp app: takes `--socket PATH [--window NAME --pass-file FILE]`");
+            return ExitCode::from(2);
+        },
+    };
+    let (input, output) = (std::io::stdin(), std::io::stdout());
+    let served = file
+        .map_or_else(|| Ok(String::new()), std::fs::read_to_string)
+        .and_then(|pass| {
+            crate::agent_access::serve(socket.as_ref(), window, &pass, input.lock(), output.lock())
+        });
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp app: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
 /// Runs the server `name`, which asks the app at the `--socket` it takes.
-#[cfg(any(
-    feature = "acp",
-    feature = "calendars",
-    feature = "chat",
-    feature = "location"
-))]
+#[cfg(any(feature = "calendars", feature = "location"))]
 fn at_socket(
     name: &str,
     mut words: std::slice::Iter<'_, String>,
@@ -261,12 +306,9 @@ pub(crate) fn offer() {
             return Vec::new();
         };
         #[allow(unused_mut)]
-        let mut servers = vec![serde_json::json!({
-            "name": crate::agent_access::SERVER,
-            "command": exe,
-            "args": ["mcp", "app", "--socket", crate::agent_access::address()],
-            "env": [],
-        })];
+        let mut servers: Vec<_> = crate::agent_access::server(&exe, None)
+            .into_iter()
+            .collect();
         #[cfg(feature = "diagram")]
         servers.push(serde_json::json!({
             "name": "moonframe-diagrams",
@@ -316,15 +358,18 @@ pub(crate) fn offer() {
     #[cfg(feature = "memories")]
     moonframe_providers::mcp::offer_words(moonframe_memories::words);
     // Only for the chat that writes a window, which it speaks for.
-    #[cfg(any(feature = "accounts", feature = "msgvault"))]
-    moonframe_providers::mcp::offer_windowed(|window| {
+    moonframe_providers::mcp::offer_windowed(|window, _numbered| {
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();
         };
         #[allow(unused_mut)]
-        let mut servers = Vec::new();
+        let mut servers: Vec<_> = crate::agent_access::server(&exe, Some(window))
+            .into_iter()
+            .collect();
         #[cfg(feature = "accounts")]
         servers.extend(moonframe_accounts::servers(&exe, window));
+        #[cfg(feature = "boards")]
+        servers.extend(moonframe_boards::servers(&exe, window, _numbered));
         #[cfg(feature = "msgvault")]
         servers.extend(moonframe_msgvault::servers(&exe, window));
         servers

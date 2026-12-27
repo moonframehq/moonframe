@@ -5,3 +5,8 @@
 # built into the app (crates/moonframe-sync, the `shared` feature).
 kind    = "native"
 publish = "latest"
+
+[settings]
+# Who may remove another mod's documents, as its chat is deleted: the shell,
+# which no agent can click.
+managers = ["shell"]

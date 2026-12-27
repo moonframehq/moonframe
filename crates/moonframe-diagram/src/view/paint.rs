@@ -1,10 +1,10 @@
-//! One frame: groups, then a sequence's lifelines, edges, nodes, labels,
+//! One frame, a layer at a time: groups, then a sequence's lifelines, edges, nodes, labels,
 //! and on top the selection and the gesture under way. Only what falls in
 //! the view is painted; text too small to read is left out.
 
 mod shapes;
 
-pub(crate) use shapes::text_width;
+pub(crate) use shapes::{text_line, text_width};
 use {
     super::{DiagramView, Mode, Tool, camera::Camera, hit, input, scene::Scene, style::Palette},
     crate::{
@@ -69,6 +69,21 @@ impl Shown {
     }
 }
 
+/// A label of an edge: its middle, words and color.
+type EdgeLabel<'a> = (Point, &'a str, Hsla);
+
+/// What every layer of a frame is drawn with.
+struct Frame<'a> {
+    scene: &'a Scene,
+    shown: &'a Shown,
+    camera: Camera,
+    palette: Palette,
+    origin: gpui_kit::Point<Pixels>,
+    screen: Rect,
+    zoom: f32,
+    font: f32,
+}
+
 pub(crate) fn paint(
     scene: &Scene,
     shown: &Shown,
@@ -78,18 +93,67 @@ pub(crate) fn paint(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let origin = b.origin;
-    let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-    let screen = Rect::new(0.0, 0.0, w, h);
     let zoom = camera.zoom;
-    let font = shown.font * zoom;
+    let frame = Frame {
+        scene,
+        shown,
+        camera,
+        palette,
+        origin: b.origin,
+        screen: Rect::new(0.0, 0.0, f32::from(b.size.width), f32::from(b.size.height)),
+        zoom,
+        font: shown.font * zoom,
+    };
     let mut kept = shown.kept.borrow_mut();
     kept.frame(&cx.theme().font_family, shown.diagram.nodes.len());
-    let on_screen = |r: Rect| camera.rect_to_screen(r);
     window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-        // Groups, under everything.
+        frame.groups(window, cx);
+        frame.lifelines(window);
+        frame.messages(window, cx);
+        let labels = frame.edges(window, cx);
+        frame.nodes(&mut kept, window, cx);
+        frame.notes(window, cx);
+        frame.edge_labels(labels, window, cx);
+        frame.selection(window);
+        frame.handles(window);
+        frame.guides(window);
+        frame.gesture(window);
+    });
+}
+
+impl<'a> Frame<'a> {
+    fn on_screen(&self, r: Rect) -> Rect {
+        self.camera.rect_to_screen(r)
+    }
+
+    fn outline(&self, r: Rect, radius: f32, width: f32, color: Hsla, window: &mut Window) {
+        window.paint_quad(quad(
+            bounds_of(self.origin, r),
+            px(radius),
+            transparent_black(),
+            px(width),
+            color,
+            BorderStyle::Solid,
+        ));
+    }
+
+    fn groups(&self, window: &mut Window, cx: &mut App) {
+        let Self {
+            shown,
+            palette,
+            origin,
+            screen,
+            zoom,
+            font,
+            ..
+        } = *self;
         for group in &shown.diagram.groups {
-            let Some(r) = shown.layout.groups.get(&group.id).map(|r| on_screen(*r)) else {
+            let Some(r) = shown
+                .layout
+                .groups
+                .get(&group.id)
+                .map(|r| self.on_screen(*r))
+            else {
                 continue;
             };
             if !r.overlaps(&screen) {
@@ -118,8 +182,17 @@ pub(crate) fn paint(
                 cx,
             );
         }
+    }
 
-        // A sequence's lifelines and messages.
+    /// A sequence's lifelines.
+    fn lifelines(&self, window: &mut Window) {
+        let Self {
+            shown,
+            camera,
+            palette,
+            origin,
+            ..
+        } = *self;
         for (_, top, bottom) in &shown.layout.lifelines {
             let (a, z) = (camera.to_screen(*top), camera.to_screen(*bottom));
             let stroke = Stroke {
@@ -130,6 +203,19 @@ pub(crate) fn paint(
             };
             shapes::line(&[a, z], stroke, Head::None, Head::None, origin, window);
         }
+    }
+
+    /// A sequence's messages.
+    fn messages(&self, window: &mut Window, cx: &mut App) {
+        let Self {
+            shown,
+            camera,
+            palette,
+            origin,
+            zoom,
+            font,
+            ..
+        } = *self;
         for (message, route) in shown.diagram.messages.iter().zip(&shown.layout.messages) {
             let points: Vec<Point> = route.points.iter().map(|p| camera.to_screen(*p)).collect();
             let (dash, end) = match message.kind {
@@ -159,8 +245,20 @@ pub(crate) fn paint(
                 );
             }
         }
+    }
 
-        // Edges, under the nodes.
+    /// The edges, and their labels to draw later, over what they cross.
+    fn edges(&self, window: &mut Window, cx: &mut App) -> Vec<EdgeLabel<'a>> {
+        let Self {
+            scene,
+            shown,
+            camera,
+            palette,
+            origin,
+            screen,
+            zoom,
+            ..
+        } = *self;
         let mut labels = Vec::new();
         for edge in &shown.diagram.edges {
             if edge.kind == EdgeKind::Invisible {
@@ -210,13 +308,26 @@ pub(crate) fn paint(
                 labels.push((camera.to_screen(label), text, color));
             }
         }
+        labels
+    }
 
-        // Nodes, bottom first.
+    /// The nodes, bottom first.
+    fn nodes(&self, kept: &mut label::Kept, window: &mut Window, cx: &mut App) {
+        let Self {
+            scene,
+            shown,
+            palette,
+            origin,
+            screen,
+            zoom,
+            font,
+            ..
+        } = *self;
         for node in &shown.diagram.nodes {
             let Some(world) = scene.rects.get(&node.id) else {
                 continue;
             };
-            let r = on_screen(*world);
+            let r = self.on_screen(*world);
             if !r.inflate(4.0).overlaps(&screen) {
                 continue;
             }
@@ -232,14 +343,13 @@ pub(crate) fn paint(
             if shown.hover.as_deref() == Some(node.id.as_str())
                 && !shown.selected.contains(&node.id)
             {
-                window.paint_quad(quad(
-                    bounds_of(origin, r.inflate(2.0)),
-                    px(6.0 * zoom),
-                    transparent_black(),
-                    px(1.0),
+                self.outline(
+                    r.inflate(2.0),
+                    6.0 * zoom,
+                    1.0,
                     palette.accent.opacity(0.5),
-                    BorderStyle::Solid,
-                ));
+                    window,
+                );
             }
             if shown.editing.as_deref() == Some(node.id.as_str()) {
                 continue;
@@ -280,7 +390,7 @@ pub(crate) fn paint(
                 );
             } else {
                 shapes::paragraph(
-                    &mut kept,
+                    kept,
                     &node.id,
                     &node.label,
                     middle,
@@ -296,9 +406,20 @@ pub(crate) fn paint(
                 );
             }
         }
-        // A sequence's notes.
+    }
+
+    /// A sequence's notes.
+    fn notes(&self, window: &mut Window, cx: &mut App) {
+        let Self {
+            shown,
+            palette,
+            origin,
+            zoom,
+            font,
+            ..
+        } = *self;
         for (note, rect) in shown.diagram.notes.iter().zip(&shown.layout.notes) {
-            let r = on_screen(*rect);
+            let r = self.on_screen(*rect);
             let (fill, outline, text) = palette.node(NodeKind::Note, None, None, cx);
             shapes::node(NodeKind::Note, r, zoom, fill, outline, 1.0, origin, window);
             shapes::text(
@@ -313,8 +434,15 @@ pub(crate) fn paint(
                 cx,
             );
         }
+    }
 
-        // Edge labels over everything they cross.
+    fn edge_labels(&self, labels: Vec<EdgeLabel<'a>>, window: &mut Window, cx: &mut App) {
+        let Self {
+            palette,
+            origin,
+            font,
+            ..
+        } = *self;
         for (center, text, color) in labels {
             let size = font * 0.86;
             if size < 4.0 {
@@ -352,24 +480,35 @@ pub(crate) fn paint(
                 cx,
             );
         }
+    }
 
-        // The selection: an outline round each chosen node, and the one
-        // chosen node's handles and ports.
+    /// An outline round each chosen node.
+    fn selection(&self, window: &mut Window) {
+        let Self {
+            scene,
+            shown,
+            palette,
+            ..
+        } = *self;
         for id in &shown.selected {
             if let Some(world) = scene.rects.get(id) {
-                let r = on_screen(*world).inflate(3.0);
-                window.paint_quad(quad(
-                    bounds_of(origin, r),
-                    px(6.0),
-                    transparent_black(),
-                    px(1.5),
-                    palette.accent,
-                    BorderStyle::Solid,
-                ));
+                let r = self.on_screen(*world).inflate(3.0);
+                self.outline(r, 6.0, 1.5, palette.accent, window);
             }
         }
+    }
+
+    /// The one chosen node's handles and ports.
+    fn handles(&self, window: &mut Window) {
+        let Self {
+            scene,
+            shown,
+            palette,
+            origin,
+            ..
+        } = *self;
         if let Some(world) = shown.handles.as_ref().and_then(|id| scene.rects.get(id)) {
-            let r = on_screen(*world);
+            let r = self.on_screen(*world);
             for corner in hit::Corner::ALL {
                 let c = corner.at(&r);
                 let handle = Rect::new(c.x - 4.0, c.y - 4.0, 8.0, 8.0);
@@ -394,8 +533,16 @@ pub(crate) fn paint(
                 ));
             }
         }
+    }
 
-        // The gesture under way.
+    fn guides(&self, window: &mut Window) {
+        let Self {
+            scene,
+            camera,
+            palette,
+            origin,
+            ..
+        } = *self;
         for (a, z) in &scene.guides {
             let stroke = Stroke {
                 color: palette.accent.opacity(0.8),
@@ -412,8 +559,19 @@ pub(crate) fn paint(
                 window,
             );
         }
+    }
+
+    /// The gesture under way: an area, or an edge being drawn.
+    fn gesture(&self, window: &mut Window) {
+        let Self {
+            scene,
+            camera,
+            palette,
+            origin,
+            ..
+        } = *self;
         if let Some(area) = scene.marquee.or(scene.creating) {
-            let r = on_screen(area);
+            let r = self.on_screen(area);
             window.paint_quad(quad(
                 bounds_of(origin, r),
                 px(2.0),
@@ -425,15 +583,8 @@ pub(crate) fn paint(
         }
         if let Some((from, to, over)) = &scene.link {
             if let Some(target) = over.as_ref().and_then(|id| scene.rects.get(id)) {
-                let r = on_screen(*target).inflate(3.0);
-                window.paint_quad(quad(
-                    bounds_of(origin, r),
-                    px(6.0),
-                    transparent_black(),
-                    px(2.0),
-                    palette.accent,
-                    BorderStyle::Solid,
-                ));
+                let r = self.on_screen(*target).inflate(3.0);
+                self.outline(r, 6.0, 2.0, palette.accent, window);
             }
             let stroke = Stroke {
                 color: palette.accent,
@@ -450,5 +601,5 @@ pub(crate) fn paint(
                 window,
             );
         }
-    });
+    }
 }

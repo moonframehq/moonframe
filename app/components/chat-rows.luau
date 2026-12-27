@@ -42,16 +42,54 @@ local function continued(rows: { any }, view: any): number
 	return 0
 end
 
+-- The slash commands that complete what is typed, when it is `/word`.
+local function completions(draft: string, view: any): { any }
+	local typed = string.match(draft, "^/(%S*)$")
+	if typed == nil or view == nil then
+		return {}
+	end
+	local found: { any } = {}
+	for _, command in view.commands or {} do
+		if string.sub(command.name, 1, #typed) == typed then
+			table.insert(found, command)
+			if #found == 12 then
+				break
+			end
+		end
+	end
+	return found
+end
+
+-- The kinds of rows that `agent-chat` draws; another draws nothing.
+local DRAWN: { [string]: boolean } = {
+	-- keep-sorted start
+	answer = true,
+	handoff = true,
+	image = true,
+	notice = true,
+	thought = true,
+	tools = true,
+	turn = true,
+	user = true,
+	-- keep-sorted end
+}
+
+local function draws(kind: string): boolean
+	return DRAWN[kind] == true
+end
+
 local all = {
 	card_owners = card_owners,
+	completions = completions,
 	continued = continued,
+	draws = draws,
 }
 
 return component {
 	title = "Chat Rows",
 	category = "Data",
 	icon = "list",
-	description = "The functions that read the rows of a conversation: which draws a diagram's card, and which came before; it draws nothing.",
+	description = "The functions that read the rows of a conversation: which draws a diagram's card, which came before, and the slash commands a draft completes; it draws nothing.",
 	when = "Inside `agent-chat` only, or a transcript of your own look.",
 	props = {},
 	example = { shows = true },

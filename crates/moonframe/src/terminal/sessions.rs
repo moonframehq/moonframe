@@ -22,7 +22,7 @@ use {
     gpui_kit::*,
     moonframe_core::Data,
     moonframe_mux::{Backends, Preference},
-    moonframe_terminal::{Ansi, Engine, Key, Open, Session, encode, paste},
+    moonframe_terminal::{Ansi, Draft, Engine, Key, Open, Session, encode, paste},
     std::{
         cell::{Cell, OnceCell, RefCell},
         collections::{HashMap, HashSet},
@@ -38,6 +38,8 @@ use {
 /// drawing ids in a loop must not start them without end.
 const PER_MOD: usize = 8;
 const TOTAL: usize = 32;
+/// Why a terminal with a `draft` of the mod's own did not start.
+const NOT_OFFERED: &str = "its draft is not a command a native provider offers";
 
 /// What a terminal was opened with, to open it again after it exits.
 #[derive(Clone)]
@@ -78,6 +80,10 @@ pub(crate) struct TerminalView {
     /// a mod's): it may be on screen whatever the frames say, so it is
     /// never taken for hidden.
     untracked: Cell<bool>,
+    /// The paint priority of the overlay it was last drawn in; 0 in none.
+    pub(crate) layer: Cell<usize>,
+    /// Holds keys back until the user has seen the line typed for them.
+    pub(crate) draft: RefCell<Option<Draft>>,
     /// The text chosen with the pointer, in the visible screen's cells.
     pub(crate) selection: RefCell<Option<Selection>>,
     /// The left button went down on the grid and is still held.
@@ -108,6 +114,8 @@ impl TerminalView {
             told: Cell::new(false),
             elsewhere: Cell::new(false),
             untracked: Cell::new(false),
+            layer: Cell::new(0),
+            draft: RefCell::new(None),
             selection: RefCell::new(None),
             selecting: Cell::new(false),
             over_link: Cell::new(false),
@@ -229,7 +237,8 @@ pub(crate) struct Terminals {
     refused: HashSet<String>,
     /// What to type into a terminal as it starts, by its element `id`: a
     /// command line `moonframe pane new` asked for. The app sets it, never
-    /// Luau, so a mod still picks where a terminal starts but not what runs.
+    /// Luau, so a mod still picks where a terminal starts but not what runs
+    /// (a mod's own `draft` waits for the user to see it and press Return).
     typed: HashMap<String, Typed>,
     /// Whether shells may outlive the window, kept by herdr-core or tmux
     /// under their names: in the first main window only, as another's
@@ -260,6 +269,12 @@ impl Terminals {
             typed: HashMap::new(),
             kept,
         }
+    }
+
+    /// Test helper: the focus of terminal `key`.
+    #[cfg(all(test, unix, feature = "markdown", feature = "alacritty"))]
+    pub(crate) fn focus_of(&self, key: &str) -> Option<FocusHandle> {
+        self.views.get(key).map(|view| view.focus.clone())
     }
 
     /// Test helper: the backend that opened terminal `key`, its latest screen,
@@ -317,6 +332,8 @@ impl Terminals {
         let started = thread::Builder::new()
             .name("terminal-open".into())
             .spawn(move || {
+                #[cfg(feature = "env")]
+                let spawn = with_users_variables(spawn);
                 let (session, backend) = open(&backends, &spawn, palette, wake.clone());
                 match &session {
                     Ok(session) => {
@@ -372,13 +389,14 @@ impl Terminals {
         self.typed.remove(id).map(|typed| typed.bytes)
     }
 
-    /// The terminal at `key`, started now if it is new.
+    /// The terminal at `key`, started now if it is new, in a folder and with
+    /// a line typed for the user to run.
     pub(crate) fn open(
         &mut self,
         key: &str,
         engine: Engine,
         preference: Preference,
-        cwd: Option<&str>,
+        (cwd, draft): (Option<&str>, Option<&str>),
         cx: &App,
     ) -> Rc<TerminalView> {
         if let Some(view) = self.views.get(key) {
@@ -394,12 +412,15 @@ impl Terminals {
             Some(format!("`{owner}` already has {PER_MOD} terminals"))
         } else if self.views.len() >= TOTAL {
             Some(format!("the app already has {TOTAL} terminals"))
+        } else if draft.is_some_and(|line| !moonframe_providers::offers::offered(line)) {
+            Some(NOT_OFFERED.to_owned())
         } else {
             None
         };
         let spawn = Spawn {
             engine,
-            preference: if self.kept {
+            // A kept shell may have something running to type into.
+            preference: if self.kept && draft.is_none() {
                 preference
             } else {
                 Preference::Pty
@@ -429,7 +450,13 @@ impl Terminals {
         }
         self.refused.remove(key);
         self.views.insert(key.to_owned(), view.clone());
-        let typed = self.take_typed(key, view.spawn.open.cwd.as_deref());
+        let typed = self
+            .take_typed(key, view.spawn.open.cwd.as_deref())
+            .or_else(|| {
+                let line = draft?;
+                *view.draft.borrow_mut() = Some(Draft::new(line));
+                Some(line.as_bytes().to_vec())
+            });
         self.start(key, &view, typed);
         view
     }
@@ -466,6 +493,9 @@ impl Terminals {
         if self.in_main_frame && self.drawn.insert(key.to_owned()) && !self.last_drawn.contains(key)
         {
             self.appeared = Some(view.focus.clone());
+            if let Some(draft) = view.draft.borrow_mut().as_mut() {
+                draft.appeared();
+            }
         }
     }
 
@@ -586,7 +616,7 @@ impl Terminals {
         self.focused(window).is_some()
     }
 
-    fn focused(&self, window: &Window) -> Option<(String, Rc<TerminalView>)> {
+    pub(crate) fn focused(&self, window: &Window) -> Option<(String, Rc<TerminalView>)> {
         self.views
             .iter()
             .find(|(_, view)| view.focus.is_focused(window))
@@ -598,11 +628,13 @@ impl MoonframeApp {
     /// Every keystroke, before any key binding: one for a focused terminal
     /// goes to its shell, Tab, Esc and Ctrl keys included, so completion
     /// and the like work. ⌘ combinations stay the app's, except ⌘V, which
-    /// pastes, and ⌘C while text is selected, which copies it. Returns
-    /// whether the terminal took it.
+    /// pastes, and ⌘C while text is selected, which copies it. One drawn
+    /// under the layer `above` gets none. Returns whether the terminal took
+    /// it.
     pub(crate) fn terminal_keystroke(
         &mut self,
         keystroke: &Keystroke,
+        above: usize,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -616,6 +648,9 @@ impl MoonframeApp {
         let Some((key, view)) = self.terminals.focused(window) else {
             return false;
         };
+        if view.layer.get() < above {
+            return false;
+        }
         let Some(session) = view.session() else {
             // Still opening: nothing to type into yet. Keys stay its, but
             // the app's ⌘ shortcuts still work.
@@ -623,6 +658,14 @@ impl MoonframeApp {
         };
         let modifiers = keystroke.modifiers;
         let screen = session.screen();
+        // Keys and pastes, but not the app's own shortcuts.
+        if !(screen.exited || screen.disconnected)
+            && (!modifiers.platform || keystroke.key == "v")
+            && let Some(draft) = view.draft.borrow_mut().as_mut()
+            && !draft.takes_key(Instant::now())
+        {
+            return true;
+        }
         if modifiers.platform {
             if keystroke.key == "c"
                 && let Some(text) = view.selected_text()
@@ -728,6 +771,20 @@ fn expand(cwd: &str) -> PathBuf {
         },
         _ => PathBuf::from(cwd),
     }
+}
+
+/// The user's variables (`app.env`) for the folder the shell starts in:
+/// home when none is named, as every backend would. The shell integration's
+/// come after them, so they can't be replaced.
+#[cfg(feature = "env")]
+fn with_users_variables(mut spawn: Spawn) -> Spawn {
+    if spawn.open.cwd.is_none() {
+        spawn.open.cwd = std::env::var_os("HOME").map(PathBuf::from);
+    }
+    let mut env = moonframe_env::for_launch(spawn.open.cwd.as_deref(), None);
+    env.append(&mut spawn.open.env);
+    spawn.open.env = env;
+    spawn
 }
 
 #[cfg(test)]

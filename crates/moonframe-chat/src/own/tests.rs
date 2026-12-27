@@ -281,7 +281,7 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
             .extend(more.as_object().unwrap().clone());
         rig.answers_with(tool, json!({}))
     };
-    for name in ["look", "act", "run"] {
+    for name in ["look", "act", "appear", "run"] {
         assert!(
             tool(&format!("mcp__moonframe-app__{name}"), json!({})),
             "{name}"
@@ -291,12 +291,21 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
         let name = format!("mcp__moonframe-accounts__{name}");
         assert!(tool(&name, json!({})), "{name}");
     }
+    for name in ["change", "list", "open", "read", "undo"] {
+        let name = format!("mcp__moonframe-boards__board_{name}");
+        assert!(tool(&name, json!({})), "{name}");
+    }
+    for name in ["progress_open", "progress_report"] {
+        let tool_name = format!("mcp__moonframe-boards__{name}");
+        assert!(tool(&tool_name, json!({})), "{name}");
+    }
     // It finds and proposes what to remember, but asks before it forgets any.
     for name in ["memory_add", "memory_search", "memory_update"] {
         let name = format!("mcp__moonframe-memories__{name}");
         assert!(tool(&name, json!({})), "{name}");
     }
     for name in [
+        "mcp__moonframe-boards__progress_answer",
         "mcp__moonframe-accounts__answer",
         "mcp__moonframe-memories__memory_forget",
         "mcp__moonframe-app__accounts__accounts",

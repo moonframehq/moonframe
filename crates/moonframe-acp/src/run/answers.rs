@@ -96,9 +96,34 @@ pub(super) fn enum_name(value: &impl serde::Serialize) -> String {
         .unwrap_or_default()
 }
 
+/// The protocol's variant a saved run's word names; its default for none,
+/// or one this version does not know.
+pub(super) fn named<T: serde::de::DeserializeOwned + Default>(word: Option<&Value>) -> T {
+    word.and_then(|word| serde_json::from_value(word.clone()).ok())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use {super::*, serde_json::json};
+
+    #[test]
+    fn a_saved_kind_reads_back_and_an_unknown_one_is_never_a_reading_tool() {
+        for kind in [wire::ToolKind::Read, wire::ToolKind::Execute] {
+            assert_eq!(named::<wire::ToolKind>(Some(&json!(kind))), kind);
+        }
+        for unknown in [
+            None,
+            Some(json!("")),
+            Some(json!("teleport")),
+            Some(json!(3)),
+        ] {
+            assert_eq!(
+                named::<wire::ToolKind>(unknown.as_ref()),
+                wire::ToolKind::Other
+            );
+        }
+    }
 
     #[test]
     fn the_model_is_named_from_either_way_an_agent_says_it() {

@@ -143,7 +143,7 @@ fn opening_a_second_app_does_not_cut_a_run_short() {
     let second = start(&root);
     assert!(actors(&second, "wiki/Rollei.md").is_empty());
     let going = super::super::load(&root);
-    assert_eq!(going.last().unwrap().status, "running");
+    assert_eq!(going.last().unwrap().status, super::super::Status::Running);
 
     let finished = wiki(&mut first.0, &first.1, &first.2, json!({ "finish": run }));
     assert_eq!(finished["record"]["status"], "review", "{finished}");
@@ -171,7 +171,7 @@ fn a_run_whose_app_quits_is_salvaged_by_the_other() {
     until(&mut second, "the run is salvaged", |_| {
         super::super::load(&root)
             .last()
-            .is_some_and(|run| run.status == "review")
+            .is_some_and(|run| run.status == super::super::Status::Review)
     });
     for page in ["wiki/Rollei.md", "wiki/Late.md"] {
         assert_eq!(actors(&second, page), [Some(Actor::Assistant)]);

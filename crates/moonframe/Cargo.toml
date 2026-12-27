@@ -15,7 +15,7 @@ workspace = true
 desktop = ["moonframe-providers/desktop"]
 # The `acp` native provider (`app.acp`): coding agents run for mods over
 # the Agent Client Protocol.
-acp = ["dep:moonframe-acp"]
+acp = ["dep:moonframe-acp", "moonframe-providers/passes"]
 # The terminal emulators `ui.terminal` can run on. `ghostty` builds
 # libghostty-vt with Zig (see mise.toml), so an app on the
 # library opts into it; the starter (crates/moonframe-app) has both.
@@ -38,7 +38,7 @@ calendars = ["connections", "dep:moonframe-calendars"]
 capture = ["dep:gpui-apple-capture", "dep:gpui-capture", "dep:gpui-platform-capture", "dep:image"]
 # The `chat` native provider (`app.chat`): agent chats run by Sheprd's
 # sheprd-acp, attached over its chat protocol.
-chat = ["dep:moonframe-chat", "dep:moonframe-scheduler"]
+chat = ["dep:moonframe-chat", "dep:moonframe-scheduler", "moonframe-providers/passes"]
 # Test builds only: scripted ACP sessions for native recordings.
 chat-recording = ["chat", "moonframe-chat/chat-recording"]
 # Umbrella opt-in for chat UI components and icons (Slack/Discord/Teams style).
@@ -127,6 +127,14 @@ diskmap = ["dep:moonframe-diskmap"]
 # app keeps and makes requests with, for windows and agents the user allows.
 # Off by default; the starter turns it on.
 accounts = ["dep:moonframe-accounts", "secrets"]
+# The `boards` native provider and `moonframe mcp boards`: diagrams that several
+# chats and apps change at once, for `use "diagram-board"` with a `board`. Off
+# by default; the starter turns it on.
+boards = ["connections", "dep:moonframe-boards"]
+# The `env` native provider (`app.env`): environment variables and secrets
+# the user keeps for the terminals and agents the app starts. Off by default;
+# the starter turns it on.
+env = ["dep:moonframe-env", "moonframe-env/provider", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
@@ -378,6 +386,7 @@ moonframe-acp                 = { optional = true, workspace = true }
 moonframe-activity.workspace  = true
 moonframe-agent-map           = { optional = true, workspace = true }
 moonframe-audio               = { optional = true, workspace = true }
+moonframe-boards              = { optional = true, workspace = true }
 moonframe-calendars           = { optional = true, workspace = true }
 moonframe-chat                = { optional = true, workspace = true }
 moonframe-connections         = { optional = true, workspace = true }
@@ -389,6 +398,7 @@ moonframe-docs                = { optional = true, workspace = true }
 moonframe-documents           = { optional = true, workspace = true }
 moonframe-edit                = { optional = true, workspace = true }
 moonframe-edits               = { optional = true, workspace = true }
+moonframe-env                 = { optional = true, workspace = true }
 moonframe-feeds               = { optional = true, workspace = true }
 moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }

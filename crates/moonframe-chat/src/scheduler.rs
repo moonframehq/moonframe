@@ -162,6 +162,7 @@ impl Worker {
             }
             let badge = json!({
                 "enabled":data["enabled"]==true,
+                "count":data["jobs"].as_array().map_or(0,Vec::len),
                 "pending":data["reviews"].as_array().map_or(0,Vec::len),
                 "attention":data["error"].is_string()||data["holds"].as_array().is_some_and(|h|!h.is_empty()),
                 "unread":data["unread"]==true,

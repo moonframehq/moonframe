@@ -11,7 +11,9 @@ use {
     crate::agent::scope::{self, HookToken, allowed_tool_names},
     anyhow::Result,
     moonmail_core::MailRepository,
-    moonmail_store::{AiHook, AiHookJob, Archive, ArchiveWriterHandle, HookMailScope, HookProfile},
+    moonmail_store::{
+        AiHook, AiHookJob, Archive, ArchiveWriterHandle, HookMailScope, HookProfile, HookRunState,
+    },
     serde::Serialize,
     serde_json::json,
     std::{
@@ -312,7 +314,7 @@ pub fn execute_job<R: HookRunner>(
     job: &AiHookJob,
     runner: &R,
     moonmail_bin: &Path,
-) -> Result<String> {
+) -> Result<HookRunState> {
     let reader = Archive::open_read_only(root)?;
     if !job.manual {
         let count = reader.hook_runs_in_last_hour(job.hook.id)?;
@@ -320,21 +322,22 @@ pub fn execute_job<R: HookRunner>(
             let job_clone = job.clone();
             let reason = format!("Hourly limit reached ({}/{})", count, job.hook.max_per_hour);
             writer.write_low_labeled("hook_rate_limit", move |archive| {
-                archive.record_hook_skip(&job_clone, "rate_limited", &reason)
+                archive.record_hook_skip(&job_clone, HookRunState::RateLimited, &reason)
             })?;
-            return Ok("rate_limited".into());
+            return Ok(HookRunState::RateLimited);
         }
     }
 
-    let detail = match reader.detail(job.message_id) {
-        Ok(detail) => detail,
-        Err(_) => {
-            let job_clone = job.clone();
-            writer.write_low_labeled("hook_skip_missing", move |archive| {
-                archive.record_hook_skip(&job_clone, "skipped", "Message no longer exists")
-            })?;
-            return Ok("skipped".into());
-        },
+    let Ok(detail) = reader.detail(job.message_id) else {
+        let job_clone = job.clone();
+        writer.write_low_labeled("hook_skip_missing", move |archive| {
+            archive.record_hook_skip(
+                &job_clone,
+                HookRunState::Skipped,
+                "Message no longer exists",
+            )
+        })?;
+        return Ok(HookRunState::Skipped);
     };
     let mailbox_name = reader
         .mailboxes()?
@@ -356,7 +359,7 @@ pub fn execute_job<R: HookRunner>(
         archive.start_ai_hook_run(&job_clone, &runner_id, &secret_for_start)
     })?
     else {
-        return Ok("skipped".into());
+        return Ok(HookRunState::Skipped);
     };
 
     let allowed = allowed_tool_names(job.hook.profile, job.hook.mail_scope);
@@ -398,7 +401,7 @@ pub fn execute_job<R: HookRunner>(
             Err(err) => {
                 let reason = format!("Failed to prepare hook workspace: {err:#}");
                 let _ = writer.write_low_labeled("hook_workspace_fail", move |archive| {
-                    archive.finish_ai_hook_run(run_id, "failed", None, &reason, None)
+                    archive.finish_ai_hook_run(run_id, HookRunState::Failed, None, &reason, None)
                 });
                 return Err(err);
             },
@@ -420,28 +423,32 @@ pub fn execute_job<R: HookRunner>(
     drop(workspace);
 
     let (state, summary, error, session_id) = match outcome {
-        Ok(done) => ("done", done.summary, String::new(), done.session_id),
+        Ok(done) => (
+            HookRunState::Done,
+            done.summary,
+            String::new(),
+            done.session_id,
+        ),
         Err(err) => {
             let msg = err.to_string();
             let state = if msg.to_ascii_lowercase().contains("timed out") {
-                "timed_out"
+                HookRunState::TimedOut
             } else {
-                "failed"
+                HookRunState::Failed
             };
             (state, None, msg, None)
         },
     };
-    let state_owned = state.to_owned();
     writer.write_low_labeled("hook_finish", move |archive| {
         archive.finish_ai_hook_run(
             run_id,
-            &state_owned,
+            state,
             summary.as_deref(),
             &error,
             session_id.as_deref(),
         )
     })?;
-    Ok(state.into())
+    Ok(state)
 }
 
 pub fn shell_quote(value: &str) -> String {

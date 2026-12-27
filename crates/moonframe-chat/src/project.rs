@@ -9,9 +9,9 @@
 //! file change keeps its path and line counts, not both whole files.
 
 use {
-    crate::{Chat, Phase},
+    crate::{Chat, Phase, setup},
     herdr_chat_protocol::Transcript,
-    moonframe_chat_view::{Limits, clock, prepare, without_suggestions},
+    moonframe_chat_view::{Limits, clock, prepare, stop_subagents, without_suggestions},
     serde_json::{Map, Value, json},
 };
 
@@ -37,8 +37,15 @@ pub(crate) fn record(chat: &Chat) -> Value {
         "waiting": waiting(chat),
         "view": null,
     });
+    // Only while it waits: the list's room is counted in values.
+    if let Some(asks) = asks(chat) {
+        record["asks"] = json!(asks);
+    }
     if let Some(host) = chat.shared_host() {
         record["host"] = host;
+    }
+    if let Some(sign_in) = setup::of_chat(chat) {
+        record["sign_in"] = sign_in;
     }
     record
 }
@@ -48,6 +55,21 @@ pub(crate) fn record(chat: &Chat) -> Value {
 fn waiting(chat: &Chat) -> bool {
     chat.phase == Phase::Live
         && (chat.transcript.as_ref()).is_some_and(|transcript| !transcript.permissions.is_empty())
+}
+
+/// What its agent waits on the user for, as a word a list may show without
+/// what was asked: `"question"` for a question with choices, `"permission"`
+/// for anything else, `None` when it waits for nothing.
+fn asks(chat: &Chat) -> Option<&'static str> {
+    if !waiting(chat) {
+        return None;
+    }
+    let first = (chat.transcript.as_ref()).and_then(|transcript| transcript.permissions.first())?;
+    Some(if first.question.is_some() {
+        "question"
+    } else {
+        "permission"
+    })
 }
 
 /// What a view draws of `chat` at `now_ms`, within `limits`, and with `raw`
@@ -62,7 +84,14 @@ pub(crate) fn shown(
         return Vec::new();
     };
     let mut view = prepare(whole, limits);
+    // Nothing runs once its program ended, whatever was told last.
+    if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
+        stop_subagents(&mut view);
+    }
     clock(&mut view, now_ms);
+    if limits.subagents > 0 {
+        view.opened = chat.opened.steps(whole);
+    }
     let mut fields = vec![("view", serde_json::to_value(view).unwrap_or_default())];
     if let Some(entries) = raw {
         fields.push(("transcript", transcript(whole, entries)));

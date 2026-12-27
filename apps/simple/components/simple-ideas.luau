@@ -285,12 +285,15 @@ return component {
 	end,
 
 	build = function(props: Props, state: State, app: any)
-		local hidden = ui.row { width = 0, shrink = false }
+		local hidden = ui.row { float = "top-left", width = 0, shrink = false }
 		local shared = app or props.app or {}
 		-- The provider publishes after the first view: ask once it is there.
 		if state.asked < state.launch then
 			local service = shared.chat
-			if service and service.available ~= false then
+			-- None is asked before one is there to ask and signed in to (components/agent-setup).
+			local setup = service and service.setup
+			local none = setup and (setup.sign_in ~= nil or #(service.agents or {}) == 0)
+			if service and service.available ~= false and not none then
 				return simple_once { id = `ask-{state.launch}`, msg = { ask = state.launch } }
 			end
 			return hidden

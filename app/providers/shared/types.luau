@@ -21,9 +21,14 @@ export type Message =
 	| { doc: string, move: Path, from: number, to: number, id: any? }
 	-- A key or a list's item.
 	| { doc: string, remove: Path, id: any? }
+	-- Every document of a mod, as its chat is deleted. Only for a mod in
+	-- `[settings] managers`; the reply says how many it `removed`.
+	| { forget: string, id: any? }
 
 export type Reply = {
 	reply: any,
 	ok: boolean,
 	error: string?,
+	-- For `forget`: how many documents went.
+	removed: number?,
 }

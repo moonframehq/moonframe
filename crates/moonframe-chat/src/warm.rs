@@ -32,6 +32,9 @@ pub(crate) struct Warm {
     pub(crate) process: Option<program::Process>,
     /// The thread that starts its program.
     pub(crate) starting: Option<JoinHandle<()>>,
+    /// The user's variables it was started with ([`moonframe_env::generation`]):
+    /// a chat taken after they changed starts afresh, with the new ones.
+    env: u64,
 }
 
 impl Warm {
@@ -47,6 +50,7 @@ impl Warm {
             && self.chat.agent == ask.agent
             && self.chat.settings == ask.settings
             && self.cwd == ask.cwd
+            && self.env == moonframe_env::generation()
     }
 
     /// What the next launch needs to end it, should this one not.
@@ -60,11 +64,8 @@ impl Warm {
 
     /// The folder that was made for it alone.
     fn folder(&self) -> Option<&str> {
-        let numbered = |cwd: &str| cwd.starts_with(place::USER) && cwd.ends_with('*');
-        self.cwd
-            .as_deref()
-            .is_some_and(numbered)
-            .then_some(&self.chat.cwd)
+        self.cwd.as_deref().and_then(place::numbered)?;
+        Some(&self.chat.cwd)
     }
 
     /// Ends it, waiting for a program still on its way, which ends as its
@@ -146,6 +147,7 @@ impl Chats {
             }
         }
         let chat = self.new_chat(owner, &ask)?;
+        let numbered = ask.cwd.as_deref().and_then(place::numbered).is_some();
         let (id, cwd) = (chat.id.clone(), PathBuf::from(&chat.cwd));
         {
             let mut state = lock(&self.state);
@@ -155,10 +157,11 @@ impl Chats {
                 asked: now_ms(),
                 process: None,
                 starting: None,
+                env: moonframe_env::generation(),
             });
             state.unsaved = true;
         }
-        self.launch(host, &id, &ask.agent, &cwd, None);
+        self.launch(host, &id, &ask.agent, &cwd, None, numbered);
         Ok(())
     }
 

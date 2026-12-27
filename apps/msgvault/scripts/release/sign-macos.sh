@@ -88,7 +88,7 @@ notarize "$tmp/msgvault.zip"
 apple stapler staple "$app"
 spctl --assess --type execute --verbose=2 "$app"
 
-scripts/release/make-dmg.sh "$app" "$tmp/msgvault.dmg" >/dev/null
+../../scripts/release/make-dmg.sh "$app" "$tmp/msgvault.dmg" >/dev/null
 sign "$tmp/msgvault.dmg"
 notarize "$tmp/msgvault.dmg"
 apple stapler staple "$tmp/msgvault.dmg"

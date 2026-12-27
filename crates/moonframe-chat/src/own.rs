@@ -9,7 +9,8 @@
 //!   what its mods offer agents, and the app itself asks the user before a
 //!   command that a mod says asks. Its accounts too (`accounts`,
 //!   `account_request`): the app asks before a chat's first use of one, and
-//!   before each change;
+//!   before each change. Its boards: the app asks before a chat's first use
+//!   of one another chat made, and the user sees each change;
 //! - the command that checks the app, as the app gives it, or with its output
 //!   cut by `tail` or `head`.
 //!
@@ -253,8 +254,16 @@ fn manages(tool: &Tool) -> bool {
                     "accounts__account_request"
                         | "accounts__accounts"
                         | "app__act"
+                        | "app__appear"
                         | "app__look"
                         | "app__run"
+                        | "boards__board_change"
+                        | "boards__board_list"
+                        | "boards__board_open"
+                        | "boards__board_read"
+                        | "boards__board_undo"
+                        | "boards__progress_open"
+                        | "boards__progress_report"
                         | "memories__memory_add"
                         | "memories__memory_search"
                         | "memories__memory_update"

@@ -46,7 +46,8 @@ impl<S: Into<String>> FromIterator<S> for Mods {
 
 /// Components a provider's settings name (`components`), each `<mod>/<component>`:
 /// `window-*/trip-map` is the `trip-map` that a mod `window-<number>` draws
-/// itself.
+/// itself, and `window-*/page/clip-editor` the one that its `page`
+/// draws.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Components(Vec<String>);
 
@@ -81,8 +82,10 @@ fn names(listed: &str, from: &str) -> bool {
     else {
         return false;
     };
-    // One drawn deeper (`a/b#1/c#2`) belongs to what is between.
-    if from.contains(':') || from_component.contains('/') || bare(from_component) != component {
+    // One drawn deeper (`a/b#1/c#2`) belongs to what is between: the list
+    // has to name each on the way.
+    let deep: Vec<String> = from_component.split('/').map(bare).collect();
+    if from.contains(':') || deep.join("/") != component {
         return false;
     }
     let from_owner = bare(from_owner);
@@ -99,4 +102,28 @@ fn names(listed: &str, from: &str) -> bool {
 /// mod's name.
 pub fn owner(from: &str) -> &str {
     from.split('/').next().unwrap_or(from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Components;
+
+    #[test]
+    fn a_component_drawn_deeper_is_named_with_what_draws_it() {
+        let listed: Components = ["window-*/player", "window-*/home/player"]
+            .into_iter()
+            .collect();
+        for from in ["window-1/player#a", "window-2#shown/home#h/player#b"] {
+            assert!(listed.allows(from), "{from}");
+        }
+        for from in [
+            "window-1/other#h/player#b",
+            "window-1/home#h/home#i/player#b",
+            "window-1/home#h",
+            "window-x/home#h/player#b",
+            "acme:window-1/home#h/player#b",
+        ] {
+            assert!(!listed.allows(from), "{from}");
+        }
+    }
 }

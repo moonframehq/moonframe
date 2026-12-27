@@ -20,6 +20,7 @@ members = [
   "crates/moonframe-agent-map",
   "crates/moonframe-app",
   "crates/moonframe-audio",
+  "crates/moonframe-boards",
   "crates/moonframe-calendars",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
@@ -33,6 +34,7 @@ members = [
   "crates/moonframe-documents",
   "crates/moonframe-edit",
   "crates/moonframe-edits",
+  "crates/moonframe-env",
   "crates/moonframe-feeds",
   "crates/moonframe-forge",
   "crates/moonframe-frames",
@@ -115,6 +117,9 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
+# When jobs run (moonframe-scheduler), shared with Moltis and Sheprd. To work on
+# it beside this app, patch it to a local checkout as below.
+moonkit-schedule = { git = "https://github.com/moonframehq/moonkit", rev = "695743f35380fc69428b86acf486eb2b17a0484f" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"
@@ -181,6 +186,7 @@ moonframe-acp         = { path = "crates/moonframe-acp" }
 moonframe-activity    = { path = "crates/moonframe-activity" }
 moonframe-agent-map   = { default-features = false, path = "crates/moonframe-agent-map" }
 moonframe-audio       = { path = "crates/moonframe-audio" }
+moonframe-boards      = { path = "crates/moonframe-boards" }
 moonframe-calendars   = { path = "crates/moonframe-calendars" }
 moonframe-chat        = { path = "crates/moonframe-chat" }
 moonframe-chat-view   = { path = "crates/moonframe-chat-view" }
@@ -194,6 +200,7 @@ moonframe-docs        = { path = "crates/moonframe-docs" }
 moonframe-documents   = { path = "crates/moonframe-documents" }
 moonframe-edit        = { default-features = false, path = "crates/moonframe-edit" }
 moonframe-edits       = { path = "crates/moonframe-edits" }
+moonframe-env         = { default-features = false, path = "crates/moonframe-env" }
 moonframe-feeds       = { path = "crates/moonframe-feeds" }
 moonframe-forge       = { path = "crates/moonframe-forge" }
 moonframe-frames      = { path = "crates/moonframe-frames" }

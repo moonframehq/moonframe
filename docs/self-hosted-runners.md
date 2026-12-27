@@ -12,8 +12,8 @@ code.
 
 ## What runs where
 
-`CI_MACOS_RUNNER`, `CI_LINUX_ARM_RUNNER` and `CI_LINUX_RUNNER` are
-repository variables
+`CI_MACOS_RUNNER`, `CI_LINUX_ARM_RUNNER`, `CI_LINUX_RUNNER` and
+`CI_XCODE_RUNNER` are repository variables
 (Settings > Secrets and variables > Actions > Variables), each a JSON list
 of runner labels:
 
@@ -21,6 +21,7 @@ of runner labels:
 ["self-hosted", "macOS", "ARM64", "tart"]
 ["self-hosted", "Linux", "ARM64", "tart-linux"]
 ["self-hosted", "Linux", "X64", "mf-linux"]
+["self-hosted", "macOS", "ARM64", "tart"]
 ```
 
 The `changes` job picks the runners once per run, and `checks`, `rune`,
@@ -28,10 +29,16 @@ The `changes` job picks the runners once per run, and `checks`, `rune`,
 the apps' test legs in `products.yml` read them: the `macos-15` legs go to
 runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs
 to `CI_LINUX_ARM_RUNNER`, and the `ubuntu-24.04` legs to `CI_LINUX_RUNNER`.
+`swift` goes to `CI_XCODE_RUNNER`, as it needs Xcode 27 and its iOS simulator
+SDK. Every one of our Macs has them, so it names the same labels as
+`CI_MACOS_RUNNER`; a Mac that joins without them needs the variable pointed at
+a label only the others carry. That label must not be `xcode-27`, which is
+GitHub's own runner's and what a fork's job asks for.
 Everything else stays hosted: `lint` and the small jobs, `mail` (it builds
 a Docker image), Windows, the apps' build and package legs, `package.yml`
-and `release.yml`, which make what a release ships, and Moonmail's macOS
-test, whose S/MIME step needs a disposable Mac.
+and `release.yml`, which make what a release ships, and two of
+Moonmail's tests: the macOS one, whose S/MIME step needs a disposable Mac,
+and the x86 Linux one, which times disk writes that other VMs' builds slow.
 
 | Run | macOS and Linux legs |
 |---|---|
@@ -97,8 +104,10 @@ The Mac minis' Tart VMs are managed from herdr-gpui
 (`scripts/ci-runners/runners.sh`, its `docs/self-hosted-runners.md`), whose
 `setup` already installs what these jobs need:
 
-- macOS: the Xcode command line tools, Homebrew, Rust through `rustup`
-  (`rust-toolchain.toml` picks the toolchain), Python 3.11 or later, and `jq`.
+- macOS: Homebrew, Rust through `rustup` (`rust-toolchain.toml` picks the
+  toolchain), Python 3.11 or later, and `jq`. Xcode 27 with its iOS platform
+  comes with the VM's image, or is copied from a Mac that has it: `swift`
+  needs it.
 - Ubuntu 24.04: passwordless `sudo` for `scripts/install-linux-deps.sh`,
   Rust through `rustup` on the runner's `PATH` (`~/actions-runner/.path`),
   Python 3, and swap: one compiler process of the app takes several GB.
@@ -112,8 +121,22 @@ The Mac minis' Tart VMs are managed from herdr-gpui
   asks for their labels.
 - Keep the cache's `AWS_*` keys out of the runner's `.env`: jobs inherit
   it, and a tool that finds AWS credentials may act on them (pi then picks
-  an Amazon Bedrock model, failing Pilot's test). `RUSTC_WRAPPER` names a
-  small script that loads the keys and runs `sccache`.
+  an Amazon Bedrock model, failing Pilot's test). `RUSTC_WRAPPER` names
+  `~/.local/bin/sccache-wrap`, a copy of `scripts/ci-sccache-wrap.sh`, on
+  macOS and Linux: it loads the keys and runs `sccache`, or the compiler
+  itself while the cache does not answer.
+- The keys and the cache's address are in `~/.config/sccache-aws.env` (mode
+  600): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `SCCACHE_ENDPOINT`.
+  Name the cache by its host name, not its IP, which changes with the
+  network. Each compile reads the file, so an edit needs no runner restart;
+  one to `.env` does.
+- Should a runner's wrapper itself fail, or name `sccache` directly, whose
+  server says `Timed out waiting for server startup` while the cache is
+  unreachable, the cleanup step of each job catches it: it compiles an empty
+  crate first, and if only the wrapper is in the way, it empties
+  `RUSTC_WRAPPER` for the job, which then builds without the cache, and warns
+  on the run's page. `SCCACHE_LOG=debug SCCACHE_NO_DAEMON=1` on a runner
+  names the reason.
 - Zig comes from `mlugg/setup-zig` in the job itself.
 - The job-start hook above, with `jq` and Git, on both, and the
   job-completed hook (The build directory, below).
@@ -152,8 +175,8 @@ Each runner therefore also keeps a copy of
 less than `MOONFRAME_CI_AFTER_FREE_GB` free, it drops this checkout's
 incremental caches, then its whole `target/` if that is not enough. It
 never touches another runner's directory and never fails the job.
-The threshold is generous because a runner with sccache (a shared S3 cache
-named in its `.env` by `RUSTC_WRAPPER` and `SCCACHE_*`) rebuilds a dropped
+The threshold is generous because a runner with sccache (the shared S3
+cache above) rebuilds a dropped
 `target/` mostly from that cache: a clean `moonframe-app` build took 98 s
 warm against 378 s without it.
 CI sets `CARGO_INCREMENTAL=0` too (rust-cache does on hosted runners), so

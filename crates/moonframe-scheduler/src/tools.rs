@@ -196,7 +196,7 @@ impl Store<'_> {
             if name == "receiver_authorize" {
                 let d = self.get("delivery", text(a, "delivery_id"))?;
                 ensure!(
-                    d["state"] == "authorized" && number(&d, "start_end") > self.now,
+                    d["state"] == DeliveryState::Authorized && number(&d, "start_end") > self.now,
                     "expired"
                 );
                 self.get("binding", text(a, "binding_id"))?;

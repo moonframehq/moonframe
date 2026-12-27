@@ -14,6 +14,8 @@ use {
 pub(super) enum Camera {
     // keep-sorted start
     Fit,
+    /// Fit again, unless the user panned or zoomed since the last fit.
+    KeepFit,
     ZoomBy(f32),
     ZoomTo(f32),
     // keep-sorted end
@@ -21,8 +23,20 @@ pub(super) enum Camera {
 
 /// What the mod asks the view to hand out.
 pub(super) enum Hand {
-    /// The diagram as a file, `svg` or `png`, asked with `seq`.
-    Export { format: String, seq: Data },
+    /// The diagram as a file, `svg` or `png`, or as `mermaid` text, asked
+    /// with `seq`.
+    Export {
+        format: String,
+        seq: Data,
+        place: Result<super::export::Place, String>,
+    },
+}
+
+/// An export as the mod asks for it.
+pub(super) struct Export {
+    pub format: String,
+    /// The file the user picked for it; the share folder without one.
+    pub to: Option<String>,
 }
 
 pub(super) struct Props {
@@ -36,8 +50,8 @@ pub(super) struct Props {
     /// A camera request and the `seq` that asks for it.
     pub camera: Option<(Data, Camera)>,
     pub scroll_needs_focus: bool,
-    /// An export asked for (`export = { format, seq }`) and its `seq`.
-    pub export: Option<(Data, String)>,
+    /// An export asked for (`export = { format, to, seq }`) and its `seq`.
+    pub export: Option<(Data, Export)>,
 }
 
 fn text(data: &Data, key: &str) -> Option<String> {
@@ -255,6 +269,8 @@ pub(super) fn props(props: &Data) -> Props {
         let seq = c.get("seq").cloned().unwrap_or(Data::Nil);
         let ask = if matches!(c.get("fit"), Some(Data::Bool(true))) {
             Camera::Fit
+        } else if matches!(c.get("keep_fit"), Some(Data::Bool(true))) {
+            Camera::KeepFit
         } else if let Some(by) = number(c, "zoom_by") {
             Camera::ZoomBy(by)
         } else {
@@ -272,7 +288,9 @@ pub(super) fn props(props: &Data) -> Props {
         scroll_needs_focus: text(props, "scroll").as_deref() == Some("focus"),
         export: props.get("export").map(|e| {
             let seq = e.get("seq").cloned().unwrap_or(Data::Nil);
-            (seq, text(e, "format").unwrap_or_else(|| "png".to_owned()))
+            let format = text(e, "format").unwrap_or_else(|| "png".to_owned());
+            let to = text(e, "to");
+            (seq, Export { format, to })
         }),
     }
 }

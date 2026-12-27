@@ -1,9 +1,9 @@
 use super::*;
 
 impl Mail {
-    pub(super) fn handle_account(&mut self, action: &str, message: &Data) -> Result<()> {
+    pub(super) fn handle_account(&mut self, action: Action, message: &Data) -> Result<()> {
         tracing::debug!(
-            action,
+            %action,
             provider = message.get("provider").and_then(Data::as_str),
             session = %crate::account_setup::session(),
             "account action"
@@ -15,7 +15,7 @@ impl Mail {
                 .unwrap_or_default()
                 .to_owned()
         };
-        if action == "oauth_client_import" {
+        if action == Action::OauthClientImport {
             let provider = crate::account_setup::provider(&text("provider"))?;
             if message.get("cancelled").and_then(Data::as_bool) == Some(true) {
                 return Ok(());
@@ -43,7 +43,7 @@ impl Mail {
                 Ok(())
             });
         }
-        if action == "account_check" {
+        if action == Action::AccountCheck {
             let account = Account::load_for(&self.root, &text("account"))?
                 .context("Choose a connected account")?;
             return self.launch(move |_, progress| {
@@ -77,7 +77,7 @@ impl Mail {
         }
         self.certificates.apply_approved(&mut account);
         // OAuth grants must never be sent to manually substituted hosts.
-        if action == "login" && account.transport != moonmail_network::Transport::Graph {
+        if action == Action::Login && account.transport != moonmail_network::Transport::Graph {
             let preset = Account::preset(provider, &email)?;
             anyhow::ensure!(
                 account.imap_host == preset.imap_host
@@ -91,7 +91,7 @@ impl Mail {
                 "Use provider defaults for browser sign-in; custom servers use password sign-in"
             );
         }
-        let password_login = action == "account_password";
+        let password_login = action == Action::AccountPassword;
         if password_login && account.transport == moonmail_network::Transport::GmailRest {
             bail!("Gmail REST requires Sign in with Google (OAuth)");
         }

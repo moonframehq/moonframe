@@ -5,10 +5,10 @@
 
 use {
     super::{access::AccessContext, args::Args},
-    crate::provider::AGENT_ACTIONS,
+    crate::{action::Action, provider::AGENT_ACTIONS},
     anyhow::{Context, Result, bail},
     moonmail_core::MailRepository,
-    moonmail_store::{AgentRequest, Archive, Capability},
+    moonmail_store::{AgentRequest, Archive, Capability, RequestState},
     serde_json::{Value, json},
     std::{
         path::Path,
@@ -100,19 +100,20 @@ pub fn call(
             return send(&archive, source, access, &id, args);
         },
         "app_action" => {
-            let action = args.required("action")?;
-            if !AGENT_ACTIONS.contains(&action) {
+            let name = args.required("action")?;
+            let Some(action) = Action::parse(name).filter(|action| AGENT_ACTIONS.contains(action))
+            else {
                 bail!(
-                    "Only the user can do `{action}` in Moonmail (send, files, accounts, settings); send_draft asks them to send"
+                    "Only the user can do `{name}` in Moonmail (send, files, accounts, settings); send_draft asks them to send"
                 );
-            }
+            };
             access.check_app_action(action)?;
             let mut message = match args.0.get("args") {
                 None | Some(Value::Null) => serde_json::Map::new(),
                 Some(Value::Object(fields)) => fields.clone(),
                 Some(_) => bail!("`args` must be an object"),
             };
-            message.insert("action".into(), json!(action));
+            message.insert("action".into(), json!(action.as_str()));
             let shown: String = Value::Object(message.clone())
                 .to_string()
                 .chars()
@@ -130,18 +131,18 @@ pub fn call(
     let id = archive.add_request_for(source, access.agent_id(), kind, &target, &summary)?;
     let request = wait_for(&archive, id, WAIT)?;
     let mut value = outcome(&request);
-    if request.state == "done" && !request.detail.is_empty() {
+    if request.state == RequestState::Done && !request.detail.is_empty() {
         // The app's answer: the window's state, or what an action left.
         value["app"] = serde_json::from_str(&request.detail).unwrap_or(json!(request.detail));
         if let Some(fields) = value.as_object_mut() {
             fields.remove("detail");
         }
     }
-    match request.state.as_str() {
-        "done" => Ok((value, summary, account)),
-        "pending" => {
+    match request.state {
+        RequestState::Done => Ok((value, summary, account)),
+        RequestState::Pending => {
             // Nobody acted on it: do not leave it for a later window.
-            archive.settle_request(id, "expired", "Moonmail did not answer")?;
+            archive.settle_request(id, RequestState::Expired, "Moonmail did not answer")?;
             bail!("Moonmail is not open, or did not answer; open it and try again")
         },
         _ => bail!("{}", request.detail),
@@ -176,16 +177,18 @@ fn send(
         .map_or(SEND_WAIT, |wait| wait.clamp(0, MAX_WAIT as i64) as u64);
     let answer = wait_for(archive, request, Duration::from_secs(wait))?;
     let mut value = outcome(&answer);
-    value["note"] = json!(match answer.state.as_str() {
-        "pending" =>
+    value["note"] = json!(match answer.state {
+        RequestState::Pending =>
             "The user has not answered yet; tell them it waits in the assistant panel, and check later with request_status",
-        "done" => "The user approved; Moonmail is sending it",
-        "denied" => "The user declined. Do not ask again unless they tell you to",
-        "expired" => "This request no longer applies; ask again if still wanted",
-        _ => "",
+        RequestState::Done => "The user approved; Moonmail is sending it",
+        RequestState::Denied => "The user declined. Do not ask again unless they tell you to",
+        RequestState::Expired => "This request no longer applies; ask again if still wanted",
+        RequestState::Failed => "",
     });
-    match answer.state.as_str() {
-        "done" | "pending" | "denied" => Ok((value, summary, draft.account)),
+    match answer.state {
+        RequestState::Done | RequestState::Pending | RequestState::Denied => {
+            Ok((value, summary, draft.account))
+        },
         _ => bail!("{}", answer.detail),
     }
 }
@@ -221,7 +224,7 @@ fn wait_for(archive: &Archive, id: i64, wait: Duration) -> Result<AgentRequest> 
         let request = archive
             .agent_request(id)?
             .context("The request disappeared")?;
-        if request.state != "pending" || Instant::now() >= deadline {
+        if request.state != RequestState::Pending || Instant::now() >= deadline {
             return Ok(request);
         }
         std::thread::sleep(Duration::from_millis(50));

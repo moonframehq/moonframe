@@ -176,29 +176,29 @@ impl Torrent {
         }
     }
 
-    /// Whether it falls under the status filter `id`.
-    pub(crate) fn in_status(&self, id: &str) -> bool {
+    /// Whether it falls under a status filter.
+    pub(crate) fn in_status(&self, status: Status) -> bool {
         let activity = self.activity();
-        match id {
-            "downloading" => {
+        match status {
+            Status::All => true,
+            Status::Downloading => {
                 matches!(
                     activity,
                     Activity::Downloading | Activity::Metadata | Activity::Stalled
                 ) || (activity == Activity::Queued && self.progress < 1.0)
             },
-            "seeding" => {
+            Status::Seeding => {
                 activity == Activity::Seeding
                     || (activity == Activity::Queued && self.progress >= 1.0)
             },
-            "completed" => self.progress >= 1.0,
-            "stopped" => activity == Activity::Stopped,
-            "queued" => activity == Activity::Queued,
-            "active" => self.down > 0 || self.up > 0,
-            "stalled" => self.state == "stalledDL" || self.state == "stalledUP",
-            "checking" => activity == Activity::Checking,
-            "errored" => activity == Activity::Error,
-            "tracker-error" => self.tracker_error,
-            _ => true,
+            Status::Completed => self.progress >= 1.0,
+            Status::Stopped => activity == Activity::Stopped,
+            Status::Queued => activity == Activity::Queued,
+            Status::Active => self.down > 0 || self.up > 0,
+            Status::Stalled => self.state == "stalledDL" || self.state == "stalledUP",
+            Status::Checking => activity == Activity::Checking,
+            Status::Errored => activity == Activity::Error,
+            Status::TrackerError => self.tracker_error,
         }
     }
 
@@ -240,17 +240,56 @@ pub(crate) enum Activity {
     // keep-sorted end
 }
 
-/// The status filters, in the order the sidebar lists them.
-pub(crate) const STATUSES: &[(&str, &str, &str)] = &[
-    ("all", "All", "layers"),
-    ("downloading", "Downloading", "arrow-down"),
-    ("seeding", "Seeding", "arrow-up"),
-    ("completed", "Completed", "check"),
-    ("stopped", "Stopped", "pause"),
-    ("queued", "Queued", "list-ordered"),
-    ("active", "Active", "activity"),
-    ("stalled", "Stalled", "clock"),
-    ("checking", "Checking", "refresh-cw"),
-    ("errored", "Errored", "circle-x"),
-    ("tracker-error", "Tracker errors", "triangle-alert"),
+/// A status filter of the sidebar. A torrent can be under several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    // keep-sorted start
+    Active,
+    All,
+    Checking,
+    Completed,
+    Downloading,
+    Errored,
+    Queued,
+    Seeding,
+    Stalled,
+    Stopped,
+    TrackerError,
+    // keep-sorted end
+}
+
+impl Status {
+    /// The filter mods call `id`.
+    pub(crate) fn parse(id: &str) -> Option<Self> {
+        STATUSES
+            .iter()
+            .find(|(_, own, ..)| *own == id)
+            .map(|(status, ..)| *status)
+    }
+}
+
+/// The status filters, in the order the sidebar lists them: the id mods
+/// know each by, its label and its icon.
+pub(crate) const STATUSES: &[(Status, &str, &str, &str)] = &[
+    (Status::All, "all", "All", "layers"),
+    (
+        Status::Downloading,
+        "downloading",
+        "Downloading",
+        "arrow-down",
+    ),
+    (Status::Seeding, "seeding", "Seeding", "arrow-up"),
+    (Status::Completed, "completed", "Completed", "check"),
+    (Status::Stopped, "stopped", "Stopped", "pause"),
+    (Status::Queued, "queued", "Queued", "list-ordered"),
+    (Status::Active, "active", "Active", "activity"),
+    (Status::Stalled, "stalled", "Stalled", "clock"),
+    (Status::Checking, "checking", "Checking", "refresh-cw"),
+    (Status::Errored, "errored", "Errored", "circle-x"),
+    (
+        Status::TrackerError,
+        "tracker-error",
+        "Tracker errors",
+        "triangle-alert",
+    ),
 ];

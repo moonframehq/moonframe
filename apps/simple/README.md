@@ -13,6 +13,13 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
+On a computer with none, a new chat lists every agent Simple can use
+(`components/agent-setup`). **Install** gets one in a click, in your user folder
+and never as an administrator, then offers its sign-in, in the browser or with
+an API key. Where one can't be installed in a click, **Copy command** gives its
+maker's own. What you typed meanwhile stays in the box for you to send. A chat
+whose agent is signed out offers the same sign-in over its message box.
+
 - Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
   this chat only when the headlines change and summarize new releases.”
@@ -45,7 +52,10 @@ not installed, with the first agent that is.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. A dot marks a chat whose agent finished while you were not
-  looking, and the button in the bar counts them.
+  looking. The Earlier Chats button shows a dot when any of your own chats
+  are unread. Run `simple config show_unread_count true` to show the number
+  instead, or `simple config show_unread_count false` to restore the dot.
+  For a linked app, use `moonframe --profile simple config show_unread_count true`.
 - Search there looks through every message of every chat, newest first
   (SQLite full text, in `crates/moonframe-chat/src/history`).
 - Simple keeps its own copy of what was said, in `simple.sqlite` beside the
@@ -130,6 +140,11 @@ not installed, with the first agent that is.
   nothing left to suggest, you stop a turn, or ten steps went by. It pauses
   while you have something typed, and it answers no request: the mode still
   decides what asks. It is off again after a relaunch.
+- When another chat's agent asks you something, a bar over the message box
+  says which chat and what: answer a question with a few choices, or a short
+  request once, right there, or **Open** that chat. `›` goes to the next one.
+  A long request, or "always", waits for the chat itself
+  (`components/asks-bar.luau`).
 - What you can do in the app, its agent can when you ask: show another chat,
   hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
   asks you before it ends a chat, changes the model, or sets the shortcut or
@@ -173,6 +188,22 @@ not installed, with the first agent that is.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
   where you are (`providers/places`). Each photo names who took it.
+- Ask about a video ("show me a video of the calculator", "cut my recording
+  into a short demo") and the window grows to show it beside the chat
+  (`clip-editor`). One clip has a thin strip under it: drag its ends to trim.
+  Ask for a title or music, cut it in two, or click the timeline button, and
+  the strip becomes a timeline. What you change by hand and what the agent
+  changes are undone the same way. The pencil holds the picture: circle
+  something and say what should change. **Save video** writes a new file in
+  `Movies/Simple`, never over another. A video from elsewhere that you did not
+  drop in the chat asks you to pick it first, once each time the app runs. On
+  macOS, one video plays at a time
+  (`providers/media`). The player is a program of its own that needs FFmpeg.
+  Without it the video's place offers **Install FFmpeg**: a terminal opens over
+  the window with the command typed (`brew install ffmpeg@7`, after Homebrew's
+  own when that is missing too), and nothing runs until you press Return. A
+  checkout builds the player with the first video; a bundle has to carry it,
+  see [docs/media.md](../../docs/media.md).
 - Say "open my downloads" and the window is that folder (`folder-window`), in
   columns as in the Finder: walk through it with a click or the arrows, see the
   file you pick, open it in its own app. It is live, and changes no file. What is
@@ -192,15 +223,33 @@ not installed, with the first agent that is.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
   draw or delete stays as the agent goes on; it sees the diagram as you left
-  it, and what you selected, so "make this one red" works.
+  it, and what you selected, so "make this one red" works. A diagram is on a
+  board, which other chats can open: say "open the order flow" in a new one, and
+  the app asks you, on a card in the chat, before it joins. Both windows then
+  show each change as it is made, by you or by either agent, and nobody writes
+  over what they have not seen: a change to the same thing is refused, and the
+  agent looks again. Undo takes back your own changes only. Two of your
+  Moonframe apps can show one board (`providers/boards`). A copy of a chat you
+  send holds its diagrams as they are then, which its reader can change.
+  Export, above the diagram, saves the tab on show as a PNG or an SVG, or
+  copies it as Mermaid.
+- When you ask the agent to do something in its window ("tick the first
+  three"), you see it: its own pointer goes to each thing, which scrolls into
+  view, before it clicks. Your mouse stays yours. Click there yourself and it
+  waits; a pill at the foot of the window has Pause and Stop.
 - Ask for an office for what you run and the window has pages: what waits on
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
   go back through (`cluster-map`, `activity-timeline`), and where it all runs
-  (`system-map`). The example "Run an app with agents" is one. The agent
-  hears an answer when it looks at the window: a window can't write in a chat.
+  (`system-map`). When the agent explains something there, each card it is
+  about gets a number, and its answer says the rest; with no chat beside the
+  map, the words are on it. The example "Run an app with agents" is one,
+  and "See what Simple is made of" maps Simple's own stack, modules and
+  packages, with the code behind each. The agent hears an answer when it looks at the window: a window can't write in a chat.
 - With the [Excalidraw plugin](../../examples/plugins/excalidraw), ask for a sketch and the
   agent draws it in Excalidraw, where you draw too.
+- With the [Draw It plugin](../../examples/plugins/draw-it), draw the window in
+  the activity bar and its chat's agent builds it.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
   saved, and only the map of a chat's window hears it (`providers/location`). The button shows
@@ -248,7 +297,16 @@ not installed, with the first agent that is.
   reads a year at a time too. It is the app's `account-mail`. Messages open
   there without being marked as read; their files are only named, as the
   provider can't fetch them yet. The agent uses the same `listing` for
-  whatever else it lists, such as invoices or issues.
+  whatever else it lists to look things up in.
+- Things to decide on or do show as a `work-list`: what needs you first, with
+  counts that filter it, in a comfortable or a compact look. "Show my pull
+  requests" is one of yours on GitHub (`account-work`), with what failed, what
+  is ready to merge and whose review you owe; ask for your issues, invoices or
+  anything else the same way. A row's button only opens it: you choose there,
+  and the app asks once more before it merges or approves.
+- **Work on This in a Chat**, on an opened item, puts it in a new chat's box
+  for you to send. Its row then shows that chat, whether it works or waits for
+  you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has six pages: how a
   new chat opens from other apps (macOS), the
@@ -267,7 +325,8 @@ not installed, with the first agent that is.
 ## Accounts
 
 Settings, under Accounts, signs in to services, for now Fastmail (an API
-token) and Anthropic (an API key). A chat can then show your inbox, or a window
+token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
+API key). A chat can then show your inbox or your pull requests, or a window
 can ask Claude.
 
 - The `accounts` provider keeps the tokens in the Keychain (in a
@@ -279,7 +338,7 @@ can ask Claude.
   An answer still on its way then is not handed over.
 - When a change can't be saved (a locked Keychain), the key button turns red
   and Accounts says so, with a button to try again.
-- Anything that would change something, such as sending mail, asks every time
+- Anything that would change something, such as sending mail or merging, asks every time
   and shows all it sends. Requests to Claude don't, and each one costs money.
 - What a chat reads, its agent sees: your mail goes to the model it runs on.
 - What a chat's window shows, the agents of your other chats can see too, as
@@ -294,10 +353,35 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 - A chat's agent makes one by saying so in its window (`app = true` in
   `tab.props`). It shows under the bar's line, the newest three, until you keep
-  it: right-click its icon, then **Keep in Activity Bar**.
-- For a window that isn't in the bar, ask its chat to keep it there; the app
-  asks you first. A kept app stays after its chat is deleted, as its window was.
+  it: the pin over it, or a right click on its icon.
+- Any chat's window can go there, such as your issues or pull requests: click
+  the pin over it, or ask its chat, and the app asks you first. A kept app stays after its chat is deleted, as its window was.
 - A plugin's mod of `region = "activity"` is above the line from the start.
+- An app can open another: a window publishes `{ app = "<id>" }`, or
+  `{ saved = "<id>" }` for a saved UI, on the topic `simple/go`, so an agent
+  can build a hub whose cards open the others. The app opened has a **←**
+  button back to where it came from (`{ back = true }` does the same). Only an
+  app or saved UI that is there opens; it never starts a chat
+  (components/app-go).
+- An app can have a chat beside it, the shell's own: a window publishes
+  `{ n = heard + 1, app = "<its mod>", key, show = "side" | "full" | false,
+  context? = { title?, text } }` on `simple/app-chat`, and hears
+  `{ heard, app, show, refused? }` on `simple/app-chat-shown`. The panel opens
+  beside the app, or over it with a **Back to …** button, and closes from its
+  ✕ too. `context` puts words in its box, marked with the app's name, as
+  **Copy scenario** would: you read them, change them and send them. The
+  window never sends a prompt or starts an agent: the panel's chat is the
+  app's own chat, or one the first message you send starts
+  (components/app-chat). `key` is the app's `props.chat_key`, which no other
+  window sees, so none can pass its words off as the app's; it changes after
+  each ask, and as another app is shown.
+- Simple claims `simple:` links. The link button of an app's top bar copies
+  `simple://app/<id>`, and **Copy Link** in a saved UI's menu
+  `simple://saved/<id>`; opened in a browser, a note or a terminal
+  (`open simple://app/…`, `xdg-open` on Linux), it brings Simple forward on
+  that app or saved UI. Anyone can make a link, so a link only opens what is
+  there: it never starts a chat, sends a prompt or changes a setting, and an
+  id that isn't there does nothing.
 
 What is kept, and what you took off, is the same in every window of Simple.
 
@@ -333,6 +417,8 @@ It can't message the shell or a chat.
 | --- | --- | --- |
 | Each chat's id, title, status, times, owner and agent | yes | yes |
 | `waiting`, true while its agent asks you something | yes | yes |
+| `asks`, whether that is a `question` or a `permission` | yes | yes |
+| `unread`, its turn ended while no window showed it | yes | yes |
 | Links of its pull requests | yes | yes |
 | What is said, tool calls and their output, the queue, questions | no | yes |
 
@@ -351,6 +437,12 @@ For the date and timers a plugin has `app.clock`
 [examples/plugins](../../examples/plugins).
 
 ### Tabs from the chat
+
+Once a chat has had sub-agents, a pill over its message box counts them. A
+click lists those running and the last three that ended. The panel's
+**Sub-agents** tab has every one (the last 100), under the message each was
+started for, the newest message first; a click on one shows its steps, as they
+come, and what it answered.
 
 The chat's agent can open tabs in the panel too, after the plugins': ask for one
 ("keep the budget in a tab"), or press `+` in the panel for an empty tab and ask

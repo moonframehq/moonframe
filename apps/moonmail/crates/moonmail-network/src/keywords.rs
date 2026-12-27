@@ -17,7 +17,7 @@ pub(crate) fn apply<I: RemoteChanges>(
         }
         for op in operations {
             after = op.id;
-            if op.state != "queued" {
+            if op.state != moonmail_store::KeywordState::Queued {
                 continue;
             }
             if !store.reader().keyword_source_exists(op.id)? {

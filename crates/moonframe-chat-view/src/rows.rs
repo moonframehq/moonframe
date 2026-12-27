@@ -12,9 +12,11 @@ use {
         ATTACHED, Agent, Author, Entry, EntryKind, Guest, HandedOver, NoticeLevel, Tool,
         Transcript, TurnEnd,
     },
+    plan::{Piece, Plan, Steps},
     serde::Serialize,
-    std::collections::{HashMap, HashSet},
 };
+
+mod plan;
 
 /// One row of the conversation. Each has a `key`, the same for as long as
 /// the row lives, to keep its fold and to scroll to.
@@ -208,59 +210,48 @@ pub struct QuestionView {
     pub answer: String,
 }
 
-/// Every entry of `transcript` as rows, oldest first.
-pub(crate) fn rows(transcript: &Transcript, working: bool, limits: &Limits) -> Vec<Row> {
-    let calls: HashSet<&str> = transcript
-        .entries
+/// The last `limits.rows` rows of a transcript, oldest first.
+pub(crate) struct Kept {
+    pub rows: Vec<Row>,
+    /// The rows before them.
+    pub hidden: usize,
+    /// One line for a list of chats: the last thing said or done, whether
+    /// or not its row is kept.
+    pub last: Option<String>,
+}
+
+/// The last rows of `transcript`. Only those are built: the ones before are
+/// counted, so a long chat costs what it shows.
+pub(crate) fn kept(transcript: &Transcript, working: bool, limits: &Limits) -> Kept {
+    let plan = Plan::new(transcript, working);
+    let hidden = plan.pieces.len().saturating_sub(limits.rows);
+    let (before, shown) = plan.pieces.split_at(hidden);
+    let build = |piece: &Piece| piece_row(&plan, piece, limits);
+    let rows: Vec<Row> = shown.iter().map(build).collect();
+    let last = rows
         .iter()
-        .filter_map(|entry| match &entry.kind {
-            EntryKind::Tool(tool) => Some(tool.call_id.as_str()),
-            _ => None,
-        })
-        .collect();
-    // A sub-agent's steps, by the call they are steps of.
-    let mut steps: HashMap<&str, Vec<&Tool>> = HashMap::new();
-    for entry in &transcript.entries {
-        if let EntryKind::Tool(tool) = &entry.kind
-            && let Some(parent) = tool.parent.as_deref()
-            && calls.contains(parent)
-        {
-            steps.entry(parent).or_default().push(tool);
-        }
+        .rev()
+        .find_map(line)
+        .or_else(|| before.iter().rev().find_map(|piece| line(&build(piece))));
+    Kept { rows, hidden, last }
+}
+
+/// The row `piece` stands for.
+fn piece_row(plan: &Plan, piece: &Piece, limits: &Limits) -> Row {
+    match piece {
+        Piece::Entry { entry, streaming } => row(key(entry), &entry.kind, *streaming, limits),
+        Piece::Group { entries, live } => {
+            let entries: Vec<&Entry> = plan.run(entries).collect();
+            Row::Tools(group(&entries, &plan.steps, *live, limits))
+        },
     }
-    let is_step = |tool: &Tool| {
-        tool.parent
-            .as_deref()
-            .is_some_and(|parent| calls.contains(parent))
-    };
-    let mut rows = Vec::new();
-    let mut run: Vec<&Entry> = Vec::new();
-    let last = transcript.entries.len().saturating_sub(1);
-    for (index, entry) in transcript.entries.iter().enumerate() {
-        let streaming = working && index == last;
-        let key = key(entry);
-        match &entry.kind {
-            EntryKind::Tool(tool) if is_step(tool) => {},
-            EntryKind::Tool(_) | EntryKind::Thought { .. } => run.push(entry),
-            other => {
-                flush(&mut rows, &mut run, &steps, false, limits);
-                let row = row(key, other, streaming, limits);
-                // An answer may hold nothing but suggestions.
-                if !matches!(&row, Row::Answer { text, .. } if text.is_empty()) {
-                    rows.push(row);
-                }
-            },
-        }
-    }
-    flush(&mut rows, &mut run, &steps, working, limits);
-    rows
 }
 
 pub(crate) fn key(entry: &Entry) -> String {
     format!("e{}", entry.id.0)
 }
 
-/// A row for an entry that is not a tool call or a thought.
+/// A row for an entry that is not a tool call.
 fn row(key: String, kind: &EntryKind, streaming: bool, limits: &Limits) -> Row {
     match kind {
         EntryKind::User {
@@ -336,8 +327,14 @@ fn row(key: String, kind: &EntryKind, streaming: bool, limits: &Limits) -> Row {
                 text: line,
             }
         },
-        // Tool calls and thoughts go through `flush`.
-        EntryKind::Thought { .. } | EntryKind::Tool(_) => Row::Answer {
+        EntryKind::Thought { text } => Row::Thought {
+            key,
+            gist: gist(text),
+            text: text::tail(text, limits.answer),
+            streaming,
+        },
+        // Tool calls go through `group`.
+        EntryKind::Tool(_) => Row::Answer {
             key,
             text: String::new(),
             streaming,
@@ -406,16 +403,9 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
     }
 }
 
-/// Ends a run of thoughts and tool calls: one group when it called any
-/// tool, else each thought as a row of its own.
-fn flush(
-    rows: &mut Vec<Row>,
-    run: &mut Vec<&Entry>,
-    steps: &HashMap<&str, Vec<&Tool>>,
-    live: bool,
-    limits: &Limits,
-) {
-    let entries = std::mem::take(run);
+/// A run of tool calls, with the thoughts between them, as one group. Its
+/// counts and files are the whole run's; only its last items are built.
+fn group(entries: &[&Entry], steps: &Steps, live: bool, limits: &Limits) -> ToolGroup {
     let tools: Vec<&Tool> = entries
         .iter()
         .filter_map(|entry| match &entry.kind {
@@ -423,44 +413,31 @@ fn flush(
             _ => None,
         })
         .collect();
-    let last = entries.len().saturating_sub(1);
-    if tools.is_empty() {
-        for (index, entry) in entries.iter().enumerate() {
-            if let EntryKind::Thought { text } = &entry.kind {
-                rows.push(Row::Thought {
-                    key: key(entry),
-                    gist: gist(text),
-                    text: text::tail(text, limits.answer),
-                    streaming: live && index == last,
-                });
-            }
-        }
-        return;
-    }
-    let Some(first) = entries.first() else {
-        return;
-    };
-    let mut items: Vec<ToolItem> = entries
-        .iter()
-        .map(|entry| match &entry.kind {
+    let more = entries.len().saturating_sub(limits.group);
+    let mut files = Vec::new();
+    let mut items = Vec::with_capacity(entries.len() - more);
+    for (index, entry) in entries.iter().enumerate() {
+        match &entry.kind {
             EntryKind::Tool(tool) => {
-                let steps = steps
-                    .get(tool.call_id.as_str())
-                    .map_or(&[][..], Vec::as_slice);
-                ToolItem::Tool(tool::view(tool, steps, limits, key(entry)))
+                let changed = tool::files(tool, limits);
+                add_files(&mut files, &changed);
+                if index >= more {
+                    let steps = steps.get(tool.call_id.as_str());
+                    let steps = steps.map_or(&[][..], Vec::as_slice);
+                    let view = tool::view(tool, steps, changed, limits, key(entry));
+                    items.push(ToolItem::Tool(view));
+                }
             },
-            EntryKind::Thought { text } => ToolItem::Thought {
+            EntryKind::Thought { text } if index >= more => items.push(ToolItem::Thought {
                 key: key(entry),
                 gist: gist(text),
                 text: text::tail(text, limits.text),
-            },
-            _ => ToolItem::Thought {
-                key: key(entry),
-                gist: String::new(),
-                text: String::new(),
-            },
-        })
-        .collect();
+            }),
+            // A run has nothing else.
+            _ => {},
+        }
+    }
+    files.truncate(50);
     let running = tools.iter().any(|tool| tool::running(tool.status));
     let failed = tools
         .iter()
@@ -481,15 +458,12 @@ fn flush(
         .rev()
         .find(|tool| tool::running(tool.status))
         .and_then(|tool| text::first_line(&text::called(&tool.title), 300));
-    let files = totals(&items);
     let mut diagrams: Vec<DiagramRef> = Vec::new();
     for tool in &tools {
         shown_diagrams(tool, steps, 0, &mut diagrams);
     }
-    let more = items.len().saturating_sub(limits.group);
-    items.drain(..more);
-    rows.push(Row::Tools(ToolGroup {
-        key: key(first),
+    ToolGroup {
+        key: entries.first().map(|first| key(first)).unwrap_or_default(),
         title: tool::group_title(&tools, limits),
         status,
         live,
@@ -500,18 +474,13 @@ fn flush(
         more,
         items,
         diagrams,
-    }));
+    }
 }
 
 /// Adds the diagrams `tool` showed to `out`, each once, and those its
 /// sub-agent's steps showed (their own steps too, a few levels down): a
 /// step is no row, so its group draws its diagram.
-fn shown_diagrams(
-    tool: &Tool,
-    steps: &HashMap<&str, Vec<&Tool>>,
-    depth: usize,
-    out: &mut Vec<DiagramRef>,
-) {
+fn shown_diagrams(tool: &Tool, steps: &Steps, depth: usize, out: &mut Vec<DiagramRef>) {
     if let Some(shown) = tool::diagram(tool)
         && !out.contains(&shown)
     {
@@ -525,25 +494,18 @@ fn shown_diagrams(
     }
 }
 
-/// The files a group changed, each once, its counts summed.
-fn totals(items: &[ToolItem]) -> Vec<FileChange> {
-    let mut files: Vec<FileChange> = Vec::new();
-    for item in items {
-        let ToolItem::Tool(view) = item else {
-            continue;
-        };
-        for change in &view.files {
-            match files.iter_mut().find(|file| file.path == change.path) {
-                Some(file) => {
-                    file.added = file.added.zip(change.added).map(|(a, b)| a + b);
-                    file.removed = file.removed.zip(change.removed).map(|(a, b)| a + b);
-                },
-                None => files.push(change.clone()),
-            }
+/// Adds the files a call `changed` to its group's, each once, its counts
+/// summed.
+fn add_files(files: &mut Vec<FileChange>, changed: &[FileChange]) {
+    for change in changed {
+        match files.iter_mut().find(|file| file.path == change.path) {
+            Some(file) => {
+                file.added = file.added.zip(change.added).map(|(a, b)| a + b);
+                file.removed = file.removed.zip(change.removed).map(|(a, b)| a + b);
+            },
+            None => files.push(change.clone()),
         }
     }
-    files.truncate(50);
-    files
 }
 
 /// A thought's first line, without the Markdown emphasis agents put on it.
@@ -558,9 +520,9 @@ fn gist(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// One line for a list of chats: the last thing said or done.
-pub(crate) fn last_line(rows: &[Row]) -> Option<String> {
-    rows.iter().rev().find_map(|row| match row {
+/// What a list of chats says of `row`; `None` for one that says nothing.
+fn line(row: &Row) -> Option<String> {
+    match row {
         Row::Answer { text, .. } => text
             .lines()
             .rev()
@@ -570,7 +532,7 @@ pub(crate) fn last_line(rows: &[Row]) -> Option<String> {
         Row::Tools(group) => Some(group.current.clone().unwrap_or_else(|| group.title.clone())),
         Row::User { text, .. } => text::first_line(text, 200),
         _ => None,
-    })
+    }
 }
 
 /// The opening of the agent's last answer, as plain text for a list of

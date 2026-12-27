@@ -26,13 +26,13 @@ mod torznab;
 // keep-sorted end
 
 use {
-    crate::{Provider, format, now, vpn},
+    crate::{Provider, format, now, vpn, words::words},
     fetch::Answer,
     indexers::Saved,
     moonframe_core::{Data, ListSource, SharedList},
     moonframe_providers::Handle,
     serde_json::{Value, json},
-    std::{cell::RefCell, path::PathBuf, sync::mpsc},
+    std::{cell::RefCell, cmp::Ordering, path::PathBuf, sync::mpsc},
     torznab::Found,
 };
 
@@ -70,9 +70,44 @@ struct Tab {
     view: View,
 }
 
+words! {
+    /// What a tab's results can be sorted by.
+    #[derive(Default)]
+    Order {
+        Name = "name",
+        Source = "source",
+        Size = "size",
+        /// Until the user chooses: the most seeds first.
+        #[default]
+        Seeds = "seeds",
+        Peers = "peers",
+        Date = "date",
+        Category = "category",
+    }
+}
+
+impl Order {
+    /// Whether its first sort goes up: text from A, numbers biggest first.
+    const fn ascending(self) -> bool {
+        matches!(self, Self::Name | Self::Source | Self::Category)
+    }
+
+    fn compare(self, a: &Found, b: &Found) -> Ordering {
+        match self {
+            Self::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            Self::Source => a.source.cmp(&b.source),
+            Self::Size => a.size.cmp(&b.size),
+            Self::Seeds => a.seeds.cmp(&b.seeds),
+            Self::Peers => a.peers.cmp(&b.peers),
+            Self::Date => a.date.cmp(&b.date),
+            Self::Category => a.category.cmp(b.category),
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 struct View {
-    sort: String,
+    sort: Order,
     descending: bool,
     name: String,
     min_seeds: i64,
@@ -124,7 +159,7 @@ impl Search {
             waiting,
             errors: Vec::new(),
             view: View {
-                sort: "seeds".to_owned(),
+                sort: Order::Seeds,
                 descending: true,
                 ..View::default()
             },
@@ -189,14 +224,12 @@ impl Search {
             return;
         };
         let view = &mut tab.view;
-        if let Some(key @ ("name" | "source" | "size" | "seeds" | "peers" | "date" | "category")) =
-            change["sort"].as_str()
-        {
-            if view.sort == key {
+        if let Some(order) = change["sort"].as_str().and_then(Order::parse) {
+            if view.sort == order {
                 view.descending = !view.descending;
             } else {
-                view.sort = key.to_owned();
-                view.descending = !matches!(key, "name" | "source" | "category");
+                view.sort = order;
+                view.descending = !order.ascending();
             }
         }
         if let Some(name) = change["name"].as_str() {
@@ -251,15 +284,7 @@ impl Search {
         let found = &tab.found;
         shown.sort_by(|a, b| {
             let (a, b) = (&found[*a], &found[*b]);
-            let order = match view.sort.as_str() {
-                "name" => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-                "source" => a.source.cmp(&b.source),
-                "category" => a.category.cmp(b.category),
-                "size" => a.size.cmp(&b.size),
-                "peers" => a.peers.cmp(&b.peers),
-                "date" => a.date.cmp(&b.date),
-                _ => a.seeds.cmp(&b.seeds),
-            };
+            let order = view.sort.compare(a, b);
             if view.descending {
                 order.reverse()
             } else {
@@ -323,7 +348,7 @@ impl Search {
                 "shown": shown.len(),
                 "waiting": t.waiting.iter().map(|(name, ..)| name).collect::<Vec<_>>(),
                 "errors": t.errors,
-                "sort": v.sort,
+                "sort": v.sort.word(),
                 "descending": v.descending,
                 "name": v.name,
                 "min_seeds": v.min_seeds,
