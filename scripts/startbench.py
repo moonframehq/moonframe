@@ -9,8 +9,8 @@ reports, as medians and minimums from the process's start:
   loaded   the shell and its mods are loaded
   drawn    the first frame's elements are built
   chat     the conversation the app was left on can be read (`--no-chat`
-           opens an empty app instead; `-` for a build from before
-           `MOONFRAME_STARTUP_TEXT`, which cannot tell)
+           opens an empty app instead; `-` for an app other than Simple,
+           and for a build from before `MOONFRAME_STARTUP_TEXT`)
   instr    instructions the process ran in its first seconds, which other
            work on the machine hardly changes
 
@@ -181,6 +181,8 @@ def launch(binary, args, env, user, log, marks, optional):
 
 def main():
     args = parse_args()
+    # Only Simple opens on the conversation made up for it.
+    args.chat = args.chat and args.app == "simple"
     args.binary = str(Path(args.binary).resolve())
     app = REPO / "apps/simple" if args.app == "simple" else profiles()[args.app]
     builds = {"now": (args.binary, app)}
