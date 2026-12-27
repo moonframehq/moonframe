@@ -160,12 +160,13 @@ fn asked(ws: &mut Workspace) -> Vec<Data> {
         .collect()
 }
 
-fn switch(server: &str, chat: &str, on: bool) -> Data {
+/// The `ask`th switch of a chat's panel.
+fn switch(ask: usize, server: &str, chat: &str, on: bool) -> Data {
     Data::map([
         ("switch", server.into()),
         ("chat", chat.into()),
         ("on", on.into()),
-        ("id", format!("switch:{server}").into()),
+        ("id", format!("switch:{ask}:{server}").into()),
     ])
 }
 
@@ -217,7 +218,7 @@ fn what_is_picked_before_a_chat_starts_is_its_own_from_then_on() {
     // From here a switch goes straight to it.
     let on = Data::map([("toggle", "my notes".into()), ("on", true.into())]);
     ws.send(TOOLS, TOOLS, on);
-    assert_eq!(asked(&mut ws), [switch("my notes", "window-7", true)]);
+    assert_eq!(asked(&mut ws), [switch(1, "my notes", "window-7", true)]);
     // The next new chat gets them all.
     ws.send(SHELL, SHELL, "new".into());
     fine(&ws);
@@ -258,7 +259,7 @@ fn a_switch_that_fails_goes_back_and_says_why() {
     ws.send(TOOLS, TOOLS, off);
     assert!(drawn(&ws).contains("0 of 1"));
     let failed = Data::map([
-        ("reply", "switch:linear".into()),
+        ("reply", "switch:1:linear".into()),
         ("ok", false.into()),
         ("error", "the disk is full".into()),
     ]);
@@ -266,6 +267,30 @@ fn a_switch_that_fails_goes_back_and_says_why() {
     fine(&ws);
     let panel = drawn(&ws);
     assert!(panel.contains("1 of 1") && panel.contains("the disk is full"));
+}
+
+#[test]
+fn an_older_answer_leaves_a_newer_switch() {
+    let (_dir, mut ws) = chatting();
+    servers(&mut ws, &[("linear", true, "ready")], &[]);
+    start(&mut ws);
+    for on in [false, true, false] {
+        let msg = Data::map([("toggle", "linear".into()), ("on", on.into())]);
+        ws.send(TOOLS, TOOLS, msg);
+    }
+    let mut answer = |ask: usize| {
+        let reply = Data::map([
+            ("reply", format!("switch:{ask}:linear").into()),
+            ("ok", true.into()),
+        ]);
+        ws.send("provider:mcp", TOOLS, reply);
+        fine(&ws);
+        drawn(&ws)
+    };
+    // `app.mcp` still says it is on; only the last answer hands over to it.
+    assert!(answer(1).contains("0 of 1"));
+    assert!(answer(2).contains("0 of 1"));
+    assert!(answer(3).contains("1 of 1"));
 }
 
 #[test]

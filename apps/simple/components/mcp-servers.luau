@@ -35,6 +35,10 @@ type State = {
 	-- provider has it.
 	early: { [string]: boolean },
 	picks: { [string]: boolean },
+	-- How many switches were asked for, and the last of each server: only its
+	-- answer settles what was picked.
+	asks: number,
+	latest: { [string]: number },
 }
 
 local PROVIDER = "provider:mcp"
@@ -141,12 +145,12 @@ return component {
 
 	init = function(previous: State?, _props: any, restored: boolean): State
 		if not previous then
-			return { open = false, busy = false, problem = nil, early = {}, picks = {} }
+			return { open = false, busy = false, problem = nil, early = {}, picks = {}, asks = 0, latest = {} }
 		end
 		-- What was asked before may be answered to no one: `app.mcp` says how
 		-- each switch is.
 		previous.busy = false
-		previous.picks = {}
+		previous.picks, previous.latest = {}, {}
 		previous.open = previous.open and not restored
 		return previous
 	end,
@@ -179,13 +183,14 @@ return component {
 				state.early[msg.toggle] = on
 				return state, { { to = "parent", msg = { picked_servers = state.early } } }
 			end
-			state.picks[msg.toggle] = on
-			return state, { { to = PROVIDER, msg = { switch = msg.toggle, chat = `window-{props.window}`, on = on, id = `switch:{msg.toggle}` } } }
+			state.asks += 1
+			state.picks[msg.toggle], state.latest[msg.toggle] = on, state.asks
+			return state, { { to = PROVIDER, msg = { switch = msg.toggle, chat = `window-{props.window}`, on = on, id = `switch:{state.asks}:{msg.toggle}` } } }
 		elseif type(msg.reply) == "string" then
-			local server = string.match(msg.reply, "^switch:(.*)$")
-			if server then
-				state.picks[server] = nil
-			else
+			local ask, server = string.match(msg.reply, "^switch:(%d+):(.*)$")
+			if server and state.latest[server] == tonumber(ask) then
+				state.picks[server], state.latest[server] = nil, nil
+			elseif not server then
 				state.busy = false
 			end
 			if not msg.ok then
