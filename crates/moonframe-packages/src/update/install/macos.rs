@@ -95,11 +95,30 @@ pub(super) fn stage(
 /// opens with this run's arguments (`--user`, `--profile`), and the lock
 /// goes last. Paths and arguments come in as its arguments, never into its
 /// text.
+///
+/// The app opens through LaunchServices (`/usr/bin/open`), never by running
+/// its executable: macOS refuses local network access to a process started
+/// outside it, even with the app allowed in System Settings. `open` hands its
+/// environment on to the app, so it gets a clean one. A bundle just replaced
+/// can be refused for a moment, so `open` is tried again, and `-n` starts the
+/// new one when another copy with this bundle id is running.
 const HELPER: &str = r#"
-pid=$1 new=$2 target=$3 lock=$4
-shift 4
+pid=$1 new=$2 target=$3 lock=$4 id=$5 open=$6
+shift 6
+start() {
+    if [ -n "$(/usr/bin/lsappinfo find "bundleid=$id" 2>/dev/null)" ]; then
+        set -- -n -a "$target" --args "$@"
+    else
+        set -- -a "$target" --args "$@"
+    fi
+    /usr/bin/env -i PATH=/usr/bin:/bin "$open" "$@"
+}
 launch() {
-    if [ $# -gt 0 ]; then open "$target" --args "$@"; else open "$target"; fi
+    start "$@" && return 0
+    sleep 1
+    start "$@" && return 0
+    sleep 1
+    start "$@"
 }
 while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
 old="$lock/old.app"
@@ -117,36 +136,58 @@ fi
 rm -rf "$lock"
 "#;
 
+/// What [`HELPER`] opens apps with.
+const OPEN: &str = "/usr/bin/open";
+
+/// One run of [`HELPER`].
+struct Helper<'a> {
+    /// The app to wait for.
+    pid: u32,
+    new: &'a Path,
+    target: &'a Path,
+    lock: &'a Path,
+    /// The app's bundle id.
+    id: &'a str,
+    open: &'a Path,
+}
+
+impl Helper<'_> {
+    fn command(&self, args: &[std::ffi::OsString]) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(HELPER)
+            .arg("moonframe-update")
+            .arg(self.pid.to_string())
+            .arg(self.new)
+            .arg(self.target)
+            .arg(self.lock)
+            .arg(self.id)
+            .arg(self.open)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+    }
+}
+
 pub(super) fn relaunch(new: &Path, target: &Path, lock: Lock) -> Result<(), String> {
-    let spawned = helper(std::process::id(), new, target, lock.path(), &launch_args())
-        .spawn()
-        .map_err(|error| format!("cannot start the installer: {error}"))?;
+    let id = bundle_id(target)?;
+    let spawned = Helper {
+        pid: std::process::id(),
+        new,
+        target,
+        lock: lock.path(),
+        id: &id,
+        open: Path::new(OPEN),
+    }
+    .command(&launch_args())
+    .spawn()
+    .map_err(|error| format!("cannot start the installer: {error}"))?;
     drop(spawned);
     lock.release_to_helper();
     Ok(())
-}
-
-fn helper(
-    pid: u32,
-    new: &Path,
-    target: &Path,
-    lock: &Path,
-    args: &[std::ffi::OsString],
-) -> Command {
-    let mut command = Command::new("/bin/sh");
-    command
-        .arg("-c")
-        .arg(HELPER)
-        .arg("moonframe-update")
-        .arg(pid.to_string())
-        .arg(new)
-        .arg(target)
-        .arg(lock)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    command
 }
 
 /// The `.app` at the top of `folder`: the one named like `target` if there
@@ -222,15 +263,13 @@ mod tests {
     #[cfg(unix)]
     fn swap(dir: &Path, fail_open: bool) -> (String, String) {
         use std::os::unix::fs::PermissionsExt as _;
-        let bin = dir.join("bin");
-        fs::create_dir_all(&bin).expect("bin");
         let opened = dir.join("opened");
         let fail = dir.join("fail");
-        let stub = bin.join("open");
+        let stub = dir.join("open");
         fs::write(
             &stub,
             format!(
-                "#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\necho >> '{}'\n[ ! -e '{}' ]\n",
+                "#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\necho \"${{LANG-clean}}\" >> '{}'\n[ ! -e '{}' ]\n",
                 opened.display(),
                 opened.display(),
                 fail.display()
@@ -252,15 +291,23 @@ mod tests {
         let mut gone = Command::new("/usr/bin/true").spawn().expect("true");
         let pid = gone.id();
         gone.wait().expect("exited");
-        let path = format!("{}:/usr/bin:/bin", bin.display());
         let args = [
             "--profile".into(),
             "notes".into(),
             "--user".into(),
             "/a b".into(),
         ];
-        let status = helper(pid, &new, &target, lock.path(), &args)
-            .env("PATH", path)
+        let helper = Helper {
+            pid,
+            new: &new,
+            target: &target,
+            lock: lock.path(),
+            id: "so.pen.moonframe.update-test",
+            open: &stub,
+        };
+        let status = helper
+            .command(&args)
+            .env("LANG", "C")
             .status()
             .expect("the helper runs");
         assert!(status.success());
@@ -283,7 +330,10 @@ mod tests {
         let target = dir.path().join("App.app");
         assert_eq!(
             opened,
-            format!("{}|--args|--profile|notes|--user|/a b|\n", target.display())
+            format!(
+                "-a|{}|--args|--profile|notes|--user|/a b|clean\n",
+                target.display()
+            )
         );
     }
 
@@ -293,7 +343,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a folder");
         let (version, opened) = swap(dir.path(), true);
         assert_eq!(version, "old");
-        // Tried the new one, then opened the old one again.
-        assert_eq!(opened.lines().count(), 2, "{opened}");
+        // Three tries of the new one, then three of the old one.
+        assert_eq!(opened.lines().count(), 6, "{opened}");
     }
 }
