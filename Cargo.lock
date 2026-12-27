@@ -9445,6 +9445,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-providers",
  "serde_json",
+ "sha2 0.11.1",
  "sheprd-mcp",
  "tempfile",
  "tracing",

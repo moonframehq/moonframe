@@ -13,12 +13,13 @@
 //!   a program missing here (`npx`).
 //! - `imports`, once a view looked: `{ id, name, kind, target, source }`
 //!   found in Claude's or Codex's settings and not added yet; both may have
-//!   one of the same name.
+//!   one of the same name. The `id` is another once any of these is.
 
 use {
     crate::sheprd::Status,
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
+    sha2::{Digest as _, Sha256},
 };
 
 pub(crate) fn view(
@@ -110,7 +111,7 @@ pub(crate) fn view(
             })
             .map(|(source, server)| {
                 json!({
-                    "id": format!("{}-{}", source.to_lowercase(), server.name),
+                    "id": import_id(source, server),
                     "name": server.name,
                     "kind": kind(server),
                     "target": target(server),
@@ -120,6 +121,19 @@ pub(crate) fn view(
             .collect();
     }
     view
+}
+
+/// What names the import `server` of `source`: short, as a view's keys have
+/// to be. It is of all the user is shown of it, so their yes to one is never
+/// for another that took its name since.
+pub(crate) fn import_id(source: &str, server: &Server) -> String {
+    let shown = [source, &server.name, kind(server), &target(server)].join("\0");
+    let digest = Sha256::digest(shown.as_bytes());
+    let digest: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{}-{digest}", source.to_lowercase())
 }
 
 fn unavailable(sheprd: bool, error: &str) -> Value {

@@ -135,13 +135,30 @@ impl Connections {
             .collect()
     }
 
+    /// The names of the services, in the order they were added.
+    pub fn names(&self) -> Vec<String> {
+        let services = lock(&self.0.services);
+        services.iter().map(|entry| entry.name.clone()).collect()
+    }
+
+    /// The connections of `service` alone, if it is there; waits for it.
+    pub fn one(&self, service: &str) -> Option<Listed> {
+        let found = self.service(service)?;
+        Some(Listed {
+            service: service.to_owned(),
+            connections: found.connections(),
+        })
+    }
+
+    fn service(&self, name: &str) -> Option<Arc<dyn Service>> {
+        let services = lock(&self.0.services);
+        let entry = services.iter().find(|entry| entry.name == name)?;
+        Some(Arc::clone(&entry.service))
+    }
+
     /// Does `act` to the connection `id` of `service`, and waits for it.
     pub fn act(&self, service: &str, id: &str, act: Act) -> Result<(), String> {
-        let found = lock(&self.0.services)
-            .iter()
-            .find(|entry| entry.name == service)
-            .map(|entry| Arc::clone(&entry.service));
-        found
+        self.service(service)
             .ok_or_else(|| "this connection is not here any more".to_owned())?
             .act(id, act)
     }
@@ -261,6 +278,10 @@ mod tests {
         let _second = connections.add("second", one());
         connections.act("second", "one", Act::Connect).unwrap();
         assert_eq!(states(&connections), [State::Available, State::Connected]);
+        assert_eq!(connections.names(), ["first", "second"]);
+        let one = connections.one("second").unwrap().connections.unwrap();
+        assert_eq!(one[0].state, State::Connected);
+        assert!(connections.one("third").is_none());
         assert!(connections.act("second", "one", Act::SignIn).is_err());
         assert!(connections.act("third", "one", Act::Connect).is_err());
     }

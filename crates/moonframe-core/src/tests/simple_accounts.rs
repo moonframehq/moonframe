@@ -2,7 +2,7 @@
 //! that nothing it would send is saved.
 use {
     super::*,
-    crate::{AppLayer, Roots, SHELL},
+    crate::{AppLayer, Roots, SHELL, WindowState},
 };
 
 /// The shell's questions.
@@ -313,6 +313,59 @@ fn the_catalogue_offers_what_is_not_added_and_finds_it_by_name() {
     assert_eq!(to, "mcp");
     assert_eq!(msg.get("source"), Some(&"Codex".into()));
     healthy(&ws);
+}
+
+/// The agent heard `Done.` before it failed, so only the page can say why.
+/// It is told of its window as it opens, comes to the front and is resized.
+#[test]
+fn why_an_agents_change_failed_stays_as_the_page_opens() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    ws.set_host("mcp", Data::map([("available", true.into())]));
+    let page = "settings-connections";
+    let answer = Data::map([
+        ("reply", "agent".into()),
+        ("ok", false.into()),
+        ("error", "no such server".into()),
+    ]);
+    ws.send("provider:mcp", page, answer);
+    assert!(listed(&ws).contains("no such server"));
+    for width in [600, 800] {
+        let window = WindowState {
+            size: Some((width, 500)),
+            ..WindowState::default()
+        };
+        ws.set_mod_window(page, Some(window));
+        assert!(listed(&ws).contains("no such server"));
+    }
+    ws.send(PAGE, PAGE, Data::map([("agent_problem", false.into())]));
+    assert!(!listed(&ws).contains("no such server"));
+    healthy(&ws);
+}
+
+/// A server's name may be as long as a row's whole key.
+#[test]
+fn a_server_with_the_longest_name_shows_in_the_tools_panel() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let name = "s".repeat(64);
+    let server = Data::map([
+        ("name", name.as_str().into()),
+        ("kind", "http".into()),
+        ("target", "https://example.com".into()),
+        ("enabled", true.into()),
+        ("state", "ready".into()),
+    ]);
+    ws.set_host(
+        "mcp",
+        Data::map([
+            ("available", true.into()),
+            ("servers", Data::List(vec![server])),
+        ]),
+    );
+    ws.send(SHELL, SHELL, "show-tools".into());
+    healthy(&ws);
+    let panel = format!("{SHELL}/mcp-servers#tools");
+    let view = format!("{:?}", ws.slot(&panel).unwrap().view());
+    assert!(view.contains(&name), "{view}");
 }
 
 /// The key itself is Sheprd's to ask for; the way in goes with the address.

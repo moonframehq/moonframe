@@ -15,6 +15,9 @@ type State = {
 	service: string?,
 	busy: boolean,
 	problem: string?,
+	-- Why a change an agent asked for failed. The page opens to say so, so it
+	-- stays until the user closes it or adds something.
+	agent_problem: string?,
 }
 
 local function matches(state: State, ...: string?): boolean
@@ -85,7 +88,7 @@ return component {
 	},
 
 	init = function(previous: State?): State
-		return { query = if previous then previous.query else "", service = previous and previous.service, busy = false }
+		return { query = if previous then previous.query else "", service = previous and previous.service, busy = false, agent_problem = previous and previous.agent_problem }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
@@ -102,12 +105,13 @@ return component {
 		elseif msg.add or msg.import then
 			state.busy = true
 			state.problem = nil
+			state.agent_problem = nil
 			return state, { { to = "provider:mcp", msg = { add = msg.add, import = msg.import, source = msg.source, id = "change" } } }
 		elseif msg.reply == "change" then
 			state.busy = false
 			state.problem = if msg.ok then nil else msg.error or "That did not work."
-		elseif msg.problem then
-			state.problem = msg.problem
+		elseif msg.agent_problem ~= nil then
+			state.agent_problem = msg.agent_problem or nil
 		else
 			return nil, nil
 		end
@@ -167,6 +171,19 @@ return component {
 					ui.text { `It holds until Simple quits, then the chats can use what they could before: {accounts.unsaved}`, size = "small", tone = "muted", wrap = true },
 				},
 				ui.button { "Try again", small = true, variant = "outline", to = "provider:accounts", msg = { save = true } },
+			},
+			state.agent_problem and ui.row {
+				class = "catalogue-note",
+				align = "center",
+				gap = "normal",
+				shrink = false,
+				ui.column {
+					grow = true,
+					gap = "none",
+					ui.text { "A change an agent made did not work", tone = "danger" },
+					ui.text { state.agent_problem, size = "small", tone = "muted", wrap = true },
+				},
+				ui.button { "OK", small = true, variant = "outline", msg = { agent_problem = false } },
 			},
 			search_field { id = "connection-search", value = state.query, placeholder = "Search apps and services", change = "query" },
 			state.problem and ui.text { state.problem, class = "catalogue-note", size = "small", tone = "danger", wrap = true },
