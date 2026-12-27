@@ -81,6 +81,7 @@ fn a_second_memory_plugin_asks_which_stays_on(cx: &mut TestAppContext) {
 fn a_second_memory_plugin_is_installed_once_answered(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
+    packages::git_init(root.path()).unwrap();
     let builtin = root.path().join("app");
     fs::create_dir_all(&builtin).unwrap();
     fs::write(builtin.join("main.luau"), SHELL).unwrap();
