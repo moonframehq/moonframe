@@ -92,10 +92,21 @@ pub(crate) fn answers(
 }
 
 /// The answers to what `transcript` asks of plugins' tools that the user lets
-/// agents use without asking, in any chat of this computer's. A tool that
-/// asks each time still does: the app asks then, not the agent.
-pub(crate) fn plugins(transcript: &Transcript) -> Vec<Command> {
-    let trusted = |tool| named(tool).is_some_and(moonframe_providers::mcp::is_trusted);
+/// agents use without asking, in any chat of this computer's. Only of servers
+/// the app gave the chat, `given`: those win over an agent's own of the same
+/// name, which a chat without them may have. A tool that asks each time still
+/// does: the app asks then, not the agent.
+pub(crate) fn plugins(transcript: &Transcript, given: &[String]) -> Vec<Command> {
+    let trusted = |tool| {
+        named(tool).is_some_and(|title| {
+            let server = title
+                .strip_prefix("mcp__")
+                .and_then(|rest| rest.split_once("__"))
+                .map(|(server, _)| server);
+            server.is_some_and(|server| given.iter().any(|one| one == server))
+                && moonframe_providers::mcp::is_trusted(title)
+        })
+    };
     transcript
         .permissions
         .iter()

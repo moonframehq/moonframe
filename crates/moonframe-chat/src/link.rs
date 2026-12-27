@@ -361,7 +361,7 @@ fn answer_own(chat: &mut Chat, builds: bool) -> bool {
     let cwd = Path::new(&chat.cwd);
     let mut answers = own::freely(transcript);
     if chat.host.is_none() {
-        answers.extend(own::plugins(transcript));
+        answers.extend(own::plugins(transcript, &chat.given));
     }
     // One elsewhere has its edits looked at there first (`remote::edits`).
     if builds && chat.host.is_none() {

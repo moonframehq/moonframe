@@ -144,6 +144,29 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_stays_while_its_choice_cannot_be_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap();
+        let own = real.join("own");
+        let brain = plugin(&real, "brain");
+        packages::link(&own, brain.to_str().unwrap(), &|_| Ok(())).unwrap();
+        plugins::set_unasked(&own, "local/brain", true).unwrap();
+        // The file can be read, not written.
+        let temp = own.join(format!(".{FILE}.tmp"));
+        fs::create_dir(&temp).unwrap();
+        assert!(plugins::remove(&own, "local/brain").is_err());
+        assert!(
+            List::read(&own)
+                .unwrap()
+                .package
+                .contains_key("local/brain")
+        );
+        fs::remove_dir(&temp).unwrap();
+        plugins::remove(&own, "local/brain").unwrap();
+        assert!(read(&own).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_lets_nothing_through() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(FILE), "unasked = 'local/brain'").unwrap();

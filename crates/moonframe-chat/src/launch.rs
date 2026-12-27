@@ -134,13 +134,18 @@ impl Chats {
                 // know of the program, so it ends.
                 let detached = state.detached;
                 let Some(chat) = state.chat_mut(&id).filter(|_| !detached) else {
-                    if let Ok((pid, _)) = started {
-                        program::end(pid);
+                    if let Ok(started) = started {
+                        program::end(started.pid);
                     }
                     return;
                 };
                 match started {
-                    Ok((pid, endpoint)) => {
+                    Ok(program::Started {
+                        pid,
+                        endpoint,
+                        given,
+                    }) => {
+                        chat.given = given;
                         chat.pid = Some(pid);
                         chat.endpoint = Some(endpoint.clone());
                         chat.phase = Phase::Reconnecting;

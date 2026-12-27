@@ -53,8 +53,9 @@ fn a_plugins_page_lets_agents_use_its_tools_unasked(cx: &mut TestAppContext) {
     let window = opened.borrow().unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     let cx = &mut cx;
-    let unasked =
-        |cx: &mut VisualTestContext| app.read_with(cx, |app, _| app.agent_tools()[0].unasked);
+    let unasked = |cx: &mut VisualTestContext| {
+        app.read_with(cx, |app, _| app.workspace.agent_tools()[0].unasked)
+    };
     until(cx, "the plugins", |cx| {
         cx.debug_bounds("plugin-on-1").is_some()
     });

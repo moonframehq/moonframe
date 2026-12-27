@@ -425,10 +425,12 @@ fn a_mode_that_never_asks_allows_what_still_waits() {
 
 #[test]
 fn a_plugin_s_tools_go_unasked_only_where_the_user_said_so() {
-    let asks = |title: &str, kind: &str| {
+    let given = ["moonframe-app", "plugin-brain"].map(str::to_owned);
+    let asks_with = |title: &str, kind: &str, given: &[String]| {
         let tool = json!({ "title": title, "kind": kind });
-        !answered(&plugins(&asking(tool, json!({}))))
+        !answered(&plugins(&asking(tool, json!({})), given))
     };
+    let asks = |title: &str, kind: &str| asks_with(title, kind, &given);
     let recall = "mcp__plugin-brain__recall";
     assert!(asks(recall, "other"));
     moonframe_providers::mcp::trust(vec![recall.to_owned()]);
@@ -441,6 +443,8 @@ fn a_plugin_s_tools_go_unasked_only_where_the_user_said_so() {
     ] {
         assert!(asks(other, "other"), "{other}");
     }
+    // A chat without the app's server may have one of its agent's own, so named.
+    assert!(asks_with(recall, "other", &given[..1]));
     // A command's title is whatever the agent says.
     assert!(asks(recall, "execute"));
     moonframe_providers::mcp::trust(Vec::new());

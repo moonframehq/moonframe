@@ -211,6 +211,9 @@ pub(crate) struct Chat {
     pub(crate) fresh: bool,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
+    /// The names of the MCP servers its program was started with: an agent may
+    /// have others of its own, under any name.
+    pub(crate) given: Vec<String>,
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
     /// The sub-agents whose steps a view shows.
@@ -244,6 +247,7 @@ impl Chat {
             context: None,
             fresh: false,
             settings: None,
+            given: Vec::new(),
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),

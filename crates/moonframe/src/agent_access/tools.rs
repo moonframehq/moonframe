@@ -14,7 +14,7 @@ use {
     serde::Deserialize,
     serde_json::{Map, Value, json},
     std::{
-        collections::{BTreeMap, BTreeSet},
+        collections::BTreeMap,
         io::{BufRead, Write},
         path::Path,
         sync::{
@@ -246,18 +246,24 @@ pub(crate) fn offered(tools: Vec<AgentTools>) {
 }
 
 /// What agents call the tools of `given` they need not ask before. Not one
-/// that another plugin's goes by too: `a__b` of `c` reads as `b` of `c__a`.
+/// that another server's could go by too: `a__b` of `c` reads as `b` of `c__a`.
 fn trusted(given: &[AgentTools]) -> Vec<String> {
-    let called = |unasked: bool| {
-        (given.iter())
-            .filter(move |one| one.unasked == unasked)
-            .flat_map(|one| {
-                let server = &one.name;
-                (one.tools.iter()).map(move |tool| format!("mcp__{PREFIX}{server}__{}", tool.name))
-            })
-    };
-    let asked: BTreeSet<String> = called(false).collect();
-    called(true).filter(|tool| !asked.contains(tool)).collect()
+    let mut trusted = Vec::new();
+    for one in given.iter().filter(|one| one.unasked) {
+        for tool in &one.tools {
+            let name = format!("{}__{}", one.name, tool.name);
+            // `___` holds two of them.
+            if name
+                .match_indices('_')
+                .filter(|(at, _)| name[*at..].starts_with("__"))
+                .count()
+                == 1
+            {
+                trusted.push(format!("mcp__{PREFIX}{name}"));
+            }
+        }
+    }
+    trusted
 }
 
 /// What a new chat is told by plugins, each under its name: as they say in the
@@ -391,9 +397,11 @@ mod tests {
         let given = [
             gives("brain", "recall", true),
             gives("other", "recall", false),
-            // Both are `mcp__plugin-a__b__c` to an agent.
+            // Another server's could be called the same, a plugin's or not.
             gives("a", "b__c", true),
-            gives("a__b", "c", false),
+            gives("a__b", "c", true),
+            gives("a_", "b", true),
+            gives("a", "_b", true),
         ];
         assert_eq!(trusted(&given), ["mcp__plugin-brain__recall"]);
     }
