@@ -7,7 +7,7 @@ use {
     moonframe_providers::sheprd,
     serde::Deserialize,
     std::{
-        collections::{BTreeMap, HashMap},
+        collections::{BTreeMap, HashMap, HashSet},
         sync::{Arc, Mutex, PoisonError, mpsc::Sender},
         thread,
         time::{Duration, Instant},
@@ -21,6 +21,9 @@ const MOST: u64 = 16 << 20;
 const EVERY: Duration = Duration::from_secs(120);
 /// Word this old no longer says that a session goes on.
 const OLD: i64 = 10 * 60_000;
+/// How many computers are known by name before those away are forgotten: what
+/// others tell must not grow without end.
+const KNOWN: usize = 256;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Peer {
@@ -228,30 +231,39 @@ impl Names {
     fn learn(&mut self, sessions: &[Session]) {
         let found: BTreeMap<&str, &str> = sessions
             .iter()
-            .map(|session| (session.host_id.as_str(), session.host.as_str()))
+            .map(|session| {
+                let label = session.host.as_str();
+                let label = label.strip_suffix(".local").unwrap_or(label);
+                (session.host_id.as_str(), label)
+            })
             .collect();
+        // One its owner renamed gives its name back.
+        self.0.retain(|id, named| {
+            let label = found.get(id.as_str());
+            label.is_none_or(|label| *label == named.label)
+        });
+        let new = found.keys().filter(|id| !self.0.contains_key(**id));
+        if self.0.len() + new.count() > KNOWN {
+            self.0.retain(|id, _| found.contains_key(id.as_str()));
+        }
+        let mut taken: HashSet<String> = self.0.values().map(|named| named.name.clone()).collect();
+        taken.insert(HERE.to_owned());
+        // How far each name was counted, so that many of one are not counted
+        // from the first each time.
+        let mut counts: HashMap<&str, usize> = HashMap::new();
         for (id, label) in found {
-            let label = label.strip_suffix(".local").unwrap_or(label);
-            if self.0.get(id).is_some_and(|named| named.label == label) {
+            if self.0.contains_key(id) {
                 continue;
             }
-            self.0.remove(id);
-            let named = Named {
-                label: label.to_owned(),
-                name: self.free(label),
-            };
-            self.0.insert(id.to_owned(), named);
+            let count = counts.entry(label).or_insert(1);
+            let mut name = label.to_owned();
+            while !taken.insert(name.clone()) {
+                *count += 1;
+                name = format!("{label} ({count})");
+            }
+            let label = label.to_owned();
+            self.0.insert(id.to_owned(), Named { label, name });
         }
-    }
-
-    fn free(&self, label: &str) -> String {
-        let mut name = label.to_owned();
-        let mut count = 1;
-        while name == HERE || self.0.values().any(|named| named.name == name) {
-            count += 1;
-            name = format!("{label} ({count})");
-        }
-        name
     }
 
     fn of(&self, id: &str) -> String {
@@ -326,6 +338,33 @@ pub(crate) mod tests {
         assert_eq!(hosts(&both), ["studio (2)", "studio"]);
         // It was given another by its owner.
         assert_eq!(hosts(&[("h2", "den"), ("h4", "studio")]), ["den", "studio"]);
+    }
+
+    #[test]
+    fn computers_that_come_and_go_are_forgotten_in_the_end() {
+        let session = |id: String| Session {
+            host_id: id,
+            host: "studio".to_owned(),
+            agent: "pi".to_owned(),
+            native_id: "n".to_owned(),
+            title: None,
+            cwd: None,
+            local: false,
+            runs: Vec::new(),
+        };
+        let mut names = Names::default();
+        for turn in 0..3 * KNOWN {
+            names.learn(&[session("mine".to_owned()), session(format!("new{turn}"))]);
+            assert!(names.0.len() <= KNOWN);
+            assert_eq!(names.of("mine"), "studio");
+        }
+        // Many at once are all told apart, and none stays.
+        let many: Vec<Session> = (0..20_000).map(|n| session(format!("many{n}"))).collect();
+        names.learn(&many);
+        let apart: HashSet<String> = many.iter().map(|one| names.of(&one.host_id)).collect();
+        assert_eq!(apart.len(), many.len());
+        names.learn(&[session("mine".to_owned())]);
+        assert_eq!(names.0.len(), 1);
     }
 
     #[test]
