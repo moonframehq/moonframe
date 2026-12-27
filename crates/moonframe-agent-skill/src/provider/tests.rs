@@ -193,13 +193,12 @@ fn an_offer_that_went_wrong_in_part_stays() {
     assert_eq!(rig.states(), ["installed", "missing"]);
     assert_eq!(last["offer"], true);
     // Any mod reads what went wrong: it says nothing of whose home it is.
-    let error = last["error"].as_str().unwrap();
+    // Windows writes some of its separators as `\`, and doubles them in JSON.
+    let slashed = |text: &str| text.replace("\\\\", "/").replace('\\', "/");
+    let error = slashed(last["error"].as_str().unwrap());
     assert!(error.contains("~/.agents/skills"), "{error}");
-    assert!(
-        !last
-            .to_string()
-            .contains(&rig.at("home").display().to_string())
-    );
+    let home = slashed(&rig.at("home").display().to_string());
+    assert!(!slashed(&last.to_string()).contains(&home), "{last}");
 
     fs::remove_dir_all(theirs).unwrap();
     let agents = Data::List(vec!["agents".into()]);
