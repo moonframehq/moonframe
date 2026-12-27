@@ -577,3 +577,80 @@ fn a_cut_plays_with_its_title_and_exports() {
         state["open"] == json!(false) && !state["error"].is_null()
     });
 }
+
+#[test]
+fn a_cut_that_fails_leaves_nothing_of_the_last_video() {
+    let Some(dir) = fixtures("rejected") else {
+        return;
+    };
+    let mut engine = Engine::start(&dir.join("cache"));
+    let (first, second) = (dir.join("pattern.mp4"), dir.join("red.mp4"));
+    let open = |engine: &mut Engine| {
+        engine.send(json!({ "clip": { "path": first } }));
+        engine.state("the clip", |state| {
+            state["open"] == json!(true) && state["clip"] == json!(first)
+        });
+    };
+    open(&mut engine);
+    // Its files are fine, its title is not: another's video must not stay
+    // for the one who asked to save.
+    engine.send(json!({ "cut": {
+        "id": "bad", "shots": [{ "path": second }], "titles": [{ "text": 7, "at": 0 }],
+    } }));
+    let state = engine.state("the refusal", |state| state["error"].is_string());
+    assert_eq!(state["open"], json!(false), "{state:#}");
+    assert_eq!(state["duration"], json!(0.0), "{state:#}");
+    // Nor does a seek that comes right after make it skip a cut.
+    open(&mut engine);
+    engine.send(json!({ "cut": { "id": "good", "shots": [{ "path": second }] }, "seek": 1 }));
+    engine.send(json!({ "seek": 2 }));
+    let state = engine.state("the last seek", |state| state["playhead"] == json!(2.0));
+    assert_eq!(state["clip"], json!("good"), "{state:#}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_file_is_held_only_for_the_message_that_names_it() {
+    let Some(dir) = fixtures("held") else {
+        return;
+    };
+    let dir = dir.canonicalize().unwrap();
+    let link = dir.join("link.mp4");
+    let point = |to: &str| {
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(dir.join(to), &link).unwrap();
+    };
+    let mut engine = Engine::start(&dir.join("cache"));
+    let held = json!({
+        "from": "test",
+        "message": { "clip": { "path": link } },
+        "real": { link.to_str().unwrap(): dir.join("pattern.mp4") },
+    });
+    // The link leads elsewhere by the time the engine opens it: the file
+    // the app checked plays, under the path the component knows.
+    point("red.mp4");
+    writeln!(engine.input, "{held}").unwrap();
+    let state = engine.state("the checked file", |state| state["open"] == json!(true));
+    assert_eq!(state["clip"], json!(link));
+    assert_eq!(state["duration"], json!(6.0));
+    let file = link.to_str().unwrap();
+    engine.state("its probe under that path", |state| {
+        state["files"][file]["duration"] == json!(6.0)
+    });
+    // A mod the app trusts names the same path, and gets what is there.
+    engine.send(json!({ "clip": { "path": link } }));
+    engine.state("the link's file", |state| {
+        state["duration"] == json!(4.0) && state["files"][file]["duration"] == json!(4.0)
+    });
+    // Another file in the place of the one checked is not opened.
+    std::fs::remove_file(dir.join("pattern.mp4")).unwrap();
+    std::os::unix::fs::symlink(dir.join("red.mp4"), dir.join("pattern.mp4")).unwrap();
+    writeln!(engine.input, "{held}").unwrap();
+    let state = engine.state("the refusal", |state| state["error"].is_string());
+    assert!(
+        state["error"].as_str().unwrap().contains("another file"),
+        "{state:#}"
+    );
+    assert_eq!(state["open"], json!(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}

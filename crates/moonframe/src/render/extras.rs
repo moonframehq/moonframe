@@ -57,6 +57,21 @@ pub(super) fn with_extras<'w, E: StatefulInteractiveElement + Styled>(
 /// How far a sliding tooltip rises into place, in pixels.
 const TIP_RISE: f32 = 4.;
 
+/// How strong a tooltip's lines after the first are: a note under it, in
+/// any color the `tooltip` rule gives the text.
+const NOTE: f32 = 0.6;
+
+/// A tooltip's words: its first line, and the note under it, if any.
+fn lines(text: &SharedString) -> (SharedString, Option<SharedString>) {
+    match text.split_once('\n') {
+        Some((first, note)) => (
+            first.to_owned().into(),
+            Some(note.to_owned().into()).filter(|note: &SharedString| !note.trim().is_empty()),
+        ),
+        None => (text.clone(), None),
+    }
+}
+
 /// A tooltip's content, styled by the `tooltip` rule, and eased in by its
 /// `transition` as it shows: faded, risen a little, or both.
 struct Tip {
@@ -69,6 +84,7 @@ struct Tip {
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let (first, note) = lines(&self.text);
         let tip = div()
             .id("tooltip")
             .px_2()
@@ -83,7 +99,8 @@ impl Render for Tip {
             .look(&self.look, theme)
             .edges(self.look.base.border, &self.look.base, theme)
             .padded(&self.look.base.padding)
-            .child(self.text.clone());
+            .child(first)
+            .children(note.map(|note| div().opacity(NOTE).child(note)));
         let Some(transition) = self.motion else {
             return tip.into_any_element();
         };
@@ -110,5 +127,21 @@ impl Render for Tip {
                 },
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SharedString, lines};
+
+    #[test]
+    fn a_tooltips_first_line_is_its_text_and_the_rest_a_note() {
+        let split = |text: &'static str| lines(&SharedString::from(text));
+        assert_eq!(split("Share"), ("Share".into(), None));
+        assert_eq!(
+            split("Plans your trips\nResting"),
+            ("Plans your trips".into(), Some("Resting".into()))
+        );
+        assert_eq!(split("Share\n"), ("Share".into(), None));
     }
 }

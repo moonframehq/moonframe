@@ -73,6 +73,7 @@ fn walk(node: &Node, count: &mut usize) -> Result<(), String> {
         | Node::Browser(_)
         | Node::Document(_)
         | Node::Video(_)
+        | Node::Machine(_)
         | Node::View(_)
         | Node::Luau(_)
         | Node::Region(_)
@@ -93,6 +94,7 @@ fn element_name(node: &Node) -> &'static str {
         Node::Browser(_) => "browser",
         Node::Document(_) => "document",
         Node::Video(_) => "video",
+        Node::Machine(_) => "machine",
         Node::View(_) => "view",
         Node::Luau(_) => "luau",
         Node::Region(_) => "region",
@@ -205,6 +207,7 @@ fn on_its_own(node: &Node) -> Option<&'static str> {
         | Node::Browser(_)
         | Node::Document(_)
         | Node::Video(_)
+        | Node::Machine(_)
         | Node::View(_)
         | Node::Luau(_)
         | Node::Divider

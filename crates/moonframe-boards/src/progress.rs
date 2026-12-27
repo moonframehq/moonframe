@@ -18,7 +18,7 @@ use {
         collections::{BTreeMap, VecDeque},
         path::Path,
         sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc},
-        time::Duration,
+        time::{Duration, SystemTime, UNIX_EPOCH},
     },
 };
 
@@ -40,6 +40,10 @@ struct State {
     pending: Vec<Question>,
     cancelled: VecDeque<(String, String)>,
     ticking: bool,
+    /// Each chat's generation while there is no store to keep it: below any
+    /// the store gives, and never one given before, in this run or another.
+    unkept: BTreeMap<String, i64>,
+    lowest: i64,
 }
 struct Question {
     id: String,
@@ -284,17 +288,29 @@ impl Progress {
     /// Window passes survive app restarts. Keep their generation alongside
     /// progress so an earlier server cannot speak for a reused window.
     pub(crate) fn generation(&self, chat: &str) -> Result<i64, String> {
-        let state = self.inner.lock();
-        // Diagram tools are independent of progress. Use a separate audience
-        // if its store failed to open, never a previously issued pass.
-        if state.store.is_none() {
-            return Ok(-1);
+        let mut state = self.inner.lock();
+        if state.store.is_some() {
+            return state.generation(chat);
         }
-        state.generation(chat)
+        // Diagram tools are independent of progress: they go on without its
+        // store, by passes that last until the chat is forgotten or the app
+        // quits.
+        if let Some(generation) = state.unkept.get(chat) {
+            return Ok(*generation);
+        }
+        let time = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(error)?;
+        let time = i64::try_from(time.as_nanos()).map_err(error)?;
+        state.lowest = (-time).min(state.lowest - 1);
+        let generation = state.lowest;
+        state.unkept.insert(chat.to_owned(), generation);
+        Ok(generation)
     }
 
     pub(crate) fn forget(&self, chat: &str) -> Result<(), String> {
         let mut s = self.inner.lock();
+        s.unkept.remove(chat);
         let waiting = s.pending.len();
         s.pending.retain(|q| q.chat != chat);
         if waiting != s.pending.len() {

@@ -501,6 +501,15 @@ fn describe(node: &Node) -> String {
             quote(&video.id),
             quote(&video.source)
         ),
+        Node::Machine(machine) => format!(
+            "machine{} {}{}",
+            classes(&machine.look),
+            quote(&machine.name),
+            machine
+                .host
+                .as_deref()
+                .map_or_else(String::new, |host| format!(" on {}", quote(host)))
+        ),
         Node::View(view) => format!(
             "view{} {} {}",
             classes(&view.look),
@@ -578,6 +587,7 @@ fn line(node: &Node) -> Option<u32> {
         Node::Terminal(terminal) => terminal.look.line,
         Node::Browser(browser) => browser.look.line,
         Node::Video(video) => video.look.line,
+        Node::Machine(machine) => machine.look.line,
         Node::View(view) => view.look.line,
         Node::Luau(luau) => luau.look.line,
         Node::Input(input) => input.look.line,

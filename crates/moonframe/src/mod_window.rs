@@ -338,6 +338,7 @@ impl Render for ModWindow {
             // Its pages, and what covers its videos, as in the main window.
             .child(crate::browser::presenter(pages))
             .child(crate::video::sweep())
+            .child(crate::machine::sweep())
     }
 }
 

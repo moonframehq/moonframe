@@ -419,6 +419,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         cx.on_action(|_: &crate::actions::Quit, cx| crate::app::guard::quit(cx));
         cx.on_window_closed(|cx, id| {
             crate::video::window_closed(id);
+            crate::machine::window_closed(id);
             if cx.windows().is_empty() {
                 crate::app::guard::last_window_closed(cx);
             }

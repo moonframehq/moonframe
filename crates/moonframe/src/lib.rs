@@ -85,6 +85,11 @@ mod key_repeat;
 mod keys;
 mod launch;
 mod live;
+#[cfg(feature = "machine")]
+mod machine;
+#[cfg(not(feature = "machine"))]
+#[path = "machine_left_out.rs"]
+mod machine;
 mod mcp;
 mod mockup;
 mod mod_window;
@@ -167,6 +172,9 @@ mod zoom;
 ))]
 use studio_window::{edit, journey, review};
 
+/// A backtrace for a crash report that a stripped release can still be read
+/// from (`scripts/release/symbolicate.py`).
+pub use crash::trace as crash_trace;
 /// What an app is connected to, for Settings and its chat's card
 /// ([`Moonframe::connections`]).
 #[cfg(feature = "connections")]
