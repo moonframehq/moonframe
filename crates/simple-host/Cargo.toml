@@ -1,0 +1,21 @@
+[package]
+description            = "Simple without a window: what a phone, or another client, shows of it and sends back"
+edition.workspace      = true
+license.workspace      = true
+name                   = "simple-host"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+moonframe-core.workspace = true
+serde.workspace          = true
+serde_json.workspace     = true
+thiserror.workspace      = true
+
+[dev-dependencies]
+tempfile.workspace = true

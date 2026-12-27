@@ -8,6 +8,7 @@ pub(crate) mod guard;
 mod kept;
 mod list_rows;
 mod reads;
+pub(crate) mod remote;
 // keep-sorted end
 
 pub(crate) use list_rows::{ListRefresh, find_list, find_list_mut, visit_lists_mut};

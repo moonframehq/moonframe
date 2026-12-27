@@ -262,9 +262,18 @@ impl Workspace {
     }
 
     pub(super) fn read_stylesheet(roots: &Roots) -> Result<Stylesheet, Error> {
+        Self::merged_style(roots, Stylesheet::read).map(Option::unwrap_or_default)
+    }
+
+    /// What `read` makes of the app's `style.luau`, every layer's in one
+    /// table; `None` without one.
+    pub(super) fn merged_style<T>(
+        roots: &Roots,
+        read: impl Fn(&Value) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
         let files = roots.files("style.luau");
         if files.is_empty() {
-            return Ok(Stylesheet::default());
+            return Ok(None);
         }
         let meter = Meter::default();
         let lua = vm::open("style", &meter, &Library::default(), vm::SMALL_MEMORY)?;
@@ -285,10 +294,10 @@ impl Workspace {
             match value {
                 Value::Table(sheet) => layer(&merged, &sheet)?,
                 // Reading it says what is wrong.
-                other => return Stylesheet::read(&other).map_err(within),
+                other => return read(&other).map(Some).map_err(within),
             }
         }
-        Stylesheet::read(&Value::Table(merged))
+        read(&Value::Table(merged)).map(Some)
     }
 
     /// Every component, for the window's list.

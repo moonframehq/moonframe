@@ -1,8 +1,11 @@
 # Simple on a phone
 
-Status (2026-12-24): planned, nothing built. Decided by the user: it is an app
-of its own, not a part of Sheprd's, and chats sync to the phone by themselves, to
-read while the computer is away. The rest is proposed. Screens:
+Status (2026-12-26): step 1 is begun. An iPhone app in a simulator draws a window
+its Mac runs, and taps and typing work both ways, over a plain local connection:
+see "What step 1 showed". No relay, pairing, archive or Android yet. Decided by
+the user: it is an app of its own, not a part of Sheprd's, and chats sync to the
+phone by themselves, to read while the computer is away. The rest is proposed.
+Screens:
 `design/simple-mobile/mockups.html` (`#chat`, `#states`,
 `#archive`, `#ipad`).
 
@@ -32,24 +35,17 @@ The computer calls the window's `view` a second time, with `app.window` and
 shows on both, and a window can lay itself out for a phone by reading
 `app.window.platform`, as portable mods already do.
 
-What the code allows today (`crates/moonframe-core/src`):
+How it is built (`crates/moonframe-core/src/workspace/remote.rs`):
 
-- `Module::run_view(app)` takes `app` with each call, so another size is only
-  another argument.
-- `Module::render_view` can't be used for it: it replaces the retained lists,
-  the checked tree and the reads the computer's own drawing depends on. The
-  second draw needs its own copy of those three.
-- An instance (`trip-map` with an `id`) has one slot with one view, and one
-  window it is drawn in (`render_instances`). It needs a second view on the same
-  state. An instance only the phone draws must be kept alive while it does, as
-  `window_panes` are.
+- `Workspace::remote_view` runs `view` with the phone's `app` and writes the tree
+  as it goes. It touches none of what the computer's own drawing keeps: its
+  lists, its checked tree, its reads.
+- An instance (`trip-map` with an `id`) is drawn in place with the phone's props,
+  on its one state. One only the phone draws is kept alive until the phone
+  closes the window.
 - Every window's locals are shared by both draws. `trip-map` keeps the map's
-  centre in one, so "Go to My Location" on one side moves the other. Accept
-  that at first.
-
-If instances can't have two views at a fair cost, the fallback is to send the
-computer's own tree and have MoonUI fold it to a phone's width. That is worse
-on a phone and much simpler. Step 1 decides.
+  centre in one, so "Go to My Location" on one side moves the other. Accepted
+  at first.
 
 ## What is sent
 
@@ -58,13 +54,20 @@ The view's table as Luau built it, in the form `conformance/README.md` defines
 the source: MoonUI reads types and props, not Moonframe's layout. Changes to
 that form:
 
-- A `msg` is replaced by a reference. The phone returns the reference and the
-  tree's revision; the computer sends the message it kept. The phone can never
-  make up a message, and a stale tap does nothing.
+- A `msg` is replaced by a name made from the message itself and where it goes.
+  The phone returns the name; the computer looks for it in a fresh draw, and
+  sends the message found there. The phone can never make up a message. A tap
+  works for as long as the window still offers the same thing, whatever else
+  changed, and otherwise fails and brings the view as it is.
+- What the phone may never do is left out or refused: messages to the app itself
+  (`app:`), map keys, finding where the computer is, pictures from its files.
+- Each tap or key is answered, after the view it led to. Until all are, a field
+  keeps what was typed over what an older view says.
 - A list sends the rows the phone asked for. The phone asks as it scrolls.
 - Instances are written in place, expanded.
 - After the first tree, only what changed, at most 10 times a second, and
-  nothing at all with no phone showing the window.
+  nothing at all with no phone showing the window. Built so far: a tree equal to
+  the last is not sent; one that differs is sent whole.
 
 The tree is checked as for the computer before it is sent, and again by
 MoonUI, which draws what it doesn't know as a named placeholder.
@@ -166,7 +169,8 @@ starring and deleting need the computer, so nothing has to be merged.
 | A demo with no computer | made on the phone; App Review needs it |
 
 First version, "Open on your computer" instead: terminals, web pages, code
-editors. `ui.map` must be drawn: MapKit on iOS. MoonUI has a placeholder now.
+editors. `ui.map` is drawn with MapKit, so its look and its routes (straight
+lines so far) are not the computer's.
 
 **Alerts:** through Sheprd's push relay, which must learn a second app's
 topic. Sealed to the phone, as Sheprd's are.
@@ -207,6 +211,12 @@ and starts chats, and a phone needs both done without it.
 | A click in a window | At once | A round trip, for the Mac as for a phone |
 | The phone's archive | Synced while the Mac is on | Always in step; no mailbox needed |
 
+**What is there since:** a chat's agent can already run on another of the user's
+computers (`crates/moonframe-core/src/tests/simple_remote.rs`), with its history
+and window here. That is the agent apart from the host, not the host apart from
+the window. And `moonframe-sync` keeps shared state in step between people
+(`plans/simple-sharing.md`): look at it first for the archive's sync.
+
 **So, for the first version:** the listener, the sync and the second draw go in a
 crate with no window, `simple-host`, which Simple runs in its own process. The
 protocol names a host, not a Mac. Nothing else is done for a server yet.
@@ -246,6 +256,25 @@ Done when a tick on either side shows on both, "add Granada" typed on the phone
 moves the map, and these are measured: tap to change on Wi-Fi and on a mobile
 network; the second draw's time for the map, the checklist and a 1,000-row
 list, with every frame on the computer still within 8.33 ms.
+
+#### What step 1 showed
+
+Try it: `just simple-phone-test` in `runtimes/moonswift`, or `cargo run -p
+simple-host --example serve` and the `SimplePhone` app in a simulator.
+
+- The trip map with a checklist and a note, run by `simple-host`, is drawn by
+  MoonUI. A tick on either side shows on both, a pin selects its stop, and
+  the phone opened again shows what the computer kept.
+- The second draw is cheap, so the fallback of sending the computer's own tree
+  is dropped. In release, on a busy Mac: 0.13 ms in the median for a window with
+  a list of 1,000 rows showing 40, 0.36 ms showing 200, and 2 and 7 KB.
+- `trip-map` floated its list over the map, which hid it on a phone. On one, the
+  list now goes under it. Other components need the same look.
+- A key typed as the connection drops is lost, and the phone does not say so
+  yet. It should keep what is unanswered and send it again.
+
+Still to do in this step: the relay, the notification extension, a real Simple
+in place of the example server, a real phone, and the times over a network.
 
 ### 2. iPhone and iPad
 

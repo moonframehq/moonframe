@@ -94,6 +94,11 @@ ios-test device="iPhone 17": generate
         -resultBundlePath build/ios.xcresult CODE_SIGNING_ALLOWED=NO -quiet \
         -skip-testing:MoonSwiftBetaUITests/BenchTests test
 
+# Simple on a phone, a prototype: real taps in a simulator on a window this
+# Mac runs. Slow to start, so it's not part of `just ci`.
+simple-phone-test device="iPhone 17 Pro" rounds="1": generate
+    ./scripts/simple-phone-test.sh "{{device}}" {{rounds}}
+
 # Benchmark B1: flick 10k rows drawn by Luau and by SwiftUI, and compare
 # their hitches. On a simulator the numbers only compare; on a device they
 # are the real ones.

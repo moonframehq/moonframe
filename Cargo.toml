@@ -71,6 +71,7 @@ members = [
   "crates/moonframe-transcripts",
   "crates/moonframe-usage",
   "crates/moonframe-voice-core",
+  "crates/simple-host",
   "examples/host",
   "examples/portable/host",
 ]
