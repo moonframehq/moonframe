@@ -325,7 +325,7 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 	elseif kind == "answer" then
 		return ui.column {
 			key = row.key,
-			chat_markdown { text = row.text, cursor = row.streaming, link = props.link and "link" },
+			chat_markdown { id = if row.key ~= nil then tostring(row.key) else nil, text = row.text, cursor = row.streaming, link = props.link and "link" },
 		}
 	elseif kind == "thought" then
 		local open = state.folds[row.key] == true

@@ -680,6 +680,7 @@ access = "Web requests to Open-Meteo"
             "Notes",
             "Simple Threads",
             "Usage",
+            "VMs",
             "Weather",
         ]);
         for plugin in &simple_plugins {

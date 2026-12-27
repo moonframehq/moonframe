@@ -1,0 +1,5 @@
+[plugin]
+access      = "Runs Sheprd's `sheprd machine` to list your virtual machines, and to start, claim, release or suspend one when you ask"
+description = "Your Sheprd virtual machines, each live, as an app in the activity bar"
+miniature   = '{"mark":[{"icon":{"name":"monitor","ink":"accent"}}]}'
+title       = "VMs"

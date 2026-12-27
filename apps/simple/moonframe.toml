@@ -13,6 +13,7 @@ plugins = [
   "../../examples/plugins/countdown",
   "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
+  "../../examples/plugins/machines",
   "../../examples/plugins/notes",
   "../../examples/plugins/usage",
   "../../examples/plugins/weather",
@@ -32,7 +33,8 @@ description = "Small chat whose agent builds the window you need beside it"
 windows = false
 
 # Its chat is handed all of `app`, and reads these. An agent's window uses the
-# reader, the video editor and the listings, which nothing here does.
+# reader, the video editor, the listings and a machine's screen, which nothing
+# here does.
 [bundle.dynamic]
 components = [
   "account-mail",
@@ -41,6 +43,7 @@ components = [
   "feed-reader",
   "folder-window",
   "listing",
+  "machine-screen",
   "work-list",
 ]
 providers = [

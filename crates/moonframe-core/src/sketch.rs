@@ -430,6 +430,7 @@ impl<'a> Reader<'a> {
             Node::Map(_) => Sketch::block("map", None, None),
             Node::Terminal(_) => Sketch::block("terminal", None, None),
             Node::Video(_) => Sketch::block("video", None, None),
+            Node::Machine(machine) => Sketch::block("monitor", machine.width, machine.height),
             _ => return None,
         })
     }

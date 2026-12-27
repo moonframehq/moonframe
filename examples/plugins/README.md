@@ -18,6 +18,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |
+| [VMs](machines) | Simple | Your Sheprd virtual machines, each live, as an app in the activity bar. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 
 These plugins ship inside Moonframe and Simple, off by default: open

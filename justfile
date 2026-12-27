@@ -311,6 +311,10 @@ commonplace-plugin-check:
 test-t3:
     python3 -I scripts/test_t3_provider.py
 
+# The machines process provider, against a fake sheprd.
+test-machines:
+    python3 -I scripts/test_machines_provider.py
+
 # Type-check the app's Luau against types/moonframe.d.luau in strict mode;
 # an app with its own typed providers, against those types too.
 types dir="app":
@@ -494,7 +498,7 @@ release:
     gh workflow run release.yml --ref main -f expected_sha="$sha"
     gh workflow run release-apps.yml --ref main
 
-ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
+ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 test-machines rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
 
 # Run a product, or a recipe of its own justfile.
 [positional-arguments]

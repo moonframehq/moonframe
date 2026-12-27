@@ -3621,6 +3621,36 @@ export type VideoProps = {
 	[number]: string,
 }
 
+-- `ui.machine { name = "default" }`: a Sheprd virtual machine's screen,
+-- live, captured only while it shows. With `control`, clicks, drags, the
+-- wheel and (once clicked) keys and typed text go to the guest.
+export type MachineProps = {
+	class: Class?,
+	style: Style?,
+	state: string?,
+	-- The Sheprd machine's name.
+	name: string,
+	-- Another computer's machine: its host id or label (`--host`).
+	host: string?,
+	control: boolean?,
+	fit: ("contain" | "cover")?,
+	-- Frames a second at most, 0.2 to 10 (default 10).
+	fps: number?,
+	-- Sent as the stream changes, with `state` ("connecting" | "live" |
+	-- "unavailable") added, `reason` when unavailable, and `width` and
+	-- `height` (guest pixels) when live.
+	status: Data?,
+	id: string?,
+	width: number?,
+	height: number?,
+	grow: boolean?,
+	tooltip: string?,
+	context: Data?,
+	copy: string?,
+	to: string?,
+	[number]: string,
+}
+
 -- Where a `ui.map` gets its tiles. `openstreetmap`, the `carto-*` maps and
 -- the `vector-*` maps need no key; the others need the provider's API key in
 -- `key`. The `vector-*` maps are OpenFreeMap vector tiles drawn on the GPU by
@@ -3766,6 +3796,7 @@ declare ui: {
 	browser: (props: string | BrowserProps) -> Element,
 	document: (props: string | DocumentProps) -> Element,
 	video: (props: string | VideoProps) -> Element,
+	machine: (props: string | MachineProps) -> Element,
 	view: (props: string | ViewProps) -> Element,
 	luau: (props: string | LuauProps) -> Element,
 	diagram: (props: DiagramProps) -> Element,
@@ -6390,8 +6421,10 @@ type UseChatMarkdownProps = {
 	read link: any,
 	read to: string?,
 	read tooltips: { [string]: string }?,
+	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,
 	read author: string?,
@@ -7609,6 +7642,21 @@ type UseLoadingProps = {
 	read skeleton: boolean?,
 	read count: number?,
 	read widths: { number }?,
+}
+type UseMachineScreenStream = any
+type UseMachineScreenState = any
+type UseMachineScreenProps = {
+	read id: string?,
+	read name: string?,
+	read host: string?,
+	read compact: boolean?,
+	read expand: any,
+	read title: string?,
+	read control: boolean?,
+	read fps: number?,
+	read change: any,
+	read width: number?,
+	read height: number?,
 }
 type UseMailRowTag = any
 type UseMailRowProps = {
@@ -9782,6 +9830,7 @@ type UseProps = {
 	["listing-console"]: UseListingConsoleProps,
 	["listing"]: UseListingProps,
 	["loading"]: UseLoadingProps,
+	["machine-screen"]: UseMachineScreenProps,
 	["mail-row"]: UseMailRowProps,
 	["markdown-editor"]: UseMarkdownEditorProps,
 	["markdown"]: UseMarkdownProps,

@@ -75,6 +75,7 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                             || (app.inputs.any_focused(window, cx)
                                 && app.paste_keystroke(&event.keystroke, window, cx))
                             || app.terminal_keystroke(&event.keystroke, layer, window, cx)
+                            || crate::machine::keystroke(&event.keystroke, layer, window)
                             || crate::render::divider_keystroke(&event.keystroke, layer, window, cx)
                             || app.focus_keystroke(&event.keystroke, layer, window, cx)
                     },
@@ -82,6 +83,7 @@ pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
                         app.input_keystroke(&event.keystroke, window, cx)
                             || app.paste_keystroke(&event.keystroke, window, cx)
                             || app.terminal_keystroke(&event.keystroke, 0, window, cx)
+                            || crate::machine::keystroke(&event.keystroke, 0, window)
                             || crate::render::divider_keystroke(&event.keystroke, 0, window, cx)
                             || app.focus_keystroke(&event.keystroke, 0, window, cx)
                             || app.mod_keystroke(&event.keystroke, window, cx)
@@ -231,9 +233,12 @@ impl MoonframeApp {
         }
     }
 
-    /// Whether a text field or terminal has the keyboard: the keys it
-    /// types are the user's, never a layer's.
+    /// Whether a text field, terminal or controlled machine screen has the
+    /// keyboard: the keys it types are the user's, never a layer's.
     fn typing(&self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if crate::machine::typing(window) {
+            return true;
+        }
         #[cfg(feature = "terminal")]
         if self.terminals.any_focused(window) {
             return true;

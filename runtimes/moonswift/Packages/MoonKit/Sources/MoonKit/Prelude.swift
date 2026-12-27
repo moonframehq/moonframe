@@ -38,7 +38,7 @@ for kind, primary in {
 	divider = false, spacer = false, popover = false, overlay = false, input = false, line = false,
 	diagram = false, paths = false, hatch = false, map = false, list = false, revision_timeline = false,
 	text = "text", badge = "text", markdown = "text", icon = "name", image = "src",
-	terminal = "id", browser = "url", video = "source", view = "name",
+	terminal = "id", browser = "url", video = "source", view = "name", machine = "name",
 	button = "label", item = "label", region = "name", mount = "mod",
 	-- MoonSwift's own: a portable mod uses them behind `app.renderer == "swiftui"`.
 	scroll = false, grid = false, stack = false, tabs = false, split = false, form = false,
