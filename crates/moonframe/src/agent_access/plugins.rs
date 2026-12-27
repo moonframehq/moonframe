@@ -11,7 +11,7 @@ use {
     super::{WAIT, confirmed, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows, plugins::Agreed},
-        packages::plugins::{Loaded, Managed, Print, Source, SwitchedBack, managed, pick},
+        packages::plugins::{Loaded, Managed, Print, Source, managed, pick},
         paths::Folders,
         presence,
     },
@@ -34,7 +34,7 @@ const STARTS: Duration = Duration::from_secs(5);
 const MAX_ASKS: usize = 450;
 
 /// Said when a file changed between the user's answer and the load.
-const MOVED: &str = "nothing was loaded, and every plugin is on or off as before: other files changed meanwhile. `reload` a plugin that is on to ask the user about them";
+const MOVED: &str = "nothing was loaded, so the app runs what it ran before: other files changed meanwhile. Run the same command again to ask the user about them";
 
 const COMMANDS: &str = "\
 - run `turn_on`, value: a plugin's id. Turns it on; one that comes with the app and is not installed is installed first. The app asks the user first.
@@ -202,6 +202,15 @@ impl Reach {
         Ok(now)
     }
 
+    /// Whether the app runs `plugin`, which may not be what is saved: a load
+    /// can be refused after its switch was saved.
+    fn runs(&self, windows: &Windows, plugin: &Managed) -> Result<bool, String> {
+        let (layers, _) = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.layer_folders()))?;
+        let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
+        let folder = real(plugin.place(&self.own));
+        Ok(layers.into_iter().any(|layer| real(layer) == folder))
+    }
+
     fn plugins(&self) -> Result<Vec<Managed>, String> {
         let folders = &self.folders;
         managed(&self.own, &folders.bundled_plugins(), &folders.plugins_on())
@@ -290,7 +299,8 @@ fn turn_on(
     others: &Others,
 ) -> Result<String, String> {
     let title = &plugin.title;
-    if plugin.on {
+    // One that can't load is not run by trying again.
+    if plugin.on && (plugin.problem.is_some() || reach.runs(windows, plugin)?) {
         return Ok(format!("{title} is on already."));
     }
     let shipped = reach.folders.shipped();
@@ -306,9 +316,8 @@ fn turn_on(
         return Err("it changed while the user was asked: try again".to_owned());
     }
     plugin.turn(&reach.own, &shipped, true, &asks)?;
-    let back = plugin.switched_back(&reach.own);
     let agreed = others.settled(reach, plugin, Some(expected))?;
-    load(windows, reach, false, agreed, back)?;
+    load(windows, reach, false, agreed)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("{title} is on.\n{wrong}"))
 }
@@ -321,7 +330,7 @@ fn turn_off(
     others: &Others,
 ) -> Result<String, String> {
     let title = &plugin.title;
-    if !plugin.on {
+    if !plugin.on && !reach.runs(windows, plugin)? {
         return Ok(format!("{title} is off already."));
     }
     // Turning one off alone runs nothing new.
@@ -333,9 +342,8 @@ fn turn_off(
     others.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), false, &[])?;
-    let back = plugin.switched_back(&reach.own);
     let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
-    load(windows, reach, false, agreed, back)?;
+    load(windows, reach, false, agreed)?;
     Ok(format!("{title} is off. It stays installed."))
 }
 
@@ -362,7 +370,7 @@ fn reload(
     others.still(reach)?;
     plugin.allow(&reach.own, &shipped, &asks)?;
     let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
-    load(windows, reach, true, agreed, SwitchedBack::nothing())?;
+    load(windows, reach, true, agreed)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("Loaded {title} again.\n{wrong}"))
 }
@@ -385,22 +393,15 @@ fn about(asks: &[String]) -> Result<String, String> {
 
 /// Shows the plugins as they now are in every window, their files read again
 /// too if `edited`, and waits for it. Nothing loads unless what was read is
-/// what was `agreed`; else the plugin is switched `back`.
-fn load(
-    windows: &Windows,
-    reach: &Reach,
-    edited: bool,
-    agreed: Agreed,
-    back: SwitchedBack,
-) -> Result<(), String> {
+/// what was `agreed`.
+fn load(windows: &Windows, reach: &Reach, edited: bool, agreed: Agreed) -> Result<(), String> {
     let folders = reach.folders.clone();
     let (tell, told) = mpsc::channel();
     // Any window will do, should the one asked in have closed.
     windows.on(Which::Front, WAIT, move |_, _, cx| {
         cx.spawn(async move |_, cx| {
             let (own, now) = (agreed.own.clone(), agreed.files.clone());
-            let loaded =
-                crate::app::plugins::changed_by_agent(folders, edited, agreed, back, cx).await;
+            let loaded = crate::app::plugins::changed_by_agent(folders, edited, agreed, cx).await;
             if loaded {
                 keep(own, now);
             }

@@ -341,25 +341,35 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
         starts: Vec::new(),
     };
     says(&session._dirs[2].path().join("threads"), "return nonsense(");
-    // Nor does the list then say that the plugin is off, while it runs.
-    let list = || packages::plugins::managed(user, &[], &[]).unwrap();
-    let threads = packages::plugins::pick(&list(), "threads").unwrap().clone();
-    let back = threads.switched_back(user);
-    threads.turn(user, &[], false, &[]).unwrap();
-    assert!(!packages::plugins::pick(&list(), "threads").unwrap().on);
     let laid = cx.update(|cx| {
         cx.spawn(async move |cx| {
-            crate::app::plugins::changed_by_agent(folders, true, agreed, back, cx).await
+            crate::app::plugins::changed_by_agent(folders, true, agreed, cx).await
         })
     });
     assert!(!laid.await);
-    assert!(packages::plugins::pick(&list(), "threads").unwrap().on && session.runs(cx));
     let problems = |cx: &mut TestAppContext| {
         session
             .app
             .read_with(cx, |app, _| app.workspace.problems().len())
     };
     assert_eq!(problems(cx), 0);
+
+    // A switch that was saved, and then not loaded, is finished by trying
+    // again: the app runs one that is off, and then not one that is on.
+    says(
+        &session._dirs[2].path().join("threads"),
+        r#"return ui.text "hi""#,
+    );
+    for (on, command) in [(false, "turn_off"), (true, "turn_on")] {
+        packages::plugins::set_enabled(user, "local/threads", on).unwrap();
+        assert_eq!(session.runs(cx), !on);
+        let (told, _) = session.run(cx, command, "Yes");
+        assert!(told["text"].is_string(), "{command}: {told}");
+        assert_eq!(session.runs(cx), on, "{command}");
+        let (told, asked) = session.run(cx, command, "Yes");
+        let text = told["text"].as_str().unwrap();
+        assert!(text.contains("already") && !asked, "{told}");
+    }
 
     // What is behind a link can't be compared, so nothing loads.
     fs::remove_dir_all(&mine).unwrap();

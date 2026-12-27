@@ -11,10 +11,7 @@ use {
         loaded::{self, Print},
         set_enabled, set_enabled_with,
     },
-    std::{
-        path::{Path, PathBuf},
-        time::Duration,
-    },
+    std::path::{Path, PathBuf},
 };
 
 /// A plugin that is installed, or that the app ships.
@@ -182,12 +179,6 @@ impl Managed {
         }
     }
 
-    /// What puts its switch back as it was when this was read, if what
-    /// [`Self::turn`] saved does not load. Dropping it blocks.
-    pub fn switched_back(&self, own: &Path) -> SwitchedBack {
-        SwitchedBack(Some((self.clone(), own.to_owned())))
-    }
-
     /// Turns it on or off; one the app ships is installed first. `agreed` is
     /// what the user was told it asks: one that asks for more is refused.
     pub fn turn(
@@ -217,49 +208,6 @@ impl Managed {
         }
     }
 }
-
-/// Saves the switch of a plugin as it was, once dropped, unless it is
-/// [`kept`](Self::keep): what is saved must be what runs.
-#[must_use]
-pub struct SwitchedBack(Option<(Managed, PathBuf)>);
-
-impl SwitchedBack {
-    /// For a load that switches nothing.
-    pub fn nothing() -> Self {
-        Self(None)
-    }
-
-    pub fn keep(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for SwitchedBack {
-    fn drop(&mut self) {
-        let Some((plugin, own)) = self.0.take() else {
-            return;
-        };
-        let apps = match &plugin.from {
-            From::App(folder) => std::slice::from_ref(folder),
-            _ => &[],
-        };
-        // Another plugin may be changing just now.
-        let mut done = Ok(());
-        for _ in 0..SWITCH_TRIES {
-            done = set_enabled_with(&own, apps, &plugin.id, plugin.on);
-            if done.is_ok() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if let Err(problem) = done {
-            tracing::warn!("cannot switch {} back: {problem}", plugin.id);
-        }
-    }
-}
-
-/// How often switching one back is tried.
-const SWITCH_TRIES: usize = 20;
 
 /// The one of `plugins` that `asked` names, by its id, or by its title or
 /// the last part of its id where no other has that.
@@ -328,17 +276,6 @@ mod tests {
         tally.turn(&own, &[], false, &[]).unwrap();
         let after = read();
         assert!(!after[0].on && after[0].folder.is_some());
-        // What did not load is saved as it was, unless it did.
-        for (keep, on) in [(false, false), (true, true)] {
-            let back = after[0].switched_back(&own);
-            after[0].turn(&own, &[], true, &[]).unwrap();
-            if keep {
-                back.keep();
-            } else {
-                drop(back);
-            }
-            assert_eq!(read()[0].on, on);
-        }
         assert!(pick(&after, "nothing").is_err());
     }
 

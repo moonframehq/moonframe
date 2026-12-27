@@ -283,23 +283,15 @@ impl Global for ChangedByAgent {}
 
 /// Lays every window over the plugins an agent turned on or off, and reads
 /// their files again if it `edited` one; false, with nothing laid, if what was
-/// there is not what was `agreed`. The plugin is then switched `back`.
+/// there is not what was `agreed`.
 #[cfg(any(feature = "acp", feature = "chat"))]
 pub(crate) async fn changed_by_agent(
     folders: Folders,
     edited: bool,
     agreed: Agreed,
-    back: packages::plugins::SwitchedBack,
     cx: &mut AsyncApp,
 ) -> bool {
     let laid = lay_again(folders, edited, Some(agreed), cx).await;
-    if laid {
-        back.keep();
-    } else {
-        cx.background_executor()
-            .spawn(async move { drop(back) })
-            .await;
-    }
     // The list may have changed all the same.
     cx.update(|cx| cx.set_global(ChangedByAgent));
     laid
@@ -312,6 +304,12 @@ impl MoonframeApp {
     pub(crate) fn agent_plugins(&self) -> Option<Folders> {
         let may = !cfg!(feature = "sealed") && self.workspace.agents_manage_plugins();
         may.then(|| self.folders.clone())
+    }
+
+    /// The folders this window is laid over now.
+    pub(crate) fn layer_folders(&self) -> Vec<PathBuf> {
+        let layers = self.workspace.roots().layers();
+        layers.map(Path::to_owned).collect()
     }
 
     /// What is wrong with the `parts` of a plugin, and with the app's styles
