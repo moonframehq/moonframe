@@ -70,7 +70,15 @@ fn an_update_is_offered_until_later_or_the_other_choice(cx: &mut TestAppContext)
         both.len() > 1 && both.iter().all(Option::is_some),
         "{both:?}"
     );
+
+    // Later to an older one here leaves the newer one there.
     let app = window.app.clone();
+    app.update(window.cx, |app, cx| {
+        app.put_off_update(Some("1.3.0".to_owned()), cx);
+    });
+    window.settle();
+    assert_eq!(offered(&window), both);
+
     for _ in 0..2 {
         app.update(window.cx, |app, cx| app.toggle_beta_releases(cx));
         window.settle();

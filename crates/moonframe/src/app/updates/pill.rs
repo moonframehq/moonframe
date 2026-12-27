@@ -38,28 +38,39 @@ impl MoonframeApp {
     }
 
     /// Puts `version` off until a newer one is out, or with `None` offers
-    /// any again; either takes back what every main window offers.
-    pub(super) fn put_off_update(&mut self, version: Option<String>, cx: &mut Context<Self>) {
+    /// any again. Every main window takes back what it offers, but for a
+    /// version newer than the one put off.
+    pub(crate) fn put_off_update(&mut self, version: Option<String>, cx: &mut Context<Self>) {
+        let every = version.is_none();
         crate::update::later(version);
         cx.background_executor()
             .spawn(async { crate::update::keep_later() })
             .detach();
-        self.updating.offer = None;
-        cx.notify();
+        self.take_back_offer(every, cx);
         let me = self.id;
         cx.defer(move |cx| {
             for app in hub::every(cx) {
                 app.update(cx, |app, cx| {
-                    if app.id != me && app.updating.offer.take().is_some() {
-                        cx.notify();
+                    if app.id != me {
+                        app.take_back_offer(every, cx);
                     }
                 });
             }
         });
     }
 
+    /// Takes the offer back if its version is put off, or with `every`
+    /// whatever it is.
+    fn take_back_offer(&mut self, every: bool, cx: &mut Context<Self>) {
+        let taken =
+            (self.updating.offer).take_if(|held| every || crate::update::put_off(&held.version));
+        if taken.is_some() {
+            cx.notify();
+        }
+    }
+
     /// The version offered now.
-    #[cfg(test)]
+    #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn offered_update(&self) -> Option<&str> {
         Some(self.updating.offer.as_ref()?.version.as_str())
     }

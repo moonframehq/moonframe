@@ -133,6 +133,8 @@ mod text_sizes_bench;
 mod typed_command;
 #[cfg(feature = "updates")]
 mod update_pill;
+#[cfg(feature = "updates")]
+mod update_pill_bench;
 mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;
