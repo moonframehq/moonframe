@@ -1,5 +1,5 @@
 use {
-    super::{answers, freely},
+    super::{answers, freely, plugins},
     herdr_chat_protocol::{Command, Transcript},
     moonframe_providers::Editable,
     serde_json::{Value, json},
@@ -50,34 +50,8 @@ impl Rig {
 
     /// Whether a request about `tool` is answered, with `more` in it.
     fn answers_with(&self, tool: Value, more: Value) -> bool {
-        let mut call = json!({ "type": "tool", "call_id": "c", "title": "Write" });
-        call.as_object_mut()
-            .unwrap()
-            .extend(tool.as_object().unwrap().clone());
-        let mut asked = json!({
-            "id": 7, "call_id": "c", "title": "Write",
-            "options": [
-                { "id": "always", "kind": "allow_always", "name": "Always" },
-                { "id": "once", "kind": "allow_once", "name": "Yes" },
-                { "id": "no", "kind": "reject_once", "name": "No" },
-            ],
-        });
-        asked
-            .as_object_mut()
-            .unwrap()
-            .extend(more.as_object().unwrap().clone());
-        let mut whole = serde_json::to_value(Transcript::default()).unwrap();
-        whole["entries"] = json!([{ "id": 1, "kind": call }]);
-        whole["permissions"] = json!([asked]);
-        let transcript: Transcript = serde_json::from_value(whole).unwrap();
-        match answers(&transcript, &self.window, Some(&self.editable)).as_slice() {
-            [] => false,
-            [Command::Answer { option, permission }] => {
-                assert_eq!((option.as_str(), permission.0), ("once", 7));
-                true
-            },
-            other => panic!("{other:?}"),
-        }
+        let transcript = asking(tool, more);
+        answered(&answers(&transcript, &self.window, Some(&self.editable)))
     }
 
     fn answers(&self, tool: Value) -> bool {
@@ -86,6 +60,42 @@ impl Rig {
 
     fn edits(&self, path: &str) -> bool {
         self.answers(edit(path))
+    }
+}
+
+/// A transcript whose agent asks about `tool`, with `more` in the request.
+fn asking(tool: Value, more: Value) -> Transcript {
+    let mut call = json!({ "type": "tool", "call_id": "c", "title": "Write" });
+    call.as_object_mut()
+        .unwrap()
+        .extend(tool.as_object().unwrap().clone());
+    let mut asked = json!({
+        "id": 7, "call_id": "c", "title": "Write",
+        "options": [
+            { "id": "always", "kind": "allow_always", "name": "Always" },
+            { "id": "once", "kind": "allow_once", "name": "Yes" },
+            { "id": "no", "kind": "reject_once", "name": "No" },
+        ],
+    });
+    asked
+        .as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let mut whole = serde_json::to_value(Transcript::default()).unwrap();
+    whole["entries"] = json!([{ "id": 1, "kind": call }]);
+    whole["permissions"] = json!([asked]);
+    serde_json::from_value(whole).unwrap()
+}
+
+/// Whether that is answered, and then with "allow once".
+fn answered(answers: &[Command]) -> bool {
+    match answers {
+        [] => false,
+        [Command::Answer { option, permission }] => {
+            assert_eq!((option.as_str(), permission.0), ("once", 7));
+            true
+        },
+        other => panic!("{other:?}"),
     }
 }
 
@@ -411,4 +421,32 @@ fn a_mode_that_never_asks_allows_what_still_waits() {
     assert!(answered("bypassPermissions", question).is_empty());
     let always = json!({ "options": [{ "id": "a", "kind": "allow_always", "name": "Always" }] });
     assert!(answered("bypassPermissions", always).is_empty());
+}
+
+#[test]
+fn a_plugin_s_tools_go_unasked_only_where_the_user_said_so() {
+    let given = ["moonframe-app", "plugin-brain"].map(str::to_owned);
+    let asks_with = |title: &str, kind: &str, given: &[String]| {
+        let tool = json!({ "title": title, "kind": kind });
+        !answered(&plugins(&asking(tool, json!({})), given))
+    };
+    let asks = |title: &str, kind: &str| asks_with(title, kind, &given);
+    let recall = "mcp__plugin-brain__recall";
+    assert!(asks(recall, "other"));
+    moonframe_providers::mcp::trust(vec![recall.to_owned()]);
+    assert!(!asks(recall, "other"));
+    for other in [
+        "mcp__plugin-brain__wipe",
+        "mcp__plugin-brain__recall; rm -rf ~",
+        "`mcp__plugin-brain__recall`",
+        "recall",
+    ] {
+        assert!(asks(other, "other"), "{other}");
+    }
+    // A chat without the app's server may have one of its agent's own, so named.
+    assert!(asks_with(recall, "other", &given[..1]));
+    // A command's title is whatever the agent says.
+    assert!(asks(recall, "execute"));
+    moonframe_providers::mcp::trust(Vec::new());
+    assert!(asks(recall, "other"));
 }

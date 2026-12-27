@@ -45,8 +45,8 @@ impl MoonframeApp {
         }
     }
 
-    /// Follows a reload in the tools new chats are given: none takes an agent
-    /// started with others.
+    /// Follows a start or a reload in the tools chats are given: no new one
+    /// takes an agent started with others.
     pub(super) fn sweep_agents(&self) {
         crate::agent_access::tools::offered(self.workspace.agent_tools());
     }

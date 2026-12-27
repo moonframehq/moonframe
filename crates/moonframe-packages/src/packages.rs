@@ -30,6 +30,7 @@ pub(crate) mod permissions;
 pub mod plugins;
 mod replaced;
 mod source;
+pub(crate) mod unasked;
 // keep-sorted end
 
 pub use {

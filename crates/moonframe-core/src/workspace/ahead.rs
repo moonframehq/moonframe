@@ -15,6 +15,7 @@ use {
     },
     std::{
         collections::BTreeMap,
+        path::Path,
         rc::Rc,
         sync::{
             Arc,
@@ -115,6 +116,11 @@ impl ReadAhead {
 
     pub fn roots(&self) -> &Roots {
         &self.roots
+    }
+
+    /// What each file it will load from held; none where it could not be read.
+    pub fn texts(&self) -> impl Iterator<Item = (&Path, Option<&[u8]>)> {
+        self.answers.texts()
     }
 }
 

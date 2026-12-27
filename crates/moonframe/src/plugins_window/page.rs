@@ -1,5 +1,5 @@
 //! The settings a plugin brings: its own mod of the `settings` region, in
-//! place of the list. The host draws the header, with the plugin's name,
+//! place of the list, and whether agents use its tools without asking. The host draws the header, with the plugin's name,
 //! where it is from and what it reaches, so the page cannot pass for the app's.
 
 use {super::*, crate::app::window_state, moonframe_core::Titlebar, std::rc::Rc};
@@ -35,6 +35,12 @@ impl PluginsWindow {
             .map(str::to_owned)
     }
 
+    /// Whether `plugin` gives agents tools now.
+    fn gives_tools(&self, plugin: &Plugin, cx: &App) -> bool {
+        let app = self.app.as_ref().and_then(WeakEntity::upgrade);
+        app.is_some_and(|app| app.read(cx).plugin_gives_tools(&plugin.folder))
+    }
+
     /// The button in a plugin's row that opens its settings.
     pub(super) fn settings_button(
         &self,
@@ -43,7 +49,9 @@ impl PluginsWindow {
         title: &str,
         cx: &Context<Self>,
     ) -> Option<Button> {
-        self.settings_of(plugin, cx)?;
+        if self.settings_of(plugin, cx).is_none() && !self.gives_tools(plugin, cx) {
+            return None;
+        }
         let id = plugin.id.clone();
         Some(
             Button::new(("plugin-settings", index))
@@ -206,6 +214,7 @@ impl PluginsWindow {
                 .flex()
                 .flex_col()
                 .child(self.page_header(index, cx))
+                .children(self.tools_row(index, cx))
                 .child(
                     div()
                         .debug_selector(|| "plugin-page".to_owned())
@@ -247,12 +256,67 @@ impl PluginsWindow {
     fn no_page(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let why = if self.busy.is_some() {
             ""
+        } else if self.gives_tools(&self.installed[index], cx) {
+            // The row above is all there is.
+            ""
         } else if self.installed[index].enabled {
             "This plugin has no settings."
         } else {
             "Turn it on to change its settings."
         };
         div().p_6().child(Self::note(why, cx)).into_any_element()
+    }
+
+    /// Whether agents use the plugin's tools without asking, of one that gives
+    /// them any: the host's to draw, over what the plugin does.
+    fn tools_row(&self, index: usize, cx: &Context<Self>) -> Option<Div> {
+        let plugin = &self.installed[index];
+        if !self.gives_tools(plugin, cx) {
+            return None;
+        }
+        let listing = self.listing(plugin);
+        let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
+        let (id, titled) = (plugin.id.clone(), title.to_owned());
+        let label = "Let agents use its tools without asking";
+        let about = "To read and to change things, in every chat. A plugin could send what \
+                     agents pass it to a website. Tools that ask you every time still do.";
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(label)
+            .child(Self::note(about, cx));
+        let switch = div().debug_selector(|| "plugin-unasked".to_owned()).child(
+            Switch::new("plugin-unasked")
+                .checked(plugin.unasked)
+                .disabled(self.busy.is_some())
+                .accessibility_label(label)
+                .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                    this.trust_tools(id.clone(), titled.clone(), *on, cx);
+                })),
+        );
+        Some(
+            div()
+                .debug_selector(|| "plugin-tools-row".to_owned())
+                .flex_none()
+                .px_4()
+                .py_3()
+                .flex()
+                .items_center()
+                .gap_3()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(words)
+                .child(switch),
+        )
+    }
+
+    fn trust_tools(&mut self, id: String, title: String, on: bool, cx: &mut Context<Self>) {
+        self.change(id.clone(), title, None, cx, move |own, _| {
+            plugins::set_unasked(own, &id, on)
+        });
     }
 
     fn page_header(&self, index: usize, cx: &Context<Self>) -> Div {
