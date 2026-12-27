@@ -15,6 +15,8 @@ type State = {
 	seen: number?,
 	-- Counts the times the panel asked to close.
 	closed: number,
+	-- The user asked to learn from past chats: once the panel is closed.
+	learn: boolean?,
 	-- What the header was last told, not to repeat it.
 	told: string?,
 	-- The chats' titles the shell knows, by their id.
@@ -95,6 +97,8 @@ return mod<<State>> {
 		if msg == "closed" then
 			state.closed += 1
 			return state, tell(state)
+		elseif msg == "learn" then
+			state.learn = true
 		elseif type(msg) ~= "table" then
 			return state, nil
 		elseif msg.topic == "simple/chats" then
@@ -107,7 +111,14 @@ return mod<<State>> {
 			-- On closing too, for what was saved while it showed.
 			state.seen = count(state.seen)
 			state.open = open
-			return state, tell(state)
+			local sends = tell(state) or {}
+			-- Only now, as the window gives back the panel's room on closing,
+			-- and the dialog asks for its own. `learn-year` hears and clears it.
+			if state.learn and not open then
+				table.insert(sends, { to = "topic:simple/learn-open", msg = true })
+			end
+			state.learn = nil
+			return state, sends
 		elseif msg.topic == "provider/memories" then
 			latest = msg.value
 			return state, tell(state)
@@ -119,6 +130,8 @@ return mod<<State>> {
 		if not state.open then
 			return ui.row { width = 0 }
 		end
-		return memories { id = "panel", bare = true, memories = app.memories, titles = by_window(state, app), name = "Simple", closed = "closed" }
+		-- Nothing to learn from without an agent that has chats.
+		local past = app.past and app.past.apps
+		return memories { id = "panel", bare = true, memories = app.memories, titles = by_window(state, app), name = "Simple", closed = "closed", learn = if past and #past > 0 then "learn" else nil }
 	end,
 }

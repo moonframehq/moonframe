@@ -9,7 +9,9 @@
 -- one starts, prompts and ends it. Its view sees when the provider is there
 -- and when the agent answered; `simple-once` tells it so.
 
+local quiet_chat = use "quiet-chat"
 local simple_once = use "simple-once"
+local quiet: any = quiet_chat {}
 
 -- `topics`: how the user began each chat, `{ chat, title }`, in their words.
 type Props = { app: any, found: any, topics: { any }? }
@@ -110,53 +112,9 @@ local function chats_of(app: any, topics: { any }): string
 	return table.concat(lines, "\n")
 end
 
--- The choice of `picker` whose id is the first of `wanted` it offers, by
--- its whole id or, with `loose`, by a part of it.
-local function choose(picker: any, wanted: { string }, loose: boolean?): string?
-	for _, want in wanted do
-		for _, choice in (picker and picker.choices) or {} do
-			local id = string.lower(choice.id or "")
-			if id == want or (loose and string.find(id, want, 1, true)) then
-				return choice.id
-			end
-		end
-	end
-	return nil
-end
-
 local function start(app: any): { any }
-	local service = app.chat
-	if not service or service.available == false then
-		return {}
-	end
-	local agent = service.default or "claude"
-	local controls = (service.controls or {})[agent] or {}
-	-- Nobody sees this chat, so it may never act unasked, nor stop to ask:
-	-- a mode that denies what it would ask, else one that only reads. Without
-	-- one, a start with no mode would take the user's last pick, which may
-	-- allow everything, so there is no run. Claude's modes are known before
-	-- it first ran: the provider starts it with `--permission-mode plan`
-	-- (crates/moonframe-chat/src/asks.rs). Others offer theirs once they ran.
-	local mode = choose(controls.mode, { "dontask", "plan", "read-only" })
-	if not mode and agent == "claude" then
-		mode = "plan"
-	end
-	if not mode then
-		return {}
-	end
-	-- A quick model is enough for a few lines.
-	local model = choose(controls.model, { "sonnet", "haiku" }, true)
-	return { {
-		to = "provider:chat",
-		msg = {
-			start = agent,
-			cwd = CWD,
-			mode = mode,
-			settings = if model then { model = model } else nil,
-			context = BRIEF,
-			id = "ideas-start",
-		},
-	} }
+	local planned = quiet.plan(app.chat)
+	return if planned then { quiet.start(planned, CWD, BRIEF, "ideas-start") } else {}
 end
 
 -- The ideas in an answer: `{ label, prompt }`.
@@ -174,37 +132,12 @@ end
 -- What the chat came to: the ideas once it answered, `false` if it can't,
 -- nil while it works.
 local function outcome(app: any, id: string): any
-	for _, chat in (app.chat and app.chat.chats) or {} do
-		if chat.id == id then
-			if chat.status == "failed" or chat.status == "ended" then
-				return false
-			end
-			local view = chat.view
-			if not view then
-				return nil
-			end
-			-- It wants a tool, which nobody is there to allow.
-			if #(view.permissions or {}) > 0 or view.status == "failed" or view.status == "exited" then
-				return false
-			end
-			if view.status ~= "idle" then
-				return nil
-			end
-			local rows = view.rows or {}
-			for index = #rows, 1, -1 do
-				local row = rows[index]
-				if row.type == "answer" then
-					if row.streaming then
-						return nil
-					end
-					local ideas = parse(row.text or "")
-					return if #ideas > 0 then ideas else false
-				end
-			end
-			return nil
-		end
+	local text = quiet.answer(app.chat, id)
+	if not text then
+		return text
 	end
-	return nil
+	local ideas = parse(text)
+	return if #ideas > 0 then ideas else false
 end
 
 return component {
