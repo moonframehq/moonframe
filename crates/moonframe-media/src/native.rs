@@ -14,7 +14,7 @@
 //! the movies saved here and what the user gave their window or the chat (`reach.rs`); for
 //! any other, the answer is `{ media = { ask = PATHS } }`: the user has to
 //! pick them. The engine is told which file each path led to, as `real`, and
-//! opens no other there. Only what a component opened itself is saved for it.
+//! opens no other for that message. Only what a component opened itself is saved for it.
 //!
 //! With `[settings] wait = true` the engine starts at the first message
 //! rather than with the app, for one that seldom plays anything.

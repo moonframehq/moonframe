@@ -93,11 +93,10 @@ fn main() {
                         .unwrap_or_default()
                         .to_owned();
                     let token = value.get("token").and_then(Value::as_u64);
-                    let real = value.get("real").and_then(Value::as_object);
-                    for (path, real) in real.into_iter().flatten() {
-                        input::hold(path, real.as_str().unwrap_or_default());
+                    let mut message = value.get("message").unwrap_or(&value).clone();
+                    if let Some(real) = value.get("real").and_then(Value::as_object) {
+                        input::named(&mut message, real);
                     }
-                    let message = value.get("message").cloned().unwrap_or(value);
                     if sender.send(Inbox::Message(from, message, token)).is_err() {
                         return;
                     }
@@ -137,7 +136,11 @@ fn main() {
                 Inbox::Closed => closed = true,
             }
         }
-        let seeks = |message: &Value| message.get("seek").or(message.get("scrub")).is_some();
+        // One that also opens something does that, and is never skipped.
+        let seeks = |message: &Value| {
+            let has = |key: &str| message.get(key).is_some();
+            (has("seek") || has("scrub")) && !(has("open") || has("clip") || has("cut"))
+        };
         let last_seek = batch.iter().rposition(|(_, message, _)| seeks(message));
         for (index, (from, message, token)) in batch.iter().enumerate() {
             if seeks(message) && Some(index) != last_seek {

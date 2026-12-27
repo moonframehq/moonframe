@@ -68,7 +68,7 @@ impl AudioSource {
         let stream = input
             .streams()
             .best(Type::Audio)
-            .ok_or_else(|| format!("{path}: no sound"))?;
+            .ok_or_else(|| format!("{}: no sound", crate::input::path(path)))?;
         let (index, base) = (stream.index(), f64::from(stream.time_base()));
         let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
             .and_then(|context| context.decoder().audio())
