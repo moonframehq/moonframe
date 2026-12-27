@@ -271,6 +271,56 @@ class Workflow(unittest.TestCase):
         self.assertIn("--latest=false", self.job(self.PUBLISH_APPS, "promote"))
         self.assertIn("--latest=false", self.job(self.PRODUCT, "promote"))
 
+    def test_a_product_released_again_keeps_only_its_own_tag(self):
+        """The step's own commands, with a `gh` that holds a tag and a release."""
+        step = self.job(self.PRODUCT, "publish")
+        script = textwrap.dedent(re.search(r"( +repo=\$GITHUB_REPOSITORY\n(?:.*\n)*? +diff -qr dist uploaded\n)", step)[1])
+        gh = textwrap.dedent("""\
+            #!/usr/bin/env bash
+            echo "$*" >> calls
+            case "$1 $2" in
+              "release view") [[ -f release ]] && cat release ;;
+              "release delete") rm release ;;
+              "api repos/o/r/git/ref/tags/moonmap-v1.2.3") [[ -f tag ]] && cat tag ;;
+              "api repos/o/r/git/refs")
+                [[ ! -f tag && "$*" == *"ref=refs/tags/moonmap-v1.2.3"* ]] || exit 1
+                for last; do :; done
+                echo "${last#sha=}" > tag ;;
+              "release create") [[ -f tag && ! -f release && "$*" == *--verify-tag* ]] && echo true > release ;;
+              "release download") cp -R dist uploaded ;;
+              *) exit 1 ;;
+            esac
+            """)
+        for tag, release, passes, made in (
+            (None, None, True, True),
+            ("abc", None, True, False),
+            ("abc", "true", True, False),
+            # Another commit's tag, or a release already out, is left alone.
+            ("def", None, False, True),
+            ("abc", "false", False, False),
+        ):
+            with self.subTest(tag=tag, release=release), tempfile.TemporaryDirectory() as root:
+                root = Path(root)
+                (root / "gh").write_text(gh)
+                (root / "gh").chmod(0o755)
+                (root / "dist").mkdir()
+                (root / "dist/moonmap.zip").write_text("app")
+                for name, content in (("tag", tag), ("release", release)):
+                    if content:
+                        (root / name).write_text(content + "\n")
+                run = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=root, capture_output=True, text=True, env=os.environ | {
+                    "PATH": f"{root}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "RELEASE_SHA": "abc",
+                    "APP": "moonmap", "VERSION": "1.2.3"})
+                calls = (root / "calls").read_text()
+                self.assertEqual(run.returncode == 0, passes, run.stderr)
+                self.assertEqual("git/refs -X POST" in calls, made)
+                self.assertEqual((root / "tag").read_text().strip(), tag or "abc")
+                self.assertEqual("release delete" in calls, release == "true")
+                if tag == "def":
+                    self.assertNotIn("release create", calls)
+                if release == "false":
+                    self.assertEqual((root / "release").read_text(), "false\n")
+
     def test_every_app_is_verified_before_it_is_published(self):
         """The step's own command, with a `gh` that finds one file forged."""
         script = re.search(r"( +cut .*\| xargs (?:.*\\\n)+.*)\n", self.job(self.PUBLISH_APPS, "publish"))[1]
