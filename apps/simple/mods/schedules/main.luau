@@ -162,7 +162,7 @@ return mod {
 		return { data = {}, shell = {}, time = "09:00", title = "", message = "" }, send { scheduler = "refresh" }
 	end,
 
-	update = function(state: any, msg: any)
+	update = function(state: any, msg: any, props: any?)
 		if msg == "new" then
 			state.edit = not state.edit
 			state.wake = false
@@ -195,7 +195,8 @@ return mod {
 				return state, send { scheduler = "feeds", items = state.items }
 			end
 			local newest = state.data.inbox and state.data.inbox[1]
-			if was and newest and state.data.unread and (not before or before.time ~= newest.time) then
+			-- The mod itself says so, not also its page while it is open.
+			if not (props and props.shown) and was and newest and state.data.unread and (not before or before.time ~= newest.time) then
 				return state, { { to = "app:notify", msg = { id = "simple-schedule", title = "Schedules", body = "A new result is ready in Simple." } } }
 			end
 		elseif msg.msg == "title" or msg.msg == "message" or msg.msg == "time" or msg.msg == "zone" then

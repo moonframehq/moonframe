@@ -41,7 +41,8 @@ PRODUCT_TESTED = {"moonframe-html", "moonframe-html-view"}
 FLAGS = {"t3", "types", "workflows", "build", "features", "rune", "lint", "providers", "site", "guide",
          "kotlin", "aar", "swift", "planner", "ui", "mail", "moondata", "catalogue", "repository", "pi"}
 PACKAGE = {"macos", "linux", "windows"}
-# The label that has a pull request package on macOS too.
+# The label that has a pull request package on macOS too, and a bot's one
+# checked there at all.
 MACOS_LABEL = "package-macos"
 
 # File globs whose changes never affect compiled code or app bundles.
@@ -226,10 +227,11 @@ def plan(files=None, *, nightly=False, release=False):
             if name == "workflows":
                 if sub in {"package.yml", "publish-apps.yml", "release.yml", "release-app.yml", "release-apps.yml",
                            "release-product.yml"}:
-                    flags.add("planner")  # scripts/ci/test_release.py reads them.
-                if sub == "release-product.yml":
-                    package(PRODUCTS)
-                elif sub == "ci.yml":
+                    # scripts/ci/test_release.py reads them. Packages would say
+                    # nothing of what comes after them, signing and publishing,
+                    # which no pull request can run.
+                    flags.add("planner")
+                if sub == "ci.yml":
                     flags.update(FLAGS)
                     select(PRODUCTS, "ui")
                     examples.add("*")
@@ -237,7 +239,7 @@ def plan(files=None, *, nightly=False, release=False):
                     flags.add("planner")
                     select(PRODUCTS)
                     package(PRODUCTS)
-                elif sub in {"package.yml", "release.yml"}:
+                elif sub == "package.yml":
                     packages.update(PACKAGE)
                 elif sub == "supply-chain.yml":
                     audits.update(["framework", "providers"])
@@ -529,15 +531,28 @@ def api(path, query="."):
                                     f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}", "--jq", query], text=True)
 
 
+def without_macos(result):
+    """`result` without its macOS jobs, for a bot's pull request. Its code may
+    not run on our own Macs, and an organization gets five hosted ones at once,
+    which releases need: main's run checks macOS once it is merged."""
+    return {**without_packages(result, (MAC,)), "mac": False, "swift": False,
+            "products": [row for row in result["products"] if row["runner"] != MAC]}
+
+
 def for_pull_request(result):
     """What the event's pull request checks of `result`: macOS packages only
     with the label. It is read now, not from the event, whose labels a re-run
     would find as they were, and only when there are packages to decide on."""
-    fewer = without_packages(result, (MAC,))
+    bot = os.environ.get("BOT") == "true"
+    fewer = without_macos(result) if bot else without_packages(result, (MAC,))
     if fewer == result or MACOS_LABEL in api(f"issues/{os.environ['NUMBER']}/labels", ".[].name").splitlines():
         return result
-    print(f"::notice title=No macOS packages::The release after the merge builds them. To build them here, "
-          f"add the {MACOS_LABEL} label, then push or re-run all jobs.")
+    if bot:
+        print(f"::notice title=No macOS jobs::main checks macOS after the merge. To check it here, "
+              f"add the {MACOS_LABEL} label, then push or re-run all jobs.")
+    else:
+        print(f"::notice title=No macOS packages::The release after the merge builds them. To build them here, "
+              f"add the {MACOS_LABEL} label, then push or re-run all jobs.")
     return fewer
 
 
@@ -586,6 +601,7 @@ if __name__ == "__main__":
             result = for_pull_request(result)
         else:
             result = without_packages(result)
+        result.setdefault("mac", True)
         result["required"] = required_jobs(result, os.environ["EVENT"])
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             for key, value in result.items():

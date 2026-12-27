@@ -492,7 +492,7 @@ release:
     test -z "$(git status --porcelain)" || { echo "the working tree is not clean" >&2; exit 1; }
     echo "Releasing $sha"
     gh workflow run release.yml --ref main -f expected_sha="$sha"
-    gh workflow run release-apps.yml --ref main
+    gh workflow run release-apps.yml --ref main -f expected_sha="$sha"
 
 ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
 
