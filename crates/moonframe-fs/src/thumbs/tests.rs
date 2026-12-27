@@ -107,7 +107,12 @@ fn real_downsampling_preserves_aspect_ratio_and_alpha() {
     engine.replace(vec![(src_png.clone(), 200), (src_jpg.clone(), 200)]);
     let ready = wait_for_ready(&engine, 2, Duration::from_secs(5));
     assert_eq!(ready.len(), 2);
-    assert!(wakes.load(Ordering::Relaxed) >= 1);
+    // A worker wakes the window after what it made is ready, not with it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while wakes.load(Ordering::Relaxed) == 0 {
+        assert!(Instant::now() < deadline, "no wake for what is ready");
+        thread::sleep(Duration::from_millis(5));
+    }
 
     // 200 snaps to 256 bucket: 800x400 -> 256x128 (with alpha), 300x600 -> 128x256.
     assert_eq!(ready[0].0, src_png);
