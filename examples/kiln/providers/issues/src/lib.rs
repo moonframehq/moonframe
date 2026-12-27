@@ -16,8 +16,10 @@
 
 wit_bindgen::generate!({ path: "wit/provider.wit", world: "provider" });
 
-use std::cell::RefCell;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    cell::RefCell,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde_json::{Map, Value, json};
 
@@ -27,7 +29,8 @@ const PROGRESS: usize = 2;
 const DONE: usize = 3;
 /// Issues in each column at launch.
 const START: [usize; 4] = [64, 122, 38, 231];
-/// Cards published of each column, and how deep the agents reach.
+/// Cards published of each column, where the agents work, and how deep they
+/// reach into Todo.
 const CARDS: usize = 16;
 const REACH: usize = 9;
 /// Finished issues kept.
@@ -175,18 +178,19 @@ impl State {
     }
 
     /// A little work on the issues in progress, then one picked up or one
-    /// finished, in turn.
+    /// finished, in turn. None is picked up while too many are in progress.
     fn advance(&mut self) {
         self.ticks += 1;
         for _ in 0..2 {
-            let index = self.random.below(REACH);
+            let index = self.random.below(CARDS);
             let more = self.random.below(5);
             if let Some(issue) = self.columns[PROGRESS].get_mut(index) {
                 issue.phase = (issue.phase + 1).min(PHASES.len() - 1);
                 issue.sandboxes = (issue.sandboxes + more).saturating_sub(2).max(1);
             }
         }
-        if self.ticks.is_multiple_of(2) {
+        let room = self.columns[PROGRESS].len() <= START[PROGRESS];
+        if room && self.ticks.is_multiple_of(2) {
             let index = self.random.below(REACH.min(self.columns[TODO].len()));
             self.shift(TODO, index, PROGRESS);
             let issue = self.issue();
@@ -324,6 +328,17 @@ mod tests {
         assert_eq!(state.columns[TODO].len(), START[TODO]);
         assert!(state.columns[DONE].len() > START[DONE]);
         assert!(state.columns[PROGRESS].len().abs_diff(START[PROGRESS]) < 20);
+    }
+
+    #[test]
+    fn progress_stays_level_however_long_it_runs() {
+        let mut state = State::new(7);
+        for _ in 0..30_000 {
+            state.advance();
+            let progress = state.columns[PROGRESS].len();
+            assert!(progress.abs_diff(START[PROGRESS]) < 8, "{progress}");
+        }
+        assert_eq!(state.columns[TODO].len(), START[TODO]);
     }
 
     #[test]

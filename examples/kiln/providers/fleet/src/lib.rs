@@ -1,10 +1,10 @@
 //! Kiln's sandboxes: SAMPLE data, simulated here. About 125 sandboxes a
 //! second are created, start within half a second, run for a few seconds and
-//! go, each in a slot of a grid of 1,000.
+//! go, each in a slot of a grid of 1,000. One in 500 fails.
 //!
 //! Publishes `app.fleet`:
 //!   live       false while the view is paused on a moment
-//!   can_back   whether an earlier moment is kept
+//!   can_back, can_forward   whether the moments a step crosses are kept
 //!   at         the moment shown, seconds since 1970
 //!   range      seconds the figures cover: 60, 300 or 900
 //!   active, starting, running, stopping, created, stopped, failed   counts
@@ -12,6 +12,7 @@
 //!   concurrent, total   curves over the range, oldest first
 //!   seconds    created in each of the last seconds
 //!   buckets    { start, step, values }: created per `step` seconds
+//!   kept       how many stopped sandboxes `rows` can hold or find
 //!   columns    squares in a row of the grid
 //!   cells      one letter per slot: `.` empty, `n` just created,
 //!              `t` `s` starting, `a` to `d` running, `x` `y` stopping
@@ -52,8 +53,12 @@ const ROWS: usize = 14;
 /// Unfiltered, the table lists one in this many: at 125 a second the newest
 /// fourteen would all still be starting.
 const ONE_IN: usize = 9;
-/// Sandboxes remembered once gone.
+/// Stopped sandboxes remembered: about three seconds of them.
 const ENDED: usize = 400;
+/// One sandbox in this many fails, and failed ones are remembered for the
+/// longest range.
+const FAILS: f64 = 500.0;
+const FAILED_FOR: i64 = 900;
 /// A longer sleep than this starts the simulation over.
 const GAP: f64 = 3.0;
 
@@ -82,6 +87,7 @@ enum Status {
     Running,
     Stopping,
     Stopped,
+    Failed,
 }
 
 impl Status {
@@ -91,6 +97,7 @@ impl Status {
             Status::Running => "running",
             Status::Stopping => "stopping",
             Status::Stopped => "stopped",
+            Status::Failed => "failed",
         }
     }
 }
@@ -102,13 +109,19 @@ struct Sandbox {
     ready: f64,
     stop: f64,
     gone: f64,
+    /// Ends by failing, all at once, rather than by stopping.
+    fails: bool,
     shade: u8,
 }
 
 impl Sandbox {
     fn status(&self, now: f64) -> Status {
         if now >= self.gone {
-            return Status::Stopped;
+            return if self.fails {
+                Status::Failed
+            } else {
+                Status::Stopped
+            };
         }
         if now >= self.stop {
             return Status::Stopping;
@@ -131,11 +144,9 @@ impl Sandbox {
         }
     }
 
-    fn matches(&self, now: f64, filter: &str, query: &str) -> bool {
-        if filter != "all" && self.status(now).name() != filter {
-            return false;
-        }
-        query.is_empty() || name(self.id).contains(query)
+    /// Whether it failed in the `range` seconds before `now`.
+    fn failed_within(&self, now: f64, range: i64) -> bool {
+        self.status(now) == Status::Failed && self.gone > now - range as f64
     }
 
     fn row(&self, now: f64) -> Value {
@@ -175,6 +186,13 @@ struct Moment {
 struct Paused {
     moment: Rc<Moment>,
     history: History,
+}
+
+/// Which way a step can go from the moment shown.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Steps {
+    back: bool,
+    forward: bool,
 }
 
 /// What was counted over time, for the curves and bars.
@@ -224,6 +242,8 @@ struct State {
     now: f64,
     slots: Vec<Option<Sandbox>>,
     ended: VecDeque<Sandbox>,
+    /// Those that failed, newest first.
+    failures: VecDeque<Sandbox>,
     /// Created each second, on average.
     rate: f64,
     owed: f64,
@@ -237,6 +257,8 @@ struct State {
     pick: Option<u32>,
     /// The sandboxes listed, chosen once a second so rows can be read.
     listed: Vec<u32>,
+    /// The steps out of the pause last published.
+    told: Steps,
 }
 
 thread_local! {
@@ -291,6 +313,7 @@ impl State {
             now: now - 40.0,
             slots: vec![None; SLOTS],
             ended: VecDeque::new(),
+            failures: VecDeque::new(),
             rate: 125.0,
             owed: 0.0,
             history: History {
@@ -317,7 +340,19 @@ impl State {
             query: String::new(),
             pick: None,
             listed: Vec::new(),
+            told: Steps::default(),
         };
+        for ago in (40..FAILED_FOR).rev() {
+            if state.random.next() * FAILS < rate_before(ago as f64) {
+                let mut sandbox = state.create(0.0);
+                let age = sandbox.stop;
+                let gone = now - ago as f64;
+                sandbox.created = gone - age;
+                sandbox.ready += sandbox.created;
+                (sandbox.stop, sandbox.gone, sandbox.fails) = (gone, gone, true);
+                state.failures.push_front(sandbox);
+            }
+        }
         // Forty seconds unseen fill the grid; the made-up history has them.
         while state.now + TICK < now {
             let next = state.now + TICK;
@@ -360,6 +395,7 @@ impl State {
             *last = count;
         }
         if second_of(now) == before {
+            self.refill();
             return;
         }
         let moment = Rc::new(self.moment(true));
@@ -375,11 +411,24 @@ impl State {
         let elapsed = now - self.now;
         for slot in &mut self.slots {
             if let Some(sandbox) = slot.filter(|sandbox| now >= sandbox.gone) {
-                self.ended.push_front(sandbox);
+                let ended = if sandbox.fails {
+                    &mut self.failures
+                } else {
+                    &mut self.ended
+                };
+                ended.push_front(sandbox);
                 *slot = None;
             }
         }
         self.ended.truncate(ENDED);
+        let oldest = now - FAILED_FOR as f64;
+        while self
+            .failures
+            .back()
+            .is_some_and(|sandbox| sandbox.gone <= oldest)
+        {
+            self.failures.pop_back();
+        }
         self.rate += (125.0 - self.rate) * 0.02 + self.random.between(-1.5, 1.5);
         self.owed += self.rate * elapsed * self.random.between(0.8, 1.2);
         let mut slot = 0;
@@ -416,12 +465,19 @@ impl State {
             x if x < 0.95 => b'c',
             _ => b'd',
         };
+        let fails = self.random.next() * FAILS < 1.0;
+        let stopping = self.random.between(0.15, 0.36);
         Sandbox {
             id: (self.random.next() * f64::from(u32::MAX)) as u32,
             created,
             ready,
             stop,
-            gone: stop + self.random.between(0.15, 0.36),
+            gone: if fails {
+                stop
+            } else {
+                stop + stopping
+            },
+            fails,
             shade,
         }
     }
@@ -458,28 +514,67 @@ impl State {
         }
     }
 
+    /// Every sandbox known, in no order.
+    fn known(&self) -> impl Iterator<Item = &Sandbox> {
+        let live = self.slots.iter().flatten();
+        live.chain(&self.ended).chain(&self.failures)
+    }
+
     /// Every sandbox known, newest first.
     fn newest(&self) -> Vec<Sandbox> {
-        let mut all: Vec<Sandbox> = self
-            .slots
-            .iter()
-            .flatten()
-            .chain(&self.ended)
-            .copied()
-            .collect();
+        let mut all: Vec<Sandbox> = self.known().copied().collect();
         all.sort_by(|a, b| b.created.total_cmp(&a.created));
         all
+    }
+
+    /// Whether the table, narrowed as it is, lists `sandbox` at `now`.
+    fn lists(&self, sandbox: &Sandbox, now: f64) -> bool {
+        let filtered = match self.filter.as_str() {
+            "all" => true,
+            // As many as are counted.
+            "failed" => sandbox.failed_within(now, self.range),
+            filter => sandbox.status(now).name() == filter,
+        };
+        filtered && (self.query.is_empty() || name(sandbox.id).contains(&self.query))
     }
 
     fn choose(&mut self) {
         self.listed = self
             .newest()
             .iter()
-            .filter(|sandbox| sandbox.matches(self.now, &self.filter, &self.query))
+            .filter(|sandbox| self.lists(sandbox, self.now))
             .step_by(self.every())
             .take(ROWS)
             .map(|sandbox| sandbox.id)
             .collect();
+    }
+
+    /// Between two choices, replaces the rows whose status is no longer the
+    /// one asked for: sandboxes start and stop in less than a second.
+    fn refill(&mut self) {
+        if self.filter == "all" || self.paused.is_some() {
+            return;
+        }
+        let newest = self.newest();
+        let fits: Vec<&Sandbox> = newest
+            .iter()
+            .filter(|sandbox| self.lists(sandbox, self.now))
+            .collect();
+        let stay = |sandbox: &&Sandbox| self.listed.contains(&sandbox.id);
+        let mut room = ROWS.saturating_sub(fits.iter().copied().filter(stay).count());
+        let listed = fits
+            .iter()
+            .filter(|sandbox| {
+                if stay(sandbox) {
+                    return true;
+                }
+                let fills = room > 0;
+                room = room.saturating_sub(1);
+                fills
+            })
+            .map(|sandbox| sandbox.id)
+            .collect();
+        self.listed = listed;
     }
 
     fn every(&self) -> usize {
@@ -490,11 +585,7 @@ impl State {
     }
 
     fn find(&self, id: u32) -> Option<&Sandbox> {
-        self.slots
-            .iter()
-            .flatten()
-            .chain(&self.ended)
-            .find(|sandbox| sandbox.id == id)
+        self.known().find(|sandbox| sandbox.id == id)
     }
 
     fn out(&self) -> String {
@@ -502,12 +593,13 @@ impl State {
             let rows = moment
                 .sandboxes
                 .iter()
-                .filter(|sandbox| sandbox.matches(moment.now, &self.filter, &self.query))
+                .filter(|sandbox| self.lists(sandbox, moment.now))
                 .step_by(self.every())
                 .take(ROWS)
                 .map(|sandbox| sandbox.row(moment.now))
                 .collect();
-            return self.shape(moment, history, rows);
+            let failed = self.failed(moment.sandboxes.iter(), moment.now);
+            return self.shape(moment, history, failed, rows);
         }
         let rows = self
             .listed
@@ -515,10 +607,18 @@ impl State {
             .filter_map(|id| self.find(*id))
             .map(|sandbox| sandbox.row(self.now))
             .collect();
-        self.shape(&self.moment(false), &self.history, rows)
+        let failed = self.failed(self.failures.iter(), self.now);
+        self.shape(&self.moment(false), &self.history, failed, rows)
     }
 
-    fn shape(&self, moment: &Moment, history: &History, rows: Vec<Value>) -> String {
+    /// How many of `sandboxes` failed in the range up to `now`.
+    fn failed<'a>(&self, sandboxes: impl Iterator<Item = &'a Sandbox>, now: f64) -> usize {
+        sandboxes
+            .filter(|sandbox| sandbox.failed_within(now, self.range))
+            .count()
+    }
+
+    fn shape(&self, moment: &Moment, history: &History, failed: usize, rows: Vec<Value>) -> String {
         let active = moment.starting + moment.running + moment.stopping;
         let end = bucket_of(moment.now);
         let count = (self.range / BUCKET) as usize;
@@ -554,7 +654,8 @@ impl State {
             .and_then(|id| moment.ids.iter().position(|slot| *slot == id));
         json!({
             "live": self.paused.is_none(),
-            "can_back": self.place() > 0,
+            "can_back": self.steps().back,
+            "can_forward": self.steps().forward,
             "at": moment.now.floor(),
             "range": self.range,
             "active": active,
@@ -562,8 +663,9 @@ impl State {
             "running": moment.running,
             "stopping": moment.stopping,
             "created": total,
-            "stopped": (total as usize).saturating_sub(active),
-            "failed": 0,
+            "stopped": (total as usize).saturating_sub(active + failed),
+            "failed": failed,
+            "kept": ENDED,
             "rate": seconds.last(),
             "peak": seconds.iter().max(),
             "concurrent": thin(&concurrent),
@@ -594,6 +696,21 @@ impl State {
             .partition_point(|moment| moment.now < paused.moment.now)
     }
 
+    fn steps(&self) -> Steps {
+        let place = self.place();
+        let forward = self.paused.as_ref().is_some_and(|paused| {
+            // Paused for longer than moments are kept, the next ones are gone
+            // and a step would leap over them.
+            self.moments
+                .get(place)
+                .is_none_or(|next| next.now - paused.moment.now < 2.0)
+        });
+        Steps {
+            back: place > 0,
+            forward,
+        }
+    }
+
     /// Pauses the view on `moment`, with the counts that led to it.
     fn hold(&mut self, moment: Rc<Moment>) {
         self.paused = Some(Paused {
@@ -616,7 +733,7 @@ impl State {
                     self.hold(self.moments[place.saturating_sub(STEP)].clone());
                 }
             },
-            Some("forward") if self.paused.is_some() => {
+            Some("forward") if self.steps().forward => {
                 match self.moments.get(self.place() + STEP).cloned() {
                     Some(moment) => self.hold(moment),
                     None => self.paused = None,
@@ -648,14 +765,28 @@ impl State {
                 .flatten()
                 .filter(|sandbox| sandbox.id == id)
             {
+                sandbox.fails = false;
                 sandbox.ready = sandbox.ready.min(now);
                 sandbox.stop = sandbox.stop.min(now);
-                sandbox.gone = sandbox.gone.min(now + 0.6);
+                sandbox.gone = now + 0.6;
             }
             // The row stays while it goes.
             return;
         }
         self.choose();
+    }
+
+    /// What to publish now. Paused, the view stays as it is and draws
+    /// nothing, but for the steps that come and go as moments are let go.
+    fn tick(&mut self, now: f64) -> Option<String> {
+        self.advance(now);
+        let still = self.paused.is_some() && self.steps() == self.told;
+        (!still).then(|| self.publish())
+    }
+
+    fn publish(&mut self) -> String {
+        self.told = self.steps();
+        self.out()
     }
 }
 
@@ -680,9 +811,7 @@ impl Guest for Fleet {
     fn tick() -> Option<String> {
         STATE.with_borrow_mut(|state| {
             let state = state.as_mut()?;
-            state.advance(clock());
-            // Paused, the view stays as it is and draws nothing.
-            state.paused.is_none().then(|| state.out())
+            state.tick(clock())
         })
     }
 
@@ -693,7 +822,7 @@ impl Guest for Fleet {
             if let Ok(message) = serde_json::from_str::<Value>(&message) {
                 state.receive(&message);
             }
-            Some(state.out())
+            Some(state.publish())
         })
     }
 }
@@ -701,127 +830,4 @@ impl Guest for Fleet {
 export!(Fleet);
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const START: f64 = 1_800_000_000.0;
-
-    fn fleet(seconds: usize) -> State {
-        let mut state = State::new(START);
-        for tick in 1..=seconds * 4 {
-            state.advance(START + tick as f64 * TICK);
-        }
-        state
-    }
-
-    fn shown(state: &State) -> Value {
-        serde_json::from_str(&state.out()).unwrap()
-    }
-
-    #[test]
-    fn the_cells_agree_with_the_counts() {
-        let state = fleet(20);
-        let out = shown(&state);
-        let cells = out["cells"].as_str().unwrap();
-        let taken = cells.chars().filter(|cell| *cell != '.').count();
-        assert_eq!(cells.len(), SLOTS);
-        assert_eq!(out["active"], taken);
-        assert!((600..SLOTS).contains(&taken), "{taken} sandboxes");
-    }
-
-    #[test]
-    fn a_late_tick_spreads_over_the_seconds_it_missed() {
-        let mut state = fleet(20);
-        state.advance(START + 22.5);
-        assert!(shown(&state)["peak"].as_u64().unwrap() < 200);
-    }
-
-    #[test]
-    fn pausing_holds_a_moment_and_forward_returns_to_now() {
-        let mut state = fleet(30);
-        state.receive(&json!("back"));
-        let then = shown(&state);
-        assert_eq!(then["live"], false);
-        state.advance(START + 31.0);
-        assert_eq!(shown(&state)["cells"], then["cells"]);
-        state.receive(&json!("back"));
-        assert!(shown(&state)["at"].as_f64() < then["at"].as_f64());
-        for _ in 0..3 {
-            state.receive(&json!("forward"));
-        }
-        assert_eq!(shown(&state)["live"], true);
-    }
-
-    #[test]
-    fn a_pause_shows_the_same_however_long_it_lasts() {
-        let mut state = fleet(20);
-        state.receive(&json!({ "range": 900 }));
-        state.receive(&json!("pause"));
-        // `can_back` alone may change: the moments before it are let go.
-        let shown = |state: &State| {
-            let mut out = shown(state);
-            out["can_back"].take();
-            out
-        };
-        let then = shown(&state);
-        for tick in 1..=(REWIND + 300) * 4 {
-            state.advance(START + 20.0 + tick as f64 * TICK);
-        }
-        assert_eq!(shown(&state), then);
-        assert_eq!(state.place(), 0);
-        state.receive(&json!("back"));
-        assert_eq!(shown(&state), then);
-        // The computer slept.
-        state.advance(START + 9_000.0);
-        assert_eq!(shown(&state), then);
-        state.receive(&json!("pause"));
-        assert_eq!(shown(&state)["live"], true);
-    }
-
-    #[test]
-    fn a_pause_finds_every_sandbox_in_the_grid() {
-        let mut state = fleet(20);
-        state.receive(&json!("pause"));
-        let ids: Vec<u32> = state
-            .slots
-            .iter()
-            .flatten()
-            .map(|sandbox| sandbox.id)
-            .collect();
-        for id in ids {
-            state.receive(&json!({ "msg": "query", "value": name(id) }));
-            assert_eq!(shown(&state)["rows"][0]["id"], name(id));
-        }
-    }
-
-    #[test]
-    fn rows_follow_the_filter_and_a_stopped_one_goes() {
-        let mut state = fleet(20);
-        state.receive(&json!({ "filter": "running" }));
-        let out = shown(&state);
-        let rows = out["rows"].as_array().unwrap();
-        assert!(rows.iter().all(|row| row["status"] == "running"));
-        let id = rows[0]["id"].clone();
-        state.receive(&json!({ "msg": "query", "value": id }));
-        assert_eq!(shown(&state)["rows"].as_array().unwrap().len(), 1);
-        state.receive(&json!({ "pick": id }));
-        assert!(shown(&state)["picked"].is_u64());
-        state.receive(&json!({ "stop": id }));
-        assert_eq!(shown(&state)["rows"][0]["status"], "stopping");
-        state.advance(START + 21.0);
-        assert!(shown(&state)["picked"].is_null());
-    }
-
-    #[test]
-    fn every_range_fits_a_hundred_bars_or_so() {
-        let mut state = fleet(5);
-        for range in [60, 300, 900] {
-            state.receive(&json!({ "range": range }));
-            let out = shown(&state);
-            let bars = out["buckets"]["values"].as_array().unwrap();
-            let sum: u64 = bars.iter().filter_map(Value::as_u64).sum();
-            assert!(bars.len() <= 101, "{} bars", bars.len());
-            assert_eq!(out["created"], sum);
-        }
-    }
-}
+mod tests;

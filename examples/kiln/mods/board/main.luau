@@ -189,7 +189,7 @@ return mod {
 
 		-- Three columns fill the half; a fourth is reached by scrolling.
 		local whole = app.window.width or 1720
-		local half = whole - whole // 2
+		local half = math.max(660, whole - whole // 2)
 		local width = math.max(220, math.floor((half - 33 - 24) / 3))
 		local lanes: { Element } = {}
 		for _, id in shown.columns do

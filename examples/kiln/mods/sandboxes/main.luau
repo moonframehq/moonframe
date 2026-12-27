@@ -13,6 +13,8 @@ type State = { open: boolean }
 
 local FLEET = "provider:fleet"
 local MARGIN = 16
+-- The least a half is laid out in; the shell scrolls sideways under two.
+local HALF = 660
 
 local LOOKS = {
 	["."] = { color = "#1d1d1a" },
@@ -47,6 +49,7 @@ local STATUSES: { [string]: { label: string, color: string } } = {
 	running = { label = "Running", color = "#7fa9f5" },
 	stopping = { label = "Stopping", color = "muted-foreground" },
 	stopped = { label = "Stopped", color = "muted-foreground" },
+	failed = { label = "Failed", color = "danger" },
 }
 
 local function time(at: number, seconds: boolean?): string
@@ -107,7 +110,7 @@ local function header(state: State, fleet: any, range: any, wider: any)
 				shrink = false,
 				tool("rewind", "Back 5 seconds", "back", fleet.can_back),
 				tool(if fleet.live then "pause" else "play", if fleet.live then "Pause" else "Go on", "pause", true),
-				tool("fast-forward", "Forward 5 seconds", "forward", not fleet.live),
+				tool("fast-forward", "Forward 5 seconds", "forward", fleet.can_forward),
 			},
 			ui.popover {
 				open = state.open,
@@ -147,7 +150,7 @@ local function header(state: State, fleet: any, range: any, wider: any)
 	}
 end
 
-local function stat(label: string, value: number, note: string, chart: Element, width: number)
+local function stat(label: string, value: number, note: string, chart: Element | false, width: number)
 	return ui.row {
 		class = "stat",
 		width = width,
@@ -208,7 +211,7 @@ local function filters(fleet: any, width: number)
 		})
 	end
 	local search = search_field { id = "search", placeholder = "Search sandboxes…", change = "query", to = FLEET, icon = true, grow = true }
-	local row = { shrink = false, align = "center", style = { gap = 7 } } :: any
+	local row = { shrink = false, align = "center", wrap = true, style = { gap = 7 } } :: any
 	-- Beside the filters where there is room, else above them.
 	if width < 860 then
 		for index, chip in chips do
@@ -262,7 +265,7 @@ local function listing(fleet: any, width: number)
 	}
 	for _, row in fleet.rows do
 		local status = STATUSES[row.status] or STATUSES.stopped
-		local here = row.status ~= "stopped"
+		local here = row.status ~= "stopped" and row.status ~= "failed"
 		table.insert(rows, table_row(
 			{ class = "sandbox", height = 38, shrink = false, align = "center", selected = fleet.pick == row.id },
 			width,
@@ -287,6 +290,16 @@ local function listing(fleet: any, width: number)
 	end
 	if #fleet.rows == 0 then
 		table.insert(rows, ui.row { height = 72, shrink = false, align = "center", justify = "center", ui.text { "No sandboxes match", tone = "muted" } })
+	end
+	-- Far more have stopped than are kept to list or to find.
+	if fleet.filter == "stopped" or fleet.query ~= "" then
+		table.insert(rows, ui.row {
+			class = "sandbox-note",
+			height = 34,
+			shrink = false,
+			align = "center",
+			ui.text { `Of the stopped sandboxes, only the last {ui.number(fleet.kept)} are listed`, tone = "muted", size = 12 },
+		})
 	end
 	return ui.column { class = "card", shrink = false, table.unpack(rows) }
 end
@@ -320,6 +333,7 @@ return mod {
 		[".sandbox"] = { padding = { 0, 16 }, gap = 0, border = "bottom", border_color = "border/60" },
 		[".sandbox:hover"] = { background = "foreground/3" },
 		[".sandbox:selected"] = { background = "accent/14" },
+		[".sandbox-note"] = { padding = { 0, 16 } },
 		[".tile"] = { border = "all", border_color = "border", radius = 6, color = "muted-foreground" },
 		[".mono"] = { font = "mono", size = 12.5 },
 		[".action"] = { radius = 5, color = "muted-foreground" },
@@ -356,9 +370,14 @@ return mod {
 		end
 
 		-- Everything is laid out in pixels from the window's width.
-		local width = (app.window.width or 1720) // 2 - 2 * MARGIN
+		local width = math.max(HALF, (app.window.width or 1720) // 2) - 2 * MARGIN
 		local third = math.floor((width - 24) / 3)
-		local chart = math.max(60, third - 180)
+		-- No chart where the words need all the room.
+		local room = third - 180
+		local chart = math.max(60, room)
+		local function beside(drawn: Element): Element | false
+			return room >= 40 and drawn
+		end
 		-- Half pixels are whole ones on a Retina display.
 		local pitch = math.floor((width - 32) / fleet.columns * 2) / 2
 
@@ -374,9 +393,9 @@ return mod {
 				ui.row {
 					shrink = false,
 					style = { gap = 12 },
-					stat("Concurrent sandboxes", fleet.active, `{fleet.running} running · {fleet.starting} starting`, curve(fleet.concurrent, chart), third),
-					stat("Sandboxes created", fleet.created, range.words, curve(fleet.total, chart), third),
-					stat("Created per second", fleet.rate, `{if fleet.live then "Right now" else "Then"} · peak {fleet.peak}`, second_bars(fleet.seconds, chart), third),
+					stat("Concurrent sandboxes", fleet.active, `{fleet.running} running · {fleet.starting} starting`, beside(curve(fleet.concurrent, chart)), third),
+					stat("Sandboxes created", fleet.created, range.words, beside(curve(fleet.total, chart)), third),
+					stat("Created per second", fleet.rate, `{if fleet.live then "Right now" else "Then"} · peak {fleet.peak}`, beside(second_bars(fleet.seconds, chart)), third),
 				},
 				ui.column {
 					class = "card",

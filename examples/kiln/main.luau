@@ -24,8 +24,11 @@ local MENUS: { { title: string, items: { any } } } = {
 	} },
 }
 
+-- The least a half is laid out in, as the two mods know too.
+local HALF = 660
+
 return mod {
-	window = { titlebar = "hidden", traffic_lights = { x = 18, y = 14 }, size = { width = 1720, height = 1040 } },
+	window = { titlebar = "hidden", traffic_lights = { x = 18, y = 14 }, size = { width = 1720, height = 1040 }, min_size = { width = 960, height = 600 } },
 
 	about = {
 		version = "0.1",
@@ -37,13 +40,21 @@ return mod {
 	menus = MENUS,
 
 	view = function(_, app)
-		local half = (app.window.width or 1720) // 2
+		local whole = app.window.width or 1720
+		local half = math.max(HALF, whole // 2)
 		return ui.row {
 			grow = true,
 			gap = "none",
 			class = "window",
-			ui.column { width = half, shrink = false, gap = "none", ui.mount "sandboxes" },
-			ui.column { grow = true, gap = "none", class = "board-half", ui.mount "board" },
+			-- In a small or zoomed window the board is reached by scrolling.
+			ui.row {
+				grow = true,
+				gap = "none",
+				scroll = "x",
+				scrollbar = false,
+				ui.column { width = half, shrink = false, gap = "none", ui.mount "sandboxes" },
+				ui.column { width = math.max(HALF, whole - half), shrink = false, gap = "none", class = "board-half", ui.mount "board" },
+			},
 			-- Send feedback (the built-in mods/feedback): ask an agent to change this app.
 			ui.row { class = "feedback-corner", float = { at = "bottom-right", inset = 20 }, ui.mount "feedback" },
 		}

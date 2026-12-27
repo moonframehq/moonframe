@@ -47,6 +47,8 @@ return component {
 	build = function(props: Props)
 		local pitch, columns = props.pitch, props.columns
 		local gap = props.gap or 3
+		-- `ui.cells` draws squares of a pixel and up.
+		local size = math.max(1, pitch - gap)
 		local picked = props.picked
 		return ui.column {
 			gap = "none",
@@ -54,9 +56,9 @@ return component {
 			ui.cells {
 				cells = props.cells,
 				columns = columns,
-				size = pitch - gap,
+				size = size,
 				gap = gap,
-				radius = (pitch - gap) * 0.24,
+				radius = size * 0.24,
 				looks = props.looks,
 			},
 			picked and ui.row {
