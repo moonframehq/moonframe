@@ -51,6 +51,9 @@ const REST: Duration = Duration::from_secs(3);
 /// is stale this often even when nothing is written here: one that was cut off
 /// shows as ended, and Sheprd is asked again.
 const WORKING: Duration = Duration::from_secs(120);
+/// Without any session on other computers, Sheprd is asked again twice as
+/// late each time, up to this many times: one may connect while the map shows.
+const DOUBLED: u32 = 4;
 /// The longest string of a board: views take 1 MiB in one.
 const PART: usize = 900 << 10;
 
@@ -168,12 +171,21 @@ fn serve(
     let mut stale = 0_u64;
     let mut looked = Instant::now();
     let mut working = false;
+    // The days last asked for, and the times Sheprd told of no one since.
+    let mut asked = (DAYS, Instant::now(), 0_u32);
     // When to say that something changed.
     let mut due: Option<Instant> = None;
     loop {
         let waits = due.or_else(|| {
             let waiting = lookers.iter().any(|looker| !looker.told);
-            ((working || peers.any()) && waiting).then(|| looked + WORKING)
+            let (_, last, times) = asked;
+            waiting.then(|| {
+                if working || peers.any() {
+                    looked + WORKING
+                } else {
+                    last + peers.every() * 2_u32.pow(times.min(DOUBLED))
+                }
+            })
         });
         let next = match waits {
             Some(at) => match heard.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -233,6 +245,13 @@ fn serve(
                     told: false,
                 });
                 peers.look(days, &changes);
+                asked = (days, Instant::now(), 0);
+            },
+            // Nothing here changed: only the others may have.
+            None if due.is_none() && !working && !peers.any() => {
+                let (days, _, times) = asked;
+                peers.look(days, &changes);
+                asked = (days, Instant::now(), times + 1);
             },
             // It is time to tell.
             None => {

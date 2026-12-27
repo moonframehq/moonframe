@@ -139,6 +139,8 @@ impl AgentMapView {
             self.waiting = Some(board);
             return;
         }
+        // One that waited is older than this.
+        self.waiting = None;
         // What each was drawn at, by id, as indexes are another board's.
         let was = self.stage.layout.before(&self.stage.board);
         let drawn = self.stage.drawn();

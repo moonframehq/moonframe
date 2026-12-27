@@ -15,8 +15,9 @@ use {
 
 const WAIT: Duration = Duration::from_secs(20);
 const MOST: u64 = 16 << 20;
-/// Sheprd hears from the others about this often: asking sooner tells nothing.
-const REST: Duration = Duration::from_secs(60);
+/// How often to ask. Sheprd hears from the others about twice as often: asking
+/// sooner than that tells nothing.
+const EVERY: Duration = Duration::from_secs(120);
 /// Word this old no longer says that a session goes on.
 const OLD: i64 = 10 * 60_000;
 
@@ -60,6 +61,7 @@ type Ask = Arc<dyn Fn(i64) -> Option<Vec<Peer>> + Send + Sync>;
 
 pub(crate) struct Peers {
     ask: Ask,
+    every: Duration,
     asking: bool,
     asked: Option<Instant>,
     found: Vec<Peer>,
@@ -69,7 +71,7 @@ pub(crate) struct Peers {
 
 impl Peers {
     pub(crate) fn sheprd() -> Self {
-        Self::new(Arc::new(|days| {
+        let ask: Ask = Arc::new(|days| {
             // It may have been installed since.
             let program = sheprd::find()?;
             let days = days.to_string();
@@ -78,12 +80,14 @@ impl Peers {
                 .and_then(|text| parse(&text))
                 .inspect_err(|error| tracing::debug!("runs: no other computers: {error}"))
                 .ok()
-        }))
+        });
+        Self::new(ask, EVERY)
     }
 
-    pub(crate) fn new(ask: Ask) -> Self {
+    pub(crate) fn new(ask: Ask, every: Duration) -> Self {
         Self {
             ask,
+            every,
             asking: false,
             asked: None,
             found: Vec::new(),
@@ -94,7 +98,11 @@ impl Peers {
     /// Asks on a thread of its own, unless it just did: `Heard::Peers` has
     /// the answer.
     pub(crate) fn look(&mut self, days: i64, inbox: &Sender<Heard>) {
-        if self.asking || self.asked.is_some_and(|asked| asked.elapsed() < REST) {
+        if self.asking
+            || self
+                .asked
+                .is_some_and(|asked| asked.elapsed() < self.every / 2)
+        {
             return;
         }
         let (ask, inbox) = (Arc::clone(&self.ask), inbox.clone());
@@ -118,6 +126,10 @@ impl Peers {
         let news = self.found != found;
         self.found = found;
         news
+    }
+
+    pub(crate) fn every(&self) -> Duration {
+        self.every
     }
 
     pub(crate) fn any(&self) -> bool {
@@ -179,7 +191,7 @@ pub(crate) mod tests {
 
     /// No other computers.
     pub(crate) fn none() -> Peers {
-        Peers::new(Arc::new(|_| None))
+        Peers::new(Arc::new(|_| None), EVERY)
     }
 
     /// A session at work on `studio` since `start`.

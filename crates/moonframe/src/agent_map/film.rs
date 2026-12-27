@@ -174,6 +174,16 @@ fn write(
         far(done as f64 / frames as f64);
     }
     movie.finish()?;
+    // Whoever could not read the file it replaces cannot read it either.
+    let before = std::fs::symlink_metadata(to).ok();
+    if let Some(before) = before.filter(std::fs::Metadata::is_file) {
+        let kept = std::fs::set_permissions(&made, before.permissions());
+        kept.map_err(|error| error.to_string())?;
+    }
+    // The encoder takes a while to finish, and it may be stopped meanwhile.
+    if stop.load(Ordering::Relaxed) {
+        return Err("stopped".to_owned());
+    }
     // What the user agreed to replace was asked in the panel.
     std::fs::rename(&made, to).map_err(|error| error.to_string())
 }

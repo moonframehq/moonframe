@@ -1,7 +1,10 @@
 use {
     super::*,
     moonframe_providers::Event,
-    std::sync::{Arc, Mutex},
+    std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 #[test]
@@ -54,10 +57,18 @@ fn sessions_elsewhere_follow_once_sheprd_answers() {
     let logs = Logs::at(home.path(), folder("claude"), folder("codex"), folder("pi"));
     let changes = inbox.clone();
     let start = now() - 60_000;
-    let peers = Peers::new(Arc::new(move |days| {
+    let asked = AtomicUsize::new(0);
+    let ask = move |days| {
         assert_eq!(days, 7);
-        Some(vec![peers::tests::peer(start)])
-    }));
+        // Sheprd is not there at first, then with no other computer, and then
+        // one connects, all while nothing changes here.
+        match asked.fetch_add(1, Ordering::Relaxed) {
+            0 => None,
+            1 => Some(Vec::new()),
+            _ => Some(vec![peers::tests::peer(start)]),
+        }
+    };
+    let peers = Peers::new(Arc::new(ask), Duration::from_millis(20));
     let worker = thread::spawn(move || serve(&host, &heard, changes, logs, peers));
     let look = || {
         let look = Heard::Look {

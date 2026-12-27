@@ -13,6 +13,8 @@
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod bench;
 mod film;
+#[cfg(test)]
+mod tests;
 
 use {
     crate::hosted::{HostView, Messenger, Registry, ViewInit},
