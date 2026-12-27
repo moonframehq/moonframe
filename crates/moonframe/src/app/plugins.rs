@@ -36,8 +36,11 @@ pub(super) fn on_actions(cx: &mut App) {
 
 impl MoonframeApp {
     /// Opens the app's Plugins window, or raises it, whichever main window
-    /// it was opened from.
+    /// it was opened from. A sealed app keeps what it was built with.
     pub(crate) fn show_plugins(&mut self, cx: &mut Context<Self>) {
+        if cfg!(feature = "sealed") {
+            return;
+        }
         self.show_plugins_in(packages::plugins::list_file(), cx);
     }
 
