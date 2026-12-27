@@ -1,0 +1,166 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Simple on a phone</title>
+<!-- One board at a time: mockups.html#chat, #states, #archive or #ipad. -->
+<style>
+:root{--bg:#fff;--card:#f2f2f4;--line:#e6e6e8;--ink:#111113;--mute:#75757a;--tint:#2f6fed;--stage:#e9eaee}
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.38 -apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);background:var(--stage);-webkit-font-smoothing:antialiased}
+.board{display:none;gap:44px;padding:44px;width:max-content;align-items:flex-start}
+.board:target{display:flex}
+.cap{font-size:17px;font-weight:600;margin:0 0 14px 8px}
+.cap span{font-weight:400;color:var(--mute)}
+.phone{width:390px;height:844px;border-radius:54px;background:var(--bg);box-shadow:0 0 0 10px #17171a,0 24px 60px #0003;overflow:hidden;position:relative;display:flex;flex-direction:column}
+.android{border-radius:36px}
+.bar{height:54px;flex:none;display:flex;justify-content:space-between;align-items:center;padding:8px 32px 0;font-weight:600;font-size:15px}
+.nav{display:flex;align-items:center;gap:10px;padding:6px 16px 10px;flex:none}
+.nav h2{font-size:17px;font-weight:600;flex:1;text-align:center}
+h1{font-size:32px;letter-spacing:-.4px;padding:4px 20px 10px}
+.round{width:36px;height:36px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:18px;flex:none}
+.seg{display:flex;background:var(--card);border-radius:10px;padding:3px;margin:0 16px 10px;font-size:14px;font-weight:500;flex:none}
+.seg b{flex:1;text-align:center;padding:6px;border-radius:8px;font-weight:500;color:var(--mute)}
+.seg .on{background:#fff;color:var(--ink);box-shadow:0 1px 3px #0002}
+.mac{margin:0 20px 12px;font-size:14px;color:var(--mute);display:flex;gap:7px;align-items:center}
+.dot{width:9px;height:9px;border-radius:50%;background:#2fae5f;flex:none}.dot.off{background:#a9a9b0}
+.li{display:flex;gap:13px;padding:12px 20px;align-items:center}
+.li>div:nth-child(2){flex:1;min-width:0;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:-12px}
+.li p{color:var(--mute);font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .t{font-weight:600;display:flex;justify-content:space-between}.li .t i{font:400 13.5px system-ui;color:var(--mute)}
+.ic{width:42px;height:42px;border-radius:12px;background:var(--card);display:grid;place-items:center;font-size:21px;flex:none}
+.need{color:#b45309!important;font-weight:500}
+.talk{flex:1;padding:6px 16px;display:flex;flex-direction:column;gap:13px;overflow:hidden}
+.me{align-self:flex-end;background:var(--ink);color:#fff;padding:9px 14px;border-radius:18px;max-width:80%}
+.made{display:flex;gap:11px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;font-weight:500;font-size:15px}
+.made small{display:block;color:var(--mute);font-weight:400;font-size:13.5px}.made em{margin-left:auto;color:var(--tint);font-style:normal}
+.ask{border:1px solid #f0c98b;background:#fff9ef;border-radius:16px;padding:13px 14px}
+.ask p{font-size:14.5px;color:#5d5445;margin:3px 0 11px}
+.btns{display:flex;gap:9px}.btn{flex:1;text-align:center;padding:10px;border-radius:12px;background:#ececef;font-weight:600;font-size:15px}
+.btn.p{background:var(--ink);color:#fff}
+.box{margin:8px 14px 28px;border:1px solid var(--line);border-radius:24px;padding:7px 7px 7px 16px;display:flex;align-items:center;color:var(--mute);background:#fff;flex:none}
+.box span{flex:1}.send{width:34px;height:34px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-weight:700}
+.map{display:block;width:100%;flex:none}
+.stops{padding:6px 0;flex:1;overflow:hidden}
+.stop{display:flex;align-items:center;gap:12px;padding:10px 18px}.stop small{display:block;color:var(--mute);font-size:14px}
+.ck{width:25px;height:25px;border-radius:50%;border:2px solid #c6c6cc;flex:none;display:grid;place-items:center;color:#fff;font-size:14px;font-weight:700}.ck.y{background:var(--tint);border-color:var(--tint)}
+.stop span:last-child{margin-left:auto;color:var(--mute);font-size:14px}
+.qr{width:270px;height:270px;margin:30px auto 24px;border-radius:26px;background:#1c1c20;position:relative;display:grid;place-items:center}
+.mid{text-align:center;padding:0 34px}.mid p{color:var(--mute);margin-top:8px}
+.code{font:600 38px ui-monospace,monospace;letter-spacing:7px;margin:20px 0 4px}
+.lock{background:linear-gradient(170deg,#2c3f66,#6f5a86 60%,#c98d79);color:#fff}
+.note{background:#ffffffd9;color:var(--ink);border-radius:22px;margin:0 12px;padding:13px 15px}
+.stale{background:var(--card);margin:0 16px 10px;border-radius:13px;padding:10px 14px;font-size:14.5px;color:#55555b}
+.pad{width:1180px;height:820px;border-radius:34px;background:var(--bg);box-shadow:0 0 0 12px #17171a,0 24px 60px #0003;overflow:hidden;display:grid;grid-template-columns:290px 1fr 400px}
+.col{display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--line);padding-top:22px}.col:last-child{border:0}
+.sel{background:#e9eefb;border-radius:14px;margin:0 8px;padding:12px}
+</style>
+
+<svg width="0" height="0" style="position:absolute"><symbol id="spain" viewBox="0 0 390 300" preserveAspectRatio="xMidYMid slice">
+ <rect width="390" height="300" fill="#b9d9ec"/>
+ <path d="M52 44 L118 34 L206 40 L262 58 L330 72 L352 84 L318 116 L284 142 L272 178 L282 200 L254 226 L220 250 L170 252 L138 274 L112 262 L98 238 L62 232 L70 176 L58 132 L64 84 Z" fill="#f3efe4" stroke="#d9d2bf" stroke-width="1.5"/>
+ <path d="M52 44 L118 34 L206 40 L262 58 L330 72 L352 84 L372 40 L390 30 L390 0 L240 0 L236 44 Z" fill="#eeeade"/>
+ <path d="M104 100 Q160 88 214 104 T300 98 M86 176 Q140 160 200 172 T270 176 M110 222 Q160 210 226 222" stroke="#dcd6c4" stroke-width="3" fill="none"/>
+ <path d="M308 110 L176 140 L128 230 L182 236" stroke="#2f6fed" stroke-width="4.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+ <g font-family="system-ui" font-size="13" font-weight="600" fill="#222">
+ <g fill="#2f6fed" stroke="#fff" stroke-width="3"><circle cx="308" cy="110" r="9"/><circle cx="176" cy="140" r="9"/><circle cx="128" cy="230" r="9"/><circle cx="182" cy="236" r="9"/></g>
+ <text x="262" y="93">Barcelona</text><text x="154" y="124">Madrid</text><text x="72" y="218">Seville</text><text x="194" y="231">Granada</text></g>
+</symbol></svg>
+
+<section class="board" id="chat">
+ <div><p class="cap">Chats <span>· fixed, native</span></p><div class="phone">
+  <div class="bar"><span>9:41</span><span>5G ▮</span></div>
+  <div class="nav" style="justify-content:flex-end"><div class="round">⌕</div><div class="round">＋</div></div>
+  <h1>Chats</h1><p class="mac"><span class="dot"></span>Studio Mac · connected</p>
+  <div class="li"><div class="ic">🗺️</div><div><div class="t">Spain trip<i>now</i></div><p class="need">Asks to search the web</p></div></div>
+  <div class="li"><div class="ic">📊</div><div><div class="t">House budget<i>12 min</i></div><p>Working: adding March to the chart</p></div></div>
+  <div class="li"><div class="ic">✅</div><div><div class="t">Newsletter launch<i>Tue</i></div><p>Ten titles are ready to pick from</p></div></div>
+  <div class="li"><div class="ic">💬</div><div><div class="t">Sourdough question<i>Mon</i></div><p>Yes, a colder proof is fine</p></div></div>
+  <p style="padding:26px 20px 4px;font-weight:600">Saved UIs</p>
+  <div class="li"><div class="ic">⏱️</div><div><div class="t">Workout timer</div><p>Opens beside a new chat</p></div></div>
+ </div></div>
+ <div><p class="cap">Chat <span>· fixed, native</span></p><div class="phone">
+  <div class="bar"><span>9:41</span><span>5G ▮</span></div>
+  <div class="nav"><div class="round">‹</div><h2>Spain trip</h2><div class="round">⋯</div></div>
+  <div class="seg"><b class="on">Chat</b><b>Map</b></div>
+  <div class="talk"><div class="me">Ten days in Spain, by train. Add Seville and Granada.</div>
+   <div>Both added after Madrid. Seville gets three nights, since the Alcázar and Triana need a day each.</div>
+   <div class="made"><div class="ic">🗺️</div><div>Map updated<small>4 stops, 10 nights</small></div><em>Show</em></div>
+   <div class="me">Which trains need booking early?</div>
+   <div class="ask"><b>Search the web?</b><p>“Renfe AVE booking window spring”</p><div class="btns"><div class="btn">Deny</div><div class="btn p">Allow</div></div></div></div>
+  <div class="box"><span>Message Claude</span><div class="send">↑</div></div>
+ </div></div>
+ <div><p class="cap">Window <span>· the agent’s, drawn native</span></p><div class="phone">
+  <div class="bar"><span>9:41</span><span>5G ▮</span></div>
+  <div class="nav"><div class="round">‹</div><h2>Spain trip</h2><div class="round">⋯</div></div>
+  <div class="seg"><b>Chat</b><b class="on">Map</b></div>
+  <svg class="map" height="300"><use href="#spain"/></svg>
+  <div class="stops">
+   <div class="stop"><div class="ck y">✓</div><div>Barcelona<small>3 nights · booked</small></div><span>Start</span></div>
+   <div class="stop"><div class="ck y">✓</div><div>Madrid<small>2 nights · booked</small></div><span>2 h 30</span></div>
+   <div class="stop"><div class="ck"></div><div>Seville<small>3 nights</small></div><span>2 h 40</span></div>
+   <div class="stop"><div class="ck"></div><div>Granada<small>2 nights</small></div><span>2 h 45</span></div></div>
+  <div class="box"><span>Change this view…</span><div class="send">↑</div></div>
+ </div></div>
+</section>
+
+<section class="board" id="states">
+ <div><p class="cap">Pairing</p><div class="phone">
+  <div class="bar"><span>9:41</span><span>5G ▮</span></div>
+  <div class="nav"><h2>Connect your computer</h2></div>
+  <div class="qr"><svg width="170" height="170" viewBox="0 0 17 17" fill="none" stroke="#fff" stroke-width=".7" stroke-linecap="round"><path d="M1 5V1h4M12 1h4v4M16 12v4h-4M5 16H1v-4"/></svg></div>
+  <div class="mid"><b style="font-size:19px">Scan the code in Simple</b><p>On your computer, open Settings, then Phone. Check that both show the same number.</p><div class="code">482 913</div></div>
+  <div style="margin-top:auto;padding:0 20px 40px"><div class="btn" style="padding:14px">Try It Without a Computer</div></div>
+ </div></div>
+ <div><p class="cap">Lock Screen</p><div class="phone lock">
+  <div class="bar"><span></span><span>5G ▮</span></div>
+  <div style="text-align:center;padding:34px 0"><div style="font-size:19px">Thursday 24 December</div><div style="font-size:88px;font-weight:600;line-height:1.05">9:41</div></div>
+  <div class="note" style="margin-top:auto;margin-bottom:56px"><b>Spain trip</b><p style="margin:2px 0 11px">Search the web for “Renfe AVE booking window spring”?</p><div class="btns"><div class="btn">Deny</div><div class="btn p">Allow</div></div></div>
+ </div></div>
+</section>
+
+<section class="board" id="archive">
+ <div><p class="cap">Chats, offline <span>· all of them, searchable</span></p><div class="phone">
+  <div class="bar"><span>9:41</span><span>✈︎ ▮</span></div>
+  <div class="nav" style="justify-content:flex-end"><div class="round">＋</div></div>
+  <h1>Chats</h1><p class="mac"><span class="dot off"></span>Studio Mac is away · up to date at 8:12</p>
+  <div class="seg" style="padding:9px 14px;color:var(--ink)">⌕&nbsp; granada</div>
+  <p class="mac" style="margin-top:6px">3 chats</p>
+  <div class="li"><div class="ic">🗺️</div><div><div class="t">Spain trip<i>08:12</i></div><p>Add Seville and <b style="color:var(--ink)">Granada</b></p></div></div>
+  <div class="li"><div class="ic">🏛️</div><div><div class="t">Alhambra tickets<i>Nov 28</i></div><p>…from <b style="color:var(--ink)">Granada</b> station, take the 33</p></div></div>
+  <div class="li"><div class="ic">💬</div><div><div class="t">Andalusia in winter<i>Jan 2025</i></div><p><b style="color:var(--ink)">Granada</b> is cold but clear</p></div></div>
+ </div></div>
+ <div><p class="cap">A chat <span>· a message can wait</span></p><div class="phone">
+  <div class="bar"><span>9:41</span><span>✈︎ ▮</span></div>
+  <div class="nav"><div class="round">‹</div><h2>Spain trip</h2><div class="round">⋯</div></div>
+  <div class="seg"><b class="on">Chat</b><b>Map</b></div>
+  <div class="talk"><div class="me">Which trains need booking early?</div>
+   <div>Madrid to Seville. It sells out at weekends, so book it about two months ahead. The others can wait.</div>
+   <div class="me" style="opacity:.55">Move Granada before Seville</div>
+   <div style="align-self:flex-end;margin-top:-7px;font-size:13.5px;color:var(--mute)">Sends when Studio Mac is back · <span style="color:var(--tint)">Edit</span></div></div>
+  <div class="box"><span>Message Claude</span><div class="send">↑</div></div>
+ </div></div>
+ <div><p class="cap">Its window <span>· as last drawn</span></p><div class="phone">
+  <div class="bar"><span>9:41</span><span>✈︎ ▮</span></div>
+  <div class="nav"><div class="round">‹</div><h2>Spain trip</h2><div class="round">⋯</div></div>
+  <div class="seg"><b>Chat</b><b class="on">Map</b></div>
+  <div class="stale"><b>As it was at 8:12.</b> You can change it once Studio Mac is back.</div>
+  <div style="opacity:.5;flex:1;overflow:hidden"><svg class="map" height="250"><use href="#spain"/></svg><div class="stops">
+   <div class="stop"><div class="ck y">✓</div><div>Barcelona<small>3 nights · booked</small></div></div>
+   <div class="stop"><div class="ck y">✓</div><div>Madrid<small>2 nights · booked</small></div></div>
+   <div class="stop"><div class="ck"></div><div>Seville<small>3 nights</small></div></div></div></div>
+  <div class="box"><span>Message Claude</span><div class="send" style="background:#c6c6cc">↑</div></div>
+ </div></div>
+</section>
+
+<section class="board" id="ipad"><div><p class="cap">iPad <span>· chats, conversation and window together</span></p><div class="pad">
+ <div class="col" style="background:#f7f7f8"><h1 style="font-size:26px">Chats</h1><p class="mac"><span class="dot"></span>Studio Mac</p>
+  <div class="li sel"><div class="ic" style="background:#fff">🗺️</div><div style="border:0"><div class="t">Spain trip</div><p class="need">Asks you</p></div></div>
+  <div class="li"><div class="ic">📊</div><div><div class="t">House budget</div><p>Working</p></div></div>
+  <div class="li"><div class="ic">✅</div><div><div class="t">Newsletter</div><p>Ten titles are ready</p></div></div></div>
+ <div class="col"><div class="nav"><h2>Map</h2></div><svg class="map" height="430"><use href="#spain"/></svg><div class="stops">
+   <div class="stop"><div class="ck y">✓</div><div>Barcelona<small>3 nights · booked</small></div><span>Start</span></div>
+   <div class="stop"><div class="ck y">✓</div><div>Madrid<small>2 nights · booked</small></div><span>2 h 30</span></div>
+   <div class="stop"><div class="ck"></div><div>Seville<small>3 nights</small></div><span>2 h 40</span></div>
+   <div class="stop"><div class="ck"></div><div>Granada<small>2 nights</small></div><span>2 h 45</span></div></div></div>
+ <div class="col"><div class="nav"><h2>Spain trip</h2></div><div class="talk"><div class="me">Add Seville and Granada.</div><div>Both added after Madrid. Seville gets three nights.</div><div class="me">Which trains need booking early?</div>
+   <div class="ask"><b>Search the web?</b><p>“Renfe AVE booking window spring”</p><div class="btns"><div class="btn">Deny</div><div class="btn p">Allow</div></div></div></div><div class="box"><span>Message Claude</span><div class="send">↑</div></div></div>
+</div></div></section>
