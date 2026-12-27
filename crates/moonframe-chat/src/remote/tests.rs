@@ -20,13 +20,19 @@ pub(super) fn wait(chats: &mut Chats, host: &Handle, what: &str, done: impl Fn()
     }
 }
 
-/// An app with a computer that is off, and a chat on it from an earlier run.
+/// An app with a computer that is off, and a chat on it from an earlier run,
+/// which a thread tries to have back.
 fn away(dir: &Path) -> (Chats, Handle, Seen) {
+    restored(dir, false)
+}
+
+/// As [`away`]; no thread is at a chat that had `ended`.
+fn restored(dir: &Path, ended: bool) -> (Chats, Handle, Seen) {
     let cwd = format!("/home/me/.local/state/moonframe/chats/{KEY}/window-3");
     let record = json!({ "chats": [{
         "id": "5-1", "owner": "chat", "agent": "claude", "cwd": cwd, "created": 5,
         "endpoint": KEY, "session": "s1", "host": { "id": "box", "name": "The box" },
-        "ended": false,
+        "ended": ended,
     }]});
     if !dir.join("chats.json").exists() {
         std::fs::write(dir.join("chats.json"), record.to_string()).unwrap();
@@ -144,7 +150,8 @@ fn a_chat_opened_from_the_history_knows_where_to_go_on() {
 #[test]
 fn a_chat_whose_folder_there_is_unknown_says_so() {
     let dir = tempfile::tempdir().unwrap();
-    let (chats, host, _seen) = away(dir.path());
+    // Else its thread, failing to connect, may say so after this does.
+    let (chats, host, _seen) = restored(dir.path(), true);
     {
         let mut state = lock(&chats.state);
         state.chats[0].cwd = "/elsewhere".to_owned();
