@@ -1,0 +1,8 @@
+[app]
+# Sandboxes for coding agents beside the issues those agents work through:
+# a live grid of a thousand sandboxes, and a board whose cards move by
+# themselves. Simulated data.
+keep     = ["feedback"]
+name     = "kiln"
+requires = []
+title    = "Kiln"

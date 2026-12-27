@@ -11,6 +11,7 @@ mod anchor;
 mod browser;
 pub(crate) mod cached;
 mod carry;
+mod cells;
 mod confined;
 mod divider;
 mod document;
@@ -852,6 +853,7 @@ fn draw_node<'w>(
         Node::Image(image) => image.draw(painter, place, cx),
         Node::Line(line) => line.draw(painter, place, cx),
         Node::Paths(paths) => paths.draw(painter, place, cx),
+        Node::Cells(cells) => cells.draw(painter, place, cx),
         Node::RevisionTimeline(timeline) => timeline.draw(painter, place, cx),
         Node::Hatch(hatch) => hatch.draw(painter, place, cx),
         Node::Map(map) => map.draw(painter, place, cx),

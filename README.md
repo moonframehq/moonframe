@@ -639,6 +639,13 @@ feedback, shows at once.
       <sub><b>Cutaway</b> (<code>cutaway</code>): an agent-first video editor. Tell the assistant what to make and it cuts the edit on a multitrack timeline (<code>ui.tracks</code>) you can always change by hand, through the <code>edit</code> provider; View switches between Talk and Edit layouts. Its assistant needs Claude Code, Codex or Gemini, signed in.</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/apps/kiln.png" alt="Kiln: a grid of about eight hundred live sandboxes over a chart and a table on the left, an issue board with Todo, In Progress and Done on the right">
+      <br>
+      <sub><b>Kiln</b> (<code>kiln</code>): sandboxes for coding agents, live, a square for each, beside the issue board those agents work through, whose cards move by themselves. Simulated data.</sub>
+    </td>
+  </tr>
 </table>
 
 Sessions, Workbench, Stage, Switchyard, Trellis, Lantern and Cairn require the `projects`

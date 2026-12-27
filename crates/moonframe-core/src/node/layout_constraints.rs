@@ -423,6 +423,10 @@ fn apply_element_constraints(
             out.requested_width = paths.width.or_else(|| style.and_then(|s| s.width));
             out.requested_height = paths.height.or_else(|| style.and_then(|s| s.height));
         },
+        Node::Cells(cells) => {
+            out.requested_width = Some(cells.width());
+            out.requested_height = Some(cells.height());
+        },
         Node::Hatch(hatch) => {
             out.requested_width = hatch.width.or_else(|| style.and_then(|s| s.width));
             out.requested_height = hatch.height.or_else(|| style.and_then(|s| s.height));

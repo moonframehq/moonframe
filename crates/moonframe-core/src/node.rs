@@ -16,6 +16,7 @@ mod causal_query;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod causal_tests;
+mod cells;
 mod document;
 mod embed;
 mod ends;
@@ -44,9 +45,9 @@ mod width;
 // keep-sorted end
 
 pub use {
-    blocking::*, causal::*, document::*, embed::*, ends::*, font_size::*, gesture::*, icon::*,
-    input::*, instance::*, layout::*, layout_constraints::*, layout_hit::LayoutHit, list_scroll::*,
-    luau_mount::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
+    blocking::*, causal::*, cells::*, document::*, embed::*, ends::*, font_size::*, gesture::*,
+    icon::*, input::*, instance::*, layout::*, layout_constraints::*, layout_hit::LayoutHit,
+    list_scroll::*, luau_mount::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
     style_provenance::*, tokens::*, transition::*, video::*, width::WidthDecision,
 };
 
@@ -67,6 +68,8 @@ pub enum Node {
     Image(Image),
     Line(Line),
     Paths(Paths),
+    /// Many small squares, a letter each.
+    Cells(Cells),
     RevisionTimeline(RevisionTimeline),
     Hatch(Hatch),
     /// A street map from a tile provider, with pins and routes.

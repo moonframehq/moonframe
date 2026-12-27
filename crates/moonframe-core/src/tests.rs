@@ -20,6 +20,7 @@ mod browser_blocking;
 mod browser_folder;
 mod browser_popups;
 mod cairn;
+mod cells;
 mod chat_activity;
 mod chat_composer;
 mod chat_earlier;

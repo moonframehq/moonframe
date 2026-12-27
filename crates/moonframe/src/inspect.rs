@@ -463,6 +463,7 @@ fn describe(node: &Node) -> String {
         Node::Image(image) => format!("image{} {}", classes(&image.look), quote(&image.src)),
         Node::Line(line) => format!("line{} ({} points)", classes(&line.look), line.points.len()),
         Node::Paths(paths) => format!("paths{} ({})", classes(&paths.look), paths.paths.len()),
+        Node::Cells(cells) => format!("cells{} ({})", classes(&cells.look), cells.cells.len()),
         Node::RevisionTimeline(timeline) => format!(
             "revision_timeline{} ({})",
             classes(&timeline.look),
@@ -572,6 +573,7 @@ fn line(node: &Node) -> Option<u32> {
         Node::Document(document) => document.look.line,
         Node::Line(line) => line.look.line,
         Node::Paths(paths) => paths.look.line,
+        Node::Cells(cells) => cells.look.line,
         Node::RevisionTimeline(timeline) => timeline.look.line,
         Node::Hatch(hatch) => hatch.look.line,
         Node::Map(map) => map.look.line,

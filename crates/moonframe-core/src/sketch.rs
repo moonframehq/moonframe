@@ -427,6 +427,11 @@ impl<'a> Reader<'a> {
             Node::Paths(paths) => {
                 Sketch::block("chart-line", paths.width, paths.height.or(Some(120.0)))
             },
+            Node::Cells(cells) => Sketch::block(
+                "layout-dashboard",
+                Some(cells.width()),
+                Some(cells.height()),
+            ),
             Node::Map(_) => Sketch::block("map", None, None),
             Node::Terminal(_) => Sketch::block("terminal", None, None),
             Node::Video(_) => Sketch::block("video", None, None),

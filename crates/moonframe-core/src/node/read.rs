@@ -4,6 +4,7 @@
 
 // keep-sorted start
 mod blocking;
+mod cells;
 mod common;
 mod confined;
 mod content;
@@ -234,6 +235,7 @@ pub(crate) fn element_keys() -> Vec<(&'static str, &'static [&'static [&'static 
                 Element::Image => of::<Image>(),
                 Element::Line => of::<Line>(),
                 Element::Paths => of::<Paths>(),
+                Element::Cells => of::<Cells>(),
                 Element::RevisionTimeline => of::<RevisionTimeline>(),
                 Element::Hatch => of::<Hatch>(),
                 Element::Map => of::<Map>(),
@@ -316,6 +318,7 @@ impl Tree<'_> {
             Element::Image => Node::Image(self.build(kind, value, &cx)?),
             Element::Line => Node::Line(self.build(kind, value, &cx)?),
             Element::Paths => Node::Paths(self.build(kind, value, &cx)?),
+            Element::Cells => Node::Cells(self.build(kind, value, &cx)?),
             Element::RevisionTimeline => Node::RevisionTimeline(self.build(kind, value, &cx)?),
             Element::Hatch => Node::Hatch(self.build(kind, value, &cx)?),
             Element::Map => Node::Map(self.build(kind, value, &cx)?),

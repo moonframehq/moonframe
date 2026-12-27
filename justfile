@@ -270,6 +270,7 @@ providers-examples:
     cargo test --quiet --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers
     cargo clippy --quiet --all-targets --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers -- -D warnings
     cargo test --quiet --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers
+    for provider in fleet issues; do cargo test --quiet --manifest-path "examples/kiln/providers/$provider/Cargo.toml" --target-dir target/providers; done
     # The help desk's output against its published.json, natively.
     cargo test --quiet --manifest-path examples/helpdesk/providers/desk/Cargo.toml --target-dir target/providers
     cargo clippy --quiet --all-targets --manifest-path examples/portable/bench/providers/digest/Cargo.toml --target-dir target/providers -- -D warnings

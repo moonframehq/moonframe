@@ -5,6 +5,7 @@
 
 // keep-sorted start
 mod carry;
+mod cells;
 mod containers;
 mod embeds;
 mod ends;
@@ -597,6 +598,7 @@ impl<'w> Painter<'w> {
             Node::Markdown(markdown) => self.markdown(markdown, place),
             Node::Line(line) => self.line(line, place),
             Node::Paths(paths) => self.paths(paths, place),
+            Node::Cells(cells) => self.cells(cells, place),
             Node::Hatch(hatch) => self.hatch(hatch, place),
             Node::Image(image) => self.image(image, place),
             Node::Terminal(terminal) => self.terminal(terminal, place),

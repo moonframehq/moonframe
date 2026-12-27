@@ -26,7 +26,12 @@ impl Node {
             Self::Icon(icon) => &icon.extras,
             Self::Image(image) => &image.extras,
             Self::Panel(panel) => return panel.frame.scroll != Scroll::No,
-            Self::Divider | Self::Spacer | Self::Hatch(_) | Self::Paths(_) | Self::Line(_) => {
+            Self::Divider
+            | Self::Spacer
+            | Self::Hatch(_)
+            | Self::Paths(_)
+            | Self::Cells(_)
+            | Self::Line(_) => {
                 return false;
             },
             _ => return true,

@@ -18,6 +18,7 @@ mod agent_presence_bench;
 mod both_backends;
 mod carry_modifiers;
 mod carry_move_bench;
+mod cells_frame_bench;
 mod chat_toolbar;
 mod click_held;
 mod click_held_bench;

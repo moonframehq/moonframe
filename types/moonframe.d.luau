@@ -2804,6 +2804,31 @@ export type Polyline = {
 	arrow: ("end" | "start" | "both")?,
 }
 
+-- Many small squares in rows as one element, a letter each: a fleet's
+-- machines, jobs or sandboxes at a glance. It costs a fraction of a box per
+-- square, so it can change several times a second. As large as its squares;
+-- it takes no clicks.
+export type CellsProps = {
+	class: Class?,
+	style: Style?,
+	-- A letter (ASCII) per square, row by row, at most 10,000. One without a
+	-- look, such as a space, leaves its place empty.
+	cells: string,
+	-- Squares in a row, 1 to 1,000.
+	columns: number,
+	-- A square's side, 1 to 256 pixels (default 14), the room between two, 0
+	-- to 64 (default 3), and how round its corners are (default a quarter of
+	-- the side).
+	size: number?,
+	gap: number?,
+	radius: number?,
+	-- By letter: a color, or `{ color, scale }` for a smaller square in the
+	-- middle of its place (`scale` 0.05 to 1).
+	looks: { read [string]: string | CellLook },
+}
+
+export type CellLook = { color: string, scale: number? }
+
 -- A box of diagonal stripes in its style's `color` over its `background`.
 export type HatchProps = {
 	class: Class?,
@@ -3759,6 +3784,7 @@ declare ui: {
 	image: (props: string | ImageProps) -> Element,
 	line: (props: LineProps) -> Element,
 	paths: (props: PathsProps) -> Element,
+	cells: (props: CellsProps) -> Element,
 	revision_timeline: (props: RevisionTimelineProps) -> Element,
 	hatch: (props: HatchProps) -> Element,
 	map: (props: MapProps) -> Element,

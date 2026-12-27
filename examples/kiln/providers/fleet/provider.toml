@@ -1,0 +1,7 @@
+# Kiln's sandboxes, shared as `app.fleet`: SAMPLE data, simulated by this
+# crate four times a second. Replace it to read a real platform; the header
+# of src/lib.rs documents the shape. A Rust crate built to a WebAssembly
+# component and run sandboxed: it needs nothing from the machine but the
+# clock.
+interval = 0.25
+kind     = "wasm"
