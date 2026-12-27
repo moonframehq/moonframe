@@ -100,7 +100,7 @@ fn control(ws: &Workspace, owner: &str, action: &str, label: &str) -> SemanticAc
             .unwrap();
         let declared = report.get("declared").unwrap().get("action").unwrap();
         assert_eq!(declared.get("enabled"), Some(&true.into()));
-        let effects = if matches!(action, "looks.layout" | "status.refresh") {
+        let effects = if matches!(action, "looks.layout" | "status.refresh" | "usage.toggle") {
             vec![Data::from("send")]
         } else {
             vec![]
@@ -264,6 +264,16 @@ fn status_exposes_only_the_sheet_and_read_only_refresh() {
     expired(&mut ws, owner, &next, &rev);
 }
 
+/// Opening the sheet asks the provider for fresh countdowns, and nothing
+/// more: no service is asked, and no sign-in read.
+fn asked_for_countdowns(ws: &mut Workspace) {
+    assert_eq!(ws.take_outbox(), vec![(
+        "usage".into(),
+        "usage".into(),
+        "show".into()
+    )]);
+}
+
 fn usage(first: &str) -> Data {
     let providers = [(first, "One"), ("private-2", "Two")]
         .into_iter()
@@ -302,6 +312,7 @@ fn usage_catalog_tracks_the_shown_service_even_after_fallback() {
     let (_dir, mut ws) = open(Path::new(APP), "usage");
     ws.set_host("usage", usage("private-1"));
     ws.send("usage", "usage", "open".into());
+    asked_for_countdowns(&mut ws);
     selected(&ws, "One");
     let second = control(&ws, "usage", "usage.select", "Two");
     invoke(&mut ws, "usage", &second);
@@ -325,6 +336,7 @@ fn usage_navigation_never_grants_access_or_retargets_a_replaced_service() {
     expired(&mut ws, owner, &open, &rev);
     let open = control(&ws, owner, "usage.toggle", "One");
     let rev = invoke(&mut ws, owner, &open);
+    asked_for_countdowns(&mut ws);
     expired(&mut ws, owner, &open, &rev);
     assert_eq!(state(&ws, owner).get("tab"), Some(&"private-new".into()));
     let tree = ws.view_tree(owner, &|_| true, &|_, _| None).unwrap();
@@ -349,6 +361,7 @@ fn usage_navigation_never_grants_access_or_retargets_a_replaced_service() {
     ws.send(owner, owner, "close".into());
     expired(&mut ws, owner, &first, &rev);
     ws.send(owner, owner, Data::map([("open", "private-new".into())]));
+    asked_for_countdowns(&mut ws);
     ws.send(owner, owner, Data::map([("tab", "private-2".into())]));
     assert_eq!(state(&ws, owner), selected);
     ws.send(

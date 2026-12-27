@@ -114,6 +114,20 @@ return mod {
 "#,
     )
     .unwrap();
+    // What Connections' Add shows, under the host's own header.
+    let add = dir.path().join("mods/settings-connections");
+    std::fs::create_dir_all(&add).unwrap();
+    std::fs::write(
+        add.join("main.luau"),
+        r#"
+return mod {
+	region = "settings",
+	tab = { title = "Connections", icon = "link" },
+	view = function() return ui.row { class = "add", ui.text "Add" } end,
+}
+"#,
+    )
+    .unwrap();
     let mut window = open_in(cx, dir);
     window.click("open");
     window.settle();
@@ -132,6 +146,29 @@ return mod {
     }
     assert!(cx.debug_bounds("window-bar-sidebar").is_some());
     // Where the page's popovers and overlays may draw.
+    assert_eq!(area(cx), crate::window_bar::HEIGHT);
+    let page = cx.debug_bounds("page").unwrap();
+    for (press, shows) in [
+        ("settings-Connections", "add-connection"),
+        ("add-connection", "add"),
+    ] {
+        let press = cx.debug_bounds(press).unwrap();
+        cx.simulate_click(press.center(), Modifiers::default());
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if cx.debug_bounds(shows).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let shows = cx.debug_bounds(shows).unwrap();
+        assert!(f32::from(shows.top()) >= crate::window_bar::HEIGHT);
+        assert!(shows.left() >= page.left());
+    }
+    // Add's own header, with the way back, is over them as well.
+    assert!(area(cx) > crate::window_bar::HEIGHT);
+    let accounts = cx.debug_bounds("settings-Accounts").unwrap();
+    cx.simulate_click(accounts.center(), Modifiers::default());
     assert_eq!(area(cx), crate::window_bar::HEIGHT);
     cx.update(|window, _| window.toggle_fullscreen());
     assert_eq!(area(cx), 0.);

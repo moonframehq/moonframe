@@ -21,6 +21,7 @@ mod agent_presence_bench;
 mod both_backends;
 mod carry_modifiers;
 mod carry_move_bench;
+mod cells_frame_bench;
 mod chat_toolbar;
 mod click_held;
 mod click_held_bench;
@@ -39,6 +40,7 @@ mod divider_keys;
 mod edit_menu;
 mod explorer;
 mod field_frames;
+mod fit_places;
 mod focus_keys;
 mod guard_visibility;
 mod host_views;
@@ -107,10 +109,13 @@ mod secret_input;
 #[cfg(feature = "connections")]
 mod settings;
 #[cfg(feature = "connections")]
+mod settings_frame_bench;
+#[cfg(feature = "connections")]
 mod settings_pages;
 #[cfg(feature = "shared")]
 mod shared_documents;
 mod simple_drag;
+mod simple_fit;
 mod simple_subagents;
 mod spinner;
 mod split_resize;
@@ -118,6 +123,7 @@ mod stack_anchor;
 mod stack_anchor_bench;
 mod stack_anchor_steps;
 mod stack_measure;
+mod status_line_bench;
 mod tab_actions;
 #[cfg(feature = "alacritty")]
 mod terminal_links;

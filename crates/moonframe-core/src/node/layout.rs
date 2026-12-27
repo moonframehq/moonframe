@@ -77,6 +77,9 @@ pub struct Stack {
     /// that region: each one fits or leaves the row by itself, and this
     /// stack's own look is not drawn. Anywhere else it is a plain stack.
     pub spread: bool,
+    /// A row whose children keep to the room it has: one of them, or as
+    /// many as fit (see `render/fit`).
+    pub fit: Option<RowFit>,
     /// Matches `:selected` rules, as a selected item does: a tab, a
     /// segment, a row.
     pub selected: bool,
