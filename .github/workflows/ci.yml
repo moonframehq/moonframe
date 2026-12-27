@@ -70,6 +70,7 @@ jobs:
       guide: ${{ steps.classify.outputs.guide }}
       kotlin: ${{ steps.classify.outputs.kotlin }}
       lint: ${{ steps.classify.outputs.lint }}
+      mac: ${{ steps.classify.outputs.mac }}
       mail: ${{ steps.classify.outputs.mail }}
       moondata: ${{ steps.classify.outputs.moondata }}
       package: ${{ steps.classify.outputs.package }}
@@ -150,6 +151,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           NUMBER: ${{ github.event.pull_request.number }}
+          # Its macOS jobs could only run on GitHub's Macs, five at a time,
+          # which releases need: main checks them once it is merged.
+          BOT: ${{ github.event.pull_request.user.type == 'Bot' }}
         run: python3 -B scripts/ci/plan.py --github
 
   # Audits the workflows themselves: template injection, over-broad
@@ -251,7 +255,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+        runner: ${{ fromJSON(needs.changes.outputs.mac == 'false' && '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"]' || '["macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"]') }}
     # Our own Macs and ARM Linux VMs when the `changes` job picked them.
     runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     # Windows takes about two hours without a cache, which only a run that
@@ -430,7 +434,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.smoke != '[]'
     # Our own Macs when the `changes` job picked them.
-    runs-on: ${{ fromJSON(needs.changes.outputs.macos) }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.mac == 'false' && '"ubuntu-24.04"' || needs.changes.outputs.macos) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -448,6 +452,11 @@ jobs:
         with:
           tool: just@1.58.0
           fallback: none
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          scripts/install-linux-deps.sh
+          sudo apt-get install -y cmake libssl-dev # Moonmail's
       - run: rustup toolchain install
       - env:
           APPS: ${{ needs.changes.outputs.smoke }}
@@ -691,7 +700,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04]
+        runner: ${{ fromJSON(needs.changes.outputs.mac == 'false' && '["ubuntu-24.04"]' || '["macos-15", "ubuntu-24.04"]') }}
     runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 60
     permissions:
@@ -739,7 +748,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, ubuntu-24.04]
+        runner: ${{ fromJSON(needs.changes.outputs.mac == 'false' && '["ubuntu-24.04"]' || '["macos-15", "ubuntu-24.04"]') }}
     runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 60
     permissions:

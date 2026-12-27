@@ -1,5 +1,6 @@
 """Selection contracts, including real workspaces and the workflow interface."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -158,6 +159,28 @@ class Selection(unittest.TestCase):
         jobs = plan(["crates/moonframe/src/lib.rs"])
         self.assertEqual(self.pull_request(jobs), (jobs, False))
 
+    def test_a_bots_pull_request_has_no_macos_jobs(self):
+        everything = plan(None)
+        with mock.patch.dict(os.environ, BOT="true"):
+            jobs, _ = self.pull_request(everything, "rust")
+            self.assertEqual((jobs["mac"], jobs["swift"], jobs["package"]), (False, False, ["linux", "windows"]))
+            self.assertEqual(jobs["products"], [row for row in everything["products"] if row["runner"] != MAC])
+            self.assertEqual({key for key in everything if jobs[key] != everything[key]}, {"package", "products", "swift"})
+            self.assertNotIn("swift", required_jobs(jobs, "pull_request"))
+            self.assertLessEqual({"checks", "rune"}, set(required_jobs(jobs, "pull_request")))
+            # The label asks for them.
+            self.assertEqual(self.pull_request(everything, MACOS_LABEL), (everything, True))
+        with mock.patch.dict(os.environ, BOT="false"):
+            self.assertNotIn("mac", self.pull_request(everything, "rust")[0])
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("BOT: ${{ github.event.pull_request.user.type == 'Bot' }}", workflow)
+        # Every matrix with a Mac in it leaves it out.
+        self.assertNotRegex(workflow, r"runner: \[.*macos")
+        matrices = re.findall(r"runner: \$\{\{ fromJSON\(needs\.changes\.outputs\.mac == 'false' && '(.*?)' \|\| '(.*?)'\)", workflow)
+        self.assertEqual(len(matrices), 3)
+        for fewer, every in matrices:
+            self.assertEqual(json.loads(fewer), [runner for runner in json.loads(every) if runner != MAC])
+
     def test_rune_packages_without_macos(self):
         rune = (ROOT / ".github/workflows/package.yml").read_text().split("\n  rune:\n")[1].split("\n    steps:")[0]
         self.assertNotIn("'macos'", re.search(r"(?m)^    if: (.*)$", rune)[1])
@@ -202,7 +225,7 @@ class Selection(unittest.TestCase):
 
     def test_workflow_outputs_and_gate(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertEqual(set(re.findall(r"steps\.classify\.outputs\.(\w+)", workflow)), set(plan([])) | {"required"})
+        self.assertEqual(set(re.findall(r"steps\.classify\.outputs\.(\w+)", workflow)), set(plan([])) | {"mac", "required"})
         jobs = set(re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n")[1], re.M))
         gate = workflow.split("\n  ci-passed:\n")[1]
         required = set(re.search(r"needs: \[(.+)\]", gate)[1].split(", "))
