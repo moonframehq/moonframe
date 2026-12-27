@@ -52,6 +52,10 @@ fn shown(ws: &Workspace) -> String {
 fn found(ws: &mut Workspace) {
     let find = one(&shell(ws, "learn"), "past", "find");
     assert_eq!(find.get("days"), Some(&365.into()));
+    finds(ws, &find);
+}
+
+fn finds(ws: &mut Workspace, find: &Data) {
     let row = |app: &str, repo: &str| json!({ "app": app, "name": app, "session": "s", "repo": repo, "repo_name": repo.trim_start_matches('/'), "updated": 1 });
     let rows = [
         row("claude", "/shop"),
@@ -60,7 +64,7 @@ fn found(ws: &mut Workspace) {
         row("claude", "/client"),
         row("claude", ""),
     ];
-    let sent = says(ws, "past", &find, json!({ "rows": rows, "done": true }));
+    let sent = says(ws, "past", find, json!({ "rows": rows, "done": true }));
     assert!(sent.is_empty(), "finding reads nothing: {sent:?}");
 }
 
@@ -322,6 +326,9 @@ fn what_waits_is_forgotten_once_its_project_is_unticked() {
     let mut ws = open(dir.path());
     found(&mut ws);
     tell(&mut ws, json!("keeps"));
+    // Chats of another computer coming in leaves that ticked.
+    let find = one(&tell(&mut ws, json!("computers-changed")), "past", "find");
+    finds(&mut ws, &find);
     let gather = one(&tell(&mut ws, go()), "past", "gather");
     let begun = says(&mut ws, "past", &gather, chats_told());
     prompted(&mut ws, &begun, "c1");
@@ -492,4 +499,67 @@ fn stopped_as_it_puts_things_together_it_shows_nothing() {
     prompted(&mut ws, &begun, "c2");
     shell(&mut ws, "learn-stop");
     one(&shell(&mut ws, "learn"), "past", "find");
+}
+
+#[test]
+fn chats_of_another_computer_come_only_when_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = open(dir.path());
+    let find = one(&shell(&mut ws, "learn"), "past", "find");
+    let rows = json!([
+        { "app": "claude", "name": "Claude", "session": "s", "repo": "/shop", "repo_name": "shop", "updated": 1 },
+        { "app": "claude", "name": "Claude", "session": "t", "repo": "/client", "repo_name": "client", "updated": 1 },
+    ]);
+    says(
+        &mut ws,
+        "past",
+        &find,
+        json!({ "rows": rows, "done": true }),
+    );
+
+    let computers = format!("{YEAR}/learn-computers#computers");
+    let hosts = |state: Value| {
+        let mut host = json!({ "id": "box", "name": "Tower" });
+        host.as_object_mut()
+            .unwrap()
+            .extend(state.as_object().unwrap().clone());
+        json!([host])
+    };
+    let tell = |ws: &mut Workspace, from: &str, msg: Value| {
+        ws.send(from, &computers, map(&msg));
+        sent_by(ws, &computers)
+    };
+    let fresh = json!({ "reply": "hosts", "ok": true, "hosts": hosts(json!({ "state": "new" })) });
+    let quiet = tell(&mut ws, "provider:past", fresh);
+    assert!(
+        quiet.iter().all(|(_, msg)| msg.get("import").is_none()),
+        "{quiet:?}"
+    );
+
+    // Unticked, a project stays so as others come.
+    self::tell(&mut ws, json!({ "project": 1 }));
+    let import = one(
+        &tell(&mut ws, &computers, json!({ "copy": 1 })),
+        "past",
+        "import",
+    );
+    assert_eq!(text(&import, "import"), "box");
+    let twice = tell(&mut ws, &computers, json!({ "copy": 1 }));
+    assert!(twice.is_empty(), "{twice:?}");
+    let copied = hosts(json!({ "state": "copied", "chats": 2, "agents": ["OpenCode"] }));
+    let copied = json!({ "reply": "copied", "ok": true, "hosts": copied });
+    ws.send("provider:past", &computers, map(&copied));
+    let find = one(&sent(&mut ws), "past", "find");
+    let mut rows = rows.as_array().unwrap().clone();
+    rows.push(json!({ "app": "opencode", "name": "OpenCode", "session": "u", "repo": "box:/srv/api", "repo_name": "api on Tower", "host": "Tower", "updated": 2 }));
+    says(
+        &mut ws,
+        "past",
+        &find,
+        json!({ "rows": rows, "done": true }),
+    );
+    let gather = one(&self::tell(&mut ws, go()), "past", "gather");
+    let picked = gather.get("gather").unwrap();
+    assert_eq!(list(picked, "projects"), ["/shop", "box:/srv/api"]);
+    assert_eq!(list(picked, "apps"), ["claude", "opencode"]);
 }

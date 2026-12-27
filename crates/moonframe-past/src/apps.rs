@@ -12,7 +12,7 @@ mod pi;
 // keep-sorted end
 
 use {
-    crate::text,
+    crate::{elsewhere::Host, text},
     regex::bytes::Regex,
     std::{
         env, fs,
@@ -37,16 +37,34 @@ macro_rules! apps {
             pub(crate) fn name(self) -> &'static str {
                 match self { $(Self::$app => $name,)* }
             }
+
+            pub(crate) fn of(id: &str) -> Option<Self> {
+                match id { $($id => Some(Self::$app),)* _ => None }
+            }
         }
 
         /// Where each agent keeps its chats, for the user whose home is `home`.
         pub(crate) fn roots(home: &Path) -> Vec<Root> {
-            vec![$(Root { app: App::$app, dir: $root(home) },)*]
+            vec![$(Root { app: App::$app, dir: $root(home), host: None },)*]
+        }
+
+        /// Where the chats copied from `host` into the folder `dir` are.
+        pub(crate) fn copied(dir: &Path, host: &Arc<Host>) -> Vec<Root> {
+            let root = |app: App| {
+                let dir = dir.join(app.id());
+                let dir = if app == App::OpenCode { dir.join("opencode.db") } else { dir };
+                Root { app, dir, host: Some(Arc::clone(host)) }
+            };
+            vec![$(root(App::$app),)*]
         }
 
         /// The chats in `root`, unopened, in any order.
         pub(crate) fn find(root: &Root) -> Vec<Found> {
-            match root.app { $(App::$app => $module::find(&root.dir),)* }
+            let mut found = match root.app { $(App::$app => $module::find(&root.dir),)* };
+            for one in &mut found {
+                one.host.clone_from(&root.host);
+            }
+            found
         }
 
         /// What the chat `one` is, unless it is not one to carry on.
@@ -81,6 +99,8 @@ pub(crate) struct Root {
     pub(crate) app: App,
     /// A folder, or a database.
     pub(crate) dir: PathBuf,
+    /// The computer they were copied from, if that is another.
+    pub(crate) host: Option<Arc<Host>>,
 }
 
 /// Hears one message, and whether the user wrote it; false for no more.
@@ -103,6 +123,18 @@ pub(crate) struct Found {
     pub(crate) key: String,
     /// Unix milliseconds.
     pub(crate) updated: i64,
+    /// The computer it was had on, if that is another.
+    pub(crate) host: Option<Arc<Host>>,
+}
+
+/// Tells a chat from all others: two computers' may have the same key.
+pub(crate) type Id = (App, Option<String>, String);
+
+impl Found {
+    pub(crate) fn id(&self) -> Id {
+        let host = self.host.as_ref().map(|host| host.id.clone());
+        (self.app, host, self.key.clone())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,5 +199,6 @@ fn file(app: App, path: PathBuf) -> Option<Found> {
         key: path.to_string_lossy().into_owned(),
         path,
         updated: i64::try_from(updated).ok()?,
+        host: None,
     })
 }

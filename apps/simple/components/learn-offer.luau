@@ -6,7 +6,7 @@
 local icon_button = use "icon-button"
 local progress = use "progress"
 
-type Props = { apps: { any }?, memories: any, learning: any, unoffered: boolean? }
+type Props = { apps: { any }?, elsewhere: number?, memories: any, learning: any, unoffered: boolean? }
 
 -- Names said in full.
 local NAMED = 2
@@ -21,6 +21,13 @@ local function names(apps: { any }): string
 		return `{table.concat(said, ", ")} and {others} more`
 	end
 	return table.concat(said, " and ")
+end
+
+local function others(count: number): string
+	if count == 0 then
+		return ""
+	end
+	return if count == 1 then ", here or on your other computer" else `, here or on your {count} other computers`
 end
 
 local function line(title: string, detail: string?, ...: any): any
@@ -48,9 +55,10 @@ return component {
 	category = "Simple",
 	icon = "brain",
 	description = "One line that offers to find things to remember in the user's chats with Claude Code, Codex and other agents.",
-	when = "Over the list in Earlier Chats, until the user sends it away: it draws nothing while no agent has chats, or without the `memories` provider. While `learn-year` works it shows how far it is, and then what came of it. It tells the one that draws it `learn`, `learn-pause`, `learn-stop` and `learn-dismissed`.",
+	when = "Over the list in Earlier Chats, until the user sends it away: it draws nothing while no agent has chats and there is no other computer, or without the `memories` provider. While `learn-year` works it shows how far it is, and then what came of it. It tells the one that draws it `learn`, `learn-pause`, `learn-stop` and `learn-dismissed`.",
 	props = {
 		["apps"] = "`app.past.apps`: { id, name }, those that have chats here",
+		["elsewhere"] = "`app.past.elsewhere`: how many other computers could be asked for theirs",
 		["memories"] = "`app.memories`",
 		["learning"] = "what the topic `simple/learn` says",
 		["unoffered"] = "the user sent the offer away",
@@ -75,13 +83,13 @@ return component {
 		elseif now.state == "done" then
 			return line(now.title, now.detail, button("See", "learn", "outline"))
 		end
-		local apps = props.apps or {}
-		if props.unoffered or now.state == "ran" or #apps == 0 or not (props.memories and props.memories.available) then
+		local apps, elsewhere = props.apps or {}, props.elsewhere or 0
+		if props.unoffered or now.state == "ran" or #apps + elsewhere == 0 or not (props.memories and props.memories.available) then
 			return ui.row { height = 0, shrink = false }
 		end
 		return line(
 			"Learn from my past chats",
-			`Finds things to remember in {names(apps)}`,
+			`Finds things to remember in {if #apps > 0 then names(apps) else "your chats"}{others(elsewhere)}`,
 			button("Learn…", "learn", "outline"),
 			icon_button { icon = "x", size = "small", tooltip = "Don't show this again", msg = "learn-dismissed" }
 		)

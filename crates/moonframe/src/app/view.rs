@@ -181,6 +181,8 @@ impl Render for MoonframeApp {
                 .is_some_and(|(shown, ..)| shown == id);
             toast(message.clone(), notice, cx)
         });
+        #[cfg(feature = "updates")]
+        let toast = toast.or_else(|| self.updating.note(cx));
         let (pages, retry_browsers) = self.browsers.pages();
         self.browsers.schedule_retry(retry_browsers, window, cx);
         if self.browsers.windows_closed(&open) {

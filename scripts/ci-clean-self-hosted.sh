@@ -16,8 +16,17 @@
 # finds missing. Only when that is not enough is the whole directory dropped.
 set -euo pipefail
 
+# On a Mac shared with Sheprd's runner, herdr-gpui's install-job-slot.sh ends
+# the hook with a wait for the Mac's one build slot. Those exact lines, and
+# nothing else, may follow this checkout's copy.
+shared_mac_hook() {
+  cat scripts/ci-runner-job-started.sh
+  printf '\n# Serialize jobs only after the repository checks above pass.\n/usr/bin/python3 -IS %q\n' \
+    "$HOME/.local/bin/mf-job-slot.py"
+}
 hook=${ACTIONS_RUNNER_HOOK_JOB_STARTED:-}
-if ! [[ -n $hook && -x $hook ]] || ! cmp -s "$hook" scripts/ci-runner-job-started.sh; then
+if ! [[ -n $hook && -x $hook ]] ||
+  ! { cmp -s "$hook" scripts/ci-runner-job-started.sh || cmp -s "$hook" <(shared_mac_hook); }; then
   echo "::error::This runner's job-start hook is missing or out of date: copy scripts/ci-runner-job-started.sh onto it and name the copy in ACTIONS_RUNNER_HOOK_JOB_STARTED (docs/self-hosted-runners.md)." >&2
   exit 1
 fi
