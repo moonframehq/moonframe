@@ -91,6 +91,7 @@ mod settle_in;
 mod sharing;
 pub(crate) mod staying;
 mod text;
+mod theme_windows;
 mod toasts;
 mod updates;
 mod variant_tries;
@@ -377,6 +378,7 @@ impl MoonframeApp {
         // Watch before reading, so a swap during startup cannot be missed.
         let omarchy = omarchy::watching(cx);
         themes::omarchy::load();
+        themes::own::load(&folders.settings());
         // Another window looks as those open do, saved or not.
         let look = joined
             .look
@@ -587,7 +589,10 @@ impl MoonframeApp {
             ),
             (
                 "themes".to_owned(),
-                themes::listing(stock(false), stock(true)),
+                themes::listing(stock(false), stock(true), [
+                    self.look.light_scheme,
+                    self.look.dark_scheme,
+                ]),
             ),
         ]);
         self.workspace.set_appearance(self.look.appearance, fields);
@@ -649,25 +654,6 @@ impl MoonframeApp {
         self.apply_theme(cx);
         self.share_look(cx);
         cx.notify();
-    }
-
-    /// Opens the theme picker's window, or raises it.
-    pub(crate) fn show_themes(&mut self, cx: &mut Context<Self>) {
-        // After this update, as for the component browser.
-        let app = cx.entity();
-        windows::after_opening(cx, move |cx| {
-            let open = (app.read(cx).themes).filter(|picker| windows::is_open(*picker, cx));
-            match open {
-                Some(picker) => {
-                    let _ = picker.update(cx, |_, window, _| window.activate_window());
-                },
-                None => ThemePicker::open(
-                    app.clone(),
-                    move |picker, cx| app.update(cx, |app, _| app.themes = picker),
-                    cx,
-                ),
-            }
-        });
     }
 
     pub(crate) fn dispatch(

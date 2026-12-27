@@ -4003,8 +4003,10 @@ export type Appearance = {
 	-- "Default" is the stock look with the stylesheet's colors.
 	light_theme: string,
 	dark_theme: string,
-	-- Every theme, for a picker of the app's own: "Default" first, once for
-	-- light and once for dark, then the rest by name.
+	-- The popular themes, for a picker of the app's own: "Default" first,
+	-- once for light and once for dark, then the user's own, then the rest by
+	-- name. View > Themes has hundreds more, any of which can be set by
+	-- name; the ones picked are always listed here.
 	themes: { ThemeInfo },
 }
 
