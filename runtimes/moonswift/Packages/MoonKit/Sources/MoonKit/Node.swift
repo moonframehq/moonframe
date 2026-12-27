@@ -54,7 +54,7 @@ nonisolated public struct Node: Equatable, Sendable {
         // The host's: other mods, and views the app registers natively.
         case region, mount, native, view, terminal
         // Moonframe's, which draw here as a placeholder naming them.
-        case browser, map, video, line, paths, hatch
+        case browser, map, video, machine, line, paths, hatch
         case diagram
         case revisionTimeline = "revision_timeline"
         // What `use` gives for a component that isn't here, or that keeps
@@ -205,7 +205,7 @@ nonisolated public struct Node: Equatable, Sendable {
 
     private static func isGapKind(_ kind: Kind) -> Bool {
         switch kind {
-        case .missing, .instance, .map, .video, .paths, .diagram, .revisionTimeline: true
+        case .missing, .instance, .map, .video, .machine, .paths, .diagram, .revisionTimeline: true
         default: false
         }
     }
@@ -309,7 +309,7 @@ nonisolated public struct Node: Equatable, Sendable {
             switch node.kind {
             case .missing: found.append("no component named \(node.text ?? "")")
             case .instance: found.append("component \(node.text ?? "") keeps state of its own, which MoonSwift can't run yet")
-            case .map, .video, .paths, .diagram, .revisionTimeline: found.append("ui.\(node.kind.rawValue) draws as a placeholder here")
+            case .map, .video, .machine, .paths, .diagram, .revisionTimeline: found.append("ui.\(node.kind.rawValue) draws as a placeholder here")
             default: break
             }
             for child in node.children where child.hasGaps { walk(child) }

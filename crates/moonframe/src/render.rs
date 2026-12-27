@@ -26,6 +26,8 @@ mod keyed;
 mod layered;
 mod list;
 mod luau_mount;
+#[cfg_attr(not(feature = "machine"), path = "render/machine_left_out.rs")]
+mod machine;
 #[cfg_attr(not(feature = "map"), path = "render/map_left_out.rs")]
 mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
@@ -859,6 +861,7 @@ fn draw_node<'w>(
         Node::Browser(browser) => browser.draw(painter, place, cx),
         Node::Document(document) => document.draw(painter, place, cx),
         Node::Video(video) => video.draw(painter, place, cx),
+        Node::Machine(machine) => machine.draw(painter, place, cx),
         Node::View(view) => view.draw(painter, place, cx),
         Node::Luau(mount) => mount.draw(painter, place, cx),
         Node::Input(input) => input.draw(painter, place, cx),

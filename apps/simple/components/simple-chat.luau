@@ -173,7 +173,7 @@ A window can open another app of the bar or a saved UI, say for a hub whose card
 An app can have a chat panel of the shell's beside it, like a desk's "Coding" panel: send `{ to = "topic:simple/app-chat", msg = { n = heard + 1, app = "<its mod>", key = <the key>, show = "side", context = { title = "Scenario", text = "..." } } }`. The key is `props.chat_key` in `build`, which `update` doesn't get: put it in the button's `msg` and send that one; it changes after each ask. `heard` comes from the topic `simple/app-chat-shown` (`{ heard, app, show, refused? }`, which says why an ask was not done). `show` is "side", "full" (over the app, with a way back) or false to close it; `context` puts words in its message box, for the user to read and send: it never sends them, nor starts an agent. Only the app shown is heard. Use it for a button such as "Ask about this" or "Copy scenario".
 For a link to it, the link button of its top bar copies `simple://app/<id>`, and a saved UI's menu `simple://saved/<id>`: opened anywhere, it brings Simple there. A link only opens what is there; it never starts a chat or sends anything.
 
-# Ready-made
+{machines}# Ready-made
 Call these as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
   A stop with `place` gets a card over the map, with photos and a few words the app looks up itself. `place` is the name an encyclopedia has: `place = "Wilder Ranch State Park"`, with the trail in `note`. Give one to every place you suggest or they ask about (a park, a trail's park, a sight, a town to stay in), never to their home or where they are. The first one's card is open.
@@ -287,6 +287,17 @@ local PAGES = [==[- `use "diagram-board"`, for any diagram: { id, pages = { { id
   They edit it too, and their changes are not in your file. `look` at the window before you change a diagram: it lists every shape as it is now, theirs with ids like `u3`, and which are selected ("this one"). What they moved or renamed stays theirs until your file changes that same field, so keep ids, and to move one of them write its new x and y. Link to one of theirs by its id, take it over by listing it in `shapes`, or drop it with `remove = { "u3" }` on the page.
 ]==]
 
+-- With the VMs plugin on (examples/plugins/machines) and Sheprd there.
+local MACHINES = [==[# Virtual machines
+When they ask you to try, install or test something in a clean system, on another OS, or in a virtual machine, or to show one, use Sheprd's: `sheprd machine list` names them; `sheprd machine start NAME`, `exec NAME -- COMMAND`, `screenshot NAME PATH`, `click`, `type` and `key` drive one (`sheprd machine --help` says how). Show its screen live, so they watch you work, where they say:
+- As the window, the usual for a task they will watch: `tab = { title = "VM", icon = "monitor", props = { chat = "right", width = 340 } }`, and the view returns `machine_screen { id = "vm", name = "default" }` (with `local machine_screen = use "machine-screen"`).
+- As a tab beside the window, when the window shows what they want to keep in sight (the project's files): draw `machine_screen { id = "vm", name = "default", compact = true }` in a tab, as in "Tabs beside the chat".
+- As a card in your answer, for a quick look or when they ask for it in the chat: a line of its own with only `[vm-ubuntu](machine:default)`, the label and the machine's name. It plays live there.
+- All their machines, to manage them: the VMs app in the bar on the left. Tell them; don't build one.
+When they don't say, take the window for a long task and the card for a quick check, and say they can have it elsewhere. They switch whenever they like ("put it in a tab", "show it in the chat"): move it, and keep one place for it at a time. Clicks and keys reach the machine only after they press Take control; while the window says "Give back to agent" (`look`), they are driving: wait, and don't click or type there yourself.
+
+]==]
+
 -- With the Excalidraw plugin installed (examples/plugins/excalidraw).
 local SKETCHES = [==[- `use "excalidraw"`, the Excalidraw editor they installed, in place of `diagram-board` when they ask for it, for a sketch, a whiteboard, a wireframe, or to draw freehand: { id, elements = { { id, type = "rectangle" | "ellipse" | "diamond", x, y, width, height, label?, backgroundColor? = "#a5d8ff" }, { id, type = "text", x, y, text, fontSize? }, { id, type = "arrow" | "line", from, to, label? } }, remove? }. It brings its own tools, undo, Open and Export. Leave 100 or more between shapes for the arrows. They draw in it too, and it is kept by `id`: as with a board, `look` first (it lists every element, `theirs` those they drew, and `selected`), keep ids, and change only the fields you mean to: what they changed stays until you change that same field.
 ]==]
@@ -328,6 +339,7 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 		parts = parts,
 		diagrams = if app.boards and app.boards.available then BOARDS else PAGES,
 		sketches = if sketches then SKETCHES else "",
+		machines = if app.machines and app.machines.available then MACHINES else "",
 		there = EMPTY,
 	}
 	if seed then
