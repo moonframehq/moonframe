@@ -442,6 +442,8 @@ end
 return mod<<State>> {
 	window = { titlebar = "hidden", size = { width = 900, height = 580 }, remember = false },
 	about = { version = "0.1", description = "A launcher on Moonframe." },
+	-- No plugin may type here or press Return: it runs tools and opens apps for the user.
+	guarded = true,
 	subscribe = { "provider/index", "provider/tools", "launcher/rows/*", "app/window" },
 
 	init = function(previous, _, restored)
