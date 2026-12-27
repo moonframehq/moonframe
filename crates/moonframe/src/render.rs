@@ -17,6 +17,7 @@ mod document;
 mod elements;
 mod ends;
 mod extras;
+mod fit;
 mod floating;
 mod focus_keys;
 mod gallery;

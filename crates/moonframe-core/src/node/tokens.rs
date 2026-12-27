@@ -116,6 +116,17 @@ tokens! {
 }
 
 tokens! {
+    /// How a row keeps to the room it has.
+    RowFit {
+        /// Draws its first child that fits: versions of one thing, widest
+        /// first.
+        One = "one",
+        /// Draws them all, the last giving way first.
+        All = "all",
+    }
+}
+
+tokens! {
     /// A theme background.
     Surface {
         Background = "background",

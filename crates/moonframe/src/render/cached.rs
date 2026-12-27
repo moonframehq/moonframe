@@ -480,6 +480,9 @@ fn nodes(node: &Node) -> Option<usize> {
         let plain = stack.key.is_none()
             && stack.pointer.is_none()
             && stack.scroll_to.is_none()
+            // A `fit` row around it asks what it can shrink to as it is laid
+            // out, which a replayed view does not say.
+            && stack.fit.is_none()
             && !stack.drag
             // Its keys are recorded as it draws, each frame.
             && stack.keys.is_empty()
@@ -550,6 +553,7 @@ mod tests {
             justify: Justify::Start,
             wrap: false,
             spread: false,
+            fit: None,
             selected: false,
             scroll_to: None,
             measure: None,

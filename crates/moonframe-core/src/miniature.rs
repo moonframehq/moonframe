@@ -502,7 +502,7 @@ impl<'a> Reader<'a> {
             return;
         }
         let from = line.len();
-        for child in &stack.children {
+        for child in stack.read() {
             // Of a column, the first line that draws something.
             if stack.direction == Direction::Column && line.len() > from {
                 break;

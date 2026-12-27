@@ -2,7 +2,7 @@
 //! automated check: its `accessibility_label`, else what it shows or says
 //! under the pointer.
 
-use super::{Button, Item, Node, Stack};
+use super::{Button, Item, Node, RowFit, Stack};
 
 /// Longest name kept from the words inside a stack, in characters.
 const MAX_WORDS: usize = 200;
@@ -32,6 +32,15 @@ impl Item {
 }
 
 impl Stack {
+    /// The children that say what it holds: of a `fit = "one"` row's
+    /// versions, the widest, which says the most.
+    pub fn read(&self) -> &[Node] {
+        match self.fit {
+            Some(RowFit::One) => self.children.get(..1).unwrap_or_default(),
+            _ => &self.children,
+        }
+    }
+
     /// Whether a click on it does something of its own: sends a message,
     /// runs a command or copies text.
     pub fn clickable(&self) -> bool {

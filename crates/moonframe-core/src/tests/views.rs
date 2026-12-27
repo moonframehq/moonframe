@@ -48,7 +48,7 @@ fn a_publish_redraws_only_the_views_that_read_it() {
     assert!(text(&workspace, "files").ends_with(" 7"));
 }
 
-fn text_of(node: &Node) -> &str {
+pub(super) fn text_of(node: &Node) -> &str {
     match node {
         Node::Text(text) => &text.text,
         other => panic!("not a text: {other:?}"),
@@ -56,7 +56,7 @@ fn text_of(node: &Node) -> &str {
 }
 
 /// The text of the first child of mod `name`'s column.
-fn first_text(workspace: &Workspace, name: &str) -> String {
+pub(super) fn first_text(workspace: &Workspace, name: &str) -> String {
     let Some(Node::Stack(column)) = workspace.slot(name).unwrap().view() else {
         panic!("{name} drew no column");
     };
@@ -374,158 +374,6 @@ return mod {
         panic!("no panel");
     };
     assert_eq!(text_of(&panel.children[0]), "count 1");
-}
-
-#[test]
-fn large_list_in_app_converts_only_visible_rows_and_skips_unchanged_slices() {
-    use std::time::{Duration, Instant};
-
-    let viewer = r#"
-local calls = 0
-return mod {
-  view = function(_, app)
-    calls += 1
-    local rows = app.big
-    if not rows then
-      return ui.column { ui.text(`{calls} empty`) }
-    end
-    return ui.column {
-      ui.text(`{calls} {#rows}`),
-      ui.list {
-        id = "rows",
-        count = #rows,
-        row_height = 24,
-        row = function(i)
-          local r = rows[i]
-          return ui.text(`{r.id}: {r.subject} <{r.sender}>`)
-        end,
-      },
-    }
-  end,
-}"#;
-    let bystander = r#"
-return mod {
-  init = function() return { n = 0 } end,
-  update = function(state) state.n += 1 end,
-  view = function(state, app)
-    return ui.text(`{state.n} {tostring(app.other)}`)
-  end,
-}"#;
-    let scanner = r#"
-return mod {
-  view = function(_, app)
-    local keys = 0
-    for _ in app do keys += 1 end
-    return ui.text(`keys:{keys}`)
-  end,
-}"#;
-    let dir = app(&[
-        ("viewer", viewer),
-        ("bystander", bystander),
-        ("scanner", scanner),
-    ]);
-    let mut workspace = Workspace::open(dir.path(), false);
-    assert!(
-        workspace.problems().is_empty(),
-        "{:?}",
-        workspace.problems()
-    );
-
-    // Build a 50,000-row list of maps (mimicking a large inbox).
-    let rows: Vec<Data> = (1..=50_000_i64)
-        .map(|i| {
-            Data::map([
-                ("id", Data::Integer(i)),
-                ("subject", Data::from(format!("Message subject #{i}"))),
-                ("sender", Data::from(format!("user{i}@example.com"))),
-                ("unread", Data::Bool(i % 3 == 0)),
-            ])
-        })
-        .collect();
-
-    // Limit the list window to 20 visible rows before publishing the 50k list.
-    workspace.set_list_window("viewer", "rows", crate::ListWindow { start: 0, len: 20 });
-
-    let start_publish = Instant::now();
-    workspace.set_host("big", Data::List(rows));
-    let publish_elapsed = start_publish.elapsed();
-    assert!(
-        workspace.problems().is_empty(),
-        "{:?}",
-        workspace.problems()
-    );
-    // Generous for an unoptimized build on a busy CI runner (60 ms has been
-    // seen on macOS-15): converting all 50k rows instead of the 20 shown
-    // takes far longer than this.
-    assert!(
-        publish_elapsed < Duration::from_millis(250),
-        "initial 50k-row publish+render took {publish_elapsed:?} (expected < 250ms)"
-    );
-
-    let list_of = |workspace: &Workspace| -> crate::List {
-        let Some(Node::Stack(column)) = workspace.slot("viewer").unwrap().view() else {
-            panic!("viewer drew no column");
-        };
-        let Node::List(list) = &column.children[1] else {
-            panic!("no list");
-        };
-        list.clone()
-    };
-
-    let initial = list_of(&workspace);
-    assert_eq!(
-        (initial.count, initial.start, initial.rows.len()),
-        (50_000, 0, 20)
-    );
-    assert_eq!(
-        text_of(&initial.rows[0]),
-        "1: Message subject #1 <user1@example.com>"
-    );
-    assert_eq!(
-        text_of(&initial.rows[19]),
-        "20: Message subject #20 <user20@example.com>"
-    );
-
-    // Scrolling to row 40,000 reads only those 20 rows out of the 50,000-row proxy.
-    let start_scroll = Instant::now();
-    assert!(
-        workspace.set_list_window("viewer", "rows", crate::ListWindow {
-            start: 40_000,
-            len: 20,
-        },)
-    );
-    let scroll_elapsed = start_scroll.elapsed();
-    assert!(
-        scroll_elapsed < Duration::from_millis(50),
-        "scrolling 50k-row list took {scroll_elapsed:?} (expected < 50ms)"
-    );
-    let scrolled = list_of(&workspace);
-    assert_eq!((scrolled.start, scrolled.rows.len()), (40_000, 20));
-    assert_eq!(
-        text_of(&scrolled.rows[0]),
-        "40001: Message subject #40001 <user40001@example.com>"
-    );
-
-    // Unrelated renders must neither re-run `viewer` nor deep-clone/compare `app.big`.
-    let before_header = first_text(&workspace, "viewer");
-    // The fastest of a few rounds: a busy runner stalls some of them, while
-    // touching the 50k rows would slow down every one.
-    let unrelated_elapsed = (0..5)
-        .map(|round| {
-            let start = Instant::now();
-            for i in 0..20 {
-                workspace.set_host("other", Data::Integer(round * 20 + i));
-                workspace.send("bystander", "bystander", Data::Nil);
-            }
-            start.elapsed()
-        })
-        .min()
-        .unwrap();
-    assert_eq!(first_text(&workspace, "viewer"), before_header);
-    assert!(
-        unrelated_elapsed < Duration::from_millis(100),
-        "40 unrelated renders with 50k unchanged slice took {unrelated_elapsed:?}"
-    );
 }
 
 #[test]

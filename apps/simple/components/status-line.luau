@@ -111,9 +111,10 @@ return component {
 				}
 		end
 
-		-- One end. Those that don't fit wrap below the line and are cut off.
-		local function group(names: { string }, justify: "start" | "end"): Element
-			local widgets: { any } = {}
+		-- Short of room, each takes a narrower version of itself, if it has
+		-- any (`fit`), and then leaves, from the right.
+		local widgets: { any } = {}
+		local function add(names: { string })
 			for _, name in names do
 				if table.find(props.left, name) or table.find(props.right, name) then
 					table.insert(widgets, ui.row {
@@ -123,24 +124,26 @@ return component {
 						carry = { widget = name },
 						carry_label = string.gsub(name, "[-_]", " "),
 						accept = { widget_drop = name },
-						-- As high as the line, so a second row never shows.
+						-- As high as the line, to drop on all of it.
 						ui.row { width = 0, height = props.height - 1 },
 						ui.mount(name),
 						line(name),
 					})
 				end
 			end
-			return ui.row { wrap = true, align = "center", justify = justify, gap = "none", style = { clip = true }, table.unpack(widgets) }
 		end
+		add(left)
+		table.insert(widgets, ui.row { grow = true, height = props.height - 1, accept = { widget_drop = SPACE }, line(SPACE) })
+		add(right)
 
 		return ui.row {
 			class = "simple-status",
 			height = props.height,
 			shrink = false,
+			align = "center",
 			gap = "none",
-			group(left, "start"),
-			ui.row { grow = true, accept = { widget_drop = SPACE }, line(SPACE) },
-			group(right, "end"),
+			fit = "all",
+			table.unpack(widgets),
 		}
 	end,
 }

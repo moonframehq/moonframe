@@ -4,8 +4,11 @@
 -- errors stay reachable even before there are numbers.
 --
 -- The line takes one of four looks (`usage-chip`), picked on the plugin's
--- settings page (`usage-settings`), which hears it on `usage/look`.
+-- settings page (`usage-settings`), which hears it on `usage/look`. Short of
+-- room, the services furthest from their limits say less first; a right-click
+-- says how much they may say at most.
 
+local context_menu = use "context-menu"
 local usage_bar = use "usage-bar"
 local usage_chip = use "usage-chip"
 
@@ -19,7 +22,20 @@ type Look = "detailed" | "tightest" | "pills" | "quiet"
 
 local LOOKS: { [string]: boolean } = { detailed = true, tightest = true, pills = true, quiet = true }
 
-type State = { open: boolean, tab: string?, epoch: number, look: Look }
+type Size = "medium" | "small" | "tiny"
+
+local SIZES: { [string]: boolean } = { medium = true, small = true, tiny = true }
+
+type State = {
+	open: boolean,
+	tab: string?,
+	epoch: number,
+	look: Look,
+	-- The most each service says on the line; nil for what fits.
+	size: Size?,
+	-- The menu that picks it shows.
+	menu: boolean,
+}
 
 -- What the settings page shows; kept by the app.
 local function look_now(state: State): any
@@ -91,7 +107,7 @@ local function widget(state: State, index: number, provider: any, first: string?
 		class = "usage-widget",
 		align = "center",
 		tooltip = provider and provider.error,
-		usage_chip { provider = provider, look = state.look, tooltip = tooltip },
+		usage_chip { provider = provider, look = state.look, size = state.size, tooltip = tooltip },
 	})
 end
 
@@ -121,6 +137,24 @@ local function shown_on_line(state: State, usage: any): ({ any }, string?)
 		return close, nil
 	end
 	return { false }, table.concat(all, " · ")
+end
+
+-- The sizes `detailed` can be held to, with what `provider` says at each.
+local function size_items(state: State, provider: any): { any }
+	local nearest = nil
+	for _, entry in provider.windows do
+		if entry.used and (nearest == nil or entry.used > nearest.used) then
+			nearest = entry
+		end
+	end
+	local used = percent(provider.used or 0)
+	return {
+		{ heading = "Usage size" },
+		{ id = "auto", label = "Automatic", detail = "Fits the room", checked = state.size == nil },
+		{ id = "medium", label = "Medium", detail = if nearest then nearest.label else used, checked = state.size == "medium" },
+		{ id = "small", label = "Small", detail = `Bar and {used}`, checked = state.size == "small" },
+		{ id = "tiny", label = "Tiny", detail = used, checked = state.size == "tiny" },
+	}
 end
 
 local function window(entry: any)
@@ -300,11 +334,14 @@ return mod {
 
 	init = function(previous: State?)
 		local look = previous and previous.look
+		local size = previous and previous.size
 		local state: State = {
 			open = if previous then previous.open else false,
 			tab = previous and previous.tab,
 			epoch = ((previous and previous.epoch) or 0) + 1,
 			look = if look and LOOKS[look] then look else "detailed",
+			size = if size and SIZES[size] then size else nil,
+			menu = false,
 		}
 		return state, { look_now(state) }
 	end,
@@ -329,8 +366,17 @@ return mod {
 				return
 			end
 			state.look = msg.look
+			state.menu = false
 			table.clear(bindings)
 			return state, { look_now(state) }
+		end
+		if msg == "size-menu" or msg == "close-size-menu" then
+			state.menu = msg == "size-menu" and not state.menu
+			return
+		elseif type(msg) == "table" and type(msg.size) == "string" then
+			state.size = if SIZES[msg.size] then msg.size :: Size else nil
+			state.menu = false
+			return
 		end
 		local open, tab = state.open, state.tab
 		if type(msg) == "table" and msg.open then
@@ -375,21 +421,40 @@ return mod {
 				ui.text { "Usage unavailable", class = "status-text" },
 			}))
 		end
-		-- Spread, so a narrow bar drops one widget at a time; the sheet opens
-		-- from the first.
-		widgets[1] = ui.popover {
+		-- Tightest first, so the last to give way are nearest their limits.
+		local anchor: Element = ui.row { fit = "all", gap = "small", align = "center", table.unpack(widgets) }
+		-- The other looks have one size.
+		local measured = nil
+		for _, provider in line do
+			if state.look == "detailed" and provider and provider.used then
+				measured = provider
+				break
+			end
+		end
+		if measured then
+			anchor = context_menu {
+				open = state.menu,
+				context = "size-menu",
+				dismiss = "close-size-menu",
+				event = "size",
+				side = "top",
+				width = 270,
+				items = size_items(state, measured),
+				anchor,
+			}
+		end
+		local visible = #widgets + (if state.open and #usage.providers > 1 then #usage.providers else 0)
+		for index = #bindings, visible + 1, -1 do
+			bindings[index] = nil
+		end
+		return ui.popover {
 			open = state.open,
 			dismiss = "close",
 			side = "top",
 			align = "start",
 			width = SHEET_WIDTH,
 			content = sheet(state, usage, shown, #widgets),
-			widgets[1],
+			anchor,
 		}
-		local visible = #widgets + (if state.open and #usage.providers > 1 then #usage.providers else 0)
-		for index = #bindings, visible + 1, -1 do
-			bindings[index] = nil
-		end
-		return ui.row { spread = true, gap = "large", align = "center", table.unpack(widgets) }
 	end,
 }

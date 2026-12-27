@@ -6,12 +6,15 @@ local pill = use "pill"
 local status_dot = use "status-dot"
 
 export type Look = "detailed" | "tightest" | "pills" | "quiet"
+-- The most `detailed` shows, however much room there is; nil for all of it.
+export type Size = "medium" | "small" | "tiny"
 
 type Props = {
 	-- A service as `app.usage.providers` lists it. Nil only for `quiet`,
 	-- which then draws its calm mark.
 	provider: any?,
 	look: Look?,
+	size: Size?,
 	-- Text under the pointer, for the calm mark: what each service is at.
 	tooltip: string?,
 }
@@ -81,7 +84,12 @@ local function tightest(provider: any): string
 	return `{provider.name} {percent(provider.used or 0)}{reset}`
 end
 
-local function detailed(provider: any)
+-- Where each size starts in `detailed`'s versions.
+local FROM: { [string]: number } = { medium = 2, small = 3, tiny = 4 }
+
+-- Its versions from the widest to the narrowest: the row draws the first
+-- that fits (`fit`).
+local function detailed(provider: any, size: Size?)
 	local parts = {}
 	for index, window in provider.windows do
 		if index > WINDOWS then
@@ -89,13 +97,31 @@ local function detailed(provider: any)
 		end
 		parts[index] = window.label
 	end
-	return ui.row {
-		align = "center",
-		gap = "small",
-		mark(provider),
-		provider.used and bar(provider.used, 28, provider.severity ~= "normal"),
-		ui.text { if #parts > 0 then table.concat(parts, " · ") else plain(provider) or "", class = "status-text" },
+	local function version(text: string?, metered: boolean)
+		return ui.row {
+			align = "center",
+			gap = "small",
+			shrink = false,
+			mark(provider),
+			metered and bar(provider.used, 28, provider.severity ~= "normal"),
+			text and ui.text { text, class = "status-text" },
+		}
+	end
+	local words = plain(provider)
+	if words then
+		-- No percentage to fall back to: its mark alone, then.
+		local whole = if #parts > 0 then table.concat(parts, " · ") else words
+		return ui.row { fit = "one", align = "center", version(whole, false), version(nil, false) }
+	end
+	local window = nearest(provider)
+	local used = percent(provider.used)
+	local versions = {
+		version(if #parts > 0 then table.concat(parts, " · ") else used, true),
+		version(if window then window.label else used, true),
+		version(used, true),
+		version(used, false),
 	}
+	return ui.row { fit = "one", align = "center", table.unpack(versions, FROM[size or ""] or 1) }
 end
 
 local function compact(provider: any)
@@ -138,6 +164,7 @@ return component {
 	props = {
 		["provider"] = "a service from `app.usage.providers`; nil draws `quiet`'s calm mark",
 		["look"] = "detailed (default), tightest, pills or quiet",
+		["size"] = "the most `detailed` shows: medium (one window), small (a bar and a percentage) or tiny (the percentage); it takes a smaller one by itself in a `fit` row short of room",
 		["tooltip"] = "text under the pointer for the calm mark",
 	},
 	example = {
@@ -162,6 +189,6 @@ return component {
 				tooltip = if text then provider.error else tightest(provider),
 			}
 		end
-		return detailed(provider)
+		return detailed(provider, props.size)
 	end,
 }

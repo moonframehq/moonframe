@@ -458,7 +458,7 @@ impl<'a> Reader<'a> {
             Justify::End => Some("end"),
             Justify::Between => Some("between"),
         };
-        sketch.children = self.all(&stack.children, inside);
+        sketch.children = self.all(stack.read(), inside);
         if stack.frame.scroll != Scroll::No {
             for child in &mut sketch.children {
                 child.fixed = true;

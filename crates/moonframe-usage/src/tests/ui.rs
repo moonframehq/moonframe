@@ -26,6 +26,22 @@ fn app(data: &Value) -> (tempfile::TempDir, Workspace) {
             include_str!("../../../../app/components/usage-bar.luau"),
         ),
         (
+            "components/avatar.luau",
+            include_str!("../../../../app/components/avatar.luau"),
+        ),
+        (
+            "components/context-menu.luau",
+            include_str!("../../../../app/components/context-menu.luau"),
+        ),
+        (
+            "components/kbd.luau",
+            include_str!("../../../../app/components/kbd.luau"),
+        ),
+        (
+            "components/menu.luau",
+            include_str!("../../../../app/components/menu.luau"),
+        ),
+        (
             "components/pill.luau",
             include_str!("../../../../app/components/pill.luau"),
         ),
@@ -54,7 +70,7 @@ fn sheet(workspace: &Workspace) -> &Popover {
         "{:?}",
         workspace.problems()
     );
-    // The bar's widgets spread, so the sheet hangs from the first of them.
+    // Around the whole widget, and around the menu that sizes it.
     let view = workspace.slot("usage").unwrap().view().unwrap();
     nodes(view)
         .into_iter()
@@ -67,8 +83,10 @@ fn sheet(workspace: &Workspace) -> &Popover {
 
 fn nodes(node: &Node) -> Vec<&Node> {
     let mut found = vec![node];
-    if let Node::Stack(stack) = node {
-        found.extend(stack.children.iter().flat_map(nodes));
+    match node {
+        Node::Stack(stack) => found.extend(stack.children.iter().flat_map(nodes)),
+        Node::Popover(popover) => found.extend(popover.anchor.iter().flat_map(nodes)),
+        _ => {},
     }
     found
 }
@@ -372,4 +390,52 @@ fn the_compact_looks_name_the_nearest_window_and_keep_it_beside_a_balance() {
     assert!(!line_says(&workspace, "Credits: $12.00"));
     pick(&mut workspace, "tightest");
     assert!(line_says(&workspace, "88%"));
+}
+
+/// The words of the line's widest versions, as drawn with room to spare.
+fn widest(workspace: &Workspace) -> String {
+    workspace
+        .drawn_text(&moonframe_core::TextOf::Region("status".to_owned()))
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_right_click_holds_every_service_to_a_size() {
+    let (_dir, mut workspace) = app(&two("warning"));
+    let menu = |workspace: &Workspace| {
+        nodes(workspace.slot("usage").unwrap().view().unwrap())
+            .into_iter()
+            .filter(|node| matches!(node, Node::Popover(_)))
+            .count()
+    };
+    assert_eq!(menu(&workspace), 2);
+    workspace.send("usage", "usage", Data::from("size-menu"));
+    assert!(widest(&workspace).contains("Usage size"));
+
+    let size = |workspace: &mut Workspace, size: &str| {
+        workspace.send("usage", "usage", Data::map([("size", size.into())]));
+        assert!(
+            workspace.problems().is_empty(),
+            "{:?}",
+            workspace.problems()
+        );
+        widest(workspace)
+    };
+    // Each says its limit nearest to full, whatever its place in the list.
+    let medium = size(&mut workspace, "medium");
+    assert!(!medium.contains("Usage size"), "{medium}");
+    assert!(
+        medium.contains("5h 88%") && medium.contains("Week 18%") && !medium.contains(" · "),
+        "{medium}"
+    );
+    let tiny = size(&mut workspace, "tiny");
+    assert!(tiny.contains("88%") && !tiny.contains("5h"), "{tiny}");
+    workspace.reload();
+    assert_eq!(widest(&workspace), tiny);
+    let auto = size(&mut workspace, "auto");
+    assert!(auto.contains("5h 88% · Week 61%"), "{auto}");
+
+    // The other looks have one size, and no menu.
+    pick(&mut workspace, "pills");
+    assert_eq!(menu(&workspace), 1);
 }

@@ -73,7 +73,8 @@ return component {
 	},
 	styles = {
 		[".context-menu"] = { gap = 0 },
-		[".context-menu-popover"] = { padding = 0, radius = 10 },
+		-- Its own color, not that of a muted line it opens from.
+		[".context-menu-popover"] = { padding = 0, radius = 10, color = "foreground" },
 	},
 	example = {
 		open = true,

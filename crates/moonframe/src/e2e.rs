@@ -105,6 +105,7 @@ mod settings_pages;
 #[cfg(feature = "shared")]
 mod shared_documents;
 mod simple_drag;
+mod simple_fit;
 mod simple_subagents;
 mod spinner;
 mod split_resize;
@@ -112,6 +113,7 @@ mod stack_anchor;
 mod stack_anchor_bench;
 mod stack_anchor_steps;
 mod stack_measure;
+mod status_line_bench;
 mod tab_actions;
 #[cfg(feature = "alacritty")]
 mod terminal_links;

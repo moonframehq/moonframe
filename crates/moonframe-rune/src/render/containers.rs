@@ -11,7 +11,8 @@ use {
     },
     moonframe_core::{
         Action, Align, Border, Data, Direction, Justify, List, ListWindow, Look, Panel, Part,
-        Region, Resolved, Scroll, Sides, Space, Split, Stack, States, Style, Token, with_fields,
+        Region, Resolved, RowFit, Scroll, Sides, Space, Split, Stack, States, Style, Token,
+        with_fields,
     },
     rune::{Cursor, Drag, El, Live, Phase, ScrollSpec, Tx, col, el, row, text},
     std::{cell::Cell, collections::HashMap, rc::Rc},
@@ -180,11 +181,20 @@ impl<'w> Painter<'w> {
         } else {
             element
         };
+        // Rune draws the widest versions: in a row of a set height, what does
+        // not fit wraps below it, and is clipped away.
+        let element = match stack.fit {
+            Some(RowFit::All) if stack.frame.height.is_some() => {
+                element.flex_wrap().clip_rounded(0.)
+            },
+            Some(_) => element.clip_rounded(0.),
+            None => element,
+        };
         let column = stack.direction == Direction::Column;
         // Across a column that scrolls sideways, rows keep the column's width
         // rather than each its own, so what they fill lines up.
         let sideways = column && matches!(stack.frame.scroll, Scroll::X | Scroll::Both);
-        let children = self.stacked(&stack.children, &stack.slots, &inner);
+        let children = self.stacked(stack.read(), &stack.slots, &inner);
         let element = element.children(children.into_iter().map(|child| {
             if sideways {
                 child.w_full()

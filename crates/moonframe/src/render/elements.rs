@@ -110,6 +110,10 @@ impl<'w> Draw<'w> for Stack {
                     cx,
                 )
             });
+        let children = match self.fit {
+            Some(fit) => vec![super::fit::row(self, fit, children, &look.base)],
+            None => children,
+        };
         let element = element.children(children).scrollbars(
             &self.frame,
             self.direction,
