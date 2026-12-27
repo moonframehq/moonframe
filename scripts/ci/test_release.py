@@ -164,10 +164,31 @@ class Workflow(unittest.TestCase):
                      "scripts/release/stamp-version.py", "scripts/ci/release_plan.py"):
             self.assertTrue(plan([path])["planner"], path)
 
+    def test_a_change_to_signing_and_publishing_builds_no_package(self):
+        for name in ("release.yml", "release-apps.yml", "release-app.yml", "publish-apps.yml", "release-product.yml"):
+            jobs = plan([f".github/workflows/{name}"], release=True)
+            self.assertEqual((jobs["package"], jobs["products"]), ([], []), name)
+        # What makes them does.
+        self.assertTrue(plan([".github/workflows/package.yml"])["package"])
+        self.assertTrue(plan([".github/workflows/products.yml"])["products"])
+
     def test_a_run_that_releases_nothing_replaces_no_other(self):
-        self.assertIn("github.triggering_actor == 'penso'", self.job(self.RELEASE, "audit"))
+        self.assertIn("github.triggering_actor == 'penso'", self.job(self.RELEASE, "validate"))
         group = re.search(r"(?m)^  group: (.*)$", self.RELEASE)[1]
         self.assertEqual(group, "release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}")
+
+    def test_a_release_starts_with_one_job_that_guards_it(self):
+        # Not one job after another, each waiting for a runner.
+        for workflow, first, audits in ((self.RELEASE, "validate", True), (self.APPS, "plan", True),
+                                        (self.PRODUCT, "validate", False), (self.APP, "check", False)):
+            starts = [name for name in re.findall(r"(?m)^  ([\w-]+):$", workflow.split("\njobs:\n")[1])
+                      if not re.search(r"(?m)^    needs:", self.job(workflow, name))]
+            self.assertEqual(starts, [first])
+            job = self.job(workflow, first)
+            for guard in ("github.ref == 'refs/heads/main'", "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
+                self.assertIn(guard, job)
+            self.assertEqual("uses: zizmorcore/zizmor-action@" in job, audits)
+            self.assertNotRegex(job, r"\n    environment:|\bsecrets\.|: write\b")
 
     def test_nothing_is_signed_before_ci_has_passed(self):
         for workflow, name, gate in ((self.RELEASE, "sign-macos", "ci-gate"), (self.RELEASE, "sign-windows", "ci-gate"),
@@ -226,6 +247,13 @@ class Workflow(unittest.TestCase):
         for name in ("app", "product"):
             self.assertRegex(self.job(self.APPS, name), r"max-parallel: [23]\n")
 
+    def test_a_release_by_hand_is_of_the_commit_it_names(self):
+        recipe = (ROOT / "justfile").read_text().split("\nrelease:\n")[1].split("\n\n")[0]
+        for name, workflow, job in (("release", self.RELEASE, "validate"), ("release-apps", self.APPS, "plan")):
+            self.assertIn(f'gh workflow run {name}.yml --ref main -f expected_sha="$sha"', recipe)
+            self.assertIn("EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}", self.job(workflow, job))
+            self.assertRegex(self.job(workflow, job), r'"\$EXPECTED_SHA" [!=]= "\$GITHUB_SHA"')
+
     def test_one_app_ships_only_once_checked_on_the_released_moonframe(self):
         check = self.job(self.APP, "check")
         self.assertIn("github.triggering_actor == 'penso'", check)
@@ -257,6 +285,10 @@ class Workflow(unittest.TestCase):
             self.assertRegex(self.job(workflow, publish), r"gh release create .*--draft --prerelease")
             # Run again, it starts over from what the failed one left.
             self.assertIn("gh release delete", self.job(workflow, publish))
+            # On a tag made before it: GitHub refuses a workflow a release straight
+            # on a commit once main's workflow files are no longer the same.
+            self.assertRegex(self.job(workflow, publish), r"git/refs\" -X POST(.*\n)+?.*gh release create .*--verify-tag")
+            self.assertNotIn("--target", self.job(workflow, publish))
             job = self.job(workflow, promote)
             self.assertIn(f"needs.{publish}.result == 'success'", job)
             self.assertIn("--prerelease=false", job)
@@ -266,6 +298,56 @@ class Workflow(unittest.TestCase):
         self.assertRegex(self.job(self.RELEASE, "promote"), r"--latest\n")
         self.assertIn("--latest=false", self.job(self.PUBLISH_APPS, "promote"))
         self.assertIn("--latest=false", self.job(self.PRODUCT, "promote"))
+
+    def test_a_product_released_again_keeps_only_its_own_tag(self):
+        """The step's own commands, with a `gh` that holds a tag and a release."""
+        step = self.job(self.PRODUCT, "publish")
+        script = textwrap.dedent(re.search(r"( +repo=\$GITHUB_REPOSITORY\n(?:.*\n)*? +diff -qr dist uploaded\n)", step)[1])
+        gh = textwrap.dedent("""\
+            #!/usr/bin/env bash
+            echo "$*" >> calls
+            case "$1 $2" in
+              "release view") [[ -f release ]] && cat release ;;
+              "release delete") rm release ;;
+              "api repos/o/r/git/ref/tags/moonmap-v1.2.3") [[ -f tag ]] && cat tag ;;
+              "api repos/o/r/git/refs")
+                [[ ! -f tag && "$*" == *"ref=refs/tags/moonmap-v1.2.3"* ]] || exit 1
+                for last; do :; done
+                echo "${last#sha=}" > tag ;;
+              "release create") [[ -f tag && ! -f release && "$*" == *--verify-tag* ]] && echo true > release ;;
+              "release download") cp -R dist uploaded ;;
+              *) exit 1 ;;
+            esac
+            """)
+        for tag, release, passes, made in (
+            (None, None, True, True),
+            ("abc", None, True, False),
+            ("abc", "true", True, False),
+            # Another commit's tag, or a release already out, is left alone.
+            ("def", None, False, True),
+            ("abc", "false", False, False),
+        ):
+            with self.subTest(tag=tag, release=release), tempfile.TemporaryDirectory() as root:
+                root = Path(root)
+                (root / "gh").write_text(gh)
+                (root / "gh").chmod(0o755)
+                (root / "dist").mkdir()
+                (root / "dist/moonmap.zip").write_text("app")
+                for name, content in (("tag", tag), ("release", release)):
+                    if content:
+                        (root / name).write_text(content + "\n")
+                run = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=root, capture_output=True, text=True, env=os.environ | {
+                    "PATH": f"{root}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "RELEASE_SHA": "abc",
+                    "APP": "moonmap", "VERSION": "1.2.3"})
+                calls = (root / "calls").read_text()
+                self.assertEqual(run.returncode == 0, passes, run.stderr)
+                self.assertEqual("git/refs -X POST" in calls, made)
+                self.assertEqual((root / "tag").read_text().strip(), tag or "abc")
+                self.assertEqual("release delete" in calls, release == "true")
+                if tag == "def":
+                    self.assertNotIn("release create", calls)
+                if release == "false":
+                    self.assertEqual((root / "release").read_text(), "false\n")
 
     def test_every_app_is_verified_before_it_is_published(self):
         """The step's own command, with a `gh` that finds one file forged."""

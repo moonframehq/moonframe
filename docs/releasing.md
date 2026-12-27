@@ -54,7 +54,7 @@ meanwhile only the newest waits, and its release ships what they all changed.
 
 Moonframe's workflow:
 
-1. runs zizmor on itself, and compares the commit with the last tags to find
+1. runs zizmor on the workflows, and, in the same job, compares the commit with the last tags to find
    what to release;
 2. builds Moonframe's packages (`package.yml`) and the CycloneDX SBOMs, then
    the apps' packages, on hosted runners only: CI runs on

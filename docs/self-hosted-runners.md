@@ -37,17 +37,23 @@ GitHub's own runner's and what a fork's job asks for.
 Everything else stays hosted: `lint` and the small jobs, `mail` (it builds
 a Docker image), Windows, the apps' build and package legs, `package.yml`
 and `release.yml`, which make what a release ships, and two of
-Moonmail's tests: the macOS one, whose S/MIME step needs a disposable Mac,
-and the x86 Linux one, which times disk writes that other VMs' builds slow.
+Moonmail's jobs: S/MIME on macOS, which changes the account's keychains and so
+needs a disposable Mac, and the x86 Linux test, which times disk writes that
+other VMs' builds slow.
 
 | Run | macOS and Linux legs |
 |---|---|
 | `main`, a manual run | Our machines |
 | Pull request from a branch here, by the owner, a member, or a collaborator | Our machines |
 | Pull request from a fork | Hosted |
-| Pull request a bot opened (Dependabot) | Hosted |
+| Pull request a bot opened (Dependabot) | Hosted Linux, and no macOS |
 | Anyone else's pull request (`CONTRIBUTOR`, `NONE`, ...) | Hosted |
 | Any other event, should one be added | Hosted |
+
+A bot's pull request skips its macOS jobs, and loads the affected products on
+Linux instead: they could only run on GitHub's Macs, of which an organization
+gets five at once, and releases need those. `main`'s run checks macOS after the
+merge. To check one before, add the `package-macos` label and re-run all jobs.
 
 Unset or empty, a variable leaves its legs hosted, so deleting it is the way
 back. A variable that is not one label or a nonempty JSON list of labels
