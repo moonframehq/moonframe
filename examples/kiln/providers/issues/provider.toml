@@ -1,0 +1,7 @@
+# Kiln's issue board, shared as `app.issues`: SAMPLE data, simulated by this
+# crate. Every tick an agent picks up an issue or finishes one. Replace it
+# to read a real tracker; the header of src/lib.rs documents the shape. A
+# Rust crate built to a WebAssembly component and run sandboxed: it needs
+# nothing from the machine but the clock.
+interval = 1.1
+kind     = "wasm"

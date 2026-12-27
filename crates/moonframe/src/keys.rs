@@ -132,6 +132,7 @@ impl MoonframeApp {
             .get(&window.window_handle().window_id())
             .into_iter()
             .flatten()
+            .filter(|layer| layer.shown.as_ref().is_none_or(|shown| shown.get()))
             .max_by_key(|layer| layer.priority)
             .cloned()
         else {

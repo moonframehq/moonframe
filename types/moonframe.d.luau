@@ -383,6 +383,14 @@ export type StackProps = {
 	-- As a mod's whole view in a row region, each child is a member of it:
 	-- it fits or leaves the row by itself.
 	spread: boolean?,
+	-- A row that keeps to the room it has, so nothing in it overlaps:
+	-- "one" draws the first of its children that fits, versions of one
+	-- thing from the widest to the narrowest (the last when none does);
+	-- "all" draws them side by side, the last giving way first, to the
+	-- narrower versions in it, then the one before it, and what still does
+	-- not fit is left out whole, from the last. It neither wraps nor
+	-- scrolls. Rune draws the widest and clips.
+	fit: ("one" | "all")?,
 	-- Matches `:selected` rules, as on an item: tabs, segments, tiles.
 	selected: boolean?,
 	-- Use instead of selected to declare the comparison that determined it.
@@ -2804,6 +2812,31 @@ export type Polyline = {
 	arrow: ("end" | "start" | "both")?,
 }
 
+-- Many small squares in rows as one element, a letter each: a fleet's
+-- machines, jobs or sandboxes at a glance. It costs a fraction of a box per
+-- square, so it can change several times a second. As large as its squares;
+-- it takes no clicks.
+export type CellsProps = {
+	class: Class?,
+	style: Style?,
+	-- A letter (ASCII) per square, row by row, at most 10,000. One without a
+	-- look, such as a space, leaves its place empty.
+	cells: string,
+	-- Squares in a row, 1 to 1,000.
+	columns: number,
+	-- A square's side, 1 to 256 pixels (default 14), the room between two, 0
+	-- to 64 (default 3), and how round its corners are (default a quarter of
+	-- the side).
+	size: number?,
+	gap: number?,
+	radius: number?,
+	-- By letter: a color, or `{ color, scale }` for a smaller square in the
+	-- middle of its place (`scale` 0.05 to 1).
+	looks: { read [string]: string | CellLook },
+}
+
+export type CellLook = { color: string, scale: number? }
+
 -- A box of diagonal stripes in its style's `color` over its `background`.
 export type HatchProps = {
 	class: Class?,
@@ -3798,6 +3831,7 @@ declare ui: {
 	image: (props: string | ImageProps) -> Element,
 	line: (props: LineProps) -> Element,
 	paths: (props: PathsProps) -> Element,
+	cells: (props: CellsProps) -> Element,
 	revision_timeline: (props: RevisionTimelineProps) -> Element,
 	hatch: (props: HatchProps) -> Element,
 	map: (props: MapProps) -> Element,
@@ -4342,7 +4376,9 @@ export type UsageProvider = {
 }
 
 -- Plan usage of the AI services signed in on `host` (the `usage` provider),
--- read every 10 minutes at most. Any message to `provider:usage` refreshes.
+-- read every 10 minutes at most. `provider:usage` sleeps
+-- in between, so `age` and `resets_in` are as old as its last wake: send it
+-- "show" to bring them up to date. Any other message refreshes.
 export type Usage = {
 	available: boolean,
 	-- "local", "ssh:<target>" or "wsl:<distro>".

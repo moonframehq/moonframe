@@ -81,7 +81,7 @@ fn find<'a>(node: &'a Node, class: &str) -> Vec<&'a Stack> {
     out
 }
 
-fn buttons(node: &Node) -> Vec<&crate::Button> {
+pub(super) fn buttons(node: &Node) -> Vec<&crate::Button> {
     match node {
         Node::Button(button) => vec![button],
         _ => children(node).iter().flat_map(buttons).collect(),

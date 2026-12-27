@@ -10,4 +10,4 @@ kind     = "native"
 [settings]
 # Only the shell and its Settings page change the list: the windows agents
 # write can't.
-managers = ["settings-tools", "shell"]
+managers = ["settings-connections", "shell"]

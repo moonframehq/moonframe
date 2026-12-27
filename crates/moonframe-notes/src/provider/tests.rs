@@ -63,7 +63,9 @@ pub(super) fn view(seen: &Seen, to: &str, id: &str) -> Option<Value> {
 
 /// Ticks the provider until its asynchronous initial background scan finishes.
 pub(super) fn wait_ready(provider: &mut Provider, host: &Handle, seen: &Seen) {
-    for _ in 0..200 {
+    // Long, for a machine busy with other builds: it only waits as needed.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
         provider.tick(host);
         if last(seen, "app", |msg| msg["status"] == "ready").is_some() {
             return;

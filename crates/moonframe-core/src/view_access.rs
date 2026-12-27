@@ -467,7 +467,7 @@ impl Workspace {
                 .map(|node| Visited { node, owner: name })
         };
         match at.node {
-            Node::Stack(stack) => all(&stack.children).collect(),
+            Node::Stack(stack) => all(stack.read()).collect(),
             Node::Panel(panel) => all(&panel.actions).chain(all(&panel.children)).collect(),
             Node::Split(split) => split
                 .panes
