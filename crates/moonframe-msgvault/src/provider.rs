@@ -295,6 +295,7 @@ impl Service for Mail {
             Act::Allow { .. } => Err("only the app's agents read it".to_owned()),
             Act::Connect | Act::SignIn => self.0.allow(true, false),
             Act::Disconnect => self.0.allow(false, true),
+            Act::Turn(_) => Err("msgvault has no switch".to_owned()),
         }
     }
 }

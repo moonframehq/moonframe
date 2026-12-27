@@ -21,6 +21,8 @@ use {
 #[cfg(unix)]
 use crate::mcp;
 
+mod connected;
+
 const TOKEN: &str = "fmu1-a-real-token";
 
 #[derive(Clone, Default)]

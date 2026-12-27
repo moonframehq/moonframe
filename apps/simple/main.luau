@@ -526,7 +526,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.alone = msg == "hide-window"
 		state.history = false
 	elseif msg == "show-accounts" then
-		return state, { { to = "app:window", msg = { open = "settings-accounts" } } }
+		return state, { { to = "app:window", msg = { open = "settings-connections" } } }
 	elseif msg == "tools-open" then
 		state.tools = true
 	elseif msg == "tools-closed" then

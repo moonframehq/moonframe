@@ -7,18 +7,28 @@ use {
     moonframe_connections::{Act, Connection, Connections, Reader, Service, State, Who},
     moonframe_packages::paths::Folders,
     std::{
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
         time::Duration,
     },
 };
 
 /// Two accounts on a server, as an app with a backend of its own has them.
 #[derive(Clone, Default)]
-struct Server(Arc<Mutex<Vec<(String, Act)>>>);
+struct Server {
+    asked: Arc<Mutex<Vec<(String, Act)>>>,
+    /// Connected elsewhere, which it tells no one until it is asked.
+    elsewhere: Arc<Mutex<Vec<&'static str>>>,
+    /// Home mail connects, though the choice can't be saved, once this is on.
+    unsaved: Arc<AtomicBool>,
+    home: Arc<AtomicBool>,
+}
 
 impl Server {
     fn asked(&self) -> Vec<(String, Act)> {
-        self.0.lock().unwrap().clone()
+        self.asked.lock().unwrap().clone()
     }
 }
 
@@ -30,15 +40,27 @@ impl Service for Server {
             who: Who::Agents,
             allowed: true,
         }];
-        Ok(vec![work, Connection::new("home", "mail", "Home mail")])
+        let mut home = Connection::new("home", "mail", "Home mail");
+        if self.home.load(Ordering::Acquire) {
+            home.state = State::Connected;
+        }
+        let mut all = vec![work, home];
+        all.extend(self.elsewhere.lock().unwrap().iter().map(|id| {
+            let mut connection = Connection::new(id, "mail", id);
+            connection.state = State::Connected;
+            connection
+        }));
+        Ok(all)
     }
 
     fn act(&self, id: &str, act: Act) -> Result<(), String> {
-        self.0.lock().unwrap().push((id.to_owned(), act));
+        self.asked.lock().unwrap().push((id.to_owned(), act));
         // Slower than the window draws, as a real one is: its buttons are
         // disabled until this answers.
         std::thread::sleep(Duration::from_millis(50));
         if id == "home" {
+            self.home
+                .store(self.unsaved.load(Ordering::Acquire), Ordering::Release);
             return Err("the server is away".to_owned());
         }
         Ok(())
@@ -129,23 +151,66 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     assert_eq!(server.asked()[1], ("work".to_owned(), Act::Disconnect));
     answered(cx);
 
+    // What is not connected is only where the user adds one. Add's button
+    // ends where the rows' highlight does.
+    assert!(cx.debug_bounds("connection-1").is_none());
+    let row = cx.debug_bounds("connection-0").unwrap();
+    assert_eq!(
+        cx.debug_bounds("add-connection").unwrap().right(),
+        row.right()
+    );
+    click(cx, "add-connection");
     // What fails says why.
-    click(cx, "connection-1");
-    click(cx, "connect");
+    click(cx, "offered-0");
     until(cx, "the reason", |cx| {
         cx.debug_bounds("connection-problem").is_some()
     });
     assert_eq!(server.asked()[2], ("home".to_owned(), Act::Connect));
+    // Escape goes back to the list, and keeps the window. The list is read
+    // again: what changed meanwhile shows, though the service said nothing.
+    answered(cx);
+    server.elsewhere.lock().unwrap().push("second");
+    cx.simulate_keystrokes("escape");
+    until(cx, "what changed under Add", |cx| {
+        cx.debug_bounds("connection-1").is_some()
+    });
+    // What could not be added is no trouble of the one that shows, though
+    // it fails only once Add is left.
+    assert!(cx.debug_bounds("connection-problem").is_none());
+    click(cx, "add-connection");
+    click(cx, "offered-0");
+    cx.simulate_keystrokes("escape");
+    until(cx, "asking again", |_| server.asked().len() == 4);
+    answered(cx);
+    assert!(cx.debug_bounds("reader-0").is_some());
+    assert!(cx.debug_bounds("connection-problem").is_none());
+    // What changed while another app was in front shows too.
+    cx.deactivate_window();
+    server.elsewhere.lock().unwrap().push("third");
+    cx.update(|window, _| window.activate_window());
+    until(cx, "what changed in another app", |cx| {
+        cx.debug_bounds("connection-2").is_some()
+    });
+    // One that is added after all, but not saved, still says so.
+    click(cx, "add-connection");
+    server.unsaved.store(true, Ordering::Release);
+    click(cx, "offered-0");
+    until(cx, "adding it", |cx| cx.debug_bounds("offered-0").is_none());
+    assert!(cx.debug_bounds("connection-problem").is_some());
+    cx.simulate_keystrokes("escape");
+    until(cx, "the list again", |cx| {
+        cx.debug_bounds("connection-3").is_some()
+    });
 
     #[cfg(not(feature = "sealed"))]
     {
         click(cx, "settings-Plugins");
         until(cx, "the plugins", |cx| {
-            cx.debug_bounds("connection-1").is_none()
+            cx.debug_bounds("connection-0").is_none()
         });
         click(cx, "settings-Connections");
         until(cx, "the connections", |cx| {
-            cx.debug_bounds("connection-1").is_some()
+            cx.debug_bounds("connection-0").is_some()
         });
     }
     #[cfg(feature = "sealed")]

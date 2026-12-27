@@ -166,6 +166,12 @@ impl Accounts {
     }
 
     pub(super) fn sign_out(&mut self, host: &Handle, service: &'static Service, asker: Asker) {
+        let ended = self.end(host, service);
+        Self::signed(host, asker, "sign_out", ended.map(|()| None));
+    }
+
+    /// Forgets the account, and who may use it.
+    pub(super) fn end(&mut self, host: &Handle, service: &'static Service) -> Result<(), String> {
         self.cancel(host, service);
         let account = self.record.accounts.remove(service.id);
         let grants = self.record.grants.clone();
@@ -186,7 +192,7 @@ impl Accounts {
                 one.service.id == service.id
             });
         }
-        Self::signed(host, asker, "sign_out", saved.map(|()| None));
+        saved
     }
 
     pub(super) fn cancel(&mut self, host: &Handle, service: &'static Service) {

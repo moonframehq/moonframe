@@ -1,0 +1,104 @@
+//! The servers as the app's connections: what its Settings list, and what
+//! the user does there. Its calls run on Settings' own thread, on the same
+//! file the provider writes, under its lock.
+
+use {
+    crate::{edit, sheprd, view},
+    herdr_mcp::gateway::Config,
+    moonframe_connections::{Act, Connection, Fact, Service, State},
+    moonframe_providers::Handle,
+    serde_json::Value,
+    std::{
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    },
+};
+
+pub(crate) const SERVICE: &str = "mcp";
+
+pub(crate) struct Servers {
+    pub(crate) config: Config,
+    pub(crate) sheprd: Option<PathBuf>,
+    pub(crate) host: Handle,
+    pub(crate) changed: Arc<AtomicBool>,
+}
+
+impl Servers {
+    fn review(&self, operation: &str, name: &str) -> Result<(), String> {
+        let program = (self.sheprd.as_ref())
+            .ok_or("Sheprd keeps MCP sign-ins: install it, then try again")?;
+        sheprd::review(program, operation, name)
+    }
+}
+
+impl Service for Servers {
+    fn connections(&self) -> Result<Vec<Connection>, String> {
+        let status = (self.sheprd.as_ref()).and_then(|program| sheprd::status(program).ok());
+        let view = view::view(
+            Some(&self.config),
+            self.sheprd.is_some(),
+            status.as_ref(),
+            None,
+        );
+        if let Some(error) = view["error"].as_str() {
+            return Err(error.to_owned());
+        }
+        let servers = view["servers"].as_array().into_iter().flatten();
+        Ok(servers.map(connection).collect())
+    }
+
+    fn act(&self, id: &str, act: Act) -> Result<(), String> {
+        let done = match act {
+            Act::Turn(on) => edit::enable(&self.config, id, on),
+            Act::Disconnect => match edit::remove(&self.config, id)? {
+                edit::Removed::Done => Ok(()),
+                edit::Removed::SignedIn => self.review("remove", id),
+            },
+            Act::SignIn => self.review("sign-in", id),
+            _ => Err("a server can't do that".to_owned()),
+        };
+        self.changed.store(true, Ordering::Release);
+        self.host.wake();
+        done
+    }
+}
+
+/// A row of `app.mcp.servers` as a connection.
+fn connection(server: &Value) -> Connection {
+    let text = |key: &str| server[key].as_str().unwrap_or_default();
+    let http = text("kind") == "http";
+    let state = match text("state") {
+        "approval" => State::Failed("Approve it in Sheprd's Settings, under MCP.".to_owned()),
+        // Sheprd did not say: signing in tries again, or says it is missing.
+        "sign_in" | "unknown" => State::SignIn,
+        _ => State::Connected,
+    };
+    let mut facts = vec![Fact::new(
+        if http {
+            "Address"
+        } else {
+            "Command"
+        },
+        text("target"),
+    )];
+    if let Some(tools) = server["tools"].as_u64() {
+        facts.push(Fact::new("Tools", tools.to_string()));
+    }
+    Connection {
+        icon: if http {
+            "globe"
+        } else {
+            "terminal"
+        }
+        .to_owned(),
+        // Only Sheprd turns on what it has not approved.
+        on: (text("state") != "approval").then(|| server["enabled"] == true),
+        everyone: true,
+        state,
+        facts,
+        ..Connection::new(text("name"), SERVICE, text("name"))
+    }
+}
