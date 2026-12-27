@@ -3,7 +3,7 @@
 //! playing never waits for it, and kept in the file's cache folder.
 
 use {
-    crate::{cache, probe, thumbs, video::VideoSource},
+    crate::{cache, input, probe, thumbs, video::VideoSource},
     serde_json::{Value, json},
     std::{
         path::Path,
@@ -32,7 +32,7 @@ impl Stills {
                 let at = asked["at"].as_f64().unwrap_or(0.).max(0.);
                 let mut reply = still(path, at, asked["width"].as_f64())
                     .unwrap_or_else(|error| json!({ "error": error }));
-                reply["path"] = json!(path);
+                reply["path"] = json!(input::path(path));
                 reply["at"] = json!(at);
                 answer(reply);
             }

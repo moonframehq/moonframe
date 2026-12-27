@@ -20,6 +20,7 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::Icon
         | Element::Line
         | Element::Paths
+        | Element::Cells
         | Element::RevisionTimeline
         | Element::Hatch
         | Element::Input
@@ -41,6 +42,7 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::Browser
         | Element::Document
         | Element::Video
+        | Element::Machine
         | Element::View
         | Element::Luau
         | Element::Region

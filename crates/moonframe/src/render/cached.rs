@@ -438,7 +438,7 @@ impl<'w> Painter<'w, '_> {
     }
 
     /// The live view of the element at `place`, in a window that has them.
-    #[cfg(feature = "map")]
+    #[cfg(any(feature = "map", feature = "machine"))]
     pub(super) fn live_view(&mut self, place: &Place) -> Option<EntityId> {
         let cached = self.cached.as_mut()?;
         let entry = cached.entry(&place.path)?;
@@ -448,7 +448,7 @@ impl<'w> Painter<'w, '_> {
     }
 
     /// `element`, what the element at `place` drew, in its live view.
-    #[cfg(feature = "map")]
+    #[cfg(any(feature = "map", feature = "machine"))]
     pub(super) fn in_live_view(&mut self, element: AnyElement, place: &Place) -> AnyElement {
         let Some(entry) = self
             .cached
@@ -480,6 +480,9 @@ fn nodes(node: &Node) -> Option<usize> {
         let plain = stack.key.is_none()
             && stack.pointer.is_none()
             && stack.scroll_to.is_none()
+            // A `fit` row around it asks what it can shrink to as it is laid
+            // out, which a replayed view does not say.
+            && stack.fit.is_none()
             && !stack.drag
             // Its keys are recorded as it draws, each frame.
             && stack.keys.is_empty()
@@ -550,6 +553,7 @@ mod tests {
             justify: Justify::Start,
             wrap: false,
             spread: false,
+            fit: None,
             selected: false,
             scroll_to: None,
             measure: None,

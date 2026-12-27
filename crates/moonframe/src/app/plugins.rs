@@ -36,8 +36,11 @@ pub(super) fn on_actions(cx: &mut App) {
 
 impl MoonframeApp {
     /// Opens the app's Plugins window, or raises it, whichever main window
-    /// it was opened from.
+    /// it was opened from. A sealed app keeps what it was built with.
     pub(crate) fn show_plugins(&mut self, cx: &mut Context<Self>) {
+        if cfg!(feature = "sealed") {
+            return;
+        }
         self.show_plugins_in(packages::plugins::list_file(), cx);
     }
 
@@ -167,6 +170,31 @@ pub(crate) fn mod_title(name: &str, cx: &App) -> Option<String> {
         .find_map(|app| app.read(cx).mod_title(name))
 }
 
+/// The title of the chat whose window the mod `name` is, as `app.chat` has it:
+/// what the user knows it by, where the window's own title is the agent's.
+#[cfg(feature = "connections")]
+pub(crate) fn chat_title(name: &str, cx: &App) -> Option<String> {
+    use moonframe_core::Data;
+    if !moonframe_core::chat_window(name) {
+        return None;
+    }
+    let text = |data: &Data, key: &str| match data.get(key) {
+        Some(Data::String(text)) => Some(text.to_string()),
+        _ => None,
+    };
+    hub::every(cx).into_iter().find_map(|app| {
+        let Some(Data::List(chats)) = app.read(cx).workspace.host_value("chat")?.get("chats")
+        else {
+            return None;
+        };
+        let chat = chats.iter().find(|chat| {
+            text(chat, "owner").as_deref() == Some(SHELL)
+                && text(chat, "cwd").is_some_and(|cwd| Path::new(&cwd).ends_with(name))
+        })?;
+        text(chat.get("view")?, "title").filter(|title| !title.trim().is_empty())
+    })
+}
+
 /// Lays every main window over the layers in `folders`, once the installed
 /// packages changed. An installed app watches no files, so the Plugins
 /// window says when they did.
@@ -252,8 +280,12 @@ pub(crate) fn lay_over_read(ahead: Ahead, cx: &mut App) -> bool {
         let roots = files.roots().clone();
         app.update(cx, |app, cx| {
             app.lay(&roots, |workspace, _| workspace.set_roots_read(files), cx);
+            #[cfg(any(feature = "acp", feature = "chat"))]
+            app.sweep_agents();
         });
     }
+    // Also for the tools a provider of a plugin's gives.
+    moonframe_providers::mcp::changed();
     let (gone, shared) = hub.update(cx, |hub, _| {
         hub.reload_providers(|providers| providers.set_discovery(ahead.providers))
     });

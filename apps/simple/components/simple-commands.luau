@@ -34,7 +34,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "put_beside", about = "Put a view that is in a window of its own, or hidden, back beside the chat.", msg = "place-beside", value = "a view's `id` in `views`" },
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
 	{ name = "send_copy", about = "Open the panel where the user makes a copy of the chat shown, a file someone else opens in their own Simple.", msg = "send-copy" },
-	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail, and sees which chats may use them.", msg = "show-accounts" },
+	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail.", msg = "show-accounts" },
 	{ name = "show_saved_uis", about = "Show the UIs the user saved from their chats.", msg = "show-saved" },
 	{ name = "save_ui", about = "Save the window of the chat shown, as it is now, as a UI to start other chats from.", msg = "save-ui", value = "a short name for it" },
 	{ name = "use_version", about = "Put the window of the chat shown back to an earlier version. What it is now stays as a version.", msg = "use-version", value = "an `id` in `versions`", asks = true },

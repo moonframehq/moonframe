@@ -5,6 +5,7 @@
 
 // keep-sorted start
 mod carry;
+mod cells;
 mod containers;
 mod embeds;
 mod ends;
@@ -597,6 +598,7 @@ impl<'w> Painter<'w> {
             Node::Markdown(markdown) => self.markdown(markdown, place),
             Node::Line(line) => self.line(line, place),
             Node::Paths(paths) => self.paths(paths, place),
+            Node::Cells(cells) => self.cells(cells, place),
             Node::Hatch(hatch) => self.hatch(hatch, place),
             Node::Image(image) => self.image(image, place),
             Node::Terminal(terminal) => self.terminal(terminal, place),
@@ -605,6 +607,8 @@ impl<'w> Painter<'w> {
             Node::Document(_) => self.not_here_named("ui.document", place),
             // Components from source run on the main host's worker for now.
             Node::Luau(_) => self.not_here_named("ui.luau", place),
+            // A virtual machine's screen is captured by the GPUI window only.
+            Node::Machine(_) => self.not_here_named("ui.machine", place),
             Node::Map(map) => self.map(map, place),
             Node::Video(video) => self.video(video, place),
             Node::View(view) => match self.ui.views.get(&view.name) {

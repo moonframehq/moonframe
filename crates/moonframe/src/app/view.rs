@@ -168,7 +168,7 @@ impl Render for MoonframeApp {
         }
         let problems = self.problems_layer(cx);
         let layers = if self.inspector.in_window(None) {
-            self.inspector_layers(window.viewport_size(), cx)
+            self.inspector_layers(crate::render::area(window), cx)
         } else {
             self.inspector_catcher(None, cx).into_iter().collect()
         };
@@ -235,7 +235,8 @@ impl Render for MoonframeApp {
             .children(presence)
             .children(toast)
             .child(crate::browser::presenter(pages))
-            .child(crate::video::sweep());
+            .child(crate::video::sweep())
+            .child(crate::machine::sweep());
         moonframe_core::perf::startup::first_view("gpui_first_view_done", || &self.workspace);
         root
     }

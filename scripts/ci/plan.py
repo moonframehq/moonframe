@@ -60,6 +60,7 @@ DOC_GLOBS = (
     "design/*.luau",
     "design/*.md",
     "design/*.png",
+    "design/*.py",
     "design/*.svg",
     "design/*.txt",
     "design/*.webp",
@@ -313,6 +314,9 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("rune")
         elif path in {"scripts/test_t3_provider.py", "app/providers/t3/t3.py"}:
             flags.update(["lint", "t3"])
+        elif path == "scripts/test_machines_provider.py":
+            # The machines provider's test runs with the types step.
+            flags.update(["lint", "types"])
         elif path.startswith(("scripts/setup-luau-lsp", "scripts/luau-types")):
             flags.update(["lint", "types"])
             select(TYPED, "ui")
@@ -444,6 +448,8 @@ def plan(files=None, *, nightly=False, release=False):
                 flags.add("pi")
         elif top == "examples" or top == "assets":
             flags.update(["lint", "build", "rune", "providers", "site"])
+            if path.startswith("examples/plugins/machines/providers/"):
+                flags.add("types")  # runs its test against a fake sheprd
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":
@@ -506,6 +512,8 @@ def required_jobs(result, event):
         required.add("audits")
     if result["package"] and event == "pull_request":
         required.add("package")
+    if "build" in required:
+        required.add("checks-slow")
     names = {"guide": "wasm-guide", "build": "checks", "workflows": "zizmor"}
     return sorted(names.get(job, job) for job in required)
 

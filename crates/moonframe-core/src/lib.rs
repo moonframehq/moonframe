@@ -35,6 +35,7 @@ mod disk;
 pub mod entries;
 mod error;
 mod file_drag;
+mod headroom;
 mod keys;
 pub mod luau_mount;
 mod menus;
@@ -72,22 +73,26 @@ pub use {
     keys::{Chord, KeyAnswer, Keys, Once, Pressed},
     menus::{About, AppMenu, MenuCommand, MenuEntry},
     miniature::{Card, Ink, Miniature, Piece},
-    module::{Meta, agents::AgentCommand},
+    module::{
+        Meta,
+        agent_tools::{AgentTool, AgentToolField, AgentToolKind},
+        agents::AgentCommand,
+    },
     node::*,
     persist::{Persist, PrefixReader},
     pick_report::{PickReport, Sends},
     read::MAX_DOCUMENT,
     request::{
         APP, AccessibilityRequest, AllowFiles, AllowHttp, AppIcon, Appearance, Awake, Capture,
-        Captured, CornerAt, CornerRequest, DesktopCommand, DesktopComponent, DesktopComponentSize,
-        DesktopRequest, DesktopScope, DesktopStateSchema, Devtools, DevtoolsPlace, Dock, Edit,
-        EditChange, FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES, MAX_DROPPED,
-        MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED, MAX_SUGGESTED_LINES, MAX_ZOOM, MIN_ZOOM,
-        Notification, NowPlaying, PaneWindow, Paper, Pdf, PdfSource, Pick, PickBlock, PickKind,
-        PickedBlock, PrivacyPane, PrivacyRequest, Request, Room, SOUND_TYPES, ScratchWindow,
-        Selected, SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon, StatusItem,
-        StatusLook, Suggestion, TextOf, TextRequest, TryVariant, WindowRequest,
-        WindowRestoreRequest, WindowStateRequest, public_address,
+        Captured, ChatAsk, ChatAskKind, CornerAt, CornerRequest, DesktopCommand, DesktopComponent,
+        DesktopComponentSize, DesktopRequest, DesktopScope, DesktopStateSchema, Devtools,
+        DevtoolsPlace, Dock, Edit, EditChange, FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES,
+        MAX_BRIEF, MAX_DROPPED, MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED, MAX_SUGGESTED_LINES,
+        MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, PaneWindow, Paper, Pdf, PdfSource, Pick,
+        PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request, Room, SOUND_TYPES,
+        ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon,
+        StatusItem, StatusLook, Suggestion, TextOf, TextRequest, ToolAnswer, TryVariant,
+        WindowRequest, WindowRestoreRequest, WindowStateRequest, public_address,
     },
     roots::{AppLayer, Grants, Replaces, Roots, mod_name},
     schema::{
@@ -110,11 +115,12 @@ pub use {
         ScreenCorner, Titlebar, WindowPlace, WindowState,
     },
     workspace::{
-        AgentOffer, CaptureError, CaptureGrant, CapturePicker, ComponentCapture, ComponentReplay,
-        DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK, FEEDBACK_WINDOW,
-        InertView, PROVIDER, PreparedCatalogue, PreparedShell, ReadAhead, ReplayJob, ReplayResult,
-        ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot, TOPIC, ViewCause, ViewContext,
-        ViewDiagnostics, ViewSample, ViewWork, Workspace, agent_mod, causal, personal,
+        AgentOffer, AgentTools, CaptureError, CaptureGrant, CapturePicker, ComponentCapture,
+        ComponentReplay, DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview, EditUndo, FEEDBACK,
+        FEEDBACK_WINDOW, InertView, PROVIDER, PreparedCatalogue, PreparedShell, ReadAhead,
+        ReplayJob, ReplayResult, ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot, TOPIC,
+        ViewCause, ViewContext, ViewDiagnostics, ViewSample, ViewWork, Workspace, agent_mod,
+        causal, personal,
     },
 };
 

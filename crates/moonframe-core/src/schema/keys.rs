@@ -4,10 +4,10 @@
 
 use crate::{
     Align, Anchor, Arrow, Axis, Border, BrowserCommand, CarryModifier, Case, Command, Cursor,
-    Direction, Dots, Element, Fit, Font, Justify, ListScrollbar, MapProvider, Part, PinShape,
-    Placement, ReasonDisplay, Scroll, ShadowPreset, Side, Space, Surface, TerminalBackend,
-    TerminalEngine, TextSize, TimelineLabels, TimelineSide, Token, Tone, TransitionKind,
-    TravelMode, Variant, VideoFilter, Weight,
+    Direction, Dots, Element, Fit, Font, Justify, ListScrollbar, MachineFit, MapProvider, Part,
+    PinShape, Placement, ReasonDisplay, RowFit, Scroll, ShadowPreset, Side, Space, Surface,
+    TerminalBackend, TerminalEngine, TextSize, TimelineLabels, TimelineSide, Token, Tone,
+    TransitionKind, TravelMode, Variant, VideoFilter, Weight,
     schema::{KeyType, TokenSet},
     style::State,
 };
@@ -43,11 +43,13 @@ pub(super) fn token_sets() -> Vec<TokenSet> {
         token_set!(Font),
         token_set!(Justify),
         token_set!(ListScrollbar),
+        token_set!(MachineFit),
         token_set!(MapProvider),
         token_set!(Part),
         token_set!(PinShape),
         token_set!(Placement),
         token_set!(ReasonDisplay),
+        token_set!(RowFit),
         token_set!(Scroll),
         token_set!(ShadowPreset),
         token_set!(Side),
@@ -80,11 +82,18 @@ const fn number(min: f64, max: f64) -> KeyType {
     }
 }
 
+/// Whether `element` reads `key` only to say why it takes none: a row and a
+/// column share a reader, and only a row can `fit`.
+pub(super) fn refused(element: &str, key: &str) -> bool {
+    matches!((element, key), ("column", "fit"))
+}
+
 /// The type of `key` on the element `element`.
 pub(super) fn key_type(element: &str, key: &str) -> KeyType {
     use KeyType::*;
     match (element, key) {
         ("hatch", "gap") => number(2.0, 64.0),
+        ("row", "fit") => Tokens(token_set!(RowFit)),
         ("popover", "gap") => number(0.0, 1000.0),
         ("popover", "align") => Tokens(token_set!(Anchor)),
         ("popover", "side") => Tokens(token_set!(Side)),
@@ -98,6 +107,11 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("line", "min" | "max" | "baseline") => number(-1.0e12, 1.0e12),
         ("line", "area") => Bool,
         ("line", "stroke") => number(0.5, 8.0),
+        ("cells", "cells") => String,
+        ("cells", "columns") => number(1.0, 1000.0),
+        ("cells", "size") => number(1.0, 256.0),
+        ("cells", "gap") => number(0.0, 64.0),
+        ("cells", "radius") => number(0.0, 128.0),
         ("line", "points") => Any,
         ("text", "reason_display") => Tokens(token_set!(ReasonDisplay)),
         ("text", "lines") => number(1.0, 100.0),
@@ -108,6 +122,11 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("terminal", "draft") => String,
         ("terminal", "engine") => Tokens(token_set!(TerminalEngine)),
         ("terminal", "backend") => Tokens(token_set!(TerminalBackend)),
+        ("machine", "fit") => Tokens(token_set!(MachineFit)),
+        ("machine", "fps") => number(0.2, 10.0),
+        ("machine", "control") => Bool,
+        ("machine", "host") => String,
+        ("machine", "status") => Data,
         ("video", "filter") => Tokens(token_set!(VideoFilter)),
         ("video", "black") => number(0.0, 65535.0),
         ("video", "white") => number(0.001, 65535.0),

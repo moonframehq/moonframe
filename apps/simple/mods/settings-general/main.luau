@@ -1,9 +1,11 @@
 -- Settings, General: a new chat from any app, from the macOS menu bar or by a
 -- shortcut. The `chat` provider keeps both, for every window of the app, and
--- takes them from it (`keepers`), so it is `guarded`.
+-- takes them from it (`keepers`), so it is `guarded`. Under them, the skill for
+-- agents outside Simple (components/skill-setting).
 
 local settings_row = use "settings-row"
 local shortcut_field = use "shortcut-field"
+local skill_setting = use "skill-setting"
 local switch = use "switch"
 
 type State = { recording: boolean, problem: string? }
@@ -77,9 +79,13 @@ return mod<<State>> {
 		local keys = chat and chat.new_chat_keys or nil
 		local on = chat ~= nil and chat.menu_bar == true
 		local taken = keys and app.hotkeys and app.hotkeys[keys] == "taken"
+		local skill = app.agent_skill and app.agent_skill.available and skill_setting { id = "skill", skill = app.agent_skill }
 		if app.window.platform ~= "macos" then
 			return ui.column {
 				class = "settings-body",
+				grow = true,
+				scroll = true,
+				skill,
 				ui.text { "Opening a chat from other apps works on macOS only, for now.", tone = "muted", wrap = true },
 			}
 		end
@@ -96,11 +102,12 @@ return mod<<State>> {
 			settings_row {
 				title = "New chat shortcut",
 				description = "Opens a new chat window from any app, while Simple is open.",
-				border = false,
+				border = skill ~= nil and skill ~= false,
 				shortcut_field { id = "new-chat-keys", event = "keys_field", value = keys, recording = state.recording, clearable = true, width = 180 },
 			},
 			taken and ui.text { "Another app has this shortcut. Pick another one.", size = "small", tone = "warning", wrap = true },
 			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
+			skill,
 		}
 	end,
 }

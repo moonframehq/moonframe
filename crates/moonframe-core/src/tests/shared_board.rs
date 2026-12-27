@@ -1,6 +1,8 @@
 //! `diagram-board` on a shared board: two windows show one, played here by
 //! the `boards` provider's messages.
 
+mod threads;
+
 use {super::*, std::collections::BTreeMap};
 
 const ONE: &str = "window-1/diagram-board#b";
