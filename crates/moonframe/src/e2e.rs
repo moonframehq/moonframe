@@ -101,6 +101,8 @@ mod secret_input;
 #[cfg(feature = "connections")]
 mod settings;
 #[cfg(feature = "connections")]
+mod settings_frame_bench;
+#[cfg(feature = "connections")]
 mod settings_pages;
 #[cfg(feature = "shared")]
 mod shared_documents;
