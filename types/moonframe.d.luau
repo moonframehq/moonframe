@@ -383,6 +383,14 @@ export type StackProps = {
 	-- As a mod's whole view in a row region, each child is a member of it:
 	-- it fits or leaves the row by itself.
 	spread: boolean?,
+	-- A row that keeps to the room it has, so nothing in it overlaps:
+	-- "one" draws the first of its children that fits, versions of one
+	-- thing from the widest to the narrowest (the last when none does);
+	-- "all" draws them side by side, the last giving way first, to the
+	-- narrower versions in it, then the one before it, and what still does
+	-- not fit is left out whole, from the last. It neither wraps nor
+	-- scrolls. Rune draws the widest and clips.
+	fit: ("one" | "all")?,
 	-- Matches `:selected` rules, as on an item: tabs, segments, tiles.
 	selected: boolean?,
 	-- Use instead of selected to declare the comparison that determined it.
@@ -2804,6 +2812,31 @@ export type Polyline = {
 	arrow: ("end" | "start" | "both")?,
 }
 
+-- Many small squares in rows as one element, a letter each: a fleet's
+-- machines, jobs or sandboxes at a glance. It costs a fraction of a box per
+-- square, so it can change several times a second. As large as its squares;
+-- it takes no clicks.
+export type CellsProps = {
+	class: Class?,
+	style: Style?,
+	-- A letter (ASCII) per square, row by row, at most 10,000. One without a
+	-- look, such as a space, leaves its place empty.
+	cells: string,
+	-- Squares in a row, 1 to 1,000.
+	columns: number,
+	-- A square's side, 1 to 256 pixels (default 14), the room between two, 0
+	-- to 64 (default 3), and how round its corners are (default a quarter of
+	-- the side).
+	size: number?,
+	gap: number?,
+	radius: number?,
+	-- By letter: a color, or `{ color, scale }` for a smaller square in the
+	-- middle of its place (`scale` 0.05 to 1).
+	looks: { read [string]: string | CellLook },
+}
+
+export type CellLook = { color: string, scale: number? }
+
 -- A box of diagonal stripes in its style's `color` over its `background`.
 export type HatchProps = {
 	class: Class?,
@@ -3798,6 +3831,7 @@ declare ui: {
 	image: (props: string | ImageProps) -> Element,
 	line: (props: LineProps) -> Element,
 	paths: (props: PathsProps) -> Element,
+	cells: (props: CellsProps) -> Element,
 	revision_timeline: (props: RevisionTimelineProps) -> Element,
 	hatch: (props: HatchProps) -> Element,
 	map: (props: MapProps) -> Element,
@@ -4342,7 +4376,9 @@ export type UsageProvider = {
 }
 
 -- Plan usage of the AI services signed in on `host` (the `usage` provider),
--- read every 10 minutes at most. Any message to `provider:usage` refreshes.
+-- read every 10 minutes at most. `provider:usage` sleeps
+-- in between, so `age` and `resets_in` are as old as its last wake: send it
+-- "show" to bring them up to date. Any other message refreshes.
 export type Usage = {
 	available: boolean,
 	-- "local", "ssh:<target>" or "wsl:<distro>".
@@ -4998,6 +5034,24 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
+-- of the mod's (`agents.tools`): `call` is the message's, with the answer in
+-- `text` (up to 32 KB), or why there is none in `error`.
+export type AnswerMsg = {
+	call: string,
+	text: string?,
+	error: string?,
+}
+
+-- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
+-- before the user's first message, until it is sent again: up to 4000
+-- characters; no `text` takes it back. The app forgets it as it closes, so
+-- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
+-- mod the app ships.
+export type BriefMsg = {
+	text: string?,
+}
+
 -- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
 -- message is `text`, within the limits of `SuggestMsg`. Only a mod of an
 -- installed package the user gave `chats.start` may, in the `update` their
@@ -5131,7 +5185,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5675,6 +5729,33 @@ export type AgentCommand = {
 	asks: boolean?,
 }
 
+-- What an agent passes a tool: what it is, in words, or a table that says its
+-- type too ("string" if none).
+export type AgentToolField = string | {
+	about: string,
+	type: ("string" | "number" | "boolean")?,
+	optional: boolean?,
+}
+
+-- A tool of the mod's for the agents in the user's chats, under the plugin's
+-- name. A call arrives in `update` as `{ tool = name, args = { ... }, call =
+-- "..." }`; answer it with `app:answer` within a minute. Only of a plugin the
+-- user gave `chats.tools`, or of a mod the app ships. A mod gives up to 20, with
+-- 8000 characters in all their names and descriptions: every chat pays for them. The mods of a
+-- plugin share these limits.
+export type AgentTool = {
+	-- a-z, 0-9 and _, up to 32 characters.
+	name: string,
+	-- What it does and when to use it, for the agent.
+	about: string,
+	-- Up to 16.
+	takes: { [string]: AgentToolField }?,
+	-- It changes nothing.
+	reads: boolean?,
+	-- The app asks the user each time.
+	asks: boolean?,
+}
+
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
 -- `run`). `view`: read and use what it draws, as a person would. `tells`
 -- returns what they should know, as data. `question` words what the user is
@@ -5682,6 +5763,7 @@ export type AgentCommand = {
 export type AgentAccess<State> = {
 	view: boolean?,
 	commands: { AgentCommand }?,
+	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
 	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
 }
