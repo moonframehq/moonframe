@@ -93,7 +93,7 @@ def instructions(pid):
     return buffer[31]
 
 
-def folders(args, app, out):
+def folders(args, binary, app, out):
     """Folders of a run's own, with the app linked and its windows made."""
     root = Path(tempfile.mkdtemp(prefix="run-", dir=out))
     env = {k: v for k, v in tabbench.isolated_env(root).items() if not k.startswith(("HERDR", "HC_", "SHEPRD"))}
@@ -107,7 +107,7 @@ def folders(args, app, out):
     env["RUST_LOG"] = "warn"
     user = root / "user"
     own = user / "profiles" / args.app
-    tabbench.link_app(args.binary, user, env, app)
+    tabbench.link_app(binary, user, env, app)
     env["MOONFRAME_STARTUP_LOG"] = "1"
     if args.profile:
         # Its packages are this app, linked above.
@@ -189,7 +189,7 @@ def main():
         builds = {"before": (str(Path(args.before).resolve()), old)} | builds
     # A short path: sockets are made in it.
     out = Path(tempfile.mkdtemp(prefix="startbench-", dir="/tmp"))
-    made = {name: folders(args, app, out) for name, (_, app) in builds.items()}
+    made = {name: folders(args, binary, app, out) for name, (binary, app) in builds.items()}
     rows = {name: [] for name in builds}
     # The first launch of each fills its caches, and is not counted.
     for index in range(args.runs + 1):
