@@ -147,6 +147,50 @@ fn a_listed_component_only_plays_a_clip() {
 }
 
 #[test]
+fn a_component_saves_only_what_it_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().canonicalize().unwrap();
+    let path = real.join("a.mp4");
+    std::fs::write(&path, "").unwrap();
+    moonframe_providers::given::give("window-5", &path);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let events: moonframe_providers::Events = {
+        let seen = Arc::clone(&seen);
+        Arc::new(move |event| seen.lock().unwrap().push(event))
+    };
+    let host = Handle::new("media", std::path::Path::new("."), Data::Nil, events);
+    let mut relay = Relay {
+        components: ["window-*/clip-editor"].into_iter().collect(),
+        // No engine is started: a failure a moment ago holds it off.
+        retry: Some(Instant::now() + Duration::from_secs(60)),
+        ..Relay::default()
+    };
+    let (own, other) = ("window-5/clip-editor#a", "window-6/clip-editor#a");
+    // Only refusals: a save that is allowed makes a folder in Movies.
+    let refused = |relay: &mut Relay, from: &str| {
+        assert!(!relay.opened_by(host.origin(), from));
+        seen.lock().unwrap().clear();
+        let save = json!({ "save": { "name": "a" } });
+        relay.receive(&host, from, from_json(&save).unwrap());
+        let seen = seen.lock().unwrap();
+        matches!(&seen[..], [Event::Sent { to, msg, .. }] if to == from
+            && to_json(msg)["media"]["error"].as_str().unwrap().contains("another video"))
+    };
+    // Nothing is open.
+    assert!(refused(&mut relay, own));
+    let clip = from_json(&json!({ "clip": { "path": path } })).unwrap();
+    relay.receive(&host, own, clip);
+    // The engine is told which file that is.
+    let line: Value = serde_json::from_str(relay.document.as_ref().unwrap()).unwrap();
+    assert_eq!(line["real"][path.to_str().unwrap()], json!(path));
+    assert!(refused(&mut relay, other));
+    assert!(relay.saved.last(host.origin(), other).is_none());
+    assert!(relay.opened_by(host.origin(), own));
+    relay.receive(&host, own, from_json(&json!("close")).unwrap());
+    assert!(refused(&mut relay, own));
+}
+
+#[test]
 fn it_waits_to_be_asked_when_told_to() {
     let settings = from_json(&json!({ "wait": true })).unwrap();
     let host = Handle::new(
