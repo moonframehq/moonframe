@@ -76,3 +76,14 @@ fn nearest_suggests_close_names_best_first() {
     assert_eq!(nearest("ab", many).len(), 5);
     assert_eq!(nearest("ab", many)[0], "ab");
 }
+
+#[test]
+fn only_a_row_is_said_to_take_fit() {
+    let schema = schema();
+    let takes = |element: &str| {
+        let element = schema.element(element).unwrap();
+        element.keys.iter().any(|key| key.name == "fit")
+    };
+    assert!(takes("row"));
+    assert!(!takes("column"));
+}

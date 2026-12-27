@@ -11,7 +11,7 @@ mod tests;
 
 use {
     crate::{Data, ICONS},
-    keys::key_type,
+    keys::{key_type, refused},
 };
 
 /// The schema's version, raised when an element key is removed or renamed
@@ -105,7 +105,10 @@ pub fn schema() -> Schema {
             let mut keys: Vec<KeySchema> = Vec::new();
             // `type` is the tag `ui` sets, never written by hand.
             for key in groups.iter().flat_map(|group| group.iter()) {
-                if *key != "type" && !keys.iter().any(|known| known.name == *key) {
+                if *key != "type"
+                    && !refused(name, key)
+                    && !keys.iter().any(|known| known.name == *key)
+                {
                     keys.push(KeySchema {
                         name: key,
                         kind: key_type(name, key),

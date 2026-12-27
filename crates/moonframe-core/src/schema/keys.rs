@@ -82,12 +82,18 @@ const fn number(min: f64, max: f64) -> KeyType {
     }
 }
 
+/// Whether `element` reads `key` only to say why it takes none: a row and a
+/// column share a reader, and only a row can `fit`.
+pub(super) fn refused(element: &str, key: &str) -> bool {
+    matches!((element, key), ("column", "fit"))
+}
+
 /// The type of `key` on the element `element`.
 pub(super) fn key_type(element: &str, key: &str) -> KeyType {
     use KeyType::*;
     match (element, key) {
         ("hatch", "gap") => number(2.0, 64.0),
-        ("row" | "column", "fit") => Tokens(token_set!(RowFit)),
+        ("row", "fit") => Tokens(token_set!(RowFit)),
         ("popover", "gap") => number(0.0, 1000.0),
         ("popover", "align") => Tokens(token_set!(Anchor)),
         ("popover", "side") => Tokens(token_set!(Side)),
