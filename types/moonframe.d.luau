@@ -5613,9 +5613,12 @@ export type AgentCommand = {
 -- `run`). `view`: read and use what it draws, as a person would. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+-- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
+-- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
 	view: boolean?,
 	commands: { AgentCommand }?,
+	plugins: boolean?,
 	tells: ((state: State, app: App) -> any)?,
 	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
 }

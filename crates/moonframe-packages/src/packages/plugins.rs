@@ -23,10 +23,15 @@ use {
 // keep-sorted start
 mod bundled;
 mod icon;
+mod managed;
 // keep-sorted end
 
 pub(super) use bundled::refresh;
-pub use {bundled::bundled, icon::OwnIcon};
+pub use {
+    bundled::bundled,
+    icon::OwnIcon,
+    managed::{Managed, managed, named},
+};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";

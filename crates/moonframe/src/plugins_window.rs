@@ -84,6 +84,8 @@ pub(crate) struct PluginsWindow {
     pictures: tile::Pictures,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
+    /// How many changes were made here.
+    changes: usize,
     /// The plugin being changed: one at a time.
     busy: Option<Busy>,
     question: Option<Question>,
@@ -99,7 +101,7 @@ pub(crate) struct PluginsWindow {
     /// The plugin whose settings show instead of the list.
     page: page::Page,
     focus: FocusHandle,
-    _heard: [Subscription; 4],
+    _heard: Vec<Subscription>,
 }
 
 impl PluginsWindow {
@@ -206,6 +208,7 @@ impl PluginsWindow {
             read: false,
             pictures: tile::Pictures::default(),
             waiting: None,
+            changes: 0,
             busy: None,
             question: None,
             problem: None,
@@ -215,8 +218,17 @@ impl PluginsWindow {
             app: app.map(|app| app.downgrade()),
             page: page::Page::default(),
             focus: cx.focus_handle(),
-            _heard: [changes, entered, raised, sized],
+            _heard: vec![changes, entered, raised, sized],
         };
+        // One that is changing here reads them again itself.
+        #[cfg(any(feature = "acp", feature = "chat"))]
+        this._heard.push(
+            cx.observe_global::<crate::app::plugins::ChangedByAgent>(|this, cx| {
+                if this.busy.is_none() {
+                    this.read_installed(cx);
+                }
+            }),
+        );
         this.read_bundled(cx);
         this.load(cx);
         this.read_installed(cx);
@@ -275,12 +287,17 @@ impl PluginsWindow {
         let Some(own) = self.own.clone() else {
             return;
         };
+        let changes = self.changes;
         let installed = cx
             .background_executor()
             .spawn(async move { read_installed(&own) });
         cx.spawn(async move |this, cx| {
             let installed = installed.await;
             let _ = this.update(cx, |this, cx| {
+                // Read before a change that is still going on, or was since.
+                if this.changes != changes {
+                    return;
+                }
                 this.read = true;
                 match installed {
                     Ok(installed) => this.show_installed(installed, cx),
@@ -370,6 +387,7 @@ impl PluginsWindow {
         let Some(own) = self.own.clone().filter(|_| self.can_change()) else {
             return;
         };
+        self.changes += 1;
         self.busy = Some(Busy {
             id,
             title: title.clone(),
@@ -450,6 +468,15 @@ impl PluginsWindow {
         } else {
             window.remove_window();
         }
+    }
+
+    /// The ids of the plugins it shows as on.
+    #[cfg(all(test, any(feature = "acp", feature = "chat"), not(feature = "sealed")))]
+    pub(crate) fn turned_on(&self) -> Vec<&str> {
+        (self.installed.iter())
+            .filter(|plugin| plugin.enabled)
+            .map(|plugin| plugin.id.as_str())
+            .collect()
     }
 
     fn is_installed(&self, id: &str) -> bool {

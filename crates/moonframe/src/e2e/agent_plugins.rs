@@ -1,0 +1,213 @@
+//! An agent turning the app's plugins on and off, and loading its changes to
+//! one, through the tools it has.
+
+use {
+    super::folder,
+    crate::{
+        agent_access::answer_to,
+        app::{Hub, Launch, MoonframeApp, Windows, main_windows},
+        backends::Backends,
+        hosted::Registry,
+        open_main_window, packages,
+        plugins_window::PluginsWindow,
+    },
+    gpui_kit::{Entity, TestAppContext, VisualTestContext},
+    moonframe_core::{Workspace, entries::Entries},
+    moonframe_packages::paths::Folders,
+    moonframe_providers::Natives,
+    serde_json::{Value, json},
+    std::{
+        cell::RefCell,
+        fs,
+        path::Path,
+        rc::Rc,
+        sync::Arc,
+        time::{Duration, Instant},
+    },
+};
+
+const ALLOWS: &str = r#"
+return mod { agents = { plugins = true }, view = function() return ui.region "right" end }
+"#;
+const SILENT: &str = r#"return mod { view = function() return ui.region "right" end }"#;
+
+fn says(folder: &Path, main: &str) {
+    let dir = folder.join("mods/threads");
+    fs::create_dir_all(&dir).unwrap();
+    let main = format!(r#"return mod {{ region = "right", view = function() {main} end }}"#);
+    fs::write(dir.join("main.luau"), main).unwrap();
+}
+
+struct Session {
+    windows: Windows,
+    app: Entity<MoonframeApp>,
+    folders: Folders,
+    _dirs: [tempfile::TempDir; 3],
+}
+
+/// The app `shell` with one plugin linked, in one window.
+fn start(shell: &str, cx: &mut TestAppContext) -> Session {
+    cx.executor().allow_parking();
+    let dir = folder(shell);
+    let (user, plugin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let threads = plugin.path().join("threads");
+    says(&threads, r#"return ui.text "hi""#);
+    packages::link(user.path(), threads.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    let windows = Windows::default();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::actions::bind_keys(cx);
+        let workspace = Workspace::open(folders.roots(), false);
+        Hub::install(
+            &workspace,
+            Natives::default(),
+            Launch {
+                view_diagnostics: None,
+                entries: Entries::default(),
+                providers: Default::default(),
+                folders: folders.clone(),
+                backends: Arc::new(Backends::for_app("e2e")),
+                views: Registry::default(),
+                chrome: workspace.chrome(),
+                windows: windows.clone(),
+            },
+            cx,
+        );
+        open_main_window(cx);
+    });
+    cx.run_until_parked();
+    let app = cx.update(|cx| main_windows(cx).pop().unwrap());
+    Session {
+        windows,
+        app,
+        folders,
+        _dirs: [dir, user, plugin],
+    }
+}
+
+impl Session {
+    /// What the app answers the agent, the user pressing `press` where it
+    /// asks; and whether it asked.
+    fn call(&self, cx: &mut TestAppContext, line: Value, press: &str) -> (Value, bool) {
+        let windows = self.windows.clone();
+        let call = std::thread::spawn(move || {
+            // Nobody else's: another test may hold the agents it knows.
+            answer_to(&windows, "plugins-test".to_owned(), &line.to_string())
+        });
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut asked = false;
+        while !call.is_finished() {
+            assert!(Instant::now() < deadline, "no answer");
+            cx.run_until_parked();
+            if cx.has_pending_prompt() {
+                asked = true;
+                cx.simulate_prompt_answer(press);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (call.join().unwrap(), asked)
+    }
+
+    fn run(&self, cx: &mut TestAppContext, command: &str, press: &str) -> (Value, bool) {
+        let args = json!({ "mod": "app:plugins", "command": command, "value": "threads" });
+        self.call(cx, json!({ "tool": "run", "args": args }), press)
+    }
+
+    fn runs(&self, cx: &mut TestAppContext) -> bool {
+        self.app
+            .read_with(cx, |app, _| app.workspace.slot("threads").is_some())
+    }
+}
+
+#[gpui_kit::test]
+fn an_agent_turns_a_plugin_off_and_on_and_changes_it(cx: &mut TestAppContext) {
+    let session = start(ALLOWS, cx);
+    let look = |name: Option<&str>| json!({ "tool": "look", "args": { "mod": name } });
+    let (all, _) = session.call(cx, look(None), "No");
+    assert!(all["text"].as_str().unwrap().contains("# app:plugins"));
+    let (list, _) = session.call(cx, look(Some("app:plugins")), "No");
+    let folder = session._dirs[2].path().join("threads");
+    let list = list["text"].as_str().unwrap();
+    assert!(list.contains(folder.to_str().unwrap()), "{list}");
+
+    // An open Plugins window follows what the agent does.
+    let opened = Rc::new(RefCell::new(None));
+    let then = opened.clone();
+    let folders = session.folders.clone();
+    cx.update(|cx| {
+        PluginsWindow::open(
+            None,
+            folders,
+            Some("/nonexistent".into()),
+            move |window, _| *then.borrow_mut() = window,
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let window = opened.borrow().unwrap();
+    let on = |cx: &mut TestAppContext| {
+        let cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        window
+            .read_with(&cx, |root, cx| {
+                let plugins = root.view().clone().downcast::<PluginsWindow>().unwrap();
+                let on = plugins.read(cx).turned_on();
+                on.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            })
+            .unwrap()
+    };
+    let shows = |cx: &mut TestAppContext, wanted: &[&str]| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while on(cx) != wanted {
+            assert!(Instant::now() < deadline, "the Plugins window is behind");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    shows(cx, &["local/threads"]);
+
+    let (told, asked) = session.run(cx, "turn_off", "No");
+    assert!(told["text"].is_string(), "{told}");
+    assert!(!asked && !session.runs(cx));
+    shows(cx, &[]);
+
+    // Turning one on is the user's to allow.
+    let (told, asked) = session.run(cx, "turn_on", "Yes");
+    assert!(told["text"].is_string(), "{told}");
+    assert!(asked && session.runs(cx));
+    shows(cx, &["local/threads"]);
+
+    // No watcher runs here, as in an app's release: `reload` loads the edit,
+    // and says what is wrong with it.
+    says(&folder, "error('mind the gap')");
+    let (told, asked) = session.run(cx, "reload", "No");
+    let text = told["text"].as_str().unwrap();
+    assert!(text.contains("mind the gap") && !asked, "{told}");
+    says(&folder, r#"return ui.text "mended""#);
+    let (told, _) = session.run(cx, "reload", "No");
+    let text = told["text"].as_str().unwrap();
+    assert!(text.contains("Nothing is wrong"), "{told}");
+
+    let (told, _) = session.run(cx, "remove", "Yes");
+    assert!(told["error"].is_string(), "{told}");
+    session.run(cx, "turn_off", "No");
+    let (told, asked) = session.run(cx, "turn_on", "No");
+    assert_eq!(told["error"], "the user said no");
+    assert!(asked && !session.runs(cx));
+}
+
+#[gpui_kit::test]
+fn an_app_that_does_not_say_so_keeps_its_plugins_to_the_user(cx: &mut TestAppContext) {
+    let session = start(SILENT, cx);
+    let (all, _) = session.call(cx, json!({ "tool": "look", "args": {} }), "No");
+    assert!(!all["text"].as_str().unwrap().contains("app:plugins"));
+    let (told, _) = session.run(cx, "turn_off", "Yes");
+    assert!(told["error"].is_string(), "{told}");
+    assert!(session.runs(cx));
+}

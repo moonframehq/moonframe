@@ -184,6 +184,52 @@ pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
     }
 }
 
+/// An agent changed the plugins: an open Plugins window reads them again.
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) struct ChangedByAgent;
+
+#[cfg(any(feature = "acp", feature = "chat"))]
+impl Global for ChangedByAgent {}
+
+/// Lays every window over the plugins an agent turned on or off, and reads
+/// their files again if it `edited` one.
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) async fn changed_by_agent(folders: Folders, edited: bool, cx: &mut AsyncApp) {
+    packages_changed(folders, cx).await;
+    cx.update(|cx| {
+        if edited {
+            let apps = hub::every(cx);
+            for app in &apps {
+                app.update(cx, |app, cx| app.reload(cx));
+            }
+            // Every window shares them.
+            if let Some(app) = apps.first() {
+                app.update(cx, |app, cx| app.reload_providers(Providers::reload, cx));
+            }
+        }
+        cx.set_global(ChangedByAgent);
+    });
+}
+
+#[cfg(any(feature = "acp", feature = "chat"))]
+impl MoonframeApp {
+    /// The folders the app's plugins are in, if its shell lets agents manage
+    /// them. A sealed app has none.
+    pub(crate) fn agent_plugins(&self) -> Option<Folders> {
+        let may = !cfg!(feature = "sealed") && self.workspace.agents_manage_plugins();
+        may.then(|| self.folders.clone())
+    }
+
+    /// What is wrong with `mods`, their copies and the components they draw.
+    pub(crate) fn problems_of(&self, mods: &[String]) -> Vec<String> {
+        let of = |name: &str| name.split(['#', '/']).next().unwrap_or(name).to_owned();
+        (self.workspace.problems().into_iter())
+            .filter(|(name, _)| mods.contains(&of(name)))
+            .map(|(name, problem)| format!("{name}: {problem}"))
+            .collect()
+    }
+}
+
 /// What the app's new layers hold, read off the main thread.
 pub(crate) struct Ahead {
     windows: Vec<(WeakEntity<MoonframeApp>, ReadAhead)>,

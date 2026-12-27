@@ -146,8 +146,9 @@ whose agent is signed out offers the same sign-in over its message box.
   A long request, or "always", waits for the chat itself
   (`components/asks-bar.luau`).
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
-  asks you before it ends a chat, changes the model, or sets the shortcut or
+  hide the window, start a chat, make one a favorite, change a setting, turn a
+  plugin on or off or change what it does, click and fill the window it built. The app
+  asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
 - The brain in the bar has your memories: what you, or an agent you asked,
@@ -318,8 +319,9 @@ whose agent is signed out offers the same sign-in over its message box.
   `region = "settings"`), and an agent can change what is on them when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
-  app's, and yours alone to change: who may read what you do here, and what code
-  is installed. No installed package can bring a mod whose
+  app's. Who may read what you do here is yours alone to change, and so is which
+  plugins are added from elsewhere or removed; an agent can turn one on or off and
+  [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.
 
 ## Accounts
@@ -406,6 +408,11 @@ its own with `region`:
   the bar, makes room.
 - `right`, `status` and `status-right` are the starter app's names too, so one
   plugin can go in both.
+- Ask a chat to turn a plugin on or off, or to change one ("make the countdown
+  bigger"). The app asks you before it turns one on, with what the plugin
+  reaches, and before it loads a change to one that reaches outside the app.
+  The agent edits the plugin's own files, so its mode says whether each edit
+  asks.
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 

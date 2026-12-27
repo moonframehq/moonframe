@@ -17,6 +17,10 @@
 //! `builds` spares the user that. The server is a program of the agent's, so
 //! it asks the running app over a socket. A mod that offers nothing is out of
 //! reach, whatever is asked.
+//!
+//! The app's plugins are managed the same way, by the host: see [`plugins`].
+
+mod plugins;
 
 use {
     crate::{
@@ -219,12 +223,18 @@ fn asker(line: &str, key: impl FnOnce() -> Result<&'static str, String>) -> Resu
 }
 
 fn answer(windows: &Windows, line: &str) -> Value {
-    let asked = asker(line, key).and_then(|who| {
-        let asked = serde_json::from_str::<Asked>(line).map_err(|error| error.to_string())?;
-        Ok((who, asked))
-    });
-    let told = asked.and_then(|(who, asked)| match asked {
+    match asker(line, key) {
+        Ok(who) => answer_to(windows, who, line),
+        Err(error) => json!({ "error": error }),
+    }
+}
+
+/// [`answer`], to the agent `who`, as its pass proved.
+pub(crate) fn answer_to(windows: &Windows, who: String, line: &str) -> Value {
+    let asked = serde_json::from_str::<Asked>(line).map_err(|error| error.to_string());
+    let told = asked.and_then(|asked| match asked {
         Asked::Look { name: None } => offers(windows),
+        Asked::Look { name: Some(name) } if name == plugins::NAME => plugins::look(windows),
         Asked::Look { name: Some(name) } => look(windows, Which::Showing(name.clone()), name),
         Asked::Act(asked) => act(windows, &who, asked),
         Asked::Appear(asked) => presence::pick(
@@ -233,6 +243,9 @@ fn answer(windows: &Windows, line: &str) -> Value {
             asked.color.as_deref(),
             asked.cursor.as_deref(),
         ),
+        Asked::Run(asked) if asked.name.as_deref() == Some(plugins::NAME) => {
+            plugins::run(windows, &who, &asked.command, asked.value.as_deref())
+        },
         Asked::Run(asked) => {
             let of = asked.name.clone();
             let of = of.unwrap_or_else(|| moonframe_core::SHELL.to_owned());
@@ -248,10 +261,12 @@ fn answer(windows: &Windows, line: &str) -> Value {
 /// What every mod offers, in words.
 fn offers(windows: &Windows) -> Result<String, String> {
     let (offers, _) = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.agent_offers()))?;
-    if offers.is_empty() {
+    let mut parts: Vec<String> = offers.iter().map(described).collect();
+    parts.extend(plugins::offer(windows));
+    if parts.is_empty() {
         return Ok("This app offers agents nothing to manage.".to_owned());
     }
-    Ok(offers.iter().map(described).collect::<Vec<_>>().join("\n"))
+    Ok(parts.join("\n"))
 }
 
 fn described(offer: &AgentOffer) -> String {
@@ -539,7 +554,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "look",
-            "description": "What you can manage in the desktop app you run in, when the user asks for something in the app itself (its chats, panels, or the window beside you) or you want to see what they see. Without `mod`: each part of the app that lets you, its commands, and how it is now. With `mod`: what that part shows, one element a line, each with a [ref] for `act`.",
+            "description": "What you can manage in the desktop app you run in, when the user asks for something in the app itself (its chats, panels, plugins, or the window beside you) or you want to see what they see. Without `mod`: each part of the app that lets you, its commands, and how it is now. With `mod`: what that part shows, one element a line, each with a [ref] for `act`.",
             "inputSchema": { "type": "object", "properties": { "mod": text("The part to look at, as the list names it") } },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },

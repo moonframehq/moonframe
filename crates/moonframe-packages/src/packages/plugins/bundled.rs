@@ -31,7 +31,8 @@ pub fn bundled(folders: &[PathBuf]) -> Vec<Listing> {
     found
 }
 
-fn read_listing(folder: &Path) -> Option<Listing> {
+/// What the plugin in `folder` says of itself.
+pub(super) fn read_listing(folder: &Path) -> Option<Listing> {
     if !folder.is_dir() {
         return None;
     }

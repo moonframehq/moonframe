@@ -34,6 +34,9 @@ pub(crate) struct Agents {
     /// Its view is read and used as a person would.
     pub(crate) view: bool,
     pub(crate) commands: Vec<AgentCommand>,
+    /// They may turn the app's plugins on and off, and change them: the
+    /// shell's to say.
+    pub(crate) plugins: bool,
     /// `tells(state, app)`: what an agent should know, as data.
     tells: Option<Function>,
     /// `question(state, app, command, value)`: what to ask the user before
@@ -46,6 +49,7 @@ pub(crate) struct Agents {
 pub(super) struct Contract {
     view: bool,
     commands: Vec<AgentCommand>,
+    plugins: bool,
     tells: bool,
     question: bool,
 }
@@ -55,6 +59,7 @@ impl Agents {
         Contract {
             view: self.view,
             commands: self.commands.clone(),
+            plugins: self.plugins,
             tells: self.tells.is_some(),
             question: self.question.is_some(),
         }
@@ -90,7 +95,9 @@ impl Read for Agents {
                 ..Self::default()
             });
         }
-        let fields = Fields::read(value, cx, &[&["view", "commands", "tells", "question"]])?;
+        let fields = Fields::read(value, cx, &[&[
+            "view", "commands", "plugins", "tells", "question",
+        ]])?;
         let commands: Vec<AgentCommand> = fields.get("commands")?.unwrap_or_default();
         for (index, command) in commands.iter().enumerate() {
             if commands[..index].iter().any(|one| one.name == command.name) {
@@ -100,6 +107,7 @@ impl Read for Agents {
         Ok(Self {
             view: fields.get("view")?.unwrap_or(false),
             commands,
+            plugins: fields.get("plugins")?.unwrap_or(false),
             tells: fields.get("tells")?,
             question: fields.get("question")?,
         })
