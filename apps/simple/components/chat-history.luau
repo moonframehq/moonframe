@@ -156,8 +156,16 @@ local function fresh(place: any, want: number): Pages
 	return { place = place, items = {}, at = {}, count = 0, day = nil, next = nil, want = want }
 end
 
+-- A ticked chat is asked about as it is now: it may have begun to work since.
+local function seen(row: Row)
+	if picked.rows[row.chat] then
+		picks.tick(picked, row.chat, pack(row))
+	end
+end
+
 local function add(to: Pages, rows: { Row }, next: any)
 	for _, row in rows do
+		seen(row)
 		-- One that moved up while the pages were read is in both.
 		if not to.at[row.chat] and not gone[row.chat] then
 			if row.day ~= to.day then
@@ -539,10 +547,10 @@ local function delete(state: State, props: Props): { any }
 	if not asks then
 		return {}
 	elseif asks.picked then
-		local chats: { any } = {}
+		local chats: { string } = {}
 		for _, id in picked.order do
 			local parts = string.split(picked.rows[id], MARK)
-			table.insert(chats, { chat = id, cwd = parts[2] })
+			table.insert(chats, `{id} {string.match(parts[2], "window%-(%d+)$") or ""}`)
 			gone[id] = true
 		end
 		state.picking, state.at = nil, nil
@@ -551,7 +559,7 @@ local function delete(state: State, props: Props): { any }
 		if hits then
 			hits.rows = still(hits.rows)
 		end
-		return if #chats > 0 then { { to = "parent", msg = { forget_all = chats } } } else {}
+		return if #chats > 0 then { { to = "parent", msg = { forget_all = table.concat(chats, "\n") } } } else {}
 	elseif asks.chat then
 		return { { to = "parent", msg = { forget = asks.chat, cwd = asks.cwd } } }
 	end
@@ -570,6 +578,9 @@ local function answered(state: State, msg: any, props: Props): { any }
 		elseif not msg.ok then
 			state.problem = msg.error or "The search did not work."
 			return {}
+		end
+		for _, row in msg.hits or {} do
+			seen(row)
 		end
 		hits = { seq = state.seq, rows = still(msg.hits or {}), more = msg.more == true }
 		local items = items_of(state, props) or {}
@@ -613,7 +624,11 @@ local function step(state: State, msg: any, props: Props): { any }
 	if type(msg) == "table" and msg.not_gone then
 		gone[msg.not_gone] = nil
 		state.problem = msg.error or "Some chats could not be deleted."
-		return refresh(state, props)
+		local sends = refresh(state, props)
+		if state.query ~= "" then
+			table.insert(sends, search(state)[1])
+		end
+		return sends
 	end
 	state.problem = nil
 	local kind = if type(msg) == "table" then msg.msg else msg
@@ -776,7 +791,7 @@ return component<<Props>> {
 	category = "Simple",
 	icon = "history",
 	description = "Earlier Chats: folders on the left, chats by date, unread ones marked, and a search in all that was said.",
-	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = { { chat, cwd } } }`, `settings` and `history` to close.",
+	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = <a line each: id, window> }`, `settings` and `history` to close.",
 	props = {
 		["history"] = "`app.chat.history`: { revision, total, unread, folders, keep }",
 		["examples"] = "`app.chat.examples`",

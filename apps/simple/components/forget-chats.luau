@@ -3,11 +3,11 @@
 -- chat provider has answered for the last.
 --
 -- `forget_chats { data = true }` gives the functions. `forget` is the shell's
--- own way to delete one, `(chat, cwd) -> sends`, the first to the provider.
+-- own way to delete one, `(chat, window) -> sends`, the first to the provider.
 -- What waits is kept here and not in the state, so quitting stops it.
 
-type Chat = { chat: string, cwd: string? }
-type Forget = (string, string?) -> { any }
+type Chat = { chat: string, window: number? }
+type Forget = (string, number?) -> { any }
 
 local FEW = 10
 local waiting: { Chat } = {}
@@ -20,7 +20,7 @@ local function go(forget: Forget): { any }
 	asked, left = {}, 0
 	while left < FEW and #waiting > 0 do
 		local chat = table.remove(waiting) :: Chat
-		local own = forget(chat.chat, chat.cwd)
+		local own = forget(chat.chat, chat.window)
 		own[1].msg.id = `forgot:{chat.chat}`
 		asked[chat.chat] = true
 		left += 1
@@ -29,10 +29,16 @@ local function go(forget: Forget): { any }
 	return sends
 end
 
-local function start(chats: { Chat }, forget: Forget): { any }
+-- `chats` is a line each, `<id> <window>`: as tables, a few thousand would be
+-- more values than a message may hold.
+local function start(chats: string, forget: Forget): { any }
+	local lines = string.split(chats, "\n")
 	-- The last goes first, so the newest chat does.
-	for index = #chats, 1, -1 do
-		table.insert(waiting, chats[index])
+	for index = #lines, 1, -1 do
+		local id, window = string.match(lines[index], "^(%S+) (%d*)$")
+		if id then
+			table.insert(waiting, { chat = id, window = tonumber(window or "") })
+		end
 	end
 	return go(forget)
 end

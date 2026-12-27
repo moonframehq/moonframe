@@ -26,6 +26,14 @@ fn rows(from: usize, count: usize) -> Data {
     Data::List(rows.collect())
 }
 
+/// Answers the page asked for with a hundred chats, `more` to come after.
+fn next_page(ws: &mut Workspace, from: usize, more: bool) {
+    let next = asked(ws, "history");
+    let mut fields = vec![("rows", rows(from, 100))];
+    fields.extend(more.then(|| ("next", "n".into())));
+    answer(ws, &next, &fields);
+}
+
 #[test]
 fn ticked_chats_are_deleted_together_once_the_user_agrees() {
     let (_user, mut ws) = opened();
@@ -104,12 +112,7 @@ fn all_of_a_long_history_goes_a_few_at_a_time() {
     tell(&mut ws, "pick-all");
     // The rest of the pages are read first.
     for (from, more) in [(0, true), (100, true), (200, false)] {
-        let next = asked(&mut ws, "history");
-        let mut fields = vec![("rows", rows(from, 100))];
-        if more {
-            fields.push(("next", "n".into()));
-        }
-        answer(&mut ws, &next, &fields);
+        next_page(&mut ws, from, more);
     }
     assert!(says(&ws, LIST, "302 selected"));
     tell(&mut ws, "delete-picked");
@@ -155,4 +158,73 @@ fn a_page_read_meanwhile_leaves_them_out_unless_one_was_refused() {
     let page = asked(&mut ws, "history");
     answer(&mut ws, &page, &[("rows", both()), ("next", "n".into())]);
     assert_eq!(listed(&ws), ["Today", "Title of a", "Title of b"]);
+}
+
+/// As many as the list ever holds: one message may not carry a table for each.
+#[test]
+fn as_many_as_the_list_holds_can_be_deleted() {
+    let (_user, mut ws) = opened();
+    tell(&mut ws, "picking");
+    tell(&mut ws, "pick-all");
+    for from in (0..5000).step_by(100) {
+        next_page(&mut ws, from, true);
+    }
+    assert!(says(&ws, LIST, "5002 selected"));
+    tell(&mut ws, "delete-picked");
+    tell(&mut ws, "delete");
+    let (ids, asks) = closed(&mut ws);
+    assert_eq!(ids[..3], ["a", "b", "c0"]);
+    for ask in asks {
+        answer(&mut ws, &ask, &[]);
+    }
+    assert_eq!(closed(&mut ws).0.len(), 10, "and on");
+}
+
+#[test]
+fn one_refused_during_a_search_is_looked_for_again() {
+    let (_user, mut ws) = opened();
+    typed(&mut ws, "title");
+    let search = asked(&mut ws, "search");
+    let found = |of: &Data| {
+        [
+            ("hits", rows(0, 2)),
+            ("seq", of.get("seq").unwrap().clone()),
+            ("more", false.into()),
+        ]
+    };
+    answer(&mut ws, &search, &found(&search));
+    click(&mut ws, "c0", Some("secondary"));
+    tell(&mut ws, "delete-picked");
+    tell(&mut ws, "delete");
+    assert_eq!(listed(&ws), ["Title of c1"]);
+    let close = closed(&mut ws).1.remove(0);
+    answer(&mut ws, &close, &[
+        ("ok", false.into()),
+        ("error", "The disk is full.".into()),
+    ]);
+    let again = asked(&mut ws, "search");
+    answer(&mut ws, &again, &found(&again));
+    assert_eq!(listed(&ws), ["Title of c0", "Title of c1"]);
+}
+
+#[test]
+fn one_that_began_to_work_since_it_was_ticked_is_said_to() {
+    let (_user, mut ws) = opened();
+    click(&mut ws, "a", Some("secondary"));
+    ws.set_host("chat", service(2, 3, 0, 0));
+    let page = asked(&mut ws, "history");
+    let Data::Map(mut works) = row("a", 1, "Today") else {
+        panic!("a row");
+    };
+    works.insert("working".to_owned(), true.into());
+    answer(&mut ws, &page, &[(
+        "rows",
+        Data::List(vec![Data::Map(works)]),
+    )]);
+    tell(&mut ws, "delete-picked");
+    assert!(
+        words(&ws, LIST)
+            .iter()
+            .any(|word| word.ends_with("It is still working, and will be stopped."))
+    );
 }

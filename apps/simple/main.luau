@@ -576,8 +576,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		-- One that comes after the list closed is for nobody.
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
 	elseif msg.forget_all or type(msg.reply) == "string" and string.match(msg.reply, "^forgot:") then
-		local function one(id: string, cwd: string?): { any }
-			local _, sends = forget(state, id, window_number(cwd))
+		local function one(id: string, window: number?): { any }
+			local _, sends = forget(state, id, window)
 			return sends
 		end
 		return state, if msg.forget_all then many.start(msg.forget_all, one) else many.heard(msg, one, if state.history and not state.shelf then "chat-history#list" else nil)
