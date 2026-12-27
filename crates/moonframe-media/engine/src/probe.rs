@@ -44,7 +44,7 @@ pub fn probe(path: &str) -> Result<Value, String> {
         found["audio_codec"] = json!(codec_name(decoder.id()));
     }
     if found["video"] == json!(false) && found["audio"] == json!(false) {
-        return Err(format!("{path}: no picture or sound"));
+        return Err(format!("{}: no picture or sound", crate::input::path(path)));
     }
     Ok(found)
 }

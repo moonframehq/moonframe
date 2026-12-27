@@ -5,6 +5,7 @@ never in the environment of a compiler it runs directly."""
 import http.server
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -64,10 +65,11 @@ class SccacheWrap(unittest.TestCase):
             port = taken.getsockname()[1]
         self.point_at(port)
 
-    def wrap(self, *args):
-        return subprocess.run([WRAPPER, *args], capture_output=True, text=True, timeout=20,
+    def wrap(self, *args, wrapper=WRAPPER):
+        path = f"{self.home}{os.pathsep}{os.environ['PATH']}"
+        return subprocess.run([wrapper, *args], capture_output=True, text=True, timeout=20,
                               env={"HOME": str(self.home), "TMPDIR": str(self.home),
-                                   "PATH": os.environ["PATH"], "no_proxy": "*"})
+                                   "PATH": path, "no_proxy": "*"})
 
     def test_a_cache_that_answers_is_used(self):
         self.garage()
@@ -80,6 +82,21 @@ class SccacheWrap(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "rustc -vV key=none ignore=1\n")
         self.assertIn("compiling without the cache", result.stderr)
+
+    def test_installed_as_sccache_it_takes_the_cc_crates_compilers(self):
+        """The cc crate wraps C and C++ only with a file named sccache, and
+        names the compiler without its path."""
+        installed = self.home / ".local/lib/sccache-wrap/sccache"
+        installed.parent.mkdir(parents=True)
+        shutil.copy(WRAPPER, installed)
+        self.script("cc", REPORT.format("cc"))
+        server = self.garage()
+        self.assertEqual(self.wrap("cc", "-c", wrapper=installed).stdout,
+                         "sccache cc -c key=secret ignore=1\n")
+        server.shutdown()
+        self.nothing_listening()
+        self.assertEqual(self.wrap("cc", "-c", wrapper=installed).stdout,
+                         "cc -c key=none ignore=1\n")
 
     def test_a_cache_found_down_is_not_asked_again_for_a_minute(self):
         self.nothing_listening()
