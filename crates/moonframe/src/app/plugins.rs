@@ -171,19 +171,19 @@ pub(crate) fn mod_title(name: &str, cx: &App) -> Option<String> {
 /// packages changed. An installed app watches no files, so the Plugins
 /// window says when they did.
 pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
+    // What agents may load without a question is told by what loads here.
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    {
+        let folders = folders.clone();
+        cx.background_executor()
+            .spawn(async move { crate::agent_access::plugins::loaded(&folders) })
+            .await;
+    }
     lay_again(folders, false, cx).await;
 }
 
 /// [`packages_changed`], over the same layers too if a package was `edited`.
 async fn lay_again(folders: Folders, edited: bool, cx: &mut AsyncApp) {
-    // What agents may load without a question is told by what loads here.
-    #[cfg(any(feature = "acp", feature = "chat"))]
-    {
-        let own = folders.own();
-        cx.background_executor()
-            .spawn(async move { crate::agent_access::plugins::loaded(own.as_deref()) })
-            .await;
-    }
     loop {
         let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
         let Some(ahead) = ahead else {

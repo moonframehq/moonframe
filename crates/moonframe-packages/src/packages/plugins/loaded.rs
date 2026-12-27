@@ -9,6 +9,7 @@ use {
         collections::BTreeMap,
         fs, io,
         path::{Path, PathBuf},
+        time::UNIX_EPOCH,
     },
 };
 
@@ -21,6 +22,8 @@ pub enum Source {
     Package(String),
     /// A file or folder of the user's own, relative to theirs.
     Own(String),
+    /// One of the app's own, relative to the app's.
+    App(String),
 }
 
 /// The files of each [`Source`], as digests. Reading them blocks: call it
@@ -29,9 +32,9 @@ pub enum Source {
 pub struct Loaded(BTreeMap<Source, Print>);
 
 impl Loaded {
-    /// What is in `own` now. Chats' windows are left out: agents write them,
+    /// What is in `own` and the app's own folders, `shipped`, now. Chats' windows are left out: agents write them,
     /// and they load as they are saved.
-    pub fn read(own: &Path) -> Result<Self, String> {
+    pub fn read(own: &Path, shipped: &[PathBuf]) -> Result<Self, String> {
         let mut found = BTreeMap::new();
         for (id, entry) in &List::read(own)?.package {
             if entry.enabled {
@@ -43,6 +46,16 @@ impl Loaded {
             let print = print(&own.join(&name))?;
             found.insert(Source::Own(name), print);
         }
+        for folder in shipped {
+            for name in own_code(folder)? {
+                let mut hasher = Sha256::new();
+                let source = Source::App(name.clone());
+                // More than one may bring it.
+                hasher.update(found.get(&source).copied().unwrap_or_default());
+                hasher.update(print(&folder.join(name))?);
+                found.insert(source, hasher.finalize().into());
+            }
+        }
         Ok(Self(found))
     }
 
@@ -53,6 +66,16 @@ impl Loaded {
             .iter()
             .filter(|(of, now)| before.0.get(of) != Some(now));
         changed.map(|(of, _)| of.clone()).collect()
+    }
+
+    /// Whether turning `id` on or off since `before` is all that changed: it
+    /// may bring packages it needs, and what the user allows is kept.
+    pub fn only(&self, id: &str, before: &Self) -> bool {
+        self.since(before).iter().all(|source| match source {
+            Source::Package(other) => other == id || !before.0.contains_key(source),
+            Source::Own(name) => [CAPABILITIES_FILE, REPLACES_FILE].contains(&name.as_str()),
+            Source::App(_) => false,
+        })
     }
 }
 
@@ -99,21 +122,20 @@ fn said(path: &Path, error: &io::Error) -> String {
 }
 
 /// A digest of the file or folder at `path`: every name and byte in it but
-/// git's, and what building a wasm provider leaves.
+/// git's, through links too.
 pub(super) fn print(path: &Path) -> Result<Print, String> {
     let mut hasher = Sha256::new();
-    add(path, &mut hasher, true).map_err(|error| said(path, &error))?;
+    add(path, &mut hasher, &mut Vec::new()).map_err(|error| said(path, &error))?;
     Ok(hasher.finalize().into())
 }
 
-fn add(path: &Path, hasher: &mut Sha256, top: bool) -> io::Result<()> {
-    // A package may be a link to its folder; one inside is only a name, and
-    // what a file is read as.
-    let kind = match top {
-        true => fs::metadata(path),
-        false => fs::symlink_metadata(path),
-    };
-    let kind = match kind {
+/// `within` are the folders `path` is in, as they really are.
+fn add(path: &Path, hasher: &mut Sha256, within: &mut Vec<PathBuf>) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok_and(|kind| kind.is_symlink()) {
+        let to = fs::read_link(path)?;
+        part(hasher, b"link", to.as_os_str().as_encoded_bytes());
+    }
+    let kind = match fs::metadata(path) {
         Ok(kind) => kind,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             hasher.update(b"gone");
@@ -121,31 +143,52 @@ fn add(path: &Path, hasher: &mut Sha256, top: bool) -> io::Result<()> {
         },
         Err(error) => return Err(error),
     };
-    if kind.is_symlink() {
-        part(
-            hasher,
-            b"link",
-            fs::read_link(path)?.as_os_str().as_encoded_bytes(),
-        );
-    }
-    if !kind.is_dir() {
-        // A socket or a link to a folder has no bytes to read.
-        if path.is_file() {
-            part(hasher, b"file", &fs::read(path)?);
-        }
+    if kind.is_file() {
+        part(hasher, b"file", &fs::read(path)?);
         return Ok(());
     }
-    let built = is_wasm(path);
+    // A socket has no bytes to read.
+    if !kind.is_dir() {
+        return Ok(());
+    }
+    let real = path.canonicalize()?;
+    if within.contains(&real) {
+        hasher.update(b"loop");
+        return Ok(());
+    }
+    within.push(real);
+    let builds = is_wasm(path);
     hasher.update(b"folder");
     for entry in entries(path)? {
-        let Some(name) = entry.file_name() else {
+        let Some(name) = entry.file_name().filter(|name| *name != ".git") else {
             continue;
         };
-        let skipped = name == ".git" || built && (name == "target" || name == "Cargo.lock");
-        if !skipped {
-            part(hasher, b"name", name.as_encoded_bytes());
-            add(&entry, hasher, false)?;
+        part(hasher, b"name", name.as_encoded_bytes());
+        // The app builds elsewhere: this one is its author's, and large.
+        if builds && name == "target" {
+            stamp(&entry, hasher)?;
+            continue;
         }
+        add(&entry, hasher, within)?;
+    }
+    hasher.update(b"end");
+    within.pop();
+    Ok(())
+}
+
+/// Adds what is in `path` by name, size and time.
+fn stamp(path: &Path, hasher: &mut Sha256) -> io::Result<()> {
+    let kind = fs::symlink_metadata(path)?;
+    part(hasher, b"size", &kind.len().to_le_bytes());
+    let since = (kind.modified()?.duration_since(UNIX_EPOCH)).unwrap_or_default();
+    part(hasher, b"time", &since.as_nanos().to_le_bytes());
+    if !kind.is_dir() {
+        return Ok(());
+    }
+    for entry in entries(path)? {
+        let name = entry.file_name().unwrap_or_default();
+        part(hasher, b"name", name.as_encoded_bytes());
+        stamp(&entry, hasher)?;
     }
     hasher.update(b"end");
     Ok(())
@@ -189,9 +232,10 @@ mod tests {
             "kind = 'wasm'\n",
         );
         super::super::super::link(&own, plugin.to_str().unwrap(), &|_| Ok(())).unwrap();
-        let mut before = Loaded::read(&own).unwrap();
+        let app = [dir.path().join("app")];
+        let mut before = Loaded::read(&own, &app).unwrap();
         let mut changed = || {
-            let now = Loaded::read(&own).unwrap();
+            let now = Loaded::read(&own, &app).unwrap();
             let changed = now.since(&before);
             before = now;
             changed
@@ -202,9 +246,10 @@ mod tests {
 
         write(plugin.join("target/run"), "a program");
         assert_eq!(changed(), tally());
-        // What a build leaves is not the plugin's.
         write(plugin.join("providers/wasm/target/out"), "x");
-        assert_eq!(changed(), []);
+        assert_eq!(changed(), tally());
+        write(plugin.join("providers/wasm/Cargo.lock"), "x");
+        assert_eq!(changed(), tally());
         write(own.join("mods/window-3/main.luau"), "x");
         assert_eq!(changed(), []);
 
@@ -214,5 +259,37 @@ mod tests {
         assert_eq!(changed(), mine("mods/settings-chats"));
         write(own.join(CAPABILITIES_FILE), "x");
         assert_eq!(changed(), mine(CAPABILITIES_FILE));
+        write(app[0].join("providers/chat/provider.toml"), "x");
+        let chat = Source::App("providers/chat".to_owned());
+        assert_eq!(changed(), [chat]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_link_leads_to_counts_and_a_loop_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (plugin, beside) = (dir.path().join("tally"), dir.path().join("beside"));
+        fs::create_dir_all(&plugin).unwrap();
+        fs::create_dir_all(&beside).unwrap();
+        std::os::unix::fs::symlink(&beside, plugin.join("providers")).unwrap();
+        std::os::unix::fs::symlink(&plugin, plugin.join("again")).unwrap();
+        let before = print(&plugin).unwrap();
+        assert_eq!(print(&plugin).unwrap(), before);
+        fs::write(beside.join("run"), "x").unwrap();
+        assert_ne!(print(&plugin).unwrap(), before);
+    }
+
+    #[test]
+    fn turning_one_on_covers_what_it_brings_and_nothing_else() {
+        let loaded = |of: &[(Source, u8)]| {
+            Loaded((of.iter().cloned()).map(|(of, n)| (of, [n; 32])).collect())
+        };
+        let package = |id: &str| Source::Package(id.to_owned());
+        let before = loaded(&[(package("a"), 0), (package("b"), 0)]);
+        let brought = [(package("a"), 1), (package("b"), 0), (package("c"), 0)];
+        assert!(loaded(&brought).only("a", &before));
+        assert!(!loaded(&[(package("a"), 1), (package("b"), 1)]).only("a", &before));
+        let own = (Source::Own("providers/x".to_owned()), 0);
+        assert!(!loaded(&[(package("a"), 1), own]).only("a", &before));
     }
 }

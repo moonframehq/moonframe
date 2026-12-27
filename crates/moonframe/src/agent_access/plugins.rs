@@ -18,7 +18,7 @@ use {
     std::{
         collections::BTreeMap,
         fmt::Write as _,
-        path::{Path, PathBuf},
+        path::PathBuf,
         sync::{Mutex, PoisonError, mpsc},
         time::{Duration, Instant},
     },
@@ -49,14 +49,18 @@ static LOADED: Mutex<BTreeMap<PathBuf, Loaded>> = Mutex::new(BTreeMap::new());
 
 /// Keeps what is in `own` now as what the app loads: right before it does, so
 /// a change made meanwhile still counts as one.
-pub(crate) fn loaded(own: Option<&Path>) {
-    let Some(own) = own else {
+pub(crate) fn loaded(folders: &Folders) {
+    let Some(own) = folders.own() else {
         return;
     };
-    let read = Loaded::read(own)
+    let read = Loaded::read(&own, &folders.shipped())
         .inspect_err(|problem| tracing::warn!("cannot read the plugins: {problem}"));
+    keep(own, read.unwrap_or_default());
+}
+
+fn keep(own: PathBuf, read: Loaded) {
     let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
-    loaded.insert(own.to_owned(), read.unwrap_or_default());
+    loaded.insert(own, read);
 }
 
 /// What else loading a plugin would load, that reaches outside the app.
@@ -69,7 +73,7 @@ struct Others {
 impl Others {
     /// Those beside `plugin`.
     fn of(reach: &Reach, plugins: &[Managed], plugin: &Managed) -> Result<Self, String> {
-        let now = Loaded::read(&reach.own)?;
+        let now = reach.read()?;
         let before = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = now.since(&before.get(&reach.own).cloned().unwrap_or_default());
         drop(before);
@@ -96,6 +100,10 @@ impl Others {
                     let name = crate::packages::printable(&name);
                     lines.push(format!("load changes to your own {name}"));
                 },
+                Source::App(name) => {
+                    let name = crate::packages::printable(&name);
+                    lines.push(format!("load changes to the app's own {name}"));
+                },
             }
         }
         Ok(Self { now, lines })
@@ -104,10 +112,24 @@ impl Others {
     /// An error if files changed since, so what the user agreed to is what
     /// loads.
     fn still(&self, reach: &Reach) -> Result<(), String> {
-        match Loaded::read(&reach.own)? == self.now {
+        match reach.read()? == self.now {
             true => Ok(()),
             false => Err("files changed while the user was asked: try again".to_owned()),
         }
+    }
+
+    /// Keeps what is there, now that `plugin` was turned on or off, as what
+    /// loads next; an error if anything else changed meanwhile.
+    fn settled(&self, reach: &Reach, plugin: &Managed) -> Result<(), String> {
+        let now = reach.read()?;
+        if !now.only(&plugin.id, &self.now) {
+            return Err(
+                "it was changed, but not loaded: other files changed meanwhile. `reload` one that is on to ask the user about them"
+                    .to_owned(),
+            );
+        }
+        keep(reach.own.clone(), now);
+        Ok(())
     }
 }
 
@@ -131,6 +153,10 @@ impl Reach {
             own,
             window,
         })
+    }
+
+    fn read(&self) -> Result<Loaded, String> {
+        Loaded::read(&self.own, &self.folders.shipped())
     }
 
     fn plugins(&self) -> Result<Vec<Managed>, String> {
@@ -233,6 +259,7 @@ fn turn_on(
         return Err("it changed while the user was asked: try again".to_owned());
     }
     plugin.turn(&reach.own, &shipped, true, &asks)?;
+    others.settled(reach, plugin)?;
     load(windows, reach, false)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("{title} is on.\n{wrong}"))
@@ -258,6 +285,7 @@ fn turn_off(
     others.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), false, &[])?;
+    others.settled(reach, plugin)?;
     load(windows, reach, false)?;
     Ok(format!("{title} is off. It stays installed."))
 }
@@ -284,6 +312,7 @@ fn reload(
     }
     others.still(reach)?;
     plugin.allow(&reach.own, &shipped, &asks)?;
+    others.settled(reach, plugin)?;
     load(windows, reach, true)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("Loaded {title} again.\n{wrong}"))

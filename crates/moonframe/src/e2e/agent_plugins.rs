@@ -83,7 +83,7 @@ fn start(shell: &str, cx: &mut TestAppContext) -> Session {
         open_main_window(cx);
     });
     cx.run_until_parked();
-    crate::agent_access::plugins::loaded(Some(user.path()));
+    crate::agent_access::plugins::loaded(&folders);
     let app = cx.update(|cx| main_windows(cx).pop().unwrap());
     Session {
         windows,
@@ -247,7 +247,7 @@ fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut TestAppCon
     .unwrap();
     fs::write(provider.join("run"), "one").unwrap();
     packages::link(user, runner.to_str().unwrap(), &|_| Ok(())).unwrap();
-    crate::agent_access::plugins::loaded(Some(user));
+    crate::agent_access::plugins::loaded(&session.folders);
 
     // As it was loaded, it is no part of another's business.
     let (told, asked) = session.run(cx, "reload", "No");

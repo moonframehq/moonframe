@@ -136,10 +136,10 @@ pub(crate) fn listen(windows: Windows, folders: &Folders) {
         let (text, _) = drawn.on(which, WAIT, move |app, _, cx| app.look_at(&name, cx))?;
         Ok(text)
     }));
-    let own = folders.own();
+    let folders = folders.clone();
     let start = move || {
         // Before any agent can change it.
-        plugins::loaded(own.as_deref());
+        plugins::loaded(&folders);
         if socket::answers(&address()) {
             tracing::info!("another run of this app answers its agents");
             return;

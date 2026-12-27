@@ -41,7 +41,7 @@ it was not. The agent edits the files in the plugin's folder, and the app then
 loads them and tells it what is wrong.
 
 Whatever the agent asks for, the app asks you first if it would load changed
-files that reach outside the app: those of any plugin, or your own mods,
+files that reach outside the app: those of any plugin, or your own or the app's mods,
 components and providers.
 
 - It cannot add a plugin from elsewhere, nor remove one.
