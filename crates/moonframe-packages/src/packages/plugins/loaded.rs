@@ -10,7 +10,6 @@ use {
         fs,
         io::{self, Read as _},
         path::{Path, PathBuf},
-        time::UNIX_EPOCH,
     },
 };
 
@@ -167,10 +166,10 @@ fn said(path: &Path, error: &io::Error) -> String {
     format!("{}: {error}", path.display())
 }
 
-/// The file or folder at `path`: every name and byte in it, but
-/// for git's and a wasm provider's builds, told by size and time. Links
-/// are not followed: what one leads to inside is read where it is, and one
-/// that leads outside makes the print unsure.
+/// The file or folder at `path`: every name and byte in it, git's and a
+/// build's too, as a command can be anywhere. Links are not followed: what one
+/// leads to inside is read where it is, and one that leads outside makes the
+/// print unsure.
 pub(super) fn print(path: &Path) -> Result<Print, String> {
     print_at(path, MAX_ENTRIES, MAX_BYTES).map_err(|error| said(path, &error))
 }
@@ -232,23 +231,17 @@ impl Walk {
             part(&mut self.hasher, b"file", &bytes);
             return Ok(());
         }
-        // A socket has no bytes to read.
+        // What a pipe gives is known only once it is read.
         if !kind.is_dir() {
+            self.sure = false;
             return Ok(());
         }
-        let builds = is_wasm(path);
         self.hasher.update(b"folder");
         for entry in entries(path)? {
             let Some(name) = entry.file_name() else {
                 continue;
             };
             part(&mut self.hasher, b"name", name.as_encoded_bytes());
-            // Large, and nothing the app runs of itself. The app builds
-            // elsewhere: a build in here is its author's.
-            if name == ".git" || builds && name == "target" {
-                self.stamp(&entry)?;
-                continue;
-            }
             self.add(&entry)?;
         }
         self.hasher.update(b"end");
@@ -261,37 +254,8 @@ impl Walk {
         if path == self.top {
             return false;
         }
-        let Ok(to) = path.canonicalize() else {
-            return false;
-        };
-        (to.strip_prefix(&self.root)).is_ok_and(|inside| {
-            let unread = |name: &std::ffi::OsStr| name == ".git" || name == "target";
-            !inside.iter().any(unread)
-        })
-    }
-
-    /// Adds what is in `path` by name, size and time.
-    fn stamp(&mut self, path: &Path) -> io::Result<()> {
-        if self.entries == 0 {
-            self.sure = false;
-            return Ok(());
-        }
-        self.entries -= 1;
-        let kind = fs::symlink_metadata(path)?;
-        self.sure &= !kind.is_symlink();
-        part(&mut self.hasher, b"size", &kind.len().to_le_bytes());
-        let since = (kind.modified()?.duration_since(UNIX_EPOCH)).unwrap_or_default();
-        part(&mut self.hasher, b"time", &since.as_nanos().to_le_bytes());
-        if !kind.is_dir() {
-            return Ok(());
-        }
-        for entry in entries(path)? {
-            let name = entry.file_name().unwrap_or_default();
-            part(&mut self.hasher, b"name", name.as_encoded_bytes());
-            self.stamp(&entry)?;
-        }
-        self.hasher.update(b"end");
-        Ok(())
+        path.canonicalize()
+            .is_ok_and(|to| to.starts_with(&self.root))
     }
 }
 
@@ -300,14 +264,6 @@ fn part(hasher: &mut Sha256, kind: &[u8], bytes: &[u8]) {
     hasher.update(kind);
     hasher.update((bytes.len() as u64).to_le_bytes());
     hasher.update(bytes);
-}
-
-/// Whether `folder` is a provider the app builds: only its sources are its.
-fn is_wasm(folder: &Path) -> bool {
-    fs::read_to_string(folder.join("provider.toml"))
-        .ok()
-        .and_then(|text| text.parse::<toml::Table>().ok())
-        .is_some_and(|table| table.get("kind").and_then(toml::Value::as_str) == Some("wasm"))
 }
 
 #[cfg(test)]
@@ -356,7 +312,14 @@ mod tests {
         write(plugin.join("target/run"), "a program");
         assert_eq!(changed(), tally());
         // A provider's command can be anywhere in it.
-        write(plugin.join(".git/run"), "a program");
+        let run = plugin.join(".git/run");
+        write(run.clone(), "a program");
+        assert_eq!(changed(), tally());
+        // As long as before, and as old.
+        let old = fs::metadata(&run).unwrap().modified().unwrap();
+        write(run.clone(), "z program");
+        let file = fs::File::options().write(true).open(&run).unwrap();
+        file.set_modified(old).unwrap();
         assert_eq!(changed(), tally());
         write(plugin.join("providers/wasm/target/out"), "x");
         assert_eq!(changed(), tally());
@@ -386,6 +349,12 @@ mod tests {
         fs::write(plugin.join("mods/a"), "x").unwrap();
         symlink(&plugin, plugin.join("again")).unwrap();
         symlink("mods/a", plugin.join("b")).unwrap();
+        assert!(print(&plugin).unwrap().sure);
+
+        let socket = plugin.join("socket");
+        let _held = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(!print(&plugin).unwrap().sure);
+        fs::remove_file(&socket).unwrap();
         assert!(print(&plugin).unwrap().sure);
 
         symlink("/", plugin.join("all")).unwrap();

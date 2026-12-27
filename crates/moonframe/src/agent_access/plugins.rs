@@ -178,7 +178,7 @@ impl Reach {
         if !unread.is_empty() {
             let unread = crate::packages::printable(&unread.join(", "));
             return Err(format!(
-                "it can't be told what would load: {unread} is or holds a link to another folder, or is too large to check. The user does this in Plugins…, in the app's menu"
+                "it can't be told what would load: {unread} is or holds a link to another folder or a special file, or is too large to check. The user does this in Plugins…, in the app's menu"
             ));
         }
         Ok(now)
