@@ -82,6 +82,14 @@ impl Workspace {
     /// it; what only the other screen mounts is kept from now on, until
     /// [`Self::close_remote`] or a draw without it.
     pub fn remote_view(&mut self, name: &str, screen: &RemoteScreen) -> Result<RemoteView, Error> {
+        // A part that loads for this draw asks nothing of the app either.
+        let before = std::mem::replace(&mut self.remote.acting, Acting::Yes);
+        let view = self.draw_for(name, screen);
+        self.remote.acting = before;
+        view
+    }
+
+    fn draw_for(&mut self, name: &str, screen: &RemoteScreen) -> Result<RemoteView, Error> {
         self.activate(name);
         // What it mounts first loads and hears its topics, and may mount
         // more, so the whole is drawn again until nothing is new.

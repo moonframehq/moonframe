@@ -14,7 +14,7 @@
 use {
     super::{AppData, Data, Error, Lens, ListWindow, Module},
     crate::{Instance, Node, Stylesheet, component::Library, node, received::Origin},
-    mlua::{Function, Table, Value},
+    mlua::{Function, Lua, Table, Value},
     serde_json::{Map, Value as Json, json},
     sha2::{Digest as _, Sha256},
     std::{collections::BTreeMap, fmt::Write as _, rc::Rc},
@@ -37,7 +37,9 @@ const VALUES: &[&str] = &["change", "select", "submit"];
 /// `locate` would answer with where the computer is, not the phone.
 const LEFT_OUT: &[&str] = &[
     "__line",
+    "browser",
     "capture",
+    "carry",
     "drag",
     "drop",
     "locate",
@@ -105,6 +107,7 @@ impl Module {
         }
         .map_err(|error| Error::from(error).context("view"))?;
         let mut writer = Writer {
+            lua: &self.lua,
             owner,
             rows,
             sheet,
@@ -149,6 +152,7 @@ impl Module {
 }
 
 struct Writer<'a> {
+    lua: &'a Lua,
     owner: &'a str,
     rows: &'a BTreeMap<String, ListWindow>,
     sheet: &'a Stylesheet,
@@ -160,9 +164,9 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// A window someone sent may draw only what it may in the window, which
-    /// reading it as the window does decides. Each row is checked as built:
-    /// its function can answer otherwise the next time.
+    /// A window someone sent is refused here for what it is in the window.
+    /// Its rows' functions can change it afterwards, so what is written is
+    /// held to the same as it is written (`held`, `table`).
     fn checked(&self, value: &Value) -> Result<(), Error> {
         if self.origin == Origin::Received {
             node::read(value, self.sheet, self.rows, false, self.origin)?;
@@ -191,8 +195,12 @@ impl Writer<'_> {
                 Json::String(text)
             },
             Value::Table(table) => self.table(table, depth)?,
-            // An `app` value handed on as it is; anything else can't cross.
-            Value::UserData(_) => plain(&Data::read(value)?),
+            // A large table of `app` or `props`, which may hold elements and
+            // messages as any other.
+            Value::UserData(_) => match tables(self.lua, &Data::read(value)?)? {
+                Value::Table(table) => self.table(&table, depth)?,
+                _ => Json::Null,
+            },
             _ => Json::Null,
         })
     }
@@ -238,6 +246,8 @@ impl Writer<'_> {
                 if !matches!(value, Value::Nil | Value::Boolean(false)) {
                     object.insert(key.clone(), self.act(to.as_deref(), value, valued)?);
                 }
+            } else if name == "images" && self.origin == Origin::Received {
+                // Its pictures are files and addresses.
             } else if kind == "map" && matches!(name, "key" | "provider") {
                 // The owner's key to a map service stays here: the phone has
                 // a map of its own.
@@ -286,6 +296,14 @@ impl Writer<'_> {
                 }
             },
             "image" if self.origin == Origin::Received || !reachable(fields.get("src")) => {
+                return Ok(Some(withheld(kind)));
+            },
+            // Decided on the type as it is written, which nothing it runs can
+            // change any more.
+            _ if self.origin == Origin::Received
+                && !kind.is_empty()
+                && !node::received_may_draw(kind) =>
+            {
                 return Ok(Some(withheld(kind)));
             },
             _ if WITHHELD.contains(&kind) => return Ok(Some(withheld(kind))),
@@ -355,6 +373,34 @@ impl Writer<'_> {
         });
         Ok(json!({ "act": id }))
     }
+}
+
+/// `data` as tables all the way down, with no proxy among them.
+fn tables(lua: &Lua, data: &Data) -> Result<Value, Error> {
+    Ok(match data {
+        Data::Map(fields) => {
+            let table = lua.create_table()?;
+            for (key, value) in fields {
+                table.raw_set(key.as_str(), tables(lua, value)?)?;
+            }
+            Value::Table(table)
+        },
+        Data::List(values) => {
+            let table = lua.create_table()?;
+            for value in values.iter() {
+                table.raw_push(tables(lua, value)?)?;
+            }
+            Value::Table(table)
+        },
+        Data::VirtualList(list) => {
+            let table = lua.create_table()?;
+            for index in 0..list.len() {
+                table.raw_push(tables(lua, &list.get(index).unwrap_or(Data::Nil))?)?;
+            }
+            Value::Table(table)
+        },
+        other => other.to_lua(lua)?,
+    })
 }
 
 /// Whether a picture is one the other screen can have: from the web, or in

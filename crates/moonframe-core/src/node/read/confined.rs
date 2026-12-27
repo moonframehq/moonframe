@@ -3,9 +3,20 @@
 
 use super::*;
 
-/// Refuses an element that reaches past the mod. Each type is named, so a
-/// new one is decided on here before it can be drawn.
+/// Refuses an element that reaches past the mod.
 pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
+    if allowed(kind) {
+        return Ok(());
+    }
+    Err(cx.fail(format!(
+        "a window someone sent cannot draw ui.{}",
+        kind.name()
+    )))
+}
+
+/// Each type is named, so a new one is decided on here before it can be
+/// drawn.
+pub(super) fn allowed(kind: Element) -> bool {
     match kind {
         Element::Row
         | Element::Column
@@ -33,7 +44,7 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::Instance
         | Element::Popover
         | Element::Overlay
-        | Element::List => Ok(()),
+        | Element::List => true,
         // Files, other processes, the network, code of its own and the
         // app's other mods.
         Element::Image
@@ -44,10 +55,7 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::View
         | Element::Luau
         | Element::Region
-        | Element::Mount => Err(cx.fail(format!(
-            "a window someone sent cannot draw ui.{}",
-            kind.name()
-        ))),
+        | Element::Mount => false,
     }
 }
 

@@ -312,6 +312,7 @@ fn the_whole_of_a_screen_is_bounded_not_each_part() {
     let part = r#"return component {
         example = {},
         init = function() return {} end,
+        update = function() end,
         build = function(props) return ui.text(string.rep("a", 400000)) end,
     }"#;
     let page = r#"local big = use "big"
@@ -326,30 +327,102 @@ fn the_whole_of_a_screen_is_bounded_not_each_part() {
     assert!(error.to_string().contains("too much"), "{error}");
 }
 
+/// The types of every element in `tree`.
+fn kinds(tree: &Json) -> Vec<&str> {
+    match tree {
+        Json::Array(items) => items.iter().flat_map(kinds).collect(),
+        Json::Object(fields) => {
+            let own = fields.get("type").and_then(Json::as_str);
+            own.into_iter()
+                .chain(fields.values().flat_map(kinds))
+                .collect()
+        },
+        _ => Vec::new(),
+    }
+}
+
 #[test]
 fn a_received_window_draws_nowhere_what_it_may_not_here() {
-    // The row is harmless when the window reads it, and not the next time.
-    let rows = r#"local calls = 0
+    // A row is harmless when the window reads it, and not the next time.
+    let row = r#"local calls = 0
     return mod { view = function()
         return ui.list { id = "rows", count = 1, row_height = 20, row = function()
             calls += 1
-            if calls % 2 == 1 then return ui.text "fine" end
+            if calls % 3 ~= 0 then return ui.text "fine" end
             return { type = "native", name = "anything" }
         end }
+    end }"#;
+    // Or it changes what comes after it, already checked.
+    let sibling = r#"return mod { view = function()
+        local after = ui.markdown { "fine" }
+        local calls = 0
+        return ui.column {
+            ui.list { id = "rows", count = 1, row_height = 20, row = function()
+                calls += 1
+                if calls == 2 then
+                    after.type, after.name, after.images = "native", "anything", true
+                end
+                return ui.text "fine"
+            end },
+            after,
+        }
     end }"#;
     let unknown =
         r#"return mod { view = function() return { type = "native", name = "anything" } end }"#;
     let (dir, mut ws) = opened();
     let entries = crate::entries::Entries::default();
-    for (name, code) in [("rows", rows), ("unknown", unknown)] {
+    for (name, code) in [("row", row), ("sibling", sibling), ("unknown", unknown)] {
         write(dir.path(), &format!("{name}/main.luau"), code);
         let name = entries.add_received(name, dir.path().join(name)).unwrap();
         ws.set_roots(entries.apply(ws.roots().clone()));
-        for _ in 0..2 {
-            let drawn = ws.remote_view(&name, &phone());
-            assert!(!drawn.is_ok_and(|view| view.tree.to_string().contains("native")));
+        for _ in 0..4 {
+            if let Ok(view) = ws.remote_view(&name, &phone()) {
+                assert!(!kinds(&view.tree).contains(&"native"), "{name}");
+            }
         }
     }
+}
+
+#[test]
+fn an_element_in_a_large_table_of_app_keeps_its_message_here_too() {
+    let page = r#"return mod { view = function(state, app)
+        return ui.column { app.rows and app.rows[1], ui.text { "Row", data = app.rows } }
+    end }"#;
+    let dir = app(&[("page", page)]);
+    let mut ws = Workspace::open(dir.path(), false);
+    let button = Data::map([
+        ("type", "button".into()),
+        ("msg", Data::map([("told", "private".into())])),
+    ]);
+    // Past what is copied for a view: it gets a proxy.
+    let rest = (0..3000).map(|index| Data::map([("index", Data::Integer(index))]));
+    let rows = std::iter::once(button).chain(rest).collect();
+    ws.set_host("rows", Data::List(rows));
+    let tree = ws.remote_view("page", &phone()).unwrap().tree;
+    assert!(tree.to_string().contains("2999"), "it goes along");
+    assert!(!tree.to_string().contains("private"));
+}
+
+#[test]
+fn a_part_that_loads_for_another_screen_asks_nothing_of_the_app() {
+    let eager = r#"return component {
+        example = {},
+        init = function() return {}, { { to = "app:command", msg = "quit" } } end,
+        update = function() end,
+        build = function() return ui.text "part" end,
+    }"#;
+    let page = r#"local eager = use "eager"
+    return mod { view = function(state, app)
+        return ui.column { app.window.platform == "ios" and eager { id = "a" } }
+    end }"#;
+    let dir = app(&[("page", page)]);
+    write(dir.path(), "components/eager.luau", eager);
+    let mut ws = Workspace::open(dir.path(), false);
+    ws.take_requests();
+    let view = ws.remote_view("page", &phone()).unwrap();
+    assert_eq!(texts(&view.tree), ["part"]);
+    assert!(ws.slot("page/eager#a").is_some());
+    assert!(ws.take_requests().is_empty());
 }
 
 /// `cargo test --release -p moonframe-core --lib tests::remote::bench -- --ignored --nocapture`
