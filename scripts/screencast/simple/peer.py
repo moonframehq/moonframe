@@ -7,7 +7,7 @@ and takes the same time each run. The windows in windows/ are from real chats
 in Simple, or edited from one. Nothing here is the product: the app, its map,
 the editors and the permission request are the real ones.
 """
-import json, os, pathlib, shutil, subprocess, sys, threading, time, queue
+import datetime, json, os, pathlib, re, shutil, subprocess, sys, threading, time, queue
 
 HERE = pathlib.Path(__file__).resolve().parent
 HOME = str(pathlib.Path.home())
@@ -49,9 +49,11 @@ def tool(title, kind, seconds, path=None, content=None, raw=None):
            **({"content": content} if content else {}))
 
 
-def window(name, seconds):
-    """Writes windows/NAME.luau as this chat's window."""
+def window(name, seconds, stage=4):
+    """Writes windows/NAME.luau as this chat's window, as far along as `stage` says."""
     text = (HERE / "windows" / f"{name}.luau").read_text().replace("{home}", HOME)
+    text = text.replace("local TODAY = 4", f"local TODAY = {datetime.date.today().isoweekday()}")
+    text = text.replace("local STAGE = 4", f"local STAGE = {stage}")
     path = os.path.join(CWD, "main.luau")
     old = pathlib.Path(path).read_text() if os.path.exists(path) else None
     diff = [{"type": "diff", "path": path, "oldText": old, "newText": text}]
@@ -77,11 +79,47 @@ def ask(title, command):
     return allowed
 
 
+class Server:
+    """One of the MCP servers Simple gives this chat's agent, by name: what it
+    does in the app is done by the app itself, as for any agent."""
+
+    def __init__(self, name):
+        told = json.loads(os.environ.get("MOONFRAME_RECORDING_MCP") or "[]")
+        spec = next(one for one in told if one["name"] == name)
+        env = {**os.environ, **{one["name"]: one["value"] for one in spec.get("env") or []}}
+        self.asked = 0
+        self.process = subprocess.Popen([spec["command"], *spec["args"]], env=env, text=True,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "film", "version": "1"}})
+        self.write({"method": "notifications/initialized"})
+
+    def write(self, message):
+        self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+        self.process.stdin.flush()
+
+    def request(self, method, params):
+        self.asked += 1
+        self.write({"id": self.asked, "method": method, "params": params})
+        for line in self.process.stdout:
+            answer = json.loads(line)
+            if answer.get("id") == self.asked:
+                return answer.get("result") or {"isError": True, "content": [{"text": str(answer)}]}
+        raise RuntimeError("the server ended")
+
+    def call(self, tool, **arguments):
+        result = self.request("tools/call", {"name": tool, "arguments": arguments})
+        text = "\n".join(part.get("text", "") for part in result.get("content") or [])
+        if result.get("isError"):
+            raise RuntimeError(f"{tool}: {text}")
+        return text
+
+
 # The scenes, by words in the prompt ---------------------------------------
 def ideas():
     say("IDEA: Weekend in Big Sur | Plan a weekend trip from San Francisco to Big Sur, with the stops on a map.\n"
         "IDEA: Rent or buy? | Should I rent or buy a home?\n"
-        "IDEA: A wedding toast | Help me write a toast for my sister Maya's wedding to Tom.\n"
+        "IDEA: Bakery orders | Draw how an order moves through my bakery.\n"
         "IDEA: A bakery website | Build a small website for my bakery, Crumb.", 9)
 
 
@@ -96,9 +134,9 @@ def trip():
     time.sleep(0.5)
     say("I'll put it on a map.\n\n")
     window("trip", 1.6)
-    say("I opened a map from **San Francisco to Big Sur**, down Highway 1.\n\n"
-        "- **Saturday:** lunch in Monterey, a cliff walk at Point Lobos, then Bixby Bridge.\n"
-        "- **Sunday:** a slow morning in Big Sur, and home.\n\n"
+    say("I opened a map from San Francisco to Big Sur, down Highway 1.\n\n"
+        "- Saturday: lunch in Monterey, a cliff walk at Point Lobos, then Bixby Bridge.\n"
+        "- Sunday: a slow morning in Big Sur, and home.\n\n"
         "Click a stop for photos. Do you want one night there, or two?\n\n"
         "::next Add a budget in a tab beside the map\n::next Make it two nights")
 
@@ -107,13 +145,21 @@ def budget():
     time.sleep(0.4)
     window("trip-budget", 1.5)
     say("The budget is in a tab beside the map. Drag **Nights** and **People**, and it adds up again.\n\n"
-        "The prices are examples, so tell me yours.\n\n::next Add a packing list")
+        "The prices are examples, so tell me yours.\n\n"
+        "::next Add a packing list\n::next Find a cheaper hotel\n::next Look for a place to eat in Carmel")
 
 
 def packing():
     time.sleep(0.5)
     window("trip-packing", 1.6)
-    say("There's a packing list in its own tab. It's often foggy on that coast, so I put the warm things first.")
+    say("There's a packing list in its own tab. It's often foggy on that coast, so I put the warm things first.\n\n"
+        "::next Plan Sunday hour by hour")
+
+
+def sunday():
+    time.sleep(1.4)
+    window("trip-sunday", 1.5)
+    say("Sunday has its own tab: the beach in the morning, and home by five.")
 
 
 def rent():
@@ -140,18 +186,155 @@ def homes():
         "and still use their values.\n\nChange a price to see which one comes out ahead.")
 
 
-def toast():
+def order():
     time.sleep(0.5)
-    window("toast", 1.6)
-    say("I put a first draft beside our chat, and you can type straight into it. The brackets mark "
-        "what only you can fill in.\n\nIf you tell me one thing, make it a story: when did she show up for you?")
+    window("order", 1.6)
+    say("Here's an order, from the website to the door. You can move, rename and add things yourself, "
+        "and I'll see the diagram as you left it.")
 
 
-def story():
-    time.sleep(0.6)
-    window("toast-story", 1.5)
-    say("That's the heart of it. I built the toast around the soup, and dropped the brackets.\n\n"
-        "Read it aloud once: it should take about a minute.")
+def text():
+    time.sleep(0.4)
+    tool("Look at the window", "read", 0.5)
+    window("order-text", 1.5)
+    say("I added the text message before pickup. **Deliver** is where you put it.")
+
+
+def news():
+    time.sleep(0.4)
+    window("news", 1.3)
+    say("I opened a reader on NASA's blogs. It checks for new articles by itself.\n\n"
+        "Click one to read it, or name another site to follow.")
+
+
+def habits():
+    time.sleep(0.5)
+    window("habits", 1.6)
+    say("Your habit tracker is in the bar on the left, with five habits to start from.\n\n"
+        "Check them off there, or tell me what you did and I'll do it.")
+
+
+def check_off():
+    """Uses the window as the user would: the pointer seen is the app's own."""
+    time.sleep(0.4)
+    app = Server("moonframe-app")
+    mine = os.path.basename(CWD)
+    app.call("appear", name="Agent", color="amber")
+    for habit in ("Walk", "Read", "Guitar"):
+        seen = app.call("look", mod=mine)
+        app.call("act", mod=mine, ref=checkbox(seen, habit), action="click")
+        time.sleep(0.9)
+    say("Done: your walk, your reading and your guitar are checked off for today.")
+
+
+def checkbox(seen, habit):
+    """The ref of the last thing to click before `habit`'s name."""
+    ref = None
+    for line in seen.splitlines():
+        found = re.search(r"\[(?:ref=)?([^\]\s]+)\]", line)
+        if habit in line and ref:
+            return ref
+        ref = found.group(1) if found else ref
+    raise RuntimeError(f"no {habit} in:\n{seen}")
+
+
+def every_morning():
+    time.sleep(0.5)
+    zone = os.path.realpath("/etc/localtime").split("zoneinfo/")[-1]
+    Server("moonframe-scheduler").call("schedule_propose", request_id=f"nasa-{os.getpid()}", plan={
+        "title": "NASA news, every morning",
+        "trigger": {"kind": "calendar", "days": "daily", "time": "09:00", "zone": zone},
+        "action": {"id": "source.latest", "version": 1, "input": {"source": "simple-feeds"}},
+        "delivery": {"kind": "wake_conversation", "target": "current", "when": "changed", "mode": "repeat",
+                     "instruction": "Sum up the new articles in a few lines.", "expires_in": "30d",
+                     "limits": {"turns": 1, "wall_seconds": 300}},
+        "baseline": "from_activation", "missed": "latest"})
+    say("I can look at 9 every morning, and sum up what's new here. **Approve it in Schedules** and it starts tomorrow.")
+
+
+def drawn():
+    time.sleep(0.5)
+    window("brew", 1.6)
+    say("Here's your drawing as a window: the timer on the left, the steps beside it, and Start under them.")
+
+
+def home():
+    time.sleep(0.5)
+    window("home", 1.6)
+    say("Your home has today's orders and what's running low. Bookmark it to see it each time Simple opens.")
+
+
+def disk():
+    time.sleep(0.5)
+    tool("du -sh ~/*", "execute", 0.8, raw={"command": "du -sh ~/*"})
+    window("disk", 1.4)
+    say("Footage takes the most room on this computer: 412 GB, half of it older than a year.")
+
+
+def stages(name):
+    """Builds a window piece by piece, so that it is seen being built."""
+    time.sleep(0.4)
+    for stage in (1, 2, 3, 4):
+        window(name, 1.5, stage)
+
+
+# Only for the opening's grid (windows.py): no scene of the film shows these.
+def drums():
+    window("drums", 1.0)
+    say("Here's a slow, late-night groove at 96 bpm. Click a square to add or remove a hit.\n\n"
+        "Want it busier, or a second bar?", 4)
+
+
+def recipe():
+    window("recipe", 1.0)
+    say("Blueberry pancakes, for four. Drag **People** and the amounts follow.\n\n"
+        "Check off each step as you cook.", 4)
+
+
+def invoice():
+    window("invoice", 1.0)
+    say("The invoice is ready to check. Change the hours under it, and the total follows.\n\n"
+        "I set it due in 30 days. Is that what you agreed on?", 4)
+
+
+def colors():
+    window("colors", 1.0)
+    say("Five colors, from the kiln to the glaze. Click one to try it on the button and the card.\n\n"
+        "Kiln is the one to use for anything people click.", 4)
+
+
+# For the six desktops (together.py).
+def planets():
+    stages("planets")
+    say("All eight, at their real sizes beside each other. Pick one to compare it with Earth.", 4)
+
+
+def chess():
+    stages("chess")
+    say("White wins in one move. Click a piece, then the square it goes to.\n\n"
+        "Ask for a hint if you're stuck.", 4)
+
+
+def poster():
+    stages("poster")
+    say("Here's the poster. Too loud?", 4)
+
+
+def blossoms():
+    stages("blossoms")
+    say("Five places, in the order to ride between them.\n\n"
+        "They bloom at different times, so tell me when you're going.", 4)
+
+
+def piano():
+    stages("piano")
+    say("Four chords that go round. Click one to see its keys.", 4)
+
+
+def cafe():
+    stages("cafe")
+    say("Saturday is your best day, and 9 in the morning your busiest hour.\n\n"
+        "These are example figures. Give me your export and I'll use it.", 4)
 
 
 def bakery():
@@ -171,12 +354,31 @@ def bakery():
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(0.6)
     window("bakery", 1.2)
-    say("Your bakery has a page. The files are on the left, with an editor and a shell, and the page is beside them.\n\n"
+    say("Your bakery has a page. The files are on the left, with an editor and a shell, and the page is in a window of its own.\n\n"
         "Change the code yourself, or tell me what to change.")
 
 
-SCENES = [("IDEA:", ideas), ("spare room", room), ("two homes", homes), ("sky blue", sky), ("budget", budget), ("packing", packing), ("Big Sur", trip), ("rent or buy", rent),
-          ("six hours", story), ("toast", toast), ("bakery", bakery)]
+def page():
+    time.sleep(0.4)
+    window("bakery-page", 1.2)
+    say("The code is hidden, and still there. Your page is here now, with a terminal under it.\n\n"
+        "Tell me what to change on the page, or ask for the editor again.")
+
+
+# Whole phrases: the brief that goes with a chat's first prompt has many words.
+SCENES = [("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by side", homes),
+          ("Why is the sky blue", sky), ("Add a budget", budget), ("Add a packing list", packing),
+          ("Plan Sunday", sunday),
+          ("weekend trip from San", trip), ("rent or buy a home", rent), ("text message when", text),
+          ("how an order moves", order), ("website for my bakery", bakery),
+          ("Hide the code", page), ("news from NASA", news), ("habit tracker", habits),
+          ("went for a walk", check_off), ("Every morning at 9", every_morning), ("from my drawing", drawn),
+          ("custom home screen", home), ("taking the most space", disk),
+          ("drum pattern", drums), ("blueberry pancakes", recipe), ("invoice for the library", invoice),
+          ("colors for my pottery", colors),
+          ("planets at their real size", planets), ("chess puzzle", chess),
+          ("poster for our gig", poster), ("cherry blossoms", blossoms), ("jazz chords", piano),
+          ("café's sales", cafe)]
 
 
 def turn(request):

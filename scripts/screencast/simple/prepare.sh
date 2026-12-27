@@ -18,11 +18,17 @@ server=
 stage=$(mktemp -d)
 trap '[ -z "$server" ] || kill "$server"; rm -rf "$stage"' EXIT
 
-python3 "$skill/scripts/guest/prepare.py" --machine "$machine"
+# In smaller pieces than the skill's, which Sheprd refuses.
+python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+import prepare
+prepare.CHUNK = 6_000
+prepare.main()' "$skill/scripts/guest" --machine "$machine"
 
 mkdir "$stage/film" "$stage/serve"
-cp -R "$here/peer.py" "$here/reset.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
-	"$here/../../../examples/simple-threads" "$stage/film/"
+cp -R "$here/peer.py" "$here/logs.py" "$here/reset.sh" "$here/desktop.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
+	"$stage/film/"
 clang -O2 -arch arm64 -o "$stage/film/drag" "$here/drag.c" -framework ApplicationServices
 export COPYFILE_DISABLE=1
 tar -C "$stage" -czf "$stage/serve/film.tgz" film
@@ -49,6 +55,12 @@ if ! grep -q "^fixture" "$chat/provider.toml"; then
 fixture = \"film.json\"/" "$chat/provider.toml"
 fi
 echo "{}" >"$chat/film.json"
+# "Studio", the other computer of the film, is a folder of this one: what would go
+# over SSH is run with that folder as the home.
+if ! grep -q "^machines" "$chat/provider.toml"; then
+	echo "machines = [{ id = \"studio\", name = \"Studio\", command = [\"/usr/bin/env\", \"HOME=$HOME/film/studio\", \"/bin/sh\", \"-c\"] }]" >/tmp/machines
+	sed -i "" "/^\[settings\]/r /tmp/machines" "$chat/provider.toml"
+fi
 codesign -f -s - "$app"
 grep -q "^agent = \"Mockup\"" "$chat/provider.toml"
 
@@ -58,6 +70,9 @@ mkdir -p "$acp"
 gunzip -c /tmp/acp.gz >"$acp/sheprd-acp-real"
 cp "$HOME/film/sheprd-acp.sh" "$acp/sheprd-acp"
 chmod +x "$acp/sheprd-acp" "$acp/sheprd-acp-real" "$HOME/film/peer.py" "$HOME/film/drag"
+studio=$HOME/film/studio
+mkdir -p "$studio/Applications/Sheprd.app/Contents"
+ln -sfn "$acp" "$studio/Applications/Sheprd.app/Contents/MacOS"
 echo "PS1=\"%1~ %# \"" >"$HOME/.zshrc"
 
 # The Dock and the menu bar show, so it reads as the real Mac it is. Their
@@ -68,5 +83,10 @@ defaults write com.apple.dock show-recents -bool false
 defaults write com.apple.dock magnification -bool false
 defaults write NSGlobalDomain _HIHideMenuBar -bool false
 killall Dock
+# Once per copy of the app, macOS says that it runs in the background, which
+# would be over the film: the first launch is here, and the notice swiped away.
+sh "$HOME/film/reset.sh"
+sleep 3
+"$HOME/film/drag" 1330 90 1590 90 300
 ' "$host"
 echo "$machine is ready"

@@ -332,7 +332,7 @@ pub(crate) fn heard(state: &mut State, id: &str, told: Told) {
     let Some(transcript) = chat.transcript.as_ref() else {
         return;
     };
-    if chat.agent == recording::AGENT {
+    if recording::left_out(&chat.agent) {
         return;
     }
     let stands = Stands::of(&transcript.status);
@@ -575,7 +575,7 @@ impl State {
         }
         let kept = self.chats.iter();
         let kept = kept
-            .filter(|chat| chat.agent != recording::AGENT && !self.history.is_errand(&chat.cwd));
+            .filter(|chat| !recording::left_out(&chat.agent) && !self.history.is_errand(&chat.cwd));
         self.history
             .send(Job::Records(kept.map(Record::of).collect()));
     }
