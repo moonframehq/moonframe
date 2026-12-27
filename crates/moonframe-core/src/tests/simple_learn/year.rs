@@ -52,6 +52,10 @@ fn shown(ws: &Workspace) -> String {
 fn found(ws: &mut Workspace) {
     let find = one(&shell(ws, "learn"), "past", "find");
     assert_eq!(find.get("days"), Some(&365.into()));
+    finds(ws, &find);
+}
+
+fn finds(ws: &mut Workspace, find: &Data) {
     let row = |app: &str, repo: &str| json!({ "app": app, "name": app, "session": "s", "repo": repo, "repo_name": repo.trim_start_matches('/'), "updated": 1 });
     let rows = [
         row("claude", "/shop"),
@@ -60,7 +64,7 @@ fn found(ws: &mut Workspace) {
         row("claude", "/client"),
         row("claude", ""),
     ];
-    let sent = says(ws, "past", &find, json!({ "rows": rows, "done": true }));
+    let sent = says(ws, "past", find, json!({ "rows": rows, "done": true }));
     assert!(sent.is_empty(), "finding reads nothing: {sent:?}");
 }
 
@@ -322,6 +326,9 @@ fn what_waits_is_forgotten_once_its_project_is_unticked() {
     let mut ws = open(dir.path());
     found(&mut ws);
     tell(&mut ws, json!("keeps"));
+    // Chats of another computer coming in leaves that ticked.
+    let find = one(&tell(&mut ws, json!("computers-changed")), "past", "find");
+    finds(&mut ws, &find);
     let gather = one(&tell(&mut ws, go()), "past", "gather");
     let begun = says(&mut ws, "past", &gather, chats_told());
     prompted(&mut ws, &begun, "c1");

@@ -159,7 +159,7 @@ end
 
 local function look(state: State): { any }
 	state.seq += 1
-	state.problem, state.all, state.keeps = nil, false, state.weekly ~= nil
+	state.problem = nil
 	held.projects, held.apps, held.looking, held.more = {}, {}, true, false
 	return { { to = "provider:past", msg = { find = true, folders = true, days = DAYS, id = `learn-find:{state.seq}` } } }
 end
@@ -595,7 +595,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return changed, sends
 	elseif msg == "learn" then
 		state.open, held.off = true, {}
-		local sends = if state.job or state.result then {} else look(state)
+		local sends = {}
+		if not state.job and not state.result then
+			state.all, state.keeps = false, state.weekly ~= nil
+			sends = look(state)
+		end
 		table.insert(sends, { to = "app:grow", msg = { width = 680, height = 700 } })
 		return state, sends
 	elseif msg == "computers-changed" then
