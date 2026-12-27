@@ -6,6 +6,7 @@ use {
     crate::{
         board::{Board, Change, Drafted, Made, Op, Refused, is_id},
         store::Store,
+        threads::Note,
     },
     serde::Deserialize,
     serde_json::{Value, json},
@@ -52,6 +53,13 @@ enum Asked {
         title: String,
         kind: String,
         chat: String,
+    },
+    /// Something said about shapes of the board.
+    Note {
+        board: String,
+        id: String,
+        by: String,
+        note: Note,
     },
     /// What the board is called, and whether `chat` may use it.
     Open {
@@ -240,8 +248,10 @@ impl Kept {
             } => {
                 let change = Change { id, by, seen, ops };
                 let made = self.make(&board, |board| board.draft(&change))?;
-                let news = self.board(&board)?.news(&change.by, seen, NEWS);
-                json!({ "revision": made.revision, "new": made.new, "news": news })
+                let board = self.board(&board)?;
+                let news = board.news(&change.by, seen, NEWS);
+                let threads = board.threads.news(&change.by, seen);
+                json!({ "revision": made.revision, "new": made.new, "news": news, "threads": threads })
             },
             Asked::List { chat } => json!({ "boards": self.store()?.list(&chat)? }),
             Asked::Make { title, kind, chat } => {
@@ -266,6 +276,12 @@ impl Kept {
                 store.make(&Board::new(&id, title, &kind), &chat)?;
                 json!({ "board": id })
             },
+            Asked::Note {
+                board,
+                id,
+                by,
+                note,
+            } => self.note(&board, &by, &id, note)?,
             Asked::Open { chat, board } => {
                 let title = self.board(&board)?.title.clone();
                 json!({ "title": title, "allowed": self.store()?.allowed(&chat, &board)? })
@@ -305,6 +321,20 @@ impl Kept {
                 json!({})
             },
         })
+    }
+
+    /// Says something in the file, then here.
+    fn note(&mut self, id: &str, by: &str, sent: &str, note: Note) -> Result<Value, Refused> {
+        let board = self.board(id)?;
+        let noted = board.threads.draft(board, by, sent, note)?;
+        let (thread, revision) = (noted.thread.shown(), board.revision());
+        if !noted.new {
+            return Ok(json!({ "revision": revision, "thread": thread }));
+        }
+        self.store()?.note(id, revision + 1, &noted)?;
+        self.board(id)?.note(noted);
+        self.told += 1;
+        Ok(json!({ "revision": revision + 1, "thread": thread }))
     }
 
     /// Makes a change in the file, then here: one the file did not take is

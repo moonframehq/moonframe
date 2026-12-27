@@ -3,7 +3,7 @@
 //! added shows only once they press Add.
 
 use {
-    crate::connection_access::one_line,
+    crate::{connection_access::one_line, window_bar},
     futures::{
         StreamExt as _,
         channel::{mpsc::unbounded, oneshot},
@@ -44,6 +44,8 @@ struct Problem {
 
 pub(super) struct ConnectionsPage {
     connections: Connections,
+    /// The window has a bar that names this page.
+    barred: bool,
     /// Nothing until each service answered once.
     listed: Option<Vec<Listed>>,
     selected: Option<Key>,
@@ -59,7 +61,7 @@ pub(super) struct ConnectionsPage {
 }
 
 impl ConnectionsPage {
-    pub(super) fn new(connections: Connections, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(connections: Connections, barred: bool, cx: &mut Context<Self>) -> Self {
         let (wake, mut woken) = unbounded();
         let watching = connections.watch(move || {
             let _ = wake.unbounded_send(());
@@ -75,6 +77,7 @@ impl ConnectionsPage {
         .detach();
         Self {
             connections,
+            barred,
             listed: None,
             selected: None,
             reading: false,
@@ -190,7 +193,7 @@ impl ConnectionsPage {
         std::mem::take(&mut self.confirm)
     }
 
-    fn list(&self, listed: &[Listed], cx: &Context<Self>) -> Div {
+    fn list(&self, listed: &[Listed], named: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let rows = added(listed).enumerate().map(|(index, (key, connection))| {
             let shown = self.selected.as_ref() == Some(&key);
@@ -265,12 +268,13 @@ impl ConnectionsPage {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
+                    // The window's bar names the page, where it has one.
+                    .child(div().when(named, |title| {
+                        title
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
-                            .child("Connections"),
-                    )
+                            .child("Connections")
+                    }))
                     .child(
                         Button::new("add-connection")
                             .debug_selector(|| "add-connection".to_owned())
@@ -632,14 +636,15 @@ fn tile(connection: &Connection, side: f32, cx: &App) -> Div {
 }
 
 impl Render for ConnectionsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = div().size_full().flex();
         let Some(listed) = &self.listed else {
             return page;
         };
         let shown = (self.selected.as_ref())
             .and_then(|selected| added(listed).find(|(key, _)| key == selected));
-        page.child(self.list(listed, cx))
+        let named = !window_bar::shown(self.barred, window);
+        page.child(self.list(listed, named, cx))
             .child(div().flex_1().min_w_0().h_full().map(|side| match shown {
                 Some((_, connection)) => side.child(self.details(connection, cx)),
                 None => side.child(div().p_5().child(muted(
