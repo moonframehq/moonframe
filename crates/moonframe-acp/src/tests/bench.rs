@@ -54,6 +54,7 @@ fn bench() {
         writable: PathBuf::from(&app),
         workdir: PathBuf::from(&repo),
         check,
+        command: None,
         guide: None,
         state: None,
     });

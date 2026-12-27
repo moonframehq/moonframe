@@ -392,3 +392,80 @@ fn publish_cost() {
     let publish = started.elapsed() / runs;
     println!("app.mcp with 32 servers: view {view:?}, read + publish {publish:?}");
 }
+
+#[test]
+fn settings_lists_turns_off_and_removes_a_server() {
+    use {
+        crate::connected::Servers,
+        moonframe_connections::{Act, Service as _, State},
+    };
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "playwright" }));
+    let settings = Servers {
+        config: harness.provider.config.clone().unwrap(),
+        sheprd: None,
+        host: harness.host.clone(),
+        changed: Arc::clone(&harness.provider.changed),
+    };
+    let one = settings.connections().unwrap().remove(0);
+    assert!(one.everyone && one.added());
+    assert_eq!((one.state, one.on), (State::Connected, Some(true)));
+    settings.act(&one.id, Act::Turn(false)).unwrap();
+    assert_eq!(settings.connections().unwrap()[0].on, Some(false));
+    // Woken, the provider tells the mods.
+    harness.provider.tick(&harness.host);
+    let view = harness.published.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(server(&view, &one.id)["enabled"], false);
+    settings.act(&one.id, Act::Disconnect).unwrap();
+    assert!(settings.connections().unwrap().is_empty());
+    // Whether it is signed in is Sheprd's to say: unknown, it can be tried.
+    harness.send("shell", json!({ "add": "linear" }));
+    let one = settings.connections().unwrap().remove(0);
+    assert_eq!(one.state, State::SignIn);
+    let refused = settings.act(&one.id, Act::SignIn).unwrap_err();
+    assert!(refused.contains("Sheprd"), "{refused}");
+}
+
+#[test]
+fn a_url_by_hand_says_how_it_signs_in() {
+    let mut harness = Harness::new();
+    let url = "https://mcp.example.com/mcp";
+    let add = json!({ "add": { "url": url, "auth": "header" }, "id": 1 });
+    harness.send("shell", add);
+    assert_eq!(harness.answer()["ok"], false, "a header needs its name");
+    let add = json!({ "add": { "url": url, "auth": "header", "header": "X-API-Key" }, "id": 2 });
+    let view = harness.send("shell", add);
+    assert_eq!(harness.answer()["ok"], true);
+    assert_eq!(server(&view, "example")["auth"], "header");
+    let view = harness.send(
+        "shell",
+        json!({ "add": { "name": "open", "url": url, "auth": "none" } }),
+    );
+    assert_eq!(server(&view, "open")["state"], "ready");
+}
+
+/// Claude and Codex may each have a server of the same name.
+#[test]
+fn an_import_is_the_one_of_the_agent_it_names() {
+    let mut harness = Harness::new();
+    let found = |url: &str| Server {
+        name: "shop".to_owned(),
+        url: Some(url.to_owned()),
+        ..Server::default()
+    };
+    harness.provider.imports = Some(vec![
+        ("Claude", found("https://claude.example.com/mcp")),
+        ("Codex", found("https://codex.example.com/mcp")),
+    ]);
+    let view = harness.send("shell", json!({}));
+    assert_eq!(view["imports"][0]["id"], "claude-shop");
+    assert_eq!(view["imports"][1]["id"], "codex-shop");
+    let view = harness.send("shell", json!({ "import": "shop", "source": "Codex" }));
+    let target = server(&view, "shop")["target"].as_str().unwrap();
+    assert!(target.contains("codex.example.com"), "{target}");
+    harness.send(
+        "shell",
+        json!({ "import": "shop", "source": "Pi", "id": "x" }),
+    );
+    assert_eq!(harness.answer()["ok"], false);
+}

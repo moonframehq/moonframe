@@ -4,7 +4,9 @@
 //!
 //! An app's page is one of its own mods with `region = "settings"`, named in
 //! the navigation by its `tab`. A package's or the user's mod is never one:
-//! a plugin's shows within Plugins, under a header the host draws.
+//! a plugin's shows within Plugins, under a header the host draws. The app's
+//! page named [`ADD`] is not in the navigation either: Connections' Add shows
+//! it, under what the host itself knows how to connect.
 
 use {
     crate::{
@@ -14,7 +16,7 @@ use {
         plugins_window::PluginsWindow,
         window_bar::{self, WindowBar},
     },
-    connections::ConnectionsPage,
+    connections::{AddAsked, ConnectionsPage},
     gpui_kit::{
         component::{ActiveTheme as _, Icon, Root},
         prelude::FluentBuilder as _,
@@ -30,9 +32,14 @@ mod connections;
 const WIDTH: f32 = 860.;
 const HEIGHT: f32 = 560.;
 
+/// The app's page of what can be connected.
+const ADD: &str = "settings-connections";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     // keep-sorted start
+    /// What can be connected, from Connections.
+    Add,
     /// The app's mod of this name.
     App(SharedString),
     Connections,
@@ -55,7 +62,7 @@ impl Page {
     fn shown(&self) -> (&'static str, &'static str) {
         match self {
             Self::PluginSettings(_) | Self::Plugins => ("Plugins", "icons/layout-dashboard.svg"),
-            Self::App(_) | Self::Connections => ("Connections", "icons/link.svg"),
+            Self::Add | Self::App(_) | Self::Connections => ("Connections", "icons/link.svg"),
         }
     }
 }
@@ -136,7 +143,7 @@ impl SettingsWindow {
             // it here, one of its pages or their names in the navigation.
             cx.observe(app, |this, app, cx| {
                 let listed = app.read(cx).settings_pages();
-                if matches!(this.page, Page::App(_)) || listed != this.listed {
+                if matches!(this.page, Page::Add | Page::App(_)) || listed != this.listed {
                     this.listed = listed;
                     cx.notify();
                 }
@@ -153,6 +160,30 @@ impl SettingsWindow {
         .detach();
         let listed = app.as_ref().map(|app| app.read(cx).settings_pages());
         let barred = app.as_ref().is_some_and(|app| app.read(cx).bars_windows());
+        let connections = cx.new(|cx| ConnectionsPage::new(connections, barred, cx));
+        // Add draws its rows itself, in this window's own view.
+        cx.observe(&connections, |this, _, cx| {
+            if this.page == Page::Add {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(&connections, window, |this, _, asked, window, cx| {
+            let page = match asked {
+                AddAsked::Open => Page::Add,
+                AddAsked::Done => Page::Connections,
+            };
+            this.show(page, window, cx);
+        })
+        .detach();
+        // What they are can change where no service hears of it, as a server
+        // approved in Sheprd: coming back to the window reads them again.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && matches!(this.page, Page::Add | Page::Connections) {
+                this.connections.update(cx, ConnectionsPage::read);
+            }
+        })
+        .detach();
         let mut this = Self {
             page: page.clone(),
             app,
@@ -161,7 +192,7 @@ impl SettingsWindow {
             showing: None,
             folders,
             list,
-            connections: cx.new(|cx| ConnectionsPage::new(connections, barred, cx)),
+            connections,
             plugins: None,
             focus: cx.focus_handle(),
         };
@@ -175,19 +206,30 @@ impl SettingsWindow {
     }
 
     pub(crate) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        let page = match page {
+            Page::App(name) if name == ADD => Page::Add,
+            page => page,
+        };
         // A plugin's settings are a page within Plugins.
         self.page = match &page {
             Page::PluginSettings(_) => Page::Plugins,
             page => page.clone(),
         };
-        if self
-            .showing
-            .as_ref()
-            .is_some_and(|shown| page != Page::App(shown.clone()))
-        {
+        if self.showing.as_ref().is_some_and(|shown| match &page {
+            Page::Add => shown != ADD,
+            page => *page != Page::App(shown.clone()),
+        }) {
             self.leave(cx);
         }
         match page {
+            Page::Add => {
+                self.hide_plugins(cx);
+                self.focus.focus(window, cx);
+                self.connections.update(cx, ConnectionsPage::enter);
+                if self.adds(cx) {
+                    self.enter(ADD.into(), window, cx);
+                }
+            },
             Page::App(name) => {
                 self.hide_plugins(cx);
                 self.focus.focus(window, cx);
@@ -196,6 +238,7 @@ impl SettingsWindow {
             Page::Connections => {
                 self.hide_plugins(cx);
                 self.focus.focus(window, cx);
+                self.connections.update(cx, ConnectionsPage::enter);
             },
             Page::Plugins => {
                 let plugins = self.plugins(window, cx);
@@ -235,10 +278,24 @@ impl SettingsWindow {
         }
     }
 
+    /// Whether the app brings a page of what can be connected.
+    fn adds(&self, cx: &App) -> bool {
+        (self.app.as_ref())
+            .is_some_and(|app| (app.read(cx).settings_pages().iter()).any(|page| page.name == ADD))
+    }
+
     fn leave(&mut self, cx: &mut App) {
         if let (Some(app), Some(name)) = (&self.app, self.showing.take()) {
             app.update(cx, |app, cx| app.sync_mod_window(&name, None, cx));
         }
+    }
+
+    /// The app's page, its popovers and overlays kept off the host's bar.
+    fn within_bar(&self, content: AnyElement) -> AnyElement {
+        if !self.barred {
+            return content;
+        }
+        crate::render::confine(content).into_any_element()
     }
 
     /// What the bar over the page calls it.
@@ -257,6 +314,7 @@ impl SettingsWindow {
         let app = app
             .into_iter()
             .flatten()
+            .filter(|page| page.name != ADD)
             .map(|page| (Page::App(page.name), page.title, page.icon));
         // A sealed app keeps the plugins it was built with.
         let host = [Page::Connections, Page::Plugins]
@@ -283,7 +341,8 @@ impl SettingsWindow {
                     .child(div().mx(px(-12.)).child(WindowBar::over_sidebar()))
             })
             .children(app.chain(host).map(|(page, label, icon)| {
-                let shown = page == self.page;
+                let shown =
+                    page == self.page || (page == Page::Connections && self.page == Page::Add);
                 let selector = format!("settings-{label}");
                 div()
                     .id(label.clone())
@@ -318,9 +377,25 @@ impl Render for SettingsWindow {
         {
             self.leave(cx);
             self.page = Page::Connections;
+            self.connections.update(cx, ConnectionsPage::read);
         }
         let mut pages = Vec::new();
+        let adds = self.page == Page::Add && self.adds(cx);
         let page: AnyElement = match (&self.page, &self.plugins, &self.app) {
+            (Page::Add, _, app) => {
+                let content = app.as_ref().filter(|_| adds).map(|app| {
+                    let (content, animating, browsed) =
+                        app.update(cx, |app, cx| app.mod_window_content(ADD, window, cx));
+                    if animating {
+                        window.request_animation_frame();
+                    }
+                    pages = browsed;
+                    self.within_bar(content)
+                });
+                (self.connections)
+                    .update(cx, |page, cx| page.adding(content, cx))
+                    .into_any_element()
+            },
             (Page::App(name), _, Some(app)) => {
                 let (content, animating, browsed) =
                     app.update(cx, |app, cx| app.mod_window_content(name, window, cx));
@@ -328,12 +403,7 @@ impl Render for SettingsWindow {
                     window.request_animation_frame();
                 }
                 pages = browsed;
-                if self.barred {
-                    // Its popovers and overlays stay off the host's bar.
-                    crate::render::confine(content).into_any_element()
-                } else {
-                    content
-                }
+                self.within_bar(content)
             },
             (Page::Plugins, Some(plugins), _) => plugins.clone().into_any_element(),
             _ => self.connections.clone().into_any_element(),
@@ -344,6 +414,10 @@ impl Render for SettingsWindow {
             .key_context("Settings")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
+                if this.page == Page::Add {
+                    this.show(Page::Connections, window, cx);
+                    return;
+                }
                 // Escape says no to an open question before it closes.
                 let answered = this.page == Page::Connections
                     && this.connections.update(cx, ConnectionsPage::dismiss);

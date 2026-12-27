@@ -11,4 +11,4 @@ kind         = "native"
 # Who signs in and answers for you: the shell and its Settings page, both
 # `guarded`, which no agent can click. The commands the page offers agents, but
 # never sign-in, wait for your yes in a dialog of the app's own.
-accounts = ["settings-accounts", "shell"]
+accounts = ["settings-connections", "shell"]

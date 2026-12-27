@@ -15,6 +15,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "accounts",
         "acp",
         "agent-map",
+        "agent-skill",
         "alacritty",
         "audio",
         "awake",

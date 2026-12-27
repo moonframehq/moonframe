@@ -11,8 +11,9 @@
 //!   here to say whether it has one).
 //! - `presets`: `{ id, name, kind, target, added, needs? }`, `needs` naming
 //!   a program missing here (`npx`).
-//! - `imports`, once a view looked: `{ name, kind, target, source }` found
-//!   in Claude's or Codex's settings and not added yet.
+//! - `imports`, once a view looked: `{ id, name, kind, target, source }`
+//!   found in Claude's or Codex's settings and not added yet; both may have
+//!   one of the same name.
 
 use {
     crate::sheprd::Status,
@@ -108,7 +109,13 @@ pub(crate) fn view(
                 })
             })
             .map(|(source, server)| {
-                json!({ "name": server.name, "kind": kind(server), "target": target(server), "source": source })
+                json!({
+                    "id": format!("{}-{}", source.to_lowercase(), server.name),
+                    "name": server.name,
+                    "kind": kind(server),
+                    "target": target(server),
+                    "source": source,
+                })
             })
             .collect();
     }
