@@ -15,6 +15,7 @@
 // keep-sorted start
 #[cfg(feature = "alacritty")]
 mod alacritty;
+mod draft;
 #[cfg(feature = "ghostty")]
 mod ghostty;
 mod integration;
@@ -29,6 +30,7 @@ mod signals;
 // keep-sorted end
 
 pub use {
+    draft::Draft,
     integration::install as install_integration,
     keys::{Key, encode, paste},
     pane::{Backend, Open, Opened, Output, Pane},

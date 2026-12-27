@@ -1,5 +1,5 @@
 //! Boards: data with a name of its own that several windows show, and the
-//! user and several agents change at once. A diagram, so far.
+//! user and several agents change at once. Diagrams and private chat progress.
 //!
 //! - [`board`]: what a board is and the rules of changing it, which know no
 //!   file, window or socket. A read never waits; a change is small, whole or
@@ -24,6 +24,7 @@ pub mod desk;
 mod diagram;
 mod host;
 pub mod mcp;
+mod progress;
 mod provider;
 mod store;
 mod window;

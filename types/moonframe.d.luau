@@ -2903,6 +2903,10 @@ export type TerminalProps = {
 	cwd: string?,
 	engine: TerminalEngine?,
 	backend: TerminalBackend?,
+	-- Typed at a new shell's first prompt and never run: the user reads it
+	-- and presses Return. One line of visible characters, up to 500. Such a
+	-- shell is always a `pty`.
+	draft: string?,
 	-- Sent once, with `exited = true` added, as the shell exits (Ctrl-D,
 	-- `exit`). Without it the terminal says so and Enter starts another.
 	exit: Data?,
@@ -3105,9 +3109,13 @@ export type DiagramProps = {
 	scroll: "focus"?,
 	-- Writes the diagram, in the app's colors, to the share folder as
 	-- `format` ("png" or "svg"), once per new `seq`; the mod hears
-	-- `{ exported = { path, format } | { error, format } }` and may pass
-	-- the path to `app:share`.
-	export: { format: ("png" | "svg")?, seq: any }?,
+	-- `{ exported = { path, format, seq } | { error, format, seq } }` and may
+	-- pass the path to `app:share`. With `to`, the path of a save panel's
+	-- answer (`app:pick`), it is written there instead, once per answer.
+	-- "mermaid" writes no file: the mod hears its `text`, for the `copy` of a
+	-- control the user clicks. While it is asked for, each change of the
+	-- diagram takes that back with an `error`, then tells the new `text`.
+	export: { format: ("png" | "svg" | "mermaid")?, to: string?, seq: any }?,
 	[string]: any,
 }
 
@@ -3501,7 +3509,8 @@ export type OverlayProps = {
 	content: Element,
 }
 
--- Rows, of one height or each its own, of which only those showing are
+-- Rows, of one height, each its own, or as tall as what they hold, of which
+-- only those showing are
 -- built and drawn, so a list of any length costs a screenful. `row(i)`
 -- builds row `i` (from 1) and is called again as the list scrolls; keep it
 -- cheap and pure.
@@ -3513,8 +3522,10 @@ export type ListProps = {
 	id: string?,
 	count: number,
 	-- Every row's height in pixels, or a function giving row `i`'s own
-	-- (called for every row each time the view runs; up to 100,000 rows).
-	row_height: number | ((index: number) -> number),
+	-- (called for every row each time the view runs; up to 100,000 rows),
+	-- or `{ estimate = n }` for rows as tall as what they hold (wrapped
+	-- text, a chat's messages): one counts as `n` pixels until it is drawn.
+	row_height: number | ((index: number) -> number) | { estimate: number },
 	row: (index: number) -> Child,
 	-- Sent with `first` and `last`, the rows (from 1) any part of which
 	-- shows, and `y`, the pixels it is scrolled down (0 at the top), as
@@ -5795,6 +5806,19 @@ type UseAccountRowProps = {
 	read to: string?,
 	read [number]: any,
 }
+type UseAccountWorkProps = {
+	read id: string?,
+	read account: string?,
+	read show: string?,
+	read search: string?,
+	read repos: { string }?,
+	read title: string?,
+	read look: string?,
+	read limit: number?,
+	read to: string?,
+}
+type UseAccountWorkState = any
+type UseAccountWorkWork = any
 type UseActionTilesTile = any
 type UseActionTilesRow = any
 type UseActionTilesProps = {
@@ -5879,6 +5903,7 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
+	read setup: { read card: any, read waits: string? }?,
 	read above: { any }?,
 	read no_agents: boolean?,
 	read title: string?,
@@ -6480,6 +6505,44 @@ type UseChoiceCardsProps = {
 	read width: number?,
 	read event: string?,
 	read to: string?,
+}
+type UseClipEditorShot = any
+type UseClipEditorTitle = any
+type UseClipEditorMusic = any
+type UseClipEditorCut = any
+type UseClipEditorMark = any
+type UseClipEditorNote = any
+type UseClipEditorStill = any
+type UseClipEditorProps = {
+	read id: string?,
+	read path: string?,
+	read title: string?,
+	read clips: { any }?,
+	read titles: { any }?,
+	read music: any,
+	read timeline: boolean?,
+	read media: any,
+	read to: string?,
+}
+type UseClipEditorState = any
+type UseClipNotesMark = any
+type UseClipNotesNote = any
+type UseClipNotesProps = { read notes: { UseClipNotesNote }, read title: string? }
+type UseClipNoticeAction = any
+type UseClipNoticeProps = {
+	read icon: string?,
+	read title: string?,
+	read message: string?,
+	read actions: { UseClipNoticeAction }?,
+}
+type UseClipStripProps = {
+	read width: number,
+	read length: number,
+	read from: number,
+	read to: number,
+	read at: number?,
+	read thumbs: any,
+	read change: any,
 }
 type UseClusterMapBubble = any
 type UseClusterMapGroup = any
@@ -8455,6 +8518,20 @@ type UseRouteMapProps = {
 	read grow: boolean?,
 	read to: string?,
 }
+type UseRunCommandProps = {
+	read id: string?,
+	read open: boolean?,
+	read title: string,
+	read why: string?,
+	read command: string,
+	read verb: string?,
+	read step: string?,
+	read state: string?,
+	read dismiss: any,
+	read shell: any,
+	read exit: any,
+	read [number]: any,
+}
 type UseSafetyNumberProps = {
 	read name: string,
 	read number: string,
@@ -9484,6 +9561,40 @@ type UseWeekCalendarProps = {
 	read height: number?,
 	read header: boolean?,
 }
+type UseWorkListItemProps = { read item: any, read chat: any, read back: string, read place: number?, read total: number, read width: number, read works: boolean? }
+type UseWorkListRowsProps = {
+	read lines: { any },
+	read stages: { any },
+	read counts: { [string]: number },
+	read doing: any,
+	read state: any,
+	read title: string?,
+	read note: string?,
+	read refresh: boolean?,
+	read busy: boolean?,
+	read works: boolean?,
+	read empty: string?,
+}
+type UseWorkListWatchProps = {
+	read id: string?,
+	read chats: { [string]: string }?,
+}
+type UseWorkListProps = {
+	read id: string?,
+	read title: string?,
+	read note: string?,
+	read items: { any }?,
+	read stages: { any }?,
+	read opened: any,
+	read words: { read one: string?, read many: string? }?,
+	read look: string?,
+	read empty: { read title: string, read message: string?, read icon: string?, read busy: boolean? }?,
+	read refresh: boolean?,
+	read busy: boolean?,
+	read prompt: string?,
+	read scope: string?,
+}
+type UseWorkListState = any
 type UseWorkspaceRailWorkspaceItem = any
 type UseWorkspaceRailFolder = any
 type UseWorkspaceRailUtility = any
@@ -9528,6 +9639,7 @@ type UseProps = {
 	["accordion"]: UseAccordionProps,
 	["account-mail"]: UseAccountMailProps,
 	["account-row"]: UseAccountRowProps,
+	["account-work"]: UseAccountWorkProps,
 	["action-tiles"]: UseActionTilesProps,
 	["activity-bar"]: UseActivityBarProps,
 	["activity-feed"]: UseActivityFeedProps,
@@ -9582,6 +9694,10 @@ type UseProps = {
 	["checks"]: UseChecksProps,
 	["chips"]: UseChipsProps,
 	["choice-cards"]: UseChoiceCardsProps,
+	["clip-editor"]: UseClipEditorProps,
+	["clip-notes"]: UseClipNotesProps,
+	["clip-notice"]: UseClipNoticeProps,
+	["clip-strip"]: UseClipStripProps,
 	["cluster-map"]: UseClusterMapProps,
 	["code-view"]: UseCodeViewProps,
 	["collapsible"]: UseCollapsibleProps,
@@ -9732,6 +9848,7 @@ type UseProps = {
 	["rich-text"]: UseRichTextProps,
 	["rich-thread"]: UseRichThreadProps,
 	["route-map"]: UseRouteMapProps,
+	["run-command"]: UseRunCommandProps,
 	["safety-number"]: UseSafetyNumberProps,
 	["search-field"]: UseSearchFieldProps,
 	["search-results"]: UseSearchResultsProps,
@@ -9809,6 +9926,10 @@ type UseProps = {
 	["waveform-editor"]: UseWaveformEditorProps,
 	["waveform"]: UseWaveformProps,
 	["week-calendar"]: UseWeekCalendarProps,
+	["work-list-item"]: UseWorkListItemProps,
+	["work-list-rows"]: UseWorkListRowsProps,
+	["work-list-watch"]: UseWorkListWatchProps,
+	["work-list"]: UseWorkListProps,
 	["workspace-rail"]: UseWorkspaceRailProps,
 	["writing-stats"]: UseWritingStatsProps,
 	["year-bars"]: UseYearBarsProps,

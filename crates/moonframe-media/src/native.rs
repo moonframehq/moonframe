@@ -8,6 +8,15 @@
 //! Only mods listed in `[settings] askers` may ask anything: the engine
 //! reads the files they name and writes the movies they export, so a mod
 //! the app doesn't list is refused, as the `words` provider refuses one.
+//! The components in `[settings] components` (`window-*/clip-editor`) may
+//! only play a clip or a small cut, look at it, and save it as a new movie
+//! among the user's ([`WATCHES`], `saved.rs`). They open the app's own files,
+//! the movies saved here and what the user gave their window or the chat (`reach.rs`); for
+//! any other, the answer is `{ media = { ask = PATHS } }`: the user has to
+//! pick them.
+//!
+//! With `[settings] wait = true` the engine starts at the first message
+//! rather than with the app, for one that seldom plays anything.
 //! A reply goes back to the window that asked: the relay tags a request
 //! with a token and the engine's answer carries it back.
 //!
@@ -17,12 +26,21 @@
 //! sent while there is none are dropped. Built from source in a checkout,
 //! the first start compiles it, which takes a while: meanwhile
 //! `app.media.state` is `"building"`.
+//!
+//! Without the FFmpeg it needs, the state is `"missing"` with the command
+//! that installs it, and nothing is tried until a mod says `"again"`. A
+//! picture asked for meanwhile comes once there is an engine.
 
+mod ffmpeg;
 mod locate;
+mod reach;
+mod saved;
 
 use {
     moonframe_core::Data,
-    moonframe_providers::{Handle, Mods, Native, Origin, from_json, lines, owner, to_json},
+    moonframe_providers::{
+        Components, Handle, Mods, Native, Origin, from_json, lines, owner, to_json,
+    },
     serde_json::{Value, json},
     std::{
         collections::HashMap,
@@ -37,16 +55,34 @@ use {
     },
 };
 
+/// Where the engine keeps the pictures it makes of a file.
+const CACHE: &str = "MOONFRAME_MEDIA_CACHE";
 /// The longest line the engine may print: what a provider publishes is
 /// capped at 1 MiB.
 const MAX_LINE: usize = 2 << 20;
 /// How long the engine has to leave once its input closes.
 const LEAVE: Duration = Duration::from_secs(2);
+/// How long to wait for the errors of an engine that ended.
+const LAST_WORDS: Duration = Duration::from_millis(300);
 /// The first wait before starting a failed engine again; each doubles.
 const QUICKEST: Duration = Duration::from_millis(500);
 const SLOWEST: Duration = Duration::from_secs(30);
 /// An engine up this long has settled: the next failure waits the least.
 const SETTLED: Duration = Duration::from_secs(60);
+
+/// Requests for a still kept while the engine builds or starts again: as
+/// many as replies are told apart ([`Relay::origins`]), and more than a cut
+/// has shots, whose lengths come with them.
+const MOST_WAITING: usize = 256;
+/// What a listed component may ask: to play a clip or a small cut, look at
+/// it, and save it as a new movie in a folder of the provider's choosing.
+/// Never to say where a movie goes, nor to open a document.
+const WATCHES: &[&str] = &[
+    // keep-sorted start
+    "again", "clip", "close", "cut", "pause", "play", "probe", "save", "seek", "show", "still",
+    "toggle", "volume", "watching",
+    // keep-sorted end
+];
 
 /// The window each request awaiting a reply came from, by its token.
 type Origins = Arc<Mutex<HashMap<u64, Origin>>>;
@@ -61,7 +97,7 @@ struct Relay {
     engine: Option<Engine>,
     /// A build from source under way, done when its flag is.
     building: Option<(
-        thread::JoinHandle<Result<std::path::PathBuf, String>>,
+        thread::JoinHandle<Result<std::path::PathBuf, locate::Trouble>>,
         Arc<AtomicBool>,
     )>,
     /// When to try starting again after a failure.
@@ -73,17 +109,52 @@ struct Relay {
     started: Option<Instant>,
     /// The mods that may ask.
     askers: Mods,
+    /// The components that may play a clip.
+    components: Components,
+    /// Whose files, given by the user, those may play as well as their own.
+    givers: Components,
+    /// Nothing starts before the first message.
+    asleep: bool,
+    /// FFmpeg isn't installed: nothing starts before `"again"`.
+    missing: bool,
+    /// Stills asked for before the engine first spoke, as their lines: one
+    /// that never does left them unread.
+    waiting: Vec<String>,
     origins: Origins,
     token: u64,
     /// The last document opened, as its line: the engine's state rather
     /// than a command, so an engine that starts (after a build, or again
     /// after a crash) is handed it.
     document: Option<String>,
+    /// The movies saved for components, which `"show"` shows.
+    saved: saved::Saved,
 }
 
 struct Engine {
     child: Child,
     input: Option<ChildStdin>,
+    /// It said something: it runs.
+    spoke: Arc<AtomicBool>,
+    /// Reads its errors, and ends with the FFmpeg it did not find.
+    errors: Option<thread::JoinHandle<Option<String>>>,
+}
+
+impl Engine {
+    /// The formula of the FFmpeg an engine that ended did not find.
+    fn lacked(&mut self) -> Option<String> {
+        if self.spoke.load(Ordering::Acquire) {
+            return None;
+        }
+        let errors = self.errors.take()?;
+        let until = Instant::now() + LAST_WORDS;
+        while !errors.is_finished() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if !errors.is_finished() {
+            return None;
+        }
+        errors.join().ok().flatten()
+    }
 }
 
 impl Drop for Engine {
@@ -106,15 +177,22 @@ impl Relay {
     /// Starts the engine unless it runs, is being built or failed a moment
     /// ago.
     fn ensure(&mut self, host: &Handle) {
-        if self
-            .engine
-            .as_mut()
-            .is_some_and(|engine| matches!(engine.child.try_wait(), Ok(None)))
-        {
+        if self.missing {
             return;
         }
-        if self.engine.take().is_some() {
-            self.failed(host, "the media engine stopped".into());
+        if let Some(engine) = &mut self.engine
+            && matches!(engine.child.try_wait(), Ok(None))
+        {
+            if engine.spoke.load(Ordering::Acquire) {
+                self.waiting.clear();
+            }
+            return;
+        }
+        if self.engine.is_some() {
+            self.ended(host);
+        }
+        if self.missing {
+            return;
         }
         if self.retry.is_some_and(|at| Instant::now() < at) {
             return;
@@ -128,7 +206,8 @@ impl Relay {
             };
             match thread.join() {
                 Ok(Ok(path)) => self.spawn(host, &path),
-                Ok(Err(error)) => self.failed(host, error),
+                Ok(Err(locate::Trouble::Missing(install))) => self.lacks(host, &install),
+                Ok(Err(locate::Trouble::Other(error))) => self.failed(host, error),
                 Err(_) => self.failed(host, "building the media engine panicked".into()),
             }
             return;
@@ -155,6 +234,11 @@ impl Relay {
         // A group of its own: stopping it reaches all it started.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        // What it makes is for `ui.image`, which shows files from here and
+        // the app's own folders only.
+        if std::env::var_os(CACHE).is_none() {
+            command.env(CACHE, moonframe_packages::paths::images().join("media"));
+        }
         let spawned = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -166,24 +250,59 @@ impl Relay {
                 return self.failed(host, format!("cannot start {}: {error}", path.display()));
             },
         };
+        let spoke = Arc::new(AtomicBool::new(false));
         if let Some(output) = child.stdout.take() {
-            let (host, origins) = (host.clone(), self.origins.clone());
+            let (host, origins, spoke) = (host.clone(), self.origins.clone(), spoke.clone());
             thread::spawn(move || {
-                lines::bounded_lines(output, MAX_LINE, |line| relay(&host, &origins, &line))
+                lines::bounded_lines(output, MAX_LINE, |line| {
+                    spoke.store(true, Ordering::Release);
+                    relay(&host, &origins, &line);
+                })
             });
         }
-        if let Some(errors) = child.stderr.take() {
+        let errors = child.stderr.take().map(|errors| {
             thread::spawn(move || {
-                lines::log_lines(errors, |line| tracing::info!(provider = "media", "{line}"))
-            });
-        }
+                let mut lacked = None;
+                lines::log_lines(errors, |line| {
+                    tracing::info!(provider = "media", "{line}");
+                    lacked = lacked.take().or_else(|| ffmpeg::unloaded(&line));
+                });
+                lacked
+            })
+        });
         self.retry = None;
         self.started = Some(Instant::now());
         let mut input = child.stdin.take();
         if let (Some(input), Some(line)) = (input.as_mut(), &self.document) {
             let _ = writeln!(input, "{line}").and_then(|()| input.flush());
         }
-        self.engine = Some(Engine { input, child });
+        if let Some(input) = input.as_mut() {
+            for line in &self.waiting {
+                let _ = writeln!(input, "{line}").and_then(|()| input.flush());
+            }
+        }
+        self.engine = Some(Engine {
+            child,
+            input,
+            spoke,
+            errors,
+        });
+    }
+
+    /// The engine ended: it lacks its FFmpeg, or went wrong.
+    fn ended(&mut self, host: &Handle) {
+        let lacked = self.engine.take().and_then(|mut engine| engine.lacked());
+        match lacked {
+            Some(formula) => self.lacks(host, &ffmpeg::to_run(&formula)),
+            None => self.failed(host, "the media engine stopped".into()),
+        }
+    }
+
+    /// Tells what to install, and waits for `"again"`.
+    fn lacks(&mut self, host: &Handle, install: &ffmpeg::Install) {
+        self.missing = true;
+        moonframe_providers::offers::offer(install.command());
+        host.publish_json(&install.state());
     }
 
     /// Says what went wrong as `app.media`, and waits before trying again.
@@ -200,6 +319,19 @@ impl Relay {
             (self.wait * 2).min(SLOWEST)
         };
         self.retry = Some(Instant::now() + self.wait);
+    }
+}
+
+/// Whether all that `message` asks is in [`WATCHES`].
+fn watches(message: &Value) -> bool {
+    match message {
+        Value::String(word) => WATCHES.contains(&word.as_str()),
+        // The rest of a map says how: the first of these the engine finds
+        // is what it does, so none of its others may be there.
+        Value::Object(fields) => {
+            !fields.is_empty() && fields.keys().all(|key| WATCHES.contains(&key.as_str()))
+        },
+        _ => false,
     }
 }
 
@@ -245,51 +377,138 @@ fn relay(host: &Handle, origins: &Origins, line: &str) {
 
 impl Native for Relay {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
-        self.askers = Mods::from_settings(host.settings(), "askers");
+        let settings = host.settings();
+        self.askers = Mods::from_settings(settings, "askers");
+        self.components = Components::from_settings(settings, "components");
+        self.givers = Components::from_settings(settings, "givers");
+        self.asleep = settings.get("wait") == Some(&Data::Bool(true));
+        if self.asleep {
+            host.publish_json(&json!({ "ready": false, "state": "waiting" }));
+            return Ok(());
+        }
         self.ensure(host);
         Ok(())
     }
 
     fn tick(&mut self, host: &Handle) {
+        if self.asleep {
+            return;
+        }
         self.ensure(host);
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        if !self.askers.allows(from) {
-            let refused = format!("`{}` isn't in the media provider's askers", owner(from));
+        let message = to_json(&message);
+        let trusted = self.askers.allows(from);
+        let refused = if trusted {
+            None
+        } else if !self.components.allows(from) {
+            Some(format!(
+                "`{}` isn't in the media provider's askers",
+                owner(from)
+            ))
+        } else if !watches(&message) {
+            Some("a component may only play and save a clip".to_owned())
+        } else {
+            None
+        };
+        if let Some(refused) = refused {
             tracing::warn!(provider = "media", "{refused}");
             if let Ok(reply) = from_json(&json!({ "media": { "error": refused } })) {
                 host.send(from, reply);
             }
             return;
         }
-        let message = to_json(&message);
+        let folder = host.settings().get("folder").and_then(Data::as_str);
+        if !trusted {
+            let ask = reach::refused(
+                &message,
+                &reach::folders(saved::movies(folder)),
+                &reach::Who {
+                    from,
+                    givers: &self.givers,
+                },
+            );
+            if !ask.is_empty() {
+                tracing::warn!(
+                    provider = "media",
+                    "`{from}` names files the user did not give"
+                );
+                if let Ok(reply) = from_json(&json!({ "media": { "ask": ask } })) {
+                    host.send_to_origin(host.origin(), from, reply);
+                }
+                return;
+            }
+        }
+        self.asleep = false;
+        if message == json!("again") {
+            // The user installed something: look now, not after the wait.
+            (self.missing, self.retry) = (false, None);
+            self.ensure(host);
+            return;
+        }
+        if message == json!("show") {
+            if let Some(path) = self.saved.last(host.origin(), from) {
+                saved::show(path);
+            }
+            return;
+        }
+        let message = match message.get("save") {
+            None => message,
+            Some(Value::Bool(false)) => json!({ "export": false }),
+            Some(asked) => {
+                let name = asked["name"].as_str().unwrap_or_default();
+                match saved::path(folder, name) {
+                    Ok(path) => {
+                        self.saved.add(host.origin(), from, path.clone());
+                        json!({ "export": { "path": path, "fresh": true, "id": asked["id"] } })
+                    },
+                    Err(error) => {
+                        if let Ok(reply) = from_json(&json!({ "media": { "error": error } })) {
+                            host.send_to_origin(host.origin(), from, reply);
+                        }
+                        return;
+                    },
+                }
+            },
+        };
         let mut line = json!({ "from": from, "message": message });
-        if message.get("peaks").is_some() {
+        let still = message.get("still").is_some();
+        if still || message.get("peaks").is_some() {
             // Its reply goes back to this window only.
             self.token += 1;
             let mut origins = self.origins.lock().unwrap_or_else(PoisonError::into_inner);
             // A reply that never came is forgotten, not kept forever: the
-            // oldest go, the latest 256 stay.
-            let oldest = self.token.saturating_sub(256);
+            // oldest go, the latest stay.
+            let oldest = self.token.saturating_sub(MOST_WAITING as u64);
             origins.retain(|token, _| *token > oldest);
             origins.insert(self.token, host.origin());
             line["token"] = json!(self.token);
         }
         let line = line.to_string();
-        if message.get("open").is_some() {
+        if message.get("open").is_some()
+            || message.get("clip").is_some()
+            || message.get("cut").is_some()
+        {
             self.document = Some(line.clone());
         } else if message == json!("close") || message.get("close").is_some() {
             self.document = None;
         }
         self.ensure(host);
+        // A picture is as good later. Like any link that is down, any other
+        // message is dropped rather than played at some later moment.
+        let spoke = self
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.spoke.load(Ordering::Acquire));
+        if still && !spoke && self.waiting.len() < MOST_WAITING {
+            self.waiting.push(line.clone());
+        }
         let Some(input) = self
             .engine
             .as_mut()
             .and_then(|engine| engine.input.as_mut())
         else {
-            // Like any link that is down, the message is dropped rather
-            // than played at some later moment.
             tracing::debug!(provider = "media", "no engine yet: a message dropped");
             return;
         };
@@ -297,8 +516,7 @@ impl Native for Relay {
             .and_then(|()| input.flush())
             .is_err()
         {
-            self.engine = None;
-            self.failed(host, "the media engine stopped".into());
+            self.ended(host);
         }
     }
 }

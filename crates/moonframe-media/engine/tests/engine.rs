@@ -473,3 +473,107 @@ fn a_loop_never_outlives_its_edit() {
     });
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+#[test]
+fn a_clip_plays_by_its_path_while_it_is_watched() {
+    let Some(dir) = fixtures("clip") else {
+        return;
+    };
+    let path = dir.join("pattern.mp4");
+    let mut engine = Engine::start(&dir.join("cache"));
+    engine.send(json!({ "still": { "path": path, "at": 2, "width": 160 } }));
+    let reply = engine.wait("a still", |line| line.get("send").is_some());
+    let still = &reply["send"]["msg"]["still"];
+    assert_eq!(
+        (&still["width"], &still["height"], &still["duration"]),
+        (&json!(160), &json!(90), &json!(6.0)),
+        "{still}"
+    );
+    assert!(Path::new(still["file"].as_str().unwrap()).is_file());
+
+    engine.send(json!({ "clip": { "path": path, "at": 1, "play": true } }));
+    let state = engine.state("playing", |state| state["playing"] == json!(true));
+    assert_eq!(
+        (&state["clip"], &state["duration"]),
+        (&json!(path), &json!(6.0))
+    );
+    assert!(state["playhead"].as_f64().unwrap() >= 1.);
+    // Nobody says they watch it: it stops before its end.
+    let state = engine.state("stopped", |state| state["playing"] == json!(false));
+    assert!(state["playhead"].as_f64().unwrap() < 5.9, "{state}");
+
+    engine.send(json!({ "clip": { "path": "/nowhere.mp4" } }));
+    let state = engine.state("an error", |state| !state["error"].is_null());
+    assert_eq!(
+        (&state["open"], &state["playing"]),
+        (&json!(false), &json!(false))
+    );
+    engine.send(json!("close"));
+    engine.state("closed", |state| state["clip"].is_null());
+}
+
+#[test]
+fn a_cut_plays_with_its_title_and_exports() {
+    let Some(dir) = fixtures("cut") else {
+        return;
+    };
+    let mut engine = Engine::start(&dir.join("cache"));
+    let shots = json!([{ "path": dir.join("red.mp4"), "from": 1, "to": 2 }, { "path": dir.join("pattern.mp4"), "from": 3 }]);
+    engine.send(json!({ "cut": { "id": "one", "shots": shots, "from": 0.5 } }));
+    let state = engine.state("the cut", |state| state["clip"] == json!("one"));
+    assert_eq!(state["duration"], json!(4.0), "{state}");
+    assert_eq!(state["playhead"], json!(0.5));
+
+    // Edited, it stays where it was; another place is asked for with `at`.
+    let titled = json!({ "id": "one", "shots": shots, "from": 0, "titles": [{ "text": "Hello", "at": 0, "length": 3 }], "music": [{ "path": dir.join("pattern.mp4") }] });
+    engine.send(json!({ "cut": titled }));
+    let mut moved = titled.clone();
+    moved["at"] = json!(2);
+    engine.send(json!({ "cut": moved }));
+    engine.state("moved", |state| state["playhead"] == json!(2.0));
+
+    // Toggled, it plays and stops; another is opened and plays.
+    let mut toggled = titled.clone();
+    toggled["play"] = json!("toggle");
+    engine.send(json!({ "cut": toggled }));
+    engine.state("playing", |state| state["playing"] == json!(true));
+    engine.send(json!({ "cut": toggled }));
+    engine.state("paused", |state| state["playing"] == json!(false));
+    let mut other = toggled.clone();
+    other["id"] = json!("two");
+    engine.send(json!({ "cut": other }));
+    engine.state("the other plays", |state| {
+        state["clip"] == json!("two") && state["playing"] == json!(true)
+    });
+    engine.send(json!({ "cut": { "id": "one", "shots": shots, "play": false } }));
+    engine.state("back", |state| state["clip"] == json!("one"));
+
+    let out = dir.join("out.mp4");
+    engine.send(json!({ "export": { "path": out } }));
+    let state = engine.state("the movie", |state| {
+        ["done", "failed"].contains(&state["export"]["state"].as_str().unwrap_or_default())
+    });
+    assert_eq!(state["export"]["state"], json!("done"), "{state}");
+    assert!(out.is_file());
+
+    // A fresh one never replaces a file, and says whose it was.
+    std::fs::write(&out, "someone else's").unwrap();
+    engine.send(json!({ "export": { "path": out, "fresh": true, "id": "me" } }));
+    let state = engine.state("the refusal", |state| {
+        state["export"]["id"] == json!("me") && state["export"]["state"] != json!("running")
+    });
+    assert_eq!(state["export"]["state"], json!("failed"), "{state}");
+    assert_eq!(std::fs::read(&out).unwrap(), b"someone else's");
+    let new = dir.join("new.mp4");
+    engine.send(json!({ "export": { "path": new, "fresh": true } }));
+    let state = engine.state("the fresh movie", |state| {
+        state["export"]["path"] == json!(new) && state["export"]["state"] != json!("running")
+    });
+    assert_eq!(state["export"]["state"], json!("done"), "{state}");
+    assert!(new.is_file());
+
+    engine.send(json!({ "cut": { "id": "one", "shots": [] } }));
+    engine.state("an error", |state| {
+        state["open"] == json!(false) && !state["error"].is_null()
+    });
+}

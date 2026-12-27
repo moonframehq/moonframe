@@ -2,6 +2,9 @@
 //! with rounded corners and their heads, labels, groups, a sequence's
 //! lifelines and notes) in the colors given, so an export matches the
 //! app's theme, light or dark. Plain text, no GUI: rasterize it for a PNG.
+//!
+//! What the view works out is asked of it rather than worked out again: a
+//! node's colors, and how wide and how high a line of text sits ([`Pen`]).
 
 use {
     crate::{
@@ -23,8 +26,6 @@ pub struct Colors {
     pub quiet: String,
     pub edge: String,
     pub accent: String,
-    pub note: String,
-    pub note_text: String,
     pub success: String,
     pub warning: String,
     pub danger: String,
@@ -40,8 +41,6 @@ impl Colors {
             quiet: "#71717a".into(),
             edge: "#71717a".into(),
             accent: "#4f46e5".into(),
-            note: "#fde68a".into(),
-            note_text: "#422006".into(),
             success: "#16a34a".into(),
             warning: "#d97706".into(),
             danger: "#dc2626".into(),
@@ -57,8 +56,6 @@ impl Colors {
             quiet: "#a1a1aa".into(),
             edge: "#a1a1aa".into(),
             accent: "#818cf8".into(),
-            note: "#6b5a17".into(),
-            note_text: "#fef3c7".into(),
             success: "#4ade80".into(),
             warning: "#fbbf24".into(),
             danger: "#f87171".into(),
@@ -76,19 +73,87 @@ impl Colors {
     }
 }
 
+/// A color and how much of it shows, 0 to 1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paint {
+    pub color: String,
+    pub opacity: f32,
+}
+
+impl Paint {
+    pub fn solid(color: &str) -> Self {
+        Self::faded(color, 1.0)
+    }
+
+    pub fn faded(color: &str, opacity: f32) -> Self {
+        Self {
+            color: color.to_owned(),
+            opacity,
+        }
+    }
+
+    /// As the attribute `name`, `fill` or `stroke`. The opacity is one of
+    /// its own, as not every program reads colors with an alpha.
+    fn attribute(&self, name: &str) -> String {
+        let color = escape(&self.color);
+        if self.opacity >= 1.0 {
+            return format!(r#"{name}="{color}""#);
+        }
+        format!(r#"{name}="{color}" {name}-opacity="{:.3}""#, self.opacity)
+    }
+}
+
+/// What a node is drawn in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeColors {
+    pub fill: Paint,
+    pub outline: Paint,
+    pub text: Paint,
+}
+
+/// A line of text as the view sets it.
+#[derive(Clone, Copy, Debug)]
+pub struct Line {
+    pub width: f32,
+    /// How far under the line's middle its letters stand.
+    pub rise: f32,
+}
+
+/// What the export asks of whoever draws the diagram on screen.
+pub struct Pen<'a> {
+    /// The font's family.
+    pub font: &'a str,
+    /// The colors of a node of a kind, with its tone and its own fill.
+    pub node: &'a dyn Fn(NodeKind, Option<Tone>, Option<&str>) -> NodeColors,
+    /// A line at a size, in the font's medium weight or its regular one.
+    pub measure: &'a mut dyn FnMut(&str, f32, bool) -> Line,
+}
+
+impl Pen<'_> {
+    fn width(&mut self, words: &str, size: f32, bold: bool) -> f32 {
+        (self.measure)(words, size, bold).width
+    }
+}
+
 /// Room around the diagram, in pixels.
 const MARGIN: f32 = 24.0;
 const FONT: f32 = 14.0;
+/// The size of what is written beside a line, or under a label.
+const SMALL: f32 = FONT * 0.86;
 
-/// `font` with fallbacks every renderer knows, so a name it doesn't (a
-/// system UI font's private name) still draws in a sans serif.
+/// `font` with fallbacks every renderer knows. The system's UI font has a
+/// private name (`.SystemUIFont`) no other program does: browsers call it
+/// `system-ui`, and those that read font files, as the PNG's renderer,
+/// `System Font` on a Mac.
 fn families(font: &str) -> String {
     let named = if font.trim().is_empty() {
         String::new()
     } else {
         format!("'{}', ", font.replace('\'', ""))
     };
-    format!("{named}-apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif")
+    format!(
+        "{named}system-ui, -apple-system, 'System Font', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+    )
 }
 
 fn escape(text: &str) -> String {
@@ -101,15 +166,15 @@ fn escape(text: &str) -> String {
 /// How text is drawn: its color, size and weight.
 #[derive(Clone, Copy)]
 struct Ink<'a> {
-    color: &'a str,
+    paint: &'a Paint,
     size: f32,
     bold: bool,
 }
 
 impl<'a> Ink<'a> {
-    fn new(color: &'a str, size: f32) -> Self {
+    fn new(paint: &'a Paint, size: f32) -> Self {
         Self {
-            color,
+            paint,
             size,
             bold: false,
         }
@@ -121,17 +186,16 @@ impl<'a> Ink<'a> {
 }
 
 /// `diagram` laid out as `layout`, as an SVG document; `highlight` ids in
-/// the accent. `measure` gives a line's width at a size in `font`, so
-/// labels wrap and shorten to their boxes as the view's do.
+/// the accent. Labels wrap and shorten to their boxes as `pen` measures.
 pub fn svg(
     diagram: &Diagram,
     layout: &Layout,
     colors: &Colors,
-    font: &str,
     highlight: &[String],
-    measure: &mut dyn FnMut(&str, f32) -> f32,
+    pen: &mut Pen<'_>,
 ) -> String {
-    let b = drawn_bounds(diagram, layout, measure);
+    let b = drawn_bounds(diagram, layout, pen);
+    let (ink, quiet) = (Paint::solid(&colors.text), Paint::solid(&colors.quiet));
     let (w, h) = (b.w + MARGIN * 2.0, b.h + MARGIN * 2.0);
     let (dx, dy) = (MARGIN - b.x, MARGIN - b.y);
     let at = |p: Point| Point::new(p.x + dx, p.y + dy);
@@ -140,7 +204,7 @@ pub fn svg(
     let _ = write!(
         out,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}" font-family="{}" font-size="{FONT}">"#,
-        escape(&families(font))
+        escape(&families(pen.font))
     );
     let _ = write!(
         out,
@@ -150,24 +214,22 @@ pub fn svg(
 
     for group in &diagram.groups {
         if let Some(r) = layout.groups.get(&group.id) {
-            let tint = escape(group.tone.map_or(colors.quiet.as_str(), |t| colors.tone(t)));
-            let _ = write!(
-                out,
-                r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="10" fill="{tint}" fill-opacity="0.06" stroke="{tint}" stroke-opacity="0.4" stroke-dasharray="4 3"/>"#,
-                r.x + dx,
-                r.y + dy,
-                r.w,
-                r.h
-            );
-            // Shortened to the group's width, as the view's is.
-            let title = shorten(measure, &group.label, 11.0, r.w - 20.0);
-            let _ = write!(
-                out,
-                r#"<text x="{:.1}" y="{:.1}" fill="{}" font-size="11" font-weight="500">{}</text>"#,
-                r.x + dx + 10.0,
-                r.y + dy + 16.0,
-                colors.quiet,
-                escape(&title)
+            let tint = group.tone.map_or(colors.quiet.as_str(), |t| colors.tone(t));
+            let r = r.translate(dx, dy);
+            let r = snapped(r);
+            let fill = Paint::faded(tint, 0.06);
+            rect(&mut out, r, 10.0, &fill, &fill, 0.0);
+            dashes(&mut out, r, 10.0, &Paint::faded(tint, 0.35));
+            let size = FONT * 0.8;
+            let title = shorten(pen, &group.label, size, true, r.w - 20.0);
+            let half = pen.width(&title, size, true) / 2.0;
+            text(
+                &mut out,
+                pen,
+                &title,
+                Point::new(r.x + 10.0 + half, r.y + 12.0),
+                f32::INFINITY,
+                Ink::new(&quiet, size).bold(),
             );
         }
     }
@@ -175,7 +237,7 @@ pub fn svg(
         let (a, z) = (at(*top), at(*bottom));
         let _ = write!(
             out,
-            r#"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{}" stroke-dasharray="4 4"/>"#,
+            r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="{}" stroke-dasharray="4 4"/>"#,
             a.x, a.y, z.x, z.y, colors.outline
         );
     }
@@ -189,7 +251,7 @@ pub fn svg(
         line(
             &mut out,
             &points,
-            &colors.text,
+            &Paint::faded(&colors.text, 0.75),
             1.5,
             dash,
             6.0,
@@ -199,11 +261,11 @@ pub fn svg(
         if let Some(label) = route.label {
             text(
                 &mut out,
-                measure,
+                pen,
                 &message.label,
                 at(label),
                 f32::INFINITY,
-                Ink::new(&colors.text, 12.0),
+                Ink::new(&ink, SMALL),
             );
         }
     }
@@ -222,10 +284,13 @@ pub fn svg(
         } else {
             edge.tone.map_or(colors.edge.as_str(), |t| colors.tone(t))
         };
-        let width = if edge.kind == EdgeKind::Thick {
-            3.0
+        let width = match edge.kind {
+            EdgeKind::Thick => 3.0,
+            _ => 1.5,
+        } + if lit(&edge.id) {
+            0.5
         } else {
-            1.5
+            0.0
         };
         let dash = match edge.kind {
             EdgeKind::Dashed => Some("6 4"),
@@ -233,32 +298,35 @@ pub fn svg(
             _ => None,
         };
         line(
-            &mut out, &points, color, width, dash, 10.0, edge.start, edge.end,
+            &mut out,
+            &points,
+            &Paint::solid(color),
+            width,
+            dash,
+            10.0,
+            edge.start,
+            edge.end,
         );
         if let (Some(p), Some(label)) =
             (route.label, edge.label.as_deref().filter(|l| !l.is_empty()))
         {
             let p = at(p);
-            let wide = measure(label, 12.0) + 10.0;
-            let _ = write!(
-                labels,
-                r#"<rect x="{:.1}" y="{:.1}" width="{wide:.1}" height="18" rx="9" fill="{}"/>"#,
-                p.x - wide / 2.0,
-                p.y - 9.0,
-                colors.background
-            );
-            let quiet = if color == colors.edge {
-                &colors.quiet
+            let (wide, tall) = (pen.width(label, SMALL, true) + 10.0, SMALL * 1.5);
+            let under = Rect::new(p.x - wide / 2.0, p.y - tall / 2.0, wide, tall);
+            let fill = Paint::solid(&colors.background);
+            rect(&mut labels, under, tall / 2.0, &fill, &fill, 0.0);
+            let words = if color == colors.edge {
+                quiet.clone()
             } else {
-                color
+                Paint::solid(color)
             };
             text(
                 &mut labels,
-                measure,
+                pen,
                 label,
                 p,
                 f32::INFINITY,
-                Ink::new(quiet, 12.0),
+                Ink::new(&words, SMALL),
             );
         }
     }
@@ -276,13 +344,13 @@ pub fn svg(
             continue;
         };
         let r = r.translate(dx, dy);
-        let (fill, stroke, ink) = node_colors(node.kind, node.tone, node.fill.as_deref(), colors);
-        let (stroke, width) = if lit(&node.id) {
-            (colors.accent.clone(), 2.0)
+        let look = (pen.node)(node.kind, node.tone, node.fill.as_deref());
+        let (outline, width) = if lit(&node.id) {
+            (Paint::solid(&colors.accent), 2.0)
         } else {
-            (stroke, 1.0)
+            (look.outline, 1.0)
         };
-        shape(&mut out, node.kind, r, &fill, &stroke, width);
+        shape(&mut out, node.kind, r, &look.fill, &outline, width);
         // As the view draws it: the label in the middle (a diamond's in
         // its middle half; a note's from the top), the sublabel under it.
         let (room, tall) = label::room(node.kind, &r, 1.0);
@@ -293,49 +361,41 @@ pub fn svg(
         } else {
             r.center()
         };
-        let ink = Ink::new(&ink, FONT).bold();
+        let label = Ink::new(&look.text, FONT).bold();
         match &node.sublabel {
             Some(sub) => {
                 let line = FONT * 1.3;
                 text(
                     &mut out,
-                    measure,
+                    pen,
                     &node.label,
                     Point::new(middle.x, middle.y - line * 0.45),
                     room,
-                    ink,
+                    label,
                 );
                 text(
                     &mut out,
-                    measure,
+                    pen,
                     sub,
                     Point::new(middle.x, middle.y + line * 0.55),
                     room,
-                    Ink::new(&colors.quiet, FONT * 0.86),
+                    Ink::new(&quiet, SMALL),
                 );
             },
-            None => paragraph(
-                &mut out,
-                measure,
-                &node.label,
-                middle,
-                note,
-                room,
-                tall,
-                ink,
-            ),
+            None => paragraph(&mut out, pen, &node.label, middle, note, room, tall, label),
         }
     }
     for (note, r) in diagram.notes.iter().zip(&layout.notes) {
         let r = r.translate(dx, dy);
-        shape(&mut out, NodeKind::Note, r, &colors.note, &colors.note, 1.0);
+        let look = (pen.node)(NodeKind::Note, None, None);
+        shape(&mut out, NodeKind::Note, r, &look.fill, &look.outline, 1.0);
         text(
             &mut out,
-            measure,
+            pen,
             &note.text,
             r.center(),
             r.w - 10.0,
-            Ink::new(&colors.note_text, FONT * 0.9),
+            Ink::new(&look.text, FONT * 0.9),
         );
     }
     out.push_str(&labels);
@@ -345,15 +405,11 @@ pub fn svg(
 
 /// The layout's bounds and every label drawn beside a line (a message's,
 /// an edge's), which the layout does not count, so none is cut off.
-fn drawn_bounds(
-    diagram: &Diagram,
-    layout: &Layout,
-    measure: &mut dyn FnMut(&str, f32) -> f32,
-) -> Rect {
+fn drawn_bounds(diagram: &Diagram, layout: &Layout, pen: &mut Pen<'_>) -> Rect {
     let mut b = layout.bounds;
     let mut add = |at: Point, words: &str, pad: f32| {
         if !words.is_empty() {
-            let wide = measure(words, 12.0) + pad;
+            let wide = pen.width(words, SMALL, true) + pad;
             b = b.union(&Rect::new(at.x - wide / 2.0, at.y - 9.0, wide, 18.0));
         }
     };
@@ -373,101 +429,132 @@ fn drawn_bounds(
     b
 }
 
-fn node_colors(
-    kind: NodeKind,
-    tone: Option<Tone>,
-    fill: Option<&str>,
-    colors: &Colors,
-) -> (String, String, String) {
-    if let Some(fill) = fill.filter(|f| crate::model::is_hex_color(f)) {
-        // As in the view: dark text on a light fill, light on a dark one.
-        let ink = if lightness(fill) > 0.6 {
-            "#1f1f1f"
-        } else {
-            "#f5f5f5"
-        };
-        return (fill.to_owned(), colors.outline.clone(), ink.to_owned());
-    }
-    match (kind, tone) {
-        (NodeKind::Text, _) => ("none".into(), "none".into(), colors.text.clone()),
-        (NodeKind::Note, None) => (
-            colors.note.clone(),
-            colors.note.clone(),
-            colors.note_text.clone(),
-        ),
-        // As the view does: the card tinted with the tone, opaque, so a
-        // group or the background under it doesn't show through.
-        (_, Some(tone)) => (
-            mix(&colors.card, colors.tone(tone), 0.14),
-            colors.tone(tone).to_owned(),
-            colors.text.clone(),
-        ),
-        (_, None) => (
-            colors.card.clone(),
-            colors.outline.clone(),
-            colors.text.clone(),
-        ),
-    }
+/// `at` on the nearest pixel of a Retina screen, where GPUI puts a box's
+/// sides and a line of text.
+fn snap(at: f32) -> f32 {
+    ((at * 2.0).abs() - 0.5).ceil().copysign(at) / 2.0
 }
 
-/// A `#rgb` or `#rrggbb` color's red, green and blue, 0 to 1.
-fn rgb(hex: &str) -> Option<[f32; 3]> {
-    if !crate::model::is_hex_color(hex) {
-        return None;
-    }
-    let digits = &hex[1..];
-    let channel = |i: usize| -> f32 {
-        let v = if digits.len() == 3 {
-            u8::from_str_radix(&digits[i..=i], 16).map_or(0, |v| v * 17)
-        } else {
-            u8::from_str_radix(&digits[i * 2..i * 2 + 2], 16).unwrap_or(0)
-        };
-        f32::from(v) / 255.0
-    };
-    Some([channel(0), channel(1), channel(2)])
+fn snapped(r: Rect) -> Rect {
+    let (x, y) = (snap(r.x), snap(r.y));
+    Rect::new(x, y, snap(r.right()) - x, snap(r.bottom()) - y)
 }
 
-/// The HSL lightness of a `#rgb` or `#rrggbb` color, 0 to 1.
-fn lightness(hex: &str) -> f32 {
-    let [r, g, b] = rgb(hex).unwrap_or_default();
-    (r.max(g).max(b) + r.min(g).min(b)) / 2.0
-}
-
-/// `base` with `by` of `over` laid on it, as `#rrggbb`; `base` alone when
-/// either is not a hex color.
-fn mix(base: &str, over: &str, by: f32) -> String {
-    let (Some(a), Some(b)) = (rgb(base), rgb(over)) else {
-        return base.to_owned();
-    };
-    let byte = |i: usize| ((a[i] + (b[i] - a[i]) * by).clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", byte(0), byte(1), byte(2))
-}
-
-fn shape(out: &mut String, kind: NodeKind, r: Rect, fill: &str, stroke: &str, width: f32) {
-    let (fill, stroke) = (escape(fill), escape(stroke));
-    let style = format!(r#"fill="{fill}" stroke="{stroke}" stroke-width="{width}""#);
-    let rect = |rx: f32| {
+/// A box with its border inside `r`, as the view's quads have theirs; no
+/// border with a `width` of 0.
+fn rect(out: &mut String, r: Rect, radius: f32, fill: &Paint, outline: &Paint, width: f32) {
+    let r = snapped(r);
+    let at = |r: Rect, radius: f32| {
         format!(
-            r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" {style}/>"#,
-            r.x, r.y, r.w, r.h
+            r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" rx="{:.2}""#,
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            radius.max(0.0)
         )
     };
+    let fill = fill.attribute("fill");
+    if width <= 0.0 {
+        let _ = write!(out, "{} {fill}/>", at(r, radius));
+        return;
+    }
+    let edge = at(r.inflate(-width / 2.0), radius - width / 2.0);
+    let stroke = format!(r#"{} stroke-width="{width}""#, outline.attribute("stroke"));
+    if outline.opacity >= 1.0 {
+        let _ = write!(out, "{edge} {fill} {stroke}/>");
+        return;
+    }
+    // The fill reaches under all of a border that shows it.
+    let _ = write!(
+        out,
+        r#"{} {fill}/>{edge} fill="none" {stroke}/>"#,
+        at(r, radius)
+    );
+}
+
+/// A one-pixel dashed border inside `r`, as GPUI dashes a quad's: two pixels
+/// on and about one off, clockwise from the end of the top left corner, a
+/// whole number of times round the outer edge. The border's middle is
+/// shorter than that edge at the corners, so each side and corner is a
+/// path of its own that takes up the dashes where the last one left them.
+fn dashes(out: &mut String, r: Rect, radius: f32, paint: &Paint) {
+    let radius = radius.min(r.w / 2.0).min(r.h / 2.0);
+    let (wide, tall) = (r.w - radius * 2.0, r.h - radius * 2.0);
+    let corner = radius * std::f32::consts::FRAC_PI_2;
+    let around = (wide + tall + corner * 2.0) * 2.0;
+    let period = around / (around / 3.0).floor().max(1.0);
+    let inner = (radius - 0.5).max(0.0);
+    let shrink = if radius > 0.0 {
+        inner / radius
+    } else {
+        1.0
+    };
+    let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
+    // Where each side starts, and the way round.
+    let sides = [
+        (x0 + radius, y0 + 0.5, 1.0, 0.0, wide),
+        (x1 - 0.5, y0 + radius, 0.0, 1.0, tall),
+        (x1 - radius, y1 - 0.5, -1.0, 0.0, wide),
+        (x0 + 0.5, y1 - radius, 0.0, -1.0, tall),
+    ];
+    let stroke = paint.attribute("stroke");
+    let mut gone = 0.0;
+    let mut piece = |d: String, length: f32, scale: f32| {
+        let _ = write!(
+            out,
+            r#"<path d="{d}" fill="none" {stroke} stroke-dasharray="{:.3} {:.3}" stroke-dashoffset="{:.3}"/>"#,
+            2.0 * scale,
+            (period - 2.0) * scale,
+            gone % period * scale
+        );
+        gone += length;
+    };
+    for (x, y, ux, uy, length) in sides {
+        let (x, y, ex, ey) = (x, y, x + ux * length, y + uy * length);
+        piece(format!("M{x:.2},{y:.2} L{ex:.2},{ey:.2}"), length, 1.0);
+        if inner > 0.0 {
+            // The corner turns right, into the next side.
+            let (tx, ty) = (ex + (ux - uy) * inner, ey + (uy + ux) * inner);
+            let turn = format!("M{ex:.2},{ey:.2} A{inner:.2},{inner:.2} 0 0 1 {tx:.2},{ty:.2}");
+            piece(turn, corner, shrink);
+        }
+    }
+}
+
+fn shape(out: &mut String, kind: NodeKind, r: Rect, fill: &Paint, outline: &Paint, width: f32) {
+    let stroke = format!(r#"{} stroke-width="{width}""#, outline.attribute("stroke"));
+    let style = format!("{} {stroke}", fill.attribute("fill"));
+    let mut corners = |radius: f32| rect(out, r, radius, fill, outline, width);
     let c = r.center();
     let svg = match kind {
-        NodeKind::Text => String::new(),
-        NodeKind::Box => rect(4.0),
-        NodeKind::Rounded => rect(12.0),
-        NodeKind::Pill => rect(r.h.min(r.w) / 2.0),
-        NodeKind::Note => rect(3.0),
+        NodeKind::Text => return,
+        NodeKind::Box => return corners(4.0),
+        NodeKind::Rounded => return corners(12.0),
+        NodeKind::Pill => return corners(r.h.min(r.w) / 2.0),
+        NodeKind::Note => {
+            corners(3.0);
+            // A folded corner, top right.
+            let fold = 14.0_f32.min(r.w / 3.0).min(r.h / 3.0);
+            let shade = Paint::faded(&outline.color, outline.opacity * 0.5);
+            format!(
+                r#"<polygon points="{x:.2},{:.2} {:.2},{y:.2} {x:.2},{y:.2}" {}/>"#,
+                r.y,
+                r.right(),
+                shade.attribute("fill"),
+                x = r.right() - fold,
+                y = r.y + fold
+            )
+        },
         NodeKind::Circle => format!(
-            r#"<ellipse cx="{:.1}" cy="{:.1}" rx="{:.1}" ry="{:.1}" {style}/>"#,
+            r#"<ellipse cx="{:.2}" cy="{:.2}" rx="{:.2}" ry="{:.2}" {style}/>"#,
             c.x,
             c.y,
             r.w / 2.0,
             r.h / 2.0
         ),
         NodeKind::Diamond => format!(
-            r#"<polygon points="{:.1},{:.1} {:.1},{:.1} {:.1},{:.1} {:.1},{:.1}" {style}/>"#,
+            r#"<polygon points="{:.2},{:.2} {:.2},{:.2} {:.2},{:.2} {:.2},{:.2}" {style}/>"#,
             c.x,
             r.y,
             r.right(),
@@ -479,8 +566,12 @@ fn shape(out: &mut String, kind: NodeKind, r: Rect, fill: &str, stroke: &str, wi
         ),
         NodeKind::Cylinder => {
             let lid = (r.h * 0.18).min(14.0);
+            // The lid is a whole ellipse over the body, as on screen: where
+            // a border lets through what is under it, its top is twice as
+            // strong.
             format!(
-                r#"<path d="M{x0:.1},{t:.1} V{b:.1} A{rx:.1},{lid:.1} 0 0 0 {x1:.1},{b:.1} V{t:.1} A{rx:.1},{lid:.1} 0 0 0 {x0:.1},{t:.1} Z" {style}/><path d="M{x0:.1},{t:.1} A{rx:.1},{lid:.1} 0 0 0 {x1:.1},{t:.1}" fill="none" stroke="{stroke}" stroke-width="{width}"/>"#,
+                r#"<path d="M{x0:.2},{t:.2} V{b:.2} A{rx:.2},{lid:.2} 0 0 0 {x1:.2},{b:.2} V{t:.2} A{rx:.2},{lid:.2} 0 0 0 {x0:.2},{t:.2} Z" {style}/><ellipse cx="{:.2}" cy="{t:.2}" rx="{rx:.2}" ry="{lid:.2}" fill="none" {stroke}/>"#,
+                c.x,
                 x0 = r.x,
                 x1 = r.right(),
                 t = r.y + lid,
@@ -494,52 +585,37 @@ fn shape(out: &mut String, kind: NodeKind, r: Rect, fill: &str, stroke: &str, wi
 
 /// `words` on one line centred on `at`, cut with an ellipsis to fit `room`
 /// pixels.
-fn text(
-    out: &mut String,
-    measure: &mut dyn FnMut(&str, f32) -> f32,
-    words: &str,
-    at: Point,
-    room: f32,
-    ink: Ink<'_>,
-) {
+fn text(out: &mut String, pen: &mut Pen<'_>, words: &str, at: Point, room: f32, ink: Ink<'_>) {
     if words.is_empty() {
         return;
     }
-    let words = shorten(measure, words, ink.size, room);
-    let size = ink.size;
-    let color = escape(ink.color);
-    let weight = if ink.bold {
+    let Ink { size, bold, .. } = ink;
+    let words = shorten(pen, words, size, bold, room);
+    let line = (pen.measure)(&words, size, bold);
+    let weight = if bold {
         r#" font-weight="500""#
     } else {
         ""
     };
+    // As wide as on screen whatever sets it, so it fits what is round it.
     let _ = write!(
         out,
-        r#"<text x="{:.1}" y="{:.1}" fill="{color}" font-size="{size}" text-anchor="middle" dominant-baseline="central"{weight}>{}</text>"#,
+        r#"<text x="{:.2}" y="{:.2}" {} font-size="{size:.2}" text-anchor="middle" textLength="{:.2}"{weight}>{}</text>"#,
         at.x,
-        at.y,
+        snap(at.y + line.rise),
+        ink.paint.attribute("fill"),
+        line.width,
         escape(&words)
     );
 }
 
 /// `words` cut with an ellipsis, at characters, to the longest start that
 /// fits `room` pixels at `size`; whole when it fits.
-fn shorten(measure: &mut dyn FnMut(&str, f32) -> f32, words: &str, size: f32, room: f32) -> String {
-    if measure(words, size) <= room {
+fn shorten(pen: &mut Pen<'_>, words: &str, size: f32, bold: bool, room: f32) -> String {
+    if pen.width(words, size, bold) <= room {
         return words.to_owned();
     }
-    let chars: Vec<char> = words.chars().collect();
-    let (mut lo, mut hi) = (0, chars.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let cut: String = chars[..mid].iter().collect::<String>() + "…";
-        if measure(&cut, size) <= room {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    chars[..lo].iter().collect::<String>() + "…"
+    label::cut(words, room, &mut |cut| pen.width(cut, size, bold))
 }
 
 /// `words` in `room` by `height` pixels, as [`label::fit`] breaks them,
@@ -547,7 +623,7 @@ fn shorten(measure: &mut dyn FnMut(&str, f32) -> f32, words: &str, size: f32, ro
 #[allow(clippy::too_many_arguments)]
 fn paragraph(
     out: &mut String,
-    measure: &mut dyn FnMut(&str, f32) -> f32,
+    pen: &mut Pen<'_>,
     words: &str,
     center: Point,
     top: bool,
@@ -558,7 +634,10 @@ fn paragraph(
     if words.is_empty() {
         return;
     }
-    let label::Fitted { size, lines } = label::fit(words, ink.size, room, height, measure);
+    let label::Fitted { size, lines } =
+        label::fit(words, ink.size, room, height, &mut |line, size| {
+            pen.width(line, size, true)
+        });
     let ink = Ink { size, ..ink };
     let line = size * label::LINE;
     let total = line * lines.len() as f32;
@@ -569,7 +648,7 @@ fn paragraph(
     };
     for (i, words) in lines.iter().enumerate() {
         let middle = Point::new(center.x, start + line * (i as f32 + 0.5));
-        text(out, measure, words, middle, room, ink);
+        text(out, pen, words, middle, room, ink);
     }
 }
 
@@ -577,7 +656,7 @@ fn paragraph(
 fn line(
     out: &mut String,
     points: &[Point],
-    color: &str,
+    paint: &Paint,
     width: f32,
     dash: Option<&str>,
     radius: f32,
@@ -595,7 +674,7 @@ fn line(
     ends[0] = toward(points[0], points[1], length * inset(start));
     ends[n - 1] = toward(points[n - 1], points[n - 2], length * inset(end));
     let trimmed = &ends;
-    let mut d = format!("M{:.1},{:.1}", trimmed[0].x, trimmed[0].y);
+    let mut d = format!("M{:.2},{:.2}", trimmed[0].x, trimmed[0].y);
     for i in 1..trimmed.len() {
         let corner = trimmed[i];
         match trimmed.get(i + 1) {
@@ -606,12 +685,12 @@ fn line(
                 let z = toward(corner, next, r);
                 let _ = write!(
                     d,
-                    " L{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1}",
+                    " L{:.2},{:.2} Q{:.2},{:.2} {:.2},{:.2}",
                     a.x, a.y, corner.x, corner.y, z.x, z.y
                 );
             },
             None => {
-                let _ = write!(d, " L{:.1},{:.1}", corner.x, corner.y);
+                let _ = write!(d, " L{:.2},{:.2}", corner.x, corner.y);
             },
         }
     }
@@ -620,11 +699,12 @@ fn line(
         .unwrap_or_default();
     let _ = write!(
         out,
-        r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="{width}"{dash}/>"#
+        r#"<path d="{d}" fill="none" {} stroke-width="{width}"{dash}/>"#,
+        paint.attribute("stroke")
     );
     let n = points.len();
-    head(out, start, points[0], points[1], color, width);
-    head(out, end, points[n - 1], points[n - 2], color, width);
+    head(out, start, points[0], points[1], paint, width);
+    head(out, end, points[n - 1], points[n - 2], paint, width);
 }
 
 /// How far, in head lengths, a line stops short of a head: the view's.
@@ -647,32 +727,29 @@ fn toward(from: Point, to: Point, by: f32) -> Point {
     Point::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
 }
 
-/// `color` is already escaped by `line`.
-fn head(out: &mut String, kind: Head, tip: Point, from: Point, color: &str, width: f32) {
+fn head(out: &mut String, kind: Head, tip: Point, from: Point, paint: &Paint, width: f32) {
     let span = tip.distance(from);
     if kind == Head::None || span <= f32::EPSILON {
         return;
     }
     let length = (width * 4.0).max(8.0);
     let half = length * 0.6;
+    let stroke = format!(r#"{} stroke-width="{width}""#, paint.attribute("stroke"));
     let (ux, uy) = ((tip.x - from.x) / span, (tip.y - from.y) * (1.0 / span));
     let back = |d: f32| Point::new(tip.x - ux * d, tip.y - uy * d);
     let side = |p: Point, s: f32| Point::new(p.x - uy * s, p.y + ux * s);
     let poly = |out: &mut String, pts: &[Point], filled: bool| {
         let list: Vec<String> = pts
             .iter()
-            .map(|p| format!("{:.1},{:.1}", p.x, p.y))
+            .map(|p| format!("{:.2},{:.2}", p.x, p.y))
             .collect();
-        let fill = if filled {
-            color
+        // A filled one has no outline, which would make it larger.
+        let style = if filled {
+            paint.attribute("fill")
         } else {
-            "none"
+            format!(r#"fill="none" {stroke}"#)
         };
-        let _ = write!(
-            out,
-            r#"<polygon points="{}" fill="{fill}" stroke="{color}" stroke-width="{width}"/>"#,
-            list.join(" ")
-        );
+        let _ = write!(out, r#"<polygon points="{}" {style}/>"#, list.join(" "));
     };
     match kind {
         Head::None => {},
@@ -690,7 +767,7 @@ fn head(out: &mut String, kind: Head, tip: Point, from: Point, color: &str, widt
             let (a, z) = (side(back(length), half), side(back(length), -half));
             let _ = write!(
                 out,
-                r#"<polyline points="{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}" fill="none" stroke="{color}" stroke-width="{width}"/>"#,
+                r#"<polyline points="{:.2},{:.2} {:.2},{:.2} {:.2},{:.2}" fill="none" {stroke}/>"#,
                 a.x, a.y, tip.x, tip.y, z.x, z.y
             );
         },
@@ -707,7 +784,7 @@ fn head(out: &mut String, kind: Head, tip: Point, from: Point, color: &str, widt
             let c = back(length * 0.45);
             let _ = write!(
                 out,
-                r#"<circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="none" stroke="{color}" stroke-width="{width}"/>"#,
+                r#"<circle cx="{:.2}" cy="{:.2}" r="{:.2}" fill="none" {stroke}/>"#,
                 c.x,
                 c.y,
                 length * 0.4
@@ -723,7 +800,7 @@ fn head(out: &mut String, kind: Head, tip: Point, from: Point, color: &str, widt
                 );
                 let _ = write!(
                     out,
-                    r#"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="{color}" stroke-width="{width}"/>"#,
+                    r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" {stroke}/>"#,
                     a.x, a.y, z.x, z.y
                 );
             }
@@ -733,183 +810,4 @@ fn head(out: &mut String, kind: Head, tip: Point, from: Point, color: &str, widt
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use {
-        super::*,
-        crate::{
-            layout::{Approx, Measure as _, Options, layout},
-            parse,
-        },
-    };
-
-    #[test]
-    fn a_diagram_exports_as_svg_with_every_part() {
-        let d = parse::mermaid::parse("flowchart LR\n a[\"A & B\"] -->|go| b{B?}\n b -.-> c[(C)]\n subgraph g [Group]\n c\n end").unwrap();
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let svg = svg(
-            &d,
-            &out,
-            &Colors::dark(),
-            "Inter",
-            &["b".into()],
-            &mut approx,
-        );
-        assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
-        assert!(svg.contains("A &amp; B"), "{svg}");
-        assert!(svg.contains("<polygon"), "a diamond and an arrowhead");
-        assert!(svg.contains("stroke-dasharray=\"6 4\""), "the dashed edge");
-        assert!(svg.contains(">go<"), "the edge label");
-        assert!(svg.contains(&Colors::dark().accent), "the highlight");
-        assert!(svg.contains(">Group<"));
-    }
-
-    #[test]
-    fn a_fill_that_is_not_a_color_never_reaches_the_svg() {
-        let mut d = parse::mermaid::parse("flowchart LR\n a --> b").unwrap();
-        d.nodes[0].fill = Some("#\" onload=\"alert(1)".into());
-        d.nodes[1].fill = Some("#abc".into());
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let svg = svg(&d, &out, &Colors::light(), "\"><script>", &[], &mut approx);
-        assert!(!svg.contains("onload") && !svg.contains("<script"), "{svg}");
-        assert!(svg.contains("fill=\"#abc\""));
-    }
-
-    #[test]
-    fn a_long_message_to_itself_fits_in_the_export() {
-        let d = parse::mermaid::parse(
-            "sequenceDiagram\n A->>A: a very long message that the actor sends to itself to check",
-        )
-        .unwrap();
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let label = out.messages[0].label.unwrap();
-        let svg = svg(&d, &out, &Colors::light(), "Inter", &[], &mut approx);
-        let width: f32 = svg
-            .split("width=\"")
-            .nth(1)
-            .and_then(|w| w.split('"').next())
-            .unwrap()
-            .parse()
-            .unwrap();
-        let shift = MARGIN - drawn_bounds(&d, &out, &mut approx).x;
-        let right = label.x + shift + Approx.width(&d.messages[0].label, 12.0) / 2.0;
-        assert!(right <= width, "label ends at {right}, canvas {width}");
-    }
-
-    #[test]
-    fn a_toned_node_is_the_card_tinted_and_a_hollow_head_is_not_crossed() {
-        let d = parse::mermaid::parse("classDiagram\n Animal <|-- Duck").unwrap();
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let svg = svg(&d, &out, &Colors::dark(), "Inter", &[], &mut approx);
-        assert_eq!(mix("#000000", "#ffffff", 0.5), "#808080");
-        let mut toned = parse::mermaid::parse("flowchart LR\n a --> b").unwrap();
-        toned.nodes[0].tone = Some(Tone::Accent);
-        let laid = layout(&toned, &Approx, &Options::default(), None);
-        let dark = Colors::dark();
-        let tinted = svg_of(&toned, &laid, &dark);
-        let fill = format!("fill=\"{}\"", mix(&dark.card, &dark.accent, 0.14));
-        assert!(tinted.contains(&fill), "{tinted}");
-        assert!(!tinted.contains(&format!("{}24", dark.accent)), "{tinted}");
-        assert_eq!(mix("#1c1c1f", "not a color", 0.5), "#1c1c1f");
-        // The line ends a head's length short of its tip.
-        let route = out.edges.values().next().unwrap();
-        let tip = route.points[0];
-        let path = svg.split("<path d=\"M").nth(1).unwrap();
-        let xy: Vec<f32> = path
-            .split(' ')
-            .next()
-            .unwrap()
-            .split(',')
-            .map(|v| v.parse().unwrap())
-            .collect();
-        let shift = MARGIN - drawn_bounds(&d, &out, &mut approx).x;
-        let shift_y = MARGIN - drawn_bounds(&d, &out, &mut approx).y;
-        let gap = Point::new(xy[0], xy[1]).distance(Point::new(tip.x + shift, tip.y + shift_y));
-        assert!(gap > 5.0, "the line stops short of the triangle: {gap}");
-    }
-
-    #[test]
-    fn a_participant_named_only_in_a_message_has_its_header() {
-        let mut d = parse::mermaid::parse("sequenceDiagram\n Alice->>Bob: hi").unwrap();
-        d.nodes.clear();
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let svg = svg_of(&d, &out, &Colors::light());
-        assert!(svg.contains(">Alice<") && svg.contains(">Bob<"), "{svg}");
-    }
-
-    #[test]
-    fn a_long_group_title_is_cut_to_its_group() {
-        let mut d = parse::mermaid::parse("flowchart LR\n subgraph g [x]\n a\n end").unwrap();
-        d.groups[0].label = "a group title far longer than the group it names".into();
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let room = out.groups["g"].w - 20.0;
-        let svg = svg_of(&d, &out, &Colors::light());
-        let title = svg
-            .split("font-size=\"11\" font-weight=\"500\">")
-            .nth(1)
-            .and_then(|t| t.split('<').next())
-            .unwrap();
-        assert!(
-            title.ends_with('…') && Approx.width(title, 11.0) <= room,
-            "{title}"
-        );
-    }
-
-    fn svg_of(d: &Diagram, out: &Layout, colors: &Colors) -> String {
-        svg(d, out, colors, "Inter", &[], &mut approx)
-    }
-
-    fn approx(text: &str, size: f32) -> f32 {
-        Approx.width(text, size)
-    }
-
-    #[test]
-    fn a_dark_fill_gets_light_text_and_a_light_fill_dark() {
-        let mut d = parse::mermaid::parse("flowchart LR\n a[Night] --> b[Day]").unwrap();
-        d.nodes[0].fill = Some("#18181b".into());
-        d.nodes[1].fill = Some("#fde68a".into());
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let svg = svg(&d, &out, &Colors::light(), "Inter", &[], &mut approx);
-        assert!(
-            svg.contains(r##"fill="#f5f5f5" font-size="14""##) && svg.contains(">Night<"),
-            "{svg}"
-        );
-        assert!(svg.contains(r##"fill="#1f1f1f" font-size="14""##), "{svg}");
-    }
-
-    #[test]
-    fn a_plain_text_node_keeps_its_whole_label() {
-        let d = parse::dot::parse("digraph { a [shape=plaintext, label=\"Plain text label\"] }")
-            .unwrap();
-        assert_eq!(d.nodes[0].kind, NodeKind::Text);
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let svg = svg(&d, &out, &Colors::light(), "Inter", &[], &mut approx);
-        assert!(svg.contains(">Plain text label<"), "{svg}");
-        assert!(!svg.contains('…'), "{svg}");
-    }
-
-    #[test]
-    fn a_long_label_wraps_inside_its_box_and_a_longer_one_is_cut() {
-        let mut d = parse::mermaid::parse("flowchart LR\n a[x] --> b[y]").unwrap();
-        d.nodes[0].label = "one two three four five six".into();
-        d.nodes[0].at = Some(Rect::new(0.0, 0.0, 120.0, 80.0));
-        d.nodes[1].label = "word ".repeat(40);
-        d.nodes[1].at = Some(Rect::new(200.0, 0.0, 120.0, 60.0));
-        let out = layout(&d, &Approx, &Options::default(), None);
-        let svg = svg(&d, &out, &Colors::light(), "Inter", &[], &mut approx);
-        let lines: Vec<(&str, f32)> = svg
-            .split("<text ")
-            .skip(1)
-            .map(|t| {
-                let size = t.split("font-size=\"").nth(1).unwrap();
-                let size = size.split('"').next().unwrap().parse().unwrap();
-                let words = t.split('>').nth(1).unwrap();
-                (words.trim_end_matches("</text"), size)
-            })
-            .collect();
-        assert!(lines.len() > 3, "wrapped onto lines: {lines:?}");
-        for (line, size) in &lines {
-            assert!(Approx.width(line, *size) <= 108.0 + 0.01, "{line:?} fits");
-        }
-        assert!(lines.iter().any(|(l, _)| l.ends_with('…')), "{lines:?}");
-    }
-}
+mod tests;
