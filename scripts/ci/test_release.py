@@ -182,7 +182,7 @@ class Workflow(unittest.TestCase):
         for workflow, first, audits in ((self.RELEASE, "validate", True), (self.APPS, "plan", True),
                                         (self.PRODUCT, "validate", False), (self.APP, "check", False)):
             starts = [name for name in re.findall(r"(?m)^  ([\w-]+):$", workflow.split("\njobs:\n")[1])
-                      if "\n    needs:" not in self.job(workflow, name)]
+                      if not re.search(r"(?m)^    needs:", self.job(workflow, name))]
             self.assertEqual(starts, [first])
             job = self.job(workflow, first)
             for guard in ("github.ref == 'refs/heads/main'", "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
