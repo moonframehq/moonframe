@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads what your coding agents said on this computer"
+description = "What your agents and their sub-agents say to each other, and the last 24 hours played again"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"messages-square","ink":"muted-foreground"}},{"bar":{"width":0.31,"ink":"muted-foreground/70"}},{"icon":{"name":"arrow-right","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/40"}}]]},{"lines":[[{"icon":{"name":"rocket","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"check","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/70"}}]]}]}'
+title       = "Agent Talk"

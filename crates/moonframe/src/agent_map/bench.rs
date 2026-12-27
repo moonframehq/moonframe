@@ -144,3 +144,85 @@ fn frames() {
         println!("{count:>6} still     {idle}\n       zooming   {zoom}\n       scrubbing {scrub}");
     }
 }
+
+/// `count` messages of a day between the user, forty chats and three
+/// sub-agents of each, in every group.
+fn talk(count: usize) -> moonframe_agent_map::Talk {
+    let agent = |id: String, parent: Option<String>| {
+        serde_json::json!({
+            "id": id, "app": "claude", "name": format!("Look into {id}"), "parent": parent,
+            "folder": "/work", "since": null,
+        })
+    };
+    let agents: Vec<_> = (0..40)
+        .flat_map(|chat| {
+            let own = move |n| agent(format!("{chat}/{n}"), Some(chat.to_string()));
+            std::iter::once(agent(chat.to_string(), None)).chain((0..3).map(own))
+        })
+        .collect();
+    let day = 86_400_000;
+    let messages: Vec<_> = (0..count)
+        .map(|n| {
+            let chat = serde_json::json!({ "agent": (n * 7 % 40).to_string() });
+            let helper = serde_json::json!({ "agent": format!("{}/{}", n * 7 % 40, n % 3) });
+            let (from, to, kind) = match n % 6 {
+                0 => ("user".into(), chat, serde_json::json!("prompt")),
+                1 => (chat, helper, serde_json::json!("task")),
+                2 => (helper, chat, serde_json::json!("answer")),
+                3 => (chat.clone(), chat, serde_json::json!("woken")),
+                4 => (chat, serde_json::json!({ "shared": "memory" }), serde_json::json!({ "shared": "read" })),
+                _ => (chat, "user".into(), serde_json::json!("reply")),
+            };
+            serde_json::json!({
+                "id": n.to_string(), "at": day * n / count, "from": from, "to": to, "kind": kind,
+                "words": { "said": { "text": format!("Message {n}: {}", "what was found there ".repeat(8)), "cut": true } },
+            })
+        })
+        .collect();
+    let written =
+        serde_json::json!({ "from": 0, "at": day, "agents": agents, "messages": messages });
+    moonframe_agent_map::Talk::read(&written.to_string()).expect("a day")
+}
+
+/// What a frame of the list costs, with a sequence beside it:
+///
+///   cargo test --release -p moonframe --features capture,agent-map agent_map::bench::talk_frames -- --ignored --nocapture
+#[test]
+#[ignore = "a benchmark: run it with --ignored in release"]
+fn talk_frames() {
+    use moonframe_agent_map::view::TalkView;
+    let mut cx = HeadlessAppContext::with_platform(
+        crate::render_entry::window::text_system(),
+        Arc::new(crate::assets::Assets::new(None)),
+        gpui_platform_capture::current_headless_renderer,
+    );
+    cx.update(gpui_kit::init);
+    println!("ms a frame, median / 95th of 100, against 8.33");
+    for count in [600, 5000] {
+        let mut view = None;
+        cx.open_window(size(px(1100.0), px(850.0)), |_, cx| {
+            let made = cx.new(TalkView::new);
+            view = Some(made.clone());
+            made
+        })
+        .expect("a headless window");
+        let view = view.expect("the view");
+        let talk = talk(count);
+        cx.update(|cx| view.update(cx, |view, cx| view.set_talk(Arc::new(talk), cx)));
+        cx.run_until_parked();
+        let mut time = |step: &dyn Fn(&mut TalkView, usize, &mut gpui_kit::Context<TalkView>)| {
+            let runs: Vec<(Duration, Duration)> = (0..100)
+                .map(|n| {
+                    let (start, before) = (Instant::now(), worked());
+                    cx.update(|cx| view.update(cx, |view, cx| step(view, n, cx)));
+                    (start.elapsed(), worked() - before)
+                })
+                .collect();
+            let (wall, busy) = runs.into_iter().unzip();
+            format!("{} (cpu {})", told(wall), told(busy))
+        };
+        let still = time(&|_, _, cx| cx.notify());
+        let scrub = time(&|view, n, cx| view.seek(864_000 * n as i64, cx));
+        println!("{count:>6} still     {still}\n       scrubbing {scrub}");
+    }
+}

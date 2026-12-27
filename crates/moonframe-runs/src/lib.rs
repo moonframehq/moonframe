@@ -8,7 +8,12 @@
 //! again: a map no one sees asks nothing, and so costs nothing. `{ look =
 //! false }` ends that.
 //!
-//! Titles and projects say much about a user, so only the mods in `[settings]
+//! `{ look = true, talk = true, days? }` answers what the agents said to each
+//! other instead, a day of it unless asked for more: `{ runs = { talk,
+//! messages } }`, `talk` being the parts `ui.agent_map` takes to show a list.
+//! Without it no words are kept.
+//!
+//! Titles, projects and words say much about a user, so only the mods in `[settings]
 //! readers` are answered and nothing is published but `{ available }`. Nothing
 //! read is written anywhere, and the logs are never changed.
 //!
@@ -19,6 +24,7 @@
 mod board;
 mod logs;
 mod project;
+mod said;
 mod turns;
 mod watch;
 // keep-sorted end
@@ -27,6 +33,7 @@ use {
     logs::Logs,
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, Origin, from_json, to_json},
+    said::Said,
     serde_json::{Value, json},
     std::{
         sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -38,6 +45,8 @@ use {
 
 /// The days read unless asked otherwise, and the most.
 const DAYS: i64 = 7;
+/// The days of messages.
+const TALK_DAYS: i64 = 1;
 const MOST_DAYS: i64 = 30;
 /// The least time between two notes that something changed: an agent at work
 /// writes many lines a second.
@@ -59,6 +68,8 @@ enum Heard {
         origin: Origin,
         from: String,
         days: i64,
+        /// It asks what was said, not when each worked.
+        talk: bool,
     },
     /// This mod looks no longer.
     Leave {
@@ -111,10 +122,20 @@ impl Native for Runs {
             return;
         }
         let heard = if look {
+            let talk = message["talk"].as_bool().unwrap_or(false);
+            let usual = if talk {
+                TALK_DAYS
+            } else {
+                DAYS
+            };
             Heard::Look {
                 origin: host.origin(),
                 from: from.to_owned(),
-                days: message["days"].as_i64().unwrap_or(DAYS).clamp(1, MOST_DAYS),
+                days: message["days"]
+                    .as_i64()
+                    .unwrap_or(usual)
+                    .clamp(1, MOST_DAYS),
+                talk,
             }
         } else {
             Heard::Leave {
@@ -151,6 +172,7 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
     // Watched only once someone looked.
     let mut watch: Option<Watch> = None;
     let mut lookers: Vec<Looker> = Vec::new();
+    let mut said = Said::default();
     let mut stale = 0_u64;
     let mut looked = Instant::now();
     let mut working = false;
@@ -182,7 +204,12 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
             Some(Heard::Leave { origin, from }) => {
                 lookers.retain(|looker| looker.name != from || looker.origin != origin);
             },
-            Some(Heard::Look { origin, from, days }) => {
+            Some(Heard::Look {
+                origin,
+                from,
+                days,
+                talk,
+            }) => {
                 if watch.is_none() {
                     watch = Watch::new(&logs.roots(), changes.clone());
                 }
@@ -191,17 +218,21 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
                     watch.follow();
                 }
                 let now = now();
-                logs.read(now - days * 86_400_000);
-                let made = board::write(&logs, now, days);
-                working = made.working;
+                let told = if talk {
+                    let told = said.write(&mut logs, now, days);
+                    json!({ "runs": { "talk": parts(&told.text), "messages": told.messages } })
+                } else {
+                    logs.read(now - days * 86_400_000);
+                    let made = board::write(&logs, now, days);
+                    working = made.working;
+                    json!({ "runs": { "board": parts(&made.text), "sessions": made.sessions } })
+                };
                 looked = Instant::now();
                 lookers.retain(|looker| looker.name != from || looker.origin != origin);
                 // What was due is on this one's board, and news to the others.
                 if due.take().is_some() {
                     tell(host, &mut lookers, &mut stale);
                 }
-                let parts = parts(&made.text);
-                let told = json!({ "runs": { "board": parts, "sessions": made.sessions } });
                 send(host, origin, &from, &told);
                 lookers.push(Looker {
                     origin,

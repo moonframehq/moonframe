@@ -12,6 +12,7 @@ use {
 // keep-sorted start
 mod accessible_names;
 mod agent_chat;
+mod agent_talk_plugin;
 mod agents;
 mod app_icons;
 mod app_panes;

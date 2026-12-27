@@ -59,3 +59,120 @@ fn it_asks_only_while_drawn_and_tells_what_it_shows(cx: &mut TestAppContext) {
     window.click_at(middle);
     assert!(window.log().contains("selected one"), "{}", window.log());
 }
+
+/// A shell that gives the list a day of three messages, and logs what it says.
+const TALK: &str = r#"
+local DAY = [=[{"from":0,"at":7200000,
+	"agents":[{"id":"a","app":"claude","name":"Mail search","parent":null,"folder":null,"since":null}],
+	"messages":[
+		{"id":"1","at":600000,"from":"user","to":{"agent":"a"},"kind":"prompt","words":{"said":{"text":"Why is it slow?","cut":false}}},
+		{"id":"2","at":660000,"from":{"agent":"a"},"to":{"agent":"a"},"kind":"woken","words":"silent"},
+		{"id":"3","at":720000,"from":{"agent":"a"},"to":"user","kind":"reply","words":{"said":{"text":"Fixed.","cut":false}}}]}]=]
+return mod {
+	init = function() return { log = "", stale = 1, hidden = {} } end,
+	update = function(state, msg)
+		if msg == "give" then state.talk = DAY
+		elseif msg.look then logged(state, "look " .. msg.look)
+		elseif msg.hidden then
+			state.hidden = msg.hidden
+			logged(state, "hidden " .. table.concat(msg.hidden, "+") .. ".")
+		end
+		return state
+	end,
+	view = function(state)
+		return shell(state, ui.column { class = "slot", grow = true,
+			ui.agent_map { id = "talk", show = "list", talk = state.talk, hidden = state.hidden, stale = state.stale } })
+	end,
+}"#;
+
+#[gpui_kit::test]
+fn the_list_shows_each_message_until_its_kind_is_hidden(cx: &mut TestAppContext) {
+    let mut views = Registry::default();
+    crate::agent_map::register(&mut views);
+    let mut window = open_with(cx, folder(TALK), views);
+    assert_eq!(window.log().matches("look 1").count(), 1);
+    assert!(!window.shows("agent-talk-row-0"));
+    say(&mut window, "give");
+    for row in ["agent-talk-row-0", "agent-talk-row-1", "agent-talk-row-2"] {
+        assert!(window.shows(row), "no {row}");
+    }
+    // The newest is on top.
+    let top = |window: &mut Window, row| window.bounds(row).top();
+    assert!(top(&mut window, "agent-talk-row-2") < top(&mut window, "agent-talk-row-0"));
+    let own = window.bounds("agent-talk-Wake-ups").center();
+    window.click_at(own);
+    assert!(window.log().contains("hidden own."), "{}", window.log());
+    assert!(!window.shows("agent-talk-row-2"));
+    // The start of the timeline is before the first message.
+    let track = window.bounds("agent-talk-track");
+    window.click_at(point(track.left() + px(2.0), track.center().y));
+    assert!(!window.shows("agent-talk-row-0"));
+}
+
+/// Sixty messages to scroll through, and one more once told so.
+const MORE: &str = r#"
+local function day(count)
+	local said = {}
+	for at = 1, count do
+		table.insert(said, `\{"id":"{at}","at":{at * 60000},"from":"user","to":\{"agent":"a"},"kind":"prompt","words":"silent"}`)
+	end
+	return `\{"from":0,"at":7200000,"agents":[],"messages":[{table.concat(said, ",")}]}`
+end
+return mod {
+	init = function() return { log = "", count = 60 } end,
+	update = function(state, msg)
+		if msg == "more" then state.count += 1 end
+		return state
+	end,
+	view = function(state)
+		return shell(state, ui.column { class = "slot", grow = true,
+			ui.agent_map { id = "talk", show = "list", talk = day(state.count) } })
+	end,
+}"#;
+
+#[gpui_kit::test]
+fn a_new_message_does_not_move_what_is_read(cx: &mut TestAppContext) {
+    let mut views = Registry::default();
+    crate::agent_map::register(&mut views);
+    let mut window = open_with(cx, folder(MORE), views);
+    window.settle();
+    let row = "agent-talk-row-40";
+    let over = window.bounds("agent-talk-row-58").center();
+    window.cx.simulate_event(ScrollEvent {
+        position: over,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-500.0))),
+        ..Default::default()
+    });
+    window.settle();
+    let before = window.bounds(row).top();
+    say(&mut window, "more");
+    assert_eq!(window.bounds(row).top(), before);
+}
+
+#[gpui_kit::test]
+fn played_the_day_comes_back_message_by_message(cx: &mut TestAppContext) {
+    let mut views = Registry::default();
+    crate::agent_map::register(&mut views);
+    let mut window = open_with(cx, folder(TALK), views);
+    say(&mut window, "give");
+    window.click("agent-talk-play");
+    assert!(!window.shows("agent-talk-row-0"), "it begins at the start");
+    let mut seen = Vec::new();
+    // It plays by the clock on the wall: under four seconds for three messages.
+    let started = std::time::Instant::now();
+    while seen.len() < 3 && started.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        window
+            .cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        window.settle();
+        for row in ["agent-talk-row-0", "agent-talk-row-1", "agent-talk-row-2"] {
+            if !seen.contains(&row) && window.shows(row) {
+                seen.push(row);
+            }
+        }
+    }
+    let order = ["agent-talk-row-0", "agent-talk-row-1", "agent-talk-row-2"];
+    assert_eq!(seen, order);
+}

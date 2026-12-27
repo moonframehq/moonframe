@@ -7,7 +7,10 @@
 mod input;
 mod paint;
 mod scene;
+mod talk;
 // keep-sorted end
+
+pub use talk::{TalkEvent, TalkView};
 
 use {
     crate::{

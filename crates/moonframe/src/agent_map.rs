@@ -8,6 +8,11 @@
 //! `types/moonframe.d.luau`. `stale` is for a provider that says when it has
 //! more: the view sends `{ look = stale }` once for each new one, and only
 //! while it is drawn, so a map no one sees asks for nothing.
+//!
+//! With `show = "list"` it is what the agents said to each other instead
+//! ([`talk`]).
+
+mod talk;
 
 #[cfg(all(test, unix, feature = "capture"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -23,6 +28,7 @@ use {
     },
     moonframe_core::Data,
     std::sync::Arc,
+    talk::TalkHost,
 };
 
 /// Registers the view as `agent_map`, which `ui.agent_map` names.
@@ -43,6 +49,9 @@ pub(crate) struct AgentMapHost {
     stale: Option<Data>,
     selected: Data,
     playing: Option<bool>,
+    /// What shows instead of the map, once `show` asked for it.
+    talk: Option<Entity<TalkHost>>,
+    listed: bool,
     _events: Subscription,
 }
 
@@ -71,6 +80,8 @@ impl AgentMapHost {
             stale: None,
             selected: Data::Nil,
             playing: None,
+            talk: None,
+            listed: false,
             _events: events,
         };
         host.set_props(init.props(), cx);
@@ -78,10 +89,8 @@ impl AgentMapHost {
     }
 
     fn read(&mut self, data: &Data, cx: &mut Context<Self>) {
-        let text = match data {
-            Data::String(text) => text.clone(),
-            Data::List(parts) => parts.iter().filter_map(Data::as_str).collect(),
-            _ => return,
+        let Some(text) = text(data) else {
+            return;
         };
         let read = cx.background_spawn(async move { Board::read(&text) });
         self.reading = Some(cx.spawn(async move |host, cx| {
@@ -104,16 +113,24 @@ impl AgentMapHost {
 impl HostView for AgentMapHost {
     fn set_props(&mut self, props: &Data, cx: &mut Context<Self>) {
         let get = |key: &str| props.get(key).cloned().unwrap_or(Data::Nil);
-        let data = get("data");
-        if data != self.data {
-            self.read(&data, cx);
-            self.data = data;
-        }
         let stale = get("stale");
         if stale != Data::Nil && self.stale.as_ref() != Some(&stale) {
             self.messenger
                 .send(Data::map([("look".to_owned(), stale.clone())]));
             self.stale = Some(stale);
+        }
+        self.listed = get("show").as_str() == Some("list");
+        if self.listed {
+            let messenger = &self.messenger;
+            let talk = self
+                .talk
+                .get_or_insert_with(|| TalkHost::new(messenger.clone(), cx));
+            return talk.update(cx, |talk, cx| talk.set_props(props, cx));
+        }
+        let data = get("data");
+        if data != self.data {
+            self.read(&data, cx);
+            self.data = data;
         }
         let selected = get("selected");
         let picked = (selected != self.selected).then(|| selected.as_str().map(str::to_owned));
@@ -158,8 +175,16 @@ impl HostView for AgentMapHost {
 
 impl Render for AgentMapHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let talk = self.talk.as_ref().filter(|_| self.listed);
+        let (view, problem) = match talk {
+            Some(talk) => {
+                let talk = talk.read(cx);
+                (AnyView::from(talk.view.clone()), talk.problem.clone())
+            },
+            None => (AnyView::from(self.view.clone()), self.problem.clone()),
+        };
         let theme = cx.theme();
-        let problem = self.problem.clone().map(|problem| {
+        let problem = problem.map(|problem| {
             div()
                 .absolute()
                 .top_2()
@@ -168,11 +193,16 @@ impl Render for AgentMapHost {
                 .text_color(theme.danger)
                 .child(problem)
         });
-        div()
-            .relative()
-            .size_full()
-            .child(self.view.clone())
-            .children(problem)
+        div().relative().size_full().child(view).children(problem)
+    }
+}
+
+/// Text as a mod gives it: whole, or its parts in a list.
+fn text(data: &Data) -> Option<String> {
+    match data {
+        Data::String(text) => Some(text.clone()),
+        Data::List(parts) => Some(parts.iter().filter_map(Data::as_str).collect()),
+        _ => None,
     }
 }
 

@@ -6875,7 +6875,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -9040,6 +9040,7 @@ version = "1.11.0"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "moonkit-agent-talk",
  "serde",
  "serde_json",
 ]
@@ -9709,6 +9710,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-past",
  "moonframe-providers",
+ "moonkit-agent-talk",
  "notify",
  "serde",
  "serde_json",
@@ -9876,14 +9878,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-agent-talk"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2#3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2"
+dependencies = [
+ "chrono",
+ "moonkit-time",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=695743f35380fc69428b86acf486eb2b17a0484f#695743f35380fc69428b86acf486eb2b17a0484f"
+source = "git+https://github.com/moonframehq/moonkit?rev=3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2#3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "moonkit-time",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-time"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2#3b7010cf2cdb2bac3a64b5e2d9dd10dc4ab2dfe2"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -15471,7 +15493,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

@@ -3122,10 +3122,23 @@ export type DiagramProps = {
 -- thousands. The mod hears `{ now = AgentMapNow }` (as the data, a pick or the
 -- playhead change, at most five times a second while that moves), `{ selected
 -- = id | false }` and `{ playing = boolean }`.
+-- With `show = "list"` it is what the agents, their sub-agents and the user
+-- said to each other: a table, one chat as a sequence, filters, and a bar that
+-- plays the day again. It takes `talk`, `hidden` and `stale` alone, and the
+-- mod hears `{ hidden = { string } }` when the user changes the filters.
 export type AgentMapProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
+	-- "map" unless given.
+	show: ("map" | "list")?,
+	-- For the list: what `provider:runs` answers to `{ look = true, talk =
+	-- true }`, JSON text or its parts.
+	talk: string | { string } | nil,
+	-- The kinds the list leaves out: "talk", "control", "chats", "shared",
+	-- "own" (an agent woken by its own command), and "you" for all that is
+	-- from or to the user.
+	hidden: { string }?,
 	-- JSON text, or its parts in a list when it is over 1 MiB: `{ from, at,
 	-- agents, links }`. `from` and `at` are milliseconds since 1970, and all
 	-- other times seconds after `from`. An agent is `{ id, parent, title,

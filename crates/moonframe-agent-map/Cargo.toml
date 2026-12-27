@@ -17,7 +17,8 @@ default = ["view"]
 view = ["dep:gpui-kit"]
 
 [dependencies]
-chrono.workspace     = true
-gpui-kit             = { optional = true, workspace = true }
-serde.workspace      = true
-serde_json.workspace = true
+chrono.workspace             = true
+gpui-kit                     = { optional = true, workspace = true }
+moonkit-agent-talk.workspace = true
+serde.workspace              = true
+serde_json.workspace         = true

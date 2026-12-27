@@ -59,6 +59,7 @@ fn a_look_leaves_no_other_window_with_an_old_map() {
             origin: Origin::from(Some(window)),
             from: "agents".to_owned(),
             days: 7,
+            talk: false,
         };
         inbox.send(look).unwrap();
     };

@@ -7,14 +7,21 @@
 //! them with GPUI. Everything that moves with the pointer or the playhead
 //! happens here, so the Luau that shows a map runs only for what it shows
 //! beside it.
+//!
+//! [`talk`] is the other half: what the agents, their sub-agents and the user
+//! said to each other, as [`view::TalkView`] lists and replays it.
 
 // keep-sorted start
 pub mod board;
 pub mod layout;
 pub mod summary;
+pub mod talk;
 pub mod time;
 #[cfg(feature = "view")]
 pub mod view;
 // keep-sorted end
 
-pub use board::{Agent, Board, Group};
+pub use {
+    board::{Agent, Board, Group},
+    talk::Talk,
+};
