@@ -207,10 +207,19 @@ impl Agreed {
 
     /// Whether what was read `ahead` is what was agreed to, byte for byte.
     fn holds(&self, ahead: &Ahead) -> bool {
-        let files = ahead.windows.iter().flat_map(|(_, files)| files.texts());
-        let manifests = ahead.providers.texts();
-        let manifests = manifests.map(|(path, text)| (path, Some(text)));
-        (files.chain(manifests)).all(|(path, text)| self.files.holds(path, text))
+        // Windows opened from elsewhere are watched, and load as their files
+        // are saved, whatever an agent asks.
+        let holds = |roots: &Roots, path: &Path, text: Option<&[u8]>| {
+            let mut entries = roots.external_entries().values();
+            let alone = entries.any(|entry| entry.loads_from(path));
+            self.files.holds(path, text, alone)
+        };
+        let windows = ahead
+            .windows
+            .iter()
+            .all(|(_, files)| (files.texts()).all(|(path, text)| holds(files.roots(), path, text)));
+        let found = &ahead.providers;
+        windows && (found.texts()).all(|(path, text)| holds(found.roots(), path, Some(text)))
     }
 }
 

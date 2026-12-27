@@ -40,6 +40,7 @@ fn says(folder: &Path, main: &str) {
 
 struct Session {
     windows: Windows,
+    entries: Entries,
     app: Entity<MoonframeApp>,
     folders: Folders,
     _dirs: [tempfile::TempDir; 3],
@@ -61,6 +62,7 @@ fn start(shell: &str, cx: &mut TestAppContext) -> Session {
         bundled: None,
     };
     let windows = Windows::default();
+    let entries = Entries::default();
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::actions::bind_keys(cx);
@@ -70,7 +72,7 @@ fn start(shell: &str, cx: &mut TestAppContext) -> Session {
             Natives::default(),
             Launch {
                 view_diagnostics: None,
-                entries: Entries::default(),
+                entries: entries.clone(),
                 providers: Default::default(),
                 folders: folders.clone(),
                 backends: Arc::new(Backends::for_app("e2e")),
@@ -87,6 +89,7 @@ fn start(shell: &str, cx: &mut TestAppContext) -> Session {
     let app = cx.update(|cx| main_windows(cx).pop().unwrap());
     Session {
         windows,
+        entries,
         app,
         folders,
         _dirs: [dir, user, plugin],
@@ -229,6 +232,58 @@ fn an_app_that_does_not_say_so_keeps_its_plugins_to_the_user(cx: &mut TestAppCon
     let (told, _) = session.run(cx, "turn_off", "Yes");
     assert!(told["error"].is_string(), "{told}");
     assert!(session.runs(cx));
+}
+
+/// Words, and windows opened from other folders, are read with the plugins,
+/// and are no part of what the user is asked about.
+#[gpui_kit::test]
+fn words_and_windows_from_elsewhere_keep_no_plugin_from_loading(cx: &mut TestAppContext) {
+    let session = start(ALLOWS, cx);
+    let words = session._dirs[1].path().join("locales/fr");
+    fs::create_dir_all(&words).unwrap();
+    fs::write(words.join("app.ftl"), "hello = Bonjour").unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = elsewhere.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "main.luau",
+        r#"return mod { region = "right", view = function() return use "own" {} end }"#,
+    );
+    write(
+        "components/own.luau",
+        "return component { build = function() return ui.text 'hi' end }",
+    );
+    write("style.luau", "return style { rules = {} }");
+    session
+        .entries
+        .add_received("trip", elsewhere.path())
+        .unwrap();
+    session
+        .entries
+        .add_root("acme", elsewhere.path(), Default::default())
+        .unwrap();
+    session
+        .entries
+        .add_entry("acme", "notes", elsewhere.path())
+        .unwrap();
+    write(
+        "provider/provider.toml",
+        "kind = 'static'\nfile = 'a.json'\n",
+    );
+    write("provider/a.json", "{}");
+    cx.run_until_parked();
+    for command in ["reload", "turn_off", "turn_on"] {
+        let (told, _) = session.run(cx, command, "Yes");
+        assert!(told["text"].is_string(), "{command}: {told}");
+    }
+    assert!(session.runs(cx));
+    let trip = |app: &MoonframeApp, _: &gpui_kit::App| {
+        app.workspace.slot("received:trip").is_some() && app.workspace.slot("acme:notes").is_some()
+    };
+    assert!(session.app.read_with(cx, trip));
 }
 
 /// Loading one plugin reads them all, so a change to one that runs programs

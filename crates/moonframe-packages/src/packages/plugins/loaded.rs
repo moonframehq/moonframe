@@ -183,21 +183,24 @@ impl Loaded {
     }
 
     /// Whether `bytes`, read from `path` to be loaded, are what it holds here;
-    /// none, if nothing was there to read.
-    /// Words, looks and chats' windows are not told.
-    pub fn holds(&self, path: &Path, bytes: Option<&[u8]>) -> bool {
+    /// none, if nothing was there to read. Not told: words, looks and chats'
+    /// windows, nor what is not read here and `loads_alone`, with no agent's
+    /// asking.
+    pub fn holds(&self, path: &Path, bytes: Option<&[u8]>, loads_alone: bool) -> bool {
         let real = path.canonicalize();
         let known = real.ok().and_then(|real| self.files.get(&real));
         if let Some(known) = known {
             return bytes.is_some_and(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)) == *known);
         }
-        if bytes.is_none() {
+        if bytes.is_none() || loads_alone {
             return true;
         }
         let mut names = path.iter().rev().skip(1).map(|name| name.to_string_lossy());
         let (within, above) = (names.next(), names.next());
         let within = within.as_deref().unwrap_or_default();
-        within == "locales"
+        let words = path.extension().is_some_and(|kind| kind == "ftl");
+        // `locales/<language>/<name>.ftl`, as the app looks for them.
+        words && above.as_deref() == Some("locales")
             || above.is_some_and(|above| above == "mods") && is_chats(within)
             || path.ends_with("style.luau") && !FOLDERS.contains(&within)
     }
@@ -541,15 +544,29 @@ mod tests {
         let (main, mine) = (write("main.luau"), write("mods/a/main.luau"));
         let loaded = Loaded::read(dir.path(), &[]).unwrap();
         for path in [&main, &mine] {
-            assert!(loaded.holds(path, Some(b"one")));
-            assert!(!loaded.holds(path, Some(b"two")) && !loaded.holds(path, None));
+            for alone in [false, true] {
+                assert!(loaded.holds(path, Some(b"one"), alone));
+                assert!(!loaded.holds(path, Some(b"two"), alone));
+                assert!(!loaded.holds(path, None, alone));
+            }
         }
         // One put there since, or in a package put there since.
-        for name in ["components/style.luau", "packages/x/mods/b/main.luau"] {
-            assert!(!loaded.holds(&write(name), Some(b"one")), "{name}");
+        for name in [
+            "components/style.luau",
+            "packages/x/mods/b/main.luau",
+            "locales/fr/main.luau",
+            "locales/mods/b/main.luau",
+        ] {
+            let path = write(name);
+            assert!(!loaded.holds(&path, Some(b"one"), false), "{name}");
+            assert!(loaded.holds(&path, Some(b"one"), true), "{name}");
         }
-        for name in ["style.luau", "locales/fr.toml", "mods/window-1/main.luau"] {
-            assert!(loaded.holds(&write(name), Some(b"one")), "{name}");
+        for name in [
+            "style.luau",
+            "locales/fr/app.ftl",
+            "mods/window-1/main.luau",
+        ] {
+            assert!(loaded.holds(&write(name), Some(b"one"), false), "{name}");
         }
     }
 
