@@ -8,7 +8,7 @@ local dialog = use "dialog"
 local icon_button = use "icon-button"
 local settings_row = use "settings-row"
 
-type Place = { id: string, name: string, path: string, state: "missing" | "installed" | "yours", changed: boolean? }
+type Place = { id: string, name: string, path: string, state: "missing" | "installed" | "yours", changed: boolean?, edited: string? }
 
 type Props = { id: string?, skill: any }
 
@@ -123,9 +123,9 @@ return component {
 		for _, place in places do
 			changed = changed or place.changed == true
 			table.insert(lines, line(place, state))
-		end
-		if skill.saved then
-			table.insert(lines, ui.text { `Your edited copy is in {skill.saved}`, size = "small", tone = "muted", wrap = true })
+			if place.edited then
+				table.insert(lines, ui.text { `What you had edited is in {place.edited}`, size = "small", tone = "muted", wrap = true })
+			end
 		end
 		if skill.error then
 			table.insert(lines, ui.text { skill.error, size = "small", tone = "danger", wrap = true })

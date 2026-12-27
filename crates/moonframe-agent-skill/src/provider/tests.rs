@@ -43,7 +43,6 @@ impl Rig {
             answered: Some(at("state/answered")),
             lock: Some(at("state/lock")),
             keeps: Some(at("state/keeps")),
-            aside: Some(at("state/edited")),
         });
         let mut rig = Self {
             dir,
@@ -255,8 +254,13 @@ fn a_change_is_suggested_for_an_edited_copy() {
         assert_eq!(told(&rig), (false, false));
         assert_eq!(fs::read_to_string(&copy).unwrap(), "three");
     }
-    let saved = PathBuf::from(rig.last()["saved"].as_str().unwrap());
-    assert_eq!(fs::read_to_string(saved.join("SKILL.md")).unwrap(), "mine");
+    // Mods read this: it says nothing of whose home it is.
+    let edited = &rig.last()["places"][0]["edited"];
+    assert_eq!(*edited, "~/.claude/skills/.build.edited");
+    let saved = rig.at("home/.claude/skills/.build.edited/1/SKILL.md");
+    assert_eq!(fs::read_to_string(saved).unwrap(), "mine");
+    let home = rig.at("home").display().to_string();
+    assert!(!rig.last().to_string().contains(&home));
 }
 
 /// Only a copy that was the app's can be replaced.

@@ -54,8 +54,6 @@ struct Folders {
     lock: Option<PathBuf>,
     /// The digest of the skill for which the user kept a copy they edited.
     keeps: Option<PathBuf>,
-    /// Where copies they edited go when they take the app's instead.
-    aside: Option<PathBuf>,
 }
 
 impl Folders {
@@ -85,7 +83,6 @@ impl Folders {
             answered: Some(state.join(format!("{own}.answered"))),
             lock: Some(state.join("agent-skill.lock")),
             keeps: Some(state.join(format!("{own}.keeps"))),
-            aside: Some(state.join(format!("{own}-edited"))),
         }
     }
 
@@ -102,16 +99,6 @@ impl Folders {
             file.lock().map(|()| file)
         };
         open().map_err(|error: std::io::Error| format!("{}: {error}", path.display()))
-    }
-
-    /// Where the user's edited copy for the agents `id` goes: a name that
-    /// nothing has.
-    fn aside(&self, id: &str) -> Result<PathBuf, String> {
-        let folder = self.aside.as_ref().ok_or("no folder to keep it in")?;
-        (1..1000)
-            .map(|number| folder.join(format!("{id}-{number}")))
-            .find(|path| fs::symlink_metadata(path).is_err())
-            .ok_or_else(|| format!("{} is full", folder.display()))
     }
 
     fn answered(&self) -> bool {
@@ -142,8 +129,6 @@ struct AgentSkill {
     /// The skill's folder in the app, and its name.
     skill: Option<(PathBuf, String)>,
     error: Option<String>,
-    /// Where the copy that was replaced last went.
-    saved: Option<PathBuf>,
     /// Hears of a package being linked, until the offer is answered.
     watch: Option<Watch>,
 }
@@ -155,7 +140,6 @@ impl AgentSkill {
             writers: Mods::default(),
             skill: None,
             error: None,
-            saved: None,
             watch: None,
         }
     }
@@ -222,7 +206,7 @@ impl AgentSkill {
     }
 
     /// Does what `message` asks, and says whether it answers the offer.
-    fn act(&mut self, message: &Value) -> Result<bool, String> {
+    fn act(&self, message: &Value) -> Result<bool, String> {
         if message["look"] == true {
             return Ok(false);
         }
@@ -231,27 +215,14 @@ impl AgentSkill {
         }
         let _turn = self.folders.lock()?;
         if let Some(ids) = message["install"].as_array() {
-            // One that fails does not keep the others from it.
-            let mut problems = Vec::new();
-            for id in ids {
-                let done = self.named(id).and_then(|target| self.install(&target));
-                problems.extend(done.err());
-            }
-            return if problems.is_empty() {
-                Ok(true)
-            } else {
-                Err(problems.join("\n"))
-            };
+            return each(ids, |id| self.install(&self.named(id)?));
         }
         if message["keep"] == true {
             self.keep()?;
             return Ok(true);
         }
         if let Some(ids) = message["replace"].as_array() {
-            for id in ids {
-                self.replace(id)?;
-            }
-            return Ok(true);
+            return each(ids, |id| self.replace(id));
         }
         if !message["remove"].is_null() {
             copy::remove(&self.named(&message["remove"])?)?;
@@ -261,16 +232,12 @@ impl AgentSkill {
     }
 
     /// The user takes the app's skill over the copy they edited.
-    fn replace(&mut self, id: &Value) -> Result<(), String> {
+    fn replace(&self, id: &Value) -> Result<(), String> {
         let target = self.named(id)?;
         let Some((source, _)) = &self.skill else {
             return Err("this build has no skill for agents".to_owned());
         };
-        let aside = self.folders.aside(id.as_str().unwrap_or_default())?;
-        if copy::replace(source, &target, env!("CARGO_PKG_VERSION"), &aside)? {
-            self.saved = Some(aside);
-        }
-        Ok(())
+        copy::replace(source, &target, env!("CARGO_PKG_VERSION"))
     }
 
     /// The user keeps what they edited, until the app's skill changes again.
@@ -328,9 +295,12 @@ impl AgentSkill {
                 let changed = state == "yours" && self.changed(&target);
                 behind |= changed;
                 let (_, name) = self.skill.as_ref()?;
+                let edited = copy::edited(&target).ok().filter(|folder| folder.is_dir());
+                let edited = edited.as_deref().and_then(Path::file_name);
+                let edited = edited.map(|own| format!("~/{}/{}", place.folder, own.display()));
                 Some(json!({
                     "id": place.id, "name": place.name, "state": state,
-                    "changed": changed,
+                    "changed": changed, "edited": edited,
                     "path": format!("~/{}/{name}", place.folder),
                 }))
             })
@@ -341,10 +311,19 @@ impl AgentSkill {
             "offer": available && missing && !self.folders.answered() && self.folders.made(),
             "update": behind && !self.keeps(),
             "places": places,
-            "saved": self.saved,
             "error": self.error,
         })
     }
+}
+
+/// Does `act` for each of `ids`: one that fails does not keep the others from
+/// it. Done, they answer the offer.
+fn each(ids: &[Value], act: impl Fn(&Value) -> Result<(), String>) -> Result<bool, String> {
+    let problems: Vec<String> = ids.iter().filter_map(|id| act(id).err()).collect();
+    if problems.is_empty() {
+        return Ok(true);
+    }
+    Err(problems.join("\n"))
 }
 
 /// Whether version `ours` comes after `theirs`. What can't be read does not.

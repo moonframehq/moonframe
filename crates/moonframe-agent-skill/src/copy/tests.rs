@@ -105,7 +105,11 @@ fn an_edit_saved_during_an_update_goes_back() {
     assert_eq!(find(&target), Found::Installed("1.2.0".to_owned()));
     fs::write(target.join("SKILL.md"), "mine").unwrap();
     for fresh in [Some(fresh.as_path()), None] {
-        assert!(swap(&target, fresh).unwrap_err().contains("left alone"));
+        assert!(
+            swap(&target, fresh, false)
+                .unwrap_err()
+                .contains("left alone")
+        );
         let text = fs::read_to_string(target.join("SKILL.md")).unwrap();
         assert_eq!(text, "mine");
         assert!(!aside(&target, OLD).exists());
@@ -120,11 +124,9 @@ fn an_edit_to_the_copy_moved_aside_is_kept() {
     let old = aside(&target, OLD);
     install(&source, &old, "1.2.0").unwrap();
     fs::write(old.join("SKILL.md"), "mine").unwrap();
-    assert!(discard(&old, &target).is_err());
-    for problem in [recover(&target), install(&source, &target, "1.4.0")] {
-        assert!(problem.unwrap_err().contains("changes of yours"));
-    }
-    assert_eq!(fs::read_to_string(old.join("SKILL.md")).unwrap(), "mine");
+    recover(&target).unwrap();
+    let saved = edited(&target).unwrap().join("1/SKILL.md");
+    assert_eq!(fs::read_to_string(saved).unwrap(), "mine");
     assert_eq!(find(&target), Found::Installed("1.3.0".to_owned()));
 }
 
@@ -168,4 +170,36 @@ fn a_working_folder_of_another_is_never_deleted() {
     fs::write(theirs.join("notes.md"), "mine").unwrap();
     install(&source, &target, "1.2.0").unwrap();
     assert!(theirs.join("notes.md").is_file());
+}
+
+/// Stopped at any point of a replacement, the user's copy is in its place or
+/// among the edited ones, and a skill is installed.
+#[test]
+fn a_replacement_that_is_stopped_is_finished_or_undone() {
+    let (_dir, source, target) = skill();
+    install(&source, &target, "1.2.0").unwrap();
+    fs::write(target.join("SKILL.md"), "mine").unwrap();
+    assert!(install(&source, &target, "1.3.0").is_err());
+    let text = |path: &Path| fs::read_to_string(path.join("SKILL.md")).unwrap();
+
+    // Before the new one is in place: undone.
+    fs::rename(&target, aside(&target, OLD)).unwrap();
+    recover(&target).unwrap();
+    assert_eq!(text(&target), "mine");
+    // After: finished.
+    fs::rename(&target, aside(&target, OLD)).unwrap();
+    install(&source, &source.with_file_name("fresh"), "1.3.0").unwrap();
+    fs::rename(source.with_file_name("fresh"), &target).unwrap();
+    recover(&target).unwrap();
+    assert_eq!(text(&target), "one");
+    let saved = edited(&target).unwrap();
+    assert_eq!(text(&saved.join("1")), "mine");
+
+    // Each one replaced keeps a place of its own.
+    fs::write(target.join("SKILL.md"), "mine too").unwrap();
+    replace(&source, &target, "1.3.0").unwrap();
+    assert_eq!(text(&target), "one");
+    assert_eq!(text(&saved.join("1")), "mine");
+    assert_eq!(text(&saved.join("2")), "mine too");
+    assert!(!work(&target).unwrap().exists());
 }

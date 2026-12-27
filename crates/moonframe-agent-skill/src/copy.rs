@@ -117,8 +117,18 @@ pub(crate) fn shipped(source: &Path) -> Result<String, String> {
 /// Like [`remove`] and [`recover`], one at a time for all processes of the
 /// app: the caller holds the lock.
 pub(crate) fn install(source: &Path, target: &Path, version: &str) -> Result<(), String> {
+    put(source, target, version, false)
+}
+
+/// The same over a copy the user edited, which moves whole to [`edited`]:
+/// nothing of it is deleted.
+pub(crate) fn replace(source: &Path, target: &Path, version: &str) -> Result<(), String> {
+    put(source, target, version, true)
+}
+
+fn put(source: &Path, target: &Path, version: &str, over_edits: bool) -> Result<(), String> {
     recover(target)?;
-    if find(target) == Found::Yours {
+    if stays(target, over_edits) {
         return Err(yours(target));
     }
     let files = files(source).map_err(at(source))?;
@@ -136,36 +146,14 @@ pub(crate) fn install(source: &Path, target: &Path, version: &str) -> Result<(),
     };
     let done = write()
         .map_err(at(target))
-        .and_then(|()| swap(target, Some(&fresh)));
+        .and_then(|()| swap(target, Some(&fresh), over_edits));
     finish(target).and(done)
 }
 
-/// Puts the skill where a copy the user edited is, which moves whole to
-/// `aside`: nothing of it is deleted. Says whether there was one to move.
-pub(crate) fn replace(
-    source: &Path,
-    target: &Path,
-    version: &str,
-    aside: &Path,
-) -> Result<bool, String> {
-    recover(target)?;
-    let edited = find(target) == Found::Yours;
-    if edited {
-        if mark(target).is_none() {
-            return Err(yours(target));
-        }
-        let parent = aside.parent().map_or(Ok(()), fs::create_dir_all);
-        parent
-            .and_then(|()| fs::rename(target, aside))
-            .map_err(at(aside))?;
-    }
-    if let Err(problem) = install(source, target, version) {
-        if edited {
-            fs::rename(aside, target).map_err(|_| kept(aside))?;
-        }
-        return Err(problem);
-    }
-    Ok(edited)
+/// Whether what is at `target` is not the app's to move: a copy the user
+/// edited, unless they said so (`over_edits`), or what never was the app's.
+fn stays(target: &Path, over_edits: bool) -> bool {
+    find(target) == Found::Yours && !(over_edits && mark(target).is_some())
 }
 
 /// Takes away the app's copy at `target`, never another.
@@ -177,13 +165,13 @@ pub(crate) fn remove(target: &Path) -> Result<(), String> {
         Found::Installed(_) => {},
     }
     prepare(target)?;
-    let done = swap(target, None);
+    let done = swap(target, None, false);
     finish(target).and(done)
 }
 
 /// Finishes what a run that was stopped left: the copy it had moved aside
 /// goes back if nothing took its place, and what it was writing or deleting
-/// goes away. A copy moved aside that the user changed is kept.
+/// goes away. A copy moved aside that the user changed goes to [`edited`].
 pub(crate) fn recover(target: &Path) -> Result<(), String> {
     if !working(target)? {
         return Ok(());
@@ -192,11 +180,10 @@ pub(crate) fn recover(target: &Path) -> Result<(), String> {
     match (find(&old), find(target)) {
         (Found::Missing, _) => {},
         (_, Found::Missing) => fs::rename(&old, target).map_err(at(target))?,
-        (Found::Installed(_), _) => {
+        _ => {
             clear(&beside(target, GONE)?)?;
             discard(&old, target)?;
         },
-        (Found::Yours, _) => return Err(kept(&old)),
     }
     finish(target)
 }
@@ -256,13 +243,13 @@ fn finish(target: &Path) -> Result<(), String> {
 /// Puts `fresh`, or nothing, where the app's copy at `target` is. The copy is
 /// moved aside whole, so an agent never reads half of it, and is looked at
 /// again there: an edit saved since the last look goes back with it.
-fn swap(target: &Path, fresh: Option<&Path>) -> Result<(), String> {
+fn swap(target: &Path, fresh: Option<&Path>, over_edits: bool) -> Result<(), String> {
     let old = beside(target, OLD)?;
     let had = match fs::rename(target, &old) {
         Err(error) if error.kind() == ErrorKind::NotFound => false,
         moved => moved.map(|()| true).map_err(at(target))?,
     };
-    if had && find(&old) == Found::Yours {
+    if had && stays(&old, over_edits) {
         fs::rename(&old, target).map_err(|_| kept(&old))?;
         return Err(yours(target));
     }
@@ -280,12 +267,18 @@ fn swap(target: &Path, fresh: Option<&Path>) -> Result<(), String> {
     discard(&old, target)
 }
 
-/// Deletes the app's copy that was moved aside to `old`, unless a program
-/// that still had a file of it open changed it there. It is
+/// Deletes the app's copy that was moved aside to `old`. One the user edited,
+/// maybe there through a file still open, goes to [`edited`] instead. It is
 /// moved first, so one deleted in part is not taken for an edited one.
 fn discard(old: &Path, target: &Path) -> Result<(), String> {
     if find(old) == Found::Yours {
-        return Err(kept(old));
+        let folder = edited(target)?;
+        fs::create_dir_all(&folder).map_err(at(&folder))?;
+        let free = (1..1000)
+            .map(|number| folder.join(number.to_string()))
+            .find(|path| fs::symlink_metadata(path).is_err())
+            .ok_or_else(|| kept(old))?;
+        return fs::rename(old, &free).map_err(at(&free));
     }
     let gone = beside(target, GONE)?;
     fs::rename(old, &gone).map_err(at(old))?;
@@ -330,10 +323,20 @@ const NOTE_TEXT: &str =
 /// The working folder: hidden beside `target`, as only a move on one disk is
 /// whole.
 fn work(target: &Path) -> Result<PathBuf, String> {
+    hidden(target, "app-work")
+}
+
+/// Where copies the user edited go, by number, once the app's took their
+/// place: a folder deeper than agents look for skills, on the same disk.
+pub(crate) fn edited(target: &Path) -> Result<PathBuf, String> {
+    hidden(target, "edited")
+}
+
+fn hidden(target: &Path, what: &str) -> Result<PathBuf, String> {
     let name = target
         .file_name()
         .ok_or_else(|| format!("{} has no name", target.display()))?;
-    Ok(target.with_file_name(format!(".{}.app-work", name.to_string_lossy())))
+    Ok(target.with_file_name(format!(".{}.{what}", name.to_string_lossy())))
 }
 
 fn beside(target: &Path, what: &str) -> Result<PathBuf, String> {
