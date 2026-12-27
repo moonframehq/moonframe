@@ -26,11 +26,13 @@ type Held = {
 	error: { text: string, later: boolean }?,
 	-- The rows of all pages that draw, nil once they changed.
 	flat: { any }?,
+	-- Those of them with diagrams.
+	cards: { any }?,
 }
 
--- What stands above the view's rows: elements, then rows, then one between
--- them and the view's.
-type Above = { count: number, head: { any }, rows: { any }, gap: any }
+-- What stands above the view's rows: elements, then rows (`cards` are those
+-- with diagrams), then one between them and the view's.
+type Above = { count: number, head: { any }, rows: { any }, cards: { any }, gap: any }
 
 -- About how many bytes of rows stay as another page is asked for, of the
 -- 8 MiB an instance may use: its memory is collected only once it has grown
@@ -291,16 +293,19 @@ local function said(state: Held, later: boolean): any
 	return error and error.later == later and line(ui.text { error.text, size = "small", tone = "danger", wrap = true }) or nil
 end
 
-local function flat(state: Held): { any }
-	local rows: { any } = {}
+local function flat(state: Held): ({ any }, { any })
+	local rows: { any }, cards: { any } = {}, {}
 	for _, page in state.pages do
 		for _, row in page.rows do
 			if chat_rows.draws(row.type) then
 				table.insert(rows, row)
 			end
+			if #(row.diagrams or {}) > 0 then
+				table.insert(cards, row)
+			end
 		end
 	end
-	return rows
+	return rows, cards
 end
 
 -- What to draw above the rows of `chat`'s `view`.
@@ -326,8 +331,10 @@ local function above(chat: string, view: any): Above
 	if failed then
 		table.insert(head, failed)
 	end
-	local rows = state.flat or flat(state)
-	state.flat = rows
+	if state.flat == nil then
+		state.flat, state.cards = flat(state)
+	end
+	local rows, cards = state.flat :: { any }, state.cards :: { any }
 	local between: any = nil
 	if gap(state) then
 		between = ui.column {
@@ -338,14 +345,14 @@ local function above(chat: string, view: any): Above
 	else
 		between = said(state, true)
 	end
-	return { count = #head + #rows, head = head, rows = rows, gap = between }
+	return { count = #head + #rows, head = head, rows = rows, cards = cards, gap = between }
 end
 
 -- Above a view that stands in for a chat's, none of which can be read.
 local function unread(view: any?): Above
 	local hidden = view and view.hidden or 0
 	local head = if hidden > 0 then { line(ui.text { `{hidden} earlier rows are not kept`, size = "small", tone = "muted" }) } else {}
-	return { count = #head, head = head, rows = {} }
+	return { count = #head, head = head, rows = {}, cards = {} }
 end
 
 -- The `index`th of what is above: an element, or a row.

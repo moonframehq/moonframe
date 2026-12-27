@@ -407,6 +407,59 @@ fn the_output_of_an_older_call_opens() {
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
+/// A diagram draws as a card in an older message too, and once: where it was
+/// first shown, of the messages read.
+#[test]
+fn a_diagram_shown_in_an_older_message_draws_there() {
+    const CARD: &str = "\"card-agent-plan-json\"";
+    let group = |key: &str| {
+        let shown = Data::map([("id", "plan".into()), ("run", "new".into())]);
+        Data::map([
+            ("type", "tools".into()),
+            ("key", key.into()),
+            ("title", "Diagram".into()),
+            ("status", "done".into()),
+            ("diagrams", Data::List(vec![shown])),
+        ])
+    };
+    let node = Data::map([("id", "a".into()), ("label", "A".into())]);
+    let document = Data::map([
+        ("nodes", Data::List(vec![node])),
+        ("edges", Data::List(vec![])),
+    ]);
+    let diagram = Data::map([
+        ("id", "plan".into()),
+        ("key", "agent/plan.json".into()),
+        ("from", "agent".into()),
+        ("run", "new".into()),
+        ("title", "Plan".into()),
+        ("document", document),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = app(dir.path(), 100..110);
+    ws.set_host(
+        "diagrams",
+        Data::map([("diagrams", Data::List(vec![diagram]))]),
+    );
+    ws.send(CHAT, CHAT, button("earlier"));
+    answer(&mut ws, Data::List(vec![group("e90")]));
+    let said = drawn(&mut ws);
+    assert_eq!(said.matches(CARD).count(), 1);
+    assert!(said.find(CARD) < said.find("now 100."), "above the view");
+    // An older one still showed it first.
+    ws.send(CHAT, CHAT, button("earlier"));
+    let mut page = vec![group("e80")];
+    let Data::List(rest) = messages(81..90, |at| format!("message {at}.")) else {
+        unreachable!()
+    };
+    page.extend(rest);
+    answer(&mut ws, Data::List(page));
+    let said = drawn(&mut ws);
+    assert_eq!(said.matches(CARD).count(), 1);
+    assert!(said.find(CARD) < said.find("message 81."));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
 #[test]
 fn a_page_that_fails_says_so_and_may_be_asked_again() {
     let dir = tempfile::tempdir().unwrap();

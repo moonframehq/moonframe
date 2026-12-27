@@ -318,7 +318,7 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 	return sends
 end
 
-local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any?): any
+local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }, memories: any): any
 	local kind = row.type
 	if kind == "user" then
 		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
@@ -904,7 +904,7 @@ end
 				end
 			end
 			local diagrams = app.diagrams and app.diagrams.diagrams
-			local owners = chat_rows.card_owners(rows, first, diagrams)
+			local owners = chat_rows.card_owners(rows, first, diagrams, above.cards)
 			local memories = app.memories
 			for index = first, #rows do
 				local row = rows[index]
@@ -933,7 +933,7 @@ end
 				row = function(i)
 					local element, older = chat_earlier.at(above, i)
 					if element or older then
-						return element or row_element(older, state, props)
+						return element or row_element(older, state, props, diagrams, owners, memories)
 					end
 					local entry = entries[i - above.count]
 					return entry.element or row_element(entry.row, state, props, diagrams, owners, memories)
