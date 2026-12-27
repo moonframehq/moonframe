@@ -421,6 +421,18 @@ impl Entry {
         components(&self.path)
     }
 
+    /// Whether `path` is a file the app loads this entry from, there or not.
+    pub fn loads_from(&self, path: &Path) -> bool {
+        let component = || {
+            path.parent() == Some(&self.path.join("components"))
+                && path.extension().is_some_and(|ext| ext == "luau")
+        };
+        path == self.mod_file()
+            || path == self.style_file()
+            || path == self.provider_dir().join("provider.toml")
+            || component()
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

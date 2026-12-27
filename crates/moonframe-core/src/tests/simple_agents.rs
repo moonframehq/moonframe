@@ -195,6 +195,12 @@ fn the_speed_goes_round_and_reaches_the_map() {
 #[test]
 fn a_video_is_made_where_the_user_says_and_shown_as_it_goes() {
     let (_dir, mut ws) = open();
+    // Only a Mac makes one.
+    ws.set_window(crate::WindowState {
+        size: Some((1280, 800)),
+        platform: crate::Platform::Macos,
+        ..Default::default()
+    });
     // The state of the app's video, as the map is asked for it.
     let film = |ws: &Workspace| {
         let state = ws.slot(MAP).unwrap().state().unwrap().unwrap();

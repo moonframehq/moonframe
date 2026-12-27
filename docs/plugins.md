@@ -34,6 +34,33 @@ replaces a plugin that came with the app with the one the app ships now, asking
 first about anything new it wants to do; edits made to the installed copy are lost.
 An app built sealed has no Plugins… item.
 
+## Asking an agent
+
+In Simple, ask a chat to turn a plugin on or off, or to change one. The app asks
+you before it turns one on. One that comes with the app is installed first, if
+it was not. The agent edits the files in the plugin's folder, and the app then
+loads them and tells it what is wrong.
+
+Whatever the agent asks for, the app asks you first if it would load changed
+files that reach outside the app: those of any plugin, and your own or the
+app's mods, components and providers. One that was deleted counts too, as
+another of its name may load in its place. The question covers what the agent has
+the app load. When you start the app, or change plugins yourself, it loads the
+files as they are, whoever wrote them: what an agent may write is up to the
+chat's mode.
+
+- It can add and remove a plugin it makes for you, but not one from elsewhere.
+- One that does the job of another that is on is asked about as such: a yes
+  keeps both. Ask the agent to turn the other off if you want only one.
+- One that is a part of the app, such as Memories in Simple, it can turn on and
+  off, but not change.
+- It can change none while a plugin, or code of yours, is or holds a link to
+  another folder, or is too large to check: the app can't tell what would load.
+- `moonframe mod update` may replace what it changed, or stop on it. To keep
+  your changes, `moonframe mod link` a copy of the plugin's folder.
+- Another app allows this with `agents = { plugins = true }` in its
+  `main.luau`. The agents get `app:plugins` in the tools `look` and `run`.
+
 ## Where it shows
 
 A mod says where it goes with `region`. An app offers the places it has:

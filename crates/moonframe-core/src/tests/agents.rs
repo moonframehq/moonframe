@@ -189,3 +189,15 @@ fn a_mod_that_never_drew_is_looked_at_for_what_is_wrong() {
     assert!(ws.looked_as("garden").unwrap().starts_with("garden#"));
     assert!(ws.looked_as("hid").is_err());
 }
+
+#[test]
+fn only_the_shell_lets_agents_manage_plugins() {
+    let dir = tempfile::tempdir().unwrap();
+    let says = |agents: &str| format!("return mod {{ {agents} view = function() end }}");
+    let allows = "agents = { plugins = true },";
+    write(dir.path(), "main.luau", &says(""));
+    write(dir.path(), "mods/other/main.luau", &says(allows));
+    assert!(!Workspace::open(dir.path(), false).agents_manage_plugins());
+    write(dir.path(), "main.luau", &says(allows));
+    assert!(Workspace::open(dir.path(), false).agents_manage_plugins());
+}
