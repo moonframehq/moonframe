@@ -506,6 +506,8 @@ def required_jobs(result, event):
         required.add("audits")
     if result["package"] and event == "pull_request":
         required.add("package")
+    if "build" in required:
+        required.add("checks-slow")
     names = {"guide": "wasm-guide", "build": "checks", "workflows": "zizmor"}
     return sorted(names.get(job, job) for job in required)
 

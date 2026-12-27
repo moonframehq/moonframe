@@ -61,9 +61,11 @@ Moonframe's workflow:
    [our own machines](self-hosted-runners.md) too, so nothing it built is
    shipped;
 3. meanwhile waits for CI's checks of Moonframe to pass on that same commit
-   (its **Moonframe passed** job): nothing is signed or published before. The
-   products' own tests take longer, so only the products wait for those, and
-   Moonframe can ship from a commit where one of them fails. When CI failed, or a newer merge took its place, the run
+   (its **Moonframe passed** job): nothing is signed or published before. Its
+   tests on ARM Linux and Windows (`checks-slow`) and the products' own take
+   most of an hour, so only the products wait for those. Moonframe can ship from
+   a commit where one of them fails: `main` turns red, and the fix is the next
+   release. When CI failed, or a newer merge took its place, the run
    cancels itself, and the next one ships both (CI that passes only when re-run
    is released by the next merge, or `just release`);
 4. signs the app with the Developer ID, notarizes and staples it, and builds

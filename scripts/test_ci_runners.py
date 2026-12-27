@@ -123,7 +123,8 @@ class RunnerChoice(unittest.TestCase):
     def legs(self, context, **variables):
         outputs = picked(context, **variables)
         return {(job, runner): runs_on(job, runner, outputs)
-                for job, runners in (("checks", ("macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")),
+                for job, runners in (("checks", ("macos-15", "ubuntu-24.04")),
+                                     ("checks-slow", ("ubuntu-24.04-arm", "windows-2025")),
                                      ("rune", ("macos-15", "ubuntu-24.04")),
                                      ("desktop", ("macos-15", "ubuntu-24.04")),
                                      ("features", ("ubuntu-24.04",)),
@@ -137,12 +138,12 @@ class RunnerChoice(unittest.TestCase):
         self.assertEqual(legs["rune", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["smoke", "macos-15"], json.loads(MACOS))
         self.assertEqual(legs["desktop", "macos-15"], json.loads(MACOS))
-        self.assertEqual(legs["checks", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
+        self.assertEqual(legs["checks-slow", "ubuntu-24.04-arm"], json.loads(LINUX_ARM))
         for leg in (("checks", "ubuntu-24.04"), ("rune", "ubuntu-24.04"), ("desktop", "ubuntu-24.04"),
                     ("features", "ubuntu-24.04")):
             self.assertEqual(legs[leg], json.loads(LINUX), leg)
         self.assertEqual(legs["swift", "xcode-27"], json.loads(XCODE))
-        self.assertEqual(legs["checks", "windows-2025"], "windows-2025")
+        self.assertEqual(legs["checks-slow", "windows-2025"], "windows-2025")
 
     def assert_hosted(self, context, **variables):
         for (job, runner), label in self.legs(context, **variables).items():
@@ -216,6 +217,10 @@ class RunnerChoice(unittest.TestCase):
         self.assertIn("macos: ${{ needs.changes.outputs.macos }}", passed)
         self.assertIn("linux_arm: ${{ needs.changes.outputs.linux_arm }}", passed)
         self.assertIn("linux: ${{ needs.changes.outputs.linux }}", passed)
+
+    def test_the_slow_checks_run_the_same_steps(self):
+        self.assertIn("\n    steps: &checks-steps\n", JOBS["checks"])
+        self.assertIn("\n    steps: *checks-steps\n", JOBS["checks-slow"])
 
     def test_self_hosted_jobs_clean_their_checkout_and_skip_the_hosted_cache(self):
         for job, text in (("checks", JOBS["checks"]), ("rune", JOBS["rune"]), ("smoke", JOBS["smoke"]),

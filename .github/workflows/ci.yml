@@ -255,15 +255,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(needs.changes.outputs.mac == 'false' && '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"]' || '["macos-15", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025"]') }}
-    # Our own Macs and ARM Linux VMs when the `changes` job picked them.
-    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
-    # Windows takes about two hours without a cache, which only a run that
-    # passes on main saves.
-    timeout-minutes: ${{ matrix.runner == 'windows-2025' && 150 || 90 }}
+        runner: ${{ fromJSON(needs.changes.outputs.mac == 'false' && '["ubuntu-24.04"]' || '["macos-15", "ubuntu-24.04"]') }}
+    # Our own Macs and x86 Linux machines when the `changes` job picked them.
+    runs-on: ${{ fromJSON(matrix.runner == 'macos-15' && needs.changes.outputs.macos || matrix.runner == 'ubuntu-24.04' && needs.changes.outputs.linux || toJSON(matrix.runner)) }}
+    timeout-minutes: 90
     permissions:
       contents: read
-    steps:
+    steps: &checks-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -352,6 +350,28 @@ jobs:
           cargo run --quiet --locked -p moonframe-app -- --no-user --catalogue app > target/components.md
           # --strip-trailing-cr: Git for Windows checks the skill out with CRLF.
           diff -u --strip-trailing-cr .claude/skills/moonframe-components/SKILL.md target/components.md
+
+  # The same on ARM Linux and Windows. A job of its own because these take most
+  # of an hour, and Moonframe's release does not wait for them: `CI passed`
+  # does, and so do the products' releases.
+  checks-slow:
+    name: Lint and test (${{ matrix.runner }})
+    needs: [changes, zizmor]
+    if: >-
+      !cancelled() && needs.changes.outputs.build == 'true' &&
+      (needs.zizmor.result == 'success' || needs.zizmor.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, windows-2025]
+    # Our own ARM Linux VMs when the `changes` job picked them.
+    runs-on: ${{ fromJSON(matrix.runner == 'ubuntu-24.04-arm' && needs.changes.outputs.linux_arm || toJSON(matrix.runner)) }}
+    # Windows takes about two hours without a cache, which only a run that
+    # passes on main saves.
+    timeout-minutes: ${{ matrix.runner == 'windows-2025' && 150 || 90 }}
+    permissions:
+      contents: read
+    steps: *checks-steps
 
   repository:
     name: Source policy and CI tests
@@ -789,7 +809,7 @@ jobs:
   # cold. On main, once the caches are saved, drop those superseded.
   prune-caches:
     name: Prune superseded caches
-    needs: [lint, checks, features, rune]
+    needs: [lint, checks, checks-slow, features, rune]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.checks.result != 'skipped'
@@ -830,7 +850,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require all selected jobs but the products' to succeed
+      - name: Require all selected jobs but the slow ones and the products' to succeed
         env:
           JOBS: ${{ toJSON(needs) }}
         run: |
@@ -838,7 +858,7 @@ jobs:
             . as $jobs |
             .changes.result == "success" and
             all(.[]; .result == "success" or .result == "skipped") and
-            all(.changes.outputs.required | fromjson - ["products", "smoke"] | .[]; $jobs[.].result == "success")
+            all(.changes.outputs.required | fromjson - ["products", "smoke", "checks-slow"] | .[]; $jobs[.].result == "success")
           ' <<<"$JOBS"
 
   # One stable context for branch protection: every job above passed, or
@@ -847,7 +867,7 @@ jobs:
   # run that replaces it until it got one. Cancelled, this has not passed.
   ci-passed:
     name: CI passed
-    needs: [changes, zizmor, lint, checks, features, desktop, rune, repository, ui, smoke, products, kotlin, swift, mail, audits, package, wasm-guide]
+    needs: [changes, zizmor, lint, checks, checks-slow, features, desktop, rune, repository, ui, smoke, products, kotlin, swift, mail, audits, package, wasm-guide]
     if: "!cancelled() && github.event.action != 'closed'"
     runs-on: ubuntu-24.04
     timeout-minutes: 5

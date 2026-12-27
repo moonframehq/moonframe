@@ -24,8 +24,8 @@ of runner labels:
 ["self-hosted", "macOS", "ARM64", "tart"]
 ```
 
-The `changes` job picks the runners once per run, and `checks`, `rune`,
-`desktop`, `smoke` (Load affected products), the `features` shards, and
+The `changes` job picks the runners once per run, and `checks`,
+`checks-slow` (ARM Linux and Windows), `rune`, `desktop`, `smoke` (Load affected products), the `features` shards, and
 the apps' test legs in `products.yml` read them: the `macos-15` legs go to
 runners with every label in `CI_MACOS_RUNNER`, the `ubuntu-24.04-arm` legs
 to `CI_LINUX_ARM_RUNNER`, and the `ubuntu-24.04` legs to `CI_LINUX_RUNNER`.

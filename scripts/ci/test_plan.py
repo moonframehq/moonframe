@@ -167,7 +167,7 @@ class Selection(unittest.TestCase):
             self.assertEqual(jobs["products"], [row for row in everything["products"] if row["runner"] != MAC])
             self.assertEqual({key for key in everything if jobs[key] != everything[key]}, {"package", "products", "swift"})
             self.assertNotIn("swift", required_jobs(jobs, "pull_request"))
-            self.assertLessEqual({"checks", "rune"}, set(required_jobs(jobs, "pull_request")))
+            self.assertLessEqual({"checks", "checks-slow", "rune"}, set(required_jobs(jobs, "pull_request")))
             # The label asks for them.
             self.assertEqual(self.pull_request(everything, MACOS_LABEL), (everything, True))
         with mock.patch.dict(os.environ, BOT="false"):
@@ -232,7 +232,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(required, jobs - {"ci-passed", "moonframe-passed", "prune-caches"})
         # What Moonframe is released on: all of it but the products.
         own = workflow.split("\n  moonframe-passed:\n")[1]
-        self.assertEqual(set(re.search(r"needs: \[(.+)\]", own)[1].split(", ")), required - {"products", "smoke"})
+        self.assertEqual(set(re.search(r"needs: \[(.+)\]", own)[1].split(", ")), required - {"products", "smoke", "checks-slow"})
 
     def test_a_replaced_run_lets_go_of_the_queue(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -265,11 +265,11 @@ class Selection(unittest.TestCase):
             for recipe in required:
                 self.assertRegex(recipes, rf"(?m)^{recipe}(?: |:)", app)
 
-    def test_moonframe_does_not_wait_for_the_products(self):
+    def test_moonframe_does_not_wait_for_the_products_or_the_slow_checks(self):
         gate = (ROOT / ".github/workflows/ci.yml").read_text().split("\n  moonframe-passed:\n")[1]
         script = gate.split("run: |", 1)[1].split("\n\n", 1)[0]
         for state, success in (("success", True), ("skipped", False), ("failure", False), (None, False)):
-            jobs = {"changes": {"result": "success", "outputs": {"required": '["checks", "products", "smoke"]'}}}
+            jobs = {"changes": {"result": "success", "outputs": {"required": '["checks", "checks-slow", "products", "smoke"]'}}}
             if state:
                 jobs["checks"] = {"result": state}
             r = subprocess.run(["bash", "-ec", 'JOBS=$1\n' + script, "gate", json.dumps(jobs)], capture_output=True)
