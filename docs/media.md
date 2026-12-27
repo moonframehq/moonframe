@@ -49,7 +49,11 @@ ui.video { source = app.media.ring } ◄──────── frame ring ─�
   (picked, dropped or pasted, this run: `moonframe_providers::given`) to the
   window they are in, or to a component in `givers` (the chat's box).
   Any other file, there or not, is answered `{ media = { ask = PATHS } }`, and
-  `clip-editor` asks the user to pick it in the system's panel.
+  `clip-editor` asks the user to pick it in the system's panel. A path
+  that leads to another file later, such as a link put there since, is not
+  opened.
+- They save only what they opened themselves: `save` while another's video is
+  open is answered with an error.
 - With `wait = true` the engine starts at the first message, not with the app:
   `app.media.state` is `"waiting"` until then.
 - The engine reads only local files, by absolute path, through FFmpeg's

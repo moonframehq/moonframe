@@ -93,6 +93,10 @@ fn main() {
                         .unwrap_or_default()
                         .to_owned();
                     let token = value.get("token").and_then(Value::as_u64);
+                    let real = value.get("real").and_then(Value::as_object);
+                    for (path, real) in real.into_iter().flatten() {
+                        input::hold(path, real.as_str().unwrap_or_default());
+                    }
                     let message = value.get("message").cloned().unwrap_or(value);
                     if sender.send(Inbox::Message(from, message, token)).is_err() {
                         return;
