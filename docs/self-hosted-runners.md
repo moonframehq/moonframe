@@ -37,8 +37,9 @@ GitHub's own runner's and what a fork's job asks for.
 Everything else stays hosted: `lint` and the small jobs, `mail` (it builds
 a Docker image), Windows, the apps' build and package legs, `package.yml`
 and `release.yml`, which make what a release ships, and two of
-Moonmail's tests: the macOS one, whose S/MIME step needs a disposable Mac,
-and the x86 Linux one, which times disk writes that other VMs' builds slow.
+Moonmail's jobs: S/MIME on macOS, which changes the account's keychains and so
+needs a disposable Mac, and the x86 Linux test, which times disk writes that
+other VMs' builds slow.
 
 | Run | macOS and Linux legs |
 |---|---|
