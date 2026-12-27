@@ -9,7 +9,8 @@ reports, as medians and minimums from the process's start:
   loaded   the shell and its mods are loaded
   drawn    the first frame's elements are built
   chat     the conversation the app was left on can be read (`--no-chat`
-           opens an empty app instead)
+           opens an empty app instead; `-` for a build from before
+           `MOONFRAME_STARTUP_TEXT`, which cannot tell)
   instr    instructions the process ran in its first seconds, which other
            work on the machine hardly changes
 
@@ -154,7 +155,8 @@ def converse(args, env, user):
     kept.close()
 
 
-def launch(binary, args, env, user, log, marks):
+def launch(binary, args, env, user, log, marks, optional):
+    """One run's numbers. Those of `optional` are left out if never reached."""
     command = [binary, "--user", str(user), "--profile", args.app, "--release"]
     if not args.foreground:
         command.append("--background")
@@ -168,11 +170,12 @@ def launch(binary, args, env, user, log, marks):
                 found = dict(STAGE.findall(log.read_text(errors="replace")))
             time.sleep(args.seconds)
             ran = instructions(app.pid)
+            found = dict(STAGE.findall(log.read_text(errors="replace")))
         finally:
             tabbench.stop(app)
     if missing := [name for name, stage in marks.items() if stage not in found]:
         sys.exit(f"startbench: never {', '.join(missing)}; see {log}")
-    row = {name: int(found[stage]) / 1000 - started * 1000 for name, stage in marks.items()}
+    row = {name: int(found[stage]) / 1000 - started * 1000 for name, stage in (marks | optional).items() if stage in found}
     return row | ({"instr": ran / 1e9} if ran else {})
 
 
@@ -194,8 +197,10 @@ def main():
         for name in order:
             if index and args.chat:
                 converse(args, *made[name])
-            marks = MARKS | (CHAT if index and args.chat else {})
-            row = launch(builds[name][0], args, *made[name], out / f"{name}-{index}.log", marks)
+            chat = CHAT if index and args.chat else {}
+            # A build from before the mark was added never makes it.
+            marks, optional = (MARKS, chat) if name == "before" else (MARKS | chat, {})
+            row = launch(builds[name][0], args, *made[name], out / f"{name}-{index}.log", marks, optional)
             if index:
                 rows[name].append(row)
     (out / "start.json").write_text(json.dumps(rows, indent=2) + "\n")

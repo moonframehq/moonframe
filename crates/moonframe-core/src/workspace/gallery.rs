@@ -42,6 +42,8 @@ pub(super) struct Gallery {
 /// state crosses threads.
 pub struct CatalogueJob {
     owner: Arc<AtomicUsize>,
+    /// The load it was made for: the next may read other files.
+    revision: usize,
     roots: Roots,
     library: LibrarySnapshot,
     stylesheet: Stylesheet,
@@ -59,6 +61,7 @@ impl CatalogueJob {
             Workspace::read_demos(&self.roots, &mut entries);
             PreparedCatalogue(Box::new(Catalogue {
                 owner: self.owner,
+                revision: Some(self.revision),
                 library: self.library,
                 stylesheet: self.stylesheet,
                 entries,
@@ -117,6 +120,7 @@ impl Workspace {
         stylesheet.wait_for(Later::NONE);
         Some(CatalogueJob {
             owner: self.shell_generation.clone(),
+            revision: self.shell_generation.load(Ordering::Relaxed),
             roots: self.roots.clone(),
             library: self.library.snapshot(),
             stylesheet,

@@ -168,6 +168,22 @@ fn a_catalogue_from_before_an_edit_is_not_shown() {
     assert!(window.catalogue_job().is_some());
 }
 
+/// The components are the same then, so only the load tells.
+#[test]
+fn a_demo_edited_while_the_catalogue_is_made_is_not_shown_as_it_was() {
+    let app = app();
+    let mut window = lazily(app.path());
+    let prepared = window.catalogue_job().unwrap().run().unwrap();
+    let edited = "return mod { view = function() return ui.text { 'edited' } end }";
+    write(app.path(), "components/demos/card.luau", edited);
+    window.reload();
+    assert!(!window.show_catalogue(prepared, "card"));
+    let again = window.catalogue_job().unwrap().run().unwrap();
+    assert!(window.show_catalogue(again, "card"));
+    let card = window.components().iter().find(|c| c.name == "card");
+    assert_eq!(card.unwrap().demo.as_ref().unwrap().source, edited);
+}
+
 /// Nothing made on another thread fits a stylesheet that cannot be read:
 /// asked for again and again, the window would never leave its progress bar.
 #[test]
