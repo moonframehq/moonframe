@@ -11,6 +11,7 @@
 -- `simple/open` (show a chat or a new one) and publishes on `simple/chats`.
 -- With permission `app:suggest` puts words in the box; only the user sends.
 
+local chat_lookup = use "chat-lookup"
 local forget_chats = use "forget-chats"
 local home_requests = use "home-requests"
 local icon_button = use "icon-button"
@@ -28,6 +29,8 @@ local status_line = use "status-line"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
+local look: any = chat_lookup {}
+local entry, kind_of, records, title_of = look.entry, look.kind_of, look.records, look.title_of
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -139,54 +142,12 @@ local FAVORITES = 5
 -- What says where a chat's views show.
 local PLACES = "window-places#places"
 
--- What a window is, as its mod's `tab` says, if it is there.
-local function kind_of(app: any, name: string): any
-	for _, found in app.kinds do
-		if found.kind == `mod:{name}` then
-			return found
-		end
-	end
-	return nil
-end
-
--- What has this `id`, of the chats, copies or saved UIs in `app.chat`.
-local function entry(list: { any }?, id: string?): any
-	if not id then return nil end
-	for _, one in list or {} do
-		if one.id == id then
-			return one
-		end
-	end
-	return nil
+local function window_of(app: any, number: number): any
+	return kind_of(app, `window-{number}`)
 end
 
 local function record(app: any, id: string): any
 	return entry(app.chat and app.chat.chats, id)
-end
-
--- The chat provider's records by `id`, for what goes through every chat.
-local function records(app: any): { [string]: any }
-	local by_id = {}
-	for _, chat in (app.chat and app.chat.chats) or {} do
-		by_id[chat.id] = chat
-	end
-	return by_id
-end
-
--- A chat's name: its session's, as in its record `live`, else how it began.
-local function title_of(live: any, chat: Chat): string
-	local view = live and live.view
-	return (view and view.title) or chat.title or "New chat"
-end
-
-local function first_line(text: string): string
-	local line = string.match(text, "^%s*([^\n]*)") or ""
-	local cut = utf8.offset(line, 61)
-	return if cut and cut <= #line then string.sub(line, 1, cut - 1) .. "…" else line
-end
-
-local function window_number(cwd: string?): number?
-	return tonumber(string.match(cwd or "", "window%-(%d+)$") or "")
 end
 
 -- Every chat there is: this window's, then those another of the app's
@@ -198,7 +159,7 @@ local function all_chats(state: State, app: any): { any }
 		listed[chat.chat] = true
 	end
 	for _, chat in (app.chat and app.chat.chats) or {} do
-		local number = window_number(chat.cwd)
+		local number = look.window_number(chat.cwd)
 		if number and chat.owner == "shell" and not listed[chat.id] then
 			table.insert(chats, { window = number, chat = chat.id })
 		end
@@ -226,7 +187,7 @@ local function tells(state: State, app: any): any
 	local chats: { any } = {}
 	local by_id = records(app)
 	for _, chat in all_chats(state, app) do
-		local shown = kind_of(app, `window-{chat.window}`)
+		local shown = window_of(app, chat.window)
 		local live = by_id[chat.chat]
 		table.insert(chats, {
 			id = `{chat.window}:{chat.chat}`,
@@ -521,8 +482,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.shelf = true
 		return state, sends
 	elseif msg == "hide-window" or msg == "show-window" then
-		state.alone = msg == "hide-window"
-		state.history = false
+		state.alone, state.history = msg == "hide-window", false
 	elseif msg == "show-accounts" then
 		return state, { { to = "app:window", msg = { open = "settings-connections" } } }
 	elseif msg == "tools-open" then
@@ -575,8 +535,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
 	elseif msg.forget_all or type(msg.reply) == "string" and string.match(msg.reply, "^forgot:") then
 		local function one(id: string, window: number?): { any }
-			local _, sends = forget(state, id, window)
-			return sends
+			return (select(2, forget(state, id, window)))
 		end
 		return state, if msg.forget_all then many.start(msg.forget_all, one) else many.heard(msg, one, if state.history and not state.shelf then "chat-history#list" else nil)
 	elseif msg.reply == "home:recent" then
@@ -708,7 +667,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.open then
 		-- A click wakes its agent; a package or an agent only shows the chat.
 		-- One carried on from another app has no window here: 0 is nobody's.
-		local number = msg.open.window or window_number(msg.open.cwd) or 0
+		local number = msg.open.window or look.window_number(msg.open.cwd) or 0
 		return state, open(state, { window = number, chat = msg.open.chat, title = msg.open.title }, true)
 	elseif msg.tight then
 		-- Its window asks for room again.
@@ -727,7 +686,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "provider:chat", msg = { favorite = msg.favorite, on = msg.on == true } } }
 	elseif msg.started then
 		-- The first prompt of the chat of that number started its session.
-		local number = window_number(msg.cwd)
+		local number = look.window_number(msg.cwd)
 		local sends: { any } = revoke({ { to = "app:grow", msg = CHAT } }, number, false)
 		state.roomy = true
 		if number then
@@ -741,7 +700,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 			fresh(state)
 			state.current = msg.started
 			state.last = math.max(state.last, msg.started)
-			table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = first_line(msg.prompt or "") })
+			table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = look.first_line(msg.prompt or "") })
 		end
 		return state, sends
 	elseif msg.msg == "link" then
@@ -752,7 +711,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.app = nil
 		return state, { { to = "provider:chat", msg = { start = msg.carry_on.app, load = msg.carry_on.session, cwd = msg.carry_on.cwd, id = msg.carry_on.title } } }
 	elseif msg.forget then
-		return forget(state, msg.forget, msg.window or window_number(msg.cwd))
+		return forget(state, msg.forget, msg.window or look.window_number(msg.cwd))
 	end
 	return nil, nil
 end
@@ -888,7 +847,7 @@ return mod<<State>> {
 		-- What someone sent, an example or a chat elsewhere runs as a mod of its own, or of the app's.
 		local received = if copy and copy.window then `received:{copy.id}` elseif example then example.mod or `received:example-{example.id}` elseif live and live.host then live.host.mod else nil
 		local window_mod = if received and table.find(app.mods, received) then received elseif written and chat then `window-{chat.window}` elseif opened then opened.id else nil
-		local shown = if opened then kind_of(app, opened.id) else chat and kind_of(app, `window-{chat.window}`)
+		local shown = if opened then kind_of(app, opened.id) else chat and window_of(app, chat.window)
 		local raw_place = if example and example.mod then (kind_of(app, example.mod) or {}).props elseif received and window_mod then app.received and app.received[window_mod] else shown and shown.props
 		local place = if type(raw_place) == "table" then raw_place else {}
 		-- What of it is not in windows of its own (components/window-places).

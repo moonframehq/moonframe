@@ -256,6 +256,13 @@ class Selection(unittest.TestCase):
         self.assertFalse(jobs["build"] or jobs["providers"])
         self.assertEqual(required_jobs(jobs, "pull_request"), ["lint", "repository"])
 
+    def test_a_stalled_fetch_is_given_up(self):
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            workflow = path.read_text()
+            if "actions/checkout@" in workflow:
+                env = re.search(r"(?m)^env:\n((?:  .*\n)+)", workflow)[1]
+                self.assertIn("GIT_HTTP_LOW_SPEED_LIMIT: '1000'\n  GIT_HTTP_LOW_SPEED_TIME: '60'\n", env, path.name)
+
     def test_product_recipe_contract(self):
         for app in PRODUCTS:
             recipes = (ROOT / "apps" / app / "justfile").read_text()
