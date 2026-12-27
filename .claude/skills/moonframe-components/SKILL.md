@@ -27,7 +27,7 @@ Text-like elements take their main value positionally: `ui.text "hi"`,
 | `ui.panel { ... }` | a titled section with header actions over a body | frame keys, `title`, `actions = { elements }` |
 | `ui.hsplit { ... }`, `ui.vsplit { ... }` | areas the user resizes by dragging; a clicked divider also moves with the arrow keys (16 px, 64 with Shift), Home and End take the pane before it to its `min` and `max`, and a double-click puts back the `reset` size of a pane beside it (the one before, else after), else a starting `size` the same way; children must be `ui.pane` | `id`, `divider`, `resize` (sent once the user lets go of a divider, or moves it by key or double-click, with `sizes`, each pane's whole pixels in order, 0 for a hidden one: keep them in state and pass them back as the panes' `size`, and they survive a relaunch), `to` |
 | `ui.pane { ... }` | one side of a split; slides in and out when `visible` changes; `lazy = true` starts what it mounts only once it first shows, and keeps it asleep (not run, not drawn) while hidden | `size`, `reset` (the size a double-click on its divider puts it back to, apart from `size`: the app's default when `size` passes back the user's kept one; else the starting `size`), `min`, `max`, `fixed`, `visible`, `lazy`, `gap`, `padding`, `surface`, `scroll` |
-| `ui.list { count = n, row_height = 24, row = function(i) ... end }` | long lists (files, logs, results, chats): only the rows that show are built and drawn, so any length costs a screenful; it scrolls itself and takes the space it is given | `id` (two lists in one mod need two), `count`, `row_height` (pixels for every row, or `function(i)` giving row `i`'s own, for up to 100,000 rows: a row with a second line can be taller than the rest), `row` (builds row `i`, from 1; called again as it scrolls, so keep it cheap), `range` (sent with `first` and `last`, the rows any part of which shows, and `y`, the pixels scrolled, as they change, at most every 100 ms; `to` names another mod), `scroll_to` (`n` or `{ row = n, seq }` reveals row n as far as needed; `{ y = px, seq }` goes back to a `y` `range` told), `follow = true` (while at the bottom, stay there as rows arrive), `at_end = <msg>` (sent with `at_end = true|false` as it first lays out and each time it reaches or leaves the bottom), `scroll_end = <value>` (scrolls to the bottom each time the value changes), `reach_end = <msg>` (sent, to `to` if given, once the bottom comes within `reach_end_within` pixels, default a screenful, and again only after `count` grew or the reader scrolled away and back: load older rows as the reader scrolls down), frame keys; a row with a `key` and a `transition` rule that goes keeps its last drawing where it was and shrinks away as the rows under it move up (archiving a message: the row collapses; one that goes while not built, from above what shows, or with the whole list replaced, goes at once); while scrolled down it keeps the first row showing in place as rows with a `key` arrive above (`range`, `scroll_to` and keeping in place are the GPUI window's, so far) |
+| `ui.list { count = n, row_height = 24, row = function(i) ... end }` | long lists (files, logs, results, chats): only the rows that show are built and drawn, so any length costs a screenful; it scrolls itself and takes the space it is given | `id` (two lists in one mod need two), `count`, `row_height` (pixels for every row, or `function(i)` giving row `i`'s own, for up to 100,000 rows: a row with a second line can be taller than the rest; or `{ estimate = n }` for rows as tall as what they hold, as a chat's messages: one counts as `n` until it is drawn), `row` (builds row `i`, from 1; called again as it scrolls, so keep it cheap), `range` (sent with `first` and `last`, the rows any part of which shows, and `y`, the pixels scrolled, as they change, at most every 100 ms; `to` names another mod), `scroll_to` (`n` or `{ row = n, seq }` reveals row n as far as needed; `{ y = px, seq }` goes back to a `y` `range` told), `follow = true` (while at the bottom, stay there as rows arrive), `at_end = <msg>` (sent with `at_end = true|false` as it first lays out and each time it reaches or leaves the bottom), `scroll_end = <value>` (scrolls to the bottom each time the value changes), `reach_end = <msg>` (sent, to `to` if given, once the bottom comes within `reach_end_within` pixels, default a screenful, and again only after `count` grew or the reader scrolled away and back: load older rows as the reader scrolls down), frame keys; a row with a `key` and a `transition` rule that goes keeps its last drawing where it was and shrinks away as the rows under it move up (archiving a message: the row collapses; one that goes while not built, from above what shows, or with the whole list replaced, goes at once); while scrolled down it keeps the first row showing in place as rows with a `key` arrive above (`range`, `scroll_to` and keeping in place are the GPUI window's, so far) |
 | `ui.region "name"` | the slot mods fill by naming it in `region` (shell only) | `name`, `direction`, `gap`, `justify` |
 | `ui.mount "name"` | one mod's view, by name | `mod` |
 | `ui.divider()` | a line across the parent's axis | |
@@ -75,7 +75,7 @@ for the API, limits, caller identity and build policies.
 | `ui.icon "name"` | a bundled icon at the text's size and color; `spin = true` turns it (loaders). Lucide glyphs (git: `git-branch` `git-commit-horizontal` `git-merge` `git-pull-request` `git-pull-request-draft` `git-pull-request-closed` `git-compare` `circle-dot`), agent logos `agent-claude` `agent-codex` `agent-gemini` `agent-cursor` `agent-copilot` `agent-opencode` `agent-amp` `agent-droid` `agent-kiro` `agent-qwen` `agent-grok` `agent-antigravity` `agent-kimi` `agent-muse` `agent-pi`, brands `brand-github` `brand-gitlab` `brand-anthropic` `brand-openai` `brand-mistral` `brand-ollama` `brand-linkedin` `brand-x` `brand-slack` `brand-wikipedia` `brand-google-scholar`; the full list is `IconName` in types/moonframe.d.luau. An app adds its own as `app-NAME` (lowercase words joined by hyphens): `icons/app-NAME.svg` in the host's assets or in one of the app's folders beside its Luau (a single-colour 24x24 SVG drawn in `currentColor`), or `circle-dashed`, a placeholder, where the app lacks it, which `--check` names | `name`, `tone`, `size`, `spin`, extras |
 | `ui.image "avatar.png"` | a picture from a file inside the app's folders or `~/.cache/moonframe/images` (relative to the mod, `~/`, or absolute; no URLs: a provider downloads into that cache); `radius` rounds it into an avatar | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), `zoom` (screen pixels per picture pixel, 1 is 100 %: a viewer that fills its parent unless sized) panned to `center = { x, y }` (fractions of the picture), `overlay = { elements }` drawn over the picture wherever it lands (their `area` is in fractions of the picture: a crop frame, spots), `measure` (sent with the picture's `width`, `height`, `box_width`, `box_height` and the `fit` zoom when they, `measure`, or `to` change), extras |
 | `ui.badge "..."` | a small pill: counts, tags, states | `text`, `tone`, extras |
-| `ui.terminal { id = "main" }` | a live shell that fills its space | `id`, `cwd`, `engine` (`alacritty`, `ghostty`), `exit` (sent once, with `exited = true` added, as the shell exits; without it Enter starts another) |
+| `ui.terminal { id = "main" }` | a live shell that fills its space | `id`, `cwd`, `draft` (a command typed at the prompt for the user to run with Return, never run by itself: only one a native provider offers, such as `app.media.install.command`, and another starts no shell; keys count once it has been in sight for a moment with nobody typing), `engine` (`alacritty`, `ghostty`), `exit` (sent once, with `exited = true` added, as the shell exits; without it Enter starts another) |
 | `ui.browser { id = "docs", url = "https://..." }` | a web page in a native view that fills its space (macOS, Windows; Linux offers the system browser); drive it with `command = "browser-back"` (`-forward`, `-reload`, `-stop`) and `browser = "<id>"` on a control | `id`, `url` (http, https, file), `zoom`, `navigate` (sent with `url`, `title`, `loading`, `back`, `forward` added) and `loading` (with `loading`, `url`); a `ui.input { browser = "<id>" }` is its address bar; `folder = "/abs/path"` (with `storage = "<key>"` to keep its localStorage) shows a local folder's `index.html` as a folder app, in an opaque origin with no network; `popups = { "login.example" }` lets its pages open sized sign-in popups onto those hosts (macOS); a web page's content blocking (macOS): `block` (hosts refused with their subdomains where they are a third party to the page, an empty success to it), `hide` (CSS selectors by site, `"*"` for all, each its own rule) and `blocking` (false turns both off; a change reloads) |
 | `ui.document { html = state.html }` | HTML shown sealed in a native view that fills its space (macOS, Windows): no script runs and nothing loads but the document (pictures and fonts inline as `data:`), in the app's light or dark look, for a briefing, a shared file's preview or a note; `editable = true` edits it in place | `id`, `html` or `src` (a file, named as `ui.image` names pictures: in the app's folders or the image cache, where a provider writes a page too large to publish), `held = true` (with `link`: its click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `link` (sent with `url`, `text`: links are never followed, `#part` scrolls), `scroll` (with `y`, `height`, `content_height`), `scroll_to` (a `y`, an element `id`, or `{ y \| id, seq }`), `select` (with `text`, `x`, `y`, `width`, `height`), `editable`, `change` and `done` (with `html`, the whole document; `done` also with `edited`, typed into since the last `done` or the load), `app_keys` (keys handed back to the app while the document has the keyboard, named as a menu's `shortcut`: `{ "/", "?", "escape", "alt-down" }`; each reaches the window as if typed with nothing focused, never while typing in the document, and Escape not while a popover or modal dialog in it is open; no `ctrl`, `cmd` or `secondary`), `find`, `find_index` and `found` (with `count`) as `ui.markdown`'s |
 | `ui.markdown "# Notes"` | a markdown document drawn by the host (headings, emphasis, lists, task lists, tables, quotes, `> [!NOTE]` alerts, footnotes, frontmatter, ` ```mermaid `, ` ```dot ` and ` ```graphviz ` fences drawn as diagrams in the theme with the `diagram` feature (Copy as Mermaid and Copy source in their corner; while a fence streams in, the last version that parsed stays; what does not parse shows as code with why), highlighted code with a copy button; LaTeX in a build with `math`), up to 1 MiB; links send `link` instead of opening, a `#heading` link scrolls there, a `[label](cite:source)` link draws a source chip, and pictures show only with `images`, never from the web (a picture titled `emoji`, `![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`, draws inline at the line's height from the image cache alone, with or without `images`, its alt text standing in until it loads or when it is missing); styled by `markdown` (its `color` reaches the body text, as an ancestor's does), `markdown-code`, `markdown-quote`, `markdown-alert`, `markdown-link` (`color`, the underline's `border_color` or `border = "none"`, and `:hover` `color`, `background`, `border_color`; GPUI takes only `color`), `markdown-find` and `markdown-find-current` rules (a `line_height` style spaces the body's lines) | `text`, `size` (the body's, a step or pixels, else the inherited size; headings and code scale from it), `tone` (its body text's color, as `ui.text`'s), `link` (sent with `url` added), `held = true` (a link's click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `tooltips` (`{ [url] = text }`: a link's tooltip, over its own title; a link with a title, `[text](url "title")`, shows it while every link to that address has the same title; links in a `> [!NOTE]` alert too), `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `lines` (at most N lines, for a preview), `images`, `image` (a click on a picture on its own line, with `src` and `alt`), `outline` (sent with `headings`: `level`, `text`, `at`, `slug`), `section` (sent with `heading`, the index being read), `reveal = { at, seq }` (scrolls there when it changes), `find`, `find_index`, `found` (sent with `count`), `stream` (fade in what is added), `scrolled` (with `scroll`: sent as the reader scrolls, with `fraction`, 0 at the top to 1 at the end), `scroll_at = { fraction, seq }` (with `scroll`: scrolls there when it changes, without sending `scrolled`) |
@@ -498,6 +498,8 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
+| [`clip-editor`](#clip-editor) | Data | Show or make a video: a recording of what an agent changed, a demo cut from several. Beside a chat, give it the whole window. For frames another process makes live use `video-viewer`; for sound use `audio-clip`. Needs the `media` provider (macOS), and the mod that draws it in that provider's `components`. |
+| [`clip-notes`](#clip-notes) | Data | Notes on moments of a video. `clip-editor` draws it already. |
 | [`cluster-map`](#cluster-map) | Data | Many things (tens to hundreds) in a few groups, where how much, how lately and what touches what matter more than exact figures: the work of agents by project, files by module, people by team. The same data always draws the same map. For parts of a system and what flows between them use `system-map`; for exact figures use `table` or `bar-chart`; for a diagram someone edits use `diagram-board`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
@@ -571,6 +573,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`week-calendar`](#week-calendar) | Data | Meetings, bookings or shifts placed in time: a day or week of hours where events span their length and overlapping ones share the column, or a month of them. For picking a day without events use `month-grid` or `day-strip`; for events in order without hours use `timeline`; for a day's list use `task-row`. |
 | [`commit-graph`](#commit-graph) | Developer | A repository's history with its branches. For a file's changes use `diff-view`, for a timeline of events `timeline`. |
 | [`banner`](#banner) | Feedback | A message across the whole window or pane that stays until dealt with: the current worktree's branch, a failed provider, an update ready. For a transient message use a toast (`ui.overlay` at `bottom-end`); for a status inside a row use `status-dot` or `ui.badge`; for an empty pane use `empty-state`. |
+| [`clip-notice`](#clip-notice) | Feedback | In the place of a video or a large picture that can't be shown yet. `clip-editor` draws it already. For an empty list or panel use `empty-state`. |
 | [`empty-state`](#empty-state) | Feedback | A list, panel or page with nothing to show yet, optionally with one action to fix that. For loading use `loading-row`; for failures use `notice`. |
 | [`error-state`](#error-state) | Feedback | In place of content that failed to load (a list, a pane, a provider's data). For an in-page warning that isn't a failed load use `notice`; for a lost daemon or SSH connection use `reconnecting`; for nothing to show use `empty-state`; for a transient failure use `toast`. |
 | [`insight-note`](#insight-note) | Feedback | An assistant's finding beside the data it explains (under a chart, over a table, in a checklist card). For a warning that must be dealt with use `notice`; for a conversation use `chat-message`; for a transient message use `toast`. |
@@ -586,6 +589,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-composer`](#chat-composer) | Forms | The bottom of a team channel, group chat or thread (Slack, Discord, Teams style). For a simple 1-on-1 or agent prompt box use `composer`; for a standalone mention box use `mention-field`; for long-form descriptions use `text-editor`. |
 | [`checkbox`](#checkbox) | Forms | An option that is on or off among others in a form or list, or a "select all" (indeterminate when some are). For a setting that applies at once use `switch`; for one of many use `radio-group`; for filter toggles use `chips`. |
 | [`choice-cards`](#choice-cards) | Forms | Pick one of several options that are best seen: a theme, a layout, a template, an agent. For short text options use `segmented` or `radio-group`; for a colour use `swatches`; for a menu use `dropdown`. |
+| [`clip-strip`](#clip-strip) | Forms | Trimming one video or sound. `clip-editor` draws it already. For a plain position use `slider`; for several clips in a row use `ui.tracks`. |
 | [`composer`](#composer) | Forms | The bottom of a chat with an agent or a person. For a search box use `search-field`; for a longer form field use `ui.input` with `multiline`. |
 | [`curve-editor`](#curve-editor) | Forms | A tone or response curve the user shapes by hand: a photo's gradation curve per channel, an easing, a gain curve. For one value along a range use `slider`; for a fixed set of levels over a histogram use `histogram` with markers. |
 | [`date-picker`](#date-picker) | Forms | Setting a date on a record: a task's due date, a start date, a reminder, with presets for the usual ones. For the grid alone (a calendar view) use `month-grid`; for a time of day use `time-picker`; for a strip of days over a list use `day-strip`. |
@@ -717,6 +721,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`menu`](#menu) | Overlays | The content of any menu: put it in a `ui.popover` or `ui.overlay` yourself, or use `dropdown` (a button that opens one) or `context-menu` (opens on right-click), which already do. For a selectable sidebar list use `list`; for a command palette with a search field use `command-palette`. |
 | [`notification-drawer`](#notification-drawer) | Overlays | The app's notification centre, opened from a bell: a list the user filters by kind (All, Error, Success, Info), marks read and dismisses. For transient pop-ups use `toasts`; for a message that stays in the page use `notice`; for any other side panel use `sheet`. |
 | [`onboarding`](#onboarding) | Overlays | A short guided tour or welcome on first launch or after a big update. For one release's changes use `release-notes`; for a single question use `confirm`; for any other modal use `dialog`. |
+| [`run-command`](#run-command) | Overlays | Have the user install what a native provider needs with the command it offers (`app.media.install.command`), instead of asking them to copy it. A command of your own is refused: show it as text to copy. For a yes or no use `confirm`; for a shell to work in use `terminal`. |
 | [`sheet`](#sheet) | Overlays | Side content that needs room but should keep the window in view: details, an inspector, a settings pane, logs. For a centred modal use `dialog`; for a permanent side panel use a `ui.pane` in a split; for a small floating card by a control use `ui.popover`. |
 | [`shortcuts`](#shortcuts) | Overlays | Show the app's or a mod's keybindings (a ? or ⌘/ help overlay, a Shortcuts page). For one shortcut use `kbd`; for a line of hints under a list or palette use `key-hints`; for a command palette use `command-palette`. |
 | [`status-editor`](#status-editor) | Overlays | Open inside a `ui.popover` (with `class = "status-editor-popover"`) from `self-dock` or inside a `dialog` so users can update their availability and custom status. |
@@ -3009,6 +3014,53 @@ local chat_working = use "chat-working"
 chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind = "subagent", label = "Explore the chat crates", running_for = "1m 05s", stoppable = true }, { call_id = "b", kind = "shell", label = "npm run dev", running_for = "3m 12s", stoppable = false } }, open = true, step = "Running cargo test", working = true, working_for = "42s" }
 ```
 
+#### `clip-editor`
+
+**Clip Editor.** A video to watch, trim, mark up and save. One clip has a thin strip to trim it; several clips, titles or music have a timeline. It fills the space it gets.
+
+**When:** Show or make a video: a recording of what an agent changed, a demo cut from several. Beside a chat, give it the whole window. For frames another process makes live use `video-viewer`; for sound use `audio-clip`. Needs the `media` provider (macOS), and the mod that draws it in that provider's `components`.
+
+| Prop | Meaning |
+| --- | --- |
+| `clips` | instead of `path`: the shots in order, { path, from?, to?, name? }, `from` and `to` in the file's seconds; a file may come several times |
+| `id` | an id of its own in the window |
+| `media` | stands in for `app.media`, for a preview |
+| `music` | a sound file under it all: { path, volume? = 0.3, at?, from?, length? }, `at` in the cut's seconds, `from` in the file's; or a list of these |
+| `path` | the video file, an absolute path (.mp4, .mov, .mkv), for one played whole |
+| `timeline` | true opens on the timeline even for one clip |
+| `title` | what it shows: its saved file's name, and said with the notes |
+| `titles` | words over the picture: { text, at, length? = 3 }, `at` in the cut's seconds |
+| `to` | where its requests go (default "provider:media"; "parent" sends them to the mod, as a demo does) |
+
+**Styles:** `.clip-editor` `.clip-editor-frame` `.clip-editor-offer` `.clip-editor-ring` `.clip-editor-start` `.clip-editor-timeline`
+
+```lua
+local clip_editor = use "clip-editor"
+
+clip_editor { id = "demo", title = "The calculator",
+	clips = { { path = "/Users/you/clips/calculator.mp4", from = 2, to = 11, name = "Drag a slider" } },
+	titles = { { text = "Rent or buy?", at = 0, length = 3 } } }
+```
+
+#### `clip-notes`
+
+**Clip Notes.** The notes made on a video in a row, each with its moment, and one button that copies them all in words an agent can follow.
+
+**When:** Notes on moments of a video. `clip-editor` draws it already.
+
+| Prop | Meaning |
+| --- | --- |
+| `notes` | the notes: { at, path, source, text, mark? }, `at` in the video's seconds, `source` in the file's, `mark` a part of the picture as { x, y, width, height } from 0 to 1. A click sends { look = index }, the cross { drop = index } |
+| `title` | the video's name, said with what is copied |
+
+**Styles:** `.clip-note` `.clip-note:hover`
+
+```lua
+local clip_notes = use "clip-notes"
+
+clip_notes { notes = { { at = 4, mark = { height = 0.2, width = 0.3, x = 0.6, y = 0.1 }, path = "/Users/you/clips/calculator.mp4", source = 6, text = "Make the total larger" } }, title = "The calculator" }
+```
+
 #### `cluster-map`
 
 **Cluster Map.** Groups as big circles packed with a bubble for each thing in them, joined to a hub, with curved links between groups; what is live glows and is named. It pans, zooms and fits.
@@ -5223,6 +5275,25 @@ banner { text = "The git provider stopped", detail = "exit status 1", icon = "tr
 
 A whole mod using it, with state: `app/components/demos/banner.luau`.
 
+#### `clip-notice`
+
+**Clip Notice.** Why there is no picture where a video should be, with up to two buttons. It fills the space it gets.
+
+**When:** In the place of a video or a large picture that can't be shown yet. `clip-editor` draws it already. For an empty list or panel use `empty-state`.
+
+| Prop | Meaning |
+| --- | --- |
+| `actions` | buttons, the main one first: { label, msg, icon? } |
+| `icon` | icon name |
+| `message` | one or two lines on why or what to do; alone it is a quiet line |
+| `title` | what is missing, in a few words |
+
+```lua
+local clip_notice = use "clip-notice"
+
+clip_notice { actions = { { icon = "download", label = "Install FFmpeg", msg = "install" }, { label = "Not now", msg = "later" } }, icon = "film", message = "A free video tool. It isn't on this Mac yet.", title = "Videos need FFmpeg" }
+```
+
 #### `empty-state`
 
 **Empty state.** A centered icon, title, message and optional button for a panel with nothing to show yet.
@@ -5696,6 +5767,30 @@ choice_cards {
 ```
 
 A whole mod using it, with state: `app/components/demos/choice-cards.luau`.
+
+#### `clip-strip`
+
+**Clip Strip.** A thin strip of a video's frames with an end to drag on each side, to trim it, and a line where it plays.
+
+**When:** Trimming one video or sound. `clip-editor` draws it already. For a plain position use `slider`; for several clips in a row use `ui.tracks`.
+
+| Prop | Meaning |
+| --- | --- |
+| `at` | where it plays, in the file's seconds; no line without it |
+| `change` | a table, sent as a press and a drag go on, with `value` (the file's seconds), `phase` (down, move, up) and, from an end, `edge`: "from" or "to" |
+| `from` | where the kept part starts, in the file's seconds |
+| `length` | the file's seconds |
+| `thumbs` | the file's `thumbs`, from `app.media.files[path]`; a plain strip without them |
+| `to` | where it ends |
+| `width` | in pixels |
+
+**Styles:** `.clip-strip` `.clip-strip-edge` `.clip-strip-end` `.clip-strip-grip` `.clip-strip-line` `.clip-strip-line-core` `.clip-strip-off`
+
+```lua
+local clip_strip = use "clip-strip"
+
+clip_strip { width = 480, length = 14, from = state.from, to = state.to, at = state.at, change = { trim = true } }
+```
 
 #### `composer`
 
@@ -10242,6 +10337,38 @@ onboarding { badge = "BETA", current = 2, icon = "sparkles", open = true, pages 
 ```
 
 A whole mod using it, with state: `app/components/demos/onboarding.luau`.
+
+#### `run-command`
+
+**Run Command.** An overlay with a terminal in which a command is already typed. Nothing runs until the user presses Return, and they see all it does.
+
+**When:** Have the user install what a native provider needs with the command it offers (`app.media.install.command`), instead of asking them to copy it. A command of your own is refused: show it as text to copy. For a yes or no use `confirm`; for a shell to work in use `terminal`.
+
+| Prop | Meaning |
+| --- | --- |
+| `command` | the command, exactly as a native provider offers it (`app.media.install.command`); the host types no other |
+| `dismiss` | msg sent by the × and Close |
+| `exit` | msg sent once as the shell exits |
+| `id` | the shell's own id: another id is another shell, with the command typed again |
+| `open` | show it; closed, what runs goes on |
+| `shell` | msg sent as the shell reports, as `ui.terminal`'s: `event = "started"`, then `"finished"` with `status` |
+| `state` | `running`, `done` or `failed`, from what `shell` told; nothing before Return |
+| `step` | muted text at the end, such as "Step 1 of 2" |
+| `title` | what it does |
+| `verb` | what Return does, after "Press Return to" (default "run it") |
+| `why` | what to expect: how long, whether it asks for a password |
+
+**Styles:** `.run-command-close` `.run-command-key` `.run-command-shell`
+
+```lua
+local run_command = use "run-command"
+
+run_command {
+	id = "ffmpeg", open = state.installing, title = "Install FFmpeg",
+	command = app.media.install.command, verb = "install",
+	state = state.ran, dismiss = "close", shell = { ran = true },
+}
+```
 
 #### `sheet`
 

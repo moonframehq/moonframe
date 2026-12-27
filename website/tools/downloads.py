@@ -29,23 +29,26 @@ PRODUCTS = {
 MOONMAP = "https://github.com/moonframehq/moonmap/releases"
 
 
-def newest(prefix, releases):
-    """The releases in production tagged `prefix` and a version, newest first."""
-    found = [(tuple(map(int, match[1].split("."))), match[1], set(release["assets"]))
+def newest(prefixes, releases):
+    """The tag, version and files of the releases in production tagged one of
+    `prefixes` and a version, newest first."""
+    names = "|".join(map(re.escape, prefixes))
+    found = [(tuple(map(int, match[1].split("."))), release["tag"], match[1], set(release["assets"]))
              for release in releases if release["live"]
-             and (match := re.fullmatch(re.escape(prefix) + r"(\d+\.\d+\.\d+)", release["tag"]))]
-    return [(version, assets) for _, version, assets in sorted(found, key=lambda item: item[0], reverse=True)]
+             and (match := re.fullmatch(rf"(?:{names})(\d+\.\d+\.\d+)", release["tag"]))]
+    return [(tag, version, assets) for _, tag, version, assets in sorted(found, key=lambda item: item[0], reverse=True)]
 
 
 def redirects(apps, releases):
     releases = list(releases)
-    if not newest("apps-v", releases):
+    if not newest(["apps-v"], releases):
         raise SystemExit("No release of the apps is in production")
-    sources = [(app["name"], "apps-v", app["title"].replace(" ", "-"), app["windows"]) for app in apps]
-    sources += [(name, f"{name}-v", stem, True) for name, stem in PRODUCTS.items()]
-    for name, prefix, stem, windows in sources:
-        found = newest(prefix, releases)
-        notes = f"{RELEASES}/tag/{prefix}{found[0][0]}" if found else RELEASES
+    # Moonframe releases the bundled apps together, and one that changed alone on its own.
+    sources = [(app["name"], ["apps-v", f"{app['name']}-v"], app["title"].replace(" ", "-"), app["windows"]) for app in apps]
+    sources += [(name, [f"{name}-v"], stem, True) for name, stem in PRODUCTS.items()]
+    for name, prefixes, stem, windows in sources:
+        found = newest(prefixes, releases)
+        notes = f"{RELEASES}/tag/{found[0][0]}" if found else RELEASES
         if name == "moonmap" and not found:
             notes = f"{MOONMAP}/tag/v1.0.1"
         yield f"/download/{name}/notes  {notes}  302"
@@ -54,10 +57,10 @@ def redirects(apps, releases):
                 continue
             # The newest release that has the file: an app may be newer than all.
             url = notes
-            for version, assets in found:
+            for tag, version, assets in found:
                 file = f"{stem}-{version}-{TARGETS[key]}"
                 if file in assets:
-                    url = f"{RELEASES}/download/{prefix}{version}/{file}"
+                    url = f"{RELEASES}/download/{tag}/{file}"
                     break
             if name == "moonmap" and not found:  # It has no installer.
                 url = f"{MOONMAP}/download/v1.0.1/Moonmap-1.0.1-{TARGETS['zip' if key == 'exe' else key]}"

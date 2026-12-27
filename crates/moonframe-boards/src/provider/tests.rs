@@ -84,7 +84,12 @@ impl Rig {
 
     fn tool(&self, window: &str, tool: &str, args: &Value) -> Result<String, String> {
         let access = &self.boards.access;
-        let author = Author::of(access.chat(window), window, None);
+        let author = Author::of(
+            access.chat(window),
+            access.progress.generation(&access.chat(window))?,
+            window,
+            None,
+        );
         agents::run(&self.boards.desk, access, &author, tool, args)
     }
 }
@@ -265,6 +270,8 @@ fn agents_of_one_chat_are_authors_of_their_own() {
             "own" => return Some(Caller::Chat),
             "a1" | "a2" => "toolu_started_a",
             "b1" => "different_started_a",
+            "c1" => "c",
+            "d1" => "d",
             _ => return None,
         };
         (window == "window-1").then(|| Caller::Helper(started.to_owned()))
@@ -279,6 +286,8 @@ fn agents_of_one_chat_are_authors_of_their_own() {
     ask("own", "board_open", json!({ "title": "Plan" })).unwrap();
     let args = json!({ "board": "plan", "seen": 0, "ops": draw(5) });
     ask("own", "board_change", args).unwrap();
+
+    progress::simultaneous(&rig, &socket, &own);
 
     // Dropping the call ID cannot impersonate the main agent.
     let without_id =
@@ -328,19 +337,23 @@ fn agents_of_one_chat_are_authors_of_their_own() {
 fn a_pass_speaks_for_its_own_window_only() {
     let dir = tempfile::tempdir().unwrap();
     let rig = rig(dir.path(), "e", true);
-    let servers = agents::servers(Path::new("/app"), "window-1");
-    // Another test's provider may be the one that listens now.
+    let servers = rig
+        .boards
+        .answering
+        .as_ref()
+        .unwrap()
+        .servers(Path::new("/app"), "window-1", false)
+        .unwrap();
     let args = servers[0]["args"].as_array().unwrap();
     let text = |at: usize| args[at].as_str().unwrap().to_owned();
     let pass = std::fs::read_to_string(text(7)).unwrap();
     assert!(!servers[0].to_string().contains(&pass));
     let socket = address(rig.host.dir(), &rig.boards.key);
-    let own = pass::pass(&pass::secret(&rig.boards.key).unwrap(), "window-1");
     let ask = |window: &str, pass: &str| {
         mcp::ask(&socket, (window, pass), None, "board_list", &json!({}))
     };
-    assert!(ask("window-1", &own).is_ok());
-    assert!(ask("window-2", &own).is_err());
+    assert!(ask("window-1", &pass).is_ok());
+    assert!(ask("window-2", &pass).is_err());
     assert!(ask("", &pass::pass("", "")).is_err());
 }
 
@@ -547,3 +560,5 @@ fn chats_of_two_apps_with_a_profile_of_one_name_are_two() {
         .map(|access| access.allowed(&desk, &access.chat("window-1"), "plan"));
     assert_eq!(may, [Ok(true), Ok(false), Ok(false), Ok(false)]);
 }
+
+mod progress;

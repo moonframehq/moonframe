@@ -596,7 +596,21 @@ fn an_empty_chat_has_started_ahead_just_what_its_first_prompt_asks_for() {
     }
     assert_eq!(asked[0].get("context"), None);
     started(&mut ws, "c1", "/mods/window-7");
-    assert!(warmed(&mut ws).is_empty(), "a started chat needs none");
+    let sent = ws.take_outbox();
+    assert!(
+        sent.iter().all(|(to, _, msg)| {
+            (to != "chat" || msg.get("warm").is_none())
+                && (to != "boards" || msg.get("revoke").is_none())
+        }),
+        "keep the agent and the board pass it was launched with: {sent:?}"
+    );
+    let forget = Data::map([("forget", "c1".into()), ("window", Data::Integer(7))]);
+    ws.send(SHELL, SHELL, forget);
+    assert!(
+        ws.take_outbox().iter().any(|(to, _, msg)| {
+            to == "boards" && msg.get("revoke") == Some(&"window-7".into())
+        })
+    );
 }
 
 #[test]

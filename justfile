@@ -99,14 +99,21 @@ test-pilot:
     cargo test --locked -p moonframe-pi -- --include-ignored
 
 # The media engine (crates/moonframe-media/engine), which links FFmpeg and so
-# builds on its own: `brew install ffmpeg pkg-config` first. The `media`
+# builds on its own: `brew install ffmpeg@7 pkg-config` first (its bindings
+# don't build with 8 or later; a Homebrew 7, 6 or 5 is found). The `media`
 # provider builds it by itself in a checkout; this is for trying it.
 media-engine:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$(scripts/media-ffmpeg.sh)"
     cargo build --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
 
 # The engine's lint and tests, on files the `ffmpeg` command makes: `cargo
 # test` leaves it out, as CI has no FFmpeg.
 test-media:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    eval "$(scripts/media-ffmpeg.sh)"
     cargo clippy --locked --all-targets --manifest-path crates/moonframe-media/engine/Cargo.toml -- -D warnings
     cargo test --locked --release --manifest-path crates/moonframe-media/engine/Cargo.toml
     cargo test --locked -p moonframe-media --features native -- --include-ignored
@@ -489,6 +496,7 @@ release:
     test -z "$(git status --porcelain)" || { echo "the working tree is not clean" >&2; exit 1; }
     echo "Releasing $sha"
     gh workflow run release.yml --ref main -f expected_sha="$sha"
+    gh workflow run release-apps.yml --ref main
 
 ci: test-ci-plan format-check check-file-size check-sorted check-invariants test-ci-runners lint test test-t3 test-machines rune-check test-sealed-bundles component-types-check provider-types-check commonplace-plugin-check types providers providers-examples check-builtin components-check check-examples patterns-check wasm-guide-check
 

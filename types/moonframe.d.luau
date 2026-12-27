@@ -2903,6 +2903,10 @@ export type TerminalProps = {
 	cwd: string?,
 	engine: TerminalEngine?,
 	backend: TerminalBackend?,
+	-- Typed at a new shell's first prompt and never run: the user reads it
+	-- and presses Return. One line of visible characters, up to 500. Such a
+	-- shell is always a `pty`.
+	draft: string?,
 	-- Sent once, with `exited = true` added, as the shell exits (Ctrl-D,
 	-- `exit`). Without it the terminal says so and Enter starts another.
 	exit: Data?,
@@ -3505,7 +3509,8 @@ export type OverlayProps = {
 	content: Element,
 }
 
--- Rows, of one height or each its own, of which only those showing are
+-- Rows, of one height, each its own, or as tall as what they hold, of which
+-- only those showing are
 -- built and drawn, so a list of any length costs a screenful. `row(i)`
 -- builds row `i` (from 1) and is called again as the list scrolls; keep it
 -- cheap and pure.
@@ -3517,8 +3522,10 @@ export type ListProps = {
 	id: string?,
 	count: number,
 	-- Every row's height in pixels, or a function giving row `i`'s own
-	-- (called for every row each time the view runs; up to 100,000 rows).
-	row_height: number | ((index: number) -> number),
+	-- (called for every row each time the view runs; up to 100,000 rows),
+	-- or `{ estimate = n }` for rows as tall as what they hold (wrapped
+	-- text, a chat's messages): one counts as `n` pixels until it is drawn.
+	row_height: number | ((index: number) -> number) | { estimate: number },
 	row: (index: number) -> Child,
 	-- Sent with `first` and `last`, the rows (from 1) any part of which
 	-- shows, and `y`, the pixels it is scrolled down (0 at the top), as
@@ -6530,6 +6537,44 @@ type UseChoiceCardsProps = {
 	read event: string?,
 	read to: string?,
 }
+type UseClipEditorShot = any
+type UseClipEditorTitle = any
+type UseClipEditorMusic = any
+type UseClipEditorCut = any
+type UseClipEditorMark = any
+type UseClipEditorNote = any
+type UseClipEditorStill = any
+type UseClipEditorProps = {
+	read id: string?,
+	read path: string?,
+	read title: string?,
+	read clips: { any }?,
+	read titles: { any }?,
+	read music: any,
+	read timeline: boolean?,
+	read media: any,
+	read to: string?,
+}
+type UseClipEditorState = any
+type UseClipNotesMark = any
+type UseClipNotesNote = any
+type UseClipNotesProps = { read notes: { UseClipNotesNote }, read title: string? }
+type UseClipNoticeAction = any
+type UseClipNoticeProps = {
+	read icon: string?,
+	read title: string?,
+	read message: string?,
+	read actions: { UseClipNoticeAction }?,
+}
+type UseClipStripProps = {
+	read width: number,
+	read length: number,
+	read from: number,
+	read to: number,
+	read at: number?,
+	read thumbs: any,
+	read change: any,
+}
 type UseClusterMapBubble = any
 type UseClusterMapGroup = any
 type UseClusterMapLink = any
@@ -8519,6 +8564,20 @@ type UseRouteMapProps = {
 	read grow: boolean?,
 	read to: string?,
 }
+type UseRunCommandProps = {
+	read id: string?,
+	read open: boolean?,
+	read title: string,
+	read why: string?,
+	read command: string,
+	read verb: string?,
+	read step: string?,
+	read state: string?,
+	read dismiss: any,
+	read shell: any,
+	read exit: any,
+	read [number]: any,
+}
 type UseSafetyNumberProps = {
 	read name: string,
 	read number: string,
@@ -9681,6 +9740,10 @@ type UseProps = {
 	["checks"]: UseChecksProps,
 	["chips"]: UseChipsProps,
 	["choice-cards"]: UseChoiceCardsProps,
+	["clip-editor"]: UseClipEditorProps,
+	["clip-notes"]: UseClipNotesProps,
+	["clip-notice"]: UseClipNoticeProps,
+	["clip-strip"]: UseClipStripProps,
 	["cluster-map"]: UseClusterMapProps,
 	["code-view"]: UseCodeViewProps,
 	["collapsible"]: UseCollapsibleProps,
@@ -9832,6 +9895,7 @@ type UseProps = {
 	["rich-text"]: UseRichTextProps,
 	["rich-thread"]: UseRichThreadProps,
 	["route-map"]: UseRouteMapProps,
+	["run-command"]: UseRunCommandProps,
 	["safety-number"]: UseSafetyNumberProps,
 	["search-field"]: UseSearchFieldProps,
 	["search-results"]: UseSearchResultsProps,
