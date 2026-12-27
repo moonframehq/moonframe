@@ -129,10 +129,10 @@ pub struct Workspace {
     components: Vec<Component>,
     shell: Slot,
     mods: BTreeMap<String, Slot>,
-    /// Only live windows may postpone an opted-in external entry. Keep the
-    /// source from this reload so first use never has to reopen its file.
+    /// Only live windows may postpone a mod that waits to be mounted. Keep each
+    /// layer's source from this reload so first use never has to reopen its file.
     defer_entries: bool,
-    deferred: BTreeMap<String, String>,
+    deferred: BTreeMap<String, Vec<(PathBuf, String)>>,
     activated: BTreeSet<String>,
     /// Each component's live preview, by its module name: `demo:<name>`.
     demos: BTreeMap<String, Slot>,

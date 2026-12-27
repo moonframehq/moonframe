@@ -99,3 +99,22 @@ fn checks_load_them_all() {
     assert!(loaded(&w, "window-1"));
     assert!(!w.problems().is_empty());
 }
+
+#[test]
+fn a_mod_the_user_overrides_waits_too() {
+    let (dir, user) = (setup(), app(&[]));
+    let mine = "return mod { view = function() return ui.text 'mine' end }";
+    write(user.path(), "mods/window-1/main.luau", mine);
+    write(user.path(), "mods/window-2/main.luau", "not valid Luau");
+    let roots = crate::Roots::new([dir.path().to_owned(), user.path().to_owned()])
+        .loading_on_mount(["window-*".to_owned()]);
+    let mut w = Workspace::open_for_window(roots, false, None, Default::default());
+    assert_eq!(w.take_outbox().len(), 1, "only `other` started");
+    assert!(!loaded(&w, "window-1") && !loaded(&w, "window-2"));
+    // The user's copy runs, or the app's under the error of a broken one.
+    let first = w.prepare_mod_window("window-1").unwrap().view();
+    assert!(matches!(first, Some(Node::Text(t)) if t.text == "mine"));
+    let broken = w.prepare_mod_window("window-2").unwrap();
+    assert!(matches!(broken.view(), Some(Node::Text(t)) if t.text == "none0"));
+    assert!(broken.error().is_some());
+}

@@ -123,12 +123,14 @@ impl Workspace {
                     && self.roots.loads_on_mount(name)
                     && !scratch(name)
                     && !self.mod_windows.contains_key(name)
-                    && let [path] = candidates.as_slice()
-                    && let Ok(source) = disk::read_to_string(path)
+                    && let Some(path) = candidates.first()
+                    && let Ok(layers) = (candidates.iter())
+                        .map(|path| Ok((path.clone(), disk::read_to_string(path)?)))
+                        .collect::<std::io::Result<Vec<_>>>()
                 {
                     slot.set_source(Some(path.clone()));
                     slot.load_error = None;
-                    self.deferred.insert(name.clone(), source);
+                    self.deferred.insert(name.clone(), layers);
                 } else {
                     slot.load_layered(name, &candidates, &library);
                 }
@@ -164,15 +166,14 @@ impl Workspace {
 
     /// Returns true when this demand consumed a deferred source.
     pub(super) fn activate(&mut self, name: &str) -> bool {
-        let Some(source) = self.deferred.remove(name) else {
+        let Some(layers) = self.deferred.remove(name) else {
             return false;
         };
         let started = Instant::now();
         let before = vm::compile_time();
         let (library, _) = self.scoped(name);
         if let Some(slot) = self.mods.get_mut(name) {
-            let path = slot.source.clone();
-            slot.load_source(name, &source, path.as_deref(), &library);
+            slot.load_layers_read(name, &layers, &library);
             self.activated.insert(name.to_owned());
             tracing::debug!(target: "moonframe::perf", name, elapsed = ?started.elapsed(),
                 compile = ?(vm::compile_time() - before), "entry loaded");
