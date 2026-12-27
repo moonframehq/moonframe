@@ -67,7 +67,11 @@ impl Service for Server {
     }
 }
 
-fn until(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestContext) -> bool) {
+pub(super) fn until(
+    cx: &mut VisualTestContext,
+    what: &str,
+    done: impl Fn(&mut VisualTestContext) -> bool,
+) {
     for _ in 0..500 {
         cx.run_until_parked();
         if done(cx) {

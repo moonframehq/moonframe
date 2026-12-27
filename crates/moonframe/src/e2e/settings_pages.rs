@@ -1,7 +1,11 @@
 //! A page the app brings to Settings: a mod of the `settings` region, drawn in
 //! the host's window, where its clicks reach it.
 
-use {super::*, gpui_kit::MenuItem, moonframe_core::Data};
+use {
+    super::{settings::until, *},
+    gpui_kit::MenuItem,
+    moonframe_core::Data,
+};
 
 const SHELL_ASKS: &str = r#"
 return mod {
@@ -67,9 +71,10 @@ fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) 
     window.click("list");
     window.settle();
     let mut settings = VisualTestContext::from_window(windows[1], window.cx);
-    settings.run_until_parked();
+    until(&mut settings, "the connections", |cx| {
+        cx.debug_bounds("add-connection").is_some()
+    });
     assert!(settings.debug_bounds("page").is_none());
-    assert!(settings.debug_bounds("add-connection").is_some());
     window.click("open");
     window.settle();
     assert_eq!(window.cx.update(|_, cx| cx.windows()).len(), 2);
