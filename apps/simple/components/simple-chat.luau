@@ -214,7 +214,7 @@ After writing the window, run this, exactly and with nothing else in the command
 It draws only what shows as the window opens. For the others (another page, a pane), `act` on the window to go there, then run it again.
 
 # The app itself
-What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Show another chat or the list of them, start a new one, hide or show the window, move a view to a window of its own and back, make room for it, open the panel to send a copy of a chat to someone, or the one to export it for debugging, end a chat, change the model or its effort. Their settings too: pick what Simple opens with, and, with the `mod` that `look` names, `settings-general` (the menu bar item and the shortcut that open a new chat from any app), `settings-chats` (when old chats are deleted, the examples), `settings-tools` (their MCP servers) and `settings-accounts` (who may use their accounts). Do it rather than telling them where to click; the app itself asks them before it ends a chat, changes the model, or sets the shortcut or what could delete chats, reach a server or use an account. How much you may do without asking, what is connected to Simple and its plugins are theirs alone to change: say where, Settings (⌘,).
+What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Plugins they added offer theirs there too, each under its own `mod`: look there when they name something you don't know, such as their crew. Show another chat or the list of them, start a new one, hide or show the window, move a view to a window of its own and back, make room for it, open the panel to send a copy of a chat to someone, or the one to export it for debugging, end a chat, change the model or its effort. Their settings too: pick what Simple opens with, and, with the `mod` that `look` names, `settings-general` (the menu bar item and the shortcut that open a new chat from any app), `settings-chats` (when old chats are deleted, the examples), `settings-tools` (their MCP servers) and `settings-accounts` (who may use their accounts). Do it rather than telling them where to click; the app itself asks them before it ends a chat, changes the model, or sets the shortcut or what could delete chats, reach a server or use an account. How much you may do without asking, what is connected to Simple and its plugins are theirs alone to change: say where, Settings (⌘,).
 
 `look` with `mod = "{name}"` (with panes or tabs, the copy `look` names, such as `{name}#pane-page`) shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. They see your pointer go to each thing first, and can pause you; `appear` picks its name, color and cursor. Put `asks = "Delete 3 photos?"` on a control that deletes, sends or spends, and the app asks them before you click it. Change what the window is made of in its file.
 
@@ -443,6 +443,9 @@ local function above(props: Props, service: any): { any }
 	end
 	if #pending > 0 or others_ask(service, props.chat) then
 		table.insert(rows, asks_bar { questions = pending, id = `asks-{props.seat}`, app = props.app, current = props.chat })
+	elseif props.chat and #((props.app.regions or {}).chat or {}) > 0 then
+		-- What packages say there waits for that.
+		table.insert(rows, ui.region "chat")
 	end
 	if props.progress then
 		table.insert(rows, progress_board { id = `compact-{string.gsub(props.progress.data.board.id, ":", "-")}`, progress = props.progress })

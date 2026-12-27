@@ -242,7 +242,7 @@ impl<'w> Place<'w> {
                 },
                 action => action.clone(),
             };
-            this.dispatch(&owner, &action, window, cx)
+            this.press(&owner, &action, window, cx)
         })
     }
 }

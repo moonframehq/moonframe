@@ -1081,8 +1081,9 @@ return mod {
 - `provider/<name>` carries a provider's data each time it publishes, for a
   mod that must react (not only redraw); views still read `app.<name>`.
 - Names are 1 to 128 of `a-z A-Z 0-9 - _ . / :`; `provider/` is the
-  providers', and `app/` the app's own (`app/inspect`, `app/notification`,
-  `app/url`, `app/window`). Previews (the Components window) hear nothing.
+  providers', `app/` the app's own (`app/inspect`, `app/notification`,
+  `app/url`, `app/window`), and `shell/` the shell's: it alone publishes
+  them. Previews (the Components window) hear nothing.
 - `app/window` tells each change of the window's state, with what views
   read as `app.window` (`active`, `hidden`, `maximized`, `fullscreen`,
   `display`, `size`, ...): a mod acts as the window comes to the front (marks what it
@@ -1660,6 +1661,15 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
+  `text`. As `app:suggest`, with the permission `chats.start`, and only in the
+  `update` a user's click in that mod, or Enter in its field, set off, once for
+  each: never typing, a shortcut or an agent's click; the shell
+  hears `app/start-chat` with `{ text, by }`.
+- `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
+  age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
+  hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
+  names of the packages that may. `examples/plugins/crew` uses both.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
@@ -2008,7 +2018,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws; `"package"` lets the mods of its own package), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {
@@ -2166,7 +2176,7 @@ Text-like elements take their main value positionally:
 
 **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
 `badge`): `tooltip = "text"` shows
-under the pointer (styled by the `tooltip` rule, whose `transition` eases
+under the pointer, lines after its first as a quieter note (styled by the `tooltip` rule, whose `transition` eases
 it in and whose delay, `"slide-fade fast ease-out 400ms"`, is how long the
 pointer rests before it shows); `context = <data>` is sent
 on a right-click, to open a context menu (with `to` like `msg`);
@@ -3565,7 +3575,8 @@ something, `view` what a view draws (`ChatView` in
 crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `image`, `notice`, `handoff`, `turn`), `permissions` (with `question` or
 `guest`), `queue` (`held`, `steered`), `plan`, `mode`, `model`, `effort`,
-`settings`, `usage`, `commands`, `activities` (`stoppable`), `agents`,
+`settings`, `usage`, `commands`, `activities` (`stoppable`, the first 16),
+`running_subagents` (all of them, unset for none), `agents`,
 `pull_requests`, `clients`, `continued`, `can_steer`, `title`, `last`).
 A mod of an installed package gets less unless it declares `chats.read` in its
 moonframe.toml (`[plugin] permissions = ["chats.read"]`) and the user allowed

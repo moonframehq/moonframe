@@ -2,8 +2,8 @@
 
 use {
     crate::{
-        Chat, Chats, Phase, State, attach, bar::Bar, lock, program, quick::Quick, recording,
-        remote, wake, warm,
+        Chat, Chats, Phase, State, attach, bar::Bar, kept::Kept, lock, program, quick::Quick,
+        recording, remote, wake, warm,
     },
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
@@ -47,7 +47,7 @@ impl Chats {
             &partial,
             json!({
                 "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
-                "quick": state.quick.record(),
+                "quick": state.quick.record(), "kept": state.kept.record(),
             })
             .to_string(),
         )
@@ -83,6 +83,7 @@ impl Chats {
         state.remote.leaving = leaving.filter_map(remote::Leaving::restore).collect();
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
         state.quick = Quick::restore(&saved["quick"]);
+        state.kept = Kept::restore(&saved["kept"]);
         for record in records {
             let text = |key: &str| record.get(key).and_then(Value::as_str).map(str::to_owned);
             let (Some(id), Some(owner), Some(agent), Some(cwd)) =

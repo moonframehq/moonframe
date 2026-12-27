@@ -320,6 +320,22 @@ impl Worker {
         n.ok_or_else(|| "no such chat".into())
     }
 
+    /// Whether no chat `id` is left, here or loaded. One still to be written
+    /// is there.
+    fn is_gone(&self, id: &str) -> Result<bool> {
+        if self.deleted.contains(id) {
+            return Ok(true);
+        }
+        let known = (self.db).one("SELECT 1 FROM chats WHERE id = ?", [id], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        Ok(
+            known.is_none()
+                && !self.pending().contains(id)
+                && lock(&self.shared).chat(id).is_none(),
+        )
+    }
+
     fn delete(&mut self, chats: &[i64]) -> Result<()> {
         let gone = self.db.whole(|db| {
             let mut gone: Vec<(String, String)> = Vec::new();
@@ -415,6 +431,16 @@ impl Worker {
                 page["deletions"] = json!(self.deletions);
                 page
             },
+            "keep_chat" => {
+                let id = named()?;
+                let gone = self.is_gone(id)?;
+                if gone {
+                    let mut state = lock(&self.shared);
+                    state.kept.forget(id);
+                    state.unsaved = true;
+                }
+                json!({ "chat": id, "gone": gone })
+            },
             "read_chat" => {
                 let words = message.get("words").and_then(Value::as_str);
                 let at = message.get("at").and_then(Value::as_f64);
@@ -462,6 +488,11 @@ impl Worker {
                     |_| Ok(()),
                 )?;
                 there.ok_or("no such chat")?;
+                {
+                    let mut state = lock(&self.shared);
+                    state.kept.forget(named()?);
+                    state.unsaved = true;
+                }
                 self.forget(named()?)?;
                 json!({ "chat": value })
             },
@@ -586,10 +617,11 @@ fn replaced(job: &Job, waiting: &VecDeque<Job>) -> bool {
 }
 
 impl crate::State {
-    /// Whether the chat `id` runs, or a window has it open: neither goes for
-    /// being old. Those shared whole for being shown last may.
+    /// Whether the chat `id` runs, a window has it open, or a plugin keeps it:
+    /// none goes for being old. Those shared whole for being shown last may.
     pub(super) fn is_busy(&self, id: &str) -> bool {
         self.history.is_open(id)
+            || self.kept.has(id)
             || self.chats.iter().any(|chat| {
                 chat.id == id && !matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_))
             })
@@ -603,6 +635,7 @@ impl crate::State {
         loaded
             .map(|chat| chat.id.clone())
             .filter(|id| self.is_busy(id))
+            .chain(self.kept.chats().map(str::to_owned))
             .collect()
     }
 }

@@ -1,7 +1,7 @@
 -- The field under an example: what is written there starts a chat of the
 -- user's own. It keeps the words as they are typed, for the button.
 
-type Props = { id: string?, placeholder: string? }
+type Props = { id: string?, placeholder: string?, focus: boolean? }
 type State = { draft: string }
 
 return component {
@@ -12,6 +12,7 @@ return component {
 	when = "`example-chat` draws it.",
 	props = {
 		["id"] = "one of its own for each example, so each keeps what was typed",
+		["focus"] = "true: takes the keyboard as it appears, when a press opened it",
 		["placeholder"] = "the field's grey text. Sent, its words go to the mod as { start_from = words }",
 	},
 	styles = {
@@ -50,6 +51,7 @@ return component {
 				id = "words",
 				class = "example-input",
 				grow = true,
+				focus = props.focus,
 				value = state.draft,
 				placeholder = props.placeholder or "Or say what you'd like",
 				multiline = true,

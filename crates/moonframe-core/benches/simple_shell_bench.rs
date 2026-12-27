@@ -9,7 +9,7 @@
 //! checkout, so two versions can be measured back to back with one build.
 
 use {
-    moonframe_core::{Data, Roots, SHELL, WindowState, Workspace},
+    moonframe_core::{AppLayer, Data, Roots, SHELL, WindowState, Workspace},
     std::{
         path::PathBuf,
         time::{Duration, Instant},
@@ -27,10 +27,17 @@ fn chat(number: usize, words: usize) -> Data {
         ("key", "a1".into()),
         ("text", "word ".repeat(words).as_str().into()),
     ]);
+    let agent = Data::map([("kind", "subagent".into()), ("label", "Explore".into())]);
     let view = Data::map([
         ("status", "working".into()),
         ("title", format!("Chat {number}").as_str().into()),
         ("accepts", true.into()),
+        (
+            "working_for",
+            format!("{}m 05s", words % 60).as_str().into(),
+        ),
+        ("activities", Data::List(vec![agent.clone(), agent])),
+        ("running_subagents", 2.0.into()),
         ("rows", Data::List(vec![row])),
         ("permissions", Data::List(vec![])),
     ]);
@@ -42,6 +49,20 @@ fn chat(number: usize, words: usize) -> Data {
         ("status", "live".into()),
         ("view", view),
     ])
+}
+
+/// Puts the first twelve chats, the most it takes, in the Crew plugin's crew.
+fn join_crew(workspace: &mut Workspace) {
+    let face = r#""color":"teal","round":[[22,3,4,12,2],[11,1,13,8,4]],"pixel":["............","............","............","............","dddddddddddd","dddddddddddd",".dde....edd.",".dde....edd.","............","............","............","............"],"line":[[9,22,39,22,35,44,13,44,9,22],[24,22,24,10],[24,14,12,12,12,4,24,8]],"eyes":[18,30,28]"#;
+    for number in 1..=12 {
+        let draft = format!(
+            r#"{number}:c{number} {{"name":"Crew {number}","about":"Looks after it.",{face}}}"#
+        );
+        let propose = Data::map([("msg", "propose".into()), ("value", draft.as_str().into())]);
+        workspace.send("crew", "crew", propose);
+        let join = Data::map([("join", format!("c{number}").as_str().into())]);
+        workspace.send("crew", "crew", join);
+    }
 }
 
 /// `app.chat`, the first chat's answer grown to `words`.
@@ -95,7 +116,7 @@ const APPS: usize = 12;
 /// What shows while the answer streams. `AppShown` is the first app of the
 /// bar over the chats; `AppPanel` the same with its chat panel beside it
 /// (apps/simple's `app-chat`), which a checkout without one draws as
-/// `AppShown`.
+/// `AppShown`. `HomeCrew` is Home with the Crew plugin, and all it takes.
 enum Scene {
     // keep-sorted start
     AppPanel,
@@ -103,6 +124,7 @@ enum Scene {
     AppShown,
     Chat,
     Home,
+    HomeCrew,
     Unread,
     // keep-sorted end
 }
@@ -137,6 +159,22 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
         repo.join("apps/simple"),
         user.path().to_owned(),
     ]);
+    let crew = matches!(scene, Scene::HomeCrew);
+    let plugin = repo.join("examples/plugins/crew");
+    if crew && !plugin.is_dir() {
+        return Ok(());
+    }
+    let roots = if crew {
+        let app = AppLayer {
+            path: repo.join("apps/simple"),
+            keep: Vec::new(),
+        };
+        let packages = [repo.join("examples/projects"), plugin];
+        let user = user.path().to_owned();
+        Roots::profile(repo.join("app"), packages, Some(app), None, user)
+    } else {
+        roots
+    };
     let mut workspace = Workspace::open(roots, false);
     workspace.set_window(WindowState {
         size: Some((1180, 760)),
@@ -145,7 +183,10 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     if let Some(grants) = signed_in {
         workspace.set_host("accounts", accounts(grants));
     }
-    if matches!(scene, Scene::Home) {
+    if crew {
+        join_crew(&mut workspace);
+    }
+    if matches!(scene, Scene::Home | Scene::HomeCrew) {
         // A checkout from before Home has no such view to time.
         if !repo
             .join("apps/simple/components/simple-home.luau")
@@ -201,6 +242,11 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
         workspace.take_outbox();
         workspace.take_requests();
     }
+    if crew
+        && !format!("{:?}", workspace.slot("crew").and_then(|slot| slot.view())).contains("Crew 12")
+    {
+        return Err("the crew does not show".into());
+    }
     if let Some((owner, problem)) = workspace.problems().into_iter().next() {
         return Err(format!("{label}: {owner}: {problem}").into());
     }
@@ -250,5 +296,6 @@ fn main() -> BenchResult {
         Scene::AppPanel,
     )?;
     bench("Home, 50 chats", 50, None, Scene::Home)?;
+    bench("Home, 50 chats, a full crew", 50, None, Scene::HomeCrew)?;
     Ok(())
 }
