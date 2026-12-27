@@ -126,8 +126,13 @@ impl Drop for Lock {
 }
 
 /// Downloads `release`'s build, checks it against `SHA256SUMS` and platform
-/// signatures, and stages it for relaunch. Blocks while downloading.
-pub fn stage(release: &Release, source: &Source) -> Result<Staged, String> {
+/// signatures, and stages it for relaunch. Blocks while downloading, telling
+/// `progress` each new whole percent, if the server says how much is coming.
+pub fn stage(
+    release: &Release,
+    source: &Source,
+    mut progress: impl FnMut(u8),
+) -> Result<Staged, String> {
     let target = source
         .target
         .as_ref()
@@ -150,7 +155,7 @@ pub fn stage(release: &Release, source: &Source) -> Result<Staged, String> {
         .map_err(|error| format!("cannot make a download folder: {error}"))?;
     let file = work.path().join(&asset.name);
     tracing::info!("downloading {} to {}", asset.url, file.display());
-    download(&asset.url, &file)?;
+    download(&asset.url, &file, &mut progress)?;
     verify(sums, &asset.name, &file)?;
     match target {
         Target::MacApp(bundle) => macos::stage(&file, &asset.name, work.path(), bundle),
@@ -197,17 +202,49 @@ pub(super) fn ensure(dir: PathBuf) -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))
 }
 
-fn download(url: &str, to: &Path) -> Result<(), String> {
+fn download(url: &str, to: &Path, progress: &mut dyn FnMut(u8)) -> Result<(), String> {
     let response = agent(DOWNLOAD)
         .get(url)
         .call()
         .map_err(|error| format!("cannot download the update: {error}"))?;
+    let total = response.body().content_length();
     let mut reader = response.into_body().into_reader();
     let mut file =
         fs::File::create(to).map_err(|error| format!("cannot write the update: {error}"))?;
-    io::copy(&mut reader, &mut file)
-        .map(drop)
+    copy_telling(&mut reader, &mut file, total, progress)
         .map_err(|error| format!("the download failed: {error}"))
+}
+
+/// Copies `from` into `to`, telling `progress` each time the whole percent
+/// of `total` grows, so a window redraws about a hundred times at most.
+fn copy_telling(
+    from: &mut dyn io::Read,
+    to: &mut dyn io::Write,
+    total: Option<u64>,
+    progress: &mut dyn FnMut(u8),
+) -> io::Result<()> {
+    let total = total.filter(|total| *total > 0);
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut done = 0u64;
+    let mut told = None;
+    loop {
+        let n = match from.read(&mut buf) {
+            Ok(0) => return to.flush(),
+            Ok(n) => n,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        to.write_all(&buf[..n])?;
+        done += n as u64;
+        let Some(total) = total else {
+            continue;
+        };
+        let percent = (done.saturating_mul(100) / total).min(100) as u8;
+        if told != Some(percent) {
+            told = Some(percent);
+            progress(percent);
+        }
+    }
 }
 
 /// Checks `file` against its line in the release's `SHA256SUMS`.
@@ -353,6 +390,33 @@ mod tests {
     }
 
     #[test]
+    fn tells_each_new_percent_once() {
+        let bytes = vec![7u8; 1024 * 1024];
+        let total = Some(bytes.len() as u64);
+        let mut told = Vec::new();
+        let mut out = Vec::new();
+        copy_telling(&mut bytes.as_slice(), &mut out, total, &mut |percent| {
+            told.push(percent);
+        })
+        .expect("copies");
+        assert_eq!(out, bytes);
+        assert_eq!(told.last(), Some(&100));
+        assert!(told.windows(2).all(|pair| pair[0] < pair[1]), "{told:?}");
+        // Without a size there is nothing to tell.
+        let mut unsized_told = Vec::new();
+        copy_telling(
+            &mut bytes.as_slice(),
+            &mut io::sink(),
+            None,
+            &mut |percent| {
+                unsized_told.push(percent);
+            },
+        )
+        .expect("copies");
+        assert!(unsized_told.is_empty());
+    }
+
+    #[test]
     fn one_update_at_a_time() {
         let dir = tempfile::tempdir().expect("a folder");
         let target = dir.path().join("App.app");
@@ -389,7 +453,7 @@ mod tests {
             sums: None,
         };
         assert!(!release.installable(&source));
-        let err = stage(&release, &source).expect_err("must refuse without SHA256SUMS");
+        let err = stage(&release, &source, |_| {}).expect_err("must refuse without SHA256SUMS");
         assert!(err.contains("SHA256SUMS"), "{err}");
     }
 }

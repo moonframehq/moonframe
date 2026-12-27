@@ -34,7 +34,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "put_beside", about = "Put a view that is in a window of its own, or hidden, back beside the chat.", msg = "place-beside", value = "a view's `id` in `views`" },
 	{ name = "make_room", about = "Make the app's window larger, if it is smaller than a chat's window needs.", msg = "make-room" },
 	{ name = "send_copy", about = "Open the panel where the user makes a copy of the chat shown, a file someone else opens in their own Simple.", msg = "send-copy" },
-	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail, and sees which chats may use them.", msg = "show-accounts" },
+	{ name = "show_accounts", about = "Open the panel where the user signs in to services, such as their mail.", msg = "show-accounts" },
 	{ name = "show_saved_uis", about = "Show the UIs the user saved from their chats.", msg = "show-saved" },
 	{ name = "save_ui", about = "Save the window of the chat shown, as it is now, as a UI to start other chats from.", msg = "save-ui", value = "a short name for it" },
 	{ name = "use_version", about = "Put the window of the chat shown back to an earlier version. What it is now stays as a version.", msg = "use-version", value = "an `id` in `versions`", asks = true },
@@ -50,7 +50,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
 	{ name = "keep_app", about = "Keep a window as an app in the activity bar, on the left of the app's window.", msg = "keep-app", value = "a chat's `window` in `chats`, such as window-3, or an app's `id` in `apps`", asks = true },
 	{ name = "remove_app", about = "Take an app off the activity bar. Its files stay.", msg = "remove-app", value = "an app's `id` in `apps`", asks = true },
-	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to add one, sign in or turn one off.", msg = "show-tools" },
+	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to sign in or turn one on or off; with none yet, the page of Settings that adds one.", msg = "show-tools" },
 	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
 }
 

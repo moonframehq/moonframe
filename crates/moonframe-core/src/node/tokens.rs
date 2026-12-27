@@ -18,6 +18,7 @@ tokens! {
         Image = "image",
         Line = "line",
         Paths = "paths",
+        Cells = "cells",
         RevisionTimeline = "revision_timeline",
         Hatch = "hatch",
         Map = "map",
@@ -113,6 +114,17 @@ tokens! {
         Center = "center",
         End = "end",
         Between = "between",
+    }
+}
+
+tokens! {
+    /// How a row keeps to the room it has.
+    RowFit {
+        /// Draws its first child that fits: versions of one thing, widest
+        /// first.
+        One = "one",
+        /// Draws them all, the last giving way first.
+        All = "all",
     }
 }
 

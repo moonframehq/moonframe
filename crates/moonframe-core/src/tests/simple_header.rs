@@ -199,6 +199,41 @@ fn the_memories_panel_asks_the_provider_and_escape_closes_it() {
 }
 
 #[test]
+fn the_memories_panel_offers_to_learn_from_past_chats() {
+    const YEAR: &str = "shell/learn-year#learn";
+    let (_dir, mut ws) = with_memories();
+    publish(&mut ws, vec![memory("1", false)]);
+    press(&mut ws, "open", MEMORIES);
+    let panel = "memories/memories#panel";
+    let offers =
+        |ws: &Workspace| format!("{:?}", ws.slot(panel).unwrap().view().unwrap()).contains("Learn");
+    assert!(!offers(&ws), "no agent has chats");
+    let apps = Data::List(vec![Data::map([("id", "claude".into())])]);
+    ws.set_host("past", Data::map([("apps", apps)]));
+    assert!(offers(&ws));
+
+    ws.take_requests();
+    ws.send(panel, panel, "learn".into());
+    fine(&ws);
+    assert_eq!(state(&ws, HEADER, "open"), None, "the dialog takes over");
+    assert_eq!(state(&ws, YEAR, "open"), Some(true.into()));
+    let asked = ws.take_requests();
+    let mut grows = asked
+        .iter()
+        .filter(|(_, request)| matches!(request, Request::Grow(_)));
+    let (from, _) = grows.next_back().unwrap();
+    assert_eq!(from, YEAR, "the panel's room is given back first");
+
+    // Neither the next launch nor closing the panel again opens it.
+    ws.send(YEAR, YEAR, "close".into());
+    ws.reload();
+    press(&mut ws, "open", MEMORIES);
+    ws.send(HEADER, HEADER, "close".into());
+    fine(&ws);
+    assert_eq!(state(&ws, YEAR, "open"), Some(false.into()));
+}
+
+#[test]
 fn no_other_mod_drives_the_memories() {
     let (_dir, mut ws) = with_memories();
     publish(&mut ws, vec![memory("1", false)]);

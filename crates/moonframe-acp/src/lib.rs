@@ -837,6 +837,7 @@ impl Acp {
                 "workdir": editable.workdir,
                 "overlay": editable.overlay(),
                 "check": editable.check,
+                "command": editable.command,
                 "layers": editable.layers.iter().filter(|(role, _)| !role.starts_with("entry:")).map(|(role, path)| json!({ "role": role, "path": path })).collect::<Vec<_>>(),
             })),
             // Only when agents work over it: `cwd` sends them elsewhere.

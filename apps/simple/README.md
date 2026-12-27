@@ -68,8 +68,9 @@ whose agent is signed out offers the same sign-in over its message box.
   stay either way, unless you turn that off there.
 - The star over a chat makes it a favorite: a click away over each new chat.
 - The examples (`examples/`) show what a chat can build. Their windows work, and
-  no agent runs until you start a chat of your own from one. Settings,
-  under Chats, hides them.
+  no agent runs until you start a chat of your own from one. Four are about
+  agents: a factory to follow their work, a mission control, an office, and a
+  page for the morning after. Settings, under Chats, hides them.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a
@@ -166,6 +167,30 @@ whose agent is signed out offers the same sign-in over its message box.
   pinned, nor save for your other apps. Passwords and keys are
   refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
   Moonframe apps share: each memory is for every app, or for Simple alone.
+- **Learn from my past chats**, over the list in Earlier Chats and under the
+  brain, learns from a year of your chats with Claude Code, Codex, Copilot,
+  Gemini, OpenCode and Pi, without asking you to pick memories. Untick the
+  agents and projects that are off limits (all the worktrees of a repository
+  are one project). Your computer picks out the lines you typed that sound like
+  a preference, and only those go to your agent, in at most 13 requests, in
+  chats no list shows that may use no tool. What comes up in 3 or more chats,
+  lately, is put together for you to read, and one button keeps it all: nothing
+  is saved before, and what is private or contradicts a memory is asked about
+  on its own. It goes on while you work and after you quit, can be
+  paused, and can look at new chats once a week if you tick that
+  (`components/learn-year.luau`). Lines that look like passwords or keys are
+  left out, as far as they can be told.
+- The same dialog lists your other computers: those saved in Sheprd and those
+  `~/.ssh/config` names. **Import** copies the last year's chats with the same
+  agents from one, only what was said and not what tools answered, to
+  `~/.local/state/moonframe/past-elsewhere/`. It only reads there,
+  connects only when you press it, and needs Python 3 on
+  that computer. The chats are then learned from as those here
+  are, and show in the window of all your chats; the bin deletes the copy
+  (`components/learn-computers.luau`).
+- **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
+  30 days, and you edit, keep or refuse each memory it proposes
+  (`components/learn-chats.luau`).
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is
@@ -179,9 +204,10 @@ whose agent is signed out offers the same sign-in over its message box.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so are the project editor, which saves
   files, and the folder browser, which shows yours.
-- The plug button lists the MCP servers every chat gets: Linear, Notion,
-  Playwright, a URL or a command, or one found in Claude's or Codex's
-  settings. It is Sheprd's list (its gateway gives them to every chat of
+- The plug button, there once you have one, lists the MCP servers every chat
+  gets, with a switch for each. Settings, Connections adds and removes them:
+  Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
+  Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
   `sheprd-acp`), so a server added here is in Sheprd too, and back.
   Signing in is Sheprd's: it keeps the credentials, which an app here never
   reads (`providers/mcp`). Ask the agent to "connect Linear" and the app
@@ -313,14 +339,16 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has six pages: how a
-  new chat opens from other apps (macOS), the
-  [accounts](#accounts) Simple is signed in to, its tools (the MCP servers the
-  plug button also lists), how long chats are kept, what it is connected to and who may read it, with a
-  switch for the agents and for each window, and Disconnect, and the plugins.
-  The first four are Simple's own (`mods/settings-general`,
-  `mods/settings-accounts`, `mods/settings-tools`, `mods/settings-chats`, with
-  `region = "settings"`), and an agent can change what is on them when you ask.
+  Ctrl-, on Linux and Windows) has five pages: how a
+  new chat opens from other apps (macOS), the environment of its terminals and
+  agents, how long chats are kept, its connections, and the plugins.
+  Connections lists what you added, and only that: [accounts](#accounts), this
+  Mac's calendars, and MCP servers (which the plug button also lists), with who
+  may use each. **Add** shows what else there is, to search, and takes any MCP
+  server by its address or command.
+  The first three and what Add shows are Simple's own (`mods/settings-general`,
+  `mods/settings-environment`, `mods/settings-chats`,
+  `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
   app's, and yours alone to change: who may read what you do here, and what code
@@ -329,7 +357,7 @@ whose agent is signed out offers the same sign-in over its message box.
 
 ## Accounts
 
-Settings, under Accounts, signs in to services, for now Fastmail (an API
+Settings, under Connections, signs in to services, for now Fastmail (an API
 token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
 API key). A chat can then show your inbox or your pull requests, or a window
 can ask Claude.
@@ -342,7 +370,7 @@ can ask Claude.
   chat, its agent and its window, until you take it back or delete the chat.
   An answer still on its way then is not handed over.
 - When a change can't be saved (a locked Keychain), the key button turns red
-  and Accounts says so, with a button to try again.
+  and Connections' Add says so, with a button to try again.
 - Anything that would change something, such as sending mail or merging, asks every time
   and shows all it sends. Requests to Claude don't, and each one costs money.
 - What a chat reads, its agent sees: your mail goes to the model it runs on.
@@ -439,6 +467,13 @@ its own with `region`:
   others stay in the menu. Memories starts pinned.
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
+- An agent can write one. A chat's own agent knows how; Claude Code, Codex and
+  others learn it from the `simple-plugins` skill, which Settings, under
+  General, installs in `~/.claude/skills` and `~/.agents/skills`, or removes.
+  Simple offers it once, in the chat, after the first plugin you link. Its
+  copies follow the skill as it changes. One you edited is left alone: the chat
+  and Settings say it is behind, and Replace moves yours aside
+  (`providers/agent_skill`, `crates/moonframe-agent-skill`).
 
 A plugin reads what Simple's providers share, as any mod, but of your chats it
 sees only the list, and can hear which one is shown on `simple/chats` (below).

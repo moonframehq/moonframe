@@ -335,6 +335,22 @@ class CleanupNeedsTheHook(unittest.TestCase):
             return str(old)
         self.assertFalse(self.cleans(stale))
 
+    def test_only_the_shared_macs_build_slot_may_follow_the_hook(self):
+        slot = ("\n# Serialize jobs only after the repository checks above pass.\n"
+                "/usr/bin/python3 -IS /Users/admin/.local/bin/mf-job-slot.py\n")
+
+        def cleans(tail):
+            def installed(checkout):
+                copy = checkout.parent / f"{checkout.name}-shared-hook.sh"
+                self.addCleanup(copy.unlink, missing_ok=True)
+                copy.write_text((ROOT / "scripts/ci-runner-job-started.sh").read_text() + tail)
+                copy.chmod(0o755)
+                return str(copy)
+            return self.clean(installed, HOME="/Users/admin")[0].returncode == 0
+        self.assertTrue(cleans(slot))
+        for tail in (slot + "true\n", slot.replace("admin", "other"), "\ntrue\n"):
+            self.assertFalse(cleans(tail), tail)
+
     def with_wrapper(self, body, **extra):
         """A cleanup on a runner whose RUSTC_WRAPPER is a script of `body`."""
         wrapper = Path(self.enterContext(tempfile.TemporaryDirectory())) / "sccache"

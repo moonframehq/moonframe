@@ -35,6 +35,7 @@ mod disk;
 pub mod entries;
 mod error;
 mod file_drag;
+mod headroom;
 mod keys;
 pub mod luau_mount;
 mod menus;
@@ -88,10 +89,11 @@ pub use {
         DevtoolsPlace, Dock, Edit, EditChange, FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES,
         MAX_BRIEF, MAX_DROPPED, MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED, MAX_SUGGESTED_LINES,
         MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, PaneWindow, Paper, Pdf, PdfSource, Pick,
-        PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request, Room, SOUND_TYPES,
-        ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon,
-        StatusItem, StatusLook, Suggestion, TextOf, TextRequest, ToolAnswer, TryVariant,
-        WindowRequest, WindowRestoreRequest, WindowStateRequest, public_address,
+        PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request, Room,
+        SETTINGS_CONNECTIONS, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound,
+        Splice, StatusEntry, StatusIcon, StatusItem, StatusLook, Suggestion, TextOf, TextRequest,
+        ToolAnswer, TryVariant, WindowRequest, WindowRestoreRequest, WindowStateRequest,
+        public_address,
     },
     roots::{AppLayer, Grants, Replaces, Roots, mod_name},
     schema::{

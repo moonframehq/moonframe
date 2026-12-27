@@ -132,3 +132,75 @@ fn full_window_search() {
     let (fastest, middle, slowest) = (runs[0], runs[3], runs[6]);
     println!("{OTHERS} chats, fastest {fastest:?}, middle {middle:?}, slowest {slowest:?}");
 }
+
+/// A year of chats, had in ten repositories and their worktrees.
+fn year() -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    for n in 0..2000 {
+        let repo = home.path().join(format!("code/repo-{}", n % 10));
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let user = |text: &str| {
+            json!({ "type": "user", "cwd": repo, "message": { "content": text } }).to_string()
+                + "\n"
+        };
+        let answer = "The build is green again. ".repeat(40);
+        let answer = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": answer }] } }).to_string() + "\n";
+        let chat = user("Fix the build") + &answer.repeat(100) + &user("I prefer short answers");
+        write(
+            home.path(),
+            &format!(".claude/projects/-x/s-{n}.jsonl"),
+            &chat,
+            60 + n,
+        );
+    }
+    home
+}
+
+/// The fastest and the middle of seven rounds, after one that fills the
+/// disk's cache.
+fn timed(name: &str, mut look: impl FnMut()) {
+    look();
+    let mut runs: Vec<_> = (0..7)
+        .map(|_| {
+            let started = Instant::now();
+            look();
+            started.elapsed()
+        })
+        .collect();
+    runs.sort_unstable();
+    println!("{name}: fastest {:?}, middle {:?}", runs[0], runs[3]);
+}
+
+/// What finding a year's chats costs, run by hand:
+/// `cargo test --release -p moonframe-past year_ -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn year_find() {
+    let home = year();
+    timed("find", || {
+        let mut list = list(home.path());
+        let mut find = Find::new(&json!({ "days": 365 }), &list).unwrap();
+        while !find.step(&mut list).done {}
+    });
+}
+
+/// What telling their repositories, and gathering what was typed, costs.
+#[test]
+#[ignore = "a timing, run by hand"]
+fn year_gather() {
+    let home = year();
+    timed("find with folders", || {
+        let mut list = list(home.path());
+        let mut find = Find::new(&json!({ "days": 365, "folders": true }), &list).unwrap();
+        while !find.step(&mut list).done {}
+    });
+    let repos: Vec<_> = (0..10)
+        .map(|n| home.path().join(format!("code/repo-{n}")))
+        .collect();
+    let ask = json!({ "gather": { "projects": repos, "apps": ["claude"] }, "days": 365 });
+    timed("gather", || {
+        let mut list = list(home.path());
+        let mut gather = Gather::new(&ask, &list).unwrap();
+        while !gather.step(&mut list).done {}
+    });
+}

@@ -2,6 +2,33 @@
 
 use super::*;
 
+/// Where this window is with an update.
+#[cfg(feature = "updates")]
+#[derive(Default)]
+pub(super) enum Updating {
+    #[default]
+    No,
+    /// Looking for a release, or asking what to do with one.
+    Checking,
+    /// Downloading and installing: what the note says, and how much of the
+    /// download is in, once the server has said how large it is.
+    Installing {
+        label: SharedString,
+        percent: Option<u8>,
+    },
+}
+
+#[cfg(feature = "updates")]
+impl Updating {
+    /// The note at the bottom while an update installs, with its progress.
+    pub(super) fn note(&self, cx: &App) -> Option<AnyElement> {
+        let Self::Installing { label, percent } = self else {
+            return None;
+        };
+        Some(toasts::progress(label.clone(), *percent, cx))
+    }
+}
+
 impl MoonframeApp {
     /// Builds the app this window runs as a release bundle, in the
     /// background, and shows it in Finder when it is done.
@@ -82,13 +109,13 @@ impl MoonframeApp {
             }
             return;
         };
-        if self.updating {
+        if !matches!(self.updating, Updating::No) {
             if asked {
                 self.show_toast("Already checking for updates", cx);
             }
             return;
         }
-        self.updating = true;
+        self.updating = Updating::Checking;
         if asked {
             self.show_toast("Checking for updates…", cx);
         }
@@ -105,7 +132,7 @@ impl MoonframeApp {
             // offered; a check for the new choice runs instead.
             if crate::update::beta() != beta {
                 let _ = this.update(cx, |this, cx| {
-                    this.updating = false;
+                    this.updating = Updating::No;
                     this.check_for_updates(asked, cx);
                 });
                 return;
@@ -120,7 +147,7 @@ impl MoonframeApp {
                 Ok(crate::update::Found::Newer(release)) => release,
                 other => {
                     let _ = this.update(cx, |this, cx| {
-                        this.updating = false;
+                        this.updating = Updating::No;
                         let message = match other {
                             Ok(crate::update::Found::UpToDate { latest }) => {
                                 format!("{title} is up to date ({latest})")
@@ -181,7 +208,7 @@ impl MoonframeApp {
                 Some("Release Notes") => cx.update(|cx| cx.open_url(&release.page)),
                 _ => {},
             }
-            let _ = this.update(cx, |this, _| this.updating = false);
+            let _ = this.update(cx, |this, _| this.updating = Updating::No);
         })
         .detach();
     }
@@ -199,37 +226,60 @@ impl MoonframeApp {
         // Installing quits: a mod holding that back is in the middle of
         // something, and the download would only wait on it.
         if self.close_guard.is_some() {
-            self.updating = false;
+            self.updating = Updating::No;
             self.show_toast_text("Finish what is running, then update.".into(), cx);
             return;
         }
-        // Stays up until the download ends.
-        let id = self.next_toast();
-        self.toast = Some((
-            id,
-            format!("Downloading {} {}…", crate::title(), release.version).into(),
-        ));
+        // A note of its own, under any other, until the install ends.
+        let title = crate::title();
+        let installing = SharedString::from(format!("Installing {title} {}…", release.version));
+        self.toast = None;
+        self.updating = Updating::Installing {
+            label: format!("Downloading {title} {}…", release.version).into(),
+            percent: None,
+        };
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let staged = cx
-                .background_executor()
-                .spawn({
-                    let release = release.clone();
-                    async move {
-                        crate::update::stage(&release, &source).and_then(crate::update::relaunch)
+            let (progress, mut percents) = futures::channel::mpsc::unbounded();
+            let staging = cx.background_executor().spawn({
+                let release = release.clone();
+                async move {
+                    let told = |percent| {
+                        let _ = progress.unbounded_send(percent);
+                    };
+                    crate::update::stage(&release, &source, told).and_then(crate::update::relaunch)
+                }
+            });
+            // Ends when the download does: its sender goes with `stage`.
+            while let Some(percent) = futures::StreamExt::next(&mut percents).await {
+                let _ = this.update(cx, |this, cx| {
+                    let Updating::Installing {
+                        label,
+                        percent: shown,
+                    } = &mut this.updating
+                    else {
+                        return;
+                    };
+                    // Checking and unpacking it take a moment more.
+                    if percent == 100 {
+                        *label = installing.clone();
                     }
-                })
-                .await;
+                    *shown = Some(percent);
+                    // Under another note nothing changes on screen: that
+                    // note's end redraws with the latest.
+                    if this.toast.is_none() {
+                        cx.notify();
+                    }
+                });
+            }
+            let staged = staging.await;
             match staged {
                 Ok(()) => {
                     tracing::info!("installing {} and starting again", release.version);
-                    // Clear updating state & toast so if a close guard holds
-                    // back quit, the UI does not remain permanently locked.
+                    // Clear the state so if a close guard holds back quit,
+                    // the UI does not remain permanently locked.
                     let _ = this.update(cx, |this, cx| {
-                        this.updating = false;
-                        if this.toast.as_ref().is_some_and(|(shown, _)| *shown == id) {
-                            this.toast = None;
-                        }
+                        this.updating = Updating::No;
                         cx.notify();
                     });
                     // A mod may have started holding since: the installer
@@ -240,7 +290,7 @@ impl MoonframeApp {
                     tracing::warn!("installing the update: {problem}");
                     cx.update(|cx| cx.open_url(&release.page));
                     let _ = this.update(cx, |this, cx| {
-                        this.updating = false;
+                        this.updating = Updating::No;
                         this.show_toast_text(format!("The update failed: {problem}").into(), cx);
                     });
                 },
