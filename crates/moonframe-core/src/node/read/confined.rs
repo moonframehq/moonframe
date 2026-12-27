@@ -20,6 +20,7 @@ pub(super) fn kind(kind: Element, cx: &Cx) -> Result<(), Error> {
         | Element::Icon
         | Element::Line
         | Element::Paths
+        | Element::Cells
         | Element::RevisionTimeline
         | Element::Hatch
         | Element::Input

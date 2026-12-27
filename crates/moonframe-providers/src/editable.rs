@@ -30,6 +30,9 @@ pub struct Editable {
     /// The command that loads the app headlessly, as the window does, and
     /// reports problems; a shell runs it.
     pub check: String,
+    /// The app's own command line on the same folders, which its subcommands
+    /// follow (`mod link`); none when the host has a check of its own.
+    pub command: Option<String>,
     /// What the host adds about changing it (`Moonframe::agent_guide`).
     pub guide: Option<String>,
     /// Where the app keeps state of its own, its profile's if it has one.

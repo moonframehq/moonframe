@@ -266,7 +266,9 @@ Structured result for request 25:
   before starting in the host's serialized chat queue. If busy before
   authorization, let the lease lapse and retry on idle. Do not spin. Keep
   distinct deliveries for distinct changes in v1. Collapse duplicate
-  source versions only. Order by sequence per binding and allow at most
+  source versions. A wake that only the clock repeats (`when` is `success`
+  or `failure`, and the trigger isn't `manual`) replaces the job's earlier one
+  if that is not yet authorized, which is then canceled. Order by sequence per binding and allow at most
   one live dispatch per binding. A stale lease never authorizes work.
 - Delivery may start for 24 hours after a match, separately from trigger
   expiry. Authorization consumes the lease permanently and commits the
