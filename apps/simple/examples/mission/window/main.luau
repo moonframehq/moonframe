@@ -125,11 +125,13 @@ local function map(state)
 			ui.text { node.name, weight = "semibold" },
 			ui.text { node.on, size = "small", tone = "muted" } })
 	end
-	return ui.column { align = "center", gap = "normal",
-		ui.column(drawn),
-		ui.row { align = "center", gap = "small",
+	return ui.column { gap = "normal",
+		-- In the middle of a wide pane; from its left edge, to scroll, in a
+		-- narrow one.
+		ui.row { key = "map", shrink = false, scroll = "x", gap = "none", ui.spacer(), ui.column(drawn), ui.spacer() },
+		ui.row { align = "center", justify = "center", gap = "small",
 			icon_button { icon = "chevron-left", tooltip = "The message before", disabled = state.said == 1, msg = { said = state.said - 1 } },
-			ui.row { class = "mission-said", width = 330, align = "center", justify = "center", gap = "small",
+			ui.row { class = "mission-said", grow = true, width = 0, max_width = 330, align = "center", justify = "center", gap = "small",
 				ui.icon { "message-circle", size = 16, style = { color = BY_ID[said[1]].color } },
 				ui.text { `{BY_ID[said[1]].name} to {if said[2] == "you" then "you" else BY_ID[said[2]].name}: {said[3]}`, truncate = true } },
 			icon_button { icon = "chevron-right", tooltip = "The next message", disabled = state.said == #SAID, msg = { said = state.said + 1 } } } }
