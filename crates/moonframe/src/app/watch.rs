@@ -118,26 +118,67 @@ pub(super) fn watching(
     workspace: &Workspace,
     folders: &Folders,
     cx: &mut Context<MoonframeApp>,
-) -> Option<RecommendedWatcher> {
-    // Deterministic tests opt into OS events separately, after allowing
-    // the GPUI scheduler to park for cross-thread wakes.
-    if cfg!(test)
-        || (paths::in_bundle()
-            && crate::release()
-            && workspace.roots().external_entries().is_empty())
-    {
-        return None;
+) -> Watching {
+    if !watches(workspace) {
+        return Watching::default();
     }
-    watch(
+    let made = watch(
         workspace,
         folders,
         false,
         cx,
         #[cfg(test)]
         None,
-    )
-    .inspect_err(|error| tracing::warn!("not watching for changes: {error}"))
-    .ok()
+    );
+    let starting = cx.spawn(async move |this, cx| {
+        let started = cx.background_spawn(async move { start(made?) }).await;
+        let _ = this.update(cx, |this, _| match started {
+            Ok(watcher) => this._watcher.watcher = Some(watcher),
+            Err(error) => {
+                this._watcher = Watching::default();
+                tracing::warn!("not watching for changes: {error}");
+            },
+        });
+    });
+    Watching {
+        watcher: None,
+        _starting: Some(starting),
+    }
+}
+
+/// Whether the app `workspace` holds is watched.
+pub(super) fn watches(workspace: &Workspace) -> bool {
+    // Deterministic tests opt into OS events separately, after allowing
+    // the GPUI scheduler to park for cross-thread wakes.
+    !cfg!(test)
+        && !(paths::in_bundle()
+            && crate::release()
+            && workspace.roots().external_entries().is_empty())
+}
+
+/// The watcher of the app's folders.
+#[derive(Default)]
+pub(super) struct Watching {
+    watcher: Option<RecommendedWatcher>,
+    /// Asking the system for the events, which waits for it, on another
+    /// thread; one watcher after this one ends it.
+    _starting: Option<Task<()>>,
+}
+
+impl Watching {
+    pub(super) fn on(&self) -> bool {
+        self.watcher.is_some() || self._starting.is_some()
+    }
+}
+
+/// A watcher and the folders it is still to be told of.
+type Made = (RecommendedWatcher, Vec<PathBuf>);
+
+fn start((mut watcher, folders): Made) -> notify::Result<RecommendedWatcher> {
+    for folder in folders {
+        watcher.watch(&folder, RecursiveMode::Recursive)?;
+    }
+    Ok(watcher)
 }
 
 impl MoonframeApp {
@@ -166,7 +207,7 @@ impl MoonframeApp {
     )> {
         let (observed, events) = mpsc::channel();
         let (report, reloads) = trace::unbounded();
-        self._watcher = Some(watch(
+        let made = watch(
             &self.workspace,
             &self.folders,
             single_mod,
@@ -176,7 +217,8 @@ impl MoonframeApp {
                 observed,
                 report,
             }),
-        )?);
+        )?;
+        self._watcher.watcher = Some(start(made)?);
         Ok((events, reloads))
     }
 
@@ -189,12 +231,17 @@ impl MoonframeApp {
         any(target_os = "macos", target_os = "linux")
     ))]
     pub(crate) fn stop_watching(&mut self) {
-        self._watcher = None;
+        self._watcher = Watching::default();
     }
 
     /// Watches again: the folders or Developer Mode changed.
     pub(super) fn rewatch(&mut self, cx: &mut Context<Self>) {
+        // The one before hears events until this one does.
+        let before = self._watcher.watcher.take();
         self._watcher = watching(&self.workspace, &self.folders, cx);
+        if self._watcher._starting.is_some() {
+            self._watcher.watcher = before;
+        }
     }
 
     /// Manual reloads always reread the entire app.
@@ -235,7 +282,7 @@ impl MoonframeApp {
             self.apply_theme(cx);
         }
         report(&self.workspace);
-        self.live.reloaded(self._watcher.is_some());
+        self.live.reloaded(self._watcher.on());
         cx.notify();
     }
 }
@@ -255,13 +302,26 @@ fn reviewed_staging_dir(path: &Path) -> bool {
             .is_some_and(|id| id.len() == 16 && id.bytes().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// Whether `path` is a folder with something in it. One moved in brings its
+/// files without an event for each; one just made has none yet, and each
+/// will have its own. An app makes such folders as it runs (Simple, one for
+/// the next chat's window at every launch), which must reload nothing.
+fn holds_files(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|entries| {
+        entries.flatten().any(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => holds_files(&entry.path()),
+            _ => true,
+        })
+    })
+}
+
 fn watch(
     workspace: &Workspace,
     folders: &Folders,
     single_mod: bool,
     cx: &mut Context<MoonframeApp>,
     #[cfg(test)] probe: Option<Probe>,
-) -> notify::Result<RecommendedWatcher> {
+) -> notify::Result<Made> {
     #[cfg(test)]
     let report = probe.as_ref().map(|probe| probe.report.clone());
     let loader = Arc::new(workspace.shell_loader());
@@ -320,7 +380,7 @@ fn watch(
                 .map(|entry| resolved(&entry.provider_dir())),
         )
         .collect();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         let Ok(event) = event else {
             return;
         };
@@ -366,7 +426,7 @@ fn watch(
                 // `.svg`: its own icons (`icons/app-NAME.svg`), read then too.
                 if path.extension().is_some_and(|extension| {
                     ["luau", "ftl", "svg"].iter().any(|kind| extension == *kind)
-                }) || (path.is_dir() && !(single_mod && reviewed_staging_dir(path)))
+                }) || (holds_files(path) && !(single_mod && reviewed_staging_dir(path)))
                 {
                     found
                         .modules
@@ -391,15 +451,12 @@ fn watch(
         }
     })?;
     // Packages are cloned inside the user's folder, already watched.
-    for (index, layer) in layers.iter().enumerate() {
-        let nested = layers
-            .iter()
-            .enumerate()
-            .any(|(other, outer)| other != index && layer.starts_with(outer) && layer != outer);
-        if !nested {
-            watcher.watch(layer, RecursiveMode::Recursive)?;
-        }
-    }
+    let nested = |layer: &Path| {
+        let mut outers = layers.iter();
+        outers.any(|outer| layer.starts_with(outer) && layer != outer)
+    };
+    let watched = layers.iter().filter(|layer| !nested(layer)).cloned();
+    let watched = watched.collect();
     cx.spawn(async move |this, cx| {
         while changes.next().await.is_some() {
             let pending = pending.clone();
@@ -491,13 +548,24 @@ fn watch(
         }
     })
     .detach();
-    Ok(watcher)
+    Ok((watcher, watched))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {crate::app::watch::Modules, moonframe_core::Workspace, std::fs};
+
+    #[test]
+    fn an_empty_folder_is_no_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = dir.path().join("window-1");
+        assert!(!super::holds_files(&made), "one gone");
+        fs::create_dir_all(made.join("parts")).unwrap();
+        assert!(!super::holds_files(&made));
+        fs::write(made.join("parts/a.luau"), "").unwrap();
+        assert!(super::holds_files(&made));
+    }
 
     #[test]
     fn only_private_staging_directories_inside_mods_are_ignored() {

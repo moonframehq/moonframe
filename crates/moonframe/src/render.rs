@@ -692,12 +692,7 @@ impl<'w, 'm> Painter<'w, 'm> {
     fn folder(&self, owner: &str) -> Option<&'w Path> {
         let source = match self.workspace.slot(owner) {
             Some(slot) => slot.source(),
-            None => self
-                .workspace
-                .components()
-                .iter()
-                .find(|component| component.name == owner)
-                .map(|component| component.path.as_path()),
+            None => self.workspace.component_path(owner),
         };
         source.and_then(Path::parent)
     }

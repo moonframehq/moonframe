@@ -58,6 +58,7 @@ mod devtools;
 mod dialogs;
 mod entries;
 mod fonts;
+mod gallery_load;
 mod growth;
 pub(crate) mod guard;
 mod history;
@@ -86,6 +87,7 @@ mod quick_inspect;
 mod requests;
 mod scratch_windows;
 mod selecting;
+mod settle_in;
 mod sharing;
 pub(crate) mod staying;
 mod text;
@@ -122,7 +124,6 @@ use {
     appearance::Look,
     listeners::{deliver_from_views, flush_on_quit, report},
     menu::{is_dark, name_of, stock_preview},
-    watch::watching,
 };
 
 /// Editors save in several steps; wait this long and take the burst as one.
@@ -229,7 +230,7 @@ pub(crate) struct MoonframeApp {
     /// gating privileged `app:devtools` activity mutations against other mods.
     activity_user_gesture: bool,
     /// Dropping it stops the events.
-    _watcher: Option<RecommendedWatcher>,
+    _watcher: watch::Watching,
     _settings_watcher: Option<RecommendedWatcher>,
     #[cfg(all(feature = "fs", target_os = "macos"))]
     file_surface: promises::FileSurface,
@@ -304,12 +305,13 @@ impl MoonframeApp {
         };
         workspace.set_dark(theme.is_dark());
         workspace.set_window(window_state(chrome.titlebar, window, cx));
-        // The app's name, as the menu bar shows it: `app.title`.
-        workspace.set_host("title", Data::from(crate::title()));
-        // What the providers shared before this window opened.
-        for (key, (data, input)) in joined.latest {
-            workspace.set_host_input(&key, data, input);
-        }
+        // The app's name, as the menu bar shows it (`app.title`), and what the
+        // providers shared before this window opened.
+        let title = ("title".to_owned(), Data::from(crate::title()), None);
+        let shared = joined.latest.into_iter();
+        workspace.set_hosts(
+            std::iter::once(title).chain(shared.map(|(key, (data, input))| (key, data, input))),
+        );
         report(&workspace);
         cx.observe_window_bounds(window, |this, window, cx| {
             this.record_window("window:resize");
@@ -341,7 +343,6 @@ impl MoonframeApp {
             cx.notify();
         })
         .detach();
-        let watcher = watching(&workspace, &folders, cx);
         workspace.set_luau_waker(luau_mount::wake(cx));
         let messages = deliver_from_views(cx);
         crate::video::deliver_to(window.window_handle().window_id(), messages.clone());
@@ -352,7 +353,7 @@ impl MoonframeApp {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         bind_menu_keys(workspace.menus(), cx);
-        crate::host_menus::install_for(&workspace, cx);
+        let watched = Self::settle_in(&workspace, joined.first, cx);
         // Another window's terminals are local shells that end with it:
         // the first one's keep theirs, by the same names.
         #[cfg(feature = "terminal")]
@@ -381,7 +382,6 @@ impl MoonframeApp {
             .look
             .unwrap_or_else(|| Look::saved(&folders, omarchy.is_some()));
         show_appearance(look.appearance);
-        let settings_watcher = live_settings::watching(&folders, cx);
         let mut app = Self {
             #[cfg(feature = "terminal")]
             terminals,
@@ -409,7 +409,7 @@ impl MoonframeApp {
             inspector: Inspector::default(),
             presence: crate::presence::Presence::default(),
             problem_state: problems::Problems::default(),
-            live: crate::live::Live::new(folders.user.is_some(), joined.id, watcher.is_some()),
+            live: crate::live::Live::new(folders.user.is_some(), joined.id, watched),
             chosen: String::new(),
             gallery: None,
             look,
@@ -448,8 +448,8 @@ impl MoonframeApp {
             history: joined.history,
             activity: joined.activity,
             activity_user_gesture: false,
-            _watcher: watcher,
-            _settings_watcher: settings_watcher,
+            _watcher: Default::default(),
+            _settings_watcher: None,
             #[cfg(all(feature = "fs", target_os = "macos"))]
             file_surface: Default::default(),
             quick_inspect: Default::default(),
@@ -968,7 +968,7 @@ impl MoonframeApp {
         crate::host_menus::install_for(&self.workspace, cx);
         self.apply_theme(cx);
         report(&self.workspace);
-        self.live.reloaded(self._watcher.is_some());
+        self.live.reloaded(self._watcher.on());
     }
 
     /// Restarts the providers whose folders changed, rebuilding wasm ones,

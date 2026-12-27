@@ -357,7 +357,7 @@ impl MoonframeApp {
         let hub = self.hub.read(cx);
         let mut starting = false;
         for name in &parts.providers {
-            let state = hub.run_state(name);
+            let state = hub.run_states.get(name);
             let field = |field: &str| match state.and_then(|state| state.get(field)) {
                 Some(Data::String(text)) => Some(text.to_string()),
                 _ => None,

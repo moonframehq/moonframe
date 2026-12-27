@@ -64,8 +64,8 @@ pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];]] },
 	["agent"] = { title = "Your agent", detail = "Claude Code, Codex…", icon = "sparkles", about = "The agent you already have, with your own account." },
 
 	["agents"] = { title = "Agents", detail = "A map of sessions", icon = "layout-grid", about = "Every agent session of the last days, and who started whom.", path = "apps/simple/mods/agents/main.luau", code = [[
--- Every agent session on this computer over the last days, as a map: who
--- worked, on what, and who started whom. `ui.agent_map` lays it out, draws and]] },
+-- Every agent session over the last days, on this computer and the others
+-- Sheprd knows, as a map: who worked, on what, and who started whom.]] },
 	["schedules"] = { title = "Schedules", detail = "Review and run", icon = "layout-grid", about = "Where you approve a schedule before it runs.", path = "apps/simple/mods/schedules/main.luau", code = [[
 -- Only this guarded activity sends decisions to the native chat provider.
 -- Approval always names an immutable daemon review and the identity on screen.]] },

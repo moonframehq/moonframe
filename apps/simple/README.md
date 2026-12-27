@@ -33,9 +33,16 @@ whose agent is signed out offers the same sign-in over its message box.
 - **View → Agents** is a map of every session Claude Code, Codex and Pi had on
   this computer over the last week, in Simple or elsewhere: a bubble each, as
   large as the time it worked, in a circle for each project, joined to the one
-  that started it. Drag the timeline or press Play to see the days go by, and
+  that started it. Drag the timeline or press Play to see the days go by, at up
+  to 10× with the button beside it, and
   pick a session for who started it, what it started, and **Carry On Here**.
-  Their logs are read where they are, only once the map is on screen, and
+  With Sheprd installed, the sessions on the computers it is connected to are
+  there too, and **Computers** gathers them by where they ran; those can't be
+  carried on here.
+  On a Mac, the share button saves what Play shows as an .mp4 to post, with or
+  without the names in it: sped up to fit in 15 seconds when it is longer, and
+  made while you go on.
+  The logs here are read where they are, only once the map is on screen, and
   nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
   in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,

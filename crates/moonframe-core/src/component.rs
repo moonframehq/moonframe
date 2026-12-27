@@ -7,6 +7,7 @@
 
 // keep-sorted start
 mod catalogue;
+pub(crate) mod later;
 mod metadata;
 mod sources;
 #[cfg(test)]
@@ -78,6 +79,11 @@ pub(crate) struct LibrarySnapshot {
 }
 
 impl Library {
+    /// Every component's name, in the order their styles layer.
+    pub(crate) fn names(&self) -> impl ExactSizeIterator<Item = &String> {
+        self.sources.keys()
+    }
+
     pub(crate) fn loaded_source(&self, name: &str) -> Option<(&Path, &str)> {
         let source = self.sources.get(name)?;
         Some((&source.path, source.text.as_deref().ok()?))
@@ -93,10 +99,16 @@ impl Library {
     }
 
     pub(crate) fn preview_cache(&self) -> vm::PreviewCache {
+        self.preview_cache_with(&[])
+    }
+
+    /// The same, with the bytecode of `modules`.
+    pub(crate) fn preview_cache_with(&self, modules: &[Arc<str>]) -> vm::PreviewCache {
+        let components = self.sources.values();
         vm::PreviewCache::capture(
-            self.sources
-                .values()
-                .filter_map(|source| source.text.as_ref().ok()),
+            components
+                .filter_map(|source| source.text.as_ref().ok())
+                .chain(modules),
         )
     }
 
@@ -217,7 +229,11 @@ impl Library {
 
     /// The file the component `name` comes from.
     pub(crate) fn path(&self, name: &str) -> Option<PathBuf> {
-        self.sources.get(name).map(|source| source.path.clone())
+        self.file(name).map(Path::to_owned)
+    }
+
+    pub(crate) fn file(&self, name: &str) -> Option<&Path> {
+        self.sources.get(name).map(|source| source.path.as_path())
     }
 
     /// The component `name`'s definition table, for an instance's own state.
