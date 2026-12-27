@@ -41,7 +41,8 @@ end
 
 local function server(one: any, state: State, about: string, icon: string, msg: any): any
 	return ui.row {
-		key = `server-{one.name}`,
+		-- A preset's name may have a space, which a key may not.
+		key = `server-{one.id or one.name}`,
 		class = "catalogue-row",
 		align = "center",
 		shrink = false,

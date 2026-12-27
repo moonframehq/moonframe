@@ -50,7 +50,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
 	{ name = "keep_app", about = "Keep a window as an app in the activity bar, on the left of the app's window.", msg = "keep-app", value = "a chat's `window` in `chats`, such as window-3, or an app's `id` in `apps`", asks = true },
 	{ name = "remove_app", about = "Take an app off the activity bar. Its files stay.", msg = "remove-app", value = "an app's `id` in `apps`", asks = true },
-	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to add one, sign in or turn one off.", msg = "show-tools" },
+	{ name = "show_tools", about = "Open the panel of the user's MCP servers, to sign in or turn one on or off; with none yet, the page of Settings that adds one.", msg = "show-tools" },
 	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
 }
 

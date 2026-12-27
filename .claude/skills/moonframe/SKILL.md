@@ -1558,6 +1558,10 @@ end,
   Close a mod's own window
   from its `update` with `{ close = "<mod>" }`: `app:command`
   `close-window` runs in the main window and would close that.
+- `app:window` with `{ open = "settings/connections" }` alone opens the
+  app's Settings on the list of what it is connected to, which the host
+  draws (`connections` feature). A page the app brings opens by its mod's
+  name.
 - `app:window` with an `id`, `{ open = "<mod>", id = "<id>", props?,
   title?, size?, focus?, closed? }`: a copy of the mod in a window of its
   own, the same one `ui.mount { "<mod>", id = "<id>", props = ... }` draws

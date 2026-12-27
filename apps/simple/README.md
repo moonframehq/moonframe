@@ -177,9 +177,10 @@ whose agent is signed out offers the same sign-in over its message box.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so are the project editor, which saves
   files, and the folder browser, which shows yours.
-- The plug button lists the MCP servers every chat gets: Linear, Notion,
-  Playwright, a URL or a command, or one found in Claude's or Codex's
-  settings. It is Sheprd's list (its gateway gives them to every chat of
+- The plug button, there once you have one, lists the MCP servers every chat
+  gets, with a switch for each. Settings, Connections adds and removes them:
+  Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
+  Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
   `sheprd-acp`), so a server added here is in Sheprd too, and back.
   Signing in is Sheprd's: it keeps the credentials, which an app here never
   reads (`providers/mcp`). Ask the agent to "connect Linear" and the app

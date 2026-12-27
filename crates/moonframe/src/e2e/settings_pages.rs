@@ -5,10 +5,15 @@ use {super::*, gpui_kit::MenuItem, moonframe_core::Data};
 
 const SHELL_ASKS: &str = r#"
 return mod {
-	update = function(state)
-		return state, { { to = "app:window", msg = { open = "accounts" } } }
+	update = function(state, msg)
+		return state, { { to = "app:window", msg = { open = msg } } }
 	end,
-	view = function() return ui.row { class = "open", msg = "open", ui.text "Settings" } end,
+	view = function()
+		return ui.row {
+			ui.row { class = "open", msg = "accounts", ui.text "Settings" },
+			ui.row { class = "list", msg = "settings/connections", ui.text "Connections" },
+		}
+	end,
 }
 "#;
 
@@ -58,6 +63,16 @@ fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) 
     }));
     let windows = window.cx.update(|_, cx| cx.windows());
     assert_eq!(windows.len(), 2);
+    // Its connections open by a name of their own, in the same window.
+    window.click("list");
+    window.settle();
+    let mut settings = VisualTestContext::from_window(windows[1], window.cx);
+    settings.run_until_parked();
+    assert!(settings.debug_bounds("page").is_none());
+    assert!(settings.debug_bounds("add-connection").is_some());
+    window.click("open");
+    window.settle();
+    assert_eq!(window.cx.update(|_, cx| cx.windows()).len(), 2);
     let mut settings = VisualTestContext::from_window(windows[1], window.cx);
     settings.run_until_parked();
     assert!(settings.debug_bounds("settings-Accounts").is_some());

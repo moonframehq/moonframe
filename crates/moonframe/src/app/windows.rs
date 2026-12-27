@@ -262,6 +262,10 @@ impl MoonframeApp {
             return;
         }
         match request {
+            #[cfg(feature = "connections")]
+            WindowRequest::Open { name, .. } if name == moonframe_core::SETTINGS_CONNECTIONS => {
+                self.show_settings(crate::settings_window::Page::Connections, cx);
+            },
             WindowRequest::Open { name, .. } if self.workspace.slot(&name).is_none() => {
                 self.workspace.refuse(
                     from,
