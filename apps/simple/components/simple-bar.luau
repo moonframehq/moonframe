@@ -10,6 +10,8 @@ local favorite_pills = use "favorite-pills"
 local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
+local learn_chats = use "learn-chats"
+local learn_year = use "learn-year"
 local mcp_servers = use "mcp-servers"
 local segmented = use "segmented"
 local simple_ideas = use "simple-ideas"
@@ -101,7 +103,7 @@ return component {
 	category = "Simple",
 	icon = "panel-top",
 	description = "The title of what shows, and the buttons for its window, its versions, sharing, tools, Earlier Chats, a new chat and the panel.",
-	when = "Simple's shell only: it hears `alone`, `history`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
+	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
 		["home"] = "Home is showing",
@@ -182,6 +184,8 @@ return component {
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
 			header_plugins { id = "plugins", mods = (app.regions and app.regions.header) or {}, kinds = app.kinds, pinned = PINNED },
+			learn_chats { id = "learn" },
+			learn_year { id = "learn" },
 			schedules and schedules_button(schedules),
 			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
