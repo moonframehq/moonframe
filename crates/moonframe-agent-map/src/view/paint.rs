@@ -3,7 +3,10 @@
 //! has one place in the order of things, so none is compared with the others.
 
 use {
-    super::scene::{Curve, Disc, Label, Lines, Scene, Track},
+    super::{
+        curve::Curve,
+        scene::{Disc, Label, Lines, Scene, Track},
+    },
     gpui_kit::{component::ActiveTheme as _, *},
 };
 
@@ -67,7 +70,10 @@ fn discs(discs: &[Disc], origin: Point<Pixels>, window: &mut Window) {
 /// All of `lines` as one filled path. Each goes around the same way, so where
 /// two cross they add up rather than cancel.
 fn strokes(lines: &Lines, origin: Point<Pixels>, window: &mut Window) {
-    let mut path = PathBuilder::fill();
+    let rule = FillOptions {
+        fill_rule: FillRule::NonZero,
+    };
+    let mut path = PathBuilder::fill().with_style(PathStyle::Fill(rule));
     let half = lines.width / 2.0;
     let at = |[x, y]: [f32; 2]| point(origin.x + px(x), origin.y + px(y));
     for Curve { from, to, bend } in &lines.lines {
@@ -100,17 +106,21 @@ fn write(label: &Label, origin: Point<Pixels>, window: &mut Window, cx: &mut App
     if label.bold {
         font.weight = FontWeight::SEMIBOLD;
     }
-    let run = TextRun {
-        len: label.text.len(),
-        font,
-        color: label.color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
+    let shape = |text: &SharedString, color: Hsla, window: &Window| {
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let size = px(label.size);
+        window
+            .text_system()
+            .shape_line(text.clone(), size, &[run], None)
     };
-    let line = window
-        .text_system()
-        .shape_line(label.text.clone(), px(label.size), &[run], None);
+    let line = shape(&label.text, label.color, window);
     let tall = px(label.size * 1.4);
     let left = if label.centered {
         px(label.x) - line.width / 2.0
@@ -126,4 +136,8 @@ fn write(label: &Label, origin: Point<Pixels>, window: &mut Window, cx: &mut App
         window.paint_quad(fill(around, under).corner_radii(px(4.0)));
     }
     let _ = line.paint(at, tall, TextAlign::Left, None, window, cx);
+    if let Some((text, color)) = &label.after {
+        let next = point(at.x + line.width, at.y);
+        let _ = shape(text, *color, window).paint(next, tall, TextAlign::Left, None, window, cx);
+    }
 }

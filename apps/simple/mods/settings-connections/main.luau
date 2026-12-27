@@ -36,7 +36,7 @@ local CHANGES: { [string]: { does: string, asks: string } } = {
 	turn_on_mcp_server = { does = "enable", asks = "Turn on the MCP server “%s” for every chat, here and in Sheprd?" },
 	turn_off_mcp_server = { does = "disable", asks = "Turn off the MCP server “%s” for every chat, here and in Sheprd?" },
 	remove_mcp_server = { does = "remove", asks = "Remove the MCP server “%s” from every chat, here and in Sheprd?" },
-	import_mcp_server = { does = "import", asks = "Add the MCP server “%s” from another app's settings, for every chat?" },
+	import_mcp_server = { does = "import", asks = "Add the MCP server “%s” (%s), set up in %s, for every chat?" },
 	sign_in_to_mcp_server = { does = "sign_in", asks = "Sign in to the MCP server “%s”?" },
 }
 
@@ -61,7 +61,7 @@ return mod {
 			{ name = "turn_on_mcp_server", about = "Turn an MCP server on.", msg = "enable", value = "its `name` in `servers`", asks = true },
 			{ name = "turn_off_mcp_server", about = "Turn an MCP server off. It stays in the list.", msg = "disable", value = "its `name` in `servers`", asks = true },
 			{ name = "remove_mcp_server", about = "Take an MCP server off the list.", msg = "remove", value = "its `name` in `servers`", asks = true },
-			{ name = "import_mcp_server", about = "Add an MCP server found in another app's settings.", msg = "import", value = "its `name` in `imports`", asks = true },
+			{ name = "import_mcp_server", about = "Add an MCP server found in another app's settings.", msg = "import", value = "its `id` in `imports`", asks = true },
 			{ name = "sign_in_to_mcp_server", about = "Start signing in to an MCP server; the user finishes in their browser.", msg = "sign_in", value = "its `name` in `servers`", asks = true },
 		},
 		tells = function(_, app)
@@ -76,15 +76,23 @@ return mod {
 				table.insert(servers, { name = server.name, target = server.target, on = server.enabled, state = server.state })
 			end
 			for _, found in (app.mcp and app.mcp.imports) or {} do
-				table.insert(imports, { name = found.name, target = found.target, source = found.source })
+				table.insert(imports, { id = found.id, name = found.name, target = found.target, source = found.source })
 			end
 			return { services = services, grants = accounts.grants, denied = accounts.denied, unsaved = accounts.unsaved, servers = servers, imports = imports }
 		end,
 		question = function(_, app, command: string, value: string?): string?
 			local change = CHANGES[command]
 			if change then
-				local list = app.mcp and (if command == "import_mcp_server" then app.mcp.imports else app.mcp.servers)
-				for _, server in list or {} do
+				if command == "import_mcp_server" then
+					-- Two apps may each have one of a name: say which this is.
+					for _, found in (app.mcp and app.mcp.imports) or {} do
+						if found.id == value then
+							return string.format(change.asks, found.name, found.target, found.source)
+						end
+					end
+					return nil
+				end
+				for _, server in (app.mcp and app.mcp.servers) or {} do
 					if server.name == value then
 						return string.format(change.asks, server.name)
 					end
@@ -111,7 +119,7 @@ return mod {
 		elseif msg.reply == "agent" then
 			-- The agent heard `Done.` as it asked: the page says what went wrong.
 			if not msg.ok then
-				return state, { { to = CATALOGUE, msg = { problem = msg.error or "That did not work." } }, { to = "app:window", msg = { open = "settings-connections" } } }
+				return state, { { to = CATALOGUE, msg = { agent_problem = msg.error or "That did not work." } }, { to = "app:window", msg = { open = "settings-connections" } } }
 			end
 		elseif msg.msg == "sign-out" then
 			return state, { { to = "provider:accounts", msg = { account = msg.value, sign_out = true } } }

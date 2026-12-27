@@ -1,23 +1,31 @@
 //! The GPUI view: the map over its timeline. It owns what moves by the frame
 //! (the camera, the playhead, what the pointer is over), and tells its owner
 //! what to show beside it as a [`MapEvent`], a few times a second at most
-//! while it plays. It draws only when something in it changed.
+//! while it plays. It draws only when something in it changed, and what changes
+//! fades from one to the other ([`looks`]).
 
 // keep-sorted start
+mod curve;
+mod film;
 mod input;
+mod looks;
 mod paint;
 mod scene;
+mod stage;
 // keep-sorted end
+
+pub use film::{Film, draw};
 
 use {
     crate::{
         board::{Board, Group},
-        layout::{self, Before, Layout, Spot},
+        layout::{self, Before},
         summary::{self, Detail, Summary},
         time,
     },
     gpui_kit::{component::ActiveTheme as _, *},
     input::Gesture,
+    stage::{Ink, Stage},
     std::{
         cell::Cell,
         collections::HashMap,
@@ -28,8 +36,8 @@ use {
 };
 
 const DAY: i64 = 86_400;
-/// How long playing takes, however many days it shows.
-const PLAY: f64 = 60.0;
+/// How many times faster than usual it may play.
+const SPEEDS: std::ops::RangeInclusive<f64> = 0.1..=50.0;
 /// How long bubbles take to their places in another grouping.
 const EASE: Duration = Duration::from_millis(420);
 /// How often the owner hears of a playhead that moves.
@@ -80,33 +88,21 @@ pub(crate) struct Camera {
 }
 
 pub struct AgentMapView {
-    board: Arc<Board>,
-    layout: Arc<Layout>,
-    /// Where bubbles were as they began to move, and since when.
-    from: Vec<Option<(f32, f32)>>,
-    eased: Option<Instant>,
+    /// What a frame is drawn from.
+    stage: Stage,
     /// Counts layouts asked for: only the last one is taken.
     asked: usize,
     laying_out: Option<Task<()>>,
-    group: Group,
-    days: i64,
-    only: Option<String>,
-    selected: Option<String>,
-    /// Who the selected one comes from, and all that came of it.
-    family: Option<Vec<bool>>,
-    /// Milliseconds since 1970; none for now.
-    at: Option<i64>,
-    playing: bool,
+    /// A board little different that came while it plays: taken once it stops,
+    /// so that nothing moves about under the playhead.
+    waiting: Option<Arc<Board>>,
     ticked: Instant,
+    /// The last frame.
+    framed: Instant,
     told: Instant,
-    camera: Camera,
     /// It shows all there is, until the user moves it.
     fitted: bool,
-    /// Each project's color: kept, so none changes as others come.
-    colors: HashMap<String, usize>,
-    bars: Option<Rc<Vec<Vec<f32>>>>,
     gesture: Option<Gesture>,
-    hovered: Option<usize>,
     pointer: Point<Pixels>,
     map: Rc<Cell<Bounds<Pixels>>>,
     track: Rc<Cell<Bounds<Pixels>>>,
@@ -119,31 +115,15 @@ impl AgentMapView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let now = Instant::now();
         Self {
-            board: Arc::default(),
-            layout: Arc::default(),
-            from: Vec::new(),
-            eased: None,
+            stage: Stage::default(),
             asked: 0,
             laying_out: None,
-            group: Group::default(),
-            days: 2,
-            only: None,
-            selected: None,
-            family: None,
-            at: None,
-            playing: false,
+            waiting: None,
             ticked: now,
+            framed: now,
             told: now,
-            camera: Camera {
-                x: 0.0,
-                y: 0.0,
-                zoom: 1.0,
-            },
             fitted: true,
-            colors: HashMap::new(),
-            bars: None,
             gesture: None,
-            hovered: None,
             pointer: Point::default(),
             map: Rc::default(),
             track: Rc::default(),
@@ -152,26 +132,36 @@ impl AgentMapView {
     }
 
     pub fn set_board(&mut self, board: Arc<Board>, cx: &mut Context<Self>) {
+        // Many more at once are those of other computers, which come a moment
+        // after the ones here: they are worth the move.
+        let few = board.agents.len() * 4 <= self.stage.board.agents.len() * 5;
+        if self.stage.playing && few {
+            self.waiting = Some(board);
+            return;
+        }
+        // One that waited is older than this.
+        self.waiting = None;
         // What each was drawn at, by id, as indexes are another board's.
-        let was = self.layout.before(&self.board);
-        let drawn = self.drawn();
+        let was = self.stage.layout.before(&self.stage.board);
+        let drawn = self.stage.drawn();
         // The playhead stays at its moment, unless that fell off the start.
-        self.at = self.at.map(|at| at.max(board.from));
-        self.layout = Arc::new(self.layout.moved(&self.board, &board, &drawn));
-        self.from.clear();
-        self.eased = None;
-        self.board = board;
-        self.hovered = None;
-        self.color(cx);
+        self.stage.at = self.stage.at.map(|at| at.max(board.from));
+        self.stage.layout = Arc::new(self.stage.layout.moved(&self.stage.board, &board, &drawn));
+        self.stage.from.clear();
+        self.stage.eased = None;
+        self.stage.looks.carry(&self.stage.board, &board);
+        self.stage.board = board;
+        self.stage.hovered = None;
+        self.stage.color();
         self.pick();
         self.lay_out(was, cx);
     }
 
     pub fn set_group(&mut self, group: Group, cx: &mut Context<Self>) {
-        if self.group != group {
-            self.group = group;
-            self.only = None;
-            self.bars = None;
+        if self.stage.group != group {
+            self.stage.group = group;
+            self.stage.only = None;
+            self.stage.bars = None;
             self.fitted = true;
             self.lay_out(Before::default(), cx);
         }
@@ -179,52 +169,61 @@ impl AgentMapView {
 
     pub fn set_days(&mut self, days: i64, cx: &mut Context<Self>) {
         let days = days.clamp(1, 90);
-        if self.days != days {
-            self.days = days;
-            self.at = None;
+        if self.stage.days != days {
+            self.stage.days = days;
+            self.stage.at = None;
             self.stop(cx);
             self.fitted = true;
-            self.bars = None;
-            self.lay_out(self.layout.before(&self.board), cx);
+            self.stage.bars = None;
+            self.lay_out(self.stage.layout.before(&self.stage.board), cx);
         }
     }
 
     /// Shows one group's sessions as they are, and the others faint.
     pub fn set_only(&mut self, only: Option<String>, cx: &mut Context<Self>) {
-        if self.only != only {
-            self.only = only;
-            self.bars = None;
+        if self.stage.only != only {
+            self.stage.only = only;
+            self.stage.bars = None;
             self.tell(cx);
         }
     }
 
     pub fn set_selected(&mut self, selected: Option<String>, cx: &mut Context<Self>) {
-        if self.selected != selected {
-            self.selected = selected;
+        if self.stage.selected != selected {
+            self.stage.selected = selected;
             self.pick();
             self.tell(cx);
         }
     }
 
     pub fn play(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.playing == on {
+        if self.stage.playing == on {
             return;
         }
         if !on {
             return self.stop(cx);
         }
-        let end = self.now();
-        if self.at.is_none_or(|at| at >= end - NEAR * 1000) {
-            self.at = Some(self.start());
+        let end = self.stage.now();
+        if self.stage.at.is_none_or(|at| at >= end - NEAR * 1000) {
+            self.stage.at = Some(self.stage.start());
         }
-        self.playing = true;
+        self.stage.playing = true;
         self.ticked = Instant::now();
         self.tell(cx);
     }
 
+    /// How many times faster than usual it plays, from the playhead on.
+    pub fn set_speed(&mut self, speed: f64) {
+        self.stage.speed = if speed.is_finite() {
+            speed.clamp(*SPEEDS.start(), *SPEEDS.end())
+        } else {
+            1.0
+        };
+    }
+
     /// Goes back to now.
     pub fn live(&mut self, cx: &mut Context<Self>) {
-        self.at = None;
+        self.stage.at = None;
         self.stop(cx);
         self.tell(cx);
     }
@@ -233,7 +232,7 @@ impl AgentMapView {
     /// drag on the timeline does.
     pub fn seek_to(&mut self, part: f32, cx: &mut Context<Self>) {
         self.stop(cx);
-        let (start, end) = (self.start(), self.now());
+        let (start, end) = (self.stage.start(), self.stage.now());
         input::go(
             self,
             start + ((end - start) as f64 * f64::from(part)) as i64,
@@ -254,7 +253,7 @@ impl AgentMapView {
     }
 
     fn zoom_at(&mut self, by: f32, (x, y): (f32, f32), cx: &mut Context<Self>) {
-        let camera = &mut self.camera;
+        let camera = &mut self.stage.camera;
         let zoom = (camera.zoom * by).clamp(0.08, 6.0);
         let (wx, wy) = (camera.x + x / camera.zoom, camera.y + y / camera.zoom);
         *camera = Camera {
@@ -266,70 +265,40 @@ impl AgentMapView {
         cx.notify();
     }
 
+    /// Moves the camera to show all there is, unless the user moved it.
+    fn refit(&mut self) {
+        let size = self.map.get().size;
+        let size = (f32::from(size.width), f32::from(size.height));
+        if self.fitted
+            && let Some(camera) = self.stage.fitting(size)
+        {
+            self.stage.camera = camera;
+        }
+    }
+
     fn stop(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.playing) {
+        if std::mem::take(&mut self.stage.playing) {
             cx.emit(MapEvent::Playing(false));
+        }
+        if let Some(board) = self.waiting.take() {
+            self.set_board(board, cx);
         }
         cx.notify();
     }
 
-    /// The board's end, and where the days shown start, since 1970.
-    fn now(&self) -> i64 {
-        self.board.from + self.board.end * 1000
-    }
-
-    fn start(&self) -> i64 {
-        self.now() - (self.days * DAY).min(self.board.end) * 1000
-    }
-
-    /// The days shown start, and the playhead, in the board's seconds.
-    fn since(&self) -> i64 {
-        (self.board.end - self.days * DAY).max(0)
-    }
-
-    fn moment(&self) -> i64 {
-        self.at.map_or(self.board.end, |at| {
-            ((at - self.board.from) / 1000).clamp(0, self.board.end)
-        })
-    }
-
-    fn picked(&self) -> Option<usize> {
-        let id = self.selected.as_ref()?;
-        self.board.agents.iter().position(|agent| agent.id == *id)
-    }
-
     fn pick(&mut self) {
-        self.family = self.picked().map(|at| self.board.family(at));
-    }
-
-    /// Gives each project new here a color, those that worked most first.
-    fn color(&mut self, _: &mut Context<Self>) {
-        self.bars = None;
-        let mut new: HashMap<&str, i64> = HashMap::new();
-        for agent in &self.board.agents {
-            if !self.colors.contains_key(&agent.project) {
-                *new.entry(&agent.project).or_default() += time::worked(agent, 0, self.board.end);
-            }
-        }
-        let mut new: Vec<(&str, i64)> = new.into_iter().collect();
-        new.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-        for (project, _) in new {
-            let next = self.colors.len().min(COLORS);
-            self.colors.insert(project.to_owned(), next);
-        }
-    }
-
-    /// The color a project has, [`COLORS`] for those past the last.
-    fn color_of(&self, agent: usize) -> usize {
-        let project = &self.board.agents[agent].project;
-        self.colors.get(project).copied().unwrap_or(COLORS)
+        self.stage.family = self.stage.picked().map(|at| self.stage.board.family(at));
     }
 
     /// Lays the board out off the UI thread; what shows stays meanwhile.
     fn lay_out(&mut self, before: Before, cx: &mut Context<Self>) {
         self.asked += 1;
         let asked = self.asked;
-        let (board, group, since) = (Arc::clone(&self.board), self.group, self.since());
+        let (board, group, since) = (
+            Arc::clone(&self.stage.board),
+            self.stage.group,
+            self.stage.since(),
+        );
         let size = self.map.get().size;
         let aspect = f32::from(size.width) / f32::from(size.height).max(1.0);
         let aspect = if aspect > 0.0 {
@@ -337,7 +306,7 @@ impl AgentMapView {
         } else {
             1.5
         };
-        let drawn: HashMap<String, (f32, f32)> = self.drawn();
+        let drawn: HashMap<String, (f32, f32)> = self.stage.drawn();
         let laid = cx.background_spawn({
             let board = Arc::clone(&board);
             async move { layout::lay_out(&board, group, since, aspect, &before) }
@@ -348,14 +317,15 @@ impl AgentMapView {
                 if view.asked != asked {
                     return;
                 }
-                view.from = view
+                view.stage.from = view
+                    .stage
                     .board
                     .agents
                     .iter()
                     .map(|agent| drawn.get(&agent.id).copied())
                     .collect();
-                view.eased = (!drawn.is_empty() && !cx.reduce_motion()).then(Instant::now);
-                view.layout = Arc::new(layout);
+                view.stage.eased = (!drawn.is_empty() && !cx.reduce_motion()).then(Instant::now);
+                view.stage.layout = Arc::new(layout);
                 view.laying_out = None;
                 view.tell(cx);
             });
@@ -363,51 +333,24 @@ impl AgentMapView {
         cx.notify();
     }
 
-    /// Where each bubble is drawn now, by id.
-    fn drawn(&self) -> HashMap<String, (f32, f32)> {
-        let part = self.eased_by();
-        self.board
-            .agents
-            .iter()
-            .enumerate()
-            .filter_map(|(at, agent)| {
-                let spot = self.spot(at, part)?;
-                Some((agent.id.clone(), (spot.x, spot.y)))
-            })
-            .collect()
-    }
-
-    /// How far bubbles are on the way to their places, 0 to 1.
-    fn eased_by(&self) -> f32 {
-        self.eased.map_or(1.0, |since| {
-            let part = since.elapsed().as_secs_f32() / EASE.as_secs_f32();
-            1.0 - (1.0 - part.min(1.0)).powi(3)
-        })
-    }
-
-    fn spot(&self, agent: usize, part: f32) -> Option<Spot> {
-        let spot = (*self.layout.spots.get(agent)?)?;
-        let from = self.from.get(agent).copied().flatten();
-        Some(match from.filter(|_| part < 1.0) {
-            Some((x, y)) => Spot {
-                x: x + (spot.x - x) * part,
-                y: y + (spot.y - y) * part,
-                r: spot.r,
-            },
-            None => spot,
-        })
-    }
-
     /// Tells the owner what to show beside the map, and draws again.
     fn tell(&mut self, cx: &mut Context<Self>) {
         self.told = Instant::now();
-        let (since, at) = (self.since(), self.moment());
-        let summary = summary::summary(&self.board, self.group, since, at, self.only.as_deref());
+        let (since, at) = (self.stage.since(), self.stage.moment());
+        let summary = summary::summary(
+            &self.stage.board,
+            self.stage.group,
+            since,
+            at,
+            self.stage.only.as_deref(),
+        );
         let detail = self
+            .stage
             .picked()
-            .map(|one| summary::detail(&self.board, one, since, at));
-        let hues = palette(cx);
+            .map(|one| summary::detail(&self.stage.board, one, since, at));
+        let hues = Ink::of(cx).palette();
         let colors = self
+            .stage
             .colors
             .iter()
             .map(|(project, color)| {
@@ -416,9 +359,9 @@ impl AgentMapView {
             })
             .collect();
         cx.emit(MapEvent::Now(Box::new(Now {
-            board: Arc::clone(&self.board),
-            at: self.at.unwrap_or_else(|| self.now()),
-            live: self.at.is_none(),
+            board: Arc::clone(&self.stage.board),
+            at: self.stage.at.unwrap_or_else(|| self.stage.now()),
+            live: self.stage.at.is_none(),
             summary,
             detail,
             colors,
@@ -430,57 +373,47 @@ impl AgentMapView {
     fn advance(&mut self, cx: &mut Context<Self>) {
         let past = self.ticked.elapsed().as_secs_f64().min(0.1);
         self.ticked = Instant::now();
-        let end = self.now();
-        let step = (end - self.start()) as f64 * past / PLAY;
-        let at = self.at.unwrap_or(end) + step as i64;
+        let end = self.stage.now();
+        let step = time::played(end - self.stage.start(), past, self.stage.speed);
+        let at = self.stage.at.unwrap_or(end) + step;
         if at >= end {
             return self.live(cx);
         }
-        self.at = Some(at);
+        self.stage.at = Some(at);
         if self.told.elapsed() >= TELL {
             self.tell(cx);
         }
     }
-
-    /// The camera that shows all there is, in the map's box.
-    fn fitting(&self) -> Option<Camera> {
-        let [x0, y0, x1, y1] = self.layout.bounds()?;
-        let size = self.map.get().size;
-        let (width, height) = (f32::from(size.width), f32::from(size.height));
-        if width <= 0.0 || height <= 0.0 {
-            return None;
-        }
-        // Each circle's name is over it.
-        let y0 = y0 - 26.0;
-        let zoom = ((width - 32.0) / (x1 - x0))
-            .min((height - 28.0) / (y1 - y0))
-            .clamp(0.08, 2.0);
-        Some(Camera {
-            x: (x0 + x1) / 2.0 - width / 2.0 / zoom,
-            y: (y0 + y1) / 2.0 - height / 2.0 / zoom,
-            zoom,
-        })
-    }
 }
 
-/// The projects' colors in the theme shown.
-fn palette(cx: &App) -> &'static [u32; COLORS] {
-    if cx.theme().is_dark() {
-        &DARK
-    } else {
-        &LIGHT
-    }
+/// How wide and high `bounds` are.
+fn wide(bounds: Bounds<Pixels>) -> (f32, f32) {
+    (bounds.size.width.into(), bounds.size.height.into())
 }
 
 impl Render for AgentMapView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.playing {
+        if self.stage.playing {
             self.advance(cx);
         }
-        if self.eased.is_some_and(|since| since.elapsed() >= EASE) {
-            self.eased = None;
+        if self
+            .stage
+            .eased
+            .is_some_and(|since| since.elapsed() >= EASE)
+        {
+            self.stage.eased = None;
         }
-        if self.playing || self.eased.is_some() {
+        let at = self.stage.moment();
+        let seconds = self.framed.elapsed().as_secs_f32();
+        self.framed = Instant::now();
+        self.stage.looks.follow(
+            &self.stage.board,
+            at,
+            self.stage.playing,
+            seconds,
+            cx.reduce_motion(),
+        );
+        if self.stage.playing || self.stage.eased.is_some() {
             window.request_animation_frame();
         }
         let (map, over) = (cx.entity(), cx.entity());
@@ -492,26 +425,22 @@ impl Render for AgentMapView {
                     // The size is known only now: what was fitted to another
                     // is fitted again, in this frame.
                     if kept.replace(bounds).size != bounds.size {
-                        let _ = view.update(cx, |view, _| {
-                            if view.fitted
-                                && let Some(camera) = view.fitting()
-                            {
-                                view.camera = camera;
-                            }
-                        });
+                        let _ = view.update(cx, |view, _| view.refit());
                     }
                 }
             },
             move |bounds, (), window, cx| {
                 let scene = map.update(cx, |view, cx| {
-                    if view.fitted
-                        && let Some(camera) = view.fitting()
-                    {
-                        view.camera = camera;
-                    }
-                    scene::map(view, bounds, cx)
+                    view.refit();
+                    let mut scene = scene::map(&view.stage, wide(bounds), Ink::of(cx));
+                    view.stage.looks.name(std::mem::take(&mut scene.named));
+                    scene.moving = view.stage.looks.moving();
+                    scene
                 });
                 paint::map(&scene, bounds, window, cx);
+                if scene.moving {
+                    window.request_animation_frame();
+                }
                 input::listen_while_dragging(&over, window);
             },
         )
@@ -522,7 +451,9 @@ impl Render for AgentMapView {
                 move |bounds, _, _| kept.set(bounds)
             },
             move |bounds, (), window, cx| {
-                let scene = track.update(cx, |view, cx| scene::track(view, bounds, cx));
+                let scene = track.update(cx, |view, cx| {
+                    scene::track(&mut view.stage, wide(bounds), Ink::of(cx))
+                });
                 paint::track(&scene, bounds, window, cx);
             },
         )
@@ -548,7 +479,7 @@ impl Render for AgentMapView {
                     .on_mouse_down(MouseButton::Left, cx.listener(input::down))
                     .on_mouse_move(cx.listener(input::hover))
                     .on_hover(cx.listener(|view, over: &bool, _, cx| {
-                        if !over && view.hovered.take().is_some() {
+                        if !over && view.stage.hovered.take().is_some() {
                             cx.notify();
                         }
                     }))

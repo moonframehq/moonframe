@@ -200,16 +200,8 @@ impl SharedBridge {
                     let Some(summary) = summary else {
                         return Ok(Err("no pending review".to_owned()));
                     };
-                    let confirm = ws
-                        .components()
-                        .iter()
-                        .find(|c| c.name == "confirm")
-                        .map(|c| c.path.clone());
-                    let dialog = ws
-                        .components()
-                        .iter()
-                        .find(|c| c.name == "dialog")
-                        .map(|c| c.path.clone());
+                    let confirm = ws.component_path("confirm").map(Path::to_owned);
+                    let dialog = ws.component_path("dialog").map(Path::to_owned);
                     match (confirm, dialog) {
                         (Some(c), Some(d)) => Ok(Ok((summary, c, d))),
                         (None, _) => Ok(Err("missing confirm".to_owned())),
