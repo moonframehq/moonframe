@@ -3,7 +3,7 @@
 use {
     crate::{
         LIMIT, MOST,
-        apps::{self, App, Chat, Found, Look, Root},
+        apps::{self, App, Chat, Found, Id, Look, Root},
         find,
         repo::{self, Repo},
     },
@@ -65,12 +65,14 @@ impl Ask {
 pub(crate) struct List {
     home: PathBuf,
     roots: Vec<Root>,
+    /// Those of the chats copied from other computers.
+    copied: Vec<Root>,
     /// The project of each folder looked up.
     repos: HashMap<String, Repo>,
     /// What each chat's file said when it was last changed at the time given.
-    read: HashMap<(App, String), (i64, Option<Chat>)>,
+    read: HashMap<Id, (i64, Option<Chat>)>,
     /// How many messages each has, counted when it was last changed then.
-    counts: HashMap<(App, String), (i64, usize)>,
+    counts: HashMap<Id, (i64, usize)>,
     stopped: Arc<AtomicBool>,
 }
 
@@ -82,6 +84,8 @@ pub(crate) struct Row {
     pub(crate) updated: i64,
     /// Its folder went away.
     pub(crate) gone: bool,
+    /// The computer it was had on, if that is another.
+    pub(crate) host: Option<String>,
     /// How many messages it has, where that was counted.
     pub(crate) count: Option<usize>,
 }
@@ -91,11 +95,17 @@ impl List {
         Self {
             home: home.to_owned(),
             roots: apps::roots(home),
+            copied: Vec::new(),
             repos: HashMap::new(),
             read: HashMap::new(),
             counts: HashMap::new(),
             stopped,
         }
+    }
+
+    /// Takes `roots` for where the chats of other computers are now.
+    pub(crate) fn copy(&mut self, roots: Vec<Root>) {
+        self.copied = roots;
     }
 
     pub(crate) fn stopped(&self) -> bool {
@@ -111,14 +121,18 @@ impl List {
 
     /// The chats of the agents `wanted` takes, newest first, unopened.
     pub(crate) fn found(&self, wanted: impl Fn(&str) -> bool) -> Vec<Found> {
-        let roots = self.roots.iter().filter(|root| wanted(root.app.id()));
+        let roots = self.roots.iter().chain(&self.copied);
+        let roots = roots.filter(|root| wanted(root.app.id()));
         let mut found: Vec<Found> = roots.flat_map(apps::find).collect();
         found.sort_by_key(|one| std::cmp::Reverse(one.updated));
         found
     }
 
-    /// The project of a chat had in `cwd`.
-    pub(crate) fn repo(&mut self, cwd: &str) -> Repo {
+    /// The project of the chat `one`, had in `cwd`.
+    pub(crate) fn repo(&mut self, one: &Found, cwd: &str) -> Repo {
+        if let Some(host) = &one.host {
+            return repo::there(cwd, host);
+        }
         if let Some(repo) = self.repos.get(cwd) {
             return repo.clone();
         }
@@ -129,12 +143,13 @@ impl List {
 
     pub(crate) fn row(&mut self, one: &Found) -> Option<Row> {
         let chat = self.chat(one)?;
-        let counted = self.counts.get(&(one.app, one.key.clone()));
+        let counted = self.counts.get(&one.id());
         Some(Row {
             app: one.app,
             project: project(&chat.cwd),
             updated: one.updated,
-            gone: !Path::new(&chat.cwd).is_dir(),
+            gone: one.host.is_none() && !Path::new(&chat.cwd).is_dir(),
+            host: one.host.as_ref().map(|host| host.name.clone()),
             count: counted
                 .filter(|(at, _)| *at == one.updated)
                 .map(|(_, count)| *count),
@@ -146,7 +161,8 @@ impl List {
     pub(crate) fn one(&mut self, app: &str, session: &str) -> Option<(Found, Chat)> {
         let mut found = self.found(|id| id == app);
         // Most say in their file's name whose they are: those are opened first.
-        found.sort_by_key(|one| !one.key.contains(session));
+        // One had here goes before its copy from elsewhere.
+        found.sort_by_key(|one| (one.host.is_some(), !one.key.contains(session)));
         found.into_iter().find_map(|one| {
             let chat = self.chat(&one).filter(|chat| chat.session == session)?;
             Some((one, chat))
@@ -155,7 +171,7 @@ impl List {
 
     pub(crate) fn count(&mut self, app: &str, session: &str, look: &Look) -> Option<usize> {
         let (one, _) = self.one(app, session)?;
-        let key = (one.app, one.key.clone());
+        let key = one.id();
         if let Some((updated, count)) = self.counts.get(&key)
             && *updated == one.updated
         {
@@ -248,16 +264,21 @@ impl List {
     }
 
     fn chat(&mut self, one: &Found) -> Option<Chat> {
-        let key = (one.app, one.key.clone());
+        let key = one.id();
         if let Some((updated, chat)) = self.read.get(&key)
             && *updated == one.updated
         {
             return chat.clone();
         }
-        let chat = apps::read(one).filter(|chat| !own(&chat.cwd));
+        let chat = shown(one);
         self.read.insert(key, (one.updated, chat.clone()));
         chat
     }
+}
+
+/// The chat `one`, unless no list shows it.
+pub(crate) fn shown(one: &Found) -> Option<Chat> {
+    apps::read(one).filter(|chat| !own(&chat.cwd))
 }
 
 /// The folder's name.
@@ -284,7 +305,7 @@ fn own(cwd: &str) -> bool {
 }
 
 /// How long ago `updated` was, as a list says it.
-fn age(updated: i64, now: i64) -> String {
+pub(crate) fn age(updated: i64, now: i64) -> String {
     let minutes = (now - updated).max(0) / 60_000;
     match minutes {
         0 => "now".to_owned(),

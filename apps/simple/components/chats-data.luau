@@ -15,6 +15,8 @@ export type Chat = {
 	unread: boolean?,
 	working: boolean?,
 	gone: boolean?,
+	-- The computer it was had on, if that is another.
+	host: string?,
 	window: number?,
 	before: string?,
 	found: string?,

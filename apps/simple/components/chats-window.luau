@@ -301,6 +301,9 @@ local function answered(state: State, view: View, msg: any): { any }?
 		view.progress = { looked = msg.looked, total = msg.total, reached = msg.reached, done = msg.done, more = msg.more }
 		for _, row in msg.rows or {} do
 			row.id = `{row.app}:{row.session}`
+			if row.host then
+				row.project = `{row.project} on {row.host}`
+			end
 			table.insert(view.held.others, row)
 		end
 		settle(state, view)
@@ -642,6 +645,8 @@ return component {
 		local stuck: string? = nil
 		if chat and chat.gone then
 			stuck = "Its folder is gone"
+		elseif chat and chat.host then
+			stuck = `Go on with it on {chat.host}`
 		elseif chat and chat.app == "simple" and not chat.window then
 			stuck = "Open it from Earlier Chats"
 		end

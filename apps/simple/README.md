@@ -179,6 +179,14 @@ whose agent is signed out offers the same sign-in over its message box.
   paused, and can look at new chats once a week if you tick that
   (`components/learn-year.luau`). Lines that look like passwords or keys are
   left out, as far as they can be told.
+- The same dialog lists your other computers: those saved in Sheprd and those
+  `~/.ssh/config` names. **Import** copies the last year's chats with the same
+  agents from one, only what was said and not what tools answered, to
+  `~/.local/state/moonframe/past-elsewhere/`. It only reads there,
+  connects only when you press it, and needs `sqlite3` or Python 3 on
+  that computer for OpenCode. The chats are then learned from as those here
+  are, and show in the window of all your chats; the bin deletes the copy
+  (`components/learn-computers.luau`).
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
   30 days, and you edit, keep or refuse each memory it proposes
   (`components/learn-chats.luau`).

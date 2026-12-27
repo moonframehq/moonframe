@@ -120,7 +120,7 @@ impl Gather {
             && let Some(row) = list.row(&one)
         {
             let id = format!("{}:{}", one.app.id(), row.chat.session);
-            let repo = list.repo(&row.chat.cwd);
+            let repo = list.repo(&one, &row.chat.cwd);
             if self.projects.contains(&repo.key) && !self.skip.contains(&id) {
                 self.within += 1;
                 let lines = self.lines(&one);

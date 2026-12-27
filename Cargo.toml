@@ -58,6 +58,7 @@ members = [
   "crates/moonframe-procs",
   "crates/moonframe-projects",
   "crates/moonframe-providers",
+  "crates/moonframe-reach",
   "crates/moonframe-rune",
   "crates/moonframe-runs",
   "crates/moonframe-scheduler",
@@ -226,6 +227,7 @@ moonframe-libtorrent  = { path = "crates/moonframe-libtorrent" }
 moonframe-projects    = { path = "crates/moonframe-projects" }
 moonframe-provider    = { path = "crates/moonframe-provider" }
 moonframe-providers   = { path = "crates/moonframe-providers" }
+moonframe-reach       = { path = "crates/moonframe-reach" }
 moonframe-rune        = { path = "crates/moonframe-rune" }
 moonframe-runs        = { path = "crates/moonframe-runs" }
 moonframe-shell       = { path = "crates/moonframe-shell" }

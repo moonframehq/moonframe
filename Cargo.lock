@@ -9123,6 +9123,7 @@ dependencies = [
  "moonframe-env",
  "moonframe-packages",
  "moonframe-providers",
+ "moonframe-reach",
  "moonframe-scheduler",
  "rusqlite",
  "rustix 1.1.6",
@@ -9537,13 +9538,17 @@ name = "moonframe-past"
 version = "1.11.0"
 dependencies = [
  "chrono",
+ "flate2",
  "moonframe-core",
+ "moonframe-packages",
  "moonframe-providers",
+ "moonframe-reach",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -9651,6 +9656,17 @@ dependencies = [
  "wasmtime",
  "wasmtime-wasi",
  "webpki-roots",
+]
+
+[[package]]
+name = "moonframe-reach"
+version = "1.11.0"
+dependencies = [
+ "moonframe-providers",
+ "serde_json",
+ "sheprd-client",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
