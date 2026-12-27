@@ -204,6 +204,22 @@ cosign verify-blob Moonframe-<v>-universal-apple-darwin.dmg \
 An app's identity ends in `publish-apps.yml` instead of `release.yml`, but for
 the oldest, from before that workflow.
 
+## Reading a crash report
+
+What ships is stripped, so a release's crash reports list addresses instead
+of functions. `scripts/release/split-symbols.sh` splits the symbols off each
+build before it is packaged, and the run that built it keeps them for 90 days
+as `symbols-*` artifacts: a `.dSYM` for each macOS architecture, a `.debug`
+for each Linux one and a `.pdb` for Windows. Download those of the report's
+version and architecture, and name its functions:
+
+    gh run download RUN_ID -n symbols-aarch64-apple-darwin
+    scripts/release/symbolicate.py REPORT moonframe-aarch64-apple-darwin.dSYM
+
+The products' are `symbols-APP-RUNNER`, such as `symbols-moonmail-macos-15`.
+A Windows report takes a debugger, such as WinDbg, with the `.pdb`. Symbols
+gone after 90 days cannot be made again exactly: download the ones to keep.
+
 ## Setting up macOS signing
 
 Without it, releases still publish, but the disk image's app is signed ad

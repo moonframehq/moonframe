@@ -35,4 +35,5 @@ mise.local.toml
 /.cua/
 
 /apps/*/dist/
+/apps/*/symbols/
 /scripts/ci/__pycache__/

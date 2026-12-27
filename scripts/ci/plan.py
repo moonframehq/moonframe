@@ -352,6 +352,11 @@ def plan(files=None, *, nightly=False, release=False):
         elif path in {"scripts/release/gh-api.sh", "scripts/release/release-number.sh",
                       "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh"}:
             flags.add("planner")
+        elif path in {"scripts/release/split-symbols.sh", "scripts/release/symbolicate.py"}:
+            flags.add("planner")  # scripts/ci/test_symbols.py runs them.
+            if base == "split-symbols.sh":
+                packages.update(PACKAGE)
+                package(PRODUCTS)
         elif path.startswith("scripts/release/"):
             if base in {"apps.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh", "stamp-version.py",
                         "update-homebrew.sh"}:
