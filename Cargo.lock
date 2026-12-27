@@ -9453,8 +9453,10 @@ version = "1.11.0"
 dependencies = [
  "moonframe-core",
  "moonframe-edit",
+ "moonframe-packages",
  "moonframe-providers",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

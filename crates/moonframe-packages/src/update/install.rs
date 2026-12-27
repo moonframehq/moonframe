@@ -372,7 +372,7 @@ mod tests {
         let source = Source {
             repo: "owner/app".to_owned(),
             version: "1.0.0".to_owned(),
-            tag_prefix: None,
+            tag_prefixes: Vec::new(),
             asset_prefix: None,
             target: Some(Target::LinuxFlat {
                 root: PathBuf::from("/tmp/app"),

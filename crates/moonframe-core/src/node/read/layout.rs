@@ -427,7 +427,18 @@ impl Build for List {
                 .key("to")
                 .fail("`to` goes with a `range` or `reach_end`"));
         }
-        let window = tree.windows.get(&id).copied().unwrap_or(ListWindow::FIRST);
+        // One that starts at its end shows its last rows first.
+        let ends =
+            row_height.measured() && matches!(fields.raw("follow"), Some(Value::Boolean(true)));
+        let first = ListWindow {
+            start: if ends {
+                count.saturating_sub(ListWindow::FIRST.len)
+            } else {
+                0
+            },
+            ..ListWindow::FIRST
+        };
+        let window = tree.windows.get(&id).copied().unwrap_or(first);
         let range = window.range(count);
         let cx = fields.cx().key("row");
         let mut rows = Vec::with_capacity(range.len());
@@ -540,9 +551,25 @@ const MAX_ROWS: usize = 10_000_000;
 const MAX_SIZED_ROWS: usize = 100_000;
 const ROW_HEIGHT: std::ops::RangeInclusive<f32> = 1.0..=10_000.0;
 
-/// `row_height`: a number for every row, or a function giving row `i`'s.
+/// `row_height`: a number for every row, a function giving row `i`'s, or
+/// `{ estimate = n }` for rows as tall as what they hold.
 fn row_heights(fields: &Fields, count: usize) -> Result<RowHeights, Error> {
     let cx = fields.cx().key("row_height");
+    if let Some(value @ Value::Table(_)) = fields.raw("row_height") {
+        let own = Fields::read(value, &cx, &[&["estimate"]])?;
+        if count > MAX_SIZED_ROWS {
+            return Err(cx.fail(format!(
+                "an estimate only for up to {MAX_SIZED_ROWS} rows; give one height for more"
+            )));
+        }
+        let estimate = own
+            .number("estimate", ROW_HEIGHT)?
+            .ok_or_else(|| cx.key("estimate").fail("missing: about how tall a row is"))?;
+        return Ok(RowHeights::Measured {
+            estimate,
+            known: None,
+        });
+    }
     let Some(Value::Function(height)) = fields.raw("row_height") else {
         return fields
             .number("row_height", ROW_HEIGHT)?

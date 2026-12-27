@@ -59,7 +59,7 @@ pub(crate) fn user(editable: &Editable) -> Option<&PathBuf> {
 
 /// What comes before the number in a `cwd` that asks for the next one:
 /// `window-` in `user:mods/window-*`.
-fn numbered(cwd: &str) -> Option<&str> {
+pub(crate) fn numbered(cwd: &str) -> Option<&str> {
     let stem = cwd.strip_prefix(USER)?.strip_suffix('*')?;
     Some(stem.rsplit('/').next().unwrap_or(stem))
 }
