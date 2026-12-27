@@ -4341,7 +4341,9 @@ export type UsageProvider = {
 }
 
 -- Plan usage of the AI services signed in on `host` (the `usage` provider),
--- read every 10 minutes at most. Any message to `provider:usage` refreshes.
+-- read every 10 minutes at most. `provider:usage` sleeps
+-- in between, so `age` and `resets_in` are as old as its last wake: send it
+-- "show" to bring them up to date. Any other message refreshes.
 export type Usage = {
 	available: boolean,
 	-- "local", "ssh:<target>" or "wsl:<distro>".

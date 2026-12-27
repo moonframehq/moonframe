@@ -10,8 +10,11 @@
 //!
 //! Each such row knows every width it can take ([`Sizes`]) before its parent
 //! is laid out, and tells the `fit` row around it, which picks widths that
-//! the ones inside then match by themselves. A row holds at most one `fit`
-//! row for this to be exact; two inside one child share what it loses.
+//! the ones inside then match by themselves: it gives way before what stands
+//! beside it ([`GIVES_WAY`]). A child holds at most one `fit` row for this to
+//! be exact; two inside one child share what it loses.
+//!
+//! A row region lays its mods out as `"all"` does ([`members`]).
 
 use {
     gpui_kit::*,
@@ -21,6 +24,10 @@ use {
 
 /// Layout rounds to whole device pixels: less than this over is not over.
 const SLACK: f32 = 0.75;
+
+/// How much more readily a `fit` row shrinks than its siblings: so much that
+/// what they lose rounds to nothing. Short of its narrowest, it is cut.
+pub(super) const GIVES_WAY: f32 = 1e9;
 
 thread_local! {
     /// For each `fit` row being measured, outermost first, the widths the
@@ -174,6 +181,19 @@ pub(super) fn row(
     .into_any_element()
 }
 
+/// The mods of a row region, each as high as it, `gap` apart.
+pub(super) fn members(children: Vec<AnyElement>, gap: Pixels, justify: Justify) -> AnyElement {
+    FitRow {
+        fit: RowFit::All,
+        children,
+        grows: Vec::new(),
+        gap,
+        align: AlignItems::Center,
+        justify,
+    }
+    .into_any_element()
+}
+
 fn grows(node: &Node) -> bool {
     match node {
         Node::Spacer => true,
@@ -210,6 +230,10 @@ impl FitRow {
             return vec![(stage, measured.totals[stage].min(room))];
         }
         let mut widths = measured.sizes.widths(stage);
+        if let [only] = widths.as_mut_slice() {
+            // Even alone it may be too wide, and then shrinks as it can.
+            *only = only.min(room);
+        }
         let left = (room - measured.totals[stage]).max(0.);
         let growing = |index: &usize| self.grows.get(*index).copied().unwrap_or(false);
         let count = (0..widths.len()).filter(growing).count();

@@ -89,6 +89,20 @@ pub struct UsageProvider {
     /// What was published last, so a tick that changed nothing sends
     /// nothing.
     last: Option<Value>,
+    /// When to look whether a read is due, counted from the last read and
+    /// not from the messages since, so a sheet that opens puts none off.
+    wake: Option<Instant>,
+}
+
+impl UsageProvider {
+    /// Whether any machine is being read: after a switch it may still be the
+    /// one before, and the next is read once that ends.
+    fn reading(&self) -> bool {
+        std::iter::once(&Host::Local)
+            .chain(&self.host)
+            .chain(&self.hosts)
+            .any(|host| self.usage.busy_host(host))
+    }
 }
 
 impl Native for UsageProvider {
@@ -115,22 +129,29 @@ impl Native for UsageProvider {
     }
 
     fn next_tick(&self) -> Option<Duration> {
-        Some(if self.usage.busy() {
-            READING
-        } else {
-            IDLE
-        })
+        if self.reading() {
+            return Some(READING);
+        }
+        Some(
+            self.wake
+                .map_or(IDLE, |wake| wake.saturating_duration_since(Instant::now())),
+        )
     }
 
     fn tick(&mut self, host: &Handle) {
+        let now = Instant::now();
+        let was_reading = self.reading();
         self.usage.poll(
             self.host.clone(),
             &self.config,
             self.grants.granted(),
             0,
             true,
-            Instant::now(),
+            now,
         );
+        if was_reading || self.reading() || self.wake.is_none_or(|wake| wake <= now) {
+            self.wake = Some(now + IDLE);
+        }
         for provider in self.usage.take_denied() {
             self.grants.revoke(provider);
         }

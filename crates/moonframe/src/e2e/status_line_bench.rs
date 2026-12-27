@@ -19,6 +19,14 @@ fn shell(width: u32, left: &str) -> String {
     )
 }
 
+/// The default app's status bar: a row region, holding the Usage plugin.
+fn region(width: u32) -> String {
+    format!(
+        "return mod {{ view = function() return ui.column {{ ui.row {{ width = {width}, height = 28,
+            ui.region {{ name = 'status', direction = 'row', gap = 'large' }} }} }} end }}"
+    )
+}
+
 /// Four services, as `app.usage` publishes them.
 fn usage() -> Data {
     let service = |id: &str, used: f64, labels: &[&str]| {
@@ -104,13 +112,14 @@ fn frames(cx: &mut TestAppContext, main: &str) -> (Duration, Duration) {
 #[gpui_kit::test]
 #[ignore = "a benchmark: run it with --ignored in release"]
 fn frames_of_the_status_line(cx: &mut TestAppContext) {
-    for (name, width, left) in [
-        ("three plain widgets", 748, "'one', 'two'"),
-        ("Usage, 1000 wide", 1000, "'usage'"),
-        ("Usage, 748 wide", 748, "'usage'"),
-        ("Usage, 420 wide", 420, "'usage'"),
+    for (name, main) in [
+        ("three plain widgets", shell(748, "'one', 'two'")),
+        ("Usage, 1000 wide", shell(1000, "'usage'")),
+        ("Usage, 748 wide", shell(748, "'usage'")),
+        ("Usage, 420 wide", shell(420, "'usage'")),
+        ("Usage in a row region, 748 wide", region(748)),
     ] {
-        let (median, p95) = frames(cx, &shell(width, left));
+        let (median, p95) = frames(cx, &main);
         println!("{name}: median frame {median:?}, p95 {p95:?}");
     }
 }

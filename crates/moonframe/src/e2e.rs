@@ -36,6 +36,7 @@ mod divider_keys;
 mod edit_menu;
 mod explorer;
 mod field_frames;
+mod fit_places;
 mod focus_keys;
 mod guard_visibility;
 mod host_views;

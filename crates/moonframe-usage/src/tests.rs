@@ -272,7 +272,46 @@ fn it_sleeps_between_reads_and_a_sheet_opening_asks_no_service() {
     provider.receive(&handle, "usage", "show".into());
     assert_eq!(published.load(Ordering::SeqCst), 1);
     assert!(!provider.usage.busy());
-    assert_eq!(provider.next_tick(), Some(IDLE));
+    // Nor does it put the next read off.
+    let soon = Duration::from_secs(60);
+    provider.wake = Some(Instant::now() + soon);
+    provider.receive(&handle, "usage", "show".into());
+    assert!(provider.next_tick().unwrap() <= soon);
+    // Woken with nothing due, it sleeps again rather than spin.
+    provider.wake = Some(Instant::now());
+    provider.tick(&handle);
+    assert!(provider.next_tick().unwrap() > soon);
+}
+
+#[test]
+fn a_machine_switched_to_during_a_read_is_read_right_after() {
+    // Made-up numbers: no sign-in is read and nothing connects.
+    herdr_usage::demo_only();
+    let handle = Handle::new(
+        "usage",
+        std::path::Path::new("."),
+        Data::Nil,
+        std::sync::Arc::new(|_| {}),
+    );
+    let next = Host::Ssh("box".to_owned());
+    let settings = Data::map([("writers", Data::List(vec!["usage".into()]))]);
+    let mut provider = UsageProvider {
+        writers: Mods::from_settings(&settings, "writers"),
+        host: Some(Host::Local),
+        hosts: vec![next.clone()],
+        ..UsageProvider::default()
+    };
+    provider.tick(&handle);
+    assert_eq!(provider.next_tick(), Some(READING));
+    let switch = Data::map([("host", "ssh:box".into())]);
+    provider.receive(&handle, "usage", switch);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while provider.next_tick() == Some(READING) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+        provider.tick(&handle);
+    }
+    let read = provider.usage.entry(&next).unwrap();
+    assert!(read.updated.is_some());
 }
 
 #[test]
