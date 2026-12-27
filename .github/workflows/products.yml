@@ -85,11 +85,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.matrix || needs.select.outputs.matrix) }}
     name: ${{ matrix.app }} / ${{ matrix.task }} / ${{ matrix.runner }}
-    # Moonmail's macOS test stays hosted: its S/MIME step needs a disposable
-    # Mac (apps/moonmail/scripts/test-smime-vm.sh), and ours are kept. So does
-    # its x86 Linux test: writer_latency times synced disk writes, and our VMs
-    # share their host's disk with other builds.
-    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && matrix.app != 'moonmail' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04' && matrix.app != 'moonmail' && inputs.linux || toJSON(matrix.runner)) }}
+    # Moonmail's x86 Linux test stays hosted: writer_latency times synced disk
+    # writes, and our VMs share their host's disk with other builds.
+    runs-on: ${{ fromJSON(matrix.task == 'test' && matrix.runner == 'macos-15' && inputs.macos || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04-arm' && inputs.linux_arm || matrix.task == 'test' && matrix.runner == 'ubuntu-24.04' && matrix.app != 'moonmail' && inputs.linux || toJSON(matrix.runner)) }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -151,12 +149,30 @@ jobs:
       - run: |
           python=$(command -v python3 || command -v python)
           "$python" -B scripts/ci/product.py "$APP" "$TASK"
-      - if: matrix.task == 'test' && matrix.app == 'moonmail' && runner.os == 'macOS'
-        working-directory: apps/moonmail
-        run: scripts/test-smime-vm.sh
       - if: matrix.task == 'build' || matrix.task == 'package'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact_prefix }}${{ matrix.app }}-${{ matrix.runner }}
           path: ${{ matrix.task == 'package' && format('apps/{0}/dist/*', matrix.app) || format('target/release/{0}{1}', matrix.app == 'msgvault' && 'msgvault-moonframe' || matrix.app, runner.os == 'Windows' && '.exe' || '') }}
           if-no-files-found: error
+
+  # Beside Moonmail's macOS test, and always hosted: it changes the account's
+  # keychains, so it needs a disposable Mac, and ours are kept.
+  smime:
+    name: moonmail / S/MIME / macos-15
+    needs: select
+    if: >-
+      !cancelled() &&
+      contains(inputs.matrix || needs.select.outputs.matrix, '{"app":"moonmail","task":"test","runner":"macos-15"}')
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - working-directory: apps/moonmail
+        run: scripts/test-smime-vm.sh

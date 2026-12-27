@@ -272,6 +272,13 @@ class Selection(unittest.TestCase):
             rows,
             [{"app": "moonmail", "runner": r, "task": "package"} for r in PRODUCTS["moonmail"].runners],
         )
+        # The S/MIME job goes with Moonmail's macOS test, found by its text.
+        products = (ROOT / ".github/workflows/products.yml").read_text()
+        row = re.search(r"contains\(inputs\.matrix .*, '(.*)'\)", products)[1]
+        manual = subprocess.check_output([*command[:-1], "test", "--runner", MAC], cwd=ROOT, text=True)
+        self.assertIn(row, manual)
+        self.assertIn(row, json.dumps(plan(["apps/moonmail/Cargo.toml"])["products"], separators=(",", ":")))
+        self.assertNotIn(row, subprocess.check_output(command, cwd=ROOT, text=True))
         result = subprocess.run([*command, "--runner", "bogus-runner"], cwd=ROOT, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
 

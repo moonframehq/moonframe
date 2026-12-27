@@ -187,8 +187,12 @@ class RunnerChoice(unittest.TestCase):
         outputs = picked({"github.event_name": "push", "github.repository": REPO})
         self.assertEqual(product_runs_on("moonmap", "test", "macos-15", outputs), json.loads(MACOS))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
-        # Its S/MIME step needs a disposable Mac.
-        self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), "macos-15")
+        self.assertEqual(product_runs_on("moonmail", "test", "macos-15", outputs), json.loads(MACOS))
+        # Its S/MIME job needs a disposable Mac.
+        smime = PRODUCT.split("\n  smime:\n")[1]
+        self.assertIn("\n    runs-on: macos-15\n", smime)
+        self.assertIn("test-smime-vm.sh", smime)
+        self.assertNotIn("test-smime-vm.sh", PRODUCT.split("\n  smime:\n")[0])
         self.assertEqual(product_runs_on("moonmail", "test", "ubuntu-24.04-arm", outputs), json.loads(LINUX_ARM))
         self.assertEqual(product_runs_on("moonmap", "test", "ubuntu-24.04", outputs), json.loads(LINUX))
         # It times disk writes, which other VMs' builds slow on ours.
