@@ -15,6 +15,10 @@ const STEP: f32 = 42.0;
 const ARROW: f32 = 31.0;
 const HEAD: f32 = 6.0;
 const WORDS: f32 = 210.0;
+/// The room for the words of one message, and for those of one picked, which
+/// scrolls past it.
+const LEAST: f32 = 56.0;
+const MOST: f32 = 200.0;
 
 /// The middle of a column.
 fn middle(column: usize, columns: usize) -> f32 {
@@ -44,7 +48,32 @@ pub(super) fn panel(
     let line = &made.talk.lines[row.first()];
     let (words, quiet) = look::words(&made.talk, row, view.moment());
     let chat = made.talk.person(sequence.chat);
-    // The message in full, as the table has room for its start only.
+    // One picked is there in full. The last one said takes the same room
+    // whatever its words, or all under it would jump as it plays.
+    let picked = view.picked.as_ref();
+    let picked = picked.filter(|id| row.lines.iter().any(|at| made.talk.lines[*at].id == **id));
+    let said = format!("{}: {words}", look::kind(line.kind).0);
+    let said = div()
+        .text_xs()
+        .line_height(px(18.0))
+        .when(quiet, |said| said.text_color(theme.muted_foreground))
+        .child(said);
+    let said = match picked {
+        Some(id) => div()
+            // By the message, so that each begins at its top.
+            .id(SharedString::from(Arc::clone(id)))
+            .debug_selector(|| "agent-talk-words".into())
+            .min_h(px(LEAST))
+            .max_h(px(MOST))
+            .overflow_y_scroll()
+            .child(said)
+            .into_any_element(),
+        None => div()
+            .h(px(LEAST))
+            .overflow_hidden()
+            .child(said.line_clamp(3))
+            .into_any_element(),
+    };
     let about = div()
         .flex()
         .flex_col()
@@ -60,16 +89,7 @@ pub(super) fn panel(
                 .truncate()
                 .child(SharedString::from(Arc::clone(&chat.name))),
         )
-        .child(
-            div()
-                .h(px(56.0))
-                .overflow_hidden()
-                .text_xs()
-                .line_height(px(18.0))
-                .line_clamp(3)
-                .when(quiet, |words| words.text_color(theme.muted_foreground))
-                .child(format!("{}: {words}", look::kind(line.kind).0)),
-        );
+        .child(said);
     let count = sequence.columns.len();
     let each = (WIDE - 2.0 * SIDE) / count.max(1) as f32;
     let heads = sequence.columns.iter().map(|column| {

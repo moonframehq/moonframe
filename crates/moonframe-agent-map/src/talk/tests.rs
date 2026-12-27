@@ -195,3 +195,26 @@ fn words_lose_the_marks_that_lay_them_out() {
         assert_eq!(plain(text), words);
     }
 }
+
+#[test]
+fn a_mod_may_give_parents_without_end_or_a_time_without_one() {
+    const MANY: usize = 200_000;
+    let mut agents: Vec<_> = (0..MANY)
+        .map(|at| agent(&at.to_string(), None, Some(&(at + 1).to_string())))
+        .collect();
+    // Two that started each other.
+    agents.push(agent("one", None, Some("other")));
+    agents.push(agent("other", None, Some("one")));
+    let written = serde_json::json!({
+        "from": i64::MIN, "at": i64::MAX, "agents": agents,
+        "messages": [
+            said(1, "you", "0", "task".into(), "x"),
+            said(2, "you", "one", "task".into(), "x"),
+        ],
+    });
+    let talk = Talk::read(&written.to_string()).unwrap();
+    let chat = |line: usize| talk.chat_of(&talk.lines[line]);
+    assert_eq!(chat(0), MANY + 1, "the last of them, whom no log holds");
+    assert_eq!(chat(1), talk.lines[1].to);
+    assert_eq!((talk.from, talk.at), (0, LONGEST));
+}

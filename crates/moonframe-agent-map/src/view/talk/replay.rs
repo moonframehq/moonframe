@@ -2,7 +2,7 @@
 
 use {
     super::{BARS, GROUPS, TalkView, look},
-    chrono::{DateTime, Local, TimeZone as _, Timelike as _},
+    chrono::{DateTime, Local, TimeZone, Timelike as _},
     gpui_kit::{
         component::{ActiveTheme as _, tooltip::Tooltip},
         prelude::FluentBuilder as _,
@@ -175,7 +175,7 @@ fn track(view: &TalkView, cx: &mut Context<TalkView>) -> impl IntoElement {
                 window.paint_quad(fill(quad(0.0, FOOT, wide, 2.0), quiet.opacity(0.25)));
                 window.paint_quad(fill(quad(0.0, FOOT, wide * head, 2.0), accent));
             });
-            for at in hours(from, end) {
+            for at in hours(from, end, &Local) {
                 write(at, part(at) * wide, wide, bounds, quiet, window, cx);
             }
             let x = head * wide;
@@ -205,10 +205,16 @@ fn track(view: &TalkView, cx: &mut Context<TalkView>) -> impl IntoElement {
         .child(painted)
 }
 
-/// The times a day is cut at: every six hours, by the user's clock.
-fn hours(from: i64, end: i64) -> impl Iterator<Item = i64> {
-    let first = from - from.rem_euclid(HOUR) + HOUR;
-    let whole = move |at: &i64| local(*at).is_some_and(|at| at.hour() % 6 == 0);
+/// The times a day is cut at: every six hours, by the clock of `zone`, whose
+/// hours may begin at half past or a quarter to the world's.
+fn hours<Z: TimeZone>(from: i64, end: i64, zone: &Z) -> impl Iterator<Item = i64> {
+    let begun = |at: i64| {
+        let at = zone.timestamp_millis_opt(at).single()?;
+        Some((at.hour(), at.minute() * 60 + at.second()))
+    };
+    let past = begun(from).map_or(0, |(_, seconds)| i64::from(seconds) * 1000);
+    let first = from - from.rem_euclid(1000) - past + HOUR;
+    let whole = move |at: &i64| begun(*at).is_some_and(|(hour, past)| hour % 6 == 0 && past == 0);
     (0..)
         .map(move |hour| first + hour * HOUR)
         .take_while(move |at| *at < end)
@@ -271,4 +277,31 @@ fn listen(view: &Entity<TalkView>, window: &mut Window) {
             ups.update(cx, |view, _| view.scrubbing = false);
         }
     });
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    // Not all of it: GPUI has a `test` of its own.
+    use {
+        super::{HOUR, hours},
+        chrono::{FixedOffset, TimeZone as _, Timelike as _},
+    };
+
+    #[test]
+    fn the_day_is_cut_at_whole_hours_of_the_user_s_clock() {
+        let minute = HOUR / 60;
+        // London, New Delhi, Kathmandu and St. John's.
+        for offset in [0, 330, 345, -210] {
+            let zone = FixedOffset::east_opt(offset * 60).unwrap();
+            let from = 1_798_000_000_123;
+            let cuts: Vec<i64> = hours(from, from + 24 * HOUR, &zone).collect();
+            assert_eq!(cuts.len(), 4, "{offset}");
+            for cut in cuts {
+                let at = zone.timestamp_millis_opt(cut).unwrap();
+                assert_eq!((at.hour() % 6, at.minute(), at.second()), (0, 0, 0));
+                assert_eq!((cut + i64::from(offset) * minute) % (6 * HOUR), 0);
+            }
+        }
+    }
 }

@@ -75,6 +75,8 @@ impl Made {
 }
 
 pub struct TalkView {
+    /// The last it was given, which `made` may not show yet.
+    talk: Arc<Talk>,
     made: Arc<Made>,
     making: Option<Task<()>>,
     /// It was given something to show.
@@ -112,6 +114,7 @@ impl EventEmitter<TalkEvent> for TalkView {}
 impl TalkView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
+            talk: Arc::default(),
             made: Arc::new(Made::new(Arc::default(), Shown::default(), true)),
             making: None,
             given: false,
@@ -139,7 +142,13 @@ impl TalkView {
     /// Shows `talk`. The moment, the pick and the filters stay.
     pub fn set_talk(&mut self, talk: Arc<Talk>, cx: &mut Context<Self>) {
         self.given = true;
-        self.make(talk, cx);
+        self.talk = talk;
+        self.make(cx);
+    }
+
+    /// What it shows by now.
+    pub fn talk(&self) -> &Arc<Talk> {
+        &self.made.talk
     }
 
     pub fn shown(&self) -> Shown {
@@ -149,7 +158,7 @@ impl TalkView {
     pub fn set_shown(&mut self, shown: Shown, cx: &mut Context<Self>) {
         if self.shown != shown {
             self.shown = shown;
-            self.make(Arc::clone(&self.made.talk), cx);
+            self.make(cx);
         }
     }
 
@@ -191,8 +200,8 @@ impl TalkView {
     }
 
     /// Works out what shows, off the UI thread; what is there stays meanwhile.
-    fn make(&mut self, talk: Arc<Talk>, cx: &mut Context<Self>) {
-        let (shown, skip) = (self.shown, self.skip);
+    fn make(&mut self, cx: &mut Context<Self>) {
+        let (talk, shown, skip) = (Arc::clone(&self.talk), self.shown, self.skip);
         let made = cx.background_spawn(async move { Made::new(talk, shown, skip) });
         // Another one asked for meanwhile drops this task.
         self.making = Some(cx.spawn(async move |view, cx| {
@@ -325,7 +334,7 @@ impl TalkView {
 
     fn set_skip(&mut self, skip: bool, cx: &mut Context<Self>) {
         self.skip = skip;
-        self.make(Arc::clone(&self.made.talk), cx);
+        self.make(cx);
     }
 
     fn set_speed(&mut self, speed: u32, cx: &mut Context<Self>) {

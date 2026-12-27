@@ -176,3 +176,16 @@ fn played_the_day_comes_back_message_by_message(cx: &mut TestAppContext) {
     let order = ["agent-talk-row-0", "agent-talk-row-1", "agent-talk-row-2"];
     assert_eq!(seen, order);
 }
+
+#[gpui_kit::test]
+fn a_message_picked_is_there_in_full(cx: &mut TestAppContext) {
+    let mut views = Registry::default();
+    crate::agent_map::register(&mut views);
+    let long = TALK.replace("Why is it slow?", &"Why is it slow? ".repeat(18));
+    let mut window = open_with(cx, folder(&long), views);
+    say(&mut window, "give");
+    assert!(!window.shows("agent-talk-words"));
+    window.click("agent-talk-row-0");
+    let tall = window.bounds("agent-talk-words").size.height;
+    assert!(tall > px(56.0) && tall <= px(200.0), "{tall}");
+}

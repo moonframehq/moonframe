@@ -19,6 +19,11 @@ use {
     std::{collections::HashMap, sync::Arc},
 };
 
+/// The longest time shown, and the last (the year 9999), in milliseconds. A mod
+/// may give any, and what is drawn is cut at its hours.
+const LONGEST: i64 = 366 * 24 * 60 * 60 * 1000;
+const LAST: i64 = 253_402_300_799_000;
+
 #[derive(Deserialize)]
 struct Written {
     from: i64,
@@ -84,17 +89,19 @@ impl Talk {
 
     /// What `transcript` holds from `from` on, written at `at`.
     pub fn new(transcript: Transcript, from: i64, at: i64) -> Self {
+        let from = from.clamp(0, LAST);
+        let at = at.clamp(from, from + LONGEST);
         let mut everyone = Everyone::new(&transcript.agents);
         let messages = transcript.messages.iter();
         let mut lines: Vec<Line> = messages
-            .filter(|message| message.at.0 >= from)
+            .filter(|message| (from..=at).contains(&message.at.0))
             .map(|message| everyone.line(message))
             .collect();
         // Those of an app are in order; a provider of its own may not be.
         lines.sort_by_key(|line| line.at);
         Self {
             from,
-            at: at.max(from),
+            at,
             people: everyone.people,
             lines,
         }
@@ -156,28 +163,40 @@ impl<'a> Everyone<'a> {
         }
     }
 
+    /// The index of `party`, and with it of all that it works for.
     fn index(&mut self, party: &Party) -> usize {
         if let Some(known) = self.known.get(party) {
             return *known;
         }
-        let agent = match party {
-            Party::Agent(id) => self.agents.get(id).copied(),
-            Party::User | Party::Shared(_) | Party::Unknown(_) => None,
+        // One after the other: a mod may give parents without end.
+        let first = self.people.len();
+        let mut next = party.clone();
+        let chat = loop {
+            // One that is its own parent, by way of others or not, ends here.
+            if let Some(known) = self.known.get(&next) {
+                break self.people[*known].chat;
+            }
+            let agent = match &next {
+                Party::Agent(id) => self.agents.get(id).copied(),
+                Party::User | Party::Shared(_) | Party::Unknown(_) => None,
+            };
+            let (name, role) = named(&next, agent);
+            let at = self.people.len();
+            self.people.push(Person {
+                name: name.into(),
+                role,
+                chat: at,
+            });
+            self.known.insert(next, at);
+            let Some(parent) = agent.and_then(|agent| agent.parent.clone()) else {
+                break at;
+            };
+            next = Party::Agent(parent);
         };
-        let (name, role) = named(party, agent);
-        let at = self.people.len();
-        self.known.insert(party.clone(), at);
-        self.people.push(Person {
-            name: name.into(),
-            role,
-            chat: at,
-        });
-        // Known by now, so one that is its own parent ends here.
-        if let Some(parent) = agent.and_then(|agent| agent.parent.clone()) {
-            let parent = self.index(&Party::Agent(parent));
-            self.people[at].chat = self.people[parent].chat;
+        for person in &mut self.people[first..] {
+            person.chat = chat;
         }
-        at
+        first
     }
 }
 

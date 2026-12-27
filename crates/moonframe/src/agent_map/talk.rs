@@ -123,9 +123,14 @@ fn shown(hidden: &Data) -> Shown {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     // Not all of it: GPUI has a `test` of its own.
-    use super::{Data, Group, Shown, names, shown};
+    use {
+        super::{Data, Group, Shown, Talk, TalkView, names, shown},
+        gpui_kit::{AppContext as _, TestAppContext},
+        std::sync::Arc,
+    };
 
     #[test]
     fn what_is_hidden_comes_back_the_same() {
@@ -135,5 +140,25 @@ mod tests {
         one.between = true;
         assert_eq!(shown(&names(one)), one);
         assert_eq!(shown(&Data::Nil), Shown::default());
+    }
+    fn day(messages: &str) -> Arc<Talk> {
+        let text = format!(r#"{{"from":0,"at":9,"agents":[],"messages":[{messages}]}}"#);
+        Arc::new(Talk::read(&text).unwrap())
+    }
+
+    /// The filters are changed while the messages just given are worked out.
+    #[gpui_kit::test]
+    fn a_filter_does_not_lose_what_came_with_it(cx: &mut TestAppContext) {
+        let view = cx.new(TalkView::new);
+        view.update(cx, |view, cx| view.set_talk(day(""), cx));
+        cx.run_until_parked();
+        let said =
+            r#"{"id":"1","at":1,"from":"user","to":"user","kind":"prompt","words":"silent"}"#;
+        view.update(cx, |view, cx| {
+            view.set_talk(day(said), cx);
+            view.set_shown(shown(&Data::List(vec![Data::String("own".to_owned())])), cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.talk().lines.len(), 1));
     }
 }
