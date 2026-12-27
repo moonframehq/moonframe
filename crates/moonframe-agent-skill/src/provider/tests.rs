@@ -41,6 +41,7 @@ impl Rig {
             user: Some(at("user")),
             shipped: Some(at("app")),
             answered: Some(at("state/answered")),
+            lock: Some(at("state/lock")),
         });
         let mut rig = Self {
             dir,
@@ -103,6 +104,30 @@ fn it_is_offered_once_after_a_plugin_of_the_users() {
     assert_eq!(rig.states(), ["missing", "missing"]);
     rig.start();
     assert_eq!(rig.last()["offer"], false);
+}
+
+/// Linking a package is heard with nothing asked, until the offer is answered.
+#[test]
+fn a_linked_plugin_is_heard_of() {
+    let rig = Rig::new();
+    let (heard, hears) = std::sync::mpsc::channel();
+    let watch = Watch::new(&rig.at("not-there-yet"), move || {
+        let _ = heard.send(());
+    });
+    fs::write(rig.at("not-there-yet/packages.toml"), "").unwrap();
+    let limit = std::time::Duration::from_secs(20);
+    hears.recv_timeout(limit).unwrap();
+    drop(watch);
+
+    let mut rig = rig;
+    assert!(rig.provider.watch.is_some());
+    rig.link("code/next-train");
+    rig.provider.tick(&rig.host);
+    assert_eq!(rig.last()["offer"], true);
+    rig.tell("shell", "decline", true.into());
+    assert!(rig.provider.watch.is_none());
+    rig.start();
+    assert!(rig.provider.watch.is_none());
 }
 
 #[test]

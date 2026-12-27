@@ -313,13 +313,11 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 	local others: { string } = {}
 	local sketches = false
 	local plugins = ""
-	-- The check command is the app's own command line with `--check` after it.
-	local command = string.match(target.check or "", "^(.-)%s+%-%-check%s*$")
 	for _, layer in target.layers or {} do
 		if layer.role == "toolbox" then
 			parts ..= ` Every one named below is {layer.path}/components/<name>.luau.`
-		elseif layer.role == "app" and command and app.agent_skill and app.agent_skill.available then
-			local told = { skill = `{layer.path}/providers/agent_skill/simple-plugins/SKILL.md`, command = `\`{command}\`` }
+		elseif layer.role == "app" and target.command and app.agent_skill and app.agent_skill.available then
+			local told = { skill = `{layer.path}/providers/agent_skill/simple-plugins/SKILL.md`, command = `\`{target.command}\`` }
 			plugins = (string.gsub(PLUGINS, "{(%a+)}", told :: any))
 		elseif layer.role == "package" then
 			table.insert(others, `{layer.path}/components`)
@@ -470,13 +468,10 @@ local function above(props: Props, service: any): { any }
 			table.insert(rows, subagents_pill { id = `subagents-{chat.id}`, chat = chat.id, window = props.window, agents = agents, before = chat.view.subagents_before })
 		end
 	end
-	-- It looks for a plugin once as it is mounted: a new one for each turn that
-	-- ended, and the same one from when there is an offer.
 	local skill = props.app and props.app.agent_skill
-	for _, chat in if skill and skill.available then (service and service.chats) or {} else {} do
-		if chat.id == props.chat and chat.host == nil and chat.view and (skill.offer or chat.view.status == "idle") then
-			local turn = if skill.offer then "" else `-{#(chat.view.rows or {})}`
-			table.insert(rows, skill_offer { id = `skill-offer-{props.seat}{turn}`, skill = skill })
+	for _, chat in if skill and skill.offer then (service and service.chats) or {} else {} do
+		if chat.id == props.chat and chat.host == nil then
+			table.insert(rows, skill_offer { id = `skill-offer-{props.seat}`, skill = skill })
 		end
 	end
 	return rows

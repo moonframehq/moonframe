@@ -15,11 +15,13 @@
 //!   Each of them answers the offer for good.
 //!
 //! An installed copy that is as the app left it is replaced at launch by a
-//! newer version's. Nothing runs between messages.
+//! newer version's. Until the offer is answered the system tells it when the
+//! user's packages change; nothing runs between that and messages.
 
 // keep-sorted start
 mod copy;
 mod provider;
+mod watch;
 // keep-sorted end
 
 pub use provider::native;

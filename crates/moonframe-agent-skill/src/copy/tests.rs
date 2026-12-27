@@ -89,3 +89,58 @@ fn a_link_is_the_users() {
     symlink(dir.path(), real.join("link")).unwrap();
     assert_eq!(find(&real), Found::Yours);
 }
+
+fn aside(target: &Path, what: &str) -> PathBuf {
+    beside(target, what).unwrap()
+}
+
+/// An edit saved after the first look, as while the new copy is written.
+#[test]
+fn an_edit_saved_during_an_update_goes_back() {
+    let (_dir, source, target) = skill();
+    install(&source, &target, "1.2.0").unwrap();
+    let fresh = aside(&target, NEW);
+    install(&source, &fresh, "1.3.0").unwrap();
+    assert_eq!(find(&target), Found::Installed("1.2.0".to_owned()));
+    fs::write(target.join("SKILL.md"), "mine").unwrap();
+    for fresh in [Some(fresh.as_path()), None] {
+        assert!(swap(&target, fresh).unwrap_err().contains("left alone"));
+        let text = fs::read_to_string(target.join("SKILL.md")).unwrap();
+        assert_eq!(text, "mine");
+        assert!(!aside(&target, OLD).exists());
+    }
+}
+
+/// One saved through a file still open, once the copy was moved aside.
+#[test]
+fn an_edit_to_the_copy_moved_aside_is_kept() {
+    let (_dir, source, target) = skill();
+    install(&source, &target, "1.3.0").unwrap();
+    let old = aside(&target, OLD);
+    install(&source, &old, "1.2.0").unwrap();
+    fs::write(old.join("SKILL.md"), "mine").unwrap();
+    assert!(discard(&old, &target).is_err());
+    for problem in [recover(&target), install(&source, &target, "1.4.0")] {
+        assert!(problem.unwrap_err().contains("changes of yours"));
+    }
+    assert_eq!(fs::read_to_string(old.join("SKILL.md")).unwrap(), "mine");
+    assert_eq!(find(&target), Found::Installed("1.3.0".to_owned()));
+}
+
+#[test]
+fn what_a_stopped_run_left_is_finished() {
+    let (_dir, source, target) = skill();
+    install(&source, &target, "1.2.0").unwrap();
+    // Stopped with the copy aside: it goes back.
+    fs::rename(&target, aside(&target, OLD)).unwrap();
+    for half in [NEW, GONE] {
+        fs::create_dir_all(aside(&target, half).join("more")).unwrap();
+    }
+    recover(&target).unwrap();
+    assert_eq!(find(&target), Found::Installed("1.2.0".to_owned()));
+    assert_eq!(beside_it(&target), ["build"]);
+    // Stopped before the old one was deleted: it is.
+    install(&source, &aside(&target, OLD), "1.1.0").unwrap();
+    recover(&target).unwrap();
+    assert_eq!(beside_it(&target), ["build"]);
+}

@@ -9052,6 +9052,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-packages",
  "moonframe-providers",
+ "notify",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",

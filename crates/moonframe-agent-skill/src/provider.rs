@@ -1,12 +1,15 @@
 //! The provider: where the skill goes, whether to offer it, and what mods ask.
 
 use {
-    crate::copy::{self, Found},
+    crate::{
+        copy::{self, Found},
+        watch::Watch,
+    },
     moonframe_core::Data,
     moonframe_providers::{Editable, Handle, Mods, Native, to_json},
     serde_json::{Value, json},
     std::{
-        fs,
+        fs::{self, File},
         path::{Path, PathBuf},
     },
 };
@@ -46,6 +49,9 @@ struct Folders {
     shipped: Option<PathBuf>,
     /// There once the user answered the offer.
     answered: Option<PathBuf>,
+    /// Locked while the copies change: the app's other processes and
+    /// profiles share them.
+    lock: Option<PathBuf>,
 }
 
 impl Folders {
@@ -72,7 +78,27 @@ impl Folders {
                 .and_then(Path::parent)
                 .map(Path::to_owned),
             answered: Some(moonframe_packages::paths::state_dir().join(file)),
+            lock: Some(moonframe_packages::paths::state_dir().join("agent-skill.lock")),
         }
+    }
+
+    /// Waits for the turn to change the copies, until the file is dropped.
+    fn lock(&self) -> Result<File, String> {
+        let path = self.lock.as_ref().ok_or("no folder for the lock")?;
+        let open = || {
+            path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)?;
+            file.lock().map(|()| file)
+        };
+        open().map_err(|error: std::io::Error| format!("{}: {error}", path.display()))
+    }
+
+    fn answered(&self) -> bool {
+        self.answered.as_deref().is_some_and(Path::exists)
     }
 
     /// Whether the user linked a package of their own.
@@ -99,6 +125,8 @@ struct AgentSkill {
     /// The skill's folder in the app, and its name.
     skill: Option<(PathBuf, String)>,
     error: Option<String>,
+    /// Hears of a package being linked, until the offer is answered.
+    watch: Option<Watch>,
 }
 
 impl AgentSkill {
@@ -108,6 +136,7 @@ impl AgentSkill {
             writers: Mods::default(),
             skill: None,
             error: None,
+            watch: None,
         }
     }
 
@@ -119,17 +148,35 @@ impl AgentSkill {
 
     /// Replaces the app's own copies from an older version. Another build of
     /// this version leaves them, so two don't take turns.
-    fn update(&mut self) {
-        for place in PLACES {
-            let Some(target) = self.target(place) else {
-                return;
-            };
-            if let Found::Installed(version) = copy::find(&target)
-                && newer(env!("CARGO_PKG_VERSION"), &version)
-                && let Err(problem) = self.install(&target)
-            {
-                tracing::warn!("the agent skill was not updated: {problem}");
-            }
+    fn update(&self) -> Result<(), String> {
+        let _turn = self.folders.lock()?;
+        let mut problems = Vec::new();
+        for target in PLACES.iter().filter_map(|place| self.target(place)) {
+            let done = copy::recover(&target).and_then(|()| match copy::find(&target) {
+                Found::Installed(version) if newer(env!("CARGO_PKG_VERSION"), &version) => {
+                    self.install(&target)
+                },
+                _ => Ok(()),
+            });
+            problems.extend(done.err());
+        }
+        if problems.is_empty() {
+            return Ok(());
+        }
+        Err(problems.join("\n"))
+    }
+
+    /// Hears of packages from now on, while there is still an offer to make.
+    fn follow(&mut self, host: &Handle) {
+        if self.skill.is_none() || self.folders.answered() {
+            self.watch = None;
+            return;
+        }
+        if self.watch.is_none()
+            && let Some(user) = &self.folders.user
+        {
+            let host = host.clone();
+            self.watch = Watch::new(user, move || host.wake());
         }
     }
 
@@ -151,6 +198,7 @@ impl AgentSkill {
         if message["decline"] == true {
             return Ok(true);
         }
+        let _turn = self.folders.lock()?;
         if let Some(ids) = message["install"].as_array() {
             // One that fails does not keep the others from it.
             let mut problems = Vec::new();
@@ -210,11 +258,10 @@ impl AgentSkill {
                 }))
             })
             .collect();
-        let answered = self.folders.answered.as_deref().is_some_and(Path::exists);
         let available = !places.is_empty();
         json!({
             "available": available,
-            "offer": available && missing && !answered && self.folders.made(),
+            "offer": available && missing && !self.folders.answered() && self.folders.made(),
             "places": places,
             "error": self.error,
         })
@@ -245,7 +292,10 @@ impl Native for AgentSkill {
         if source.join("SKILL.md").is_file() {
             self.skill = Some((source, name.to_owned()));
         }
-        self.update();
+        if let Err(problem) = self.update() {
+            tracing::warn!("the agent skill was not updated: {problem}");
+        }
+        self.follow(host);
         host.publish_json(&self.published());
         Ok(())
     }
@@ -254,7 +304,11 @@ impl Native for AgentSkill {
         false
     }
 
-    fn tick(&mut self, _host: &Handle) {}
+    /// The user's packages changed.
+    fn tick(&mut self, host: &Handle) {
+        self.follow(host);
+        host.publish_json(&self.published());
+    }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         // The host's own news.
@@ -278,6 +332,7 @@ impl Native for AgentSkill {
             },
             Err(problem) => self.error = Some(problem),
         }
+        self.follow(host);
         host.publish_json(&self.published());
     }
 }

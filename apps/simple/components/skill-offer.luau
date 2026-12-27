@@ -10,7 +10,7 @@ return component {
 	category = "Simple",
 	icon = "sparkles",
 	description = "One card that offers Simple's plugin-building skill to Claude Code, Codex and other agents.",
-	when = "Over a chat's message box, drawn once its agent's turn ended: as it is mounted it asks `provider:agent_skill` to look for a plugin the user made, so give it a new `id` for each turn. It draws nothing without an offer.",
+	when = "Over a chat's message box. It draws nothing without an offer.",
 	props = {
 		["skill"] = "`app.agent_skill`",
 	},
@@ -19,12 +19,8 @@ return component {
 	},
 	example = { skill = { offer = true, places = { { id = "claude" }, { id = "agents" } } } },
 
-	-- The turn that just ended may have linked a plugin.
-	init = function(_: any, _: Props)
-		return {}, { { to = "provider:agent_skill", msg = { look = true } } }
-	end,
-
-	-- Without one it would be no instance of its own, and `init` never run.
+	-- It keeps nothing: this mounts it, as a chat takes only what is mounted
+	-- over its box.
 	update = function(state: any)
 		return state
 	end,

@@ -138,7 +138,7 @@ fn chat(ws: &mut Workspace, status: &str, count: usize) {
 }
 
 #[test]
-fn a_chat_looks_as_its_turn_ends_and_shows_the_card_only_when_offered() {
+fn a_chat_shows_one_card_and_only_when_offered() {
     let (_dir, mut ws) = simple(&[]);
     publish(&mut ws, skill("missing", "missing", false));
     chat(&mut ws, "working", 1);
@@ -150,31 +150,34 @@ fn a_chat_looks_as_its_turn_ends_and_shows_the_card_only_when_offered() {
     let Some(Data::Integer(seat)) = state.get("current").cloned() else {
         panic!("{state:?}")
     };
-    let offer = format!("shell/agent-chat#talk-{seat}/skill-offer#skill-offer-{seat}");
-
-    let look = Data::map([("look", true.into())]);
+    let talk = format!("shell/agent-chat#talk-{seat}");
+    let offer = format!("{talk}/skill-offer#skill-offer-{seat}");
+    const ASK: &str = "Build plugins from Claude Code and Codex too?";
     for turn in 1..3 {
         chat(&mut ws, "idle", turn);
-        assert_eq!(asked(&mut ws), [(format!("{offer}-{turn}"), look.clone())]);
-        chat(&mut ws, "working", turn + 1);
+        // A turn asks nothing, and mounts nothing whose state would be kept.
         assert!(asked(&mut ws).is_empty());
+        assert!(ws.slot(&offer).is_none());
     }
 
-    // Once offered it stays, also as the next turn runs.
     publish(&mut ws, skill("missing", "missing", true));
-    let view = ws.slot(&offer).unwrap().view().unwrap();
-    assert!(format!("{view:?}").contains("Build plugins from Claude Code and Codex too?"));
+    assert!(lines(&ws, &offer).contains(ASK));
+    chat(&mut ws, "working", 3);
+    // The same one as the next turn runs.
+    assert!(lines(&ws, &offer).contains(ASK));
     let both = Data::List(vec!["claude".into(), "agents".into()]);
-    let Node::Stack(card) = view else {
-        panic!("{view:?}")
-    };
-    let install = card.children.iter().find_map(|child| match child {
-        Node::Button(button) if button.label == "Install" => button.action.clone(),
-        _ => None,
-    });
-    ws.dispatch(&offer, &install.unwrap());
-    let heard = asked(&mut ws);
-    assert_eq!(heard.last().unwrap().1, Data::map([("install", both)]));
+    let view = ws.slot(&offer).unwrap().view().unwrap();
+    let mut buttons = messaging::buttons(view).into_iter();
+    let install = buttons.find(|button| button.label == "Install").unwrap();
+    let install = install.action.clone().unwrap();
+    ws.dispatch(&offer, &install);
+    assert_eq!(asked(&mut ws), [(
+        offer.clone(),
+        Data::map([("install", both)])
+    )]);
+
+    publish(&mut ws, skill("installed", "installed", false));
+    assert!(ws.slot(&offer).is_none());
 }
 
 /// Every Luau example of the skill is a mod that loads and draws.
@@ -208,12 +211,16 @@ fn what_the_skill_teaches_works() {
     }
 }
 
-/// What a new chat's agent is told, in an app checked by `check`.
-fn brief(check: &str) -> String {
+/// What a new chat's agent is told, in an app whose command line is `command`.
+fn brief(command: Option<&str>) -> String {
     let (_dir, mut ws) = simple(&[]);
     publish(&mut ws, skill("missing", "missing", false));
     let layer = Data::map([("role", "app".into()), ("path", "/app".into())]);
-    let target = Data::map([("check", check.into()), ("layers", Data::List(vec![layer]))]);
+    let target = Data::map([
+        ("check", "simple --check /app".into()),
+        ("command", command.map_or(Data::Nil, Into::into)),
+        ("layers", Data::List(vec![layer])),
+    ]);
     ws.set_host("acp", Data::map([("target", target)]));
     let service = Data::map([
         ("available", true.into()),
@@ -239,10 +246,10 @@ fn brief(check: &str) -> String {
 
 #[test]
 fn its_own_agent_is_told_where_the_skill_and_the_command_are() {
-    let told = brief("\"/Apps/Simple\" --profile simple --check");
+    let told = brief(Some("\"/Apps/Simple\" --profile simple"));
     assert!(told.contains("/app/providers/agent_skill/simple-plugins/SKILL.md"));
     assert!(told.contains("run `\"/Apps/Simple\" --profile simple`."));
     assert!(told.contains("# Checking") && !told.contains("{plugins}"));
     // Where no such command is known, a plugin could not be linked.
-    assert!(!brief("just check").contains("# Plugins"));
+    assert!(!brief(None).contains("# Plugins"));
 }
