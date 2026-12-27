@@ -31,7 +31,7 @@ impl Workspace {
     /// Reloads with the components `prepared` has, if it still can.
     pub(super) fn reload_using(
         &mut self,
-        prepared: impl FnOnce(&Self) -> Option<Vec<Component>>,
+        prepared: impl FnOnce(&mut Self) -> Option<Vec<Component>>,
         mut mark: impl FnMut(&'static str),
     ) -> bool {
         if self.inert {
@@ -82,7 +82,7 @@ impl Workspace {
         mark("catalogue");
         startup_mark("workspace_catalogue");
         self.load_scopes();
-        self.demos_stale = !self.demos_shown;
+        self.gallery.stale = !self.demos_shown;
         if self.demos_shown {
             self.load_demos();
         }
@@ -120,16 +120,17 @@ impl Workspace {
                 if self.defer_entries
                     && !self.strict
                     && slot.module.is_none()
-                    && self.roots.on_mount.contains(name)
-                    && self.roots.external_entries().contains_key(name)
+                    && self.roots.loads_on_mount(name)
                     && !scratch(name)
                     && !self.mod_windows.contains_key(name)
-                    && let [path] = candidates.as_slice()
-                    && let Ok(source) = disk::read_to_string(path)
+                    && let Some(path) = candidates.first()
+                    && let Ok(layers) = (candidates.iter())
+                        .map(|path| Ok((path.clone(), disk::read_to_string(path)?)))
+                        .collect::<std::io::Result<Vec<_>>>()
                 {
                     slot.set_source(Some(path.clone()));
                     slot.load_error = None;
-                    self.deferred.insert(name.clone(), source);
+                    self.deferred.insert(name.clone(), layers);
                 } else {
                     slot.load_layered(name, &candidates, &library);
                 }
@@ -165,15 +166,14 @@ impl Workspace {
 
     /// Returns true when this demand consumed a deferred source.
     pub(super) fn activate(&mut self, name: &str) -> bool {
-        let Some(source) = self.deferred.remove(name) else {
+        let Some(layers) = self.deferred.remove(name) else {
             return false;
         };
         let started = Instant::now();
         let before = vm::compile_time();
         let (library, _) = self.scoped(name);
         if let Some(slot) = self.mods.get_mut(name) {
-            let path = slot.source.clone();
-            slot.load_source(name, &source, path.as_deref(), &library);
+            slot.load_layers_read(name, &layers, &library);
             self.activated.insert(name.to_owned());
             tracing::debug!(target: "moonframe::perf", name, elapsed = ?started.elapsed(),
                 compile = ?(vm::compile_time() - before), "entry loaded");
@@ -291,7 +291,9 @@ impl Workspace {
         Stylesheet::read(&Value::Table(merged))
     }
 
-    /// Every component, for the window's list.
+    /// The components loaded: every one, but in a window opened from what
+    /// was read ahead ([`Self::open_for_window_read`]) only those it has
+    /// needed, until it loads its files again or shows its gallery.
     pub fn components(&self) -> &[Component] {
         &self.components
     }
@@ -301,7 +303,7 @@ impl Workspace {
     }
 
     /// Layers every component's default `styles` into `self.stylesheet`.
-    fn apply_component_rules(&mut self) {
+    pub(super) fn apply_component_rules(&mut self) {
         let mut rules = Rules::default();
         for component in &self.components {
             rules.layer(&component.rules);
@@ -320,9 +322,20 @@ impl Workspace {
     /// Loads every component's demo, its file or one made from its example,
     /// keeping each one's state across reloads.
     pub(super) fn load_demos(&mut self) {
-        let files = self.roots.entries("components/demos", "luau");
+        Self::read_demos(&self.roots, &mut self.components);
         let mut found = BTreeSet::new();
-        for component in &mut self.components {
+        for index in 0..self.components.len() {
+            let component = self.components[index].clone();
+            found.extend(self.load_demo(&component));
+        }
+        self.demos.retain(|name, _| found.contains(name));
+        self.all_demos_loaded();
+    }
+
+    /// Gives each component its demo's file, over one made from its example.
+    pub(super) fn read_demos(roots: &Roots, components: &mut [Component]) {
+        let files = roots.entries("components/demos", "luau");
+        for component in components {
             let demo = match files.get(&component.name) {
                 Some(path) => match disk::read_to_string(path) {
                     Ok(source) => Some(Demo {
@@ -340,15 +353,7 @@ impl Workspace {
                 None => component.demo.take(),
             };
             component.demo = demo;
-            let Some(demo) = &component.demo else {
-                continue;
-            };
-            let name = format!("{DEMO}{}", component.name);
-            found.insert(name.clone());
-            let slot = self.demos.entry(name.clone()).or_default();
-            slot.load_source(&name, &demo.source, demo.path.as_deref(), &self.library);
         }
-        self.demos.retain(|name, _| found.contains(name));
     }
 }
 

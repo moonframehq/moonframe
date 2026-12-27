@@ -349,8 +349,10 @@ impl Look {
                 .key("state")
                 .fail("use a-z, 0-9, - and _ in a state's name"));
         }
+        let Classes(class) = fields.get("class")?.unwrap_or_default();
+        fields.cx().names().later.draw(&class);
         Ok(Self {
-            class: fields.get::<Classes>("class")?.unwrap_or_default().0,
+            class,
             style: fields.get("style")?.unwrap_or_default(),
             state,
             line: fields.line(),
