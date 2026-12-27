@@ -17,7 +17,10 @@ each take is the same and needs no model; say so where the film is published.
 | `windows.py` | Photographs the opening grid's windows that are not in the film. |
 | `together.py`, `features/together.txt` | Films the six desktops that play side by side, and what is said over them. |
 | `breaks.py` | Puts the chapters' titles and the six desktops in the film. |
+| `logs.py` | Writes the made-up Claude Code and Codex sessions the map of agents shows. |
+| `drag.c` | Drags in the guest, and draws the boxes and circles of the Draw It scene. |
 | `prepare.sh` | Makes a virtual Mac ready. |
+| `reset.sh` | Simple as on its first launch, before each take. |
 | `make.sh` | Records, voices and adds the opening and closing screens. |
 
 ## Make it
@@ -71,11 +74,19 @@ does; it says which one is too long.
   chart turns into at "Change them", and `your-own.luau` is a UI no component
   draws, beside its code. The words `screens.py` waits for (`heard`) must stay
   in `closing.txt`.
-- The news scene reads NASA's live feed (`windows/news.luau`) and opens its fourth
+- The news scene reads NASA's live feed (`windows/news.luau`) and opens its fifth
   article. Look at the feed right before recording and set that scene's last
   click to an article that starts with text: the reader leaves pictures blank.
-  Rows are 184 pixels apart. The habit tracker's `TODAY` is the day of the week, 1
-  being Monday.
+  Rows are 184 pixels apart. The habit tracker's day of the week is the guest's.
+- "Studio", the other computer, is the same virtual Mac: `prepare.sh` adds it to
+  Simple's machines, and `sheprd-acp.sh` answers there from `~/film/studio`. The
+  sizes its window shows are made up, as are the sessions on the map of agents.
+  The guest's own logs are neither read nor changed.
+- The agent's pointer and the schedule it proposes are the app's own: `peer.py`
+  calls the MCP tools an agent has (`moonframe-app`, `moonframe-scheduler`),
+  which only the `chat-recording` build hands to a script. Turning schedules on
+  adds a button to the header, so the scenes after it click further left.
+- Close Finder's windows in the guest once by hand. It reopens those it had.
 - A locked virtual Mac films its lock screen. Its display must stay awake:
   `prepare.sh` starts `caffeinate`, which ends when the Mac restarts.
 - On a busy computer scenes run longer than their `hold`, and leave pauses.

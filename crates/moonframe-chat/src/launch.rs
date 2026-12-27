@@ -66,7 +66,7 @@ impl Chats {
             .scheduler
             .as_ref()
             .filter(|_| {
-                !scripted
+                (!scripted || recording::has_tools())
                     && window.is_some()
                     && lock(&shared).chat(&id).is_some_and(|c| c.owner == "shell")
             })

@@ -36,7 +36,7 @@ TILES = {
     "Charts": ((2, 4, 2, 1), ("spotlight-bars", 600), (40, 108, 1190)),
     "Emoji": ((4, 4, 1, 1), ("emoji-picker", 360), (24, 190, 590)),
     "Controls": ((5, 4, 1, 1), ("slider", 360), (0, 14, 632)),
-    "Diagrams": ((6, 4, 2, 1), 20, (258, 394, 974)),
+    "Diagrams": ((6, 4, 2, 1), 17, (258, 394, 974)),
 }
 # What a tile turns into, in its place.
 CHANGED = {"Charts": (("charts-changed", 600), (32, 60, 1200))}

@@ -272,6 +272,10 @@ pub(crate) fn spawn(
     let mut command = Command::new(spawn.program);
     if let Some(path) = spawn.fixture {
         command.args(["mockup", "--headless"]).arg(path);
+        if crate::recording::has_tools() {
+            let servers = serde_json::Value::from(spawn.mcp_servers);
+            command.env(crate::recording::SERVERS_ENV, servers.to_string());
+        }
     } else {
         command.arg("--headless").arg("--cwd").arg(spawn.cwd);
         if !spawn.mcp_servers.is_empty() {

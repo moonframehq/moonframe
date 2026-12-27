@@ -23,13 +23,13 @@ VOICE = "elevenlabs:eric"
 SIX = object()
 BREAKS = {
     6: ["Plan a trip"],
-    11: ["Change the UI"],
-    19: ["Ask for anything", SIX, "Diagrams and news"],
-    22: ["Build a website"],
-    26: ["Make an app"],
-    28: ["Chats and folders"],
-    31: ["Plugins"],
-    33: ["Tools and sharing"],
+    10: ["Change the UI"],
+    16: ["Ask for anything", SIX, "Diagrams and news"],
+    19: ["Build a website"],
+    23: ["Make an app"],
+    28: ["Chats and agents"],
+    32: ["Plugins"],
+    35: ["Tools and sharing"],
 }
 SHOWN = 2.3  # a title, with its fades
 FADE = 0.4

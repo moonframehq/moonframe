@@ -168,12 +168,11 @@
      "click",
      2350,
      1407
-    ]
-   ],
-   "hold": 8
-  },
-  {
-   "actions": [
+    ],
+    [
+     "wait",
+     3.6
+    ],
     [
      "wait",
      0.3
@@ -183,7 +182,7 @@
      "\"$HOME/film/drag\" 1086 260 1221 260 1500"
     ]
    ],
-   "hold": 5.5
+   "hold": 11
   },
   {
    "actions": [
@@ -245,23 +244,6 @@
     ]
    ],
    "hold": 10
-  },
-  {
-   "actions": [
-    [
-     "exec",
-     "\"$HOME/film/drag\" 287 611 353 611 1500"
-    ],
-    [
-     "wait",
-     0.5
-    ],
-    [
-     "exec",
-     "\"$HOME/film/drag\" 627 554 663 554 1300"
-    ]
-   ],
-   "hold": 7
   },
   {
    "actions": [
@@ -360,7 +342,7 @@
    "actions": [
     [
      "click",
-     2208,
+     2328,
      150
     ],
     [
@@ -369,17 +351,16 @@
     ],
     [
      "click",
-     2044,
+     2164,
      570
-    ]
-   ],
-   "hold": 8
-  },
-  {
-   "actions": [
+    ],
+    [
+     "wait",
+     1.4
+    ],
     [
      "click",
-     2208,
+     2328,
      150
     ],
     [
@@ -388,7 +369,7 @@
     ],
     [
      "click",
-     1964,
+     2084,
      262
     ],
     [
@@ -408,7 +389,7 @@
      "return"
     ]
    ],
-   "hold": 7
+   "hold": 12.5
   },
   {
    "actions": [
@@ -423,7 +404,7 @@
     ],
     [
      "click",
-     1540,
+     1628,
      150
     ],
     [
@@ -543,10 +524,10 @@
     [
      "click",
      700,
-     912
+     1096
     ]
    ],
-   "hold": 11
+   "hold": 11.5
   },
   {
    "actions": [
@@ -695,47 +676,102 @@
     [
      "key",
      "return"
-    ],
-    [
-     "wait",
-     4
-    ],
-    [
-     "click",
-     420,
-     320
     ]
    ],
-   "hold": 13
+   "hold": 9.5
   },
   {
    "actions": [
+    [
+     "click",
+     2420,
+     1505
+    ],
+    [
+     "type",
+     "I went for a w"
+    ],
+    [
+     "type",
+     "alk, read 20 p"
+    ],
+    [
+     "type",
+     "ages and pract"
+    ],
+    [
+     "type",
+     "iced guitar."
+    ],
     [
      "wait",
      0.3
     ],
     [
-     "click",
-     2780,
-     150
-    ],
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 11.5
+  },
+  {
+   "actions": [
     [
      "wait",
-     0.9
+     0.5
     ],
     [
      "click",
      420,
-     222
+     320,
+     "right"
     ],
     [
      "wait",
-     0.7
+     1.6
     ],
     [
      "click",
-     2712,
-     150
+     660,
+     332
+    ],
+    [
+     "wait",
+     1.4
+    ],
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     1.4
+    ],
+    [
+     "click",
+     420,
+     285
+    ]
+   ],
+   "hold": 9
+  },
+  {
+   "actions": [
+    [
+     "click",
+     433,
+     30,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     470,
+     242,
+     "quiet"
     ],
     [
      "wait",
@@ -743,35 +779,124 @@
     ],
     [
      "click",
-     420,
-     320
+     650,
+     528
     ],
     [
      "wait",
-     0.9
+     1
+    ],
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "type",
+     "Every morning "
+    ],
+    [
+     "type",
+     "at 9, tell me "
+    ],
+    [
+     "type",
+     "what's new fro"
+    ],
+    [
+     "type",
+     "m NASA."
+    ],
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "key",
+     "return"
+    ],
+    [
+     "wait",
+     2.6
     ],
     [
      "click",
-     1083,
-     560
+     420,
+     392
+    ],
+    [
+     "wait",
+     2
+    ],
+    [
+     "click",
+     2640,
+     1177
     ]
    ],
-   "hold": 10.5
+   "hold": 15
   },
   {
    "actions": [
     [
      "click",
      420,
-     222
+     222,
+     "quiet"
     ],
     [
      "wait",
-     0.5
+     0.8
     ],
     [
      "click",
-     2712,
+     595,
+     150
+    ],
+    [
+     "wait",
+     3
+    ],
+    [
+     "click",
+     2270,
+     840
+    ],
+    [
+     "wait",
+     0.4
+    ],
+    [
+     "type",
+     "Today's orders"
+    ],
+    [
+     "type",
+     ", and what's r"
+    ],
+    [
+     "type",
+     "unning low"
+    ],
+    [
+     "wait",
+     0.2
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 13
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2645,
      150
     ],
     [
@@ -853,28 +978,116 @@
   {
    "actions": [
     [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     600,
+     1577
+    ],
+    [
+     "wait",
+     1.2
+    ],
+    [
+     "click",
+     665,
+     1502
+    ],
+    [
+     "wait",
+     0.5
+    ],
+    [
+     "click",
+     900,
+     1502,
+     "quiet"
+    ],
+    [
+     "type",
+     "What's taking "
+    ],
+    [
+     "type",
+     "the most space"
+    ],
+    [
+     "type",
+     " on this compu"
+    ],
+    [
+     "type",
+     "ter?"
+    ],
+    [
      "wait",
      0.2
     ],
     [
-     "click",
-     580,
-     298
-    ],
-    [
-     "wait",
-     0.9
-    ],
-    [
-     "click",
-     1500,
-     410
+     "key",
+     "return"
     ]
    ],
-   "hold": 7.5
+   "hold": 12.5
   },
   {
    "actions": [
+    [
+     "click",
+     433,
+     30,
+     "quiet"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     470,
+     193,
+     "quiet"
+    ],
+    [
+     "wait",
+     2.5
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 1126 765 690 765 1500"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" 690 765 1140 765 1500"
+    ],
+    [
+     "wait",
+     0.6
+    ],
+    [
+     "click",
+     2454,
+     693
+    ]
+   ],
+   "hold": 13.5
+  },
+  {
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
     [
      "exec",
      "\"$HOME/.local/bin/screencast-hover\" 80 2"
@@ -906,11 +1119,11 @@
     [
      "click",
      2338,
-     993
+     1250
     ],
     [
      "wait",
-     1.6
+     1.8
     ],
     [
      "click",
@@ -919,7 +1132,7 @@
     ],
     [
      "wait",
-     1
+     1.2
     ],
     [
      "click",
@@ -939,22 +1152,19 @@
      "return"
     ]
    ],
-   "hold": 14.5
+   "hold": 14
   },
   {
    "actions": [
     [
-     "wait",
-     0.2
-    ],
-    [
      "click",
-     1150,
-     438
+     1149,
+     438,
+     "quiet"
     ],
     [
      "wait",
-     0.8
+     0.9
     ],
     [
      "click",
@@ -963,23 +1173,91 @@
     ],
     [
      "wait",
-     1.2
+     1
+    ],
+    [
+     "click",
+     2100,
+     1049
+    ],
+    [
+     "wait",
+     1
     ],
     [
      "click",
      772,
      342,
      "quiet"
+    ],
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "click",
+     420,
+     390
+    ],
+    [
+     "wait",
+     1.8
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" circle 520 370 140 140 900"
+    ],
+    [
+     "type",
+     "Timer"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" box 760 235 430 270 900"
+    ],
+    [
+     "type",
+     "Steps"
+    ],
+    [
+     "exec",
+     "\"$HOME/film/drag\" box 560 590 380 74 800"
+    ],
+    [
+     "type",
+     "Start"
     ]
    ],
-   "hold": 8.5
+   "hold": 15.5
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2736,
+     1512
+    ],
+    [
+     "wait",
+     1.5
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 9
   },
   {
    "actions": [
     [
      "click",
      2577,
-     150
+     122
     ]
    ],
    "hold": 6
@@ -1000,8 +1278,8 @@
     ],
     [
      "click",
-     2477,
-     150
+     2441,
+     122
     ]
    ],
    "hold": 6.5

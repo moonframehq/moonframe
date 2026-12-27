@@ -34,9 +34,9 @@ SMALL = (552, 234, 816, 576)
 # The grid, by rows: a scene of the film, as it looks when that scene ends, or
 # a window photographed for it (windows.py). None is there twice, or is another
 # version of one that is.
-GRID = [4, 7, 12, 20, None, "recipe", "run", 27, "toast"]
+GRID = [4, 7, 10, 17, None, "recipe", "run", 25, "toast"]
 # What each turns into.
-THEN = ["drums", "colors", "move", "invoice", None, 21, 24, "offers", 5]
+THEN = ["drums", "colors", "move", "invoice", None, 18, 21, "offers", 5]
 WINDOWS = Path("target/film/windows")
 SMALL_SCENES = {4}  # before the window grew
 # What Simple is made with, as the second sentence names it.
