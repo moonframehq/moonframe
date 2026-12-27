@@ -43,7 +43,8 @@ loads them and tells it what is wrong.
 
 Whatever the agent asks for, the app asks you first if it would load changed
 files that reach outside the app: those of any plugin, and your own or the
-app's mods, components and providers. The question covers what the agent has
+app's mods, components and providers. One that was deleted counts too, as
+another of its name may load in its place. The question covers what the agent has
 the app load. When you start the app, or change plugins yourself, it loads the
 files as they are, whoever wrote them: what an agent may write is up to the
 chat's mode.

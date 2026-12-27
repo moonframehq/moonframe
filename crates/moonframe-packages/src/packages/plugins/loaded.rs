@@ -129,6 +129,16 @@ impl Loaded {
         changed.map(|(of, _)| of.clone()).collect()
     }
 
+    /// What was there `before` and no longer is: the app's own or a plugin's
+    /// of the same name may load in its place.
+    pub fn gone(&self, before: &Self) -> Vec<Source> {
+        let gone = before
+            .found
+            .keys()
+            .filter(|of| !self.found.contains_key(of));
+        gone.cloned().collect()
+    }
+
     /// What could not be read whole, by name: nobody can tell whether it
     /// changed.
     pub fn unread(&self) -> Vec<&str> {
@@ -173,7 +183,14 @@ impl Loaded {
         before: &Self,
     ) -> bool {
         let place = moonframe_providers::place(own, folder);
+        // Turned off, it is gone; these files may be with it.
+        let covered = |source: &Source| match source {
+            Source::Package(other) => other == id,
+            Source::Own(name) => is_rules(name),
+            Source::App(_) => false,
+        };
         self.rules.only(id, &place, &before.rules)
+            && self.gone(before).iter().all(covered)
             && self.found.iter().all(|(source, print)| match source {
                 Source::Package(other) if other == id => expected == Some(*print),
                 // Told apart by package above.
@@ -617,6 +634,26 @@ mod tests {
         assert!(!only(&[(package("a"), 1), (package("c"), 0)]));
         let own = Source::Own("providers/x".to_owned());
         assert!(!only(&[(package("a"), 1), (own, 0)]));
+    }
+
+    #[test]
+    fn what_is_deleted_is_a_change_too() {
+        let package = |id: &str| Source::Package(id.to_owned());
+        let own = || Source::Own("providers/x".to_owned());
+        let app = || Source::App("providers/x".to_owned());
+        let before = loaded(&[(package("a"), 0), (own(), 0), (app(), 0)]);
+        let now = loaded(&[(package("a"), 0), (app(), 0)]);
+        assert_eq!(now.since(&before), []);
+        assert_eq!(now.gone(&before), [own()]);
+        assert!(before.gone(&before).is_empty());
+
+        let at = (Path::new("/own"), Path::new("/own/packages/a"));
+        let a = before.package("a");
+        assert!(before.only("a", at, a, &before));
+        assert!(!now.only("a", at, a, &before));
+        // Turned off, only it may go.
+        assert!(loaded(&[(own(), 0), (app(), 0)]).only("a", at, a, &before));
+        assert!(!loaded(&[(app(), 0)]).only("a", at, a, &before));
     }
 
     #[cfg(unix)]

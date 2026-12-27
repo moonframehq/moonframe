@@ -93,9 +93,11 @@ impl Others {
     /// Those beside `plugin`.
     fn of(reach: &Reach, plugins: &[Managed], plugin: &Managed) -> Result<Self, String> {
         let now = reach.read()?;
-        let before = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
-        let changed = now.since(&before.get(&reach.own).cloned().unwrap_or_default());
-        drop(before);
+        let before = {
+            let loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+            loaded.get(&reach.own).cloned().unwrap_or_default()
+        };
+        let (changed, gone) = (now.since(&before), now.gone(&before));
         let shipped = reach.folders.shipped();
         let mut lines = Vec::new();
         for source in changed.clone() {
@@ -124,6 +126,17 @@ impl Others {
                     lines.push(format!("load changes to the app's own {name}"));
                 },
             }
+        }
+        // What had its name may load in its place.
+        for source in gone {
+            let (whose, name) = match source {
+                Source::Package(id) if id == plugin.id => continue,
+                Source::Package(id) => ("the plugin", id),
+                Source::Own(name) => ("your own", name),
+                Source::App(name) => ("the app's own", name),
+            };
+            let name = crate::packages::printable(&name);
+            lines.push(format!("load without {whose} {name}, which is gone"));
         }
         Ok(Self {
             now,

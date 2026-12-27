@@ -101,8 +101,9 @@ pub(crate) struct PluginsWindow {
     pictures: tile::Pictures,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
-    /// How many changes were made here.
-    changes: usize,
+    /// How many reads and changes were started: of what they read, only the
+    /// last shows.
+    reads: usize,
     /// An agent changed the plugins during the one going on here.
     behind: bool,
     /// The plugin being changed: one at a time.
@@ -230,7 +231,7 @@ impl PluginsWindow {
             read: false,
             pictures: tile::Pictures::default(),
             waiting: None,
-            changes: 0,
+            reads: 0,
             behind: false,
             busy: None,
             question: None,
@@ -320,7 +321,8 @@ impl PluginsWindow {
         let Some(own) = self.own.clone() else {
             return;
         };
-        let changes = self.changes;
+        self.reads += 1;
+        let reads = self.reads;
         let folders = self.folders.clone();
         let installed = cx
             .background_executor()
@@ -328,8 +330,9 @@ impl PluginsWindow {
         cx.spawn(async move |this, cx| {
             let installed = installed.await;
             let _ = this.update(cx, |this, cx| {
-                // Read before a change that is still going on, or was since.
-                if this.changes != changes {
+                // Read before a change that is still going on, or was since, or
+                // before a later read.
+                if this.reads != reads {
                     return;
                 }
                 this.read = true;
@@ -428,7 +431,7 @@ impl PluginsWindow {
         let Some(own) = self.own.clone().filter(|_| self.can_change()) else {
             return;
         };
-        self.changes += 1;
+        self.reads += 1;
         self.busy = Some(Busy {
             id,
             title: title.clone(),

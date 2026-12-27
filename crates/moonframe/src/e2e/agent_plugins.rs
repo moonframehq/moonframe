@@ -371,8 +371,15 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
         assert!(text.contains("already") && !asked, "{told}");
     }
 
-    // What is behind a link can't be compared, so nothing loads.
+    // One deleted may leave its place to another of its name.
     fs::remove_dir_all(&mine).unwrap();
+    for command in ["reload", "turn_off"] {
+        let (told, asked) = session.run(cx, command, "No");
+        assert_eq!(told["error"], "the user said no", "{command}");
+        assert!(asked && session.runs(cx));
+    }
+
+    // What is behind a link can't be compared, so nothing loads.
     std::os::unix::fs::symlink(&provider, &mine).unwrap();
     for command in ["reload", "turn_off"] {
         let (told, asked) = session.run(cx, command, "Yes");
