@@ -673,6 +673,10 @@ local function step(state: State, msg: any, props: Props): { any }
 	elseif kind == "pick-none" then
 		pick_none(state)
 	elseif kind == "pick-all" then
+		-- What shows until a search answers is not what it finds.
+		if state.query ~= "" and (not hits or hits.seq ~= state.seq) then
+			return {}
+		end
 		return pick_all(state, items_of(state, props) or {})
 	elseif kind == "delete-picked" then
 		state.asks = if #picked.order > 0 then { picked = true, name = "" } :: any else nil

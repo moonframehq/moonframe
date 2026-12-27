@@ -91,6 +91,9 @@ fn ticks_stay_through_a_search_and_the_question_names_them() {
     click(&mut ws, "a", Some("secondary"));
     typed(&mut ws, "other");
     let search = asked(&mut ws, "search");
+    // The list still shows what was there before the search.
+    tell(&mut ws, "pick-all");
+    assert!(says(&ws, LIST, "1 selected"));
     answer(&mut ws, &search, &[
         ("hits", rows(0, 2)),
         ("seq", search.get("seq").unwrap().clone()),
