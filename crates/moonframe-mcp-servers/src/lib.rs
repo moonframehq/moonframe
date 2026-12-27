@@ -135,8 +135,10 @@ impl Provider {
                     .imports
                     .iter()
                     .flatten()
-                    .find(|(from, server)| {
-                        server.name == name && source.is_none_or(|source| source == *from)
+                    .find(|(from, server)| match source {
+                        Some(source) => source == *from && server.name == name,
+                        // Two agents may have one of a name: its id tells.
+                        None => view::import_id(from, server) == name,
                     })
                     .map(|(_, server)| server.clone())
                     .ok_or(format!("no server `{name}` to import"))?;
