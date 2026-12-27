@@ -273,14 +273,18 @@ fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
     ws.send(SHELL, "app-chat#app-chat", "close".into());
     assert!(ws.slot(talk).is_none(), "nothing was sent");
     ws.send(SHELL, "app-chat#app-chat", "side".into());
+    let plug = format!("{talk}/mcp-servers#tools-app-in-activity");
+    let off = Data::map([("toggle", "linear".into()), ("on", false.into())]);
+    ws.send(&plug, &plug, off);
     // The user sends a first message, which asks for a new chat.
     let send = Data::map([("msg", "send".into()), ("value", "hello".into())]);
     ws.send(talk, talk, send);
     assert!(
         ws.take_outbox()
             .iter()
-            .any(|(_, _, msg)| msg.get("start").is_some()),
-        "a new chat asked for"
+            .any(|(_, _, msg)| msg.get("start").is_some()
+                && msg.get("servers") == Some(&Data::map([("linear", false.into())]))),
+        "a new chat asked for, with the tools picked for it"
     );
     ws.send(SHELL, "app-chat#app-chat", "close".into());
     assert!(ws.slot(talk).is_some(), "kept while it starts");
@@ -294,9 +298,9 @@ fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
         ("cwd", "/mods/window-9".into()),
     ]);
     ws.send("provider:chat", talk, reply);
+    let sent = ws.take_outbox();
     assert!(
-        ws.take_outbox()
-            .iter()
+        sent.iter()
             .any(|(_, _, msg)| msg.get("prompt") == Some(&"hello".into())),
         "the first message reaches the agent"
     );

@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# One bundled app on the newest Moonframe in production, for a release of that
-# app alone (release-app.yml): nothing of Moonframe's is built, or changed.
+# Bundled apps on the newest Moonframe in production, for a release of one alone
+# (release-app.yml) or of them all (release-bundled-apps.yml): nothing of
+# Moonframe's is built, or changed.
 #
 #   released-app.sh check APP              its types, and that it loads
 #   released-app.sh package APP VERSION OUT_DIR [TAG]
+#   released-app.sh package-all OUT_DIR TAG
 #
-# It is made from Moonframe's published package for this platform, verified as
-# a user would, and from a tree in target/released-app: that release's commit,
-# with this checkout's app, the packages and plugins it names, and the scripts
-# that package it. The app states VERSION itself there, as its executable says
-# the version of the Moonframe it came with. TAG names that Moonframe, so that
-# every platform's is on the same one; target/released-app/version says which it
-# was. Needs every tag, and GH_TOKEN.
+# Both are made from Moonframe's published package for this platform, verified
+# as a user would. `package-all` takes a checkout of TAG's own commit, and its
+# version. One app is made in a tree in target/released-app: that release's
+# commit, with this checkout's app, the packages and plugins it names, and the
+# scripts that package it. The app states VERSION itself there, as its
+# executable says the version of the Moonframe it came with. TAG names that
+# Moonframe, so that every platform's is on the same one;
+# target/released-app/version says which it was. Needs every tag, and GH_TOKEN.
 set -euo pipefail
-usage() { echo "usage: released-app.sh check APP | package APP VERSION OUT_DIR [TAG]" >&2; exit 2; }
+usage() { echo "usage: released-app.sh check APP | package APP VERSION OUT_DIR [TAG] | package-all OUT_DIR TAG" >&2; exit 2; }
 [[ $# -ge 2 ]] || usage
 what=$1
 app=$2
@@ -25,17 +28,25 @@ case "$what $#" in
         mkdir -p "$4"
         out=$(cd "$4" && pwd)
         ;;
+    "package-all 3")
+        app="every app"
+        mkdir -p "$2"
+        out=$(cd "$2" && pwd)
+        ;;
     *) usage ;;
 esac
 repo=${GITHUB_REPOSITORY:-moonframehq/moonframe}
 python=$(command -v python3 || command -v python)
 
-folder=$("$python" -B scripts/profiles.py find "$app" | tr -d '\r')
-parts=$("$python" -B scripts/release/apps.py parts "$app" | tr -d '\r')
-
-tag=${5:-$(scripts/release/gh-api.sh --paginate "repos/$repo/releases?per_page=100" \
+if [[ $what == package-all ]]; then
+    tag=$3
+else
+    folder=$("$python" -B scripts/profiles.py find "$app" | tr -d '\r')
+    parts=$("$python" -B scripts/release/apps.py parts "$app" | tr -d '\r')
+    tag=${5:-$(scripts/release/gh-api.sh --paginate "repos/$repo/releases?per_page=100" \
     --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' |
     grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)}
+fi
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no Moonframe in production: '$tag'" >&2; exit 1; }
 echo "$app on Moonframe $tag" >&2
 
@@ -78,6 +89,14 @@ esac
 [[ -x $binary && -d $built ]] || { echo "$file does not hold Moonframe" >&2; exit 1; }
 binary=$PWD/$binary
 built=$PWD/$built
+
+if [[ $what == package-all ]]; then
+    [[ $(git rev-parse HEAD) == "$(git rev-parse "$tag^{commit}")" ]] || { echo "check out $tag first" >&2; exit 1; }
+    "$python" -B scripts/release/stamp-version.py "${tag##*.}"
+    [[ v$(scripts/release/version.sh) == "$tag" ]] || { echo "this commit's version is not $tag's" >&2; exit 1; }
+    BUILT_APP=$built scripts/release/package-apps.sh "$out" "$binary"
+    exit
+fi
 
 git worktree add --quiet --detach "$work/tree" "$tag"
 while read -r path; do

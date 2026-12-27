@@ -1,13 +1,16 @@
-"""What a release of HEAD ships: Moonframe with every app bundled on it, when
-something of its own changed since the last release of either; each bundled app
+"""What a release of HEAD ships: Moonframe, when something of its own changed
+since its last release; every app bundled on it, after each of those; each app
 whose own files changed since it last went out, with the others or alone; and
 each product whose own files changed since that product's. Only a release in
 production counts: one that failed halfway leaves a tag, a draft or a beta, and
 what it held is still to ship. A HEAD that a later release holds has nothing
 left to.
 
-    release_plan.py         `framework=true|false`, `apps=[...]` and
-                            `products=[...]`, for GITHUB_OUTPUT
+    release_plan.py         `framework=true|false`, `bundled=true|false` for
+                            every app on it, `apps=[...]` and `products=[...]`,
+                            for GITHUB_OUTPUT
+    release_plan.py apps    the newest Moonframe's tag, when it is of HEAD and
+                            the apps bundled on it are still to release
     release_plan.py NAME    `due=true|false`, whether that app or product is
                             still to release, and `framework=`
 
@@ -76,22 +79,36 @@ def releases(tags, changed):
         jobs = plan(None if since is None else [path for path in since if path.startswith(f"apps/{app}/")])
         if app in jobs["smoke"] or any(row["app"] == app for row in jobs["products"]):
             products.append(app)
-    # The bundled apps go out after Moonframe, and may fail on their own. A
-    # change to one alone is that app's release, and no reason for Moonframe's.
-    framework = False
-    for prefix in ("v", "apps-v"):
-        since = files(prefix)
-        if since is not None:
-            since = [path for path in since if not inside(path, released.values())]
-        framework = framework or bool(plan(since, release=True)["package"])
-    return framework, apps, products
+    # A change to one bundled app alone is that app's release, and no reason for
+    # Moonframe's. Nor are apps still on their way out after the last one.
+    since = files("v")
+    if since is not None:
+        since = [path for path in since if not inside(path, released.values())]
+    return bool(plan(since, release=True)["package"]), apps, products
+
+
+def without_apps(tags):
+    """The newest Moonframe of `tags`, when it was released from HEAD and its
+    bundled apps are not out."""
+    newest = last_release(["v"], tags)
+    if newest is None or f"apps-{newest}" in tags:
+        return None
+    head, released = (subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"], cwd=ROOT,
+                                     capture_output=True, text=True).stdout for name in ("HEAD", f"refs/tags/{newest}"))
+    return newest if head == released else None
 
 
 if __name__ == "__main__":
-    framework, apps, products = releases(in_production(), unreleased)
+    tags = in_production()
+    if sys.argv[1:] == ["apps"]:
+        print(without_apps(tags) or "")
+        sys.exit()
+    framework, apps, products = releases(tags, unreleased)
     if len(sys.argv) > 1:
         print(f"due={json.dumps(sys.argv[1] in apps + products)}")
     else:
         print(f"apps={json.dumps(apps, separators=(',', ':'))}")
         print(f"products={json.dumps(products, separators=(',', ':'))}")
+        # A plan made again once Moonframe is out finds nothing new in it.
+        print(f"bundled={json.dumps(framework or without_apps(tags) is not None)}")
     print(f"framework={json.dumps(framework)}")

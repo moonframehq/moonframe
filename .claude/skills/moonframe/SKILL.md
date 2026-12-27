@@ -2778,6 +2778,10 @@ return mod {
   agent's questions or sets how much it may do, or it would answer itself; such
   a mod is `guarded`, and may offer commands but not its view.
 - What another mod draws inside this one is that mod's to offer.
+- `plugins = true` in the `agents` of `main.luau`, and nowhere else, lets them
+  manage the app's plugins as `app:plugins`: `turn_on` (the app asks the user),
+  `turn_off`, and `reload` once they edited the files in a plugin's folder. The
+  app also asks before any of these loads changed files that reach outside it.
 
 A plugin may also give the agents in chats tools of its own, each with named
 values, and tell every new chat something first. The user allows both as they
@@ -3590,8 +3594,10 @@ attaches again. It remembers 24 chats, or `[settings] keep` (at most 200),
 then drops the oldest ended ones; with too much to share at once, those not
 in focus come without `rows`, or without `view`. Only `[settings] starters` drive chats, each obeying the
 mod that started it: `{ start = "<agent>", cwd?, load?, context?, mode?,
-settings? = { [id] = value }, auto_accept? }` (the model, effort and mode
-it opens with, ids from `controls`; the rest stays as last picked), `{ warm
+settings? = { [id] = value }, auto_accept?, servers? = { ["<server>"] = false } }`
+(the model, effort and mode it opens with, ids from `controls`, the rest as
+last picked; `servers`, in a `cwd` ending in `*`, which of the user's MCP servers
+the chat gets, saved before it answers), `{ warm
 = "<agent>", .. }` (the same but `load` and `context`: starts the agent
 ahead, unseen, and the next `start` that asks for just that takes it with no
 wait; ended after ten minutes unused; `agent-chat`'s `warm = true` sends it), `{

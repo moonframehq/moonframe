@@ -68,7 +68,7 @@ pub(crate) struct Hub {
     /// How each process or socket provider's link stands: `app.links`.
     links: BTreeMap<String, Data>,
     /// How each provider's run stands: `app.providers`.
-    run_states: BTreeMap<String, Data>,
+    pub(super) run_states: BTreeMap<String, Data>,
     /// The last of each `app.<key>` shared app-wide.
     latest: BTreeMap<String, Publication>,
     /// The main windows, the one active last first.

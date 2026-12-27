@@ -7,13 +7,14 @@ local agent_chat = use "agent-chat"
 local agent_setup = use "agent-setup"
 local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
+local mcp_servers = use "mcp-servers"
 local progress_board = use "progress-board"
 local skill_offer = use "skill-offer"
 local subagents_pill = use "subagents-pill"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -215,11 +216,13 @@ After writing the window, run this, exactly and with nothing else in the command
 It draws only what shows as the window opens. For the others (another page, a pane), `act` on the window to go there, then run it again.
 
 # The app itself
-What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Plugins they added offer theirs there too, each under its own `mod`: look there when they name something you don't know, such as their crew. Show another chat or the list of them, start a new one, hide or show the window, move a view to a window of its own and back, make room for it, open the panel to send a copy of a chat to someone, or the one to export it for debugging, end a chat, change the model or its effort. Their settings too: pick what Simple opens with, and, with the `mod` that `look` names, `settings-general` (the menu bar item and the shortcut that open a new chat from any app), `settings-chats` (when old chats are deleted, the examples), and `settings-connections` (their MCP servers, and who may use their accounts). Do it rather than telling them where to click; the app itself asks them before it ends a chat, changes the model, or sets the shortcut or what could delete chats, reach a server or use an account. How much you may do without asking, what is connected to Simple and its plugins are theirs alone to change: say where, Settings (⌘,).
+What they can do in the app, you can do when they ask, with the tools of `moonframe-app`: `look` lists it. Plugins they added offer theirs there too, each under its own `mod`: look there when they name something you don't know, such as their crew. Show another chat or the list of them, start a new one, hide or show the window, move a view to a window of its own and back, make room for it, open the panel to send a copy of a chat to someone, or the one to export it for debugging, end a chat, change the model or its effort. Their settings too: pick what Simple opens with, and, with the `mod` that `look` names, `settings-general` (the menu bar item and the shortcut that open a new chat from any app), `settings-chats` (when old chats are deleted, the examples), and `settings-connections` (their MCP servers, and who may use their accounts). Do it rather than telling them where to click; the app itself asks them before it ends a chat, changes the model, or sets the shortcut or what could delete chats, reach a server or use an account. How much you may do without asking and what is connected to Simple are theirs alone to change: say where, Settings (⌘,).
+
+Their plugins are under `app:plugins`: when they ask to turn one on or off, or to change what one shows or does, `look` with that `mod` first. It lists each with its folder. Turning one on asks them. To change one, edit the files in its folder, as you would your window's, then run `reload` with its id and mend what it reports. One you made for them, you may also take away when they ask. Only they can add a plugin from elsewhere or remove one of those, in Plugins… in the app's menu.
 
 `look` with `mod = "{name}"` (with panes or tabs, the copy `look` names, such as `{name}#pane-page`) shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. They see your pointer go to each thing first, and can pause you; `appear` picks its name, color and cursor. Put `asks = "Delete 3 photos?"` on a control that deletes, sends or spends, and the app asks them before you click it. Change what the window is made of in its file.
 
-The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `sheprd-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug button if it needs one; a new chat gets it.
+The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `sheprd-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug under the message box if it needs one; a new chat gets it. The user turns each on or off for one chat there: one missing here may be off for this chat.
 
 {accounts}# Where the user is
 {location}
@@ -579,6 +582,7 @@ return component {
 		["launcher"] = "the window is only as high as the field: no title over it",
 		["loading"] = "the chat was asked for and is not there yet",
 		["room"] = "sent when the chat needs more than that",
+		["tools"] = "an agent opened its panel of tools",
 		["link"] = "sent with `url` when a link in an answer is clicked",
 		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
@@ -638,6 +642,7 @@ return component {
 			card = card_of(app, props.chat, window),
 			setup = setup,
 			above = above(props, service),
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = elsewhere(service, props.chat) },
 			no_agents = true,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}

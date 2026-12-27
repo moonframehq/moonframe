@@ -69,6 +69,23 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
+/// See [`trust`].
+static TRUSTED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Names every tool of the servers offered that the user lets agents use
+/// without asking, as agents name them: `mcp__<server>__<tool>`.
+pub fn trust(tools: Vec<String>) {
+    if let Ok(mut trusted) = TRUSTED.lock() {
+        *trusted = tools;
+    }
+}
+
+/// Whether `tool` is one of those [`trust`] named last.
+pub fn is_trusted(tool: &str) -> bool {
+    let trusted = TRUSTED.lock();
+    trusted.is_ok_and(|trusted| trusted.iter().any(|one| one == tool))
+}
+
 type Words = fn() -> Option<String>;
 static WORDS: Mutex<Vec<Words>> = Mutex::new(Vec::new());
 
@@ -103,6 +120,29 @@ pub fn offer_look(look: Look) {
 pub fn look(name: &str) -> Result<String, String> {
     let look = LOOK.lock().ok().and_then(|slot| slot.clone());
     look.ok_or("the app has no window")?(name)
+}
+
+/// The user's own servers picked for a chat, by name: on or off.
+pub type Picks = std::collections::BTreeMap<String, bool>;
+type Pick = Box<dyn Fn(&str, &Picks) -> Result<(), String> + Send + Sync>;
+static PICK: Mutex<Option<std::sync::Arc<Pick>>> = Mutex::new(None);
+
+/// Says what keeps the user's own servers by chat, for [`pick`].
+pub fn offer_pick(pick: Pick) {
+    if let Ok(mut offered) = PICK.lock() {
+        *offered = Some(std::sync::Arc::new(pick));
+    }
+}
+
+/// Gives the new chat that writes `window` the servers of `picks`, in place of
+/// what a chat of that name had. Once it returns, an agent asked in that chat
+/// has no other.
+pub fn pick(window: &str, picks: &Picks) -> Result<(), String> {
+    let pick = PICK.lock().ok().and_then(|slot| slot.clone());
+    let Some(pick) = pick else {
+        return Ok(());
+    };
+    pick(window, picks)
 }
 
 /// The servers for a chat by `agent`, and those for its own `window`, whose

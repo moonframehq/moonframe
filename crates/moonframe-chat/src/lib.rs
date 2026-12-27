@@ -39,6 +39,8 @@
 //! - `{ warm = "<agent>", .. }`, with what `start` takes but `load` and
 //!   `context`, starts the agent ahead: the next `start` that asks for the
 //!   same takes it, with no wait (see `warm`). Not answered.
+//! - `start` with `servers = { ["<server>"] = false }`, in a numbered `cwd`,
+//!   gives the chat those of the user's MCP servers: saved before it answers.
 //! - `{ prompt = "<text>", chat, files?, context? }` sends a prompt, or
 //!   queues it behind the running turn; `files` are absolute paths sent
 //!   with it. `context`, a frame the app puts before the prompt (what the
@@ -211,6 +213,9 @@ pub(crate) struct Chat {
     pub(crate) fresh: bool,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
+    /// The names of the MCP servers its program was started with: an agent may
+    /// have others of its own, under any name.
+    pub(crate) given: Vec<String>,
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
     /// The sub-agents whose steps a view shows.
@@ -244,6 +249,7 @@ impl Chat {
             context: None,
             fresh: false,
             settings: None,
+            given: Vec::new(),
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),

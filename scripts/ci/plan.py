@@ -64,6 +64,7 @@ DOC_GLOBS = (
     "design/*.md",
     "design/*.png",
     "design/*.py",
+    "design/*.sh",
     "design/*.svg",
     "design/*.txt",
     "design/*.webp",
@@ -231,7 +232,7 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("workflows")
             if name == "workflows":
                 if sub in {"package.yml", "publish-apps.yml", "release.yml", "release-app.yml", "release-apps.yml",
-                           "release-product.yml"}:
+                           "release-bundled-apps.yml", "release-product.yml"}:
                     # scripts/ci/test_release.py reads them. Packages would say
                     # nothing of what comes after them, signing and publishing,
                     # which no pull request can run.
@@ -305,6 +306,7 @@ def plan(files=None, *, nightly=False, release=False):
         elif top == "conformance":
             flags.update(["swift", "build"])
         elif path.startswith(("scripts/ci/test_", "scripts/ci/release_plan.py", "scripts/ci/replay.py",
+                              "scripts/ci/wait-for-turn.sh",
                               "scripts/test_ci_runners.py",
                               "scripts/ci-clean-self-hosted.sh", "scripts/ci-runner-job-started.sh",
                               "scripts/ci-runner-job-completed.sh", "scripts/ci-sccache-wrap.sh",
@@ -358,7 +360,8 @@ def plan(files=None, *, nightly=False, release=False):
         elif top == "homebrew" or path.startswith("assets/macos/"):
             packages.add("macos")
         elif path in {"scripts/release/gh-api.sh", "scripts/release/release-number.sh",
-                      "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh"}:
+                      "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh",
+                      "scripts/release/wait-for-moonframe.sh"}:
             flags.add("planner")
         elif path in {"scripts/release/split-symbols.sh", "scripts/release/symbolicate.py"}:
             flags.add("planner")  # scripts/ci/test_symbols.py runs them.

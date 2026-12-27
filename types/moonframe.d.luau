@@ -3168,10 +3168,23 @@ export type DiagramProps = {
 -- thousands. The mod hears `{ now = AgentMapNow }` (as the data, a pick or the
 -- playhead change, at most five times a second while that moves), `{ selected
 -- = id | false }`, `{ playing = boolean }` and what `film` came to.
+-- With `show = "list"` it is what the agents, their sub-agents and the user
+-- said to each other: a table, one chat as a sequence, filters, and a bar that
+-- plays the day again. It takes `talk`, `hidden` and `stale` alone, and the
+-- mod hears `{ hidden = { string } }` when the user changes the filters.
 export type AgentMapProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
+	-- "map" unless given.
+	show: ("map" | "list")?,
+	-- For the list: what `provider:runs` answers to `{ look = true, talk =
+	-- true }`, JSON text or its parts.
+	talk: string | { string } | nil,
+	-- The kinds the list leaves out: "talk", "control", "chats", "shared",
+	-- "own" (an agent woken by its own command), and "you" for all that is
+	-- from or to the user.
+	hidden: { string }?,
 	-- JSON text, or its parts in a list when it is over 1 MiB: `{ from, at,
 	-- agents, links }`. `from` and `at` are milliseconds since 1970, and all
 	-- other times seconds after `from`. An agent is `{ id, parent, title,
@@ -5773,9 +5786,12 @@ export type AgentTool = {
 -- `run`). `view`: read and use what it draws, as a person would. `tells`
 -- returns what they should know, as data. `question` words what the user is
 -- asked before a command that asks ("Delete the chat …?"); nil says it plainly.
+-- `plugins`, in main.luau only: turn the app's plugins on (the app asks the
+-- user first) and off, and change the installed ones.
 export type AgentAccess<State> = {
 	view: boolean?,
 	commands: { AgentCommand }?,
+	plugins: boolean?,
 	tools: { AgentTool }?,
 	tells: ((state: State, app: App) -> any)?,
 	question: ((state: State, app: App, command: string, value: string?) -> string?)?,
@@ -6066,6 +6082,7 @@ type UseAgentChatProps = {
 	read card: { read key: string, read element: any }?,
 	read setup: { read card: any, read waits: string? }?,
 	read above: { any }?,
+	read tools: any,
 	read no_agents: boolean?,
 	read title: string?,
 	read started: any,
@@ -6449,6 +6466,8 @@ type UseChatActionsProps = {
 type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
+	read tools: any,
+	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,
 	read accepts: boolean?,

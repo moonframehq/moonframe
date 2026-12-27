@@ -157,8 +157,9 @@ whose agent is signed out offers the same sign-in over its message box.
   A long request, or "always", waits for the chat itself
   (`components/asks-bar.luau`).
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
-  asks you before it ends a chat, changes the model, or sets the shortcut or
+  hide the window, start a chat, make one a favorite, change a setting, turn a
+  plugin on or off or change what it does, click and fill the window it built. The app
+  asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
@@ -211,8 +212,10 @@ whose agent is signed out offers the same sign-in over its message box.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so are the project editor, which saves
   files, and the folder browser, which shows yours.
-- The plug button, there once you have one, lists the MCP servers every chat
-  gets, with a switch for each. Settings, Connections adds and removes them:
+- The plug under the message box, there once you have one, counts the MCP
+  servers this chat gets and lists them, with a switch for each: it is for this
+  chat alone, at once, also before its first message. A new chat gets them all.
+  Settings, Connections adds and removes them, and turns one off for every chat:
   Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
   Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
   `sheprd-acp`), so a server added here is in Sheprd too, and back.
@@ -350,7 +353,7 @@ whose agent is signed out offers the same sign-in over its message box.
   new chat opens from other apps (macOS), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
   Connections lists what you added, and only that: [accounts](#accounts), this
-  Mac's calendars, and MCP servers (which the plug button also lists), with who
+  Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
   The first three and what Add shows are Simple's own (`mods/settings-general`,
@@ -358,8 +361,9 @@ whose agent is signed out offers the same sign-in over its message box.
   `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
-  app's, and yours alone to change: who may read what you do here, and what code
-  is installed. No installed package can bring a mod whose
+  app's. Who may read what you do here is yours alone to change, and so is which
+  plugins are added from elsewhere or removed; an agent can turn one on or off and
+  [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.
 
 ## Accounts
@@ -470,6 +474,11 @@ its own with `region`:
   the bar, makes room.
 - `right`, `status` and `status-right` are the starter app's names too, so one
   plugin can go in both.
+- Ask a chat to turn a plugin on or off, or to change one ("make the countdown
+  bigger"). The app asks you before it turns one on, with what the plugin
+  reaches, and before it loads a change to any that reaches outside the app.
+  The agent edits the plugin's own files, so its mode says whether each edit
+  asks.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
 - `Plugins…` in the app menu installs them. To try one you write:
