@@ -45,7 +45,9 @@ pub(crate) type Commands = BTreeMap<String, Vec<Value>>;
 
 impl crate::State {
     /// Keeps what the agent of chat `id` offers, for a new chat with it.
-    pub(crate) fn learn_commands(&mut self, id: &str) {
+    /// `said` when the agent has just told its list: an empty one then
+    /// takes the kept one away, where a snapshot's may not be in yet.
+    pub(crate) fn learn_commands(&mut self, id: &str, said: bool) {
         let Some(chat) = self.chat_mut(id).filter(|chat| chat.host.is_none()) else {
             return;
         };
@@ -53,6 +55,10 @@ impl crate::State {
             return;
         };
         if transcript.commands.is_empty() {
+            if said {
+                let agent = chat.agent.clone();
+                self.dirty |= self.commands.remove(&agent).is_some();
+            }
             return;
         }
         let short = |text: &str| text.chars().take(120).collect::<String>();

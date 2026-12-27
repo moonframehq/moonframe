@@ -160,10 +160,12 @@ local function thread_row(item: any, state: any, pick: any): any
 		folded = folded and (index == 1 or other.id ~= state.selected)
 	end
 	local unread, files, best = row.unread == true, row.files == true, row.id == pick
+	local starred = row.starred == true
 	if folded then
 		for _, other in thread.rows do
 			unread = unread or other.unread == true
 			files = files or other.files == true
+			starred = starred or other.starred == true
 			best = best or other.id == pick
 		end
 	end
@@ -199,6 +201,7 @@ local function thread_row(item: any, state: any, pick: any): any
 			},
 			small(table.concat(meta, " · ") .. preview),
 		},
+		starred and ui.icon { name = "star", size = "small", tone = "warning" },
 		files and ui.icon { name = "paperclip", size = "small", tone = "muted" },
 		row.time and ui.row { hug = true, shrink = false, small(row.time) },
 	}
@@ -220,6 +223,7 @@ local function older_row(item: any, state: any, pick: any): any
 		ui.row { hug = true, shrink = false, ui.text { row.from or "", size = "small", weight = if row.unread then "bold" else "medium" } },
 		ui.row { grow = true, small(row.text or "") },
 		row.id == pick and ui.icon { name = "sparkles", size = "small", tone = "accent" },
+		row.starred and ui.icon { name = "star", size = "small", tone = "warning" },
 		row.files and ui.icon { name = "paperclip", size = "small", tone = "muted" },
 		when and ui.row { hug = true, shrink = false, small(when) },
 	}

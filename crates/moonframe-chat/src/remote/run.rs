@@ -20,7 +20,7 @@ pub(crate) fn command(
     command: &str,
 ) -> Option<impl FnOnce() -> (String, End) + Send + 'static> {
     let goal = attach::goal(state, id)?;
-    let script = script(&goal.place, command);
+    let script = script(&goal.place, command, TIMEOUT_SECS);
     Some(move || {
         let said = goal.hosts.machine(&goal.host).and_then(|machine| {
             machine.try_anew();
@@ -33,22 +33,34 @@ pub(crate) fn command(
     })
 }
 
-fn script(place: &Place, command: &str) -> String {
+fn script(place: &Place, command: &str, limit: u64) -> String {
     let lines = place.lines();
     let command = shell_quote(command);
-    // `timeout` is not on every computer, so a watchdog of its own.
+    // `timeout` is not on every computer, so a watchdog of its own. It runs
+    // in a process group of its own, so that all it starts ends with it:
+    // `setsid` where there is one, else the shell's job control. What it
+    // prints goes through `tail`, which keeps the end of it and no more.
     format!(
         "{lines}cd \"$dir\" || exit 1
-out=$(mktemp) || exit 1
-/bin/sh -c {command} >\"$out\" 2>&1 </dev/null &
+tmp=$(mktemp -d) || exit 1
+mkfifo \"$tmp/pipe\" || exit 1
+tail -c {MAX_OUTPUT} <\"$tmp/pipe\" >\"$tmp/out\" &
+keep=$!
+own=
+if command -v setsid >/dev/null 2>&1; then own=setsid; else set -m; fi
+$own /bin/sh -c {command} >\"$tmp/pipe\" 2>&1 </dev/null &
 run=$!
-(sleep {TIMEOUT_SECS}; pkill -P $run; kill -9 $run) >/dev/null 2>&1 </dev/null &
+(sleep {limit}; kill -9 -$run) >/dev/null 2>&1 </dev/null &
 dog=$!
 wait $run
 status=$?
 kill $dog 2>/dev/null
-tail -c {MAX_OUTPUT} \"$out\"
-rm -f \"$out\"
+(sleep 1; kill -9 -$run) >/dev/null 2>&1 </dev/null &
+late=$!
+wait $keep
+kill $late 2>/dev/null
+cat \"$tmp/out\"
+rm -rf \"$tmp\"
 printf '\\n{STATUS} %s\\n' \"$status\"
 "
     )
@@ -73,21 +85,45 @@ fn read(said: &[u8]) -> (String, End) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_script_says_what_the_command_printed_and_how_it_ended() {
-        let folder = std::env::temp_dir();
+    /// What the script for `command` says, run here by `shell`.
+    fn run(shell: &str, command: &str, limit: u64) -> (String, End) {
         let script = script(
             &Place::of("/s/moonframe/chats/00000000000000000000000000000000/window-1").unwrap(),
-            "printf 'it''s here'; exit 2",
+            command,
+            limit,
         );
         // Run here, in a folder there is.
         let script = script.replacen("cd \"$dir\"", "cd .", 1);
-        let said = std::process::Command::new("/bin/sh")
+        let said = std::process::Command::new(shell)
             .arg("-c")
             .arg(script)
-            .current_dir(folder)
+            .current_dir(std::env::temp_dir())
             .output()
             .unwrap();
-        assert_eq!(read(&said.stdout), ("its here".to_owned(), End::Exit(2)));
+        read(&said.stdout)
+    }
+
+    #[test]
+    fn the_script_says_what_the_command_printed_and_how_it_ended() {
+        assert_eq!(
+            run("/bin/sh", "printf 'it''s here'; exit 2", 30),
+            ("its here".to_owned(), End::Exit(2))
+        );
+    }
+
+    #[test]
+    fn a_command_past_its_time_ends_with_all_it_started() {
+        let began = std::time::Instant::now();
+        let (output, end) = run("/bin/sh", "echo up; sh -c 'sleep 30; true'; true", 1);
+        assert_eq!((output.as_str(), end), ("up\n", End::TimedOut));
+        // The grandchild held the output open until it too was killed.
+        assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn only_the_end_of_much_output_is_kept() {
+        let (output, end) = run("/bin/sh", "yes x | head -c 1000000; echo last", 30);
+        assert_eq!((output.len(), end), (MAX_OUTPUT, End::Exit(0)));
+        assert!(output.ends_with("x\nlast\n"));
     }
 }

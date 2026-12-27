@@ -38,10 +38,23 @@ fn a_run_is_told_to_the_agent_once() {
     let first = runs.begin("ls", 0).unwrap();
     assert!(runs.untold().is_none(), "one still running is not told");
     runs.finish(first, "a\n".to_owned(), End::Exit(0));
-    let (said, last) = runs.untold().unwrap();
+    let (said, sent) = runs.untold().unwrap();
     assert!(said.contains("$ ls\na\n(exit 0)"));
-    runs.told(last);
+    runs.told(&sent);
     assert!(runs.untold().is_none());
+}
+
+#[test]
+fn a_run_that_ends_while_a_later_one_is_sent_is_still_told() {
+    let mut runs = Runs::default();
+    let slow = runs.begin("sleep 1", 0).unwrap();
+    let quick = runs.begin("ls", 0).unwrap();
+    runs.finish(quick, "a\n".to_owned(), End::Exit(0));
+    let (_, sent) = runs.untold().unwrap();
+    runs.finish(slow, "slept\n".to_owned(), End::Exit(0));
+    runs.told(&sent);
+    let (said, _) = runs.untold().unwrap();
+    assert!(said.contains("slept") && !said.contains("$ ls"));
 }
 
 #[test]
