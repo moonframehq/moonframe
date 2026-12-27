@@ -280,6 +280,8 @@ argument object, 32 KiB per plan or source result, 100 concurrent pending review
 512 live jobs per scope, 100 bindings, 24 hours for pending delivery,
 a 30-second lease and a 15-second dispatch window. Wakes reserve one
 turn, at most ten per binding per UTC day with a minute between starts.
+A schedule keeps one wake waiting for its chat: a newer run replaces it, and
+the older one shows as canceled. Wakes on a change each wait their turn.
 Metadata history lasts roughly 30 days. Successful mutation keys last
 31 days. Each scope can retain 2,048 agent mutations and 200,000 receiver
 mutations independently. At capacity, new mutations return `rate_limited`

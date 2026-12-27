@@ -375,6 +375,11 @@ impl Store<'_> {
                     Some(self.now + RETAIN),
                 )?;
             }
+            // Distinct changes are distinct news, and each run asked for by
+            // hand counts. What only the clock repeats is worth its newest.
+            if d["when"] != "changed" && p["trigger"]["kind"] != "manual" {
+                self.replace_waiting(text(&run, "job_id"))?;
+            }
             self.enqueue(&e, &event, d, result)?;
             if d["mode"] == "once" {
                 j["state"] = JobState::Disarmed.into()

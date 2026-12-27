@@ -101,6 +101,25 @@ impl Store<'_> {
         Ok(())
     }
 
+    /// Withdraws the wakes of a job that no conversation has been given yet, as
+    /// a newer run of it is about to queue one. Without this, runs refused by
+    /// the daily limit would spend the next day's on results long out of date.
+    pub fn replace_waiting(&self, job: &str) -> Result<()> {
+        for waiting in self.outstanding()? {
+            if waiting["job_id"] != job || !before_dispatch(&waiting) {
+                continue;
+            }
+            // `outstanding` leaves out what is delivered, which has the kind.
+            let mut d = self.get("delivery", text(&waiting, "delivery_id"))?;
+            if d["delivery"]["kind"] != "wake_conversation" {
+                continue;
+            }
+            d["reason"] = json!("Replaced by a newer run");
+            self.transition(&mut d, DeliveryState::Canceled)?;
+        }
+        Ok(())
+    }
+
     fn revoke(&self, key: &str) -> Result<()> {
         self.cancel_unissued("binding_id", key)?;
         self.delete("binding", key)?;
