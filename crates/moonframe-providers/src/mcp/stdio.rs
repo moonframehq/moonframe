@@ -47,7 +47,7 @@ impl Server<'_> {
     }
 
     /// The answer to one line, `None` for a notification.
-    fn answer(
+    pub fn answer(
         &self,
         line: &str,
         call: &impl Fn(&str, &Value, Option<&str>) -> Result<String, String>,

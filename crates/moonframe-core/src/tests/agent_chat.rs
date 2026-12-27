@@ -2,6 +2,9 @@
 use super::*;
 
 fn detail(node: &Node) -> Option<(&Action, &crate::Text)> {
+    if let Node::List(list) = node {
+        return list.rows.iter().find_map(detail);
+    }
     let Node::Stack(stack) = node else {
         return None;
     };
@@ -274,6 +277,7 @@ fn texts(node: &Node, out: &mut Vec<String>) {
         Node::Text(text) => out.push(text.text.clone()),
         Node::Button(button) => out.push(button.label.clone()),
         Node::Stack(stack) => stack.children.iter().for_each(|child| texts(child, out)),
+        Node::List(list) => list.rows.iter().for_each(|child| texts(child, out)),
         _ => {},
     }
 }
@@ -393,4 +397,42 @@ end }}"#
         assert_eq!(drawn.contains("Once this turn ends"), !picks, "{status}");
         assert_eq!(drawn.contains("switch_agent"), picks, "{status}");
     }
+}
+
+/// However long the conversation, only the rows by its end are built; what
+/// `agent-chat` does not draw takes no row.
+#[test]
+fn a_long_conversation_builds_only_its_last_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"local chat = use "agent-chat"
+local rows = { { type = "unknown", key = "u" } }
+for i = 1, 2000 do table.insert(rows, { type = "user", key = `e{i}`, text = `prompt {i}` }) end
+return mod { view = function()
+    return chat { id = "test", view = { id = "c", status = "live", view = { status = "idle", accepts = true, rows = rows } } }
+end }"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let roots = crate::Roots::bundled(root, vec![], crate::AppLayer {
+        path: dir.path().into(),
+        keep: vec![],
+    });
+    let workspace = Workspace::open(roots, false);
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    let list = workspace
+        .list("shell/agent-chat#test", "transcript")
+        .unwrap();
+    assert_eq!(
+        (list.count, list.rows.len()),
+        (2000, crate::ListWindow::FIRST.len)
+    );
+    let mut out = Vec::new();
+    texts(list.rows.last().unwrap(), &mut out);
+    assert_eq!(out, ["prompt 2000"]);
 }

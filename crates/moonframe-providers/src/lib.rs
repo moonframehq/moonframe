@@ -66,6 +66,7 @@ mod file_access;
 mod files;
 mod fingerprint;
 mod fixed;
+pub mod given;
 #[cfg(feature = "http")]
 mod http;
 mod http_access;
@@ -78,6 +79,7 @@ mod manifest;
 pub mod mcp;
 mod mods;
 pub mod native;
+pub mod offers;
 mod options;
 mod outbox;
 mod picked;

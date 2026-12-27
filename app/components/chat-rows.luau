@@ -5,7 +5,8 @@
 -- show it as it stands now (by the run that last wrote it), so a diagram
 -- the agent shows, explains and then patches draws once, and one a
 -- resumed chat's new session shows again draws where it showed it.
-local function card_owners(rows: { any }, first: number, diagrams: { any }?): { [string]: string }
+-- `older` are the groups with diagrams from before `rows`.
+local function card_owners(rows: { any }, first: number, diagrams: { any }?, older: { any }): { [string]: string }
 	local runs: { [string]: string | boolean } = {}
 	for _, d in diagrams or {} do
 		if d.from == "agent" and d.id then
@@ -13,17 +14,23 @@ local function card_owners(rows: { any }, first: number, diagrams: { any }?): { 
 		end
 	end
 	local owners: { [string]: string } = {}
-	for index = first, #rows do
-		local row = rows[index]
-		if row.type == "tools" then
-			for _, shown in row.diagrams or {} do
-				local run = runs[shown.id]
-				local current = run ~= nil and (shown.run == nil or shown.run == run)
-				if current and not owners[shown.id] then
-					owners[shown.id] = row.key
-				end
+	local function own(row: any)
+		if row.type ~= "tools" then
+			return
+		end
+		for _, shown in row.diagrams or {} do
+			local run = runs[shown.id]
+			local current = run ~= nil and (shown.run == nil or shown.run == run)
+			if current and not owners[shown.id] then
+				owners[shown.id] = row.key
 			end
 		end
+	end
+	for _, row in older do
+		own(row)
+	end
+	for index = first, #rows do
+		own(rows[index])
 	end
 	return owners
 end
@@ -60,10 +67,29 @@ local function completions(draft: string, view: any): { any }
 	return found
 end
 
+-- The kinds of rows that `agent-chat` draws; another draws nothing.
+local DRAWN: { [string]: boolean } = {
+	-- keep-sorted start
+	answer = true,
+	handoff = true,
+	image = true,
+	notice = true,
+	thought = true,
+	tools = true,
+	turn = true,
+	user = true,
+	-- keep-sorted end
+}
+
+local function draws(kind: string): boolean
+	return DRAWN[kind] == true
+end
+
 local all = {
 	card_owners = card_owners,
 	completions = completions,
 	continued = continued,
+	draws = draws,
 }
 
 return component {

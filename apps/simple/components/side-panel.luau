@@ -8,12 +8,14 @@
 
 local icon_button = use "icon-button"
 local menu = use "menu"
+local progress_board = use "progress-board"
 local subagents_panel = use "subagents-panel"
 local tabs = use "tabs"
 
 type Tab = { id: string, title: string }
 
 type Props = {
+	progress: any?,
 	id: string?,
 	-- The plugins' mods, and what each calls its tab, by mod.
 	plugins: { string },
@@ -28,7 +30,7 @@ type Props = {
 	views: { { id: string, title: string, at: string } }?,
 	-- The chat has had sub-agents, which have a tab: what of them was last
 	-- asked for, which brings it to the front.
-	agents: { n: number, pick: (string | boolean)? }?,
+	agents: { n: number, job: string?, pick: (string | boolean)? }?,
 	-- The panel's width, which it keeps as it slides.
 	width: number?,
 }
@@ -59,6 +61,7 @@ type State = {
 
 local NEW = ""
 local BLANK = "blank"
+local PROGRESS = "progress"
 local AGENTS = "subagents"
 -- Tabs on the strip; the others are in its menu.
 local ROOM = 3
@@ -131,6 +134,7 @@ local function arranged(props: Props, state: State, keep: Kept): { string }
 	if props.blank and not table.find(ids, BLANK) then
 		table.insert(ids, BLANK)
 	end
+	if props.progress and not table.find(ids, PROGRESS) then table.insert(ids, PROGRESS) end
 	if props.agents and not table.find(ids, AGENTS) then
 		table.insert(ids, AGENTS)
 	end
@@ -177,12 +181,14 @@ local function shown(props: Props, state: State, keep: Kept): Shown
 	if props.agents then
 		there[AGENTS] = { id = AGENTS, title = "Sub-agents" }
 	end
+	if props.progress then there[PROGRESS] = { id = PROGRESS, title = "Progress" } end
+	local target = if props.progress and props.agents and props.agents.job then PROGRESS else AGENTS
 	local wanted = asked(props, keep)
 	local open: { Tab }, closed: { Tab } = {}, {}
 	local first: string? = nil
 	for _, id in arranged(props, state, keep) do
 		local tab = there[id]
-		if tab and keep.closed[id] and not is_plugin(id) and not (id == AGENTS and wanted) then
+		if tab and keep.closed[id] and not is_plugin(id) and not (id == target and wanted) then
 			table.insert(closed, tab)
 		elseif tab then
 			table.insert(open, tab)
@@ -198,7 +204,7 @@ local function shown(props: Props, state: State, keep: Kept): Shown
 		end
 	end
 	if wanted then
-		front = AGENTS
+		front = target
 	end
 	return { open = open, closed = closed, front = front }
 end
@@ -308,6 +314,7 @@ return component {
 	description = "The panel on the right: a tab for each plugin and for each view the chat's agent opened, and + for an empty one it can fill.",
 	when = "Simple's shell only.",
 	props = {
+		["progress"] = "the current chat’s progress and outstanding questions",
 		["plugins"] = "the mods of the `right` region",
 		["titles"] = "what those call their tabs, by mod",
 		["chat"] = "the chat shown, once started",
@@ -398,7 +405,7 @@ return component {
 					label = tab.title,
 					tooltip = tab.title,
 					closable = agents and tab.id == now.front,
-					status = if tab.id ~= BLANK and tab.id ~= AGENTS and agents and keep.front and tab.id ~= now.front and not keep.seen[tab.id] then "done" else nil,
+					status = if tab.id ~= BLANK and tab.id ~= AGENTS and tab.id ~= PROGRESS and agents and keep.front and tab.id ~= now.front and not keep.seen[tab.id] then "done" else nil,
 					carry = { panel_tab = tab.id },
 					accept = { tab_drop = tab.id },
 					drop_side = over and (if over.after then "right" else "left"),
@@ -421,6 +428,8 @@ return component {
 		local front = now.front
 		if front == BLANK then
 			body = hint("layout-dashboard", "Empty tab", "Ask the agent to fill it with widgets.")
+		elseif front == PROGRESS then
+			body = progress_board { id = `expanded-{string.gsub(props.progress.data.board.id, ":", "-")}`, progress = props.progress, expanded = true, wanted = props.agents }
 		elseif front == AGENTS and props.chat then
 			body = subagents_panel { id = `subagents-{props.chat}`, chat = props.chat, wanted = props.agents }
 		elseif front and is_plugin(front) then

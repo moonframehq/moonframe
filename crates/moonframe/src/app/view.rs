@@ -76,6 +76,7 @@ impl Render for MoonframeApp {
         #[cfg(feature = "terminal")]
         self.terminals.begin_frame();
         let window_id = window.window_handle().window_id();
+        crate::render::selecting_lists(window_id, base::TextSelection::has_selection(window, cx));
         if crate::render::sync_lists(&mut self.workspace, &mut self.motion, Some(window_id))
             && self.workspace.has_outgoing()
         {

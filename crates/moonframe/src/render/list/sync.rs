@@ -6,11 +6,11 @@
 use {
     super::{
         super::{ends, styling},
-        FIRST_HEIGHT, OVERSCAN, scroll,
+        FIRST_HEIGHT, Wanted as _, measured, scroll,
     },
     crate::motion::Motion,
     gpui_kit::WindowId,
-    moonframe_core::{ListWindow, Workspace},
+    moonframe_core::Workspace,
     std::{
         cell::RefCell,
         collections::HashMap,
@@ -91,6 +91,7 @@ pub(crate) fn sync(
     });
     let mut changed = false;
     for (path, owner, id, pad) in entries {
+        measured::fill(workspace, &owner, &id, window, &path);
         let Some(list) = workspace.list(&owner, &id) else {
             continue;
         };
@@ -114,24 +115,20 @@ pub(crate) fn sync(
             scrolled = (pad.top + rows_of.total(list.count) + pad.bottom - height).max(0.0);
         }
         let shown = rows_of.shown(scrolled, height, list.count);
-        let built = list.start..list.start + list.rows.len();
-        if shown.start < built.start || shown.end > built.end {
-            let target = ListWindow {
-                start: shown.start.saturating_sub(OVERSCAN),
-                len: shown.len() + 2 * OVERSCAN,
-            };
-            if workspace.set_list_window(&owner, &id, target) {
-                changed = true;
-                if let Some(updated) = workspace.list(&owner, &id) {
-                    scroll::after_sync(
-                        updated,
-                        pad,
-                        window,
-                        &path,
-                        predicted.anchor_delta,
-                        scrolled,
-                    );
-                }
+        if let Some(target) = list.wanted(window, scrolled - pad.top, height, &shown)
+            && workspace.set_list_window(&owner, &id, target)
+        {
+            changed = true;
+            measured::fill(workspace, &owner, &id, window, &path);
+            if let Some(updated) = workspace.list(&owner, &id) {
+                scroll::after_sync(
+                    updated,
+                    pad,
+                    window,
+                    &path,
+                    predicted.anchor_delta,
+                    (scrolled, height),
+                );
             }
         }
     }
@@ -495,7 +492,7 @@ return mod {
         assert!(initial.range.is_some());
         assert_eq!(
             source.take_accessed(),
-            (0..ListWindow::FIRST.len).collect::<Vec<_>>()
+            (0..moonframe_core::ListWindow::FIRST.len).collect::<Vec<_>>()
         );
 
         let mut motion = Motion::default();

@@ -64,7 +64,7 @@ pub fn thumbs(path: &str, dir: &Path, duration: f64) -> Result<Value, String> {
     Ok(value)
 }
 
-fn png_encoder(width: u32, height: u32) -> Result<ffmpeg::encoder::Video, String> {
+pub fn png_encoder(width: u32, height: u32) -> Result<ffmpeg::encoder::Video, String> {
     let codec = ffmpeg::encoder::find(codec::Id::PNG).ok_or("no PNG encoder in this FFmpeg")?;
     let mut encoder = codec::context::Context::new_with_codec(codec)
         .encoder()
@@ -80,7 +80,7 @@ fn png_encoder(width: u32, height: u32) -> Result<ffmpeg::encoder::Video, String
 }
 
 /// RGBA rows as a tightly packed RGB24 frame.
-fn drop_alpha(rgba: &Frame) -> Frame {
+pub fn drop_alpha(rgba: &Frame) -> Frame {
     let (width, height) = (rgba.width() as usize, rgba.height() as usize);
     let mut rgb = Frame::new(Pixel::RGB24, rgba.width(), rgba.height());
     let (from_stride, to_stride) = (rgba.stride(0), rgb.stride(0));
@@ -95,7 +95,7 @@ fn drop_alpha(rgba: &Frame) -> Frame {
     rgb
 }
 
-fn encode(encoder: &mut ffmpeg::encoder::Video, frame: &Frame) -> Result<Vec<u8>, String> {
+pub fn encode(encoder: &mut ffmpeg::encoder::Video, frame: &Frame) -> Result<Vec<u8>, String> {
     encoder
         .send_frame(frame)
         .map_err(|error| format!("PNG: {error}"))?;

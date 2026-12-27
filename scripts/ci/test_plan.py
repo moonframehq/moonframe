@@ -1,5 +1,6 @@
 """Selection contracts, including real workspaces and the workflow interface."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -158,6 +159,28 @@ class Selection(unittest.TestCase):
         jobs = plan(["crates/moonframe/src/lib.rs"])
         self.assertEqual(self.pull_request(jobs), (jobs, False))
 
+    def test_a_bots_pull_request_has_no_macos_jobs(self):
+        everything = plan(None)
+        with mock.patch.dict(os.environ, BOT="true"):
+            jobs, _ = self.pull_request(everything, "rust")
+            self.assertEqual((jobs["mac"], jobs["swift"], jobs["package"]), (False, False, ["linux", "windows"]))
+            self.assertEqual(jobs["products"], [row for row in everything["products"] if row["runner"] != MAC])
+            self.assertEqual({key for key in everything if jobs[key] != everything[key]}, {"package", "products", "swift"})
+            self.assertNotIn("swift", required_jobs(jobs, "pull_request"))
+            self.assertLessEqual({"checks", "rune"}, set(required_jobs(jobs, "pull_request")))
+            # The label asks for them.
+            self.assertEqual(self.pull_request(everything, MACOS_LABEL), (everything, True))
+        with mock.patch.dict(os.environ, BOT="false"):
+            self.assertNotIn("mac", self.pull_request(everything, "rust")[0])
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("BOT: ${{ github.event.pull_request.user.type == 'Bot' }}", workflow)
+        # Every matrix with a Mac in it leaves it out.
+        self.assertNotRegex(workflow, r"runner: \[.*macos")
+        matrices = re.findall(r"runner: \$\{\{ fromJSON\(needs\.changes\.outputs\.mac == 'false' && '(.*?)' \|\| '(.*?)'\)", workflow)
+        self.assertEqual(len(matrices), 3)
+        for fewer, every in matrices:
+            self.assertEqual(json.loads(fewer), [runner for runner in json.loads(every) if runner != MAC])
+
     def test_rune_packages_without_macos(self):
         rune = (ROOT / ".github/workflows/package.yml").read_text().split("\n  rune:\n")[1].split("\n    steps:")[0]
         self.assertNotIn("'macos'", re.search(r"(?m)^    if: (.*)$", rune)[1])
@@ -202,11 +225,14 @@ class Selection(unittest.TestCase):
 
     def test_workflow_outputs_and_gate(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertEqual(set(re.findall(r"steps\.classify\.outputs\.(\w+)", workflow)), set(plan([])) | {"required"})
+        self.assertEqual(set(re.findall(r"steps\.classify\.outputs\.(\w+)", workflow)), set(plan([])) | {"mac", "required"})
         jobs = set(re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n")[1], re.M))
         gate = workflow.split("\n  ci-passed:\n")[1]
         required = set(re.search(r"needs: \[(.+)\]", gate)[1].split(", "))
-        self.assertEqual(required, jobs - {"ci-passed", "prune-caches"})
+        self.assertEqual(required, jobs - {"ci-passed", "moonframe-passed", "prune-caches"})
+        # What Moonframe is released on: all of it but the products.
+        own = workflow.split("\n  moonframe-passed:\n")[1]
+        self.assertEqual(set(re.search(r"needs: \[(.+)\]", own)[1].split(", ")), required - {"products", "smoke"})
 
     def test_a_replaced_run_lets_go_of_the_queue(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -239,6 +265,16 @@ class Selection(unittest.TestCase):
             for recipe in required:
                 self.assertRegex(recipes, rf"(?m)^{recipe}(?: |:)", app)
 
+    def test_moonframe_does_not_wait_for_the_products(self):
+        gate = (ROOT / ".github/workflows/ci.yml").read_text().split("\n  moonframe-passed:\n")[1]
+        script = gate.split("run: |", 1)[1].split("\n\n", 1)[0]
+        for state, success in (("success", True), ("skipped", False), ("failure", False), (None, False)):
+            jobs = {"changes": {"result": "success", "outputs": {"required": '["checks", "products", "smoke"]'}}}
+            if state:
+                jobs["checks"] = {"result": state}
+            r = subprocess.run(["bash", "-ec", 'JOBS=$1\n' + script, "gate", json.dumps(jobs)], capture_output=True)
+            self.assertEqual(r.returncode == 0, success, (state, r.stderr))
+
     def test_workflow_gate_rejects_missing_and_failed_checks(self):
         gate = (ROOT / ".github/workflows/ci.yml").read_text().split("\n  ci-passed:\n")[1]
         script = gate.split("run: |", 1)[1]
@@ -259,6 +295,13 @@ class Selection(unittest.TestCase):
             rows,
             [{"app": "moonmail", "runner": r, "task": "package"} for r in PRODUCTS["moonmail"].runners],
         )
+        # The S/MIME job goes with Moonmail's macOS test, found by its text.
+        products = (ROOT / ".github/workflows/products.yml").read_text()
+        row = re.search(r"contains\(inputs\.matrix .*, '(.*)'\)", products)[1]
+        manual = subprocess.check_output([*command[:-1], "test", "--runner", MAC], cwd=ROOT, text=True)
+        self.assertIn(row, manual)
+        self.assertIn(row, json.dumps(plan(["apps/moonmail/Cargo.toml"])["products"], separators=(",", ":")))
+        self.assertNotIn(row, subprocess.check_output(command, cwd=ROOT, text=True))
         result = subprocess.run([*command, "--runner", "bogus-runner"], cwd=ROOT, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
 

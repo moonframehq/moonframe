@@ -62,7 +62,6 @@ type State = {
 	folds: { [string]: boolean },
 	output: any,
 	open: string,
-	shown: number,
 	pick: number,
 	seq: number,
 	error: string?,
@@ -80,8 +79,8 @@ type State = {
 	offer: any,
 }
 
--- Rows drawn at first; "Show earlier" adds as many again.
-local PAGE = 60
+-- About how tall a row of the conversation is, until it is drawn.
+local ROW = 90
 -- Prompts the composer recalls.
 local HISTORY = 100
 
@@ -91,6 +90,7 @@ local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
 local chat_controls = use "chat-controls"
+local chat_earlier: any = use "chat-earlier" {}
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
 local chat_machine = use "chat-machine"
@@ -318,7 +318,7 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 	return sends
 end
 
-local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }?, memories: any): any
+local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }, memories: any): any
 	local kind = row.type
 	if kind == "user" then
 		return chat_prompt { key = row.key, text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
@@ -585,7 +585,7 @@ return component {
 	},
 	styles = {
 		[".agent-chat"] = { gap = 0 },
-		[".agent-chat-transcript"] = { padding = { 16, 20 }, gap = 14 },
+		[".agent-chat-transcript"] = { padding = { 16, 20, 31, 20 }, gap = 14 },
 		[".agent-chat-file"] = { background = "muted", radius = 6, padding = { 2, 8 } },
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
 		[".agent-chat-composer"] = { background = "background", border = true, border_color = "border", radius = 14, padding = { 8, 10 }, shadow = "0 2px 8px #0000000d" },
@@ -618,7 +618,7 @@ end
 ]],
 
 	init = function(previous: State?, props: any, restored: boolean)
-		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", shown = PAGE, pick = 1, seq = 0 }
+		local state: State = previous or { draft = "", files = {}, sent = {}, folds = {}, open = "", pick = 1, seq = 0 }
 		if restored then
 			state.open = ""
 			-- The app quit before the chat started: its prompt is a draft again.
@@ -732,14 +732,16 @@ end
 					state.output = nil
 				end
 			end
+		elseif chat_earlier.hears(msg) then
+			for _, ask in if id then chat_earlier.update(id, msg) else {} do
+				table.insert(sends, tell(props, ask))
+			end
 		elseif type(msg) == "table" and msg.fold then
 			if msg.open ~= nil then
 				state.folds[msg.fold] = msg.open
 			else
 				state.folds[msg.fold] = not state.folds[msg.fold]
 			end
-		elseif kind == "show-earlier" then
-			state.shown += PAGE
 		elseif type(msg) == "table" and msg.open then
 			state.open = msg.open
 		elseif kind == "complete-up" then
@@ -871,62 +873,71 @@ end
 			-- A suggestion may need all the room there is to show whole.
 			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
 		else
-			local children: { any } = {}
+			-- What stands in the conversation, in order: an element, or a
+			-- row to build once it is near the screen.
+			local entries: { any } = {}
 			local rows = (view and view.rows) or {}
-			local first = math.max(1, #rows - state.shown + 1)
-			local earlier = first - 1 + ((view and view.hidden) or 0)
+			local first = 1
+			-- What was read from before the view's rows.
+			local above = chat_earlier.unread()
 			-- A continued session's conversation from before this chat
 			-- stays folded until asked for.
 			local before = chat_rows.continued(rows, view)
-			if before > 0 and not props.continued and not state.folds["continued"] and first <= before then
+			if before > 0 and not props.continued and not state.folds["continued"] then
 				first = before + 1
-				table.insert(children, ui.row {
-					justify = "center",
-					ui.button {
-						`Show the conversation before this chat ({before})`,
-						icon = "history",
-						small = true,
-						variant = "ghost",
-						msg = { fold = "continued" },
+				table.insert(entries, {
+					element = ui.row {
+						justify = "center",
+						ui.button {
+							`Show the conversation before this chat ({before})`,
+							icon = "history",
+							small = true,
+							variant = "ghost",
+							msg = { fold = "continued" },
+						},
 					},
 				})
-			elseif first > 1 then
-				table.insert(children, ui.row {
-					justify = "center",
-					ui.button { `Show earlier ({earlier})`, small = true, variant = "ghost", msg = "show-earlier" },
-				})
-			elseif earlier > 0 then
-				table.insert(children, ui.row {
-					justify = "center",
-					ui.text { `{earlier} earlier rows are not kept`, size = "small", tone = "muted" },
-				})
+			else
+				above = if chat and rows[1] and not props.view then chat_earlier.above(chat.id, view) else chat_earlier.unread(view)
+				if above.gap then
+					table.insert(entries, { element = above.gap })
+				end
 			end
 			local diagrams = app.diagrams and app.diagrams.diagrams
-			local owners = chat_rows.card_owners(rows, first, diagrams)
+			local owners = chat_rows.card_owners(rows, first, diagrams, above.cards)
+			local memories = app.memories
 			for index = first, #rows do
-				local element = row_element(rows[index], state, props, diagrams, owners, app.memories)
-				if element then
-					table.insert(children, element)
+				local row = rows[index]
+				if chat_rows.draws(row.type) then
+					table.insert(entries, { row = row })
 				end
-				if props.card and props.card.key == rows[index].key then
-					table.insert(children, props.card.element)
+				if props.card and props.card.key == row.key then
+					table.insert(entries, { element = props.card.element })
 				end
 			end
 			if state.waiting then
-				table.insert(children, chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil })
+				table.insert(entries, { element = chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil } })
 			end
 			local status = chat and chat_status { chat = chat, no_agents = props.no_agents, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
 			if status then
-				table.insert(children, status)
+				table.insert(entries, { element = status })
 			end
-			table.insert(children, ui.column { key = "agent-chat-end", height = 1 })
-			body = ui.column {
+			body = ui.list {
+				id = "transcript",
 				class = "agent-chat-transcript",
 				grow = true,
-				scroll = true,
 				follow = true,
-				scroll_to = { key = "agent-chat-end", seq = state.seq },
-				table.unpack(children),
+				scroll_end = { seq = state.seq },
+				count = above.count + #entries,
+				row_height = { estimate = ROW },
+				row = function(i)
+					local element, older = chat_earlier.at(above, i)
+					if element or older then
+						return element or row_element(older, state, props, diagrams, owners, memories)
+					end
+					local entry = entries[i - above.count]
+					return entry.element or row_element(entry.row, state, props, diagrams, owners, memories)
+				end,
 			}
 			if view then
 				if #(view.pull_requests or {}) > 0 then

@@ -24,6 +24,7 @@ impl Chats {
         agent: &str,
         cwd: &Path,
         load: Option<String>,
+        numbered: bool,
     ) {
         let Some(program) = self.program.clone() else {
             let mut state = lock(&self.state);
@@ -77,7 +78,8 @@ impl Chats {
                     let state = lock(&shared);
                     state.chat(&id).is_none() || (scripted && state.detached)
                 };
-                let servers = moonframe_providers::mcp::for_window(window.as_deref(), &agent);
+                let servers =
+                    moonframe_providers::mcp::for_window(window.as_deref(), &agent, numbered);
                 #[cfg(unix)]
                 let servers = {
                     let mut servers = servers;
@@ -211,7 +213,7 @@ impl Chats {
             self.launch_there(host, id, session);
             return Ok(Some(json!({ "chat": id })));
         }
-        self.launch(host, id, &agent, &cwd, session);
+        self.launch(host, id, &agent, &cwd, session, false);
         Ok(Some(json!({ "chat": id })))
     }
 

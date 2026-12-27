@@ -5,7 +5,7 @@ use super::*;
 
 impl Build for Terminal {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "id", "cwd", "engine", "backend", "exit", "shell",
+        "id", "cwd", "engine", "backend", "draft", "exit", "shell",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -17,6 +17,7 @@ impl Build for Terminal {
             cwd: fields.get("cwd")?,
             engine: fields.get("engine")?.unwrap_or(TerminalEngine::Alacritty),
             backend: fields.get("backend")?.unwrap_or(TerminalBackend::Auto),
+            draft: fields.get::<Draft>("draft")?.map(|draft| draft.0),
             exit: fields.get("exit")?,
             shell: fields.get("shell")?,
         })
@@ -29,6 +30,22 @@ struct TerminalId(String);
 impl Read for TerminalId {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
         plain_id(value, cx).map(Self)
+    }
+}
+
+/// A command typed at a terminal's prompt, not run.
+struct Draft(String);
+
+impl Read for Draft {
+    fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
+        let text = String::read(value, cx)?;
+        if is_plain_draft(&text) {
+            Ok(Self(text))
+        } else {
+            Err(cx.fail(format!(
+                "a draft is one line of 1 to {MAX_DRAFT} visible characters"
+            )))
+        }
     }
 }
 

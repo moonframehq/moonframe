@@ -3,7 +3,9 @@
 homebrew/Casks/app.rb and the SHA256SUMS of the apps' release, for
 scripts/release/update-homebrew.sh.
 
-    render-app-casks.py VERSION SHA256SUMS OUT_DIR
+    render-app-casks.py VERSION SHA256SUMS OUT_DIR [APP]
+
+With APP, only that app's, from the release of its own: APP-v<version>.
 """
 
 import json
@@ -17,9 +19,10 @@ TEMPLATE = HERE.parent.parent / "homebrew/Casks/app.rb"
 
 
 def main():
-    if len(sys.argv) != 4:
-        raise SystemExit("usage: render-app-casks.py VERSION SHA256SUMS OUT_DIR")
+    if len(sys.argv) not in (4, 5):
+        raise SystemExit("usage: render-app-casks.py VERSION SHA256SUMS OUT_DIR [APP]")
     version, sums, out = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+    only = sys.argv[4] if len(sys.argv) == 5 else None
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise SystemExit(f"not a release version: {version}")
     known = {}
@@ -28,6 +31,10 @@ def main():
         known[name.lstrip("*")] = digest.lower()
     apps = json.loads(subprocess.run([sys.executable, HERE / "apps.py", "json"], check=True,
                                      stdout=subprocess.PIPE, text=True).stdout)
+    if only:
+        apps = [app for app in apps if app["name"] == only]
+        if not apps:
+            raise SystemExit(f"no released app is called {only}")
     # The template's leading comment is for this repository, not the tap.
     template = "".join(line for line in TEMPLATE.read_text().splitlines(keepends=True)
                        if not line.startswith("#"))
@@ -44,6 +51,7 @@ def main():
         cask = cask.replace("@BINARY@", binary)
         for key, value in (("TOKEN", app["cask"]), ("VERSION", version), ("SHA256", digest),
                            ("ARCHIVE", archive), ("TITLE", app["title"]), ("NAME", app["name"]),
+                           ("RELEASE", only or "apps"),
                            ("DESCRIPTION", app["description"])):
             cask = cask.replace(f"@{key}@", value)
         (out / f"{app['cask']}.rb").write_text(cask)

@@ -1,90 +1,111 @@
-# A progress board helpers update themselves
+# Progress boards in Simple
 
-Status (2026-12-25): a plan, nothing built. Needs #698 (`moonframe-boards`).
-The looks: `design/progress-board/mockups.luau`.
+Implemented in this checkout on 2026-12-26, after #698, #729 and #740.
+The reference is E in `design/progress-board/mockups.luau`. The implementation
+is in `crates/moonframe-boards/src/progress.rs`, `progress/model.rs` and
+`apps/simple/components/progress-board.luau`.
 
-When a chat's agent starts several helpers, you see what each is at, what
-waits on you, and who has gone quiet. Each helper writes its own card, so the
-chat's agent need not relay it. The agent opens a board when it is of use and
-can restyle it: it is a component, not a fixed workflow.
+## Caller and trust
 
-## Can sub-agents write to a board?
+The window pass establishes the chat. On the socket worker, #729 matches
+`_meta["claudecode/toolUseId"]` to an in-flight tool in the latest 128
+transcript entries. It retries after 10 and 40 ms. A parent identifies the
+helper. A recognized call without a parent identifies the main agent.
+Unknown, late, ended, malformed and omitted calls cannot verify a step.
+A client without ids keeps its legacy diagram author. An unrecognized id
+gets a fresh diagram author with no undo. The transcript can omit steps,
+including after the ACP helper step cap. There is no retrospective relabeling.
 
-**Yes, but #698 can't tell them apart.** Tried with Claude Code 2.1.356: a chat's
-agent and two sub-agents called one tool of a logging MCP server. All three calls
-arrived, from one server process, with nothing in the arguments saying who called.
+This protects cooperating agents against accidental interference. The agent
+process supplies both the call id and the transcript. It can misrepresent
+either. Never use this distinction to authorize access to accounts or files.
 
-In `moonframe-boards`, read and not run:
+## Tools and storage
 
-- **One author.** `agents.rs` takes the author from the window's pass, so all of a
-  chat's helpers are `simple/window-N`.
-- **No refusal between them.** `Board::unseen` refuses a write only over someone
-  *else's*. Two helpers that set one field overwrite each other silently,
-  whatever `seen` says.
-- **Undo is shared.** `board_undo` in one helper can take back another's change.
-- **Diagrams only.** `board_open` always makes a `diagram`. The store and the
-  changes work for any kind; the checks for a diagram are in `diagram.rs`.
-- **No question asked.** `own.rs` already lets the board tools through by name; a
-  new tool needs a line there.
-
-**They can be told apart.** Claude sends `_meta["claudecode/toolUseId"]` with each
-call. That id was the tool call's own in Claude's output, whose
-`parent_tool_use_id` named the sub-agent. Sheprd's chat protocol has both, as
-`Tool.call_id` and `Tool.parent`, and the sub-agent itself as an `Activity`. Not
-tried through a running Simple, nor with Codex or other agents.
-
-## Decisions proposed
-
-| Question | Proposal |
-| --- | --- |
-| Look | Picked: B and D (mockup E). D sits over the message box, in place of the helper count. Its panel button, or a job in it, opens B in a side tab, and D folds to one line while B shows. Questions are answered in B. |
-| Tools | Two of their own, not `board_change`: a helper should not deal with revisions and operations. |
-| Who owns a card | The first helper to write it, by its parent call. Without one (another agent, or the call not seen yet), the card's id alone decides, and it shows no link to a helper. |
-| "Done" | Two states. A helper's is `said`; only the chat's agent can set `checked`. Without a known caller neither is enforced, so it stays `said`. |
-| Quiet | Worked out by the app from the last write: "No word for 34 min" after 30. A helper that ended with steps left says "Stopped" at once. |
-| Kept | With the chat, as its other boards. |
-
-## Tools
-
-```text
-progress_open   { title, jobs: [ { id, title, steps: [ { id, text } ] } ] }  -> board
-progress_report { board, job, step?, state?: now | said | checked, line?, add_steps? }
+```json
+{"title":"Release","jobs":[{"id":"search","title":"Search","steps":[{"id":"index","text":"Index titles"}]}]}
 ```
 
-The chat's agent opens the board, then gives each helper the board, its job id and
-one sentence: report as a step starts or ends, and when something goes wrong.
-Items are `job { title, line, at }` and `step { job, text, state }`; the app writes
-`at`, never the agent.
+`progress_open` takes that object and returns a `progress:…` id. Simple's
+brief asks the main agent to open a board before parallel work and give each
+helper its job and reporting instructions. A recognized helper cannot open
+one. Only a recognized main agent can replace unfinished work. No one can
+replace a board with an unanswered question.
 
-## Steps
+```json
+{"board":"progress:…","job":"search","step":"index","state":"now","line":"Reading titles"}
+{"board":"progress:…","job":"search","step":"index","state":"said","add_steps":[{"id":"test","text":"Try a query"}]}
+{"board":"progress:…","job":"search","step":"index","state":"checked"}
+{"board":"progress:…","job":"search","question":"Include archived pages?","choices":["Include","Skip"]}
+```
 
-| | What | Done when |
-| --- | --- | --- |
-| 1 | Who calls: pass `_meta`'s tool id from `moonframe mcp boards` to the app, and find its `parent` in the chat. An author becomes chat + helper, for refusals and undo too. | Two sub-agents in a real Simple chat set one field; the second is refused. The chat's own undo leaves theirs. |
-| 2 | `progress.rs` beside `diagram.rs`: the kind, its checks and the two tools | Four helpers report at once and no write is lost. Only the chat's agent can set `checked`. |
-| 3 | `progress-board` in its two forms (B and D), and a few lines in Simple's brief | "Do these three things at once" opens the board unasked, and each card moves by itself. |
-| 4 | Needs you: a helper's question on its card, in `asks-bar` and on Home | You answer on the card and that helper goes on. |
+Each line is one `progress_report`. The first identified helper to report
+owns the job by parent id. Unidentified callers can report only on unowned
+jobs, by id alone. They cannot take over a claimed job, even if its owner
+has stopped. Only `Caller::Chat` may check a reported step, separately,
+without refreshing the helper's timestamp. No report can regress a completed
+step. Job ids are unique within a board, step ids within a job. The limits
+are 12 jobs and 24 steps per job.
 
-Step 1 is worth having for diagrams too, and could go into #698 or right after it.
+The provider keeps one current board per chat in a private SQLite file
+beside its profile's boards key. Each report reads and writes in an immediate
+transaction. Opening another replaces it. Closing a chat or allocating a
+new numbered window deletes the old board and advances the window pass
+generation in the same transaction. The launch worker resets access before
+issuing the pass, even for a chat started ahead. Taking that chat on the
+first prompt and resuming an existing chat both keep the pass valid.
+Each write checks the generation captured before caller lookup, so a
+delayed request cannot recreate a board after revoke.
+`board_read` reads a full snapshot in that chat, without parent ids.
+The distinct id space keeps diagram editing, grants, copying and undo away
+from progress. There is no cross-chat sharing, revision history or custom
+agent styling of trusted controls.
 
-Step 4 is the uncertain one. `mcp/stdio.rs` answers one call at a time, and a chat's
-helpers share that process, so a call that waits would hold up all their reports:
-it has to answer out of order first. A window can't write in a chat, so the shell has to
-draw the buttons. The helper's call would wait for the answer, as `Access::enter`
-does for a board; how long Claude lets a tool call wait must be tried first. If too
-short, the helper ends with its question and the chat's agent starts it again.
+## Display and replies
 
-## Speed
+The compact board replaces #740's pill when present. A job opens its steps
+in Progress, with a link to the corresponding sub-agent when available.
+The panel button opens the whole list. Questions come first. A linked helper
+that ended with unfinished work shows Stopped. After 30 minutes without a
+report, an unfinished job shows its age. The shell requests the visible
+chat's board, then mounted components subscribe directly. A minute wake
+runs only for visible unfinished work. Hidden chats still surface questions.
 
-- A report redraws the board only, and nothing while it is hidden.
-- Ages need a clock: one wake a minute, only while the board is on screen and a
-  job is unfinished.
-- Finding a call's parent happens off the main thread.
-- Measure before and after: frames with four helpers reporting once a second.
+A question accepts two to four labels. The stdio reader dispatches waiting
+reports on bounded workers and serializes only the output. Replies may
+arrive out of order. The socket thread releases the store lock before
+waiting. A shell choice must match a live question id and one of its labels.
+The shell labels helper questions separately on the panel and Home and
+gives them their own navigation alongside other chats’ permission requests.
+Both the card and the reply tell the recipient that no permission is granted.
+Questions are transient and expire after 120 seconds. Cancellation, EOF,
+revoke and shutdown withdraw them.
+If a client gives up sooner or the helper cannot continue, the brief asks
+it to stop, return the question and let the main agent resume the work.
+There is no automatic agent restart or ownership transfer.
 
-## Open questions
+## Evidence and limits
 
-1. Does the call reach the app before the chat hears of it? Then the parent is
-   looked up again when the chat catches up.
-2. #698's plan has helpers as chats of their own (its step 4). They would have an
-   author each already, and use the same board.
+- `moonframe-boards` provider tests exercise the real socket, four concurrent
+  writers, diagram conflict and undo, ownership, timestamps, persistence,
+  window reuse, pass issuance and resumption, shared stdio, cancellation, timeout, and shell-only answers.
+- `moonframe-core` tests in `tests/simple_asks.rs` open Simple with local
+  data, check quiet work and question routing, and include an ignored
+  four-helper dispatch benchmark.
+- The headless captures use the actual Simple shell and components with
+  seeded jobs and a local chat preview. The release frame comparison uses
+  the same capture binary and machine, alternating the helper updated every
+  250 ms. Each helper updates once a second. The baseline loads the original
+  Luau from `5b4e349b4`. The comparison changes visible job labels and lines.
+  With `RUST_LOG=moonframe::perf=debug`, skipping five warmup samples and
+  taking the next 30, median frame build was 0.25 ms before and 0.31 ms
+  after, p95 0.96 and 0.89 ms. Median provider publication including Luau
+  views was 1.3 and 1.7 ms. These measure CPU work with forced capture draws,
+  excluding GPU presentation, model latency and SQLite. The separate
+  dispatch test measures the direct subscription optimization. In a debug
+  build, 24 reports in groups of four had a median of 8.29 ms via the shell
+  and 5.52 ms sent directly to the component (p95 14.00 and 6.62 ms).
+- No live model call or external prompt was sent. Real Claude and Codex
+  metadata, end-to-end client patience, automatic delegation and resumption
+  remain unverified. Codex is installed locally. Clients without a matching
+  call id use unlinked reporting and cannot check work.

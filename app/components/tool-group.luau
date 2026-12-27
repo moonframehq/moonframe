@@ -132,6 +132,7 @@ local function call_line(tool: any, props: Props): any
 		},
 		output_view(tool, props),
 		#files > 0 and ui.column { gap = "small", table.unpack(files) },
+		(tool.more_files or 0) > 0 and ui.text { `{tool.more_files} more files`, size = "small", tone = "muted" },
 	}
 end
 
@@ -208,7 +209,7 @@ return component {
 	description = "A run of an agent's tool calls folded to one line with its status and changed lines; open, each call with its output's end and its files.",
 	when = "Inside a chat with a coding agent, for each `tools` row of `app.chat`'s view (`agent-chat` draws them). For one agent run's whole progress use `agent-run`; for a plain fold use `collapsible`.",
 	props = {
-		["group"] = "a `ToolGroup` from `app.chat`: { key, title, status (\"running\" \"done\" \"failed\"), count, failed, current?, files = { { path, added?, removed?, new } }, more, diagrams? = { { id, run? } }, items = { { type = \"tool\", id, kind, title, status, detail?, output_key?, files, steps } or { type = \"thought\", gist, text } } }",
+		["group"] = "a `ToolGroup` from `app.chat`: { key, title, status (\"running\" \"done\" \"failed\"), count, failed, current?, files = { { path, added?, removed?, new } }, more, diagrams? = { { id, run? } }, items = { { type = \"tool\", id, kind, title, status, detail?, output_key?, files, more_files?, steps } or { type = \"thought\", gist, text } } }",
 		["open"] = "show its calls",
 		["inspect"] = "enable clicking a detail to send { inspect, page, fetch } or { close_output = true }",
 		["output"] = "the expanded detail { key, page, text?, more? }",

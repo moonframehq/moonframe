@@ -192,9 +192,11 @@ fn a_mod_writes_only_its_own_documents() -> TestResult {
     rig.tell("trip#x", json!({ "doc": "plan", "set": ["n"], "value": 4 }))?;
     rig.tell(
         "other/window-1#x",
-        json!({ "doc": "plan", "set": ["o"], "value": 5 }),
+        json!({ "doc": "plan", "set": ["o"], "value": 5, "id": "last-edit" }),
     )?;
-    let all = rig.settled()?;
+    // The worker replies during the edit, then publishes the whole burst.
+    assert_eq!(rig.reply("last-edit")?["ok"], true);
+    let all = rig.published()?;
     assert_eq!(all["trip"]["plan"], json!({ "n": 1, "m": 2 }));
     assert_eq!(all["trip#x"]["plan"], json!({ "n": 4 }));
     assert_eq!(all["other"]["plan"], json!({ "n": 3, "o": 5 }));
