@@ -15,7 +15,7 @@ en: Let me show you what Simple can do.
 en: Ask a question, and it stays a plain chat.
 
 ## 5
-en: Not sure where to start? Simple comes with examples you can open and play with.
+en: Not sure where to start? Simple comes with examples you can open and play with. This one maps what Simple is built with. Click any part to see what it does, and the code behind it.
 
 ## 6
 en: Ask for a weekend trip, and the agent opens a map beside the chat, with the route, the stops, and driving times.
@@ -69,43 +69,49 @@ en: You don't have to look at the code. Ask the agent to hide it, and keep only 
 en: Choose what the agent can do without asking: approve each step, accept edits, or only plan.
 
 ## 23
-en: Ask for a habit tracker, and it gets its own place in the activity bar.
+en: Ask for a factory to follow your agents, from plan to ship, and it gets its own place in the activity bar.
 
 ## 24
-en: The agent can use the UI it made. Tell it what you did today, and it checks things off with its own pointer.
+en: The agent can use the UI it made. Tell it what to approve, and it does the clicking, with its own pointer.
 
 ## 25
 en: To keep it there, right-click its icon. Then it's one click away, whichever chat you're in.
 
 ## 26
-en: Turn on Schedules, and ask for the news every morning. The agent proposes a schedule, and it only runs once you approve it.
+en: You can see your agents any way you like. Here they are on one screen, with what each one is doing, and what it costs.
 
 ## 27
-en: Home shows which chats need you and what you did last. You can describe a home of your own, and the agent builds it.
+en: Then ask for the same agents as a map. You see who started whom, and what they tell each other.
 
 ## 28
-en: Past chats are saved with their UI. Search everything that was said, and drag the ones you use often to Favorites.
+en: Turn on Schedules, and ask for the news every morning. The agent proposes a schedule, and it only runs once you approve it. This one brings you only what's new.
 
 ## 29
-en: You can also make folders, to keep related chats together.
+en: Home shows which chats need you and what you did last. You can describe a home of your own: here, what the agents shipped overnight, and what needs an answer.
 
 ## 30
-en: If you have another computer, choose it under a new chat. The agent works there, and its UI shows up here.
+en: Past chats are saved with their UI. Search everything that was said, and drag the ones you use often to Favorites.
 
 ## 31
-en: The agents map shows what Claude Code and Codex did on this computer, in any app. Click a session, and you can carry it on here.
+en: You can also make folders, to keep related chats together.
 
 ## 32
-en: Plugins add features to Simple, and several come with it. This one is a timer, and it has its own settings.
+en: If you have another computer, choose it under a new chat. The agent works there, and its UI shows up here.
 
 ## 33
-en: With Draw It, you sketch the window you want: boxes, circles, and a few labels.
+en: The agents map shows what Claude Code and Codex did on this computer, in any app. Click a session, and you can carry it on here.
 
 ## 34
-en: Then the agent gets your drawing, and builds it.
+en: Plugins add features to Simple, and several come with it. This one is a timer, and it has its own settings.
 
 ## 35
-en: Add an MCP server, and your chats can use its tools.
+en: With Draw It, you sketch the window you want: boxes, circles, and a few labels. Here, a round timer, a list of steps, and a button to start.
 
 ## 36
+en: Then the agent gets your drawing, and builds it.
+
+## 37
+en: Add an MCP server, and your chats can use its tools.
+
+## 38
 en: Send a copy of a chat, and someone else can open it in Simple, with its UI.

@@ -10,10 +10,10 @@ HEAVY, BOLD, MEDIUM = 0.5, 0.36, 0.23
 
 
 @cache
-def program():
-    """type.swift, built once, as running it from source takes a second each time."""
-    path = Path("target/film/type")
-    source = HERE / "type.swift"
+def program(name="type"):
+    """A Swift file of this folder, built once, as running it from source takes a second each time."""
+    path = Path("target/film") / name
+    source = HERE / f"{name}.swift"
     if not path.exists() or path.stat().st_mtime < source.stat().st_mtime:
         path.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["swiftc", "-O", source, "-o", path], check=True)

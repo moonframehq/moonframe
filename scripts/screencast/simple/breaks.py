@@ -27,9 +27,9 @@ BREAKS = {
     16: ["Ask for anything", SIX, "Diagrams and news"],
     19: ["Build a website"],
     23: ["Make an app"],
-    28: ["Chats and agents"],
-    32: ["Plugins"],
-    35: ["Tools and sharing"],
+    30: ["Chats and agents"],
+    34: ["Plugins"],
+    37: ["Tools and sharing"],
 }
 SHOWN = 2.3  # a title, with its fades
 FADE = 0.4

@@ -91,8 +91,8 @@
     ],
     [
      "click",
-     1775,
-     1060
+     1340,
+     1310
     ],
     [
      "wait",
@@ -102,9 +102,13 @@
      "click",
      1400,
      865
+    ],
+    [
+     "wait",
+     0.1
     ]
    ],
-   "hold": 10.5
+   "hold": 16
   },
   {
    "actions": [
@@ -209,7 +213,7 @@
      "\"$HOME/film/drag\" 1227 115 1097 115 1000"
     ]
    ],
-   "hold": 15
+   "hold": 16.5
   },
   {
    "actions": [
@@ -342,7 +346,7 @@
    "actions": [
     [
      "click",
-     2328,
+     2260,
      150
     ],
     [
@@ -351,7 +355,7 @@
     ],
     [
      "click",
-     2164,
+     2096,
      570
     ],
     [
@@ -360,7 +364,7 @@
     ],
     [
      "click",
-     2328,
+     2260,
      150
     ],
     [
@@ -369,7 +373,7 @@
     ],
     [
      "click",
-     2084,
+     2016,
      262
     ],
     [
@@ -389,7 +393,7 @@
      "return"
     ]
    ],
-   "hold": 12.5
+   "hold": 14.5
   },
   {
    "actions": [
@@ -524,7 +528,7 @@
     [
      "click",
      700,
-     1096
+     1280
     ]
    ],
    "hold": 11.5
@@ -663,11 +667,15 @@
     ],
     [
      "type",
-     "Make me a "
+     "Make me a fact"
     ],
     [
      "type",
-     "habit tracker."
+     "ory for my age"
+    ],
+    [
+     "type",
+     "nts."
     ],
     [
      "wait",
@@ -678,7 +686,7 @@
      "return"
     ]
    ],
-   "hold": 9.5
+   "hold": 11
   },
   {
    "actions": [
@@ -689,19 +697,23 @@
     ],
     [
      "type",
-     "I went for a w"
+     "Approve the lo"
     ],
     [
      "type",
-     "alk, read 20 p"
+     "gin fix and th"
     ],
     [
      "type",
-     "ages and pract"
+     "e faster searc"
     ],
     [
      "type",
-     "iced guitar."
+     "h, and start d"
+    ],
+    [
+     "type",
+     "ark mode."
     ],
     [
      "wait",
@@ -712,7 +724,7 @@
      "return"
     ]
    ],
-   "hold": 11.5
+   "hold": 14
   },
   {
    "actions": [
@@ -753,7 +765,74 @@
      285
     ]
    ],
-   "hold": 9
+   "hold": 11
+  },
+  {
+   "actions": [
+    [
+     "key",
+     "cmd+n"
+    ],
+    [
+     "wait",
+     0.8
+    ],
+    [
+     "type",
+     "Show every age"
+    ],
+    [
+     "type",
+     "nt at work, an"
+    ],
+    [
+     "type",
+     "d what it cost"
+    ],
+    [
+     "type",
+     "s."
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 13
+  },
+  {
+   "actions": [
+    [
+     "click",
+     2420,
+     1505
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "type",
+     "Now show who s"
+    ],
+    [
+     "type",
+     "tarted whom."
+    ],
+    [
+     "wait",
+     0.3
+    ],
+    [
+     "key",
+     "return"
+    ]
+   ],
+   "hold": 13
   },
   {
    "actions": [
@@ -837,7 +916,7 @@
      1177
     ]
    ],
-   "hold": 15
+   "hold": 19.5
   },
   {
    "actions": [
@@ -871,15 +950,19 @@
     ],
     [
      "type",
-     "Today's orders"
+     "What my agents"
     ],
     [
      "type",
-     ", and what's r"
+     " shipped overn"
     ],
     [
      "type",
-     "unning low"
+     "ight, and what"
+    ],
+    [
+     "type",
+     " needs me"
     ],
     [
      "wait",
@@ -890,7 +973,7 @@
      "return"
     ]
    ],
-   "hold": 13
+   "hold": 14.5
   },
   {
    "actions": [
@@ -935,7 +1018,7 @@
     ],
     [
      "type",
-     "Home"
+     "Bakery"
     ],
     [
      "wait",
@@ -1034,7 +1117,7 @@
      "return"
     ]
    ],
-   "hold": 12.5
+   "hold": 15
   },
   {
    "actions": [
@@ -1080,7 +1163,7 @@
      693
     ]
    ],
-   "hold": 13.5
+   "hold": 15
   },
   {
    "actions": [
@@ -1152,7 +1235,7 @@
      "return"
     ]
    ],
-   "hold": 14
+   "hold": 18
   },
   {
    "actions": [
@@ -1232,7 +1315,7 @@
      "Start"
     ]
    ],
-   "hold": 15.5
+   "hold": 21
   },
   {
    "actions": [

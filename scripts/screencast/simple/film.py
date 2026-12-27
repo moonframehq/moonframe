@@ -71,6 +71,19 @@ def changed(movie, at):
     return None
 
 
+def launch(name, *args):
+    # Simple's scheduler goes on without the app, under the same name: the
+    # skill would wait for it to quit. Simple may start it again as it closes.
+    screencast.sh(name, """pkill -f sheprd-acp-real; quiet=0
+for _ in $(seq 40); do
+  if pkill -f Simple.app/Contents/MacOS; then quiet=0; else quiet=$((quiet + 1)); fi
+  [ $quiet -ge 4 ] && exit 0
+  sleep 0.5
+done
+echo "Simple does not stop in the guest" >&2; exit 1""")
+    skills_launch(name, *args)
+
+
 def render(spec, *args):
     """The skill's, with its rings where the clicks are seen: it places a take
     by a key pressed at a known time, which reaches a busy guest seconds late."""
@@ -87,4 +100,5 @@ if __name__ == "__main__":
     screencast.title_card = no_title
     screencast.pull = pull
     skills_render, screencast.render = screencast.render, render
+    skills_launch, screencast.launch = screencast.launch, launch
     screencast.main()

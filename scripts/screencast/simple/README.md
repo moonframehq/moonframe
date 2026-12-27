@@ -1,6 +1,6 @@
 # The Simple film
 
-A six and a half minute tour of Simple, voiced in English by ElevenLabs' Eric. The app
+A nine minute tour of Simple, voiced in English by ElevenLabs' Eric. The app
 is the real one, filmed in a virtual Mac. The agent is a script (`peer.py`), so
 each take is the same and needs no model; say so where the film is published.
 
@@ -12,6 +12,7 @@ each take is the same and needs no model; say so where the film is published.
 | `peer.py`, `windows/`, `site/` | The scripted agent, the windows it writes, the bakery's page. |
 | `logos/` | The logos of the opening screen, and their terms. |
 | `wall.py` | The closing screen's wall of components. |
+| `pills.py`, `pills.swift` | After the wall: what else Simple has, as pills that fill the screen. Count its themes and icons again before a film. |
 | `ending.py` | The last screen: that Simple is open source, and where to get it. |
 | `look.py`, `type.swift` | The film's colors, and its heavy titles, which `magick` can't draw. |
 | `windows.py` | Photographs the opening grid's windows that are not in the film. |
@@ -74,10 +75,10 @@ does; it says which one is too long.
   chart turns into at "Change them", and `your-own.luau` is a UI no component
   draws, beside its code. The words `screens.py` waits for (`heard`) must stay
   in `closing.txt`.
-- The news scene reads NASA's live feed (`windows/news.luau`) and opens its fifth
+- The news scene reads NASA's live feed (`windows/news.luau`) and opens its sixth
   article. Look at the feed right before recording and set that scene's last
   click to an article that starts with text: the reader leaves pictures blank.
-  Rows are 184 pixels apart. The habit tracker's day of the week is the guest's.
+  Rows are 184 pixels apart.
 - "Studio", the other computer, is the same virtual Mac: `prepare.sh` adds it to
   Simple's machines, and `sheprd-acp.sh` answers there from `~/film/studio`. The
   sizes its window shows are made up, as are the sessions on the map of agents.
@@ -86,7 +87,8 @@ does; it says which one is too long.
   calls the MCP tools an agent has (`moonframe-app`, `moonframe-scheduler`),
   which only the `chat-recording` build hands to a script. Turning schedules on
   adds a button to the header, so the scenes after it click further left.
-- Close Finder's windows in the guest once by hand. It reopens those it had.
+- Close Finder's windows in the guest once by hand, then wait half a minute: it
+  reopens those it last saved.
 - A locked virtual Mac films its lock screen. Its display must stay awake:
   `prepare.sh` starts `caffeinate`, which ends when the Mac restarts.
 - On a busy computer scenes run longer than their `hold`, and leave pauses.

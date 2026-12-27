@@ -8,9 +8,9 @@ opening is a grid of Simple's windows, all different, and covers the first two
 sentences: they come up one after the other, then each turns into another, and
 what Simple is made with shows under its name as it is said. The closing
 follows the last scene: a wall of components (wall.py) that fills as
-features/closing.txt is spoken, then that Simple is open source and where to get
-it (ending.py). What is said is added to the subtitles beside IN, written beside
-OUT.
+features/closing.txt is spoken, what else the app has (pills.py), then that
+Simple is open source and where to get it (ending.py). What is said is added to
+the subtitles beside IN, written beside OUT.
 """
 import re
 import subprocess
@@ -22,6 +22,7 @@ skill, film, out, icon = sys.argv[1:5]
 sys.path.insert(0, skill + "/scripts")
 import ending  # noqa: E402
 import look  # noqa: E402
+import pills  # noqa: E402
 import tts  # noqa: E402
 import wall  # noqa: E402
 
@@ -129,15 +130,18 @@ def logo(name, place):
 
 def screen(name, behind, seconds, layers):
     """A clip of `layers`, over a blurred moment of the film: a picture, when it
-    comes, and whether it slides in from the left instead of fading in."""
+    comes, and whether it slides in from the left instead of fading in. An .mp4
+    plays from when it comes, and stays on its last frame."""
     path = work / f"{name}.mp4"
     inputs, steps, below = [], [], "back"
     for i, (picture, at, *slides) in enumerate(layers):
-        inputs += ["-loop", "1", "-framerate", "60", "-t", f"{seconds:.3f}", "-i", picture]
+        plays = Path(picture).suffix == ".mp4"
+        inputs += (["-itsoffset", f"{at:.3f}", "-i", picture] if plays else
+                   ["-loop", "1", "-framerate", "60", "-t", f"{seconds:.3f}", "-i", picture])
         slid = any(slides)
         x = f"x='-1920*pow(1-min(1,max(0,(t-{at:.2f})/{ending.SLIDES})),3)':" if slid else ""
-        steps.append(f"[{i + 1}:v]format=rgba,fade=in:st={at:.2f}:d={0.02 if slid else 0.5}:alpha=1[l{i}];"
-                     f"[{below}][l{i}]overlay={x}shortest=1[o{i}];")
+        steps.append(f"[{i + 1}:v]format=rgba,fade=in:st={at:.2f}:d={0.02 if slid else 0.25 if plays else 0.5}:alpha=1[l{i}];"
+                     f"[{below}][l{i}]overlay={x}{'' if plays else 'shortest=1'}[o{i}];")
         below = f"o{i}"
     ffmpeg("-ss", f"{behind:.3f}", "-i", film, *inputs, "-filter_complex", f"""
         [0:v]select='eq(n,0)',setpts=PTS-STARTPTS,format=gbrp,gblur=sigma=130:steps=3,
@@ -206,13 +210,14 @@ others = [name for name in wall.TILES if name not in named]
 step = (min(named.values()) - 1.2) / len(others)
 when = {name: 1.0 + i * step for i, name in enumerate(others)} | named
 pictures = wall.tiles(moment, work)
-
+more, opens = heard("There is a lot more"), heard("Simple is open source")
 
 closing = screen("closing", end - 0.1, extra + CROSS, [
     (wall.middle(icon, ending.SITE, work), 0.6),
     *((pictures[name], at) for name, at in sorted(when.items(), key=lambda it: it[1])),
     *((wall.tile(name, moment, work, changed=True), heard("Change them")) for name in wall.CHANGED),
-    *ending.layers(heard("Simple is open source"), heard("Simple is available") + 0.9, work)])
+    (pills.film(more, opens - more + 1, heard, work), more),
+    *ending.layers(opens, heard("Simple is available") + 0.9, work)])
 
 delay = round((end + STARTS) * 1000)
 ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex", f"""

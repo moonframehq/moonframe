@@ -21,9 +21,9 @@ OUT = Path("target/film/windows")
 # Clicks are in the screenshot's pixels, as in features/simple-tour.json. The
 # first list of examples is in a smaller window, and the button that shows the
 # panel, once a chat has a window, moves the others.
-FIRST = [(2166, 732), (870, 1375), (1775, 755)]  # past chats, Examples, the offers
+FIRST = [(2166, 732), (870, 1375), (2215, 1100)]  # past chats, Examples, the offers
 PAST_CHATS, EXAMPLES = (2665, 150), (560, 1575)
-EXAMPLE = {"offers": None, "run": (1890, 580), "move": (2330, 580), "toast": (1455, 890)}
+EXAMPLE = {"offers": None, "run": (1017, 1149), "move": (1451, 1149), "toast": (2322, 1149)}
 NEW_CHAT, NEW_CHAT_AGAIN = (2733, 150), (2665, 150)
 ASKED = {
     "drums": "Make me a drum pattern for a late bus ride.",

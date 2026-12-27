@@ -207,35 +207,46 @@ def news():
         "Click one to read it, or name another site to follow.")
 
 
-def habits():
+def factory():
     time.sleep(0.5)
-    window("habits", 1.6)
-    say("Your habit tracker is in the bar on the left, with five habits to start from.\n\n"
-        "Check them off there, or tell me what you did and I'll do it.")
+    window("factory", 1.6)
+    say("Your factory is in the bar on the left: what's planned, being built, waiting for review and shipped.\n\n"
+        "Approve things there, or tell me and I'll do it.")
 
 
-def check_off():
+def approve():
     """Uses the window as the user would: the pointer seen is the app's own."""
     time.sleep(0.4)
     app = Server("moonframe-app")
     mine = os.path.basename(CWD)
     app.call("appear", name="Agent", color="amber")
-    for habit in ("Walk", "Read", "Guitar"):
-        seen = app.call("look", mod=mine)
-        app.call("act", mod=mine, ref=checkbox(seen, habit), action="click")
+    for title, button in (("Login fix", "Approve"), ("Faster search", "Approve"), ("Dark mode", "Start")):
+        app.call("act", mod=mine, ref=button_of(app.call("look", mod=mine), title, button), action="click")
         time.sleep(0.9)
-    say("Done: your walk, your reading and your guitar are checked off for today.")
+    say("The login fix and the faster search are live, and Mika started on dark mode.")
 
 
-def checkbox(seen, habit):
-    """The ref of the last thing to click before `habit`'s name."""
-    ref = None
+def button_of(seen, title, button):
+    """The ref of the first `button` after `title`."""
+    below = False
     for line in seen.splitlines():
         found = re.search(r"\[(?:ref=)?([^\]\s]+)\]", line)
-        if habit in line and ref:
-            return ref
-        ref = found.group(1) if found else ref
-    raise RuntimeError(f"no {habit} in:\n{seen}")
+        below = below or title in line
+        if below and button in line and found:
+            return found.group(1)
+    raise RuntimeError(f"no {button} for {title} in:\n{seen}")
+
+
+def mission():
+    time.sleep(0.5)
+    window("mission", 1.6)
+    say("Here are all six, with what each one is doing and what it has cost today.")
+
+
+def lineage():
+    time.sleep(0.4)
+    window("lineage", 1.6)
+    say("Now it's a map. A line lights up when one agent tells another something.")
 
 
 def every_morning():
@@ -261,7 +272,7 @@ def drawn():
 def home():
     time.sleep(0.5)
     window("home", 1.6)
-    say("Your home has today's orders and what's running low. Bookmark it to see it each time Simple opens.")
+    say("Your home has what shipped overnight and what needs you. Bookmark it to see it each time Simple opens.")
 
 
 def disk():
@@ -371,8 +382,9 @@ SCENES = [("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by sid
           ("Plan Sunday", sunday),
           ("weekend trip from San", trip), ("rent or buy a home", rent), ("text message when", text),
           ("how an order moves", order), ("website for my bakery", bakery),
-          ("Hide the code", page), ("news from NASA", news), ("habit tracker", habits),
-          ("went for a walk", check_off), ("Every morning at 9", every_morning), ("from my drawing", drawn),
+          ("Hide the code", page), ("news from NASA", news), ("factory for my agents", factory),
+          ("Approve the login fix", approve), ("Show every agent at work", mission),
+          ("who started whom", lineage), ("Every morning at 9", every_morning), ("from my drawing", drawn),
           ("custom home screen", home), ("taking the most space", disk),
           ("drum pattern", drums), ("blueberry pancakes", recipe), ("invoice for the library", invoice),
           ("colors for my pottery", colors),
