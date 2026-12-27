@@ -72,6 +72,7 @@ mod input_view_cost;
 mod instance_cost;
 mod key_once;
 mod large_list;
+mod lazy_mods;
 mod lightbox;
 mod link_held;
 mod list_scoped;

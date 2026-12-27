@@ -520,6 +520,8 @@ impl Native for Chats {
             Some(store) => Some(PathBuf::from(store)),
             None => state.map(|state| state.join("moonframe/chat").join(format!("{profile}.json"))),
         };
+        let saved = self.saved();
+        lock(&self.state).shown = shown::Shown::restore(&saved["shown"]);
         // Where the chats that are not loaded work, unless nobody can tell.
         let unloaded = if on("history") {
             self.open_history(host, &settings)
@@ -535,7 +537,7 @@ impl Native for Chats {
             lock(&self.state).scheduler.begin_recovery();
         }
         self.find_hosts(&settings);
-        self.restore(host);
+        self.restore(&saved, host);
         self.launched();
         let kept = self
             .store
@@ -710,7 +712,7 @@ impl Chats {
         if let Some(chat) = text("focus") {
             {
                 let mut state = lock(&self.state);
-                state.shown.show(chat);
+                state.show(chat);
                 state.fill(chat);
                 state.copies.unpin(host.origin().window());
             }

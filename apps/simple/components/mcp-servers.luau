@@ -87,7 +87,8 @@ local function server_row(server: any, on: boolean, state: State): Element
 		detail = ui.text { look.text, size = "small", tone = look.tone }
 	end
 	return ui.row {
-		key = `server-{server.name}`,
+		-- As long as a key may be, so with nothing before it.
+		key = server.name,
 		class = "mcp-row",
 		align = "center",
 		gap = "small",

@@ -29,9 +29,7 @@ pub(crate) fn own(cwd: &str) -> bool {
 pub(crate) fn project(cwd: &str, home: &Path) -> String {
     let path = Path::new(cwd);
     if let Some(app) = profile(path) {
-        let mut letters = app.chars();
-        let first = letters.next().map(char::to_uppercase);
-        return first.into_iter().flatten().chain(letters).collect();
+        return app_name(app);
     }
     if path == home {
         return "Home".to_owned();
@@ -42,6 +40,31 @@ pub(crate) fn project(cwd: &str, home: &Path) -> String {
         .or_else(|| gone(path))
         .or_else(|| name(path))
         .unwrap_or_else(|| "Other".to_owned())
+}
+
+/// The same for a folder on another computer, by its path alone: nothing here
+/// says what is in it.
+pub(crate) fn elsewhere(cwd: &str) -> String {
+    let cwd = cwd.replace('\\', "/");
+    let path = Path::new(&cwd);
+    if let Some(app) = profile(path) {
+        return app_name(app);
+    }
+    if matches!(
+        names(path)[..],
+        ["Users" | "home", _] | ["root"] | [_, "Users", _]
+    ) {
+        return "Home".to_owned();
+    }
+    gone(path)
+        .or_else(|| name(path))
+        .unwrap_or_else(|| "Other".to_owned())
+}
+
+fn app_name(app: &str) -> String {
+    let mut letters = app.chars();
+    let first = letters.next().map(char::to_uppercase);
+    first.into_iter().flatten().chain(letters).collect()
 }
 
 fn name(path: &Path) -> Option<String> {
@@ -115,5 +138,22 @@ mod tests {
         );
         assert!(own("/nobody/.config/moonframe/profiles/simple/mods"));
         assert_eq!(of("/"), "Other");
+    }
+
+    #[test]
+    fn a_folder_elsewhere_is_known_by_its_path() {
+        for (cwd, project) in [
+            ("/home/me/.herdr/worktrees/moon/quiet-1", "moon"),
+            ("/home/me/code/moon", "moon"),
+            ("/home/me", "Home"),
+            ("/Users/me", "Home"),
+            ("/root", "Home"),
+            (r"C:\Users\me", "Home"),
+            (r"C:\Users\me\code\moon", "moon"),
+            ("/home/me/.config/moonframe/profiles/simple/ideas", "Simple"),
+            ("", "Other"),
+        ] {
+            assert_eq!(elsewhere(cwd), project, "{cwd}");
+        }
     }
 }

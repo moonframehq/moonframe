@@ -564,16 +564,42 @@ fn an_import_is_the_one_of_the_agent_it_names() {
         ("Codex", found("https://codex.example.com/mcp")),
     ]);
     let view = harness.send("shell", json!({}));
-    assert_eq!(view["imports"][0]["id"], "claude-shop");
-    assert_eq!(view["imports"][1]["id"], "codex-shop");
-    let view = harness.send("shell", json!({ "import": "shop", "source": "Codex" }));
-    let target = server(&view, "shop")["target"].as_str().unwrap();
-    assert!(target.contains("codex.example.com"), "{target}");
-    harness.send(
-        "shell",
+    let ids = [0, 1].map(|index| view["imports"][index]["id"].clone());
+    assert_ne!(ids[0], ids[1]);
+    // A name alone could be either's.
+    for import in [
+        json!({ "import": "shop", "id": "x" }),
         json!({ "import": "shop", "source": "Pi", "id": "x" }),
-    );
+    ] {
+        harness.send("shell", import);
+        assert_eq!(harness.answer()["ok"], false);
+    }
+    // It became another since the user was asked, though it looks the same.
+    harness.provider.imports.as_mut().unwrap()[0] =
+        ("Claude", found("https://claude.example.com/other"));
+    harness.send("shell", json!({ "import": ids[0], "id": "x" }));
     assert_eq!(harness.answer()["ok"], false);
+    for import in [
+        json!({ "import": ids[1] }),
+        json!({ "import": "shop", "source": "Codex" }),
+    ] {
+        let view = harness.send("shell", import);
+        let target = server(&view, "shop")["target"].as_str().unwrap();
+        assert!(target.contains("codex.example.com"), "{target}");
+        harness.send("shell", json!({ "remove": "shop" }));
+    }
+}
+
+/// A view's row has at most 64 characters of key, its own prefix included.
+#[test]
+fn an_import_of_the_longest_name_has_a_short_id() {
+    let server = Server {
+        name: "s".repeat(64),
+        command: Some("server".to_owned()),
+        ..Server::default()
+    };
+    assert!(server.validate().is_ok());
+    assert!(crate::view::import_id("Claude", &server).len() <= 32);
 }
 
 /// What a chat's start gives it is saved as it returns, in place of what the

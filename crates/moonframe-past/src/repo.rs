@@ -1,9 +1,12 @@
 //! Which project a chat's folder is of: its repository, so that all the
 //! worktrees of one are the same, and those that are gone.
 
-use std::{
-    env, fs,
-    path::{Component, Path, PathBuf},
+use {
+    crate::elsewhere::Host,
+    std::{
+        env, fs,
+        path::{Component, Path, PathBuf},
+    },
 };
 
 /// A project: the folder that tells it from others, and its name. Both are
@@ -50,6 +53,20 @@ pub(crate) fn of(cwd: &str, home: &Path) -> Repo {
         return Repo::default();
     }
     Repo::at(cwd)
+}
+
+/// The project of a chat had in `cwd` on `host`, whose folders can't be looked
+/// at: told by the path alone, and never one of this computer's.
+pub(crate) fn there(cwd: &str, host: &Host) -> Repo {
+    let path = plain(Path::new(cwd));
+    if Path::new(&host.home).starts_with(&path) || temporary(&path) || !cwd.starts_with('/') {
+        return Repo::default();
+    }
+    let repo = Repo::at(worktrees(&path).unwrap_or(&path));
+    Repo {
+        key: format!("{}:{}", host.id, repo.key),
+        name: format!("{} on {}", repo.name, host.name),
+    }
 }
 
 /// The repository `folder` is the top of; the main one, for a worktree.

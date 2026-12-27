@@ -127,23 +127,48 @@ impl Slot {
     /// version under its error rather than nothing. One that loaded before
     /// keeps its last good version, as always.
     pub(super) fn load_layered(&mut self, name: &str, paths: &[PathBuf], library: &Library) {
-        let Some((top, lower)) = paths.split_first() else {
+        self.load_first(paths, PathBuf::as_path, |slot, path| {
+            slot.load(name, path, library);
+        });
+    }
+
+    /// [`Self::load_layered`] with each layer's source read already.
+    pub(super) fn load_layers_read(
+        &mut self,
+        name: &str,
+        layers: &[(PathBuf, String)],
+        library: &Library,
+    ) {
+        self.load_first(
+            layers,
+            |(path, _)| path,
+            |slot, (path, source)| slot.load_source(name, source, Some(path), library),
+        );
+    }
+
+    fn load_first<T>(
+        &mut self,
+        layers: &[T],
+        path_of: impl Fn(&T) -> &Path,
+        load: impl Fn(&mut Self, &T),
+    ) {
+        let Some((top, lower)) = layers.split_first() else {
             return;
         };
-        self.load(name, top, library);
+        load(self, top);
         if self.module.is_some() || self.load_error.is_none() {
             return;
         }
         let Some(error) = self.load_error.take() else {
             return;
         };
-        for path in lower {
-            self.load(name, path, library);
+        for layer in lower {
+            load(self, layer);
             if self.module.is_some() {
                 self.load_error = Some(Error::new(format!(
                     "{}: {error} (showing {} until it loads)",
-                    top.display(),
-                    path.display()
+                    path_of(top).display(),
+                    path_of(layer).display()
                 )));
                 return;
             }

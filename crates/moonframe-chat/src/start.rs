@@ -218,7 +218,7 @@ impl Chats {
         {
             self.output_cache = None;
         }
-        state.shown.show(&id);
+        state.show(&id);
         state.unsaved |= ask.agent != recording::AGENT;
         (id, cwd)
     }

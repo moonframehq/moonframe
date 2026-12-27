@@ -124,7 +124,7 @@ impl Find {
         }
         let mut shown = shown(&row);
         if self.folders {
-            let repo = list.repo(&row.chat.cwd);
+            let repo = list.repo(one, &row.chat.cwd);
             shown["cwd"] = json!(row.chat.cwd);
             shown["repo"] = json!(repo.key);
             shown["repo_name"] = json!(repo.name);
@@ -222,6 +222,10 @@ fn shown(row: &Row) -> Value {
     });
     if row.gone {
         shown["gone"] = json!(true);
+    }
+    if let Some(host) = &row.host {
+        shown["host"] = json!(host.name);
+        shown["computer"] = json!(host.key);
     }
     if let Some(count) = row.count {
         shown["messages"] = json!(count);

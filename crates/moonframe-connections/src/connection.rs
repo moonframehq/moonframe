@@ -66,7 +66,7 @@ pub enum State {
     Connected,
     /// Why it does not work, in words for the user.
     Failed(String),
-    /// Its sign-in ran out.
+    /// It needs a sign-in: its own ran out, or it had none yet.
     SignIn,
     // keep-sorted end
 }

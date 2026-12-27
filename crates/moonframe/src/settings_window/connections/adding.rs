@@ -10,8 +10,8 @@ impl ConnectionsPage {
         content: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let listed = self.listed.as_deref().unwrap_or_default();
-        let nothing = content.is_none() && available(listed).next().is_none();
+        let listed = self.listed.as_slice();
+        let nothing = content.is_none() && available(listed).next().is_none() && !self.unanswered();
         let problem = (self.problem.as_ref())
             .filter(|problem| problem.adding)
             .map(|problem| problem.why.clone());

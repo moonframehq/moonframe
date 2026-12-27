@@ -205,7 +205,7 @@ fn an_agent_in_a_worktree_just_made_is_the_makers() {
     ]);
     let mut logs = logs(home.path());
     logs.read(0);
-    let board = crate::board::write(&logs, AT + 5_000_000, 1);
+    let board = crate::board::write(&logs, &crate::peers::tests::none(), AT + 5_000_000, 1);
     let board: serde_json::Value = serde_json::from_str(&board.text).unwrap();
     let agents = board["agents"].as_array().unwrap();
     let parent = |id: &str| {
@@ -234,7 +234,7 @@ fn own_logs() {
         logs.read(from);
         let read = start.elapsed();
         let start = std::time::Instant::now();
-        let made = crate::board::write(&logs, now, 7);
+        let made = crate::board::write(&logs, &crate::peers::tests::none(), now, 7);
         println!("{pass}: read {read:.2?}, written {:.2?}", start.elapsed());
         let board: serde_json::Value = serde_json::from_str(&made.text).unwrap();
         let agents = board["agents"].as_array().unwrap();

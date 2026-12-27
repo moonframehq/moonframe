@@ -19,6 +19,7 @@ mod commands;
 mod context;
 mod diagnose;
 mod explain;
+mod gallery;
 mod history;
 mod incremental;
 mod kept;
@@ -49,6 +50,7 @@ pub use {
     cause::ViewCause,
     context::ViewContext,
     diagnose::ViewDiagnostics,
+    gallery::CatalogueJob,
     history::{ViewSample, ViewWork, causal},
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
@@ -127,10 +129,10 @@ pub struct Workspace {
     components: Vec<Component>,
     shell: Slot,
     mods: BTreeMap<String, Slot>,
-    /// Only live windows may postpone an opted-in external entry. Keep the
-    /// source from this reload so first use never has to reopen its file.
+    /// Only live windows may postpone a mod that waits to be mounted. Keep each
+    /// layer's source from this reload so first use never has to reopen its file.
     defer_entries: bool,
-    deferred: BTreeMap<String, String>,
+    deferred: BTreeMap<String, Vec<(PathBuf, String)>>,
     activated: BTreeSet<String>,
     /// Each component's live preview, by its module name: `demo:<name>`.
     demos: BTreeMap<String, Slot>,
@@ -203,9 +205,8 @@ pub struct Workspace {
     /// Whether the component catalogue previews and demos are drawn (the
     /// Components window is open); otherwise previews and demos are deferred.
     demos_shown: bool,
-    /// The catalogue previews and demos were not loaded with the rest, being
-    /// hidden: they load when shown.
-    demos_stale: bool,
+    /// How far the previews and demos are loaded, while hidden or loading.
+    gallery: gallery::Gallery,
     /// When true (live windows), skip rendering mods that are neither mounted
     /// in a visible view, open in a mod window, nor assigned to a region.
     visible_mods_only: bool,
@@ -445,9 +446,7 @@ impl Workspace {
         capabilities: BTreeMap<String, bool>,
         demos_shown: bool,
     ) -> Self {
-        let mut workspace = Self::blank(roots.into(), dark, persist, capabilities, demos_shown);
-        workspace.languages = crate::words::requested();
-        workspace.shell.restored = workspace.restore(SHELL);
+        let mut workspace = Self::unloaded(roots.into(), dark, persist, capabilities, demos_shown);
         workspace.reload();
         workspace
     }
@@ -516,7 +515,7 @@ impl Workspace {
             // Headless checks see every demo; a window has them off until
             // its Components window opens.
             demos_shown,
-            demos_stale: false,
+            gallery: gallery::Gallery::default(),
             visible_mods_only: false,
         }
     }
@@ -595,7 +594,7 @@ impl Workspace {
     fn set_roots_using(
         &mut self,
         roots: Roots,
-        prepared: impl FnOnce(&Self) -> Option<Vec<Component>>,
+        prepared: impl FnOnce(&mut Self) -> Option<Vec<Component>>,
     ) {
         if self.inert {
             return;
