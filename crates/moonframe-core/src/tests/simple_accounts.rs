@@ -261,20 +261,42 @@ fn the_catalogue_offers_what_is_not_added_and_finds_it_by_name() {
     let (_user, mut ws) = simple("signed_out", &[]);
     let preset = |name: &str, added: bool| {
         Data::map([
-            ("id", name.into()),
+            ("id", name.to_lowercase().replace(' ', "").into()),
             ("name", name.into()),
             ("kind", "http".into()),
             ("target", "https://example.com".into()),
             ("added", added.into()),
         ])
     };
-    let presets = Data::List(vec![preset("Linear", false), preset("Notion", true)]);
+    let presets = Data::List(vec![
+        preset("Linear", false),
+        preset("Notion", true),
+        preset("Playwright MCP", false),
+    ]);
+    // Claude and Codex may both have one of a name.
+    let import = |source: &str| {
+        Data::map([
+            ("id", format!("{}-shop", source.to_lowercase()).into()),
+            ("name", "shop".into()),
+            ("kind", "http".into()),
+            ("target", "https://shop.example.com".into()),
+            ("source", source.into()),
+        ])
+    };
+    let imports = Data::List(vec![import("Claude"), import("Codex")]);
     ws.set_host(
         "mcp",
-        Data::map([("available", true.into()), ("presets", presets)]),
+        Data::map([
+            ("available", true.into()),
+            ("presets", presets),
+            ("imports", imports),
+        ]),
     );
+    healthy(&ws);
     let view = listed(&ws);
     assert!(view.contains("Fastmail") && view.contains("Linear"));
+    assert!(view.contains("Playwright MCP"));
+    assert!(view.contains("Set up in Claude") && view.contains("Set up in Codex"));
     assert!(!view.contains("Notion"));
     let query = Data::map([("msg", "query".into()), ("value", "LIN".into())]);
     ws.send(PAGE, PAGE, query);
@@ -283,6 +305,13 @@ fn the_catalogue_offers_what_is_not_added_and_finds_it_by_name() {
     ws.set_host("accounts", accounts("signed_in", &[]));
     ws.send(PAGE, PAGE, "look".into());
     assert!(!listed(&ws).contains("Fastmail"));
+    ws.take_outbox();
+    let import = Data::map([("import", "shop".into()), ("source", "Codex".into())]);
+    ws.send(PAGE, PAGE, import);
+    let out = ws.take_outbox();
+    let (to, _, msg) = out.first().unwrap();
+    assert_eq!(to, "mcp");
+    assert_eq!(msg.get("source"), Some(&"Codex".into()));
     healthy(&ws);
 }
 

@@ -301,6 +301,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             &own,
             folders.known_shipped().as_deref(),
             &folders.bundled_plugins(),
+            &folders.plugins_on(),
             words,
         );
     }

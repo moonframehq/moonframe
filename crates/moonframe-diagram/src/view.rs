@@ -14,6 +14,7 @@ mod hit;
 mod input;
 mod paint;
 mod picture;
+mod pins;
 mod scene;
 mod snap;
 pub mod style;
@@ -41,6 +42,7 @@ use {
 pub use {
     camera::Camera,
     picture::{measure, picture},
+    pins::{Pin, Spots},
     style::{export_colors, export_svg},
 };
 
@@ -98,12 +100,19 @@ pub enum DiagramEvent {
     Move(Vec<(String, Rect)>),
     /// A node double-clicked in [`Mode::View`].
     Open(String),
+    /// A pin clicked, by its id.
+    Pin(String),
     Resize {
         id: String,
         rect: Rect,
     },
     /// The chosen nodes and edges, by id.
     Select(Vec<String>),
+    /// Where the nodes of the open pin are; none while the view moves.
+    Spots {
+        id: String,
+        spots: Option<Spots>,
+    },
     /// The tool changed by itself (back to select after a new node).
     Tool(Tool),
     /// The zoom changed, as a fraction (1.0 is 100 %).
@@ -156,6 +165,8 @@ pub struct DiagramView {
     /// A layout runs in the background: `layout` is not yet the diagram's,
     /// and a fit or an export waits for it.
     laying_out: bool,
+    pub(crate) pins: Rc<[Pin]>,
+    opened: Option<pins::Opened>,
 }
 
 impl EventEmitter<DiagramEvent> for DiagramView {}
@@ -194,6 +205,8 @@ impl DiagramView {
             told_zoom: 1.0,
             layout_task: None,
             laying_out: false,
+            pins: Rc::from([]),
+            opened: None,
         }
     }
 
@@ -518,6 +531,8 @@ impl Render for DiagramView {
         {
             self.fit(cx);
         }
+        self.reveal_opened();
+        self.tell_spots(cx);
         let scene = scene::Scene::build(self);
         if scene.animating {
             window.request_animation_frame();
@@ -535,7 +550,8 @@ impl Render for DiagramView {
                 if bounds.replace(b).size != b.size {
                     cx.defer(move |cx| {
                         let _ = fitted.update(cx, |view, cx| {
-                            if view.fit_pending || view.outgrew_fit(b.size) {
+                            if view.fit_pending || view.outgrew_fit(b.size) || view.opened.is_some()
+                            {
                                 cx.notify();
                             }
                         });

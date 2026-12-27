@@ -141,7 +141,12 @@ pub(crate) fn down(
         camera: view.camera,
     };
     let shift = event.modifiers.shift;
-    if event.button == MouseButton::Middle || (edit && view.tool == Tool::Hand) {
+    let pin = view
+        .pin_at(&rects, screen)
+        .filter(|_| event.button == MouseButton::Left && !matches!(found, Hit::Handle(..)));
+    if let Some(pin) = pin {
+        view.press_pin(pin, cx);
+    } else if event.button == MouseButton::Middle || (edit && view.tool == Tool::Hand) {
         view.gesture = Some(pan);
     } else if !edit {
         match found {
@@ -434,7 +439,8 @@ pub(crate) fn hover(
     if view.gesture.is_some() || event.pressed_button.is_some() {
         return;
     }
-    let world = view.camera.to_world(local(view, event.position));
+    let screen = local(view, event.position);
+    let world = view.camera.to_world(screen);
     let (rects, _) = view.eased();
     let routes = HashMap::new();
     let handles = if view.mode == Mode::Edit && view.tool == Tool::Select {
@@ -456,6 +462,7 @@ pub(crate) fn hover(
             (None, CursorStyle::ResizeUpLeftDownRight)
         },
         Hit::Handle(..) => (None, CursorStyle::ResizeUpRightDownLeft),
+        _ if view.pin_at(&rects, screen).is_some() => (None, CursorStyle::PointingHand),
         Hit::Port(_) => (None, CursorStyle::Crosshair),
         Hit::Node(id) => (
             Some(id),

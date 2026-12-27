@@ -16,6 +16,7 @@ type Memory = { id: string, text: string, every: boolean, pinned: boolean, waiti
 
 type Props = {
 	id: string?,
+	bare: boolean?,
 	memories: any?,
 	titles: { [string]: string }?,
 	name: string?,
@@ -209,6 +210,7 @@ return component {
 	when = "In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself.",
 	props = {
 		["id"] = "names it, as an app draws one: \"memories\"",
+		["bare"] = "only what the panel shows, for an app that draws the button and the popover itself: it sends `closed` as Escape leaves an empty search",
 		["memories"] = "`app.memories`; nothing shows without it, nor until there is a memory",
 		["titles"] = "the chats' names by the window each writes, to say where a memory is from",
 		["name"] = "the app's name, for the memories that are only its own",
@@ -253,9 +255,11 @@ local memories = use "memories"
 memories { id = "memories", memories = app.memories, name = "Simple" }
 ]],
 
-	init = function(previous: any): State
+	init = function(previous: any, props: Props): any
 		local state = previous or {}
-		return { open = false, query = "", all = false, draft = state.draft or "", editing = nil, every = state.every == true, seq = 0, seen = state.seen or 0 }
+		local fresh: State = { open = props.bare == true, query = "", all = false, draft = state.draft or "", editing = nil, every = state.every == true, seq = 0, seen = state.seen or 0 }
+		-- Drawn is open; another app may have changed them.
+		return fresh, if props.bare then { tell(props, { look = true }) } else nil
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -292,7 +296,8 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			return state, { tell(props, { search = state.query }) }
 		elseif kind == "clear" then
 			if state.query == "" then
-				state.open = false
+				-- Bare, it is open until its parent takes it away.
+				state.open = props.bare == true
 				state.seen = news(props, state.seen)
 				return state, if props.closed ~= nil then { { to = "parent", msg = props.closed } } else nil
 			end
@@ -358,6 +363,9 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 
 	build = function(props: Props, state: State): any
 		local memories = props.memories
+		if memories == nil and props.bare then
+			return ui.text { "Memories aren't there. Turn the plugin off and on again.", size = "small", tone = "muted", wrap = true }
+		end
 		if memories == nil then
 			-- A build, or an app, without the provider.
 			return ui.row { float = "top-left", width = 0, shrink = false }
@@ -448,6 +456,9 @@ memories { id = "memories", memories = app.memories, name = "Simple" }
 			},
 			(state.problem or memories.error) and ui.text { state.problem or memories.error, size = "small", tone = "danger", wrap = true },
 		}
+		if props.bare then
+			return content
+		end
 		return bar(ui.popover {
 			open = true,
 			dismiss = "close",

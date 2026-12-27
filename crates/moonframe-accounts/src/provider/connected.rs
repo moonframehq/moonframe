@@ -16,8 +16,11 @@ use {
 };
 
 pub(super) const SERVICE: &str = "accounts";
-/// How long Settings waits for the provider's thread.
-const WAIT: Duration = Duration::from_secs(5);
+/// How long Settings waits for the provider's thread to list them.
+const LISTS: Duration = Duration::from_secs(5);
+/// And to do what the user asked: the Keychain may ask them first, and a
+/// change made after Settings gave up would show as one that failed.
+const ACTS: Duration = Duration::from_secs(300);
 
 pub(super) struct Settings {
     events: Mutex<Sender<Event>>,
@@ -32,24 +35,28 @@ impl Settings {
         }
     }
 
-    fn ask<T>(&self, event: impl FnOnce(Sender<Result<T, String>>) -> Event) -> Result<T, String> {
+    fn ask<T>(
+        &self,
+        wait: Duration,
+        event: impl FnOnce(Sender<Result<T, String>>) -> Event,
+    ) -> Result<T, String> {
         let (reply, told) = channel();
         let events = self.events.lock().map_err(|_| "it stopped")?.clone();
         events.send(event(reply)).map_err(|_| "it stopped")?;
         self.host.wake();
-        told.recv_timeout(WAIT)
+        told.recv_timeout(wait)
             .map_err(|_| "The accounts do not answer.".to_owned())?
     }
 }
 
 impl Service for Settings {
     fn connections(&self) -> Result<Vec<Connection>, String> {
-        self.ask(Event::Listed)
+        self.ask(LISTS, Event::Listed)
     }
 
     fn act(&self, id: &str, act: Act) -> Result<(), String> {
         let id = id.to_owned();
-        self.ask(|reply| Event::Act { id, act, reply })
+        self.ask(ACTS, |reply| Event::Act { id, act, reply })
     }
 }
 

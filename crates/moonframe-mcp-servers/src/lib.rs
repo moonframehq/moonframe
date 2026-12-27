@@ -16,8 +16,8 @@
 //! - `{ add = "<preset id>" }`, or `{ add = { name?, url } }`, `{ add = {
 //!   name?, command, args? } }`; one with a `url` may say how it signs in,
 //!   `auth = "none" | "oauth" | "bearer" | "header"`, with `header` or
-//!   `client_id`; `{ import = "<name>" }` adds one `imports`
-//!   lists.
+//!   `client_id`; `{ import = "<name>", source? }` adds one `imports`
+//!   lists, the first of that name unless `source` says whose.
 //! - `{ enable = "<name>" }`, `{ disable = "<name>" }`, `{ remove = "<name>" }`.
 //! - `{ switch = "<name>", chat = "window-3", on = false }`: for that chat
 //!   alone, by the folder it works in; `{ forget = "window-3" }` drops what
@@ -151,11 +151,14 @@ impl Provider {
             "add" => edit::add(config, message.get("add").unwrap_or(&Value::Null)),
             "import" => {
                 let name = name()?;
+                let source = message.get("source").and_then(Value::as_str);
                 let found = self
                     .imports
                     .iter()
                     .flatten()
-                    .find(|(_, server)| server.name == name)
+                    .find(|(from, server)| {
+                        server.name == name && source.is_none_or(|source| source == *from)
+                    })
                     .map(|(_, server)| server.clone())
                     .ok_or(format!("no server `{name}` to import"))?;
                 edit::put_new(config, found)
