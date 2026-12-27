@@ -47,13 +47,16 @@ pub(in crate::workspace) fn catalogue_without_previews(
         .iter()
         .filter_map(|name| Some((name.clone(), library.path(name)?)))
         .collect();
+    if items.is_empty() {
+        return Vec::new();
+    }
     let limit = (items.len() / 24).min(8);
     let workers = if limit >= 2 && items.len() <= vm::MAX_COMPILED {
         thread::available_parallelism().map_or(1, |n| n.get().min(limit))
     } else {
         1
     };
-    if workers == 1 {
+    if workers == 1 && names.len() == library.names().len() {
         return library.catalogue_without_previews(sheet);
     }
 

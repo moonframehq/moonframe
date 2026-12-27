@@ -18,9 +18,13 @@ use {
         *,
     },
     moonframe_connections::{Act, Connection, Connections, Listed, Reader, State, Who},
+    std::collections::HashMap,
 };
 
+// keep-sorted start
 mod adding;
+mod reading;
+// keep-sorted end
 
 /// What the page asks of the window: to show what can be added, or no longer.
 pub(super) enum AddAsked {
@@ -46,12 +50,17 @@ pub(super) struct ConnectionsPage {
     connections: Connections,
     /// The window has a bar that names this page.
     barred: bool,
-    /// Nothing until each service answered once.
-    listed: Option<Vec<Listed>>,
+    /// The services there are, in the order they show.
+    services: Vec<String>,
+    /// What each that answered has, in that order.
+    listed: Vec<Listed>,
     selected: Option<Key>,
-    /// The list is being read, and whether to read it again after.
-    reading: bool,
-    again: bool,
+    /// The services being read, and whether to read each again after.
+    reading: HashMap<String, bool>,
+    /// The first read took long enough to say so.
+    slow: bool,
+    /// A switch the user turned, until its service was read again.
+    turned: Option<(Key, Act)>,
     /// An act is under way: one at a time.
     busy: bool,
     /// Asks whether to disconnect the selected one.
@@ -75,13 +84,16 @@ impl ConnectionsPage {
             }
         })
         .detach();
+        Self::say_if_slow(cx);
         Self {
             connections,
             barred,
-            listed: None,
+            services: Vec::new(),
+            listed: Vec::new(),
             selected: None,
-            reading: false,
-            again: false,
+            reading: HashMap::new(),
+            slow: false,
+            turned: None,
             busy: false,
             confirm: false,
             problem: None,
@@ -95,32 +107,9 @@ impl ConnectionsPage {
         self.read(cx);
     }
 
-    /// Asks every service, on a thread, as any may take its time. The window
-    /// does as the page shows.
-    pub(super) fn read(&mut self, cx: &mut Context<Self>) {
-        if self.reading {
-            self.again = true;
-            return;
-        }
-        self.reading = true;
-        let connections = self.connections.clone();
-        self.on_thread(
-            move || connections.list(),
-            |this, listed, cx| {
-                this.reading = false;
-                if let Some(listed) = listed {
-                    this.show(listed);
-                }
-                if std::mem::take(&mut this.again) {
-                    this.read(cx);
-                }
-            },
-            cx,
-        );
-    }
-
     /// Runs `work` on a thread of its own: it may wait for minutes on the
-    /// user, which would hold up the app's few background threads.
+    /// user, which would hold up the app's few background threads. `then`
+    /// draws the page again if it changed.
     fn on_thread<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -138,21 +127,9 @@ impl ConnectionsPage {
         }
         cx.spawn(async move |this, cx| {
             let done = finished.await.ok();
-            let _ = this.update(cx, |this, cx| {
-                then(this, done, cx);
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| then(this, done, cx));
         })
         .detach();
-    }
-
-    fn show(&mut self, listed: Vec<Listed>) {
-        let keys: Vec<Key> = added(&listed).map(|(key, _)| key).collect();
-        if !(self.selected.as_ref()).is_some_and(|selected| keys.contains(selected)) {
-            self.selected = keys.into_iter().next();
-            self.confirm = false;
-        }
-        self.listed = Some(listed);
     }
 
     fn act(&mut self, act: Act, cx: &mut Context<Self>) {
@@ -171,6 +148,7 @@ impl ConnectionsPage {
         let connections = self.connections.clone();
         let key = (service.clone(), id.clone());
         let adding = act == Act::Connect;
+        let turned = self.turned(&key, &act);
         self.on_thread(
             move || connections.act(&service, &id, act),
             move |this, done, cx| {
@@ -179,8 +157,13 @@ impl ConnectionsPage {
                     .unwrap_or_else(|| Err("it stopped before it was done".to_owned()))
                     .err()
                     .map(|why| Problem { key, adding, why });
+                // An earlier switch may still wait for its service to be read.
+                if turned && this.problem.is_some() {
+                    this.turn_back();
+                }
                 // A service that says nothing of its change shows it too.
                 this.read(cx);
+                cx.notify();
             },
             cx,
         );
@@ -193,53 +176,55 @@ impl ConnectionsPage {
         std::mem::take(&mut self.confirm)
     }
 
-    fn list(&self, listed: &[Listed], named: bool, cx: &Context<Self>) -> Div {
+    fn list(&self, named: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let rows = added(listed).enumerate().map(|(index, (key, connection))| {
-            let shown = self.selected.as_ref() == Some(&key);
-            let (line, tone) = summary(connection);
-            div()
-                .id(("connection", index))
-                .debug_selector(move || format!("connection-{index}"))
-                .p(px(10.))
-                .flex()
-                .items_center()
-                .gap_3()
-                .rounded(px(10.))
-                .when(shown, |row| row.bg(theme.list_active))
-                .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
-                .child(tile(connection, 36., cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(connection.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_sm()
-                                .text_color(if tone {
-                                    theme.warning
-                                } else {
-                                    theme.muted_foreground
-                                })
-                                .child(line),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = Some(key.clone());
-                    this.confirm = false;
-                    this.problem = None;
-                    cx.notify();
-                }))
-        });
+        let rows = added(&self.listed)
+            .enumerate()
+            .map(|(index, (key, connection))| {
+                let shown = self.selected.as_ref() == Some(&key);
+                let (line, tone) = summary(connection);
+                div()
+                    .id(("connection", index))
+                    .debug_selector(move || format!("connection-{index}"))
+                    .p(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(10.))
+                    .when(shown, |row| row.bg(theme.list_active))
+                    .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
+                    .child(tile(connection, 36., cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(connection.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(if tone {
+                                        theme.warning
+                                    } else {
+                                        theme.muted_foreground
+                                    })
+                                    .child(line),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(key.clone());
+                        this.confirm = false;
+                        this.problem = None;
+                        cx.notify();
+                    }))
+            });
         // A service that does not answer says so where its rows would be.
-        let silent = listed.iter().filter_map(|listed| {
+        let silent = self.listed.iter().filter_map(|listed| {
             let problem = listed.connections.as_ref().err()?;
             Some(
                 div()
@@ -297,7 +282,15 @@ impl ConnectionsPage {
                     .flex_col()
                     .gap_1()
                     .children(rows)
-                    .children(silent),
+                    .children(silent)
+                    .when(self.slow && self.unanswered(), |rows| {
+                        rows.child(
+                            div()
+                                .debug_selector(|| "connections-slow".to_owned())
+                                .p(px(10.))
+                                .child(muted("Still reading your connections…", cx)),
+                        )
+                    }),
             )
     }
 
@@ -407,13 +400,55 @@ impl ConnectionsPage {
     /// What is wrong with the one that shows: why the last act on it failed,
     /// or its own trouble, which was there before.
     fn trouble(&self, connection: &Connection) -> Option<String> {
-        let failed = (self.problem.as_ref())
-            .filter(|problem| self.selected.as_ref() == Some(&problem.key))
-            .map(|problem| problem.why.clone());
-        failed.or_else(|| match &connection.state {
+        self.failed().or_else(|| match &connection.state {
             State::Failed(why) => Some(why.clone()),
             _ => None,
         })
+    }
+
+    /// Why the last act on the selected one failed.
+    fn failed(&self) -> Option<String> {
+        (self.problem.as_ref())
+            .filter(|problem| self.selected.as_ref() == Some(&problem.key))
+            .map(|problem| problem.why.clone())
+    }
+
+    /// Beside the list while none of it shows.
+    fn nothing(&self, cx: &Context<Self>) -> Div {
+        let unread = (self.listed.iter()).any(|listed| listed.connections.is_err());
+        div()
+            .p_5()
+            .flex()
+            .flex_col()
+            .gap_2()
+            // The one it was on may be of a service that can't be read now.
+            .when_some(self.failed(), |side, why| {
+                side.child(
+                    div()
+                        .debug_selector(|| "connection-problem".to_owned())
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(why),
+                )
+            })
+            .map(|side| {
+                if unread {
+                    // The list says why, where they would be.
+                    let text = muted("Not all connections could be read.", cx);
+                    return side.child(
+                        div()
+                            .debug_selector(|| "connections-unread".to_owned())
+                            .child(text),
+                    );
+                }
+                if self.unanswered() {
+                    return side;
+                }
+                side.child(muted(
+                    "Press Add to connect mail, calendars, tools and more.",
+                    cx,
+                ))
+            })
     }
 
     fn reader(&self, index: usize, reader: &Reader, cx: &Context<Self>) -> Div {
@@ -588,7 +623,7 @@ fn summary(connection: &Connection) -> (String, bool) {
     }
     match &connection.state {
         State::Available => ("Not connected".to_owned(), false),
-        State::SignIn => ("Sign in again".to_owned(), true),
+        State::SignIn => ("Needs sign-in".to_owned(), true),
         State::Failed(_) => ("Not working".to_owned(), true),
         State::Connected if connection.everyone => ("Every chat".to_owned(), false),
         State::Connected => {
@@ -644,30 +679,16 @@ fn tile(connection: &Connection, side: f32, cx: &App) -> Div {
 
 impl Render for ConnectionsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = div().size_full().flex();
-        let Some(listed) = &self.listed else {
-            return page;
-        };
-        let shown = (self.selected.as_ref())
-            .and_then(|selected| added(listed).find(|(key, _)| key == selected));
         let named = !window_bar::shown(self.barred, window);
-        page.child(self.list(listed, named, cx))
-            .child(div().flex_1().min_w_0().h_full().map(|side| {
-                match shown {
-                    Some((_, connection)) => side.child(self.details(connection, cx)),
-                    // The list says why, where they would be.
-                    None if listed.iter().any(|listed| listed.connections.is_err()) => side.child(
-                        div()
-                            .debug_selector(|| "connections-unread".to_owned())
-                            .p_5()
-                            .child(muted("Not all connections could be read.", cx)),
-                    ),
-                    None => side.child(div().p_5().child(muted(
-                        "Press Add to connect mail, calendars, tools and more.",
-                        cx,
-                    ))),
-                }
-            }))
+        let side = div().flex_1().min_w_0().h_full();
+        div()
+            .size_full()
+            .flex()
+            .child(self.list(named, cx))
+            .child(match self.shown() {
+                Some(connection) => side.child(self.details(connection, cx)),
+                None => side.child(self.nothing(cx)),
+            })
     }
 }
 

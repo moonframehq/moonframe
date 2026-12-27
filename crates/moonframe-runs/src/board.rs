@@ -3,11 +3,12 @@
 use {
     crate::{
         logs::{App, Log, Logs},
+        peers::Peers,
         project,
         turns::OPEN,
     },
     serde::Serialize,
-    std::collections::HashMap,
+    std::collections::{HashMap, HashSet},
 };
 
 const DAY: i64 = 86_400_000;
@@ -21,6 +22,8 @@ pub(crate) struct Board {
     pub(crate) text: String,
     pub(crate) sessions: usize,
     pub(crate) working: bool,
+    /// How many computers they ran on.
+    pub(crate) hosts: usize,
 }
 
 #[derive(Serialize)]
@@ -38,13 +41,13 @@ struct Agent {
     parent: Option<String>,
     title: String,
     project: String,
-    app: &'static str,
-    host: &'static str,
+    app: String,
+    host: String,
     runs: Vec<(i64, i64)>,
 }
 
-/// This computer, as the user calls it. Sessions of others would have theirs.
-const HERE: &str = if cfg!(target_os = "macos") {
+/// This computer, as the user calls it. Sessions of others have theirs.
+pub(crate) const HERE: &str = if cfg!(target_os = "macos") {
     "This Mac"
 } else {
     "This computer"
@@ -55,7 +58,7 @@ fn id(app: App, session: &str) -> String {
     format!("{}:{session}", app.id())
 }
 
-pub(crate) fn write(logs: &Logs, now: i64, days: i64) -> Board {
+pub(crate) fn write(logs: &Logs, peers: &Peers, now: i64, days: i64) -> Board {
     let from = now - days * DAY;
     let mut shown: Vec<(&Log, Vec<(i64, i64)>)> = logs
         .iter()
@@ -114,6 +117,14 @@ pub(crate) fn write(logs: &Logs, now: i64, days: i64) -> Board {
     }
 
     let since = |at: i64| (at - from).max(0) / 1000;
+    let told = |&(start, end): &(i64, i64)| {
+        let end = if end == OPEN {
+            OPEN
+        } else {
+            since(end)
+        };
+        (since(start), end)
+    };
     let mut links = Vec::new();
     for (at, (log, runs)) in shown.iter().enumerate() {
         if let Some(parent) = parents[at] {
@@ -131,7 +142,7 @@ pub(crate) fn write(logs: &Logs, now: i64, days: i64) -> Board {
 
     let mut projects: HashMap<&str, String> = HashMap::new();
     let mut working = false;
-    let agents: Vec<Agent> = shown
+    let mut agents: Vec<Agent> = shown
         .iter()
         .enumerate()
         .map(|(at, (log, runs))| {
@@ -146,22 +157,30 @@ pub(crate) fn write(logs: &Logs, now: i64, days: i64) -> Board {
                 parent: parents[at].map(|parent| name_of(shown[parent].0)),
                 title: title.cloned().unwrap_or_else(|| "Untitled".to_owned()),
                 project: name.clone(),
-                app: log.app.name(),
-                host: HERE,
-                runs: runs
-                    .iter()
-                    .map(|&(start, end)| {
-                        let end = if end == OPEN {
-                            OPEN
-                        } else {
-                            since(end)
-                        };
-                        (since(start), end)
-                    })
-                    .collect(),
+                app: log.app.name().to_owned(),
+                host: HERE.to_owned(),
+                runs: runs.iter().map(told).collect(),
             }
         })
         .collect();
+    for (peer, mut runs) in peers.iter(now) {
+        runs.retain(|(_, end)| *end == OPEN || *end >= from);
+        if runs.is_empty() {
+            continue;
+        }
+        working |= runs.last().is_some_and(|(_, end)| *end == OPEN);
+        agents.push(Agent {
+            id: peer.id.clone(),
+            parent: None,
+            title: peer.title.clone().unwrap_or_else(|| "Untitled".to_owned()),
+            project: project::elsewhere(&peer.cwd),
+            app: peer.app.clone(),
+            host: peer.host.clone(),
+            runs: runs.iter().map(told).collect(),
+        });
+    }
+    let hosts: HashSet<&str> = agents.iter().map(|agent| agent.host.as_str()).collect();
+    let hosts = hosts.len();
     let written = Written {
         from,
         at: now,
@@ -172,6 +191,7 @@ pub(crate) fn write(logs: &Logs, now: i64, days: i64) -> Board {
         sessions: written.agents.len(),
         text: serde_json::to_string(&written).unwrap_or_default(),
         working,
+        hosts,
     }
 }
 

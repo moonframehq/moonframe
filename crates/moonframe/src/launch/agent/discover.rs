@@ -371,8 +371,8 @@ pub(super) fn candidate_source_paths(ws: &Workspace) -> Vec<PathBuf> {
             }
             if let Ok(loaded) = slot.loaded_components() {
                 for name in loaded {
-                    if let Some(comp) = ws.components().iter().find(|c| c.name == name) {
-                        paths.insert(comp.path.clone());
+                    if let Some(path) = ws.component_path(&name) {
+                        paths.insert(path.to_owned());
                     }
                 }
             }
@@ -400,14 +400,14 @@ fn find_component_site(
     sources: &SourceMap,
 ) -> Option<(String, PathBuf, String, String)> {
     for name in ws.slot(owner)?.loaded_components().ok()? {
-        let Some(comp) = ws.components().iter().find(|c| c.name == name) else {
+        let Some(path) = ws.component_path(&name) else {
             continue;
         };
-        let Some(source) = sources.get(&comp.path) else {
+        let Some(source) = sources.get(path) else {
             continue;
         };
         if let Some(constant) = extract_width_constant(source, feature, minimum) {
-            return Some((name, comp.path.clone(), source.clone(), constant));
+            return Some((name.clone(), path.to_owned(), source.clone(), constant));
         }
     }
     None

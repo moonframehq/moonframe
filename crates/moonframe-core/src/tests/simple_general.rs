@@ -231,8 +231,9 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
     asks(&mut ws, false);
     let named = |name: &str| {
         Data::map([
+            ("id", format!("{name}-id").into()),
             ("name", name.into()),
-            ("target", "https://example.com/mcp".into()),
+            ("target", format!("https://{name}.example.com").into()),
             ("source", "Claude Code".into()),
             ("enabled", true.into()),
             ("state", "ready".into()),
@@ -265,15 +266,16 @@ fn an_agent_changes_servers_and_accounts_only_after_a_yes() {
         let sent = agent(&mut ws, "settings-connections", command, "linear");
         assert_eq!(heard(&sent, "mcp", does), Some("linear".into()));
     }
-    let sent = agent(
-        &mut ws,
-        "settings-connections",
-        "import_mcp_server",
-        "notion",
-    );
-    assert_eq!(heard(&sent, "mcp", "import"), Some("notion".into()));
-
     let page = "settings-connections";
+    // Claude and Codex may each have one: the question says whose this is.
+    let import = "import_mcp_server";
+    let (question, _) = ws.agent_question(page, import, Some("notion-id")).unwrap();
+    for told in ["“notion”", "https://notion.example.com", "Claude Code"] {
+        assert!(question.contains(told), "{question}");
+    }
+    let sent = agent(&mut ws, page, import, "notion-id");
+    assert_eq!(heard(&sent, "mcp", "import"), Some("notion-id".into()));
+
     for (command, does) in [("allow_account", "allow"), ("take_back_account", "revoke")] {
         assert!(
             ws.agent_command(page, command, Some("window-1 fastmail"), false)

@@ -132,6 +132,8 @@ pub(crate) fn sync(
             }
         }
     }
+    // The rows just read may draw classes no view has yet.
+    workspace.describe_drawn();
     changed
 }
 

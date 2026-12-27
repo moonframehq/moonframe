@@ -13,12 +13,17 @@
 //!   a program missing here (`npx`).
 //! - `imports`, once a view looked: `{ id, name, kind, target, source }`
 //!   found in Claude's or Codex's settings and not added yet; both may have
-//!   one of the same name.
+//!   one of the same name. The `id` is another once anything of
+//!   the server is, and at each launch.
 
 use {
     crate::sheprd::Status,
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
+    std::{
+        hash::{BuildHasher as _, RandomState},
+        sync::LazyLock,
+    },
 };
 
 pub(crate) fn view(
@@ -110,7 +115,7 @@ pub(crate) fn view(
             })
             .map(|(source, server)| {
                 json!({
-                    "id": format!("{}-{}", source.to_lowercase(), server.name),
+                    "id": import_id(source, server),
                     "name": server.name,
                     "kind": kind(server),
                     "target": target(server),
@@ -120,6 +125,17 @@ pub(crate) fn view(
             .collect();
     }
     view
+}
+
+/// What names the import `server` of `source`: short, as a view's keys have
+/// to be. It is of all the server is, also what no view is shown, so the
+/// user's yes to one is never for what it became since. The key it is made
+/// with is new at each launch: every mod reads it, and it tells none of them
+/// what an argument or address holds.
+pub(crate) fn import_id(source: &str, server: &Server) -> String {
+    static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    let whole = json!([source, server]).to_string();
+    format!("{}-{:016x}", source.to_lowercase(), KEY.hash_one(whole))
 }
 
 fn unavailable(sheprd: bool, error: &str) -> Value {

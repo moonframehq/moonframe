@@ -47,6 +47,7 @@ impl Render for MoonframeApp {
         // Asked for and still opening, it needs them as it first draws.
         if !gallery_open && !crate::opening::any(cx) {
             self.workspace.show_demos(false);
+            self.workspace.drop_catalogue();
         }
         self.cached.prepare(cx);
         // A mod's window it picked in that has closed hands it back.
@@ -180,6 +181,8 @@ impl Render for MoonframeApp {
                 .is_some_and(|(shown, ..)| shown == id);
             toast(message.clone(), notice, cx)
         });
+        #[cfg(feature = "updates")]
+        let toast = toast.or_else(|| self.updating.note(cx));
         let (pages, retry_browsers) = self.browsers.pages();
         self.browsers.schedule_retry(retry_browsers, window, cx);
         if self.browsers.windows_closed(&open) {
@@ -238,6 +241,7 @@ impl Render for MoonframeApp {
             .child(crate::video::sweep())
             .child(crate::machine::sweep());
         moonframe_core::perf::startup::first_view("gpui_first_view_done", || &self.workspace);
+        moonframe_core::perf::startup::showing(|| &self.workspace);
         root
     }
 }

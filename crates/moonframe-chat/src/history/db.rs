@@ -283,6 +283,12 @@ impl Db {
         Ok(latest.saturating_add(1))
     }
 
+    /// All that was said in the chat `id`, in order.
+    pub(super) fn said(&self, id: &str) -> Result<Vec<Said>> {
+        let n = self.one("SELECT n FROM chats WHERE id = ?", [id], |row| row.get(0))?;
+        n.map_or_else(|| Ok(Vec::new()), |n| self.messages(n))
+    }
+
     pub(super) fn messages(&self, chat: i64) -> Result<Vec<Said>> {
         self.all(
             "SELECT user, text, files, guest FROM messages WHERE chat = ? ORDER BY at",
