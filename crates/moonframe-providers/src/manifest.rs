@@ -26,7 +26,7 @@
 use {
     moonframe_core::Error,
     serde::Deserialize,
-    std::{fs, path::Path, time::Duration},
+    std::{fs, io, path::Path, time::Duration},
 };
 
 /// A wasm provider's prebuilt component, which ships in its folder.
@@ -200,20 +200,40 @@ impl Manifest {
         dir: &Path,
         registry: &crate::Capabilities,
     ) -> Result<Self, Error> {
-        Self::load_known(name, dir, &|capability| registry.contains(capability))
+        Self::load_read(name, dir, registry, &mut |path| fs::read_to_string(path))
+    }
+
+    /// The same, its file read by `read`.
+    pub(crate) fn load_read(
+        name: &str,
+        dir: &Path,
+        registry: &crate::Capabilities,
+        read: &mut dyn FnMut(&Path) -> io::Result<String>,
+    ) -> Result<Self, Error> {
+        Self::load_known(name, dir, &|capability| registry.contains(capability), read)
     }
 
     /// Reads it, knowing only the names of the host's capabilities (and
     /// Moonframe's own), as a check run outside the host does.
     pub fn load_declared(name: &str, dir: &Path, capabilities: &[&str]) -> Result<Self, Error> {
-        Self::load_known(name, dir, &|capability| {
-            crate::BUILTIN.contains(&capability)
-                || capabilities.contains(&capability)
-                || crate::MOONFRAME_CAPABILITIES.contains(&capability)
-        })
+        Self::load_known(
+            name,
+            dir,
+            &|capability| {
+                crate::BUILTIN.contains(&capability)
+                    || capabilities.contains(&capability)
+                    || crate::MOONFRAME_CAPABILITIES.contains(&capability)
+            },
+            &mut |path| fs::read_to_string(path),
+        )
     }
 
-    fn load_known(name: &str, dir: &Path, known: &dyn Fn(&str) -> bool) -> Result<Self, Error> {
+    fn load_known(
+        name: &str,
+        dir: &Path,
+        known: &dyn Fn(&str) -> bool,
+        read: &mut dyn FnMut(&Path) -> io::Result<String>,
+    ) -> Result<Self, Error> {
         let problem = Error::new;
         if !moonframe_core::entries::module_name(name) {
             return Err(problem(
@@ -221,7 +241,7 @@ impl Manifest {
             ));
         }
         let path = dir.join("provider.toml");
-        let text = fs::read_to_string(&path)
+        let text = read(&path)
             .map_err(|error| problem(format!("cannot read {}: {error}", path.display())))?;
         let file: File = toml::from_str(&text).map_err(|error| problem(error.to_string()))?;
         for capability in &file.capabilities {

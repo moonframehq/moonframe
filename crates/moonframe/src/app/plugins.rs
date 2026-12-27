@@ -1,7 +1,10 @@
 //! The Plugins window's place in the app: opening it, and laying the app
 //! over again once a plugin came, went, or was turned on or off.
 
-use {super::*, moonframe_core::ReadAhead, moonframe_providers::Discovery};
+use {
+    super::*, crate::packages::plugins::Loaded, moonframe_core::ReadAhead,
+    moonframe_providers::Discovery,
+};
 
 /// The window that holds the plugins: their own, or the app's Settings.
 #[cfg(not(feature = "connections"))]
@@ -179,44 +182,78 @@ pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
             .spawn(async move { crate::agent_access::plugins::switched(&folders) })
             .await;
     }
-    lay_again(folders, false, || Some(()), cx).await;
+    lay_again(folders, false, None, cx).await;
 }
 
 /// How often files touched while they are read are read again.
 const MAX_TRIES: usize = 5;
 
+/// What the user agreed that an agent has the app load.
+#[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
+pub(crate) struct Agreed {
+    pub(crate) own: PathBuf,
+    pub(crate) shipped: Vec<PathBuf>,
+    pub(crate) files: Loaded,
+    /// The folders whose providers may start again.
+    pub(crate) starts: Vec<PathBuf>,
+}
+
+impl Agreed {
+    /// The files as they are, if that is as agreed.
+    fn now(&self) -> Option<Loaded> {
+        let now = Loaded::read(&self.own, &self.shipped).ok()?;
+        now.same(&self.files).then_some(now)
+    }
+
+    /// Whether what was read `ahead` is what was agreed to, byte for byte.
+    fn holds(&self, ahead: &Ahead) -> bool {
+        let files = ahead.windows.iter().flat_map(|(_, files)| files.texts());
+        let manifests = ahead.providers.texts();
+        let manifests = manifests.map(|(path, text)| (path, Some(text)));
+        (files.chain(manifests)).all(|(path, text)| self.files.holds(path, text))
+    }
+}
+
 /// [`packages_changed`], over the same layers too if a package was `edited`.
-/// `same` is asked off the main thread before and after the files are read:
-/// with none, nothing is laid, and this is false. Where the two differ, a file
-/// was touched meanwhile, and they are read again.
-async fn lay_again<T: PartialEq + Send + 'static>(
+/// With what was `agreed`, nothing else is laid: where it is not what is
+/// there, this lays nothing and is false.
+async fn lay_again(
     folders: Folders,
     edited: bool,
-    same: impl Fn() -> Option<T> + Clone + Send + 'static,
+    agreed: Option<Agreed>,
     cx: &mut AsyncApp,
 ) -> bool {
+    let agreed = agreed.map(Arc::new);
     let mut tries = 0;
     loop {
-        let asked = same.clone();
-        let Some(before) = cx.background_executor().spawn(async move { asked() }).await else {
-            return false;
-        };
-        let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
-        let Some(ahead) = ahead else {
+        let Some(ahead) = cx.update(|cx| read_ahead(folders.clone(), cx)) else {
             return true;
         };
-        let mut ahead = ahead.await;
-        let asked = same.clone();
-        let Some(after) = cx.background_executor().spawn(async move { asked() }).await else {
-            return false;
+        let mut ahead = match &agreed {
+            None => ahead.await,
+            Some(agreed) => {
+                let agreed = agreed.clone();
+                let checked = cx.background_executor().spawn(async move {
+                    let before = agreed.now()?;
+                    let mut ahead = ahead.await;
+                    let held = agreed.now()? == before && agreed.holds(&ahead);
+                    ahead.providers.restart_only(agreed.starts.clone());
+                    Some(held.then_some(ahead))
+                });
+                match checked.await {
+                    None => return false,
+                    Some(Some(ahead)) => ahead,
+                    // Touched while they were read.
+                    Some(None) => {
+                        tries += 1;
+                        if tries == MAX_TRIES {
+                            return false;
+                        }
+                        continue;
+                    },
+                }
+            },
         };
-        if before != after {
-            tries += 1;
-            if tries == MAX_TRIES {
-                return false;
-            }
-            continue;
-        }
         ahead.edited = edited;
         // What a host allows, or a file, may have changed meanwhile.
         if cx.update(|cx| lay_over_read(ahead, cx)) {
@@ -234,15 +271,15 @@ impl Global for ChangedByAgent {}
 
 /// Lays every window over the plugins an agent turned on or off, and reads
 /// their files again if it `edited` one; false, with nothing laid, if what was
-/// read is not the `same` the user agreed to.
+/// there is not what was `agreed`.
 #[cfg(any(feature = "acp", feature = "chat"))]
-pub(crate) async fn changed_by_agent<T: PartialEq + Send + 'static>(
+pub(crate) async fn changed_by_agent(
     folders: Folders,
     edited: bool,
-    same: impl Fn() -> Option<T> + Clone + Send + 'static,
+    agreed: Agreed,
     cx: &mut AsyncApp,
 ) -> bool {
-    let laid = lay_again(folders, edited, same, cx).await;
+    let laid = lay_again(folders, edited, Some(agreed), cx).await;
     // The list may have changed all the same.
     cx.update(|cx| cx.set_global(ChangedByAgent));
     laid

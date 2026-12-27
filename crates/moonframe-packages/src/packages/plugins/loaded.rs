@@ -46,6 +46,10 @@ pub enum Source {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Loaded {
     found: BTreeMap<Source, Print>,
+    /// Where each is.
+    at: Vec<(Source, PathBuf)>,
+    /// What each file in them holds, by where it really is.
+    files: BTreeMap<PathBuf, [u8; 32]>,
     rules: Rules,
     /// When each was last touched, and which file it is: an edit undone
     /// again shows here alone.
@@ -57,12 +61,15 @@ impl Loaded {
     /// and they load as they are saved.
     pub fn read(own: &Path, shipped: &[PathBuf]) -> Result<Self, String> {
         let mut found = BTreeMap::new();
+        let mut at = Vec::new();
+        let mut files = BTreeMap::new();
         let mut touched = Sha256::new();
         let mut print = |path: &Path| {
-            let (print, at) =
+            let read =
                 print_at(path, MAX_ENTRIES, MAX_BYTES).map_err(|error| said(path, &error))?;
-            touched.update(at);
-            Ok::<_, String>(print)
+            touched.update(read.touched);
+            files.extend(read.files);
+            Ok::<_, String>(read.print)
         };
         // Those that hold what is read: one can be swapped whole.
         let mut around: Vec<PathBuf> = rules::FILES.map(|file| own.join(file)).into();
@@ -75,17 +82,21 @@ impl Loaded {
                 let folder = entry.folder(own, id);
                 around.extend(folder.parent().map(Path::to_owned));
                 let print = print(&folder)?;
+                at.push((Source::Package(id.clone()), folder));
                 found.insert(Source::Package(id.clone()), print);
             }
         }
         for name in own_code(own)? {
             let print = print(&own.join(&name))?;
+            at.push((Source::Own(name.clone()), own.join(&name)));
             found.insert(Source::Own(name), print);
         }
         for folder in shipped {
             for name in own_code(folder)? {
                 let mut print = print(&folder.join(&name))?;
+                let path = folder.join(&name);
                 let source = Source::App(name);
+                at.push((source.clone(), path));
                 // More than one may bring it.
                 if let Some(under) = found.get(&source) {
                     let both = [under.digest, print.digest].concat();
@@ -104,6 +115,8 @@ impl Loaded {
         }
         Ok(Self {
             found,
+            at,
+            files,
             rules: Rules::read(own)?,
             touched: touched.finalize().into(),
         })
@@ -169,6 +182,35 @@ impl Loaded {
             })
     }
 
+    /// Whether `bytes`, read from `path` to be loaded, are what it holds here;
+    /// none, if nothing was there to read.
+    /// Words, looks and chats' windows are not told.
+    pub fn holds(&self, path: &Path, bytes: Option<&[u8]>) -> bool {
+        let real = path.canonicalize();
+        let known = real.ok().and_then(|real| self.files.get(&real));
+        if let Some(known) = known {
+            return bytes.is_some_and(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)) == *known);
+        }
+        if bytes.is_none() {
+            return true;
+        }
+        let mut names = path.iter().rev().skip(1).map(|name| name.to_string_lossy());
+        let (within, above) = (names.next(), names.next());
+        let within = within.as_deref().unwrap_or_default();
+        within == "locales"
+            || above.is_some_and(|above| above == "mods") && is_chats(within)
+            || path.ends_with("style.luau") && !FOLDERS.contains(&within)
+    }
+
+    /// The folders of `sources`.
+    pub fn folders(&self, sources: &[Source]) -> Vec<PathBuf> {
+        let at = self
+            .at
+            .iter()
+            .filter(|(source, _)| sources.contains(source));
+        at.map(|(_, path)| path.clone()).collect()
+    }
+
     /// What the package `id` holds, if it is on.
     pub fn package(&self, id: &str) -> Option<Print> {
         self.found.get(&Source::Package(id.to_owned())).copied()
@@ -196,15 +238,19 @@ fn own_code(own: &Path) -> Result<Vec<String>, String> {
             let Some(name) = entry.file_name().map(|name| name.to_string_lossy()) else {
                 continue;
             };
-            let chats = ["window-", "saved-"]
-                .iter()
-                .any(|kind| name.starts_with(kind));
-            if folder != "mods" || !chats {
+            if folder != "mods" || !is_chats(&name) {
                 names.push(format!("{folder}/{name}"));
             }
         }
     }
     Ok(names)
+}
+
+/// Whether the mod `name` is a chat's window.
+fn is_chats(name: &str) -> bool {
+    ["window-", "saved-"]
+        .iter()
+        .any(|kind| name.starts_with(kind))
 }
 
 /// What `folder` holds, in order; nothing if it is not there.
@@ -231,17 +277,25 @@ fn said(path: &Path, error: &io::Error) -> String {
 /// print unsure.
 pub(super) fn print(path: &Path) -> Result<Print, String> {
     let read = print_at(path, MAX_ENTRIES, MAX_BYTES);
-    read.map(|(print, _)| print)
+    read.map(|read| read.print)
         .map_err(|error| said(path, &error))
 }
 
-/// With when what is in it was last touched.
-fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<(Print, [u8; 32])> {
+/// What reading one [`Source`] gave.
+struct Read {
+    print: Print,
+    /// When what is in it was last touched.
+    touched: [u8; 32],
+    files: Vec<(PathBuf, [u8; 32])>,
+}
+
+fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<Read> {
     let mut walk = Walk {
         top: path.to_owned(),
         root: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
         hasher: Sha256::new(),
         touched: Sha256::new(),
+        files: Vec::new(),
         sure: true,
         entries,
         bytes,
@@ -251,7 +305,11 @@ fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<(Print, [u8; 
         digest: walk.hasher.finalize().into(),
         sure: walk.sure,
     };
-    Ok((print, walk.touched.finalize().into()))
+    Ok(Read {
+        print,
+        touched: walk.touched.finalize().into(),
+        files: walk.files,
+    })
 }
 
 struct Walk {
@@ -261,6 +319,7 @@ struct Walk {
     root: PathBuf,
     hasher: Sha256,
     touched: Sha256,
+    files: Vec<(PathBuf, [u8; 32])>,
     sure: bool,
     /// How many more names and bytes are read.
     entries: usize,
@@ -294,7 +353,14 @@ impl Walk {
             let mut bytes = Vec::new();
             (fs::File::open(path)?.take(self.bytes)).read_to_end(&mut bytes)?;
             self.bytes -= bytes.len() as u64;
-            part(&mut self.hasher, b"file", &bytes);
+            let digest = Sha256::digest(&bytes);
+            part(&mut self.hasher, b"file", &digest);
+            // Joined with nothing, a path gets a slash at its end.
+            let real = match path.strip_prefix(&self.top) {
+                Ok(inside) if !inside.as_os_str().is_empty() => self.root.join(inside),
+                _ => self.root.clone(),
+            };
+            self.files.push((real, digest.into()));
             return Ok(());
         }
         // What a pipe gives is known only once it is read.
@@ -464,15 +530,39 @@ mod tests {
     }
 
     #[test]
+    fn only_what_was_read_here_may_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str| {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "one").unwrap();
+            path
+        };
+        let (main, mine) = (write("main.luau"), write("mods/a/main.luau"));
+        let loaded = Loaded::read(dir.path(), &[]).unwrap();
+        for path in [&main, &mine] {
+            assert!(loaded.holds(path, Some(b"one")));
+            assert!(!loaded.holds(path, Some(b"two")) && !loaded.holds(path, None));
+        }
+        // One put there since, or in a package put there since.
+        for name in ["components/style.luau", "packages/x/mods/b/main.luau"] {
+            assert!(!loaded.holds(&write(name), Some(b"one")), "{name}");
+        }
+        for name in ["style.luau", "locales/fr.toml", "mods/window-1/main.luau"] {
+            assert!(loaded.holds(&write(name), Some(b"one")), "{name}");
+        }
+    }
+
+    #[test]
     fn a_folder_too_large_to_read_is_never_taken_as_known() {
         let dir = tempfile::tempdir().unwrap();
         for name in ["a", "b", "c"] {
             fs::write(dir.path().join(name), "xxxx").unwrap();
         }
-        assert!(print_at(dir.path(), 4, 13).unwrap().0.sure);
-        assert!(!print_at(dir.path(), 3, 13).unwrap().0.sure);
-        assert!(!print_at(dir.path(), 4, 8).unwrap().0.sure);
-        assert!(!print_at(dir.path(), 4, 10).unwrap().0.sure);
+        assert!(print_at(dir.path(), 4, 13).unwrap().print.sure);
+        assert!(!print_at(dir.path(), 3, 13).unwrap().print.sure);
+        assert!(!print_at(dir.path(), 4, 8).unwrap().print.sure);
+        assert!(!print_at(dir.path(), 4, 10).unwrap().print.sure);
     }
 
     #[test]

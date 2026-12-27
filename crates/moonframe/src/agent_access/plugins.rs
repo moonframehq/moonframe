@@ -10,7 +10,7 @@
 use {
     super::{WAIT, confirmed, may_act, unasked},
     crate::{
-        app::{Chosen, Which, Windows},
+        app::{Chosen, Which, Windows, plugins::Agreed},
         packages::plugins::{Loaded, Managed, Print, Source, managed, named},
         paths::Folders,
         presence,
@@ -84,6 +84,7 @@ fn keep(own: PathBuf, read: Loaded) {
 /// What else loading a plugin would load, that reaches outside the app.
 struct Others {
     now: Loaded,
+    changed: Vec<Source>,
     /// What a question says of it, a line each.
     lines: Vec<String>,
 }
@@ -97,7 +98,7 @@ impl Others {
         drop(before);
         let shipped = reach.folders.shipped();
         let mut lines = Vec::new();
-        for source in changed {
+        for source in changed.clone() {
             match source {
                 Source::Package(id) if id == plugin.id => {},
                 Source::Package(id) => {
@@ -124,7 +125,11 @@ impl Others {
                 },
             }
         }
-        Ok(Self { now, lines })
+        Ok(Self {
+            now,
+            changed,
+            lines,
+        })
     }
 
     /// An error if files changed since, so what the user agreed to is what
@@ -143,18 +148,25 @@ impl Others {
         reach: &Reach,
         plugin: &Managed,
         expected: Option<Print>,
-    ) -> Result<Loaded, String> {
+    ) -> Result<Agreed, String> {
         let now = reach.read()?;
         let folder = plugin.place(&reach.own);
-        match now.only(&plugin.id, (&reach.own, &folder), expected, &self.now) {
-            true => Ok(now),
-            false => Err(MOVED.to_owned()),
+        if !now.only(&plugin.id, (&reach.own, &folder), expected, &self.now) {
+            return Err(MOVED.to_owned());
         }
+        // No other starts again, as none was asked about.
+        let mut starts = now.folders(&self.changed);
+        starts.push(folder);
+        Ok(Agreed {
+            own: reach.own.clone(),
+            shipped: reach.folders.shipped(),
+            files: now,
+            starts,
+        })
     }
 }
 
 /// The app's folders, the one its plugins go in, and the window asked.
-#[derive(Clone)]
 struct Reach {
     folders: Folders,
     own: PathBuf,
@@ -291,8 +303,8 @@ fn turn_on(
         return Err("it changed while the user was asked: try again".to_owned());
     }
     plugin.turn(&reach.own, &shipped, true, &asks)?;
-    let now = others.settled(reach, plugin, Some(expected))?;
-    load(windows, reach, false, now)?;
+    let agreed = others.settled(reach, plugin, Some(expected))?;
+    load(windows, reach, false, agreed)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("{title} is on.\n{wrong}"))
 }
@@ -317,8 +329,8 @@ fn turn_off(
     others.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), false, &[])?;
-    let now = others.settled(reach, plugin, others.now.package(&plugin.id))?;
-    load(windows, reach, false, now)?;
+    let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
+    load(windows, reach, false, agreed)?;
     Ok(format!("{title} is off. It stays installed."))
 }
 
@@ -344,8 +356,8 @@ fn reload(
     }
     others.still(reach)?;
     plugin.allow(&reach.own, &shipped, &asks)?;
-    let now = others.settled(reach, plugin, others.now.package(&plugin.id))?;
-    load(windows, reach, true, now)?;
+    let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
+    load(windows, reach, true, agreed)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("Loaded {title} again.\n{wrong}"))
 }
@@ -368,18 +380,15 @@ fn about(asks: &[String]) -> Result<String, String> {
 
 /// Shows the plugins as they now are in every window, their files read again
 /// too if `edited`, and waits for it. Nothing loads unless what was read is
-/// `now`, which the user agreed to.
-fn load(windows: &Windows, reach: &Reach, edited: bool, now: Loaded) -> Result<(), String> {
-    let reach = reach.clone();
+/// what was `agreed`.
+fn load(windows: &Windows, reach: &Reach, edited: bool, agreed: Agreed) -> Result<(), String> {
+    let folders = reach.folders.clone();
     let (tell, told) = mpsc::channel();
     // Any window will do, should the one asked in have closed.
     windows.on(Which::Front, WAIT, move |_, _, cx| {
         cx.spawn(async move |_, cx| {
-            let folders = reach.folders.clone();
-            let own = reach.own.clone();
-            let expected = now.clone();
-            let same = move || reach.read().ok().filter(|read| read.same(&expected));
-            let loaded = crate::app::plugins::changed_by_agent(folders, edited, same, cx).await;
+            let (own, now) = (agreed.own.clone(), agreed.files.clone());
+            let loaded = crate::app::plugins::changed_by_agent(folders, edited, agreed, cx).await;
             if loaded {
                 keep(own, now);
             }

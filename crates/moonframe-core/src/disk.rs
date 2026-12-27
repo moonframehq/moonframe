@@ -33,6 +33,14 @@ thread_local! {
     static MODE: RefCell<Mode> = const { RefCell::new(Mode::Disk) };
 }
 
+impl Answers {
+    /// What each file read held; none where it could not be read.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = (&Path, Option<&[u8]>)> {
+        let texts = self.texts.iter();
+        texts.map(|(path, text)| (path.as_path(), text.as_deref().ok()))
+    }
+}
+
 /// Back to the disk, however the work ends.
 struct Restore;
 

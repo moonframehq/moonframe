@@ -277,12 +277,18 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
     assert_eq!(told["error"], "the user said no");
     assert!(asked && session.runs(cx));
 
-    // Files that change while they are read are not laid over the window.
+    // Files that are not as agreed are not laid over the window.
     let folders = session.folders.clone();
+    let agreed = crate::app::plugins::Agreed {
+        own: user.to_owned(),
+        shipped: folders.shipped(),
+        files: packages::plugins::Loaded::read(user, &folders.shipped()).unwrap(),
+        starts: Vec::new(),
+    };
     says(&session._dirs[2].path().join("threads"), "return nonsense(");
     let laid = cx.update(|cx| {
         cx.spawn(async move |cx| {
-            crate::app::plugins::changed_by_agent(folders, true, || None::<()>, cx).await
+            crate::app::plugins::changed_by_agent(folders, true, agreed, cx).await
         })
     });
     assert!(!laid.await);

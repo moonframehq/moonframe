@@ -10,9 +10,12 @@ use {
         vm::PreviewCache,
         words::Words,
     },
-    std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
+    std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
     },
 };
 
@@ -66,6 +69,11 @@ impl Described {
 impl ReadAhead {
     pub fn roots(&self) -> &Roots {
         &self.roots
+    }
+
+    /// What each file it will load from held; none where it could not be read.
+    pub fn texts(&self) -> impl Iterator<Item = (&Path, Option<&[u8]>)> {
+        self.answers.texts()
     }
 }
 
