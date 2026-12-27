@@ -17,13 +17,18 @@
 //! `builds` spares the user that. The server is a program of the agent's, so
 //! it asks the running app over a socket. A mod that offers nothing is out of
 //! reach, whatever is asked.
+//!
+//! The app's plugins are managed the same way, by the host: see [`plugins`].
+
+pub(crate) mod plugins;
 
 pub(crate) mod tools;
 
 use {
     crate::{
         app::{Chosen, Which, Windows},
-        paths, presence,
+        paths::{self, Folders},
+        presence,
     },
     gpui_kit::PromptLevel,
     moonframe_core::{AgentOffer, Data, ViewAct, agent_mod},
@@ -126,7 +131,7 @@ pub(crate) fn server(exe: &Path, window: Option<&str>) -> Option<Value> {
 /// Answers agents from now on, on threads of its own. Another run of the
 /// same app that answers them already keeps doing so, such as the one the
 /// user has open while a variant or a picture of it is drawn.
-pub(crate) fn listen(windows: Windows) {
+pub(crate) fn listen(windows: Windows, folders: &Folders) {
     tools::reach(&windows);
     let drawn = windows.clone();
     moonframe_providers::mcp::offer_look(Box::new(move |name| {
@@ -134,7 +139,10 @@ pub(crate) fn listen(windows: Windows) {
         let (text, _) = drawn.on(which, WAIT, move |app, _, cx| app.look_at(&name, cx))?;
         Ok(text)
     }));
+    let folders = folders.clone();
     let start = move || {
+        // Before any agent can change it.
+        plugins::loaded(&folders);
         if socket::answers(&address()) {
             tracing::info!("another run of this app answers its agents");
             return;
@@ -225,12 +233,18 @@ fn answer(windows: &Windows, line: &str) -> Value {
     if let Some(told) = tools::answer(windows, line, key) {
         return told.unwrap_or_else(|error| json!({ "error": error }));
     }
-    let asked = asker(line, key).and_then(|who| {
-        let asked = serde_json::from_str::<Asked>(line).map_err(|error| error.to_string())?;
-        Ok((who, asked))
-    });
-    let told = asked.and_then(|(who, asked)| match asked {
+    match asker(line, key) {
+        Ok(who) => answer_to(windows, who, line),
+        Err(error) => json!({ "error": error }),
+    }
+}
+
+/// [`answer`], to the agent `who`, as its pass proved.
+pub(crate) fn answer_to(windows: &Windows, who: String, line: &str) -> Value {
+    let asked = serde_json::from_str::<Asked>(line).map_err(|error| error.to_string());
+    let told = asked.and_then(|asked| match asked {
         Asked::Look { name: None } => offers(windows),
+        Asked::Look { name: Some(name) } if name == plugins::NAME => plugins::look(windows),
         Asked::Look { name: Some(name) } => look(windows, Which::Showing(name.clone()), name),
         Asked::Act(asked) => act(windows, &who, asked),
         Asked::Appear(asked) => presence::pick(
@@ -239,6 +253,9 @@ fn answer(windows: &Windows, line: &str) -> Value {
             asked.color.as_deref(),
             asked.cursor.as_deref(),
         ),
+        Asked::Run(asked) if asked.name.as_deref() == Some(plugins::NAME) => {
+            plugins::run(windows, &who, &asked.command, asked.value.as_deref())
+        },
         Asked::Run(asked) => {
             let of = asked.name.clone();
             let of = of.unwrap_or_else(|| moonframe_core::SHELL.to_owned());
@@ -254,10 +271,12 @@ fn answer(windows: &Windows, line: &str) -> Value {
 /// What every mod offers, in words.
 fn offers(windows: &Windows) -> Result<String, String> {
     let (offers, _) = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.agent_offers()))?;
-    if offers.is_empty() {
+    let mut parts: Vec<String> = offers.iter().map(described).collect();
+    parts.extend(plugins::offer(windows));
+    if parts.is_empty() {
         return Ok("This app offers agents nothing to manage.".to_owned());
     }
-    Ok(offers.iter().map(described).collect::<Vec<_>>().join("\n"))
+    Ok(parts.join("\n"))
 }
 
 fn described(offer: &AgentOffer) -> String {
@@ -480,7 +499,7 @@ fn confirmed(
     if question.chars().count() > MAX_QUESTION || detail.chars().count() > 2 * MAX_QUESTION {
         return Err("too long to show the user: pass something shorter".to_owned());
     }
-    let question = question.to_owned();
+    let (question, detail) = (folded(question, 30), folded(&detail, 34));
     let (tell, told) = mpsc::channel();
     let _asking = Asking::begin();
     windows.on(Which::At(window), WAIT, move |_, window, cx| {
@@ -497,6 +516,40 @@ fn confirmed(
     }
     *refused = Some(Instant::now());
     Err("the user said no".to_owned())
+}
+
+/// `text` in lines of at most `most` characters where the dialog, gpui's own
+/// on Linux, would cut a longer one off: nobody agrees to what they can't
+/// read. The others wrap it themselves.
+fn folded(text: &str, most: usize) -> String {
+    if cfg!(target_os = "linux") {
+        fold(text, most)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn fold(text: &str, most: usize) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let mut now = String::new();
+        for word in line.split_whitespace() {
+            let mut word: Vec<char> = word.chars().collect();
+            let used = now.chars().count();
+            if used > 0 && used + 1 + word.len() > most {
+                lines.push(std::mem::take(&mut now));
+            } else if used > 0 {
+                now.push(' ');
+            }
+            // A word longer than a line, such as an address.
+            while word.len() > most {
+                lines.push(word.drain(..most).collect());
+            }
+            now.extend(word);
+        }
+        lines.push(now);
+    }
+    lines.join("\n")
 }
 
 /// `moonframe mcp app --socket PATH [--window NAME --pass-file FILE]`: the
@@ -545,7 +598,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "look",
-            "description": "What you can manage in the desktop app you run in, when the user asks for something in the app itself (its chats, panels, or the window beside you) or you want to see what they see. Without `mod`: each part of the app that lets you, its commands, and how it is now. With `mod`: what that part shows, one element a line, each with a [ref] for `act`.",
+            "description": "What you can manage in the desktop app you run in, when the user asks for something in the app itself (its chats, panels, plugins, or the window beside you) or you want to see what they see. Without `mod`: each part of the app that lets you, its commands, and how it is now. With `mod`: what that part shows, one element a line, each with a [ref] for `act`.",
             "inputSchema": { "type": "object", "properties": { "mod": text("The part to look at, as the list names it") } },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
@@ -615,6 +668,19 @@ mod tests {
         // One that names nobody is nobody, whom any hold holds.
         assert_eq!(who(json!({ "tool": "look" })).unwrap(), "");
         assert!(asker("nonsense", key).is_err());
+    }
+
+    #[test]
+    fn a_question_is_folded_with_nothing_lost() {
+        let text = "weather: web requests to api.open-meteo.com\n\nWith: averyveryverylongword";
+        let folded = fold(text, 16);
+        assert!(
+            folded.lines().all(|line| line.chars().count() <= 16),
+            "{folded}"
+        );
+        let words = |text: &str| text.split_whitespace().collect::<String>();
+        assert_eq!(words(&folded), words(text));
+        assert_eq!(fold("one two", 16), "one two");
     }
 
     #[test]

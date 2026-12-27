@@ -23,14 +23,19 @@ use {
 // keep-sorted start
 mod bundled;
 mod icon;
+mod loaded;
+mod managed;
 mod on;
 mod rivals;
+mod rules;
 // keep-sorted end
 
 pub(crate) use on::{layers, named, turn};
 pub use {
     bundled::bundled,
     icon::OwnIcon,
+    loaded::{Loaded, Print, Source},
+    managed::{Agreed, Managed, Parts, managed, pick},
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
 };

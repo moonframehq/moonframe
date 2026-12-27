@@ -1,7 +1,10 @@
 //! The Plugins window's place in the app: opening it, and laying the app
 //! over again once a plugin came, went, or was turned on or off.
 
-use {super::*, moonframe_core::ReadAhead, moonframe_providers::Discovery};
+use {
+    super::*, crate::packages::plugins::Loaded, moonframe_core::ReadAhead,
+    moonframe_providers::Discovery,
+};
 
 /// The window that holds the plugins: their own, or the app's Settings.
 #[cfg(not(feature = "connections"))]
@@ -204,16 +207,177 @@ pub(crate) fn chat_title(name: &str, cx: &App) -> Option<String> {
 /// packages changed. An installed app watches no files, so the Plugins
 /// window says when they did.
 pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
-    loop {
-        let ahead = cx.update(|cx| read_ahead(folders.clone(), cx));
-        let Some(ahead) = ahead else {
-            return;
+    // What agents may load without a question is told by what loads here.
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    {
+        let folders = folders.clone();
+        cx.background_executor()
+            .spawn(async move { crate::agent_access::plugins::switched(&folders) })
+            .await;
+    }
+    lay_again(folders, false, None, cx).await;
+}
+
+/// How often files touched while they are read are read again.
+const MAX_TRIES: usize = 5;
+
+/// What the user agreed that an agent has the app load.
+#[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
+pub(crate) struct Agreed {
+    pub(crate) own: PathBuf,
+    pub(crate) shipped: Vec<PathBuf>,
+    pub(crate) files: Loaded,
+    /// The folders whose providers may start again.
+    pub(crate) starts: Vec<PathBuf>,
+}
+
+impl Agreed {
+    /// The files as they are, if that is as agreed.
+    fn now(&self) -> Option<Loaded> {
+        let now = Loaded::read(&self.own, &self.shipped).ok()?;
+        now.same(&self.files).then_some(now)
+    }
+
+    /// Whether what was read `ahead` is what was agreed to, byte for byte.
+    fn holds(&self, ahead: &Ahead) -> bool {
+        // Windows opened from elsewhere are watched, and load as their files
+        // are saved, whatever an agent asks.
+        let holds = |roots: &Roots, path: &Path, text: Option<&[u8]>| {
+            let mut entries = roots.external_entries().values();
+            let alone = entries.any(|entry| entry.loads_from(path));
+            self.files.holds(path, text, alone)
         };
-        let ahead = ahead.await;
+        let windows = ahead
+            .windows
+            .iter()
+            .all(|(_, files)| (files.texts()).all(|(path, text)| holds(files.roots(), path, text)));
+        let found = &ahead.providers;
+        windows && (found.texts()).all(|(path, text)| holds(found.roots(), path, Some(text)))
+    }
+}
+
+/// [`packages_changed`], over the same layers too if a package was `edited`.
+/// With what was `agreed`, nothing else is laid: where it is not what is
+/// there, this lays nothing and is false.
+async fn lay_again(
+    folders: Folders,
+    edited: bool,
+    agreed: Option<Agreed>,
+    cx: &mut AsyncApp,
+) -> bool {
+    let agreed = agreed.map(Arc::new);
+    let mut tries = 0;
+    loop {
+        let Some(ahead) = cx.update(|cx| read_ahead(folders.clone(), cx)) else {
+            return true;
+        };
+        let mut ahead = match &agreed {
+            None => ahead.await,
+            Some(agreed) => {
+                let agreed = agreed.clone();
+                let checked = cx.background_executor().spawn(async move {
+                    let before = agreed.now()?;
+                    let mut ahead = ahead.await;
+                    let held = agreed.now()? == before && agreed.holds(&ahead);
+                    ahead.providers.restart_only(agreed.starts.clone());
+                    Some(held.then_some(ahead))
+                });
+                match checked.await {
+                    None => return false,
+                    Some(Some(ahead)) => ahead,
+                    // Touched while they were read.
+                    Some(None) => {
+                        tries += 1;
+                        if tries == MAX_TRIES {
+                            return false;
+                        }
+                        continue;
+                    },
+                }
+            },
+        };
+        ahead.edited = edited;
         // What a host allows, or a file, may have changed meanwhile.
         if cx.update(|cx| lay_over_read(ahead, cx)) {
-            return;
+            return true;
         }
+    }
+}
+
+/// An agent changed the plugins: an open Plugins window reads them again.
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) struct ChangedByAgent;
+
+#[cfg(any(feature = "acp", feature = "chat"))]
+impl Global for ChangedByAgent {}
+
+/// Lays every window over the plugins an agent turned on or off, and reads
+/// their files again if it `edited` one; false, with nothing laid, if what was
+/// there is not what was `agreed`.
+#[cfg(any(feature = "acp", feature = "chat"))]
+pub(crate) async fn changed_by_agent(
+    folders: Folders,
+    edited: bool,
+    agreed: Agreed,
+    cx: &mut AsyncApp,
+) -> bool {
+    let laid = lay_again(folders, edited, Some(agreed), cx).await;
+    // The list may have changed all the same.
+    cx.update(|cx| cx.set_global(ChangedByAgent));
+    laid
+}
+
+#[cfg(any(feature = "acp", feature = "chat"))]
+impl MoonframeApp {
+    /// The folders the app's plugins are in, if its shell lets agents manage
+    /// them. A sealed app has none.
+    pub(crate) fn agent_plugins(&self) -> Option<Folders> {
+        let may = !cfg!(feature = "sealed") && self.workspace.agents_manage_plugins();
+        may.then(|| self.folders.clone())
+    }
+
+    /// The folders this window is laid over now.
+    pub(crate) fn layer_folders(&self) -> Vec<PathBuf> {
+        let layers = self.workspace.roots().layers();
+        layers.map(Path::to_owned).collect()
+    }
+
+    /// What is wrong with the `parts` of a plugin, and with the app's styles
+    /// and words, which every plugin adds to; and whether a provider of its is
+    /// still starting, so more may come.
+    pub(crate) fn problems_of(
+        &self,
+        parts: &packages::plugins::Parts,
+        cx: &App,
+    ) -> (Vec<String>, bool) {
+        let of = |name: &str| name.split(['#', '/']).next().unwrap_or(name).to_owned();
+        let mut problems: Vec<String> = (self.workspace.problems().into_iter())
+            .filter(|(name, _)| {
+                parts.mods.contains(&of(name))
+                    || parts.components.iter().any(|one| one == name)
+                    || ["style", "locales"].contains(name)
+            })
+            .map(|(name, problem)| format!("{name}: {problem}"))
+            .collect();
+        let hub = self.hub.read(cx);
+        let mut starting = false;
+        for name in &parts.providers {
+            let state = hub.run_states.get(name);
+            let field = |field: &str| match state.and_then(|state| state.get(field)) {
+                Some(Data::String(text)) => Some(text.to_string()),
+                _ => None,
+            };
+            match field("state").as_deref() {
+                Some("starting" | "restarting") => starting = true,
+                Some("stopped") => {
+                    let why = field("why").unwrap_or_else(|| "stopped".to_owned());
+                    let reason = field("reason").unwrap_or_default();
+                    problems.push(format!("provider {name} {why}: {reason}"));
+                },
+                _ => {},
+            }
+        }
+        (problems, starting)
     }
 }
 
@@ -222,6 +386,8 @@ pub(crate) struct Ahead {
     windows: Vec<(WeakEntity<MoonframeApp>, ReadAhead)>,
     /// Every window shares the providers.
     providers: Discovery,
+    /// Files changed in layers that stay: they load again all the same.
+    edited: bool,
 }
 
 pub(crate) fn read_ahead(folders: Folders, cx: &mut App) -> Option<Task<Ahead>> {
@@ -244,6 +410,7 @@ pub(crate) fn read_ahead(folders: Folders, cx: &mut App) -> Option<Task<Ahead>> 
         let base = folders.roots();
         let roots = |layers: Option<Roots>| entries.apply(layers.unwrap_or_else(|| base.clone()));
         Ahead {
+            edited: false,
             providers: find(roots(layers)),
             windows: readers
                 .into_iter()
@@ -271,7 +438,7 @@ pub(crate) fn lay_over_read(ahead: Ahead, cx: &mut App) -> bool {
         if !allowed(files.roots()) {
             return false;
         }
-        if files.roots() != workspace.roots() {
+        if ahead.edited || files.roots() != workspace.roots() {
             if !workspace.is_current(&files) {
                 return false;
             }
