@@ -15,6 +15,11 @@ on:
     branches: [main]
   # `just release`: main's HEAD by hand.
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full commit SHA of main's HEAD, the commit to release
+        required: true
+        type: string
 
 permissions: {}
 
@@ -66,8 +71,13 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}
         run: |
           set -euo pipefail
+          if [[ "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "::error::main moved on to $GITHUB_SHA: run just release again"
+            exit 1
+          fi
           python3 -B scripts/ci/release_plan.py | tee -a "$GITHUB_OUTPUT"
           number=$(scripts/release/release-number.sh "$GITHUB_SHA")
           echo "number=$number" | tee -a "$GITHUB_OUTPUT"
