@@ -11,6 +11,9 @@ mod activity_dispatch_bench;
 mod agent_chat;
 #[cfg(feature = "agent-map")]
 mod agent_map;
+// A sealed app has no plugins to manage.
+#[cfg(all(any(feature = "acp", feature = "chat"), not(feature = "sealed")))]
+mod agent_plugins;
 #[cfg(any(feature = "acp", feature = "chat"))]
 mod agent_presence;
 #[cfg(any(feature = "acp", feature = "chat"))]

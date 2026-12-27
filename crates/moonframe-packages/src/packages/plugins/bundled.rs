@@ -10,6 +10,7 @@ use {
             writers_over,
         },
         DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
+        loaded::{Print, print},
     },
     moonframe_core::Miniature,
     std::{
@@ -31,7 +32,8 @@ pub fn bundled(folders: &[PathBuf]) -> Vec<Listing> {
     found
 }
 
-fn read_listing(folder: &Path) -> Option<Listing> {
+/// What the plugin in `folder` says of itself.
+pub(super) fn read_listing(folder: &Path) -> Option<Listing> {
     if !folder.is_dir() {
         return None;
     }
@@ -165,6 +167,15 @@ pub(super) fn install(
 /// manifests to canonical paths resolved against `source`, so a plugin copied
 /// from a checkout (like Weather's `../../../../../crates/moonframe-provider`)
 /// still builds from `own/packages/bundled/<name>`.
+/// What the plugin in `source` is once copied, told by a copy of its own.
+pub(super) fn copied(source: &Path) -> Result<Print, String> {
+    let copy = tempfile::tempdir().map_err(|error| error.to_string())?;
+    copy_plugin(source, copy.path())
+        .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
+    resolve_cargo_paths(source, copy.path())?;
+    print(copy.path())
+}
+
 fn resolve_cargo_paths(source: &Path, copied: &Path) -> Result<(), String> {
     let Ok(providers) = fs::read_dir(copied.join("providers")) else {
         return Ok(());

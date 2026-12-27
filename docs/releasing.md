@@ -66,7 +66,8 @@ Moonframe's workflow:
    tests on ARM Linux and Windows (`checks-slow`) and the products' own take
    most of an hour, so only the products wait for those. Moonframe can ship from
    a commit where one of them fails: `main` turns red, and the fix is the next
-   release. When CI failed, or a newer merge took its place, the run
+   release. CI takes `main`'s commits one at a time up to that job, and those
+   slow tests run beside the next commit's. When CI failed, or a newer merge took its place, the run
    cancels itself, and the next one ships both (CI that passes only when re-run
    is released by the next merge, or `just release`);
 4. signs the app with the Developer ID, notarizes and staples it, and builds

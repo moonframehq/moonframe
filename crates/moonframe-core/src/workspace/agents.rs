@@ -44,6 +44,14 @@ impl Workspace {
         self.mod_windows.keys().map(String::as_str)
     }
 
+    /// Whether agents may manage the app's plugins, which only the shell
+    /// says (`agents.plugins`): any other mod could be a plugin.
+    pub fn agents_manage_plugins(&self) -> bool {
+        self.offering(SHELL)
+            .and_then(Module::agents)
+            .is_some_and(|agents| agents.plugins)
+    }
+
     /// What each mod offers agents now, the shell first.
     pub fn agent_offers(&self) -> Vec<AgentOffer> {
         let shown = self.shown();
