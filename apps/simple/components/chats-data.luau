@@ -3,8 +3,11 @@
 -- a component with no look: `local chats: any = chats_data {}`.
 
 export type Chat = {
-	-- `simple:<id>`, or `<app>:<session>` of another app's.
+	-- `simple:<id>`, or `<app>:<session>` of another app's, or
+	-- `<app>@<computer>:<session>` where that was had on another computer.
 	id: string,
+	session: string?,
+	computer: string?,
 	app: string,
 	name: string,
 	title: string,
@@ -15,6 +18,8 @@ export type Chat = {
 	unread: boolean?,
 	working: boolean?,
 	gone: boolean?,
+	-- The computer it was had on, if that is another.
+	host: string?,
 	window: number?,
 	before: string?,
 	found: string?,
