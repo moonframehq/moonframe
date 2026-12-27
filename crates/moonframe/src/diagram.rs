@@ -10,9 +10,9 @@
 //! Props ([`read`]): `mermaid` or `dot` text, `shapes` and `links` (an
 //! editor's document, every shape placed) or `document` (nodes, edges,
 //! groups, a sequence's messages and notes, laid out when unplaced), `mode`, `tool`,
-//! `selected`, `highlight`, `camera`, `scroll`. Messages ([`tell`]):
+//! `selected`, `highlight`, `pins`, `pinned`, `camera`, `scroll`. Messages ([`tell`]):
 //! `selected`, `moved`, `resized`, `created`, `connected`, `deleted`,
-//! `edited`, `opened`, `zoom`, `tool`, the names the Luau `diagram`
+//! `edited`, `opened`, `zoom`, `tool`, `pin`, `spots`, the names the Luau `diagram`
 //! component sends, so a mod can use either.
 
 // keep-sorted start
@@ -29,6 +29,9 @@ mod fit_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod host_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod pin_tests;
 mod read;
 mod tell;
 // keep-sorted end
@@ -157,6 +160,7 @@ impl HostView for DiagramHost {
                 view.set_selected(props.selected, cx);
             }
             view.set_highlight(props.highlight, cx);
+            view.set_pins(props.pins, props.pinned, cx);
             view.set_scroll_needs_focus(props.scroll_needs_focus);
             match camera.map(|(_, ask)| ask) {
                 // The waiting document is the one to fit, after render
