@@ -27,7 +27,12 @@ use {
 
 /// The guarded mod, and where the shell shows it: the same code as an
 /// instance of its own, with a state of its own. Nothing within it counts.
-const PAGES: [&str; 2] = ["schedules", "schedules#shown"];
+const PAGES: &[&str] = &[
+    // keep-sorted start
+    "schedules",
+    "schedules#shown",
+    // keep-sorted end
+];
 
 pub(super) fn is_page(from: &str) -> bool {
     PAGES.contains(&from)
