@@ -12,6 +12,11 @@ impl ConnectionsPage {
     ) -> Div {
         let listed = self.listed.as_deref().unwrap_or_default();
         let nothing = content.is_none() && available(listed).next().is_none();
+        let problem = self.problem.as_ref().and_then(|(failed, why)| {
+            available(listed)
+                .any(|(key, _)| key == *failed)
+                .then(|| why.clone())
+        });
         let rows = available(listed)
             .enumerate()
             .map(|(index, (key, connection))| self.offered(index, key, connection, cx));
@@ -63,7 +68,7 @@ impl ConnectionsPage {
                         .children(rows),
                 )
             })
-            .when_some(self.problem.clone(), |page, problem| {
+            .when_some(problem, |page, problem| {
                 page.child(
                     div()
                         .debug_selector(|| "connection-problem".to_owned())

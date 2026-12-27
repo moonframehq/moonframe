@@ -162,7 +162,17 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     until(cx, "what changed under Add", |cx| {
         cx.debug_bounds("connection-1").is_some()
     });
-    // So does what changed while another app was in front.
+    // What could not be added is no trouble of the one that shows, though
+    // it fails only once Add is left.
+    assert!(cx.debug_bounds("connection-problem").is_none());
+    click(cx, "add-connection");
+    click(cx, "offered-0");
+    cx.simulate_keystrokes("escape");
+    until(cx, "asking again", |_| server.asked().len() == 4);
+    answered(cx);
+    assert!(cx.debug_bounds("reader-0").is_some());
+    assert!(cx.debug_bounds("connection-problem").is_none());
+    // What changed while another app was in front shows too.
     cx.deactivate_window();
     server.elsewhere.lock().unwrap().push("third");
     cx.update(|window, _| window.activate_window());

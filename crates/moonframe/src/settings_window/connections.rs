@@ -45,8 +45,8 @@ pub(super) struct ConnectionsPage {
     busy: bool,
     /// Asks whether to disconnect the selected one.
     confirm: bool,
-    /// Why the last act failed.
-    problem: Option<String>,
+    /// Why the last act failed, and on which.
+    problem: Option<(Key, String)>,
 }
 
 impl ConnectionsPage {
@@ -74,6 +74,13 @@ impl ConnectionsPage {
             confirm: false,
             problem: None,
         }
+    }
+
+    /// The list or Add takes the window: what failed before is over, and what
+    /// each connection is may have changed.
+    pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
+        self.problem = None;
+        self.read(cx);
     }
 
     /// Asks every service, on a thread, as any may take its time. The window
@@ -150,13 +157,15 @@ impl ConnectionsPage {
         self.confirm = false;
         self.problem = None;
         let connections = self.connections.clone();
+        let key = (service.clone(), id.clone());
         self.on_thread(
             move || connections.act(&service, &id, act),
-            |this, done, cx| {
+            move |this, done, cx| {
                 this.busy = false;
                 this.problem = done
                     .unwrap_or_else(|| Err("it stopped before it was done".to_owned()))
-                    .err();
+                    .err()
+                    .map(|why| (key, why));
                 // A service that says nothing of its change shows it too.
                 this.read(cx);
             },
@@ -384,7 +393,10 @@ impl ConnectionsPage {
     fn trouble(&self, connection: &Connection) -> Option<String> {
         match &connection.state {
             State::Failed(why) => Some(why.clone()),
-            _ => self.problem.clone(),
+            _ => {
+                let (key, why) = self.problem.as_ref()?;
+                (self.selected.as_ref() == Some(key)).then(|| why.clone())
+            },
         }
     }
 

@@ -221,7 +221,7 @@ impl SettingsWindow {
             Page::Add => {
                 self.hide_plugins(cx);
                 self.focus.focus(window, cx);
-                self.connections.update(cx, ConnectionsPage::read);
+                self.connections.update(cx, ConnectionsPage::enter);
                 if self.adds(cx) {
                     self.enter(ADD.into(), window, cx);
                 }
@@ -234,7 +234,7 @@ impl SettingsWindow {
             Page::Connections => {
                 self.hide_plugins(cx);
                 self.focus.focus(window, cx);
-                self.connections.update(cx, ConnectionsPage::read);
+                self.connections.update(cx, ConnectionsPage::enter);
             },
             Page::Plugins => {
                 let plugins = self.plugins(window, cx);
