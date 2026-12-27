@@ -33,6 +33,8 @@ pub(crate) enum App {
 }
 
 impl App {
+    pub(crate) const ALL: &[Self] = &[Self::Claude, Self::Codex, Self::Pi];
+
     /// Its name for the `chat` and `past` providers, and for the user.
     pub(crate) fn id(self) -> &'static str {
         match self {

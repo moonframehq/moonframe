@@ -2,9 +2,9 @@
 //! worked, and which one started it, out of the logs Claude Code, Codex and Pi
 //! keep. It is what `ui.agent_map` draws.
 //!
-//! `{ look = true, days? }` answers `{ runs = { board, sessions } }`, `board`
-//! being JSON text in parts, as the map's `data` takes it. From then on, once
-//! a log changed, the mod hears `{ runs_stale = n }`, one time, until it looks
+//! `{ look = true, days? }` answers `{ runs = { board, sessions, hosts } }`:
+//! `board` is JSON text in parts, as the map's `data` takes it, and `hosts`
+//! how many computers the sessions ran on. From then on, once a log changed, the mod hears `{ runs_stale = n }`, one time, until it looks
 //! again: a map no one sees asks nothing, and so costs nothing. `{ look =
 //! false }` ends that.
 //!
@@ -12,12 +12,16 @@
 //! readers` are answered and nothing is published but `{ available }`. Nothing
 //! read is written anywhere, and the logs are never changed.
 //!
+//! Sessions on the user's other computers come from Sheprd (`peers`), which
+//! keeps their traces: they are told once it answers, as a change is.
+//!
 //! Logs are read on threads of their own, whole the first time and after that
 //! only what was added.
 
 // keep-sorted start
 mod board;
 mod logs;
+mod peers;
 mod project;
 mod turns;
 mod watch;
@@ -27,6 +31,7 @@ use {
     logs::Logs,
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, Origin, from_json, to_json},
+    peers::{Peer, Peers},
     serde_json::{Value, json},
     std::{
         sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -42,8 +47,9 @@ const MOST_DAYS: i64 = 30;
 /// The least time between two notes that something changed: an agent at work
 /// writes many lines a second.
 const REST: Duration = Duration::from_secs(3);
-/// With a session at work, the map is told it is stale this often even when
-/// nothing is written, so one that was cut off shows as ended.
+/// With a session at work, or others on other computers, the map is told it
+/// is stale this often even when nothing is written here: one that was cut off
+/// shows as ended, and Sheprd is asked again.
 const WORKING: Duration = Duration::from_secs(120);
 /// The longest string of a board: views take 1 MiB in one.
 const PART: usize = 900 << 10;
@@ -65,6 +71,8 @@ enum Heard {
         origin: Origin,
         from: String,
     },
+    /// What Sheprd knows of the other computers, if it can tell.
+    Peers(Option<Vec<Peer>>),
     Stop,
 }
 
@@ -83,7 +91,7 @@ impl Native for Runs {
         host.publish_json(&json!({ "available": true }));
         thread::Builder::new()
             .name("runs".to_owned())
-            .spawn(move || serve(&host, &heard, changes, Logs::new(&home)))
+            .spawn(move || serve(&host, &heard, changes, Logs::new(&home), Peers::sheprd()))
             .map_err(|error| error.to_string())?;
         self.inbox = Some(inbox);
         Ok(())
@@ -147,7 +155,13 @@ struct Looker {
     told: bool,
 }
 
-fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut logs: Logs) {
+fn serve(
+    host: &Handle,
+    heard: &Receiver<Heard>,
+    changes: Sender<Heard>,
+    mut logs: Logs,
+    mut peers: Peers,
+) {
     // Watched only once someone looked.
     let mut watch: Option<Watch> = None;
     let mut lookers: Vec<Looker> = Vec::new();
@@ -159,7 +173,7 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
     loop {
         let waits = due.or_else(|| {
             let waiting = lookers.iter().any(|looker| !looker.told);
-            (working && waiting).then(|| looked + WORKING)
+            ((working || peers.any()) && waiting).then(|| looked + WORKING)
         });
         let next = match waits {
             Some(at) => match heard.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -179,6 +193,12 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
                     due = Some(Instant::now().max(looked + REST));
                 }
             },
+            Some(Heard::Peers(answer)) => {
+                let news = peers.hear(answer, now());
+                if news && lookers.iter().any(|looker| !looker.told) {
+                    due = Some(Instant::now());
+                }
+            },
             Some(Heard::Leave { origin, from }) => {
                 lookers.retain(|looker| looker.name != from || looker.origin != origin);
             },
@@ -192,7 +212,7 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
                 }
                 let now = now();
                 logs.read(now - days * 86_400_000);
-                let made = board::write(&logs, now, days);
+                let made = board::write(&logs, &peers, now, days);
                 working = made.working;
                 looked = Instant::now();
                 lookers.retain(|looker| looker.name != from || looker.origin != origin);
@@ -201,13 +221,18 @@ fn serve(host: &Handle, heard: &Receiver<Heard>, changes: Sender<Heard>, mut log
                     tell(host, &mut lookers, &mut stale);
                 }
                 let parts = parts(&made.text);
-                let told = json!({ "runs": { "board": parts, "sessions": made.sessions } });
+                let told = json!({ "runs": {
+                    "board": parts,
+                    "sessions": made.sessions,
+                    "hosts": made.hosts,
+                } });
                 send(host, origin, &from, &told);
                 lookers.push(Looker {
                     origin,
                     name: from,
                     told: false,
                 });
+                peers.look(days, &changes);
             },
             // It is time to tell.
             None => {
