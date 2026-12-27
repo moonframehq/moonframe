@@ -91,11 +91,10 @@ class ReleasePlan(unittest.TestCase):
         self.assertFalse(set(names) & {"apps", *PRODUCTS})
         self.assertFalse([name for name in names if "." in name])
 
-    def test_bundled_apps_that_are_not_out_are_released_again(self):
+    def test_bundled_apps_that_are_not_out_release_no_moonframe(self):
         tags = ["apps-v1.11.42" if tag.startswith("apps-v") else tag for tag in self.tags]
         changed = {"apps-v1.11.42": ["crates/moonframe/src/lib.rs"]}
-        # On the Moonframe that is out, not with one more: they may only still
-        # be on their way when the next merge lands.
+        # They may only still be on their way when the next merge lands.
         self.assertEqual(releases(tags, lambda tag: changed.get(tag, [])), (False, [], []))
         self.assertEqual(without_apps(tags), "v1.11.43")
         self.assertIsNone(without_apps(self.tags))
@@ -249,13 +248,16 @@ class Workflow(unittest.TestCase):
         self.assertIn("needs.moonframe-gate.outputs.released == 'true'", call)
         # Made of what that release published, with no credential within reach.
         check, package = self.job(self.BUNDLED, "check"), self.job(self.BUNDLED, "package")
-        self.assertIn("release_plan.py apps |", check)
-        self.assertIn("ref: ${{ needs.check.outputs.sha }}", package)
+        self.assertIn("release_plan.py apps)", check)
         self.assertIn('released-app.sh package-all dist "$TAG"', package)
         for job in (check, package):
             self.assertNotRegex(job, r"environment:|secrets\.|: write")
-        # Attested by the run that made them, which may be a later commit's.
-        self.assertIn('--source-digest "$GITHUB_SHA"', self.job(self.PUBLISH_APPS, "publish"))
+        # And of that release's commit, the run's own, as what is attested says.
+        self.assertIn('^{commit}")" == "$GITHUB_SHA"', check)
+        for job in (check, package):
+            self.assertIn("ref: ${{ github.sha }}", job)
+        self.assertIn("sha: ${{ github.sha }}", self.job(self.BUNDLED, "publish"))
+        self.assertIn('--source-digest "$RELEASE_SHA"', self.job(self.PUBLISH_APPS, "publish"))
 
     def test_one_app_or_product_waits_for_none_of_moonframes_release(self):
         self.assertNotRegex(self.RELEASE, r"uses: \S+/release-")

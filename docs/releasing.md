@@ -93,8 +93,8 @@ When a run fails, re-run its failed jobs, unless a newer release is out: an
 older one never replaces it, and stays a beta. One that is out but could not be
 promoted, after three tries, is promoted by hand: `gh release edit TAG
 --prerelease=false --latest` (`--latest=false` for an app or a product). The next merge also releases
-whatever is not in production yet: bundled apps that failed, on the same
-Moonframe and at its version. `just release`, on an up-to-date, clean checkout
+whatever is not in production yet, but for the bundled apps: re-run the failed
+jobs of their `release-apps.yml` run, or let the next Moonframe bring them. `just release`, on an up-to-date, clean checkout
 of `main`, starts a new run for its HEAD.
 
 Only the signing, attesting and publishing jobs enter the `release`

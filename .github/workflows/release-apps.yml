@@ -49,7 +49,6 @@ jobs:
     outputs:
       apps: ${{ steps.plan.outputs.apps }}
       framework: ${{ steps.plan.outputs.framework }}
-      bundled: ${{ steps.plan.outputs.bundled }}
       products: ${{ steps.plan.outputs.products }}
       number: ${{ steps.plan.outputs.number }}
       version: ${{ steps.plan.outputs.version }}
@@ -133,14 +132,10 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: scripts/release/wait-for-moonframe.sh "$NUMBER" "$VERSION" | tee -a "$GITHUB_OUTPUT"
 
-  # Without a new Moonframe, those of the last one that did not make it.
   bundled:
     name: Release the bundled apps
-    needs: [plan, moonframe-gate]
-    if: >-
-      !cancelled() && needs.plan.outputs.bundled == 'true' &&
-      (needs.moonframe-gate.outputs.released == 'true' ||
-       needs.plan.outputs.framework == 'false' && needs.moonframe-gate.result == 'skipped')
+    needs: moonframe-gate
+    if: needs.moonframe-gate.outputs.released == 'true'
     permissions:
       contents: write # publish the release
       id-token: write

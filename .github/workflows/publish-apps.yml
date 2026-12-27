@@ -8,7 +8,7 @@ on:
   workflow_call:
     inputs:
       sha:
-        description: Exact main commit to release, this run's or an earlier one
+        description: Exact main commit to release
         type: string
         required: true
       version:
@@ -357,7 +357,7 @@ jobs:
           cut -c 67- SHA256SUMS | tr '\n' '\0' | xargs -0 -P 8 -I '{}' \
             gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" --custom-trusted-root "$root" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-apps.yml" \
-              --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
+              --source-ref refs/heads/main --source-digest "$RELEASE_SHA"
       # Never the latest: that stays Moonframe's, which its updates read.
       - name: Create the tag and a draft release
         run: |

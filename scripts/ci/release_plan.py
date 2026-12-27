@@ -6,11 +6,10 @@ production counts: one that failed halfway leaves a tag, a draft or a beta, and
 what it held is still to ship. A HEAD that a later release holds has nothing
 left to.
 
-    release_plan.py         `framework=true|false`, `bundled=true|false` for
-                            all the apps on it, `apps=[...]` and
+    release_plan.py         `framework=true|false`, `apps=[...]` and
                             `products=[...]`, for GITHUB_OUTPUT
-    release_plan.py apps    `due=true|false`, whether the apps of the newest
-                            Moonframe are still to release, and its `tag=`
+    release_plan.py apps    the newest Moonframe's tag, when the apps bundled
+                            on it are still to release
     release_plan.py NAME    `due=true|false`, whether that app or product is
                             still to release, and `framework=`
 
@@ -96,8 +95,7 @@ def without_apps(tags):
 if __name__ == "__main__":
     tags = in_production()
     if sys.argv[1:] == ["apps"]:
-        tag = without_apps(tags)
-        print(f"due={json.dumps(tag is not None)}\ntag={tag or ''}")
+        print(without_apps(tags) or "")
         sys.exit()
     framework, apps, products = releases(tags, unreleased)
     if len(sys.argv) > 1:
@@ -105,5 +103,4 @@ if __name__ == "__main__":
     else:
         print(f"apps={json.dumps(apps, separators=(',', ':'))}")
         print(f"products={json.dumps(products, separators=(',', ':'))}")
-        print(f"bundled={json.dumps(framework or without_apps(tags) is not None)}")
     print(f"framework={json.dumps(framework)}")
