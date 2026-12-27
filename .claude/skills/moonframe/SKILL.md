@@ -2856,7 +2856,9 @@ text, markdown) take `row_height = { estimate = 90 }`: each is as tall as
 what it holds, and one not drawn yet counts as 90 pixels. `gap` (or the
 class's) goes between them. Give each a `key`, so its height and what is
 being read stay with it as rows arrive above; such rows do not animate as
-they move or go. With `follow = true` the list opens at its last rows.
+they move or go. With `follow = true` the list opens at its last rows, and
+older ones that arrive above leave what is being read in place even when it
+is scrolled to its very top.
 `agent-chat` draws a conversation this way. (On Rune such a list builds at
 most 200 rows: the last with `follow`, else the first.)
 
