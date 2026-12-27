@@ -60,10 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           tag=$(python3 -B scripts/ci/release_plan.py apps)
-          if [[ -n "$tag" && "$(git rev-parse --verify "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]]; then
+          if [[ -n "$tag" ]]; then
             printf 'due=true\ntag=%s\nversion=%s\n' "$tag" "${tag#v}" | tee -a "$GITHUB_OUTPUT"
           else
-            echo "::notice::Nothing to release: ${tag:-no Moonframe without its apps} is not this commit's"
+            echo "::notice::Nothing to release: this commit's Moonframe has its apps, or is not the newest"
           fi
 
   package:

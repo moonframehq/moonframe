@@ -96,9 +96,24 @@ class ReleasePlan(unittest.TestCase):
         changed = {"apps-v1.11.42": ["crates/moonframe/src/lib.rs"]}
         # They may only still be on their way when the next merge lands.
         self.assertEqual(releases(tags, lambda tag: changed.get(tag, [])), (False, [], []))
-        self.assertEqual(without_apps(tags), "v1.11.43")
-        self.assertIsNone(without_apps(self.tags))
-        self.assertIsNone(without_apps([]))
+
+    def test_a_commit_owes_the_apps_of_its_own_moonframe(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch("release_plan.ROOT", Path(directory)):
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false",
+                                "-c", "tag.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                               cwd=directory, check=True, stdout=subprocess.DEVNULL)
+            git("init", "-q")
+            for number in ("1", "2"):
+                git("commit", "-q", "--allow-empty", "-m", number)
+                git("tag", f"v1.11.{number}")
+            # Whenever it is planned: the release of v1.11.2 may be over by then.
+            self.assertEqual(without_apps(["v1.11.1", "apps-v1.11.1", "v1.11.2"]), "v1.11.2")
+            self.assertIsNone(without_apps(["v1.11.2", "apps-v1.11.2"]))
+            # Another commit's, a tag that is not here, and none at all.
+            self.assertIsNone(without_apps(["v1.11.1"]))
+            self.assertIsNone(without_apps(["v1.11.3"]))
+            self.assertIsNone(without_apps([]))
 
     def test_only_a_release_in_production_counts(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -241,7 +256,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_bundled_apps_follow_moonframe(self):
         gate = self.job(self.APPS, "moonframe-gate")
-        self.assertIn("if: needs.plan.outputs.framework == 'true'", gate)
+        self.assertIn("if: needs.plan.outputs.bundled == 'true'", gate)
         self.assertIn('wait-for-moonframe.sh "$NUMBER" "$VERSION" |', gate)
         self.assertNotRegex(gate, r"environment:|secrets|: write")
         call = self.job(self.APPS, "bundled")
@@ -253,7 +268,6 @@ class Workflow(unittest.TestCase):
         for job in (check, package):
             self.assertNotRegex(job, r"environment:|secrets\.|: write")
         # And of that release's commit, the run's own, as what is attested says.
-        self.assertIn('^{commit}")" == "$GITHUB_SHA"', check)
         for job in (check, package):
             self.assertIn("ref: ${{ github.sha }}", job)
         self.assertIn("sha: ${{ github.sha }}", self.job(self.BUNDLED, "publish"))

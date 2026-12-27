@@ -6,10 +6,11 @@ production counts: one that failed halfway leaves a tag, a draft or a beta, and
 what it held is still to ship. A HEAD that a later release holds has nothing
 left to.
 
-    release_plan.py         `framework=true|false`, `apps=[...]` and
-                            `products=[...]`, for GITHUB_OUTPUT
-    release_plan.py apps    the newest Moonframe's tag, when the apps bundled
-                            on it are still to release
+    release_plan.py         `framework=true|false`, `bundled=true|false` for
+                            every app on it, `apps=[...]` and `products=[...]`,
+                            for GITHUB_OUTPUT
+    release_plan.py apps    the newest Moonframe's tag, when it is of HEAD and
+                            the apps bundled on it are still to release
     release_plan.py NAME    `due=true|false`, whether that app or product is
                             still to release, and `framework=`
 
@@ -87,9 +88,14 @@ def releases(tags, changed):
 
 
 def without_apps(tags):
-    """The newest Moonframe of `tags`, when its bundled apps are not out."""
+    """The newest Moonframe of `tags`, when it was released from HEAD and its
+    bundled apps are not out."""
     newest = last_release(["v"], tags)
-    return newest if f"apps-{newest}" not in tags else None
+    if newest is None or f"apps-{newest}" in tags:
+        return None
+    head, released = (subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"], cwd=ROOT,
+                                     capture_output=True, text=True).stdout for name in ("HEAD", f"refs/tags/{newest}"))
+    return newest if head == released else None
 
 
 if __name__ == "__main__":
@@ -103,4 +109,6 @@ if __name__ == "__main__":
     else:
         print(f"apps={json.dumps(apps, separators=(',', ':'))}")
         print(f"products={json.dumps(products, separators=(',', ':'))}")
+        # A plan made again once Moonframe is out finds nothing new in it.
+        print(f"bundled={json.dumps(framework or without_apps(tags) is not None)}")
     print(f"framework={json.dumps(framework)}")

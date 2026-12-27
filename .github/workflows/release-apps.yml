@@ -48,7 +48,7 @@ jobs:
       actions: read # the Release workflow's run of this commit
     outputs:
       apps: ${{ steps.plan.outputs.apps }}
-      framework: ${{ steps.plan.outputs.framework }}
+      bundled: ${{ steps.plan.outputs.bundled }}
       products: ${{ steps.plan.outputs.products }}
       number: ${{ steps.plan.outputs.number }}
       version: ${{ steps.plan.outputs.version }}
@@ -112,7 +112,7 @@ jobs:
   moonframe-gate:
     name: Wait for Moonframe's release
     needs: plan
-    if: needs.plan.outputs.framework == 'true'
+    if: needs.plan.outputs.bundled == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 350 # behind another release, and then its own
     permissions:
