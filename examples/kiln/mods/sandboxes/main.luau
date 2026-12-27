@@ -281,7 +281,7 @@ local function listing(fleet: any, width: number)
 			ui.row {
 				style = { gap = 4 },
 				action("locate-fixed", "Show it in the grid", { pick = row.id }, here),
-				action("square", "Stop it", { stop = row.id }, here and row.status ~= "stopping"),
+				action("square", "Stop it", { stop = row.id }, here and row.status ~= "stopping" and fleet.live == true),
 			}
 		))
 	end

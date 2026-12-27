@@ -26,9 +26,12 @@
 
 wit_bindgen::generate!({ path: "wit/provider.wit", world: "provider" });
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use serde_json::{Value, json};
 
@@ -49,8 +52,6 @@ const ROWS: usize = 14;
 /// Unfiltered, the table lists one in this many: at 125 a second the newest
 /// fourteen would all still be starting.
 const ONE_IN: usize = 9;
-/// Rows a kept moment holds of each status, for filters to choose from.
-const KEPT_ROWS: usize = 60;
 /// Sandboxes remembered once gone.
 const ENDED: usize = 400;
 /// A longer sleep than this starts the simulation over.
@@ -165,10 +166,27 @@ struct Moment {
     stopping: usize,
     /// Created so far in the bucket and the second it falls in.
     partial: u32,
-    rows: Vec<Sandbox>,
+    /// Every sandbox known then, newest first, for the table to search.
+    sandboxes: Vec<Sandbox>,
+}
+
+/// The view held on a moment. It owns all it shows, so nothing in it changes
+/// however long it is held.
+struct Paused {
+    moment: Rc<Moment>,
+    history: History,
+}
+
+/// What was counted over time, for the curves and bars.
+#[derive(Clone)]
+struct History {
+    created: Series,
+    active: Series,
+    seconds: Series,
 }
 
 /// A run of counts, the last one at `end`.
+#[derive(Clone)]
 struct Series {
     end: i64,
     values: VecDeque<u32>,
@@ -209,12 +227,10 @@ struct State {
     /// Created each second, on average.
     rate: f64,
     owed: f64,
-    created: Series,
-    active: Series,
-    seconds: Series,
-    moments: VecDeque<Moment>,
-    /// The kept moment shown while paused.
-    pinned: Option<usize>,
+    history: History,
+    /// The last seconds, oldest first.
+    moments: VecDeque<Rc<Moment>>,
+    paused: Option<Paused>,
     range: i64,
     filter: String,
     query: String,
@@ -277,23 +293,25 @@ impl State {
             ended: VecDeque::new(),
             rate: 125.0,
             owed: 0.0,
-            created: Series {
-                end: bucket_of(now),
-                values: created,
-                keep: BUCKETS,
-            },
-            active: Series {
-                end: bucket_of(now),
-                values: active,
-                keep: BUCKETS,
-            },
-            seconds: Series {
-                end: second_of(now),
-                values: seconds,
-                keep: SECONDS + REWIND,
+            history: History {
+                created: Series {
+                    end: bucket_of(now),
+                    values: created,
+                    keep: BUCKETS,
+                },
+                active: Series {
+                    end: bucket_of(now),
+                    values: active,
+                    keep: BUCKETS,
+                },
+                seconds: Series {
+                    end: second_of(now),
+                    values: seconds,
+                    keep: SECONDS + REWIND,
+                },
             },
             moments: VecDeque::new(),
-            pinned: None,
+            paused: None,
             range: 300,
             filter: "all".into(),
             query: String::new(),
@@ -306,7 +324,8 @@ impl State {
             state.live(next, false);
         }
         state.now = now;
-        state.moments.push_back(state.moment(true));
+        let first = Rc::new(state.moment(true));
+        state.moments.push_back(first);
         state.choose();
         state
     }
@@ -315,13 +334,12 @@ impl State {
     /// is counted in the second it happened in.
     fn advance(&mut self, now: f64) {
         if now - self.now > GAP || now < self.now {
-            let (range, filter, query) = (
-                self.range,
-                std::mem::take(&mut self.filter),
-                std::mem::take(&mut self.query),
-            );
-            *self = Self::new(now);
-            (self.range, self.filter, self.query) = (range, filter, query);
+            let before = std::mem::replace(self, Self::new(now));
+            self.paused = before.paused;
+            self.range = before.range;
+            self.filter = before.filter;
+            self.query = before.query;
+            self.pick = before.pick;
             self.choose();
             return;
         }
@@ -333,22 +351,21 @@ impl State {
 
     fn step(&mut self, now: f64) {
         let before = second_of(self.now);
-        self.created.push_until(bucket_of(now));
-        self.active.push_until(bucket_of(now));
-        self.seconds.push_until(second_of(now));
+        self.history.created.push_until(bucket_of(now));
+        self.history.active.push_until(bucket_of(now));
+        self.history.seconds.push_until(second_of(now));
         self.live(now, true);
         let count = self.slots.iter().flatten().count() as u32;
-        if let Some(last) = self.active.values.back_mut() {
+        if let Some(last) = self.history.active.values.back_mut() {
             *last = count;
         }
         if second_of(now) == before {
             return;
         }
-        let moment = self.moment(true);
+        let moment = Rc::new(self.moment(true));
         self.moments.push_back(moment);
         if self.moments.len() > REWIND {
             self.moments.pop_front();
-            self.pinned = self.pinned.map(|at| at.saturating_sub(1));
         }
         self.choose();
     }
@@ -377,8 +394,8 @@ impl State {
             let created = now - self.random.next() * elapsed;
             self.slots[slot] = Some(self.create(created));
             if counted {
-                self.created.add();
-                self.seconds.add();
+                self.history.created.add();
+                self.history.seconds.add();
             }
         }
         self.now = now;
@@ -409,7 +426,8 @@ impl State {
         }
     }
 
-    fn moment(&self, keep_rows: bool) -> Moment {
+    /// The fleet now; `whole` for one to keep, with its sandboxes.
+    fn moment(&self, whole: bool) -> Moment {
         let now = self.now;
         let mut cells = String::with_capacity(SLOTS);
         let mut ids = Vec::with_capacity(SLOTS);
@@ -431,26 +449,13 @@ impl State {
             starting: counts[0],
             running: counts[1],
             stopping: counts[2],
-            partial: self.created.values.back().copied().unwrap_or(0),
-            rows: if keep_rows {
-                self.sample()
+            partial: self.history.created.values.back().copied().unwrap_or(0),
+            sandboxes: if whole {
+                self.newest()
             } else {
                 Vec::new()
             },
         }
-    }
-
-    /// The newest few of each status.
-    fn sample(&self) -> Vec<Sandbox> {
-        let mut taken = [0; 4];
-        self.newest()
-            .into_iter()
-            .filter(|sandbox| {
-                let count = &mut taken[sandbox.status(self.now) as usize];
-                *count += 1;
-                *count <= KEPT_ROWS
-            })
-            .collect()
     }
 
     /// Every sandbox known, newest first.
@@ -493,16 +498,16 @@ impl State {
     }
 
     fn out(&self) -> String {
-        if let Some(moment) = self.pinned.and_then(|at| self.moments.get(at)) {
+        if let Some(Paused { moment, history }) = &self.paused {
             let rows = moment
-                .rows
+                .sandboxes
                 .iter()
                 .filter(|sandbox| sandbox.matches(moment.now, &self.filter, &self.query))
                 .step_by(self.every())
                 .take(ROWS)
                 .map(|sandbox| sandbox.row(moment.now))
                 .collect();
-            return self.shape(moment, rows);
+            return self.shape(moment, history, rows);
         }
         let rows = self
             .listed
@@ -510,18 +515,18 @@ impl State {
             .filter_map(|id| self.find(*id))
             .map(|sandbox| sandbox.row(self.now))
             .collect();
-        self.shape(&self.moment(false), rows)
+        self.shape(&self.moment(false), &self.history, rows)
     }
 
-    fn shape(&self, moment: &Moment, rows: Vec<Value>) -> String {
+    fn shape(&self, moment: &Moment, history: &History, rows: Vec<Value>) -> String {
         let active = moment.starting + moment.running + moment.stopping;
         let end = bucket_of(moment.now);
         let count = (self.range / BUCKET) as usize;
-        let mut created = self.created.last(end, count);
+        let mut created = history.created.last(end, count);
         if let Some(last) = created.last_mut() {
             *last = moment.partial;
         }
-        let mut concurrent = self.active.last(end, count);
+        let mut concurrent = history.active.last(end, count);
         if let Some(last) = concurrent.last_mut() {
             *last = active as u32;
         }
@@ -543,13 +548,13 @@ impl State {
         for (index, value) in created.iter().enumerate() {
             bars[((first + index as i64).div_euclid(every as i64) - start) as usize] += value;
         }
-        let seconds = self.seconds.last(second_of(moment.now) - 1, SECONDS);
+        let seconds = history.seconds.last(second_of(moment.now) - 1, SECONDS);
         let picked = self
             .pick
             .and_then(|id| moment.ids.iter().position(|slot| *slot == id));
         json!({
-            "live": self.pinned.is_none(),
-            "can_back": self.pinned.unwrap_or(self.moments.len()) > 0,
+            "live": self.paused.is_none(),
+            "can_back": self.place() > 0,
             "at": moment.now.floor(),
             "range": self.range,
             "active": active,
@@ -580,26 +585,42 @@ impl State {
         .to_string()
     }
 
+    /// How many kept moments are earlier than the one shown.
+    fn place(&self) -> usize {
+        let Some(paused) = &self.paused else {
+            return self.moments.len();
+        };
+        self.moments
+            .partition_point(|moment| moment.now < paused.moment.now)
+    }
+
+    /// Pauses the view on `moment`, with the counts that led to it.
+    fn hold(&mut self, moment: Rc<Moment>) {
+        self.paused = Some(Paused {
+            moment,
+            history: self.history.clone(),
+        });
+    }
+
     fn receive(&mut self, message: &Value) {
         let word = message
             .as_str()
             .or_else(|| message.get("msg").and_then(Value::as_str));
         match word {
-            Some("pause") if self.pinned.is_some() => self.pinned = None,
-            Some("pause") => {
-                self.moments.push_back(self.moment(true));
-                self.pinned = Some(self.moments.len() - 1);
-            },
-            Some("live") => self.pinned = None,
+            Some("pause") if self.paused.is_some() => self.paused = None,
+            Some("pause") => self.hold(Rc::new(self.moment(true))),
+            Some("live") => self.paused = None,
             Some("back") => {
-                let at = self.pinned.unwrap_or(self.moments.len());
-                self.pinned = Some(at.saturating_sub(STEP));
+                let place = self.place();
+                if place > 0 {
+                    self.hold(self.moments[place.saturating_sub(STEP)].clone());
+                }
             },
-            Some("forward") => {
-                self.pinned = self
-                    .pinned
-                    .map(|at| at + STEP)
-                    .filter(|at| *at < self.moments.len());
+            Some("forward") if self.paused.is_some() => {
+                match self.moments.get(self.place() + STEP).cloned() {
+                    Some(moment) => self.hold(moment),
+                    None => self.paused = None,
+                }
             },
             Some("query") => {
                 let text = message.get("value").and_then(Value::as_str).unwrap_or("");
@@ -661,7 +682,7 @@ impl Guest for Fleet {
             let state = state.as_mut()?;
             state.advance(clock());
             // Paused, the view stays as it is and draws nothing.
-            state.pinned.is_none().then(|| state.out())
+            state.paused.is_none().then(|| state.out())
         })
     }
 
@@ -729,6 +750,48 @@ mod tests {
             state.receive(&json!("forward"));
         }
         assert_eq!(shown(&state)["live"], true);
+    }
+
+    #[test]
+    fn a_pause_shows_the_same_however_long_it_lasts() {
+        let mut state = fleet(20);
+        state.receive(&json!({ "range": 900 }));
+        state.receive(&json!("pause"));
+        // `can_back` alone may change: the moments before it are let go.
+        let shown = |state: &State| {
+            let mut out = shown(state);
+            out["can_back"].take();
+            out
+        };
+        let then = shown(&state);
+        for tick in 1..=(REWIND + 300) * 4 {
+            state.advance(START + 20.0 + tick as f64 * TICK);
+        }
+        assert_eq!(shown(&state), then);
+        assert_eq!(state.place(), 0);
+        state.receive(&json!("back"));
+        assert_eq!(shown(&state), then);
+        // The computer slept.
+        state.advance(START + 9_000.0);
+        assert_eq!(shown(&state), then);
+        state.receive(&json!("pause"));
+        assert_eq!(shown(&state)["live"], true);
+    }
+
+    #[test]
+    fn a_pause_finds_every_sandbox_in_the_grid() {
+        let mut state = fleet(20);
+        state.receive(&json!("pause"));
+        let ids: Vec<u32> = state
+            .slots
+            .iter()
+            .flatten()
+            .map(|sandbox| sandbox.id)
+            .collect();
+        for id in ids {
+            state.receive(&json!({ "msg": "query", "value": name(id) }));
+            assert_eq!(shown(&state)["rows"][0]["id"], name(id));
+        }
     }
 
     #[test]
