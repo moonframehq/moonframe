@@ -1,0 +1,24 @@
+{
+ "order": 4,
+ "title": "See what shipped overnight",
+ "kind": "Home",
+ "icon": "sunrise",
+ "reply": "Your morning page: what the agents shipped overnight, and two things that need your answer.",
+ "next": {
+  "label": "Build my morning page",
+  "prompt": "Build me a page to open each morning: what my agents shipped overnight and what needs my answer. Ask me which projects to look at first, and make up no figures.",
+  "placeholder": "Or say what you want to see first"
+ },
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "Make me a page to open each morning: what my agents shipped overnight, and what needs me.",
+   "answer": "Here's your morning. **Needs you** has two questions to answer, and **Shipped overnight** says who did what, and when.\n\nThe agents and the figures are examples. Tell me which projects to look at, and I'll put yours in. Bookmark it, and you can have it each time Simple opens."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;12,10,60,6,foreground/60;12,20,86,4,muted-foreground/40;12,32,86,18,card;12,54,86,18,card;17,37,46,4,foreground/50;17,43,14,4,accent;17,59,54,4,foreground/50;17,65,14,4,accent;106,32,88,40,card;112,36,6,6,#fbbf24;112,45,6,6,#38bdf8;112,54,6,6,#4ade80;112,63,6,6,#a78bfa;122,37,34,4,foreground/50;122,46,38,4,foreground/50;122,55,30,4,foreground/50;122,64,36,4,foreground/50;176,37,14,4,success;176,46,14,4,success;176,55,14,4,success;176,64,14,4,success;12,92,10,4,#818cf8;24,88,10,8,#818cf8;36,84,10,12,#818cf8;48,86,10,10,#818cf8;60,81,10,15,#818cf8;72,78,10,18,#818cf8;84,82,10,14,#818cf8;96,79,10,17,#818cf8;108,84,10,12,#818cf8;120,87,10,9,#818cf8;132,85,10,11,#818cf8;144,89,10,7,#818cf8;156,87,10,9,#818cf8;168,91,10,5,#818cf8;180,92,10,4,#818cf8"
+ }
+}

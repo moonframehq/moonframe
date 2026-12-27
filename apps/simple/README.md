@@ -66,8 +66,9 @@ whose agent is signed out offers the same sign-in over its message box.
   stay either way, unless you turn that off there.
 - The star over a chat makes it a favorite: a click away over each new chat.
 - The examples (`examples/`) show what a chat can build. Their windows work, and
-  no agent runs until you start a chat of your own from one. Settings,
-  under Chats, hides them.
+  no agent runs until you start a chat of your own from one. Four are about
+  agents: a factory to follow their work, a mission control, an office, and a
+  page for the morning after. Settings, under Chats, hides them.
 - An empty chat has its agent started ahead, so the first prompt does not wait
   for it. One not used within ten minutes is ended, and typing starts another.
 - A new chat offers ideas to start from: simple starters at first, then a

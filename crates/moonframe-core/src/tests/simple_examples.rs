@@ -269,6 +269,49 @@ fn a_window_does_what_its_chat_says() {
         assert!(tree(&ws, &office).lines().contains(shows), "{page}");
     }
 
+    // Work goes on to the next station.
+    let (_user, mut ws, factory) = open("factory");
+    assert!(
+        tree(&ws, &factory)
+            .lines()
+            .contains("3 in the works, 2 shipped today")
+    );
+    // The first of each: the login fix, and dark mode.
+    press(&mut ws, &factory, "Approve");
+    press(&mut ws, &factory, "Start");
+    let went_on = tree(&ws, &factory).lines();
+    assert!(
+        went_on.contains("4 in the works, 3 shipped today"),
+        "{went_on}"
+    );
+    assert!(went_on.contains("Live just now") && !went_on.contains("+48 −12, tests pass"));
+
+    // A screen opens to its whole log; the map steps through what was said.
+    let (_user, mut ws, mission) = open("mission");
+    assert!(!tree(&ws, &mission).lines().contains("read src/store.rs"));
+    let otto = Data::map([("open", "otto".into())]);
+    ws.send(&mission, &mission, otto);
+    assert!(tree(&ws, &mission).lines().contains("read src/store.rs"));
+    press(&mut ws, &mission, "Map");
+    assert!(
+        tree(&ws, &mission)
+            .lines()
+            .contains("Tester to Otto: all 38 pass")
+    );
+    press(&mut ws, &mission, "The next message");
+    assert!(
+        tree(&ws, &mission)
+            .lines()
+            .contains("Otto to Lead: sync is ready to review")
+    );
+
+    let (_user, mut ws, morning) = open("morning");
+    assert!(tree(&ws, &morning).lines().contains("two things need you"));
+    press(&mut ws, &morning, "Yes");
+    assert!(tree(&ws, &morning).lines().contains("one thing needs you"));
+    press(&mut ws, &morning, "Take back");
+    assert!(tree(&ws, &morning).lines().contains("two things need you"));
+
     // The numbers the chat explains are on the map, until a part is picked.
     let (_user, mut ws, stack) = open("stack");
     let measure = |ws: &mut Workspace, tab: &str| {
@@ -373,11 +416,11 @@ fn the_cards_open_an_example_and_mark_or_hide_them_all() {
 
 #[test]
 fn an_example_ends_in_a_chat_of_ones_own() {
-    let view = r#"example_chat { id = "e", example = examples.list[2], link = "link" }"#;
-    let (_user, mut ws) = simple(view, &[]);
+    let at = ids().iter().position(|id| id == "offers").unwrap() + 1;
+    let view =
+        format!(r#"example_chat {{ id = "e", example = examples.list[{at}], link = "link" }}"#);
+    let (_user, mut ws) = simple(&view, &[]);
     ws.take_outbox();
-    // The second by name: the job offers.
-    assert_eq!(ids()[1], "offers");
     let shown = tree(&ws, SHELL).lines();
     assert!(shown.contains("Example · made with 2 messages"), "{shown}");
     press(&mut ws, SHELL, "Compare my offers");
