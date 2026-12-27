@@ -37,7 +37,7 @@ Each goes out as a **beta**, a GitHub prerelease that only apps set to
 **Include Beta Releases** are offered, and is **promoted** to production right
 after: the same files, no longer marked a prerelease. The project is early and
 wants no separate stable releases. To hold betas back later, remove the
-`promote` jobs from `release.yml`, `publish-apps.yml` and
+`Promote it to production` steps from `release.yml`, `publish-apps.yml` and
 `release-product.yml`; Homebrew follows them.
 
 The version is the first two numbers of the one in `Cargo.toml`, and the run
@@ -76,14 +76,17 @@ Moonframe's workflow:
 6. verifies all of that as a user would, creates the tag and a draft release
    with generated notes, checks the uploaded files against `SHA256SUMS`, and
    publishes it as a beta;
-7. promotes it, and points the Homebrew cask, `Casks/moonframe.rb` in
+7. promotes it in that same job, as one of its own waited minutes for a runner
+   to do seconds of work, and points the Homebrew cask, `Casks/moonframe.rb` in
    [moonframehq/homebrew-tap](https://github.com/moonframehq/homebrew-tap), at the
    published disk image (only for a notarized disk image);
 8. once Moonframe is out and the apps are packaged, does the same for them:
    their own release, `apps-v<version>`, and their casks.
 
 When a run fails, re-run its failed jobs, unless a newer release is out: an
-older one refuses to replace it, and stays a beta. The next merge also releases
+older one never replaces it, and stays a beta. One that is out but could not be
+promoted, after three tries, is promoted by hand: `gh release edit TAG
+--prerelease=false --latest` (`--latest=false` for an app or a product). The next merge also releases
 whatever is not in production yet. `just release`, on an up-to-date, clean checkout
 of `main`, starts a new run for its HEAD.
 
