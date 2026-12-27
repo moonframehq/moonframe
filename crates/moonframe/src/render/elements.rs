@@ -27,6 +27,8 @@ impl<'w> Draw<'w> for Stack {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
         let in_drag = painter.in_drag;
         painter.in_drag |= self.drag;
+        let in_fit = painter.in_fit;
+        painter.in_fit |= self.fit.is_some();
         let inside = self.outside.as_ref().map(|_| {
             let inside = super::outside::Inside::default();
             painter.outside.push(inside.clone());
@@ -47,6 +49,7 @@ impl<'w> Draw<'w> for Stack {
             painter.outside.pop();
         }
         painter.in_drag = in_drag;
+        painter.in_fit = in_fit;
         let (handle, revealed, anchoring) = revealing.end(painter);
         let focus = painter.focus_keys(&self.keys, self.keys_to.as_deref(), views, place, cx);
         let theme = cx.theme();

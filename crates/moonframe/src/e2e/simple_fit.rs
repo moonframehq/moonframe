@@ -120,3 +120,43 @@ fn a_version_takes_its_row_s_click_and_the_line_s_right_click(cx: &mut TestAppCo
     window.settle();
     assert!(window.shows("said-330-asked"));
 }
+
+/// A `fit` row `width` wide whose last child holds an open popover, above a
+/// box that says when it is clicked.
+fn menu(cx: &mut TestAppContext, width: u32) -> Window<'_> {
+    open_simple_with(
+        cx,
+        &format!(
+            "return mod {{ init = function() return {{ said = 'none' }} end,
+                update = function(state, msg) state.said = msg end,
+                view = function(state) return ui.column {{
+                    ui.row {{ class = `menu-said-{{state.said}}`, width = 10, height = 10 }},
+                    ui.row {{ class = 'under', msg = 'under', width = 60, height = 60 }},
+                    ui.row {{ fit = 'all', width = {width}, gap = 'none',
+                        ui.row {{ width = 90, height = 20 }},
+                        ui.popover {{ open = true, dismiss = 'dismissed', content = ui.text 'menu',
+                            ui.row {{ class = 'menu-anchor', width = 90, height = 20 }} }} }} }} end }}"
+        ),
+    )
+}
+
+#[gpui_kit::test]
+fn an_open_menu_takes_clicks_and_escape_while_its_widget_shows(cx: &mut TestAppContext) {
+    let mut window = menu(cx, 300);
+    assert!(window.shows("menu-anchor"));
+    window.click("under");
+    assert!(window.shows("menu-said-dismissed"));
+    let mut window = menu(cx, 300);
+    window.keys("escape");
+    assert!(window.shows("menu-said-dismissed"));
+}
+
+#[gpui_kit::test]
+fn a_menu_leaves_with_its_widget_and_takes_nothing(cx: &mut TestAppContext) {
+    let mut window = menu(cx, 100);
+    assert!(!window.shows("menu-anchor"));
+    window.keys("escape");
+    assert!(window.shows("menu-said-none"));
+    window.click("under");
+    assert!(window.shows("menu-said-under"));
+}

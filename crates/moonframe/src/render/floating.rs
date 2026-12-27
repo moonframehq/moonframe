@@ -63,6 +63,7 @@ impl<'w> Draw<'w> for Overlay {
                 keys: self.keys.clone(),
                 dismiss: self.dismiss.clone(),
                 modal: self.backdrop,
+                shown: None,
             });
         }
         // Popovers inside it open above it.

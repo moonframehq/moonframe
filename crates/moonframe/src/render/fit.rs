@@ -36,26 +36,45 @@ struct Sizes {
 }
 
 impl Sizes {
-    /// How a row of all of them can be drawn, widest first: for each, the
-    /// width of every child still there.
-    fn stages(&self) -> Vec<Vec<f32>> {
+    /// How wide a row of all of them is, widest first: at each child's widest,
+    /// then as the last gives way step by step, then as whole children leave.
+    /// Kept as a running sum: a row may hold thousands of children.
+    fn stages(&self) -> Vec<f32> {
+        let widest = |steps: &Vec<f32>| f64::from(steps.first().copied().unwrap_or_default());
+        let narrowest = |steps: &Vec<f32>| f64::from(steps.last().copied().unwrap_or_default());
+        let gap = f64::from(self.gap);
+        let mut total = self.children.iter().map(widest).sum::<f64>()
+            + gap * self.children.len().saturating_sub(1) as f64;
+        let mut stages = vec![total as f32];
+        for steps in self.children.iter().rev() {
+            for pair in steps.windows(2) {
+                total += f64::from(pair[1]) - f64::from(pair[0]);
+                stages.push(total as f32);
+            }
+        }
+        for steps in self.children.iter().skip(1).rev() {
+            total -= narrowest(steps) + gap;
+            stages.push(total as f32);
+        }
+        stages
+    }
+
+    /// The width of every child still there at `stage` of [`Sizes::stages`].
+    fn widths(&self, stage: usize) -> Vec<f32> {
+        let mut left = stage;
         let mut widths: Vec<f32> = self
             .children
             .iter()
-            .map(|steps| steps.first().copied().unwrap_or_default())
+            .rev()
+            .map(|steps| {
+                let step = left.min(steps.len().saturating_sub(1));
+                left -= step;
+                steps.get(step).copied().unwrap_or_default()
+            })
             .collect();
-        let mut stages = vec![widths.clone()];
-        for (index, steps) in self.children.iter().enumerate().rev() {
-            for step in steps.iter().skip(1) {
-                widths[index] = *step;
-                stages.push(widths.clone());
-            }
-        }
-        while widths.len() > 1 {
-            widths.pop();
-            stages.push(widths.clone());
-        }
-        stages
+        widths.reverse();
+        widths.truncate(widths.len().saturating_sub(left).max(1));
+        widths
     }
 
     fn total(&self, widths: &[f32]) -> f32 {
@@ -70,11 +89,7 @@ impl Sizes {
                 .iter()
                 .filter_map(|steps| steps.first().copied())
                 .collect(),
-            RowFit::All => self
-                .stages()
-                .iter()
-                .map(|widths| self.total(widths))
-                .collect(),
+            RowFit::All => self.stages(),
         }
     }
 }
@@ -194,7 +209,7 @@ impl FitRow {
         if self.fit == RowFit::One {
             return vec![(stage, measured.totals[stage].min(room))];
         }
-        let mut widths = measured.sizes.stages().swap_remove(stage);
+        let mut widths = measured.sizes.widths(stage);
         let left = (room - measured.totals[stage]).max(0.);
         let growing = |index: &usize| self.grows.get(*index).copied().unwrap_or(false);
         let count = (0..widths.len()).filter(growing).count();
@@ -344,10 +359,29 @@ mod tests {
         assert_eq!(sizes.totals(RowFit::All), [
             250., 200., 180., 120., 100., 40.
         ]);
-        let stages = sizes.stages();
-        assert_eq!(stages[1], [100., 50., 30.]);
-        assert_eq!(stages[3], [40., 50., 10.]);
-        assert_eq!(stages[5], [40.]);
+        assert_eq!(sizes.widths(0), [100., 50., 80.]);
+        assert_eq!(sizes.widths(1), [100., 50., 30.]);
+        assert_eq!(sizes.widths(3), [40., 50., 10.]);
+        assert_eq!(sizes.widths(4), [40., 50.]);
+        assert_eq!(sizes.widths(5), [40.]);
+        for (stage, total) in sizes.stages().into_iter().enumerate() {
+            assert_eq!(sizes.total(&sizes.widths(stage)), total);
+        }
+    }
+
+    #[test]
+    fn a_row_of_thousands_costs_what_its_children_do() {
+        // As many as a view may hold: copying the widths for each stage
+        // would take hundreds of megabytes here.
+        let sizes = Sizes {
+            children: vec![vec![20., 10.]; 10_000],
+            gap: 4.,
+        };
+        let totals = sizes.totals(RowFit::All);
+        assert_eq!(totals.len(), 20_000);
+        assert_eq!(totals.last(), Some(&10.));
+        let stage = first_within(&totals, 1_000.);
+        assert!(sizes.total(&sizes.widths(stage)) <= 1_000.);
     }
 
     #[test]

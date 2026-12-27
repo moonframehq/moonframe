@@ -54,7 +54,7 @@ impl Stack {
             .accessibility_label
             .clone()
             .or_else(|| self.extras.tooltip.clone())
-            .unwrap_or_else(|| words(&self.children))
+            .unwrap_or_else(|| words(self.read()))
     }
 }
 
@@ -74,7 +74,7 @@ fn words(nodes: &[Node]) -> String {
                 Node::Button(button) => button.label.as_str(),
                 Node::Item(item) => item.label.as_str(),
                 Node::Stack(stack) => {
-                    gather(&stack.children, words);
+                    gather(stack.read(), words);
                     continue;
                 },
                 Node::Panel(panel) => {
