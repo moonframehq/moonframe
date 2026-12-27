@@ -6,6 +6,7 @@ use {
     crate::{AppLayer, Request, Room, Roots, SHELL, WindowState},
 };
 
+mod picked;
 mod settings;
 
 const LIST: &str = "shell/chat-history#list";
