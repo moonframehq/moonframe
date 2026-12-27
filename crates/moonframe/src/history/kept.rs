@@ -12,19 +12,35 @@ use {
     moonframe_history::{History, Result, Snapshot},
     std::{
         path::{Path, PathBuf},
-        sync::Arc,
+        sync::{Arc, LazyLock},
     },
 };
 
 /// The folders kept, the window's own first.
 #[derive(Debug)]
-pub(crate) struct Kept(Vec<History>);
+pub(crate) struct Kept(LazyLock<Vec<History>, Open>);
+
+type Open = Box<dyn FnOnce() -> Vec<History> + Send>;
 
 /// The history of the app's folders, including selected external sources.
 pub(crate) fn open_with_sources(folders: &Folders, sources: &[PathBuf]) -> Option<Arc<Kept>> {
-    if !cfg!(feature = "studio") {
+    let kept = open_later(folders, sources.to_vec())?;
+    (!kept.histories().is_empty()).then_some(kept)
+}
+
+/// The same, opened by whoever asks for it first, which must not be the
+/// main thread: it runs git, and waits for a run of the app that is still
+/// taking its last snapshot.
+pub(crate) fn open_later(folders: &Folders, sources: Vec<PathBuf>) -> Option<Arc<Kept>> {
+    if !cfg!(feature = "studio") || folders.own().is_none() {
         return None;
     }
+    let folders = folders.clone();
+    let open: Open = Box::new(move || open(&folders, &sources).unwrap_or_default());
+    Some(Arc::new(Kept(LazyLock::new(open))))
+}
+
+fn open(folders: &Folders, sources: &[PathBuf]) -> Option<Vec<History>> {
     let own = folders.own()?;
     let state = paths::state(folders.profile.as_deref());
     let state = state.parent()?;
@@ -59,7 +75,7 @@ pub(crate) fn open_with_sources(folders: &Folders, sources: &[PathBuf]) -> Optio
             kept.push(history);
         }
     }
-    Some(Arc::new(Kept(kept)))
+    Some(kept)
 }
 
 /// The folders of `layers` kept beside `own`.
@@ -97,7 +113,7 @@ fn in_checkout(folder: &Path) -> bool {
 impl Kept {
     #[cfg(test)]
     pub(crate) fn of(histories: Vec<History>) -> Self {
-        Self(histories)
+        Self(LazyLock::new(Box::new(|| histories)))
     }
 
     pub(crate) fn histories(&self) -> &[History] {
@@ -117,7 +133,7 @@ impl Kept {
     /// Takes a snapshot of each folder that changed; those it took.
     pub(crate) fn capture(&self, reason: &str) -> Result<Vec<Snapshot>> {
         let mut taken = Vec::new();
-        for history in &self.0 {
+        for history in self.histories() {
             taken.extend(history.capture(reason)?);
         }
         Ok(taken)
@@ -126,7 +142,7 @@ impl Kept {
     /// The last `count` snapshots of every folder, newest first.
     pub(crate) fn list(&self, count: usize) -> Result<Vec<(PathBuf, Snapshot)>> {
         let mut listed = Vec::new();
-        for history in &self.0 {
+        for history in self.histories() {
             let folder = history.folder();
             let snapshots = history.list(count)?;
             listed.extend(snapshots.into_iter().map(|one| (folder.to_owned(), one)));
@@ -197,7 +213,7 @@ impl Kept {
     /// had a mark of it.
     pub(crate) fn undo_run(&self, run: &str) -> Result<usize> {
         let mut restored = 0;
-        for history in &self.0 {
+        for history in self.histories() {
             if let Some(marked) = history.marked(run) {
                 history.restore(&marked)?;
                 restored += 1;
@@ -280,7 +296,7 @@ mod tests {
     }
 
     fn kept(root: &Path, names: &[&str]) -> Kept {
-        Kept(
+        Kept::of(
             names
                 .iter()
                 .map(|name| {

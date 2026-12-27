@@ -4,7 +4,7 @@
 use {
     crate::{
         talk::{Access, Approval, Group, Kind, Person, Role, Talk},
-        view::{COLORS, palette},
+        view::{COLORS, stage::Ink},
     },
     gpui_kit::{component::ActiveTheme as _, *},
 };
@@ -35,7 +35,7 @@ impl Look {
     fn color(&self, person: &Person, cx: &App) -> Hsla {
         let own = matches!(person.role, Role::Chat(_) | Role::Helper(_));
         let hue = self.chats.get(person.chat).filter(|_| own);
-        let color = hue.and_then(|hue| palette(cx).get(*hue));
+        let color = hue.and_then(|hue| Ink::of(cx).palette().get(*hue));
         color.map_or(cx.theme().muted_foreground, |color| rgb(*color).into())
     }
 

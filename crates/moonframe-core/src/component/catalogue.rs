@@ -6,7 +6,10 @@ use {
         component::{Library, Source},
         vm::{CachedChunk, MAX_COMPILED},
     },
-    std::thread,
+    std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        thread,
+    },
 };
 
 struct Job<'a> {
@@ -28,6 +31,20 @@ impl Job<'_> {
 
 impl Library {
     pub(crate) fn catalogue(&self, sheet: &Stylesheet) -> Vec<Component> {
+        self.catalogue_counted(sheet, &AtomicUsize::new(0))
+    }
+
+    /// The same, adding to `done` after each component.
+    pub(crate) fn catalogue_counted(
+        &self,
+        sheet: &Stylesheet,
+        done: &AtomicUsize,
+    ) -> Vec<Component> {
+        let entry = |library: &Self, name: &str, source: &Source| {
+            let entry = library.entry(name, source, sheet);
+            done.fetch_add(1, Ordering::Relaxed);
+            entry
+        };
         // Amortize worker setup, cap simultaneous preview VMs, and never
         // hold more compiled jobs than the calling thread's cache can fit.
         let limit = (self.sources.len() / 24).min(8);
@@ -40,7 +57,7 @@ impl Library {
             return self
                 .sources
                 .iter()
-                .map(|(name, source)| self.entry(name, source, sheet))
+                .map(|(name, source)| entry(self, name, source))
                 .collect();
         }
         let mut jobs: Vec<_> = self
@@ -68,13 +85,14 @@ impl Library {
                     let library = Library::from_snapshot(snapshot);
                     for job in batch {
                         job.run(&library, sheet);
+                        done.fetch_add(1, Ordering::Relaxed);
                     }
                 }) {
                     handles.push(handle);
                 }
             }
             for job in local {
-                job.result = Some(self.entry(job.name, job.source, sheet));
+                job.result = Some(entry(self, job.name, job.source));
             }
             for handle in handles {
                 if handle.join().is_err() {
@@ -90,7 +108,7 @@ impl Library {
                 }
                 // A failed thread launch leaves its batch for this thread.
                 job.result
-                    .unwrap_or_else(|| self.entry(job.name, job.source, sheet))
+                    .unwrap_or_else(|| entry(self, job.name, job.source))
             })
             .collect()
     }

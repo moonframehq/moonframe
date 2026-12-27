@@ -189,3 +189,50 @@ fn a_message_picked_is_there_in_full(cx: &mut TestAppContext) {
     let tall = window.bounds("agent-talk-words").size.height;
     assert!(tall > px(56.0) && tall <= px(200.0), "{tall}");
 }
+
+/// A shell that asks for a video at `path`, and stops it when told.
+#[cfg(target_os = "macos")]
+fn filming(path: &str) -> String {
+    format!(
+        r#"
+local BOARD = [=[{{"from":0,"at":7200000,"agents":[
+	{{"id":"one","title":"One","project":"A","app":"Pi","runs":[[60,-1]]}}],"links":[]}}]=]
+return mod {{
+	init = function() return {{ log = "", seq = 0 }} end,
+	update = function(state, msg)
+		if msg == "film" then state.seq += 1
+		elseif msg.film and msg.film.path then logged(state, "saved " .. msg.film.seq)
+		elseif msg.film and msg.film.error then logged(state, "refused " .. msg.film.seq)
+		end
+		return state
+	end,
+	view = function(state)
+		return shell(state, ui.column {{ class = "slot", grow = true,
+			ui.agent_map {{ id = "map", data = BOARD, speed = 50, film = if state.seq > 0 then {{ seq = state.seq, to = "{path}" }} else nil }} }})
+	end,
+}}"#
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn a_video_goes_only_where_the_user_said(cx: &mut TestAppContext) {
+    let out = tempfile::tempdir().unwrap();
+    let path = out.path().join("Agents.mp4");
+    let mut views = Registry::default();
+    crate::agent_map::register(&mut views);
+    let mut window = open_with(cx, folder(&filming(path.to_str().unwrap())), views);
+    say(&mut window, "film");
+    assert!(window.log().contains("refused 1"), "{}", window.log());
+    assert!(!path.exists());
+    moonframe_providers::grant_save("shell", &path);
+    window.cx.executor().allow_parking();
+    say(&mut window, "film");
+    let since = std::time::Instant::now();
+    while !window.log().contains("saved 2") {
+        assert!(since.elapsed().as_secs() < 60, "{}", window.log());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        window.settle();
+    }
+    assert!(path.metadata().unwrap().len() > 10_000);
+}

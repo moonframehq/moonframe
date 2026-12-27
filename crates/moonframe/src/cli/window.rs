@@ -8,12 +8,17 @@ use {
         placement::Saved,
     },
     gpui_kit::{
-        App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
-        component::ActiveTheme as _, point, px, size,
+        App, AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowDecorations,
+        WindowOptions, component::ActiveTheme as _, point, px, size,
     },
-    moonframe_core::{Chrome, Persist, Titlebar, ViewDiagnostics, Workspace, entries::Entries},
-    moonframe_providers::ProviderOptions,
-    std::path::PathBuf,
+    moonframe_core::{
+        Chrome, Persist, ReadAhead, Titlebar, ViewDiagnostics, Workspace, entries::Entries,
+    },
+    moonframe_providers::{Discovery, ProviderOptions},
+    std::{
+        path::PathBuf,
+        thread::{self, JoinHandle},
+    },
 };
 
 /// The window's frame for what the shell asks. GPUI takes it only when it
@@ -58,8 +63,64 @@ pub(super) fn last_place(folders: &Folders) -> Option<(PathBuf, Option<Saved>)> 
         })
 }
 
-/// The shell and its mods, loaded for a window.
+/// What the first window loads from, read on a thread of its own while the
+/// system starts the app.
+pub(super) struct Ahead {
+    files: ReadAhead,
+    providers: Option<Discovery>,
+}
+
+/// Starts reading; `None`, or a thread that fails, leaves it to [`load`].
+pub(super) fn read_ahead(
+    entries: &Entries,
+    providers: &ProviderOptions,
+    folders: &Folders,
+) -> Option<JoinHandle<Ahead>> {
+    let (entries, folders) = (entries.clone(), folders.clone());
+    let granted = providers.capabilities.clone();
+    thread::Builder::new()
+        .name("read-ahead".to_owned())
+        // Components run here, and Luau nests as deep as on the main thread.
+        .stack_size(8 << 20)
+        .spawn(move || {
+            let roots = entries.apply(folders.roots());
+            let (files, providers) = thread::scope(|scope| {
+                let find = scope.spawn(|| Discovery::of(roots.clone(), &granted));
+                let files = ReadAhead::for_window(roots.clone(), crate::capabilities::compiled());
+                (files, find.join().ok())
+            });
+            Ahead { files, providers }
+        })
+        .inspect_err(|error| tracing::debug!("no thread to read ahead on: {error}"))
+        .ok()
+}
+
+/// Runs `open` with what `reading` read: now if it is done, as it is unless
+/// the disk is slow, else once it is. The main thread never waits for it.
+pub(super) fn once_read(
+    reading: Option<JoinHandle<Ahead>>,
+    cx: &mut App,
+    open: impl FnOnce(Option<Ahead>, &mut App) + 'static,
+) {
+    let Some(reading) = reading else {
+        return open(None, cx);
+    };
+    if reading.is_finished() {
+        return open(reading.join().ok(), cx);
+    }
+    cx.spawn(async move |cx| {
+        let read = cx.background_spawn(async move { reading.join().ok() });
+        let read = read.await;
+        cx.update(|cx| open(read, cx));
+    })
+    .detach();
+}
+
+/// The shell and its mods, loaded for a window, and its providers if they
+/// were found ahead.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn load(
+    ahead: Option<Ahead>,
     entries: &Entries,
     providers: &ProviderOptions,
     visible_mods_only: bool,
@@ -67,12 +128,19 @@ pub(super) fn load(
     folders: &Folders,
     persist: Option<Box<dyn Persist>>,
     cx: &App,
-) -> Workspace {
-    let mut workspace = crate::capabilities::open_for_window(
-        entries.apply(folders.roots()),
-        cx.theme().is_dark(),
-        persist,
-    );
+) -> (Workspace, Option<Discovery>) {
+    let dark = cx.theme().is_dark();
+    let (mut workspace, found) = match ahead {
+        Some(Ahead { files, providers }) => (
+            crate::capabilities::open_for_window_read(files, dark, persist),
+            providers,
+        ),
+        None => {
+            let roots = entries.apply(folders.roots());
+            let workspace = crate::capabilities::open_for_window(roots, dark, persist);
+            (workspace, None)
+        },
+    };
     workspace.set_visible_mods_only(visible_mods_only);
     workspace.set_host("renderer", moonframe_core::Data::from("gpui"));
     if let Some(report) = &providers.on_entry_status {
@@ -82,7 +150,7 @@ pub(super) fn load(
         workspace.on_view_diagnostic(report.clone());
     }
     workspace.share_views(entries.clone());
-    workspace
+    (workspace, found)
 }
 
 /// What the app asked of providers, with where this run keeps their files.

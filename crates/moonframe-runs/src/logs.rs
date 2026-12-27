@@ -25,30 +25,39 @@ use {
 const READERS: usize = 4;
 const CHUNK: usize = 256 << 10;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum App {
-    Claude,
-    Codex,
-    Pi,
+/// The agents, each once: its id for the `chat` and `past` providers, and its
+/// name for the user.
+macro_rules! apps {
+    ($($app:ident = $id:literal, $name:literal;)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum App {
+            $($app,)*
+        }
+
+        impl App {
+            pub(crate) const ALL: &[Self] = &[$(Self::$app,)*];
+
+            pub(crate) fn id(self) -> &'static str {
+                match self {
+                    $(Self::$app => $id,)*
+                }
+            }
+
+            pub(crate) fn name(self) -> &'static str {
+                match self {
+                    $(Self::$app => $name,)*
+                }
+            }
+        }
+    };
 }
 
-impl App {
-    /// Its name for the `chat` and `past` providers, and for the user.
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Pi => "pi",
-        }
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Pi => "Pi",
-        }
-    }
+apps! {
+    // keep-sorted start
+    Claude = "claude", "Claude Code";
+    Codex = "codex", "Codex";
+    Pi = "pi", "Pi";
+    // keep-sorted end
 }
 
 /// What a log said so far.

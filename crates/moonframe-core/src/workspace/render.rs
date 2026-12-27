@@ -297,6 +297,7 @@ impl Workspace {
                 self.activate(&name);
             }
         }
+        self.describe_drawn();
         self.report_views();
         self.publish_views();
     }
@@ -580,7 +581,7 @@ impl Workspace {
                 view.mounts(&mut |node| match node {
                     Node::Instance(instance) => queue.push((owner.to_owned(), instance.clone())),
                     Node::Mount(name) => {
-                        if deferred && name.contains(':') {
+                        if deferred {
                             needed.insert(name.clone());
                         }
                         mounted_mods.push(name.clone());

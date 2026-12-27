@@ -1,7 +1,8 @@
--- Every agent session on this computer over the last days, as a map: who
--- worked, on what, and who started whom. `ui.agent_map` lays it out, draws and
--- plays it in Rust; this draws what is beside it, out of the few rows the map
--- tells as its playhead moves (`AgentMapNow`).
+-- Every agent session over the last days, on this computer and the others
+-- Sheprd knows, as a map: who worked, on what, and who started whom.
+-- `ui.agent_map` lays it out, draws and plays it in Rust; this draws what is
+-- beside it, out of the few rows the map tells as its playhead moves
+-- (`AgentMapNow`).
 --
 -- `provider:runs` reads the logs, once the map is on screen and asks (`look`).
 -- The board and the rows stay out of the state, which is saved to disk: they
@@ -9,19 +10,44 @@
 
 local empty_state = use "empty-state"
 local icon_button = use "icon-button"
+local menu = use "menu"
+local progress = use "progress"
 local segmented = use "segmented"
 
 local DAYS = 7
 -- Under these widths of the window the lists beside the map give it their room.
 local BOTH, ONE = 1080, 760
+-- How many times faster it plays: a click on the button goes to the next.
+local SPEEDS = { 1, 2, 5, 10 }
+
+-- A video of the days shown, for as long as the note about it is there.
+type Film = {
+	-- The map makes one for each new number.
+	seq: number,
+	-- The file the user named, and whether the video says what is what.
+	to: string,
+	names: boolean,
+	-- From 0 to 1, until it is made.
+	progress: number,
+	done: boolean?,
+	problem: string?,
+}
 
 type State = {
 	group: "project" | "app" | "host",
+	-- How many computers the sessions ran on.
+	hosts: number,
 	days: number,
 	only: string?,
 	selected: string?,
 	playing: boolean,
+	-- One of `SPEEDS`.
+	speed: number,
 	camera: any,
+	-- The share button's menu is open.
+	sharing: boolean?,
+	film: Film?,
+	films: number,
 	-- What `runs` last said is newer; the map asks for it while it is drawn.
 	stale: any,
 	error: string?,
@@ -126,7 +152,7 @@ local function past(id: string): (string?, string?)
 	return string.match(id, "^past:([^:]+):(.+)$")
 end
 
-local function detail(told: any): { Element }
+local function detail(state: State, told: any): { Element }
 	local row = told.row
 	local app = past(row.id)
 	local rows: { Element } = {
@@ -138,7 +164,7 @@ local function detail(told: any): { Element }
 		ui.column {
 			class = "agents-detail", shrink = false,
 			ui.row { align = "center", dot(row.color, row.working), ui.column { grow = true, ui.text { row.title, weight = "semibold", wrap = true } } },
-			small(`{row.project} · {row.app}`),
+			small(`{row.project} · {row.app}{if state.hosts > 1 then ` · {row.host}` else ""}`),
 			small(`{spent(told.seconds)} of work since {told.started}`),
 			app and ui.row { ui.button { "Carry On Here", small = true, variant = "outline", icon = "message-square", tooltip = "Go on with it as a chat in Simple", msg = { carry_on = row.id } } },
 		},
@@ -151,20 +177,104 @@ local function detail(told: any): { Element }
 	return rows
 end
 
-local function toolbar(state: State, told: AgentMapNow?): Element
+-- The one after `speed`, and the first after the last.
+local function faster(speed: number): number
+	return SPEEDS[(table.find(SPEEDS, speed) or 0) % #SPEEDS + 1]
+end
+
+-- What `msg` does to the video, and what to send; nil when it is not about it.
+local function filmed(state: State, msg: any): { any }?
+	local film = state.film
+	if msg.share ~= nil then
+		state.sharing = msg.share
+	elseif msg.save_film then
+		state.sharing = false
+		local names = msg.save_film == "names"
+		return { { to = "app:pick", msg = { kind = "save", name = "Agents.mp4", folder = "~/Movies", reply = { film_to = true, names = names } } } }
+	elseif msg.film_to then
+		local path: string? = msg.path
+		if path then
+			state.films += 1
+			local made: Film = { seq = state.films, to = path, names = msg.names == true, progress = 0 }
+			state.film = made
+		end
+	elseif msg.drop_film then
+		-- One still being made stops.
+		state.film = nil
+	elseif msg.film then
+		if film and film.seq == msg.film.seq then
+			film.progress = msg.film.progress or film.progress
+			film.done = msg.film.path ~= nil
+			film.problem = msg.film.error
+		end
+	else
+		return nil
+	end
+	return {}
+end
+
+local function share(state: State): Element
+	local making = state.film ~= nil and not state.film.done and not state.film.problem
+	return ui.popover {
+		class = "agents-share-menu", open = state.sharing == true, dismiss = { share = false },
+		side = "bottom", align = "end", width = 270,
+		content = menu {
+			event = "save_film",
+			items = {
+				{ id = "names", label = "Save Video…", icon = "film", subtitle = "Shows sessions and projects" },
+				{ id = "nameless", label = "Save Video Without Names…", icon = "eye-off", subtitle = "Hides what they are called" },
+			},
+		},
+		icon_button { icon = "share", size = "small", tooltip = "Share as a video", disabled = making, msg = { share = not state.sharing } },
+	}
+end
+
+-- The map's `film`.
+local function asked(film: Film?): { to: string, seq: any, names: boolean? }?
+	return if film then { to = film.to, seq = film.seq, names = film.names } else nil
+end
+
+-- How far the video is, then where it went.
+local function film_note(film: Film, app: any): Element
+	local name = string.match(film.to, "([^/]+)$") or film.to
+	local said: { any }
+	if film.problem then
+		said = { ui.row { grow = true, ui.text { `The video was not saved: {film.problem}`, size = "small", tone = "danger", wrap = true } } }
+	elseif film.done then
+		said = {
+			ui.icon { name = "circle-check", size = "small", tone = "success" },
+			ui.row { grow = true, ui.text { `{name} is saved`, size = "small", truncate = true } },
+			(app.capabilities or {}).share and ui.button { "Share…", small = true, variant = "outline", to = "app:share", msg = { files = { film.to } } },
+		}
+	else
+		said = { ui.row { grow = true, progress { value = film.progress, label = `Making {name}`, width = 320 } } }
+	end
+	table.insert(said, icon_button { icon = "x", size = "small", tooltip = if film.done or film.problem then "Dismiss" else "Cancel", msg = { drop_film = true } })
+	return ui.row { class = "agents-film", shrink = false, align = "center", table.unpack(said) }
+end
+
+local function toolbar(state: State, told: AgentMapNow?, width: number, films: boolean): Element
 	local by = { { id = "project", label = "Projects" }, { id = "app", label = "Agents" } }
+	-- With one computer there is nothing to tell apart.
+	if state.hosts > 1 or state.group == "host" then
+		table.insert(by, { id = "host", label = "Computers" })
+	end
 	return ui.row {
 		class = "agents-bar", shrink = false, align = "center",
 		segmented { small = true, event = "group", selected = state.group, options = by },
 		ui.spacer(),
-		told and ui.text { told.clock, size = "small", tone = if told.live then "muted" else "normal", weight = "medium" },
+		-- As wide whatever it says, so nothing beside it moves as it plays.
+		told and ui.row { class = "agents-clock", shrink = false, justify = "end", ui.text { told.clock, size = "small", tone = if told.live then "muted" else "normal", weight = "medium" } },
 		icon_button { icon = if state.playing then "pause" else "play", size = "small", tooltip = if state.playing then "Pause" else `Play the last {if state.days == 1 then "day" else `{state.days} days`}`, msg = { playing = not state.playing } },
+		ui.button { `{state.speed}×`, class = "agents-speed", small = true, variant = if state.speed == 1 then "ghost" else "outline", tooltip = `Plays at {state.speed}×. Click for {faster(state.speed)}×`, msg = { speed = faster(state.speed) } },
 		ui.button { "Live", small = true, variant = if told and not told.live then "outline" else "ghost", disabled = told ~= nil and told.live, msg = { camera = "live" } },
 		ui.spacer(),
 		segmented { small = true, event = "days", selected = tostring(state.days), options = { { id = "1", label = "1 day" }, { id = "2", label = "2 days" }, { id = "7", label = "7 days" } } },
-		icon_button { icon = "minus", size = "small", tooltip = "Zoom out", msg = { camera = "out" } },
-		icon_button { icon = "plus", size = "small", tooltip = "Zoom in", msg = { camera = "in" } },
+		-- A pinch zooms too, where there is no room.
+		width >= ONE and icon_button { icon = "minus", size = "small", tooltip = "Zoom out", msg = { camera = "out" } },
+		width >= ONE and icon_button { icon = "plus", size = "small", tooltip = "Zoom in", msg = { camera = "in" } },
 		icon_button { icon = "maximize", size = "small", tooltip = "Show all of it", msg = { camera = "fit" } },
+		films and share(state),
 	}
 end
 
@@ -179,6 +289,10 @@ return mod {
 	guarded = true,
 	styles = {
 		[".agents-bar"] = { padding = { 8, 12 }, gap = 8, border = "bottom", border_color = "border" },
+		[".agents-clock"] = { width = 88 },
+		[".agents-speed"] = { width = 48 },
+		[".agents-film"] = { padding = { 8, 12 }, gap = 8, border = "bottom", border_color = "border" },
+		[".agents-share-menu"] = { padding = 0, radius = 10 },
 		[".agents-note"] = { padding = { 8, 12 } },
 		[".agents-side"] = { padding = 8 },
 		[".agents-heading"] = { padding = { 8, 8, 4, 8 }, gap = 6 },
@@ -192,9 +306,12 @@ return mod {
 	init = function(previous: State?): State
 		local was: any = previous or {}
 		return {
-			group = if was.group == "app" then "app" else "project",
+			group = if was.group == "app" or was.group == "host" then was.group else "project",
+			hosts = 1,
 			days = if was.days == 1 or was.days == 7 then was.days else 2,
 			playing = false,
+			films = 0,
+			speed = if table.find(SPEEDS, was.speed) then was.speed else 1,
 			-- Anything new makes the map ask, once it is drawn.
 			stale = "first",
 			told = 0,
@@ -205,6 +322,10 @@ return mod {
 	update = function(state: State, msg: any): (any, any)
 		if type(msg) ~= "table" then
 			return nil, nil
+		end
+		local sent = filmed(state, msg)
+		if sent then
+			return state, sent
 		elseif msg.now then
 			now = msg.now
 			state.told += 1
@@ -214,6 +335,7 @@ return mod {
 			state.error = msg.runs.error
 			if msg.runs.board then
 				board = msg.runs.board
+				state.hosts = msg.runs.hosts or 1
 				state.loaded = true
 			end
 			state.told += 1
@@ -229,6 +351,8 @@ return mod {
 			state.selected = msg.selected or nil
 		elseif msg.playing ~= nil then
 			state.playing = msg.playing
+		elseif msg.speed then
+			state.speed = if table.find(SPEEDS, msg.speed) then msg.speed else 1
 		elseif msg.camera then
 			local camera = table.clone(CAMERAS[msg.camera])
 			camera.seq = ((state.camera and state.camera.seq) or 0) + 1
@@ -254,7 +378,9 @@ return mod {
 		local width = app.window.width or 0
 		return ui.column {
 			grow = true, gap = "none",
-			toolbar(state, told),
+			-- The system encodes it, on a Mac only so far.
+			toolbar(state, told, width, told ~= nil and app.window.platform == "macos"),
+			state.film and film_note(state.film, app),
 			state.error and ui.row { class = "agents-note", shrink = false, ui.text { state.error, size = "small", tone = "danger", wrap = true } },
 			ui.row {
 				grow = true, gap = "none", align = "stretch",
@@ -264,12 +390,13 @@ return mod {
 					not state.loaded and not state.error and ui.row { class = "agents-note", shrink = false, small "Reading what your agents did…" },
 					ui.agent_map {
 						id = "map", data = board, group = state.group, days = state.days, only = state.only,
-						selected = state.selected, playing = state.playing, camera = state.camera, stale = state.stale,
+						selected = state.selected, playing = state.playing, speed = state.speed, camera = state.camera, stale = state.stale,
+						film = asked(state.film),
 					},
 				},
 				told and width >= ONE and ui.column {
 					class = "agents-side", width = 270, shrink = false, scroll = true, gap = "none",
-					table.unpack(if told.detail then detail(told.detail) else lists(told)),
+					table.unpack(if told.detail then detail(state, told.detail) else lists(told)),
 				},
 			},
 		}

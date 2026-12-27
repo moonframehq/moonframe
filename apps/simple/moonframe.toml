@@ -3,8 +3,12 @@
 # for a trip, files and a terminal for a project.
 # `moonframe --profile simple` opens it.
 config = ["show_unread_count"]
-keep = []
-name = "simple"
+keep   = []
+name   = "simple"
+# The chats' windows and the saved ones show as instances (components/
+# window-frame): their own copies would load and draw unseen at every launch,
+# one for each window ever made.
+on_mount = ["saved-*", "window-*"]
 plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-talk",

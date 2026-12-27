@@ -109,6 +109,10 @@ pub struct App {
     /// Boolean preferences this app accepts from the config command.
     #[serde(default)]
     pub(crate) config: Vec<String>,
+    /// Its mods that load only as they are first used, by name or by how
+    /// their names start (`window-*`): those it shows as instances only.
+    #[serde(default)]
+    pub(crate) on_mount: Vec<String>,
     /// Packages it needs, as `moonframe mod install` takes them.
     #[serde(default)]
     pub requires: Vec<String>,

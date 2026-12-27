@@ -3167,7 +3167,7 @@ export type DiagramProps = {
 -- Rust: panning, zooming, scrubbing and playing run no Luau, so it takes
 -- thousands. The mod hears `{ now = AgentMapNow }` (as the data, a pick or the
 -- playhead change, at most five times a second while that moves), `{ selected
--- = id | false }` and `{ playing = boolean }`.
+-- = id | false }`, `{ playing = boolean }` and what `film` came to.
 -- With `show = "list"` it is what the agents, their sub-agents and the user
 -- said to each other: a table, one chat as a sequence, filters, and a bar that
 -- plays the day again. It takes `talk`, `hidden` and `stale` alone, and the
@@ -3200,11 +3200,23 @@ export type AgentMapProps = {
 	-- A session's id.
 	selected: string?,
 	playing: boolean?,
+	-- How many times faster than usual it plays; 1, all the days in a minute,
+	-- unless given. It may change while it plays.
+	speed: number?,
 	-- For a provider that says when it has more: the map sends `{ look =
 	-- stale }` once for each new one, and only while it is on screen.
 	stale: any?,
 	-- Each is done once per new `seq`: back to now, all in view, a zoom.
 	camera: { live: boolean?, fit: boolean?, zoom_by: number?, seq: any }?,
+	-- Saves the days shown as a video to share (macOS): an .mp4 of 1920 by
+	-- 1080, played at `speed` but in at most 15 seconds, made once per new
+	-- `seq` while the map goes on. `to` is the path of a save panel's answer
+	-- (`app:pick`), good for one video. `names = false` leaves out what
+	-- sessions, projects and computers are called. The mod hears `{ film = {
+	-- progress, seq } }` from 0 to 1 as it goes, then `{ film = { path, seq }
+	-- }`, a file it may pass to `app:share`, or `{ film = { error, seq } }`.
+	-- Without `film`, or with another `seq`, the one being made stops.
+	film: { to: string, seq: any, names: boolean? }?,
 }
 
 -- One session in what `ui.agent_map` tells.
