@@ -180,8 +180,10 @@ mod tests {
         assert_eq!(then(true, false), "brew install ffmpeg@7");
         assert_eq!(then(true, true), "brew install ffmpeg@7 pkgconf");
         let brew = dir.path().join("bin/brew");
-        let whole = format!("{} install ffmpeg@7", brew.display());
-        assert_eq!(then(false, false), whole);
+        assert_eq!(
+            then(false, false),
+            format!("{} install ffmpeg@7", brew.display())
+        );
     }
 
     #[test]
