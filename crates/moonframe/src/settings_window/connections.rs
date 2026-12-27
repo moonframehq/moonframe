@@ -33,6 +33,15 @@ impl EventEmitter<AddAsked> for ConnectionsPage {}
 /// A connection by its service and its own id.
 type Key = (String, String);
 
+/// Why an act failed, and on which connection.
+struct Problem {
+    key: Key,
+    /// It was to add it: Add says so even if it is among the added ones now,
+    /// as one whose choice could not be saved is.
+    adding: bool,
+    why: String,
+}
+
 pub(super) struct ConnectionsPage {
     connections: Connections,
     /// Nothing until each service answered once.
@@ -46,7 +55,7 @@ pub(super) struct ConnectionsPage {
     /// Asks whether to disconnect the selected one.
     confirm: bool,
     /// Why the last act failed, and on which.
-    problem: Option<(Key, String)>,
+    problem: Option<Problem>,
 }
 
 impl ConnectionsPage {
@@ -158,6 +167,7 @@ impl ConnectionsPage {
         self.problem = None;
         let connections = self.connections.clone();
         let key = (service.clone(), id.clone());
+        let adding = act == Act::Connect;
         self.on_thread(
             move || connections.act(&service, &id, act),
             move |this, done, cx| {
@@ -165,7 +175,7 @@ impl ConnectionsPage {
                 this.problem = done
                     .unwrap_or_else(|| Err("it stopped before it was done".to_owned()))
                     .err()
-                    .map(|why| (key, why));
+                    .map(|why| Problem { key, adding, why });
                 // A service that says nothing of its change shows it too.
                 this.read(cx);
             },
@@ -394,8 +404,8 @@ impl ConnectionsPage {
         match &connection.state {
             State::Failed(why) => Some(why.clone()),
             _ => {
-                let (key, why) = self.problem.as_ref()?;
-                (self.selected.as_ref() == Some(key)).then(|| why.clone())
+                let problem = self.problem.as_ref()?;
+                (self.selected.as_ref() == Some(&problem.key)).then(|| problem.why.clone())
             },
         }
     }

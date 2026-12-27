@@ -7,7 +7,10 @@ use {
     moonframe_connections::{Act, Connection, Connections, Reader, Service, State, Who},
     moonframe_packages::paths::Folders,
     std::{
-        sync::{Arc, Mutex},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
         time::Duration,
     },
 };
@@ -18,6 +21,9 @@ struct Server {
     asked: Arc<Mutex<Vec<(String, Act)>>>,
     /// Connected elsewhere, which it tells no one until it is asked.
     elsewhere: Arc<Mutex<Vec<&'static str>>>,
+    /// Home mail connects, though the choice can't be saved, once this is on.
+    unsaved: Arc<AtomicBool>,
+    home: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -34,7 +40,11 @@ impl Service for Server {
             who: Who::Agents,
             allowed: true,
         }];
-        let mut all = vec![work, Connection::new("home", "mail", "Home mail")];
+        let mut home = Connection::new("home", "mail", "Home mail");
+        if self.home.load(Ordering::Acquire) {
+            home.state = State::Connected;
+        }
+        let mut all = vec![work, home];
         all.extend(self.elsewhere.lock().unwrap().iter().map(|id| {
             let mut connection = Connection::new(id, "mail", id);
             connection.state = State::Connected;
@@ -49,6 +59,8 @@ impl Service for Server {
         // disabled until this answers.
         std::thread::sleep(Duration::from_millis(50));
         if id == "home" {
+            self.home
+                .store(self.unsaved.load(Ordering::Acquire), Ordering::Release);
             return Err("the server is away".to_owned());
         }
         Ok(())
@@ -178,6 +190,16 @@ fn an_account_is_switched_off_connected_and_disconnected(cx: &mut TestAppContext
     cx.update(|window, _| window.activate_window());
     until(cx, "what changed in another app", |cx| {
         cx.debug_bounds("connection-2").is_some()
+    });
+    // One that is added after all, but not saved, still says so.
+    click(cx, "add-connection");
+    server.unsaved.store(true, Ordering::Release);
+    click(cx, "offered-0");
+    until(cx, "adding it", |cx| cx.debug_bounds("offered-0").is_none());
+    assert!(cx.debug_bounds("connection-problem").is_some());
+    cx.simulate_keystrokes("escape");
+    until(cx, "the list again", |cx| {
+        cx.debug_bounds("connection-3").is_some()
     });
 
     #[cfg(not(feature = "sealed"))]
