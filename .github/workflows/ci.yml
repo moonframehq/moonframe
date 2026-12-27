@@ -58,13 +58,14 @@ jobs:
   # one's: that one's release is not kept waiting for them. A newer push cancels
   # the one that waits here, which has started nothing, so a burst of merges is
   # one run rather than one each: a full one is about 66 jobs. Once this job has
-  # ended nothing cancels its run. A replaced commit's files are still checked,
+  # ended nothing cancels its run, and an old run started again, which may be of
+  # an older commit, cancels none. A replaced commit's files are still checked,
   # by the comparison above.
   changes:
     name: Changes
     if: github.event.action != 'closed'
     concurrency:
-      group: ci-changes-${{ github.event_name == 'push' && 'main' || github.run_id }}
+      group: ci-changes-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.run_id }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'push' && 180 || 5 }}

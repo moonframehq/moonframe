@@ -253,7 +253,7 @@ class Selection(unittest.TestCase):
         # Not as whole runs, or one's slow tests would hold back the next.
         self.assertRegex(workflow, r"(?m)^  group: .*github\.event_name == 'push' && github\.run_id")
         changes = workflow.split("\n  changes:\n")[1].split("\n  zizmor:\n")[0]
-        self.assertIn("group: ci-changes-${{ github.event_name == 'push' && 'main' || github.run_id }}\n"
+        self.assertIn("group: ci-changes-${{ github.event_name == 'push' && github.run_attempt == 1 && 'main' || github.run_id }}\n"
                       "      cancel-in-progress: true\n", changes)
         # Only while it waits: this job holds no check, and is over before one starts.
         self.assertNotIn("cancel-in-progress: true", workflow.replace(changes, ""))
@@ -284,10 +284,11 @@ class Selection(unittest.TestCase):
 asked=$*
 case $asked in
   */jobs*) id=${asked#*/runs/}; file=jobs$look-${id%%/*} ;;
-  *) file=runs$look ;;
+  *status=*) file=runs$look; status=${asked#*status=}; status=${status%% *} ;;
 esac
 while [[ $1 != --jq ]]; do shift; done
-jq -r "$2" "$DIR/$file"
+jq --arg status "${status:-}" 'if .workflow_runs then .workflow_runs |= map(select(.status == $status)) else . end' \\
+    "$DIR/$file" | jq -r "$2"
 """), ("sleep", 'echo $(($(<"$DIR/look") + 1)) > "$DIR/look"\n')):
                 with open(f"{directory}/{name}", "w") as file:
                     file.write("#!/usr/bin/env bash\n" + script)
@@ -305,6 +306,8 @@ jq -r "$2" "$DIR/$file"
         self.assertEqual(self.turn({9: busy}, {9: busy}, {9: slow}), 2)
         self.assertEqual(self.turn({9: busy}, {9: ("completed", ["Changes"])}), 1)
         self.assertEqual(self.turn({9: slow, 8: busy}, {9: slow, 8: slow}), 1)
+        # Its jobs wait for runners.
+        self.assertEqual(self.turn({9: ("queued", ["Changes"])}, {9: slow}), 1)
         # A later one, or one that has yet to take its turn, waits for this.
         self.assertEqual(self.turn({11: busy, 9: ("queued", [])}), 0)
 

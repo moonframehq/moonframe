@@ -9,12 +9,15 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 runs="repos/$GITHUB_REPOSITORY/actions"
 
-# No run lasts half a day, and however many were pushed since are all read.
-since=$(jq -rn 'now - 43200 | todate')
 while :; do
-    earlier=$("$here/release/gh-api.sh" --paginate \
-        "$runs/workflows/ci.yml/runs?branch=main&event=push&per_page=100&created=%3E$since" \
-        --jq ".workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER and .status != \"completed\") | .id")
+    # By their status, not their age: a run started again keeps its first date.
+    # GitHub calls one queued while any of its jobs waits for a runner.
+    earlier=
+    for status in in_progress queued; do
+        found=$("$here/release/gh-api.sh" "$runs/workflows/ci.yml/runs?branch=main&event=push&per_page=100&status=$status" \
+            --jq ".workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER) | .id")
+        earlier+=" $found"
+    done
     ahead=
     for id in $earlier; do
         ended=$("$here/release/gh-api.sh" --paginate "$runs/runs/$id/jobs?per_page=100" \
@@ -25,5 +28,5 @@ while :; do
     done
     [[ -n $ahead ]] || exit 0
     echo "Waiting for run $ahead"
-    sleep 30
+    sleep 60
 done
