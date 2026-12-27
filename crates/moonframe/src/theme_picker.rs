@@ -200,6 +200,7 @@ impl ThemePicker {
         div()
             .id(index)
             .debug_selector(|| format!("theme {name}"))
+            .w_full()
             .h(px(ROW_HEIGHT))
             .px_3()
             .flex()

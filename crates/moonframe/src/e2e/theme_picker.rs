@@ -31,6 +31,10 @@ fn themes_lists_the_popular_ones_first_and_builds_only_the_rows_in_view(cx: &mut
     };
     let first = top(&mut picker, "theme Default").unwrap();
     assert!(top(&mut picker, "theme Atom One Dark").unwrap() > first);
+    // Each row fills the list, however short its name, less the padding.
+    let row = picker.debug_bounds("theme Atom One Dark").unwrap();
+    let width = picker.update(|window, _| window.viewport_size().width);
+    assert!(row.size.width > width - px(24.), "{row:?}");
     // Far down the rest, which the wheel or a search reaches.
     assert_eq!(top(&mut picker, "theme Zenburn"), None);
 
