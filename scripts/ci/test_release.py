@@ -247,6 +247,13 @@ class Workflow(unittest.TestCase):
         for name in ("app", "product"):
             self.assertRegex(self.job(self.APPS, name), r"max-parallel: [23]\n")
 
+    def test_a_release_by_hand_is_of_the_commit_it_names(self):
+        recipe = (ROOT / "justfile").read_text().split("\nrelease:\n")[1].split("\n\n")[0]
+        for name, workflow, job in (("release", self.RELEASE, "validate"), ("release-apps", self.APPS, "plan")):
+            self.assertIn(f'gh workflow run {name}.yml --ref main -f expected_sha="$sha"', recipe)
+            self.assertIn("EXPECTED_SHA: ${{ inputs.expected_sha || github.sha }}", self.job(workflow, job))
+            self.assertRegex(self.job(workflow, job), r'"\$EXPECTED_SHA" [!=]= "\$GITHUB_SHA"')
+
     def test_one_app_ships_only_once_checked_on_the_released_moonframe(self):
         check = self.job(self.APP, "check")
         self.assertIn("github.triggering_actor == 'penso'", check)
