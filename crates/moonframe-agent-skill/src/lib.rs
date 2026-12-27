@@ -12,7 +12,7 @@
 //! - `update`: a copy is `changed`, and the user did not say to keep it for
 //!   the skill as it is now.
 //! - `offer`: the user made a plugin (a folder linked as a package), has the
-//!   skill nowhere and was not asked before.
+//!   skill nowhere and was not asked before. It stays while an install went wrong.
 //!
 //! Messages, only from the mods in `[settings] writers` and what they draw:
 //! - `{ look = true }`: reads the folders and the packages again.

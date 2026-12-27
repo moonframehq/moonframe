@@ -101,6 +101,15 @@ impl Folders {
         open().map_err(|error: std::io::Error| format!("{}: {error}", path.display()))
     }
 
+    /// `problem` as any mod may read it: not whose home its paths are in.
+    fn told(&self, problem: &str) -> String {
+        let home = self.home.as_deref().map(|home| home.display().to_string());
+        match home.filter(|home| home.len() > 1) {
+            Some(home) => problem.replace(&home, "~"),
+            None => problem.to_owned(),
+        }
+    }
+
     fn answered(&self) -> bool {
         self.answered.as_deref().is_some_and(Path::exists)
     }
@@ -306,12 +315,14 @@ impl AgentSkill {
             })
             .collect();
         let available = !places.is_empty();
+        // One that went wrong stays, also once some of the agents have it.
+        let open = missing || self.error.is_some();
         json!({
             "available": available,
-            "offer": available && missing && !self.folders.answered() && self.folders.made(),
+            "offer": available && open && !self.folders.answered() && self.folders.made(),
             "update": behind && !self.keeps(),
             "places": places,
-            "error": self.error,
+            "error": self.error.as_deref().map(|error| self.folders.told(error)),
         })
     }
 }

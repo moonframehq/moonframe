@@ -180,6 +180,34 @@ fn only_the_apps_own_mods_change_it() {
     }
 }
 
+/// Installed for one agent and not the other, the offer says so until it is
+/// answered.
+#[test]
+fn an_offer_that_went_wrong_in_part_stays() {
+    let mut rig = Rig::new();
+    rig.link("code/next-train");
+    // A folder of the user's where the app would work.
+    let theirs = rig.at("home/.agents/skills/.build.app-work");
+    fs::create_dir_all(theirs.join("theirs")).unwrap();
+    let last = rig.tell("shell", "install", both());
+    assert_eq!(rig.states(), ["installed", "missing"]);
+    assert_eq!(last["offer"], true);
+    // Any mod reads what went wrong: it says nothing of whose home it is.
+    let error = last["error"].as_str().unwrap();
+    assert!(error.contains("~/.agents/skills"), "{error}");
+    assert!(
+        !last
+            .to_string()
+            .contains(&rig.at("home").display().to_string())
+    );
+
+    fs::remove_dir_all(theirs).unwrap();
+    let agents = Data::List(vec!["agents".into()]);
+    let last = rig.tell("shell", "install", agents);
+    assert_eq!(rig.states(), ["installed", "installed"]);
+    assert!(last["offer"] == false && last["error"].is_null());
+}
+
 #[test]
 fn a_problem_with_one_leaves_the_other_and_shows() {
     let mut rig = Rig::new();

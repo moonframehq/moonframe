@@ -112,7 +112,24 @@ permissions = ["chats.read", "chats.suggest"]
   `{ to = "app:suggest", msg = { text = "Review pull request 12" } }`, up to 500
   characters on 8 lines.
 
-No plugin can send a message, answer an agent's question or start a chat.
+- `chats.start`: start a new chat with words of the plugin's, which it sends as
+  the user's: `{ to = "app:start-chat", msg = { text = "Plan a trip with me" } }`,
+  within the same limits. Only from the `update` that a click on what the mod
+  drew, or Enter in its own field, set off, and one chat for each: a timer, a
+  shortcut, a topic or a provider's answer is refused, and so is a mod with
+  `agents = true`.
+- `chats.keep`: keep a chat from being deleted for its age:
+  `{ to = "app:keep-chat", msg = { chat = "<id>", on = true } }`. Say it again
+  from `init`.
+
+Ask only for what the plugin uses, and have it work without: the user may take
+one back. With any of them, set `guarded = true` on the mod, so that no other
+mod can have it act (`guarded = "package"` on each, where mods of the plugin
+message each other). A refusal comes back to `reply = { msg = "started" }` in
+`msg`, as `{ msg = "started", ok = false, error }`.
+
+No plugin can send a message in a chat that is there, or answer an agent's
+question.
 
 ## Settings
 

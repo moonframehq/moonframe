@@ -31,10 +31,10 @@ return component {
 		if not (skill and (skill.offer or skill.update)) then
 			return ui.row { width = 0, shrink = false }
 		end
-		-- All of them for an offer, the edited ones for an update.
+		-- Those without it for an offer, the edited ones for an update.
 		local ids: { string } = {}
 		for _, place in skill.places or {} do
-			if skill.offer or place.changed then
+			if (if skill.offer then place.state ~= "installed" else place.changed) then
 				table.insert(ids, place.id)
 			end
 		end
