@@ -1,0 +1,67 @@
+-- What Simple's shell looks up of its chats and their windows. Plain
+-- functions, as a component with no look: `local look: any = chat_lookup {}`.
+
+-- What a window is, as its mod's `tab` says, if it is there.
+local function kind_of(app: any, name: string): any
+	for _, found in app.kinds do
+		if found.kind == `mod:{name}` then
+			return found
+		end
+	end
+	return nil
+end
+
+-- What has this `id`, of the chats, copies or saved UIs in `app.chat`.
+local function entry(list: { any }?, id: string?): any
+	if not id then return nil end
+	for _, one in list or {} do
+		if one.id == id then
+			return one
+		end
+	end
+	return nil
+end
+
+-- The chat provider's records by `id`, for what goes through every chat.
+local function records(app: any): { [string]: any }
+	local by_id = {}
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		by_id[chat.id] = chat
+	end
+	return by_id
+end
+
+-- A chat's name: its session's, as in its record `live`, else how it began.
+local function title_of(live: any, chat: any): string
+	local view = live and live.view
+	return (view and view.title) or chat.title or "New chat"
+end
+
+-- What a chat is called until its session has a title.
+local function first_line(text: string): string
+	local line = string.match(text, "^%s*([^\n]*)") or ""
+	local cut = utf8.offset(line, 61)
+	return if cut and cut <= #line then string.sub(line, 1, cut - 1) .. "…" else line
+end
+
+-- The number of the window a chat's agent writes, from the folder it works in.
+local function window_number(cwd: string?): number?
+	return tonumber(string.match(cwd or "", "window%-(%d+)$") or "")
+end
+
+return component {
+	title = "Chat Lookup",
+	category = "Simple",
+	icon = "search",
+	description = "The functions Simple's shell finds a chat, its name and its window with; it draws nothing.",
+	when = "Simple's shell only.",
+	props = {},
+	example = { shows = true },
+
+	build = function(props: any): any
+		if props.shows then
+			return ui.text { "Finds chats and their windows", tone = "muted" }
+		end
+		return { entry = entry, first_line = first_line, kind_of = kind_of, records = records, title_of = title_of, window_number = window_number }
+	end,
+}
