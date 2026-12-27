@@ -5,6 +5,19 @@ use super::*;
 /// The window as views see it. The title bar is hidden only where the
 /// system went along: a Linux compositor may keep its own decorations.
 pub(crate) fn window_state(titlebar: Titlebar, window: &Window, cx: &App) -> WindowState {
+    window_state_under(titlebar, Pixels::ZERO, window, cx)
+}
+
+/// The same for a layout under a `bar` of the host's, that high, which is no
+/// part of the size the mod reads.
+pub(crate) fn window_state_under(
+    titlebar: Titlebar,
+    bar: Pixels,
+    window: &Window,
+    cx: &App,
+) -> WindowState {
+    let mut content = window.viewport_size();
+    content.height -= bar;
     let platform = Platform::current();
     let titlebar = match (titlebar, platform, window.window_decorations()) {
         (Titlebar::Hidden, Platform::Linux, Decorations::Server) => Titlebar::System,
@@ -20,7 +33,7 @@ pub(crate) fn window_state(titlebar: Titlebar, window: &Window, cx: &App) -> Win
         display: window
             .display(cx)
             .map(|display| display_number(display.id())),
-        size: Some(points(window.viewport_size())),
+        size: Some(points(content)),
     }
 }
 
@@ -28,4 +41,11 @@ pub(crate) fn window_state(titlebar: Titlebar, window: &Window, cx: &App) -> Win
 fn points(size: Size<Pixels>) -> (u32, u32) {
     let whole = |length: Pixels| crate::zoom::unscaled(length).round().max(0.0) as u32;
     (whole(size.width), whole(size.height))
+}
+
+impl MoonframeApp {
+    /// Whether the app's other windows have its bar, as the main one does.
+    pub(crate) fn bars_windows(&self) -> bool {
+        crate::window_bar::follows(self.chrome)
+    }
 }
