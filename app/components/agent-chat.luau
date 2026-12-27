@@ -10,10 +10,8 @@
 -- what the agent suggests sending next, with Auto, and a composer that
 -- grows with its lines, sends on Enter, recalls earlier prompts with Up, completes `/` commands and takes pasted or dropped files.
 --
--- It draws one chat of `app.chat` from the view the provider prepares
--- (moonframe-chat-view), so it parses nothing itself. Without `chat` it
--- starts one on the first prompt and tells the mod through `started`. The
--- drawing mod must be in providers/chat's `starters`.
+-- It draws one chat of `app.chat` from the view the provider prepares, so it
+-- parses nothing itself. The mod must be in providers/chat's `starters`.
 
 type Props = {
 	id: string?,
@@ -38,6 +36,7 @@ type Props = {
 	card: { key: string, element: any }?,
 	setup: { card: any, waits: string? }?,
 	above: { any }?,
+	tools: any,
 	no_agents: boolean?,
 	title: string?,
 	started: any,
@@ -507,7 +506,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings },
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings, not state.host and props.tools or false },
 			typed = string.match(state.draft, "%S") ~= nil,
 			working = working,
 			accepts = accepts,
@@ -576,9 +575,10 @@ return component {
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
 		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
+		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
-		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
+		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `host` to the other computer it is on, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
 		["to"] = "where its commands go (default \"provider:chat\"; \"parent\" sends them to the mod, as a demo does)",
 		["view"] = "stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo",
@@ -823,16 +823,16 @@ end
 		elseif type(msg) == "table" and msg.reply == "agent-chat-start" then
 			if msg.ok and msg.chat then
 				state.chat = msg.chat
-				-- Its own controls show them from here on.
-				state.picks, state.host = nil, nil
 				if props.started ~= nil then
 					local told = if type(props.started) == "table" then table.clone(props.started) else { msg = props.started }
-					told.chat = msg.chat
+					told.chat, told.host = msg.chat, state.host
 					told.cwd = msg.cwd
 					told.state = msg.state
 					told.prompt = state.waiting and state.waiting.prompt
 					table.insert(sends, { to = "parent", msg = told })
 				end
+				-- Its own controls show what was picked from here on.
+				state.picks, state.host = nil, nil
 				local waiting = state.waiting
 				state.waiting = nil
 				if waiting then

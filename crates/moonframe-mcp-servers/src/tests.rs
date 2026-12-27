@@ -35,6 +35,11 @@ impl Harness {
         // No Sheprd: the tests never run the user's.
         let mut provider = Provider::new(Some(Config::at(dir.path().join("sheprd"))), None);
         provider.start(&host).unwrap();
+        let mods = dir.path().join("mods");
+        for chat in ["window-1", "window-2"] {
+            std::fs::create_dir_all(mods.join(chat)).unwrap();
+        }
+        provider.mods = Some(mods);
         Self {
             provider,
             host,
@@ -268,7 +273,7 @@ fn nothing_is_published_without_sheprd_s_folder() {
     let host = Handle::new("mcp", std::path::Path::new("."), Data::Nil, events);
     let mut provider = Provider::new(None, None);
     provider.start(&host).unwrap();
-    let view = crate::view::view(None, false, None, None);
+    let view = crate::view::view(None, false, None, None, None);
     assert_eq!(view["available"], false);
     assert!(provider.act("add", &json!({ "add": "linear" })).is_err());
 }
@@ -365,8 +370,9 @@ fn only_a_runner_s_package_is_shown() {
     );
 }
 
-/// What publishing `app.mcp` costs at Sheprd's most active servers (32), on
-/// the provider's own thread, never a frame's:
+/// What publishing `app.mcp` costs at Sheprd's most active servers (32) and
+/// 200 chats, with and without one switched for some, on the provider's own
+/// thread, never a frame's:
 /// `cargo test --release -p moonframe-mcp-servers publish_cost -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, not a check"]
@@ -378,19 +384,40 @@ fn publish_cost() {
             json!({ "add": { "name": format!("s{n}"), "command": "npx", "args": ["-y", format!("@acme/server-{n}@1.0.{n}")] } }),
         );
     }
+    let mods = harness.provider.mods.clone().unwrap();
+    for n in 3..=200 {
+        std::fs::create_dir_all(mods.join(format!("window-{n}"))).unwrap();
+    }
     let config = harness.provider.config.clone();
-    let runs = 200;
-    let started = std::time::Instant::now();
-    for _ in 0..runs {
-        std::hint::black_box(crate::view::view(config.as_ref(), true, None, None));
+    let runs = 100;
+    for switched in [0, 20] {
+        for n in 1..=switched {
+            let chat = format!("window-{n}");
+            harness.send(
+                "shell",
+                json!({ "switch": "s1", "chat": chat, "on": false }),
+            );
+        }
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(crate::view::view(
+                config.as_ref(),
+                true,
+                None,
+                None,
+                Some(&mods),
+            ));
+        }
+        let view = started.elapsed() / runs;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            harness.send("shell", json!({}));
+        }
+        let publish = started.elapsed() / runs;
+        println!(
+            "32 servers, 200 chats, {switched} switched: view {view:?}, read + publish {publish:?}"
+        );
     }
-    let view = started.elapsed() / runs;
-    let started = std::time::Instant::now();
-    for _ in 0..runs {
-        harness.send("shell", json!({}));
-    }
-    let publish = started.elapsed() / runs;
-    println!("app.mcp with 32 servers: view {view:?}, read + publish {publish:?}");
 }
 
 #[test]
@@ -442,4 +469,83 @@ fn a_url_by_hand_says_how_it_signs_in() {
         json!({ "add": { "name": "open", "url": url, "auth": "none" } }),
     );
     assert_eq!(server(&view, "open")["state"], "ready");
+}
+
+/// By the rules the gateway reads: whether the chat in `window` gets `name`.
+fn gets(harness: &Harness, window: &str, name: &str) -> bool {
+    let settings = harness.provider.config.as_ref().unwrap().read().unwrap();
+    let folder = harness.provider.mods.as_ref().unwrap().join(window);
+    let record = settings.find(name).unwrap();
+    let folder = herdr_mcp::gateway::folder_id(&folder).unwrap();
+    settings.policy(record).permits(&folder)
+}
+
+#[test]
+fn a_server_is_switched_for_one_chat_and_forgotten_with_it() {
+    let mut harness = Harness::new();
+    let view = harness.send("shell", json!({ "add": "playwright" }));
+    assert_eq!(view["chats"], json!({}));
+    let off = json!({ "switch": "playwright", "chat": "window-1", "on": false, "id": 1 });
+    let view = harness.send("shell/mcp-servers#tools-1", off.clone());
+    assert_eq!(harness.answer()["ok"], true, "{}", harness.answer());
+    assert_eq!(view["chats"], json!({ "window-1": ["playwright"] }));
+    assert!(!gets(&harness, "window-1", "playwright"));
+    assert!(gets(&harness, "window-2", "playwright"));
+    // It stays on for the rest, and a turn of it for all keeps the switch.
+    assert_eq!(server(&view, "playwright")["enabled"], true);
+    harness.send("shell", json!({ "disable": "playwright" }));
+    harness.send("shell", json!({ "enable": "playwright" }));
+    assert!(!gets(&harness, "window-1", "playwright"));
+    // On again leaves no rule behind.
+    let on = json!({ "switch": "playwright", "chat": "window-1", "on": true });
+    assert_eq!(harness.send("shell", on)["chats"], json!({}));
+    // A deleted chat's number may be taken again, its folder gone by then.
+    harness.send("shell", off);
+    let folder = harness.provider.mods.as_ref().unwrap().join("window-1");
+    std::fs::remove_dir(&folder).unwrap();
+    let view = harness.send("shell", json!({ "forget": "window-1" }));
+    assert_eq!(view["chats"], json!({}));
+    std::fs::create_dir(&folder).unwrap();
+    assert!(gets(&harness, "window-1", "playwright"));
+}
+
+#[test]
+fn only_managers_switch_a_chat_s_servers_and_only_a_chat_s() {
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "playwright" }));
+    for (from, chat, on) in [
+        ("window-1", "window-1", json!(false)),
+        ("shell", "../window-1", json!(false)),
+        ("shell", "notes", json!(false)),
+        ("shell", "window-9", json!(false)),
+        ("shell", "window-1", json!("no")),
+    ] {
+        let switch = json!({ "switch": "playwright", "chat": chat, "on": on, "id": 1 });
+        let view = harness.send(from, switch);
+        assert_eq!(harness.answer()["ok"], false, "{from} {chat}");
+        assert_eq!(view["chats"], json!({}));
+    }
+}
+
+/// Where Sheprd's own settings keep a server to chosen folders, a new chat
+/// does not get it until it is switched on there.
+#[test]
+fn a_server_kept_to_some_folders_is_off_in_a_new_chat() {
+    let mut harness = Harness::new();
+    harness.send("shell", json!({ "add": "playwright" }));
+    let config = harness.provider.config.clone().unwrap();
+    config
+        .edit(|settings| {
+            let id = settings.find("playwright")?.id;
+            settings.policies.entry(id).or_default().future = false;
+            Ok(())
+        })
+        .unwrap();
+    let on = json!({ "switch": "playwright", "chat": "window-2", "on": true });
+    let view = harness.send("shell", on);
+    assert_eq!(server(&view, "playwright")["new_chats"], false);
+    assert_eq!(view["chats"], json!({ "window-2": [] }));
+    // Forgetting the chat keeps Sheprd's own choice.
+    harness.send("shell", json!({ "forget": "window-2" }));
+    assert!(!gets(&harness, "window-2", "playwright"));
 }

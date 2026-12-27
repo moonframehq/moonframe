@@ -42,6 +42,7 @@ impl Service for Servers {
             self.sheprd.is_some(),
             status.as_ref(),
             None,
+            None,
         );
         if let Some(error) = view["error"].as_str() {
             return Err(error.to_owned());

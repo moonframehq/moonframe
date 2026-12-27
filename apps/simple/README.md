@@ -177,8 +177,10 @@ whose agent is signed out offers the same sign-in over its message box.
 - The windows are the agent's code, so they can't start agents or type in the
   chat: the shell is `guarded`, and so are the project editor, which saves
   files, and the folder browser, which shows yours.
-- The plug button, there once you have one, lists the MCP servers every chat
-  gets, with a switch for each. Settings, Connections adds and removes them:
+- The plug under the message box, there once you have one, counts the MCP
+  servers this chat gets and lists them, with a switch for each: it is for this
+  chat alone, at once, also before its first message. A new chat gets them all.
+  Settings, Connections adds and removes them, and turns one off for every chat:
   Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
   Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
   `sheprd-acp`), so a server added here is in Sheprd too, and back.
@@ -314,7 +316,7 @@ whose agent is signed out offers the same sign-in over its message box.
   new chat opens from other apps (macOS), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
   Connections lists what you added, and only that: [accounts](#accounts), this
-  Mac's calendars, and MCP servers (which the plug button also lists), with who
+  Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
   The first three and what Add shows are Simple's own (`mods/settings-general`,

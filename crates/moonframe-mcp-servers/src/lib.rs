@@ -19,6 +19,9 @@
 //!   `client_id`; `{ import = "<name>" }` adds one `imports`
 //!   lists.
 //! - `{ enable = "<name>" }`, `{ disable = "<name>" }`, `{ remove = "<name>" }`.
+//! - `{ switch = "<name>", chat = "window-3", on = false }`: for that chat
+//!   alone, by the folder it works in; `{ forget = "window-3" }` drops what
+//!   was switched for it.
 //! - `{ sign_in = "<name>" }`, `{ sign_out = "<name>" }`: Sheprd's.
 //! - `{ look = true }`: everything again, with what Sheprd says of each
 //!   server's sign-in and tools, and the servers found in other agents'
@@ -26,8 +29,9 @@
 //! - Anything else publishes the list again.
 //!
 //! `app.mcp` is `{ available, error?, sheprd, active, servers, presets,
-//! imports? }`; see [`view`].
+//! imports?, chats }`; see [`view`].
 
+mod chats;
 mod connected;
 mod edit;
 mod sheprd;
@@ -57,7 +61,8 @@ pub fn native() -> Box<dyn Native> {
 /// What one message asks.
 const ACTIONS: &[&str] = &[
     // keep-sorted start
-    "add", "disable", "enable", "import", "remove", "sign_in", "sign_out",
+    "add", "disable", "enable", "forget", "import", "remove", "sign_in", "sign_out",
+    "switch",
     // keep-sorted end
 ];
 
@@ -67,6 +72,9 @@ struct Provider {
     /// Sheprd's command, when it is installed.
     sheprd: Option<PathBuf>,
     managers: Mods,
+    /// The folder of the chats' windows, or `None` in an app without the
+    /// user's own.
+    mods: Option<PathBuf>,
     /// What Sheprd last said of each server, by name.
     status: Option<sheprd::Status>,
     /// What other agents' settings have, once a view looked.
@@ -83,6 +91,7 @@ impl Provider {
             config,
             sheprd,
             managers: Mods::default(),
+            mods: None,
             status: None,
             imports: None,
             added: None,
@@ -96,6 +105,7 @@ impl Provider {
             self.sheprd.is_some(),
             self.status.as_ref(),
             self.imports.as_deref(),
+            self.mods.as_deref(),
         ));
     }
 
@@ -126,7 +136,18 @@ impl Provider {
                 .and_then(Value::as_str)
                 .ok_or(format!("`{action}` takes a server's name"))
         };
+        let mods =
+            || (self.mods.as_deref()).ok_or("this app has no folder of the user's for chats");
         match action {
+            "forget" => chats::forget(config, mods()?, name()?),
+            "switch" => {
+                let chat = message.get("chat").and_then(Value::as_str);
+                let on = message.get("on").and_then(Value::as_bool);
+                let (Some(chat), Some(on)) = (chat, on) else {
+                    return Err("`switch` takes `chat` and `on`".to_owned());
+                };
+                chats::switch(config, mods()?, chat, name()?, on)
+            },
             "add" => edit::add(config, message.get("add").unwrap_or(&Value::Null)),
             "import" => {
                 let name = name()?;
@@ -164,6 +185,7 @@ impl Provider {
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");
+        self.mods = chats::mods();
         if let Some(config) = self.config.clone() {
             let servers = connected::Servers {
                 config,
@@ -209,8 +231,11 @@ impl Native for Provider {
         };
         let result = if self.managers.allows(from) {
             let result = self.act(action, &message);
-            self.refresh();
-            shared().changed();
+            // One chat's switch changes nothing Sheprd says of a server.
+            if !matches!(action, "forget" | "switch") {
+                self.refresh();
+                shared().changed();
+            }
             result
         } else {
             Err(format!(

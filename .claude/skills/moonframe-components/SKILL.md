@@ -2339,11 +2339,12 @@ activity_timeline {
 | `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
 | `setup` | { card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
-| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
+| `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `host` to the other computer it is on, `prompt` to its first words and `state` to what a `seed` keeps |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
 | `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
+| `tools` | with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
 | `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
 

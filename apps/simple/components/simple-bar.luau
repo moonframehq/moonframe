@@ -9,7 +9,6 @@ local chat_star = use "chat-star"
 local favorite_pills = use "favorite-pills"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
-local mcp_servers = use "mcp-servers"
 local memories = use "memories"
 local segmented = use "segmented"
 local simple_ideas = use "simple-ideas"
@@ -185,7 +184,6 @@ return component {
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
 			memories { id = "memories", memories = app.memories, titles = titles, name = "Simple", room = { width = 680, height = 640 }, opened = "tools-open", closed = "tools-closed" },
 			schedules and schedules_button(schedules),
-			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {

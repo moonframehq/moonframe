@@ -286,6 +286,9 @@ fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
     assert!(ws.slot(talk).is_some(), "kept while it starts");
     show(&mut ws, "window-8");
     assert!(ws.slot(talk).is_some(), "kept as another app shows");
+    let plug = format!("{talk}/mcp-servers#tools-app-in-activity");
+    let off = Data::map([("toggle", "linear".into()), ("on", false.into())]);
+    ws.send(&plug, &plug, off);
     // The provider answers the instance still drawn, which sends the prompt.
     let reply = Data::map([
         ("reply", "agent-chat-start".into()),
@@ -294,11 +297,17 @@ fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
         ("cwd", "/mods/window-9".into()),
     ]);
     ws.send("provider:chat", talk, reply);
+    let sent = ws.take_outbox();
     assert!(
-        ws.take_outbox()
-            .iter()
+        sent.iter()
             .any(|(_, _, msg)| msg.get("prompt") == Some(&"hello".into())),
         "the first message reaches the agent"
     );
+    // The tools picked for it are its own, after the last chat's are gone.
+    let mcp: Vec<_> = sent.iter().filter(|(to, ..)| to == "mcp").collect();
+    assert_eq!(mcp.len(), 2, "{mcp:?}");
+    assert_eq!(mcp[0].2.get("forget"), Some(&"window-9".into()));
+    assert_eq!(mcp[1].2.get("switch"), Some(&"linear".into()));
+    assert_eq!(mcp[1].2.get("chat"), Some(&"window-9".into()));
     assert!(ws.slot(talk).is_none(), "started, it is the app's own chat");
 }

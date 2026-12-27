@@ -266,8 +266,11 @@ return component {
 			if number then
 				state.chats[msg.app] = { window = number, chat = msg.chat }
 				-- What a window of that number was let use is not this one's.
-				for _, name in { "accounts", "msgvault" } do
-					table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } })
+				for name, ask in { accounts = "revoke", mcp = "forget", msgvault = "revoke" } :: { [string]: string } do
+					table.insert(sends, { to = `provider:{name}`, msg = { [ask] = `window-{number}` } })
+				end
+				if not msg.host then
+					table.insert(sends, { to = `shell/app-chat#app-chat/agent-chat#talk-app-{msg.app}/mcp-servers#tools-app-{msg.app}`, msg = { started = `window-{number}` } })
 				end
 			end
 		elseif msg.msg == "link" then
