@@ -189,6 +189,22 @@ whose agent is signed out offers the same sign-in over its message box.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
   where you are (`providers/places`). Each photo names who took it.
+- Ask about a video ("show me a video of the calculator", "cut my recording
+  into a short demo") and the window grows to show it beside the chat
+  (`clip-editor`). One clip has a thin strip under it: drag its ends to trim.
+  Ask for a title or music, cut it in two, or click the timeline button, and
+  the strip becomes a timeline. What you change by hand and what the agent
+  changes are undone the same way. The pencil holds the picture: circle
+  something and say what should change. **Save video** writes a new file in
+  `Movies/Simple`, never over another. A video from elsewhere that you did not
+  drop in the chat asks you to pick it first, once each time the app runs. On
+  macOS, one video plays at a time
+  (`providers/media`). The player is a program of its own that needs FFmpeg.
+  Without it the video's place offers **Install FFmpeg**: a terminal opens over
+  the window with the command typed (`brew install ffmpeg@7`, after Homebrew's
+  own when that is missing too), and nothing runs until you press Return. A
+  checkout builds the player with the first video; a bundle has to carry it,
+  see [docs/media.md](../../docs/media.md).
 - Say "open my downloads" and the window is that folder (`folder-window`), in
   columns as in the Finder: walk through it with a click or the arrows, see the
   file you pick, open it in its own app. It is live, and changes no file. What is

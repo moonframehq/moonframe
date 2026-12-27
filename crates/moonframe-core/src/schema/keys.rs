@@ -105,6 +105,7 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("map", "bearing") => number(-360.0, 360.0),
         ("map", "provider") => Tokens(token_set!(MapProvider)),
         ("markdown", "scroll") => Bool,
+        ("terminal", "draft") => String,
         ("terminal", "engine") => Tokens(token_set!(TerminalEngine)),
         ("terminal", "backend") => Tokens(token_set!(TerminalBackend)),
         ("video", "filter") => Tokens(token_set!(VideoFilter)),
