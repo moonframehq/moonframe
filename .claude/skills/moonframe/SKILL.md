@@ -2070,7 +2070,7 @@ Text-like elements take their main value positionally:
 | `ui.hatch { width = 40, height = 12 }` | `gap`, `width`, `height`, `grow`, `class`, `style` | diagonal stripes in style `color` over `background`: what is held back, pending or still missing (in a stacked bar, under a floor) |
 | `ui.divider()` | | a line across the parent's axis |
 | `ui.spacer()` | | takes the free space, e.g. to push items right |
-| `ui.region "name"` or `ui.region { name = "x", direction = "row", gap = "large" }` | `name`, `direction`, `gap`, `justify` | draws every mod with `region = name`, in order; `justify = "end"` pushes them to the far edge. A row region hides the mods that do not fit, a whole mod at a time: a mod with several widgets returns `ui.row { spread = true, ... }` so each one fits or hides by itself |
+| `ui.region "name"` or `ui.region { name = "x", direction = "row", gap = "large" }` | `name`, `direction`, `gap`, `justify` | draws every mod with `region = name`, in order; `justify = "end"` pushes them to the far edge. Short of room, a row region works as a `fit = "all"` row: the last mod gives way first, to the narrower versions in its `fit` rows, and mods that still do not fit are hidden, a whole mod at a time: a mod with several widgets returns `ui.row { spread = true, ... }` so each one fits or hides by itself |
 | `ui.mount "name"` | `mod` | draws one mod's view by name |
 | `ui.popover { ..., content = el }` | `open`, `dismiss`, `to`, `side` (`top`/`bottom`/`left`/`right`), `align` (`start`/`end`: the anchor's left or right edge above and below it, its top or bottom beside it), `gap`, `width`, `keys`, `content` | floats `content` over everything beside its anchor (its children). While `open`, a click anywhere outside, or Escape, sends `dismiss` to this mod. Styled and animated by the `popover` rule |
 | `ui.overlay { ..., content = el }` | `open`, `dismiss`, `place`, `backdrop`, `width`, `height`, `keys`, `content`, `class`, `style` | floats `content` over the whole window, above popovers: a dialog, palette, sheet or toast (see "Dialogs, palettes, sheets and toasts"). No children |
@@ -3378,8 +3378,10 @@ from 0 to 1 and countdowns come written out (`resets_in = "4d 6h"`, and
 `age`, minutes since `updated`), as views have no clock. `headline` lists
 the ids with numbers, closest to a limit first, for a status bar;
 `providers` is every one in a stable order, for a sheet's tabs. Each
-window feeds `use "usage-bar"` directly (`left`, `pace`, `pace_note`). Any
-message refreshes (at most every 10 s); `{ allow = "<id>" }` lets a
+window feeds `use "usage-bar"` directly (`left`, `pace`, `pace_note`). The
+provider sleeps between reads, so `age` and `resets_in` can be 10 minutes
+old: `"show"` brings them up to date without asking a service, for a sheet
+that opens. Any other message refreshes (at most every 10 s); `{ allow = "<id>" }` lets a
 sign-in kept in another app's Keychain item be read when the provider says
 `access = "needed"` (macOS asks; the answer is kept across launches);
 `{ host = "ssh:<target>" | "wsl:<distro>" | "local" }` reads another

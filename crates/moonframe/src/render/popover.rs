@@ -12,12 +12,50 @@ use {
     },
     crate::motion::Room,
     gpui_kit::{component::ActiveTheme, *},
-    moonframe_core::{Anchor, Direction, Part, Popover, Side, TransitionKind},
-    std::rc::Rc,
+    moonframe_core::{Action, Anchor, Direction, Part, Popover, Side, TransitionKind},
+    std::{cell::Cell, rc::Rc},
 };
 
 /// How far a popover's content travels as it slides in or out.
 const POPOVER_SLIDE: f32 = 8.;
+
+impl Backdrop<'_> {
+    /// What takes the click, for the caller to spread over the window.
+    pub(super) fn layer(self, id: impl Into<ElementId>, cx: Cx) -> Stateful<Div> {
+        let action = Action::Send {
+            to: self.to,
+            msg: self.msg,
+        };
+        let owner = self.owner.to_owned();
+        div().id(id).occlude().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                this.dispatch(&owner, &action, window, cx)
+            }),
+        )
+    }
+}
+
+/// A backdrop drawn from beside its popover's anchor, which a `fit` row may
+/// leave out, and then neither is there.
+#[derive(IntoElement)]
+struct OverWindow(Stateful<Div>);
+
+impl RenderOnce for OverWindow {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        anchored()
+            .position(point(px(0.), px(0.)))
+            .child(self.0.w(viewport.width).h(viewport.height))
+    }
+}
+
+/// Notes that the popover around it is drawn this frame.
+fn noted(shown: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(move |_, _, _| shown.set(true), |_, (), _, _| {})
+        .absolute()
+        .size_full()
+}
 
 impl<'w> Draw<'w> for Popover {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
@@ -41,7 +79,7 @@ impl<'w> Draw<'w> for Popover {
         } else {
             anchor
         };
-        let container = div()
+        let mut container = div()
             .id(place.id())
             .relative()
             .flex()
@@ -54,14 +92,24 @@ impl<'w> Draw<'w> for Popover {
         let shown = painter.shown(&content_place, self.open, transition.as_ref());
         if self.open {
             if let Some(msg) = &self.dismiss {
-                painter.backdrops.push(Backdrop {
-                    priority: painter.layer + POPOVER_BACKDROP,
+                let priority = painter.layer + POPOVER_BACKDROP;
+                let backdrop = Backdrop {
+                    priority,
                     owner: place.owner,
                     to: self.to.clone(),
                     msg: msg.clone(),
-                });
+                };
+                if painter.in_fit && !painter.preview {
+                    let layer = backdrop.layer(place.part("backdrop").id(), cx);
+                    container = container
+                        .child(confined::deferred(OverWindow(layer)).with_priority(priority));
+                } else {
+                    painter.backdrops.push(backdrop);
+                }
             }
             if !self.keys.is_empty() || self.dismiss.is_some() {
+                let drawn = painter.in_fit.then(|| Rc::new(Cell::new(false)));
+                container = container.children(drawn.clone().map(noted));
                 painter.key_layers.push(KeyLayer {
                     priority: painter.layer + POPOVER_CONTENT,
                     owner: place.owner.to_owned(),
@@ -69,6 +117,7 @@ impl<'w> Draw<'w> for Popover {
                     keys: self.keys.clone(),
                     dismiss: self.dismiss.clone(),
                     modal: false,
+                    shown: drawn,
                 });
             }
         }

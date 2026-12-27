@@ -383,6 +383,14 @@ export type StackProps = {
 	-- As a mod's whole view in a row region, each child is a member of it:
 	-- it fits or leaves the row by itself.
 	spread: boolean?,
+	-- A row that keeps to the room it has, so nothing in it overlaps:
+	-- "one" draws the first of its children that fits, versions of one
+	-- thing from the widest to the narrowest (the last when none does);
+	-- "all" draws them side by side, the last giving way first, to the
+	-- narrower versions in it, then the one before it, and what still does
+	-- not fit is left out whole, from the last. It neither wraps nor
+	-- scrolls. Rune draws the widest and clips.
+	fit: ("one" | "all")?,
 	-- Matches `:selected` rules, as on an item: tabs, segments, tiles.
 	selected: boolean?,
 	-- Use instead of selected to declare the comparison that determined it.
@@ -4368,7 +4376,9 @@ export type UsageProvider = {
 }
 
 -- Plan usage of the AI services signed in on `host` (the `usage` provider),
--- read every 10 minutes at most. Any message to `provider:usage` refreshes.
+-- read every 10 minutes at most. `provider:usage` sleeps
+-- in between, so `age` and `resets_in` are as old as its last wake: send it
+-- "show" to bring them up to date. Any other message refreshes.
 export type Usage = {
 	available: boolean,
 	-- "local", "ssh:<target>" or "wsl:<distro>".
