@@ -11,7 +11,7 @@ use {
     super::{WAIT, confirmed, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows, plugins::Agreed},
-        packages::plugins::{Loaded, Managed, Print, Source, managed, pick},
+        packages::plugins::{self, Loaded, Managed, Print, Source, managed, pick},
         paths::Folders,
         presence,
     },
@@ -305,9 +305,20 @@ fn turn_on(
     }
     let shipped = reach.folders.shipped();
     let asks = plugin.asks(&reach.own, &shipped)?;
+    let starts_on = reach.folders.plugins_on();
+    let rivals = plugin.rivals(&reach.own, &starts_on)?;
+    // Agents would be given both, and neither knows what the other keeps.
+    let beside = rivals.iter().map(|rival| {
+        let job = &rival.job;
+        format!(
+            "run beside “{}”, which does the same job: {job}",
+            rival.title
+        )
+    });
+    let beside: Vec<String> = beside.collect();
     let print = plugin.print()?;
     let question = format!("Turn on the plugin “{title}”?");
-    let all = [&asks[..], &others.lines[..]].concat();
+    let all = [&asks[..], &beside[..], &others.lines[..]].concat();
     confirmed(windows, reach.window, &question, &about(&all)?, None)?;
     presence::may_act(who)?;
     others.still(reach)?;
@@ -315,7 +326,12 @@ fn turn_on(
     if plugin.print()? != print {
         return Err("it changed while the user was asked: try again".to_owned());
     }
-    plugin.turn(&reach.own, &shipped, true, &asks)?;
+    let told = plugins::Agreed {
+        asks: &asks,
+        rivals: &rivals,
+        starts_on: &starts_on,
+    };
+    plugin.turn(&reach.own, &shipped, Some(&told))?;
     let agreed = others.settled(reach, plugin, Some(expected))?;
     load(windows, reach, false, agreed)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
@@ -341,7 +357,7 @@ fn turn_off(
     }
     others.still(reach)?;
     presence::still_may_act(who)?;
-    plugin.turn(&reach.own, &reach.folders.shipped(), false, &[])?;
+    plugin.turn(&reach.own, &reach.folders.shipped(), None)?;
     let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
     load(windows, reach, false, agreed)?;
     Ok(format!("{title} is off. It stays installed."))

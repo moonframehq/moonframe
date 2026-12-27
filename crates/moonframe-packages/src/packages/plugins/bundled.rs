@@ -9,7 +9,7 @@ use {
             Approve, Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced,
             writers_over,
         },
-        DECLINED, Listing, OwnIcon, TITLE, WORDS, alone, asks, fits,
+        DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
         loaded::{Print, print},
     },
     moonframe_core::Miniature,
@@ -95,6 +95,7 @@ pub(super) fn install(
     name: &str,
     source: &Path,
     ask: &dyn Fn(Vec<String>) -> bool,
+    meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
         if !manifest::valid_name(name) {
@@ -132,6 +133,7 @@ pub(super) fn install(
             if !needed.is_empty() && !ask(needed) {
                 return Err(DECLINED.to_owned());
             }
+            meets.agree(own, &id, &contents)?;
             replaced::keep(&contents, own, &writers)?;
             consent::choose(&contents, own, true, &mut |_, _, _| Ok(true))?;
             if let Some(parent) = target.parent() {
@@ -365,7 +367,7 @@ fn copy_plugin(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn title_case(name: &str) -> String {
+pub(super) fn title_case(name: &str) -> String {
     name.split(['-', '_'])
         .filter(|part| !part.is_empty())
         .map(|part| {

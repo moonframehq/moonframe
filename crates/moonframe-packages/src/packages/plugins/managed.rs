@@ -5,10 +5,11 @@
 use {
     super::{
         super::{Contents, DIR, consent, replaced, source::package_name, writers_over},
-        Listing, alone, asks,
+        Listing, Meets, Rival, alone, asks,
         bundled::{self, read_listing},
-        install, installed_with,
+        install_with, installed_with,
         loaded::{self, Print},
+        rivals::beside,
         set_enabled, set_enabled_with,
     },
     std::path::{Path, PathBuf},
@@ -48,6 +49,17 @@ enum From {
     /// On where it ships, until the user turns it off: never copied.
     App(PathBuf),
     Shipped(Box<Listing>, PathBuf),
+}
+
+/// What the user was told as they agreed to turn one on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Agreed<'a> {
+    /// What it asks to do ([`Managed::asks`]).
+    pub asks: &'a [String],
+    /// Those on that do the same job, and stay on ([`Managed::rivals`]).
+    pub rivals: &'a [Rival],
+    /// The app's plugins that start on, which may be among those.
+    pub starts_on: &'a [PathBuf],
 }
 
 /// The plugins installed in `own` and those of the app's that start on, in
@@ -127,6 +139,12 @@ impl Managed {
         Ok(asks(&self.contents()?, &writers_over(own, shipped)))
     }
 
+    /// The plugins on that do a job it does; `on` are the app's that start on.
+    pub fn rivals(&self, own: &Path, on: &[PathBuf]) -> Result<Vec<Rival>, String> {
+        let provides = self.contents()?.provides;
+        Ok(beside(&installed_with(own, on)?, &self.id, &provides))
+    }
+
     /// What it brings, as its files say now.
     pub fn parts(&self) -> Result<Parts, String> {
         let contents = self.contents()?;
@@ -179,29 +197,41 @@ impl Managed {
         }
     }
 
-    /// Turns it on or off; one the app ships is installed first. `agreed` is
-    /// what the user was told it asks: one that asks for more is refused.
+    /// Turns it on, or off without what was `agreed`; one the app ships is
+    /// installed first. One that does more than the user was told is refused.
     pub fn turn(
         &self,
         own: &Path,
         shipped: &[PathBuf],
-        on: bool,
-        agreed: &[String],
+        agreed: Option<&Agreed>,
     ) -> Result<(), String> {
+        const CHANGED: &str = "it changed while the user was asked";
+        if let Some(agreed) = agreed
+            && self.rivals(own, agreed.starts_on)? != agreed.rivals
+        {
+            return Err(CHANGED.to_owned());
+        }
+        let on = agreed.is_some();
         match &self.from {
-            From::Shipped(listing, _) if on => {
-                install(own, shipped, listing, &|asks| asks == agreed)
+            From::Shipped(listing, _) if let Some(agreed) = agreed => {
+                let meets = Meets {
+                    on: agreed.starts_on,
+                    ask: &|met| met == agreed.rivals,
+                };
+                install_with(own, shipped, listing, &|asks| asks == agreed.asks, &meets)
             },
             From::Shipped(..) => Ok(()),
             From::App(folder) => {
-                if on && asks(&self.contents()?, &writers_over(own, shipped)) != agreed {
-                    return Err("it changed while the user was asked".to_owned());
+                if let Some(agreed) = agreed
+                    && asks(&self.contents()?, &writers_over(own, shipped)) != agreed.asks
+                {
+                    return Err(CHANGED.to_owned());
                 }
                 set_enabled_with(own, std::slice::from_ref(folder), &self.id, on)
             },
             From::Installed(_) => {
-                if on {
-                    self.allow(own, shipped, agreed)?;
+                if let Some(agreed) = agreed {
+                    self.allow(own, shipped, agreed.asks)?;
                 }
                 set_enabled(own, &self.id, on)
             },
@@ -232,6 +262,13 @@ pub fn pick<'a>(plugins: &'a [Managed], asked: &str) -> Result<&'a Managed, Stri
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {super::*, std::fs};
+
+    fn told(asks: &[String]) -> Agreed<'_> {
+        Agreed {
+            asks,
+            ..Agreed::default()
+        }
+    }
 
     fn plugin(folder: &Path, provider: bool) {
         fs::create_dir_all(folder.join("mods/tally")).unwrap();
@@ -264,7 +301,7 @@ mod tests {
         let before = read();
         let tally = pick(&before, "tally up").unwrap();
         assert_eq!((tally.on, &tally.folder), (false, &None));
-        tally.turn(&own, &[], true, &[]).unwrap();
+        tally.turn(&own, &[], Some(&Agreed::default())).unwrap();
 
         let after = read();
         assert_eq!(after.len(), 1, "not listed twice");
@@ -273,7 +310,7 @@ mod tests {
         // Its copy is what may be edited, never the app's own.
         let folder = tally.folder.clone().unwrap();
         assert!(folder.starts_with(&own), "{}", folder.display());
-        tally.turn(&own, &[], false, &[]).unwrap();
+        tally.turn(&own, &[], None).unwrap();
         let after = read();
         assert!(!after[0].on && after[0].folder.is_some());
         assert!(pick(&after, "nothing").is_err());
@@ -291,15 +328,53 @@ mod tests {
         assert!(!asks.is_empty());
 
         let before = loaded::Loaded::read(&own, &shipped).unwrap();
-        tally.turn(&own, &shipped, false, &[]).unwrap();
+        tally.turn(&own, &shipped, None).unwrap();
         let off = loaded::Loaded::read(&own, &shipped).unwrap();
         let at = (own.as_path(), shipped[0].as_path());
         assert!(off.only(&tally.id, at, None, &before));
         assert!(!read().on && !own.join(DIR).exists());
 
-        assert!(read().turn(&own, &shipped, true, &[]).is_err() && !read().on);
-        read().turn(&own, &shipped, true, &asks).unwrap();
+        assert!(
+            read()
+                .turn(&own, &shipped, Some(&Agreed::default()))
+                .is_err()
+                && !read().on
+        );
+        read().turn(&own, &shipped, Some(&told(&asks))).unwrap();
         assert!(read().on && !own.join(DIR).exists());
+    }
+
+    #[test]
+    fn a_second_one_for_a_job_turns_on_only_as_the_user_was_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let folders = ["first", "second"].map(|name| dir.path().join(name));
+        for folder in &folders {
+            plugin(folder, false);
+            let manifest = "[plugin]\nprovides = ['memory']\n";
+            fs::write(folder.join("moonframe.toml"), manifest).unwrap();
+        }
+        let on = &folders[..1];
+        let read = || managed(&own, &folders, on).unwrap();
+        // Before it is installed, and then as it is only switched.
+        for _ in 0..2 {
+            let all = read();
+            let second = pick(&all, "second").unwrap();
+            let rivals = second.rivals(&own, on).unwrap();
+            assert_eq!(rivals[0].id, "bundled/first");
+            let mut agreed = Agreed {
+                starts_on: on,
+                ..Agreed::default()
+            };
+            assert!(second.turn(&own, &[], Some(&agreed)).is_err());
+            assert!(!pick(&read(), "second").unwrap().on);
+            agreed.rivals = &rivals;
+            second.turn(&own, &[], Some(&agreed)).unwrap();
+            let all = read();
+            let second = pick(&all, "second").unwrap();
+            assert!(second.on);
+            second.turn(&own, &[], None).unwrap();
+        }
     }
 
     #[test]
@@ -309,7 +384,7 @@ mod tests {
         plugin(&shipped, false);
         let shipped = [shipped];
         let read = || managed(&own, &shipped, &[]).unwrap().remove(0);
-        read().turn(&own, &[], true, &[]).unwrap();
+        read().turn(&own, &[], Some(&Agreed::default())).unwrap();
         let tally = read();
         let manifest = tally.folder.clone().unwrap().join("moonframe.toml");
         fs::write(manifest, "[plugin]\npermissions = [\"chats.read\"]\n").unwrap();
@@ -331,16 +406,16 @@ mod tests {
         let tally = managed(&own, &shipped, &[]).unwrap().remove(0);
         let asks = tally.asks(&own, &[]).unwrap();
         assert!(!asks.is_empty());
-        assert!(tally.turn(&own, &[], true, &[]).is_err());
+        assert!(tally.turn(&own, &[], Some(&Agreed::default())).is_err());
         assert!(managed(&own, &shipped, &[]).unwrap()[0].folder.is_none());
 
-        tally.turn(&own, &[], true, &asks).unwrap();
+        tally.turn(&own, &[], Some(&told(&asks))).unwrap();
         let tally = managed(&own, &shipped, &[]).unwrap().remove(0);
-        tally.turn(&own, &[], false, &[]).unwrap();
-        assert!(tally.turn(&own, &[], true, &[]).is_err());
+        tally.turn(&own, &[], None).unwrap();
+        assert!(tally.turn(&own, &[], Some(&Agreed::default())).is_err());
         assert!(!managed(&own, &shipped, &[]).unwrap()[0].on);
         let asks = tally.asks(&own, &[]).unwrap();
-        tally.turn(&own, &[], true, &asks).unwrap();
+        tally.turn(&own, &[], Some(&told(&asks))).unwrap();
         assert!(managed(&own, &shipped, &[]).unwrap()[0].on);
     }
 }

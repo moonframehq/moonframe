@@ -2771,6 +2771,21 @@ return mod {
   `turn_off`, and `reload` once they edited the files in a plugin's folder. The
   app also asks before any of these loads changed files that reach outside it.
 
+A plugin may also give the agents in chats tools of its own, each with named
+values, and tell every new chat something first. The user allows both as they
+install it (`permissions = ["chats.tools", "chats.brief"]`); a mod the app ships
+needs no permission, and one in the user's folder can do neither:
+
+```lua
+agents = { tools = { { name = "recall", about = "Search the notes.", reads = true, takes = { query = "A few words" } } } },
+-- in `update`, for `{ tool = "recall", args = { query = "..." }, call = "..." }`:
+return state, { { to = "app:answer", msg = { call = msg.call, text = "..." } } } -- or `error`
+-- from `init`, as the app forgets it when it closes:
+return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
+```
+
+See "Tools for agents" in docs/plugins.md.
+
 ## Words in the user's language
 
 Any app layer may hold `locales/<language>/*.ftl`, messages in

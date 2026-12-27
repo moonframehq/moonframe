@@ -22,6 +22,8 @@
 
 pub(crate) mod plugins;
 
+pub(crate) mod tools;
+
 use {
     crate::{
         app::{Chosen, Which, Windows},
@@ -130,6 +132,7 @@ pub(crate) fn server(exe: &Path, window: Option<&str>) -> Option<Value> {
 /// same app that answers them already keeps doing so, such as the one the
 /// user has open while a variant or a picture of it is drawn.
 pub(crate) fn listen(windows: Windows, folders: &Folders) {
+    tools::reach(&windows);
     let drawn = windows.clone();
     moonframe_providers::mcp::offer_look(Box::new(move |name| {
         let (which, name) = (Which::Drawing(name.to_owned()), name.to_owned());
@@ -227,6 +230,9 @@ fn asker(line: &str, key: impl FnOnce() -> Result<&'static str, String>) -> Resu
 }
 
 fn answer(windows: &Windows, line: &str) -> Value {
+    if let Some(told) = tools::answer(windows, line, key) {
+        return told.unwrap_or_else(|error| json!({ "error": error }));
+    }
     match asker(line, key) {
         Ok(who) => answer_to(windows, who, line),
         Err(error) => json!({ "error": error }),

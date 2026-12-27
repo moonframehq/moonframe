@@ -24,6 +24,9 @@ pub struct Contents {
     /// What it asks to do with the app's chats, with what each lets it do
     /// (see [`super::permissions`]).
     pub(super) permissions: Vec<(String, String)>,
+    /// The jobs it does, one of which is enough for (see
+    /// [`super::plugins::rivals`]).
+    pub(super) provides: Vec<String>,
     /// Which answers already given stand for it (see [`Asking`]).
     pub(super) asking: Asking,
     /// Where it is, or will be once installed: what its providers'
@@ -157,6 +160,9 @@ impl Contents {
         let mut contents = Self {
             app: App::read(folder)?,
             permissions: super::permissions::declared(folder)?,
+            provides: super::manifest::plugin(folder)?
+                .unwrap_or_default()
+                .provides,
             ..Self::default()
         };
         if contents.app.is_none() && folder.join("main.luau").is_file() {
