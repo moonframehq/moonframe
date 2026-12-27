@@ -2,7 +2,8 @@
 //! version, compared with the running one, and the build for this platform.
 
 use {
-    super::{Source, Target},
+    super::{Reach, Source, Target},
+    flate2::read::MultiGzDecoder,
     serde::{
         Deserialize, Deserializer,
         de::{DeserializeSeed, MapAccess, SeqAccess, Visitor},
@@ -25,7 +26,7 @@ pub struct Release {
     /// The download for this platform, if it has one.
     pub asset: Option<Asset>,
     /// Its `SHA256SUMS`, if it has one.
-    pub(super) sums: Option<String>,
+    pub sums: Option<String>,
 }
 
 /// A file attached to a release.
@@ -112,21 +113,29 @@ pub(crate) fn text(url: &str, most: u64) -> Result<String, String> {
 pub(super) const DOWNLOAD: Duration = Duration::from_secs(30 * 60);
 
 /// Asks GitHub for `source`'s newest release: the newest published one,
-/// or with `beta`, the newest pre-release too. Blocks on the network.
-pub fn check(source: &Source, beta: bool) -> Result<Found, String> {
+/// or with `beta`, the newest pre-release too. `reach` is how many of a
+/// shared repository's releases it reads. Blocks on the network.
+pub fn check(source: &Source, beta: bool, reach: Reach) -> Result<Found, String> {
     let client = agent(ANSWER);
-    check_with(source, beta, |url| ask(&client, url))
+    let pages = match reach {
+        Reach::Newest => 1,
+        Reach::Full => PAGES,
+    };
+    check_pages(source, beta, pages, |url| ask(&client, url))
 }
 
-const PER_PAGE: usize = 30;
+/// The most GitHub puts on a page: each page is a request, and it answers
+/// only so many an hour.
+const PER_PAGE: usize = 100;
 
 /// How many pages of releases a scan reads at most: about a thousand
 /// releases, so a repository with years of nightlies still answers.
-const PAGES: usize = 34;
+const PAGES: usize = 10;
 
-fn check_with(
+fn check_pages(
     source: &Source,
     beta: bool,
+    pages: usize,
     mut fetch: impl FnMut(&str) -> Result<Option<ureq::Body>, String>,
 ) -> Result<Found, String> {
     let url = format!("https://api.github.com/repos/{}/releases", source.repo);
@@ -142,7 +151,7 @@ fn check_with(
             tag_prefixes,
             asset_prefix,
         };
-        for page in 1..=PAGES {
+        for page in 1..=pages {
             let Some(body) = fetch(&format!("{url}?per_page={PER_PAGE}&page={page}"))? else {
                 break;
             };
@@ -185,15 +194,31 @@ fn ask(client: &ureq::Agent, url: &str) -> Result<Option<ureq::Body>, String> {
         .get(url)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
+        // A page of releases is megabytes, a fifteenth of that compressed.
+        // This ureq is built without `gzip` (Cargo.toml).
+        .header("Accept-Encoding", "gzip")
         .call();
     match response {
-        Ok(response) => Ok(Some(response.into_body())),
+        Ok(response) => Ok(Some(unzipped(response))),
         Err(ureq::Error::StatusCode(404)) => Ok(None),
         Err(ureq::Error::StatusCode(403 | 429)) => {
             Err("GitHub is limiting requests; try again later".to_owned())
         },
         Err(error) => Err(format!("cannot reach GitHub: {error}")),
     }
+}
+
+/// What `response` holds, decompressed as it is read.
+fn unzipped(response: ureq::http::Response<ureq::Body>) -> ureq::Body {
+    let gzip = response
+        .headers()
+        .get("content-encoding")
+        .is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip"));
+    let body = response.into_body();
+    if !gzip {
+        return body;
+    }
+    ureq::Body::builder().reader(MultiGzDecoder::new(body.into_reader()))
 }
 
 /// Stream both arrays. Neither the page nor a release's entire list of
@@ -688,6 +713,43 @@ mod tests {
         });
     }
 
+    fn check_with(
+        source: &Source,
+        beta: bool,
+        fetch: impl FnMut(&str) -> Result<Option<ureq::Body>, String>,
+    ) -> Result<Found, String> {
+        check_pages(source, beta, PAGES, fetch)
+    }
+
+    #[test]
+    fn the_newest_page_alone_is_one_request() {
+        let mut requests = 0;
+        let result = check_pages(&source(), true, 1, |_| {
+            requests += 1;
+            let page = full_page(r#"{"tag_name":"v1.1.0","html_url":"url"}"#);
+            Ok(Some(ureq::Body::builder().data(page)))
+        })
+        .expect("read one page");
+        assert_eq!(requests, 1);
+        assert!(matches!(result, Found::Newer(release) if release.version == "1.1.0"));
+    }
+
+    #[test]
+    fn a_gzipped_answer_is_decompressed() {
+        use std::io::Write as _;
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        zip.write_all(b"[1, 2]").expect("compress");
+        let zipped = zip.finish().expect("compress");
+        for (encoding, sent) in [("gzip", zipped), ("identity", b"[1, 2]".to_vec())] {
+            let response = ureq::http::Response::builder()
+                .header("Content-Encoding", encoding)
+                .body(ureq::Body::builder().data(sent))
+                .expect("response");
+            let text = unzipped(response).read_to_string().expect("read");
+            assert_eq!(text, "[1, 2]", "{encoding}");
+        }
+    }
+
     fn source() -> Source {
         Source {
             repo: "owner/app".to_owned(),
@@ -819,7 +881,7 @@ mod tests {
             r#"{{"name":"build","browser_download_url":"url","label":"{}"}}"#,
             "x".repeat(4_000)
         );
-        let builds = vec![asset.as_str(); 100].join(",");
+        let builds = vec![asset.as_str(); 30].join(",");
         let release = format!(r#"{{"tag_name":"v1.1.0","html_url":"old","assets":[{builds}]}}"#);
         let first = full_page(&release);
         assert!(first.len() > 10 * 1024 * 1024);

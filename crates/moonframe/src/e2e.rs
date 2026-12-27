@@ -131,6 +131,8 @@ mod text_sizes;
 mod text_sizes_bench;
 #[cfg(all(unix, feature = "alacritty"))]
 mod typed_command;
+#[cfg(feature = "updates")]
+mod update_pill;
 mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;

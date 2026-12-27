@@ -2,10 +2,22 @@
 
 use super::*;
 
+#[cfg(feature = "updates")]
+mod pill;
+
 /// Where this window is with an update.
 #[cfg(feature = "updates")]
 #[derive(Default)]
-pub(super) enum Updating {
+pub(super) struct Updating {
+    step: Step,
+    /// The newer release an automatic check found: the pill offers it until
+    /// the user takes it or says Later.
+    offer: Option<crate::update::Release>,
+}
+
+#[cfg(feature = "updates")]
+#[derive(Default)]
+enum Step {
     #[default]
     No,
     /// Looking for a release, or asking what to do with one.
@@ -22,11 +34,48 @@ pub(super) enum Updating {
 impl Updating {
     /// The note at the bottom while an update installs, with its progress.
     pub(super) fn note(&self, cx: &App) -> Option<AnyElement> {
-        let Self::Installing { label, percent } = self else {
+        let Step::Installing { label, percent } = &self.step else {
             return None;
         };
         Some(toasts::progress(label.clone(), *percent, cx))
     }
+
+    /// A check is over. An install the pill started meanwhile goes on.
+    fn looked(&mut self) {
+        if matches!(self.step, Step::Checking) {
+            self.step = Step::No;
+        }
+    }
+}
+
+/// An installed app looks for updates by itself, every hour, also while
+/// it stays open, whatever Developer Mode says; runs from source and runs
+/// without the user's folder (checks, screenshots) never do.
+#[cfg(feature = "updates")]
+pub(super) fn check_hourly(folders: &Folders, cx: &mut App) {
+    if !(crate::update::checks_by_itself()
+        && crate::update::source().is_some()
+        && folders.user.is_some())
+    {
+        return;
+    }
+    let profile = folders.profile.clone();
+    cx.spawn(async move |cx| {
+        loop {
+            let profile = profile.clone();
+            let wait = cx
+                .background_executor()
+                .spawn(async move { crate::update::wait(profile.as_deref()) })
+                .await;
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
+                continue;
+            }
+            cx.update(|cx| hub::on_front(cx, |app, cx| app.check_for_updates(false, cx)));
+            cx.background_executor().timer(crate::update::EVERY).await;
+        }
+    })
+    .detach();
 }
 
 impl MoonframeApp {
@@ -83,39 +132,55 @@ impl MoonframeApp {
     }
 
     /// Turns Beta Releases on or off, and on, looks for a pre-release at
-    /// once rather than at the next daily check.
+    /// once rather than at the next hourly check.
     #[cfg(feature = "updates")]
     pub(crate) fn toggle_beta_releases(&mut self, cx: &mut Context<Self>) {
         let on = !crate::update::beta();
         crate::update::set_beta(on);
+        // What was offered, or put off, was under the other choice.
+        self.updating.offer = None;
+        self.put_off_update(None, cx);
         // The menu shows the switch checked while it is on.
         crate::host_menus::install_for(&self.workspace, cx);
         if on {
             self.show_toast("Beta Releases: updates include pre-releases", cx);
-            self.check_for_updates(false, cx);
+            self.look_for_updates(false, Some(crate::update::Reach::Full), cx);
         } else {
             self.show_toast("Beta Releases are off: only published releases", cx);
         }
     }
 
     /// Asks the app's repository for a newer release and offers it. `asked`:
-    /// the user chose Check for Updates, so every outcome is told; the
-    /// daily check speaks only of a newer release.
+    /// the user chose Check for Updates, so every outcome is told, in a
+    /// dialog; the hourly check speaks only of a newer release, in a pill.
     #[cfg(feature = "updates")]
     pub(crate) fn check_for_updates(&mut self, asked: bool, cx: &mut Context<Self>) {
+        let reach = asked.then_some(crate::update::Reach::Full);
+        self.look_for_updates(asked, reach, cx);
+    }
+
+    /// The same, reading as many releases as `reach` says, or as many as are
+    /// due.
+    #[cfg(feature = "updates")]
+    fn look_for_updates(
+        &mut self,
+        asked: bool,
+        reach: Option<crate::update::Reach>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(source) = crate::update::source().cloned() else {
             if asked {
                 self.show_toast("This app names no repository to update from", cx);
             }
             return;
         };
-        if !matches!(self.updating, Updating::No) {
+        if !matches!(self.updating.step, Step::No) {
             if asked {
                 self.show_toast("Already checking for updates", cx);
             }
             return;
         }
-        self.updating = Updating::Checking;
+        self.updating.step = Step::Checking;
         if asked {
             self.show_toast("Checking for updates…", cx);
         }
@@ -125,29 +190,33 @@ impl MoonframeApp {
             let looked = source.clone();
             let found = cx
                 .background_executor()
-                .spawn(async move { crate::update::check(&looked, beta) })
+                .spawn(async move {
+                    let reach = reach.unwrap_or_else(|| crate::update::reach(profile.as_deref()));
+                    let found = crate::update::check(&looked, beta, reach);
+                    // Only a check that reached GitHub, for the choice that
+                    // still stands, puts the next one off.
+                    if found.is_ok() && crate::update::beta() == beta {
+                        crate::update::checked(reach, profile.as_deref());
+                    }
+                    found
+                })
                 .await;
             // Beta Releases changed while this check ran: its answer is for
-            // the old choice, so it neither counts as the day's nor is
-            // offered; a check for the new choice runs instead.
+            // the old choice, so it is not offered; a check for the new choice
+            // runs instead.
             if crate::update::beta() != beta {
                 let _ = this.update(cx, |this, cx| {
-                    this.updating = Updating::No;
-                    this.check_for_updates(asked, cx);
+                    this.updating.looked();
+                    this.look_for_updates(asked, Some(crate::update::Reach::Full), cx);
                 });
                 return;
-            }
-            // Only a check that reached GitHub counts as the day's: one that
-            // failed (offline, rate limited) is tried again within the hour.
-            if found.is_ok() {
-                crate::update::checked(profile.as_deref());
             }
             let title = crate::title();
             let release = match found {
                 Ok(crate::update::Found::Newer(release)) => release,
                 other => {
                     let _ = this.update(cx, |this, cx| {
-                        this.updating = Updating::No;
+                        this.updating.looked();
                         let message = match other {
                             Ok(crate::update::Found::UpToDate { latest }) => {
                                 format!("{title} is up to date ({latest})")
@@ -165,6 +234,13 @@ impl MoonframeApp {
                     return;
                 },
             };
+            if !asked {
+                let _ = this.update(cx, |this, cx| {
+                    this.updating.looked();
+                    this.offer_update(release, cx);
+                });
+                return;
+            }
             let installable = release.installable(&source);
             let answers: &[&str] = match (installable, &release.asset) {
                 (true, _) => &["Install and Relaunch", "Release Notes", "Later"],
@@ -197,7 +273,10 @@ impl MoonframeApp {
             };
             match choice {
                 Some("Install and Relaunch") => {
-                    let _ = this.update(cx, |this, cx| this.install_update(release, source, cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.updating.looked();
+                        this.install_update(release, source, cx);
+                    });
                     return;
                 },
                 Some("Download") => {
@@ -206,9 +285,13 @@ impl MoonframeApp {
                     }
                 },
                 Some("Release Notes") => cx.update(|cx| cx.open_url(&release.page)),
+                Some("Later") => {
+                    let version = release.version.clone();
+                    let _ = this.update(cx, |this, cx| this.put_off_update(Some(version), cx));
+                },
                 _ => {},
             }
-            let _ = this.update(cx, |this, _| this.updating = Updating::No);
+            let _ = this.update(cx, |this, _| this.updating.looked());
         })
         .detach();
     }
@@ -223,10 +306,12 @@ impl MoonframeApp {
         source: crate::update::Source,
         cx: &mut Context<Self>,
     ) {
+        if matches!(self.updating.step, Step::Installing { .. }) {
+            return;
+        }
         // Installing quits: a mod holding that back is in the middle of
         // something, and the download would only wait on it.
         if self.close_guard.is_some() {
-            self.updating = Updating::No;
             self.show_toast_text("Finish what is running, then update.".into(), cx);
             return;
         }
@@ -234,9 +319,12 @@ impl MoonframeApp {
         let title = crate::title();
         let installing = SharedString::from(format!("Installing {title} {}…", release.version));
         self.toast = None;
-        self.updating = Updating::Installing {
-            label: format!("Downloading {title} {}…", release.version).into(),
-            percent: None,
+        self.updating = Updating {
+            step: Step::Installing {
+                label: format!("Downloading {title} {}…", release.version).into(),
+                percent: None,
+            },
+            offer: None,
         };
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -253,10 +341,10 @@ impl MoonframeApp {
             // Ends when the download does: its sender goes with `stage`.
             while let Some(percent) = futures::StreamExt::next(&mut percents).await {
                 let _ = this.update(cx, |this, cx| {
-                    let Updating::Installing {
+                    let Step::Installing {
                         label,
                         percent: shown,
-                    } = &mut this.updating
+                    } = &mut this.updating.step
                     else {
                         return;
                     };
@@ -279,7 +367,7 @@ impl MoonframeApp {
                     // Clear the state so if a close guard holds back quit,
                     // the UI does not remain permanently locked.
                     let _ = this.update(cx, |this, cx| {
-                        this.updating = Updating::No;
+                        this.updating.step = Step::No;
                         cx.notify();
                     });
                     // A mod may have started holding since: the installer
@@ -290,7 +378,7 @@ impl MoonframeApp {
                     tracing::warn!("installing the update: {problem}");
                     cx.update(|cx| cx.open_url(&release.page));
                     let _ = this.update(cx, |this, cx| {
-                        this.updating = Updating::No;
+                        this.updating.step = Step::No;
                         this.show_toast_text(format!("The update failed: {problem}").into(), cx);
                     });
                 },

@@ -264,7 +264,7 @@ impl Moonframe {
     /// app menu gets **Check for Updates…**, which compares the newest
     /// release's tag (`v1.2.3`) with [`version`](Self::version), and on
     /// macOS installs its `.dmg` over the running `.app` and starts again.
-    /// An installed or release build also checks by itself once a day.
+    /// An installed or release build also checks by itself every hour.
     /// Requires the `updates` feature to check or install; without it this
     /// only records the repository in the app's metadata.
     pub fn updates(mut self, repo: &str) -> Self {

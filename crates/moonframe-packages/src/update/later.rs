@@ -1,0 +1,63 @@
+//! The version the user said Later to: automatic checks do not offer it
+//! again, in this run or the next ones, only a newer one.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock, PoisonError},
+};
+
+static VERSION: Mutex<Option<String>> = Mutex::new(None);
+
+/// Where it is kept, set by [`load`].
+static FILE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Reads what `profile`'s user put off, at launch.
+pub fn load(profile: Option<&str>) {
+    let file = super::state_file("update-later", profile);
+    set(fs::read_to_string(&file)
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|version| !version.is_empty()));
+    let _ = FILE.set(file);
+}
+
+fn set(version: Option<String>) {
+    *VERSION.lock().unwrap_or_else(PoisonError::into_inner) = version;
+}
+
+/// Whether the user put `version` off, or a newer one.
+pub fn put_off(version: &str) -> bool {
+    VERSION
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_deref()
+        .is_some_and(|held| !super::release::newer(version, held))
+}
+
+/// Puts `version` off, or with `None` offers any again. What it returns
+/// keeps that for the next launches: it writes to the disk.
+pub fn later(version: Option<String>) -> impl FnOnce() + Send + 'static {
+    let text = version.clone().unwrap_or_default();
+    set(version);
+    move || {
+        if let Some(file) = FILE.get() {
+            super::keep(file, &text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_version_put_off_is_held_back() {
+        let _ = later(Some("1.2.0".to_owned()));
+        assert!(put_off("1.2.0"));
+        assert!(put_off("1.1.9"), "nor is an older one");
+        assert!(!put_off("1.2.1"), "a newer one is offered");
+        let _ = later(None);
+        assert!(!put_off("1.2.0"));
+    }
+}
