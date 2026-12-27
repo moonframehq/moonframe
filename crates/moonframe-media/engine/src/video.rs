@@ -271,7 +271,7 @@ impl VideoSource {
         let stream = input
             .streams()
             .best(Type::Video)
-            .ok_or_else(|| format!("{path}: no video"))?;
+            .ok_or_else(|| format!("{}: no video", crate::input::path(path)))?;
         let (index, base) = (stream.index(), f64::from(stream.time_base()));
         let (decoder, _) = decoder(stream.parameters())?;
         let origin = origin(&input);

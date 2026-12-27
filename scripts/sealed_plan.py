@@ -38,6 +38,7 @@ FEATURES = set(NATIVES.values()) | {
     "hotkey",
     "html",
     "http",
+    "machine",
     "map",
     "markdown",
     "math",
@@ -224,6 +225,10 @@ class Plan:
         for name, folder in self.entries["providers"].items():
             if manifest(folder / "provider.toml").get("start") == "always":
                 self.chosen["providers"].add(name)
+        # A provider one of the app's plugins brings ships with that plugin,
+        # and runs only while it is on: a component that talks to it is no
+        # reason to build it into the app.
+        self.chosen["providers"] -= self.plugin_providers() - self.entries["providers"].keys()
         for name in sorted(self.chosen["providers"]):
             folder = self.require("providers", name)
             provider = manifest(folder / "provider.toml")
@@ -256,6 +261,16 @@ class Plan:
             features.add("alacritty")
         if features & {"alacritty", "ghostty"}:
             features.add("terminal")
+
+    def plugin_providers(self):
+        found = set()
+        for plugin in self.metadata.get("plugins", []):
+            if not isinstance(plugin, str):
+                raise ValueError("app.plugins lists folders")
+            folder = (self.app / plugin).resolve()
+            for path in (folder / "providers").glob("*/provider.toml"):
+                found.add(path.parent.name)
+        return found
 
     def require(self, category, name):
         try:

@@ -315,6 +315,9 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("rune")
         elif path in {"scripts/test_t3_provider.py", "app/providers/t3/t3.py"}:
             flags.update(["lint", "t3"])
+        elif path == "scripts/test_machines_provider.py":
+            # The machines provider's test runs with the types step.
+            flags.update(["lint", "types"])
         elif path.startswith(("scripts/setup-luau-lsp", "scripts/luau-types")):
             flags.update(["lint", "types"])
             select(TYPED, "ui")
@@ -354,6 +357,11 @@ def plan(files=None, *, nightly=False, release=False):
         elif path in {"scripts/release/gh-api.sh", "scripts/release/release-number.sh",
                       "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh"}:
             flags.add("planner")
+        elif path in {"scripts/release/split-symbols.sh", "scripts/release/symbolicate.py"}:
+            flags.add("planner")  # scripts/ci/test_symbols.py runs them.
+            if base == "split-symbols.sh":
+                packages.update(PACKAGE)
+                package(PRODUCTS)
         elif path.startswith("scripts/release/"):
             if base in {"apps.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh", "stamp-version.py",
                         "update-homebrew.sh"}:
@@ -441,6 +449,8 @@ def plan(files=None, *, nightly=False, release=False):
                 flags.add("pi")
         elif top == "examples" or top == "assets":
             flags.update(["lint", "build", "rune", "providers", "site"])
+            if path.startswith("examples/plugins/machines/providers/"):
+                flags.add("types")  # runs its test against a fake sheprd
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":
