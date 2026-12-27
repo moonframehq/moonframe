@@ -96,6 +96,21 @@ fn a_pause_publishes_only_the_steps_it_loses() {
 }
 
 #[test]
+fn a_sleep_while_paused_turns_the_steps_off() {
+    let mut state = fleet(20);
+    state.receive(&json!("back"));
+    state.publish();
+    let out = state.tick(START + 9_000.0).expect("the steps changed");
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["live"], false);
+    assert_eq!(
+        (&out["can_back"], &out["can_forward"]),
+        (&json!(false), &json!(false))
+    );
+    assert!(state.tick(START + 9_000.25).is_none());
+}
+
+#[test]
 fn rows_keep_to_the_filter_between_choices() {
     for filter in ["starting", "running", "stopping"] {
         let mut state = fleet(20);

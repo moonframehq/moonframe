@@ -371,6 +371,7 @@ impl State {
         if now - self.now > GAP || now < self.now {
             let before = std::mem::replace(self, Self::new(now));
             self.paused = before.paused;
+            self.told = before.told;
             self.range = before.range;
             self.filter = before.filter;
             self.query = before.query;
