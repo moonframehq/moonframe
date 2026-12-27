@@ -383,18 +383,35 @@ esac
 
     def test_every_app_is_verified_before_it_is_published(self):
         """The step's own command, with a `gh` that finds one file forged."""
-        script = re.search(r"( +cut .*\| xargs (?:.*\\\n)+.*)\n", self.job(self.PUBLISH_APPS, "publish"))[1]
-        for forged, passes in (("none", True), ("App-7.zip", False), ("App-19.zip", False)):
+        script = re.search(r"( +root=.*\n(?:.*\n)+? +cut .*\| xargs (?:.*\\\n)+.*)\n", self.job(self.PUBLISH_APPS, "publish"))[1]
+        # The trusted keys come once for all, and again when they did not.
+        for forged, refusals, passes in (("none", 0, True), ("none", 2, True), ("none", 3, False),
+                                         ("App-7.zip", 0, False), ("App-19.zip", 0, False)):
             with tempfile.TemporaryDirectory() as root:
                 root = Path(root)
-                (root / "gh").write_text('#!/usr/bin/env bash\necho "$3" >> seen\n[[ $3 != "$FORGED" ]]\n')
-                (root / "gh").chmod(0o755)
+                (root / "gh").write_text("""#!/usr/bin/env bash
+if [[ $2 == trusted-root ]]; then
+    echo >> roots
+    (($(wc -l < roots) <= REFUSALS)) || echo '{"uri": "https://fulcio.sigstore.dev"}'
+else
+    echo "$3" >> seen
+    [[ $3 != "$FORGED" && "$*" == *"--custom-trusted-root $RUNNER_TEMP/trusted-root.jsonl"* ]]
+fi
+""")
+                (root / "sleep").write_text("#!/usr/bin/env bash\n")
+                for name in ("gh", "sleep"):
+                    (root / name).chmod(0o755)
                 files = ["Bob's App-1.zip", *(f"App-{number}.zip" for number in range(20))]
                 (root / "SHA256SUMS").write_text("".join(f"{'0' * 64}  {file}\n" for file in files))
                 run = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=root, capture_output=True, env=os.environ | {
-                    "PATH": f"{root}:{os.environ['PATH']}", "FORGED": forged, "GITHUB_REPOSITORY": "o/r", "RELEASE_SHA": "abc"})
+                    "PATH": f"{root}:{os.environ['PATH']}", "FORGED": forged, "REFUSALS": str(refusals),
+                    "RUNNER_TEMP": str(root), "GITHUB_REPOSITORY": "o/r", "RELEASE_SHA": "abc"})
                 self.assertEqual(run.returncode == 0, passes, run.stderr)
-                self.assertEqual(sorted((root / "seen").read_text().splitlines()), sorted(files))
+                self.assertEqual(len((root / "roots").read_text().splitlines()), min(refusals + 1, 3))
+                if refusals < 3:
+                    self.assertEqual(sorted((root / "seen").read_text().splitlines()), sorted(files))
+                else:
+                    self.assertFalse((root / "seen").exists())
 
     def test_the_sites_downloads_follow_every_release(self):
         self.assertIn("needs.publish.outputs.production == 'true'", self.job(self.PUBLISH_APPS, "site"))
