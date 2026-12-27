@@ -9,7 +9,7 @@ use {
             Approve, Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced,
             writers_over,
         },
-        DECLINED, Listing, OwnIcon, TITLE, WORDS, alone, asks, fits,
+        DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
     },
     moonframe_core::Miniature,
     std::{
@@ -93,6 +93,7 @@ pub(super) fn install(
     name: &str,
     source: &Path,
     ask: &dyn Fn(Vec<String>) -> bool,
+    meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
         if !manifest::valid_name(name) {
@@ -100,7 +101,7 @@ pub(super) fn install(
         }
         let id = format!("bundled/{name}");
         let mut list = List::read(own)?;
-        if list.package.contains_key(&id) {
+        if (list.package.get(&id)).is_some_and(|entry| !entry.only_off(own, &id)) {
             return Err(format!("{id} is already installed"));
         }
         let packages = own.join(DIR);
@@ -130,6 +131,7 @@ pub(super) fn install(
             if !needed.is_empty() && !ask(needed) {
                 return Err(DECLINED.to_owned());
             }
+            meets.agree(own, &id, &contents)?;
             replaced::keep(&contents, own, &writers)?;
             consent::choose(&contents, own, true, &mut |_, _, _| Ok(true))?;
             if let Some(parent) = target.parent() {
@@ -354,7 +356,7 @@ fn copy_plugin(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn title_case(name: &str) -> String {
+pub(super) fn title_case(name: &str) -> String {
     name.split(['-', '_'])
         .filter(|part| !part.is_empty())
         .map(|part| {
@@ -678,6 +680,7 @@ access = "Web requests to Open-Meteo"
             "Crew",
             "Draw It",
             "Focus Timer",
+            "Memories",
             "Notes",
             "Simple Threads",
             "Usage",

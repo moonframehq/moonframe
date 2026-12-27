@@ -16,6 +16,8 @@ fn granted(
 const NONE: Grants = Grants {
     read_chats: false,
     suggest: false,
+    tools: false,
+    brief: false,
     start_chats: false,
     keep_chats: false,
 };

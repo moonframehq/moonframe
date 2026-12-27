@@ -226,3 +226,32 @@ fn a_package_the_app_requires_is_trusted() {
     write(&shared, "moonframe.toml", READS);
     assert_eq!(granted(Some(&*app)), roots());
 }
+
+#[test]
+fn a_plugin_gives_agents_tools_and_words_only_once_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own");
+    let source = repo(dir.path(), "brain", &[
+        ("mods/brain/main.luau", MOD),
+        (
+            "moonframe.toml",
+            "[plugin]\npermissions = ['chats.tools', 'chats.brief']\n",
+        ),
+    ]);
+    let asked = RefCell::new(Vec::new());
+    install_address(&own, &[], source.to_str().unwrap(), &|asks| {
+        *asked.borrow_mut() = asks;
+        true
+    })
+    .unwrap();
+    assert_eq!(asked.borrow().len(), 2);
+    let folder = own.join("packages/local/brain");
+    let roots = Roots::with_packages("/app".into(), vec![folder.clone()], Some(own.clone()));
+    let both = Grants {
+        tools: true,
+        brief: true,
+        ..Grants::default()
+    };
+    let got = granted(roots.clone(), &own, None);
+    assert_eq!(got, roots.granting(&folder, both));
+}

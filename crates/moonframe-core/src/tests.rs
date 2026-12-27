@@ -12,6 +12,7 @@ use {
 // keep-sorted start
 mod accessible_names;
 mod agent_chat;
+mod agent_tools;
 mod agents;
 mod app_icons;
 mod app_panes;
@@ -128,6 +129,7 @@ mod simple_environment;
 mod simple_examples;
 mod simple_folders;
 mod simple_general;
+mod simple_header;
 mod simple_history;
 mod simple_learn;
 mod simple_panes;

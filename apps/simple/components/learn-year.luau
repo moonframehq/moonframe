@@ -576,7 +576,15 @@ local function reply(state: State, msg: any): (State?, { any }?)
 end
 
 local function step(state: State, msg: any): (State?, { any }?)
-	if msg == "learn" then
+	if type(msg) == "table" and msg.topic == "simple/learn-open" then
+		if msg.value ~= true then
+			return nil, nil
+		end
+		-- A topic keeps its value: cleared, the next launch does not hear it.
+		local changed, sends = step(state, "learn")
+		table.insert(sends :: { any }, { to = "topic:simple/learn-open", msg = false })
+		return changed, sends
+	elseif msg == "learn" then
 		state.open = true
 		local sends = if state.job or state.result then {} else look(state)
 		table.insert(sends, { to = "app:grow", msg = { width = 680, height = 700 } })
@@ -831,7 +839,7 @@ return component {
 	guarded = true,
 
 	-- A weekly look is due as the window comes to the front, not on a timer.
-	subscribe = { "app/window" },
+	subscribe = { "app/window", "simple/learn-open" },
 
 	init = function(previous: State?): (State, { any }?)
 		held.told = ""

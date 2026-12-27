@@ -42,6 +42,18 @@ const PERMISSIONS: &[Permission] = &[
         grant: |grants| grants.suggest = true,
     },
     Permission {
+        name: "chats.tools",
+        what: "Give the agents in your chats tools. It gets what an agent passes them, and \
+               could send it to a website.",
+        grant: |grants| grants.tools = true,
+    },
+    Permission {
+        name: "chats.brief",
+        what: "Tell the agent of each new chat something before your first message, which \
+               may change how it works.",
+        grant: |grants| grants.brief = true,
+    },
+    Permission {
         name: "chats.start",
         what: "Start a new chat with its own words when you click something it drew. \
                The agent reads them as if you wrote them.",

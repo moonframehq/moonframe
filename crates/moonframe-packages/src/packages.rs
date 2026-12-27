@@ -113,6 +113,12 @@ impl Entry {
             user.join(DIR).join(id)
         }
     }
+
+    /// Only says that the user turned off a plugin that ships on: there is
+    /// no copy of it. An older Moonframe reads it as a package that is off.
+    fn only_off(&self, user: &Path, id: &str) -> bool {
+        self.bundled && !self.enabled && !self.folder(user, id).is_dir()
+    }
 }
 
 impl List {
@@ -431,7 +437,7 @@ const GATED: &[(&str, &str, &[&str])] = &[
     ),
     (
         "memories",
-        include_str!("../../../apps/simple/providers/memories/provider.toml"),
+        include_str!("../../../examples/plugins/memories/providers/memories/provider.toml"),
         &["managers"],
     ),
     (
