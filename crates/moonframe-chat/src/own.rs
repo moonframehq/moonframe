@@ -262,6 +262,8 @@ fn manages(tool: &Tool) -> bool {
                         | "boards__board_open"
                         | "boards__board_read"
                         | "boards__board_undo"
+                        | "boards__progress_open"
+                        | "boards__progress_report"
                         | "memories__memory_add"
                         | "memories__memory_search"
                         | "memories__memory_update"

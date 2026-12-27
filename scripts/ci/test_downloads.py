@@ -45,6 +45,15 @@ class Downloads(unittest.TestCase):
         # Never released: the newest release's page, not a missing file.
         self.assertEqual(links["/download/t3-overview/mac"], f"{GITHUB}/tag/apps-v1.11.51")
 
+    def test_an_app_released_on_its_own_is_the_newest(self):
+        links = self.links(release("simple-v1.11.60", "Simple"), release("apps-v1.11.58", "Simple", "T3-Overview"),
+                           release("simple-v1.11.57", "Simple"))
+        self.assertIn("/simple-v1.11.60/Simple-1.11.60-", links["/download/simple/mac"])
+        self.assertEqual(links["/download/simple/notes"], f"{GITHUB}/tag/simple-v1.11.60")
+        self.assertIn("/apps-v1.11.58/", links["/download/t3-overview/mac"])
+        links = self.links(release("simple-v1.11.60", "Simple"), release("apps-v1.11.61", "Simple"))
+        self.assertIn("/apps-v1.11.61/", links["/download/simple/mac"])
+
     def test_windows_only_for_apps_that_run_on_it(self):
         links = self.links(release("apps-v1.11.43", "Simple", "T3-Overview"))
         self.assertNotIn("/download/simple/windows", links)

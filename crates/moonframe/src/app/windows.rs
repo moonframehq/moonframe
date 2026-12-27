@@ -332,6 +332,10 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) -> (AnyElement, bool, Vec<Rc<crate::browser::Page>>) {
         let id = Some(window.window_handle().window_id());
+        crate::render::selecting_lists(
+            window.window_handle().window_id(),
+            base::TextSelection::has_selection(window, cx),
+        );
         if crate::render::sync_lists(&mut self.workspace, &mut self.motion, id)
             && self.workspace.has_outgoing()
         {

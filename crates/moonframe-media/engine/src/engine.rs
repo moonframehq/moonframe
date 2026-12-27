@@ -3,15 +3,21 @@
 
 use {
     crate::{
+        cut,
         export::{Export, Options},
         files::Files,
         player::Player,
+        probe,
+        stills::Stills,
         waveform,
     },
     moonframe_edit::Document,
     moonframe_media::peaks,
     serde_json::{Value, json},
-    std::io::Write,
+    std::{
+        io::Write,
+        time::{Duration, Instant},
+    },
 };
 
 /// The most peaks one reply carries: a provider line holds 10,000 values.
@@ -24,9 +30,19 @@ const MOST_FILES: usize = 300;
 /// newest first.
 const RECENT: usize = 32;
 
+/// How long a clip plays on after its player last said it is on screen: a
+/// player in a tab or window that closed says nothing.
+const UNWATCHED: Duration = Duration::from_secs(4);
+
 pub struct Engine {
     player: Player,
     files: Files,
+    stills: Stills,
+    /// The one file open with `clip` or the cut open with `cut`, and when it
+    /// was last watched.
+    clip: Option<(String, Instant)>,
+    /// The cut open, as it was asked for, its place and play aside.
+    cut: Value,
     export: Option<Export>,
     /// Whether a document is open.
     open: bool,
@@ -43,6 +59,9 @@ impl Engine {
         Self {
             player: Player::new(&ring),
             files: Files::new(),
+            stills: Stills::new(),
+            clip: None,
+            cut: Value::Null,
             export: None,
             open: false,
             probed: std::collections::VecDeque::new(),
@@ -57,7 +76,19 @@ impl Engine {
             Value::String(word) => self.word(word),
             Value::Object(fields) => {
                 if let Some(document) = fields.get("open") {
+                    (self.clip, self.cut) = (None, Value::Null);
                     self.open(document);
+                } else if let Some(clip) = fields.get("clip") {
+                    self.clip(clip);
+                } else if let Some(cut) = fields.get("cut") {
+                    self.cut(cut);
+                } else if fields.contains_key("watching") {
+                    self.watched();
+                } else if let Some(asked) = fields.get("still") {
+                    let from = from.to_owned();
+                    self.stills.want(asked.clone(), move |reply| {
+                        send(&from, token, &json!({ "still": reply }));
+                    });
                 } else if let Some(word) = ["play", "pause", "toggle", "close"]
                     .into_iter()
                     .find(|word| fields.contains_key(*word))
@@ -115,11 +146,15 @@ impl Engine {
 
     fn word(&mut self, word: &str) {
         match word {
-            "play" => self.player.play(),
-            "pause" => self.player.pause(),
             "toggle" if self.player.playing() => self.player.pause(),
-            "toggle" => self.player.play(),
+            "play" | "toggle" => {
+                self.watched();
+                self.player.play();
+            },
+            "pause" => self.player.pause(),
+            "watching" => self.watched(),
             "close" => {
+                (self.clip, self.cut) = (None, Value::Null);
                 self.player.pause();
                 self.player.set_loop(None);
                 self.player.set_document(Document::default());
@@ -127,6 +162,85 @@ impl Engine {
                 self.open = false;
             },
             _ => eprintln!("unknown message {word}"),
+        }
+    }
+
+    /// `{ path, at?, play? }`: one file, from its start or `at` seconds in,
+    /// without a document of the app's own.
+    fn clip(&mut self, asked: &Value) {
+        let path = asked["path"].as_str().unwrap_or_default();
+        self.player.pause();
+        self.clip = Some((path.to_owned(), Instant::now()));
+        self.cut = Value::Null;
+        match probe::probe(path) {
+            Ok(found) => self.open(&whole(path, &found)),
+            Err(error) => {
+                self.player.set_document(Document::default());
+                self.open = false;
+                self.error = Some(error);
+                return;
+            },
+        }
+        self.player.seek(asked["at"].as_f64().unwrap_or(0.));
+        if self.error.is_none() && asked["play"] == json!(true) {
+            self.player.play();
+        }
+    }
+
+    /// `{ id, shots, titles, music, at, play }`: a small edit (`cut.rs`). The
+    /// one that is open keeps its place unless `at` is said, and goes on as
+    /// it was unless `play` is; another starts at `from`.
+    fn cut(&mut self, asked: &Value) {
+        let mut cut = asked.clone();
+        if let Some(fields) = cut.as_object_mut() {
+            for how in ["at", "from", "play"] {
+                fields.remove(how);
+            }
+        }
+        let id = asked["id"].as_str().unwrap_or_default();
+        let same = self.clip.as_ref().is_some_and(|(open, _)| open == id);
+        if !same {
+            self.player.pause();
+            self.player.set_loop(None);
+        }
+        self.clip = Some((id.to_owned(), Instant::now()));
+        if !same || self.cut != cut || !self.open {
+            match cut::document(&cut, probe::probe) {
+                Ok(document) => self.open(&document),
+                Err(error) => {
+                    self.player.pause();
+                    self.player.set_document(Document::default());
+                    (self.open, self.cut) = (false, Value::Null);
+                    self.error = Some(error);
+                    return;
+                },
+            }
+            self.cut = cut;
+        }
+        let end = self.player.document().duration();
+        let from = (!same).then(|| asked["from"].as_f64().unwrap_or(0.));
+        if let Some(at) = asked["at"].as_f64().or(from) {
+            self.player.seek(at.clamp(0., end));
+        } else if self.player.position() > end {
+            self.player.seek(end);
+        }
+        // Plays, or pauses what plays: only when it is this one.
+        let play = if asked["play"] == json!("toggle") {
+            Some(!(same && self.player.playing()))
+        } else {
+            asked["play"].as_bool()
+        };
+        match play {
+            Some(true) if self.error.is_none() => self.player.play(),
+            Some(false) => self.player.pause(),
+            _ => {},
+        }
+    }
+
+    /// Its player is on screen.
+    fn watched(&mut self) {
+        if let Some((_, at)) = &mut self.clip {
+            *at = Instant::now();
         }
     }
 
@@ -215,6 +329,14 @@ impl Engine {
     }
 
     pub fn tick(&mut self) {
+        if self.player.playing()
+            && self
+                .clip
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() > UNWATCHED)
+        {
+            self.player.pause();
+        }
         self.player.tick();
     }
 
@@ -250,6 +372,7 @@ impl Engine {
             "ring": self.player.ring(),
             "color": "rec709",
             "open": self.open,
+            "clip": self.clip.as_ref().map(|(path, _)| path),
             "playing": self.player.playing(),
             "playhead": round(self.player.position()),
             "duration": round(document.duration()),
@@ -284,6 +407,29 @@ impl Engine {
         self.told = state;
         true
     }
+}
+
+/// The document that plays all of the file at `path`, which `found` says
+/// what it holds.
+fn whole(path: &str, found: &Value) -> Value {
+    let has = |key: &str| found[key] == json!(true);
+    let size = |key: &str, or: u64| found[key].as_u64().filter(|n| *n > 0).unwrap_or(or);
+    let tracks: Vec<Value> = ["video", "audio"]
+        .into_iter()
+        .filter(|kind| has(kind))
+        .map(|kind| {
+            json!({ "id": kind, "kind": kind, "clips": [
+                { "id": format!("{kind}-1"), "media": "clip", "start": 0, "in": 0, "duration": found["duration"] },
+            ] })
+        })
+        .collect();
+    json!({
+        "fps": found["fps"].as_f64().filter(|fps| *fps >= 1.).unwrap_or(30.),
+        "width": size("width", 1280),
+        "height": size("height", 720),
+        "media": { "clip": { "path": path } },
+        "tracks": tracks,
+    })
 }
 
 fn send(to: &str, token: Option<u64>, msg: &Value) {

@@ -7,8 +7,11 @@
 | `ci.yml` | every pull request, pushes to `main` | only what the changed files can affect (a `Changes` job decides; a website- or docs-only change runs no build): zizmor on the workflows; formatting, `Cargo.lock`, Luau types (the app and the examples) and WebAssembly (WASM) providers; clippy, tests, the headless `--check` of the app and every example app, and the component catalogue on macOS, Linux x86_64/ARM64 and Windows x86_64 |
 | `package.yml` | pull requests touching packaging (macOS only with the `package-macos` label), each release | optimized builds and the unsigned packages for every platform, each checked headlessly against the app it ships |
 | `supply-chain.yml` | dependency changes, weekly | cargo-deny: advisories, bans, licenses, sources; advisories for the WASM providers' own lockfiles |
-| `release.yml` | every merge to `main`, `just release` | the release, below |
-| `release-product.yml` | called by `release.yml` | the same for one product of `apps/` |
+| `release.yml` | every merge to `main`, `just release` | the release of Moonframe and every app on it, below |
+| `release-apps.yml` | every merge to `main`, `just release` | the releases of one app or product alone: finds which, and calls the next two |
+| `release-app.yml` | called by `release-apps.yml` | [one app](#one-app-alone), on the Moonframe in production |
+| `release-product.yml` | called by `release-apps.yml` | one product of `apps/` |
+| `publish-apps.yml` | called by `release.yml` and `release-app.yml` | signs, attests, publishes and promotes the apps they packaged |
 
 Every action is pinned to a commit SHA (Dependabot moves them, after a
 seven-day cooldown), every job declares the permissions it needs and no
@@ -20,8 +23,11 @@ locally.
 
 Every merge to `main` is released, with nothing to run or bump:
 
-- **Moonframe** and the apps bundled on it (Simple, Folio and the others, see
-  [Apps](#apps)), when anything in them changed since Moonframe's last release;
+- **Moonframe** and every app bundled on it (Simple, Folio and the others, see
+  [Apps](#apps)), when anything of its own changed since its last release;
+- **one of those apps, alone**, when its own files changed since it last went
+  out, in minutes and without waiting for Moonframe's release
+  ([below](#one-app-alone));
 - **each product** of `apps/` whose own files changed since its last release
   (see [monorepo.md](monorepo.md#releases)).
 
@@ -31,29 +37,35 @@ Each goes out as a **beta**, a GitHub prerelease that only apps set to
 **Include Beta Releases** are offered, and is **promoted** to production right
 after: the same files, no longer marked a prerelease. The project is early and
 wants no separate stable releases. To hold betas back later, remove the
-`promote` jobs from `release.yml` and `release-product.yml`; Homebrew follows
-them.
+`promote` jobs from `release.yml`, `publish-apps.yml` and
+`release-product.yml`; Homebrew follows them.
 
 The version is the first two numbers of the one in `Cargo.toml`, and the run
 number of `release.yml` as the third: `1.11.0` there goes out as `1.11.57`.
 `scripts/release/stamp-version.py` writes it into the manifests and
 `Cargo.lock` of each build's checkout, never into a commit. Raise the second
-number for a milestone.
+number for a milestone. An app or product released alone takes the number of
+`release.yml`'s run for the same commit, so all of them count together.
 
 Only merges by the release owner start one; anyone else's ship with the
-owner's next. One release runs at a time and is never cancelled. Of the merges that land
+owner's next. Moonframe has one release at a time, never cancelled, and so has
+each app and each product; none waits for another's. Of the merges that land
 meanwhile only the newest waits, and its release ships what they all changed.
 
-The workflow:
+Moonframe's workflow:
 
 1. runs zizmor on itself, and compares the commit with the last tags to find
    what to release;
-2. waits for CI to pass on that same commit. When CI failed, or a newer merge
-   took its place, the run ends there, and the next one ships both (CI that
-   passes only when re-run is released by the next merge, or `just release`);
-3. builds every package (`package.yml`) and the CycloneDX SBOMs, on hosted
-   runners only: CI runs on [our own machines](self-hosted-runners.md) too, so
-   nothing it built is shipped;
+2. builds Moonframe's packages (`package.yml`) and the CycloneDX SBOMs, then
+   the apps' packages, on hosted runners only: CI runs on
+   [our own machines](self-hosted-runners.md) too, so nothing it built is
+   shipped;
+3. meanwhile waits for CI's checks of Moonframe to pass on that same commit
+   (its **Moonframe passed** job): nothing is signed or published before. The
+   products' own tests take longer, so only the products wait for those, and
+   Moonframe can ship from a commit where one of them fails. When CI failed, or a newer merge took its place, the run
+   cancels itself, and the next one ships both (CI that passes only when re-run
+   is released by the next merge, or `just release`);
 4. signs the app with the Developer ID, notarizes and staples it, and builds
    the disk image around it, signed, notarized and stapled too; and signs
    the Windows executable with Authenticode (each when its signing is set
@@ -67,10 +79,8 @@ The workflow:
 7. promotes it, and points the Homebrew cask, `Casks/moonframe.rb` in
    [moonframehq/homebrew-tap](https://github.com/moonframehq/homebrew-tap), at the
    published disk image (only for a notarized disk image);
-8. once Moonframe is out, does the same for the apps: their own release,
-   `apps-v<version>`, and their casks. The products are packaged once
-   the apps are signed, as they would take every hosted macOS runner, and
-   released each on its own.
+8. once Moonframe is out and the apps are packaged, does the same for them:
+   their own release, `apps-v<version>`, and their casks.
 
 When a run fails, re-run its failed jobs, unless a newer release is out: an
 older one refuses to replace it, and stays a beta. The next merge also releases
@@ -78,7 +88,7 @@ whatever is not in production yet. `just release`, on an up-to-date, clean check
 of `main`, starts a new run for its HEAD.
 
 Only the signing, attesting and publishing jobs enter the `release`
-environment. Only the `homebrew` and `homebrew-apps` jobs enter the `homebrew`
+environment. Only the `homebrew` jobs enter the `homebrew`
 environment, which holds `HOMEBREW_TAP_SSH_KEY`: the private half of a
 deploy key with write access to moonframehq/homebrew-tap and nothing else. Protect it (Settings → Environments) so it only accepts
 `main`, and add yourself as a required reviewer if releases should wait for
@@ -123,7 +133,8 @@ A bundle is the release's executable and the app's files, so
 `scripts/release/package-apps.sh` makes them all in seconds from what
 `package.yml` built, and loads each headlessly with a user folder (without one,
 a bundle's check loads the built-in app, whatever the bundle holds). Every app
-has Moonframe's version and is released with it.
+is released with Moonframe, at its version, and [alone](#one-app-alone) when only
+the app changed.
 
 The apps have a release of their own, `apps-v<version>`, never marked latest:
 Check for Updates takes a release's assets for the running app's, so
@@ -140,7 +151,7 @@ and `SHA256SUMS` and the Sigstore bundles, as above. The Windows folder is
 Moonframe's Windows executable, renamed, with the built-in app in `app/` and
 the app and its packages in `bundle/` beside it, where it looks for them. Both
 the executable and the setup installer are signed with Authenticode
-(`sign-apps-windows`), when that signing is set up. These jobs run after
+(`sign-windows` in `publish-apps.yml`), when that signing is set up. These jobs run after
 Moonframe is published, and `continue-on-error` keeps a broken app from
 failing the packages; on a pull request a broken app does fail.
 
@@ -148,10 +159,36 @@ failing the packages; on a pull request a broken app does fail.
 from `homebrew/Casks/app.rb`, by `scripts/release/render-app-casks.py`. The
 `moonframe-` prefix is because `lantern`, `ledger` and others are taken in
 Homebrew. It links no command, as every bundle's executable has one name, and
-is marked `auto_updates true` since each app updates itself from `apps-v*`
-GitHub releases.
+is marked `auto_updates true` since each app updates itself from its GitHub
+releases, `apps-v*` and its own.
 
 `just package-apps` builds this Mac's locally.
+
+### One app alone
+
+A merge that changes an app's own files, or those of a package or plugin it
+names in `requires` and `plugins`, releases that app as `<name>-v<version>`,
+such as `simple-v1.11.60`. It is put on the Moonframe already in production:
+`scripts/release/released-app.sh` downloads Moonframe's published package,
+verifies its attestation, and bundles the app with that executable and built-in
+app, so no part of Moonframe is built and only the app's own WASM providers are
+compiled. The app states its version itself, as the executable is older.
+
+It does not wait for `main`'s CI. The release checks the app's types against
+that Moonframe's, and loads it on it, before anything is packaged; each package
+is then loaded on its own platform. An app that uses something of Moonframe's
+not released yet fails that check, and goes out with Moonframe's next release,
+which holds every app. If Moonframe has nothing new to release, the failure is
+the app's, and the run fails.
+
+Check for Updates and the site's download links take the newest of an app's two
+kinds of release. Copies up to 1.11.56 know only `apps-v*`, and catch up
+with Moonframe's next release. An app's cask is left alone when the tap already
+has a newer one.
+
+To try it for this machine: `GH_TOKEN=$(gh auth token)
+scripts/release/released-app.sh package simple 1.11.99 target/dist`, with every
+tag fetched.
 
 ## Verifying a download
 
@@ -163,6 +200,9 @@ cosign verify-blob Moonframe-<v>-universal-apple-darwin.dmg \
   --certificate-identity https://github.com/moonframehq/moonframe/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+An app's identity ends in `publish-apps.yml` instead of `release.yml`, but for
+the oldest, from before that workflow.
 
 ## Setting up macOS signing
 
@@ -183,14 +223,16 @@ environment:
 `MACOS_SIGNING_IDENTITY` is read outside the environment too, to decide
 whether to sign, so set it as a repository variable as well.
 
-The disk image opens on a laid-out window: the app and an Applications
-shortcut over a background with an arrow between them, no toolbar, and the
-app's icon on the volume. `scripts/release/make-dmg.sh` builds it with
-dmgbuild, pinned by hash in `assets/macos/dmg/requirements.txt` and
-installed as wheels into a throwaway virtualenv, because only a layout
-written against the volume being built keeps its background. The window is
-`assets/macos/dmg/settings.py`; the background is drawn by
-`scripts/draw-dmg-background.swift`.
+Every disk image, Moonframe's, its apps' and the products', opens on the same
+laid-out window: the app on a coloured pennant pointing at an Applications
+shortcut, no toolbar, and the app's icon on the volume.
+`scripts/release/make-dmg.sh` builds it with dmgbuild, pinned by hash in
+`assets/macos/dmg/requirements.txt` and installed as wheels into a throwaway
+virtualenv, because only a layout written against the volume being built
+keeps its background. The window is `assets/macos/dmg/settings.py`;
+`scripts/draw-dmg-background.swift` draws the background for each app from
+its name and icon, on a panel the icon's edge stands out on. To choose an
+app's panel yourself, add it to `chosen` there.
 
 The app runs under the hardened runtime with the entitlements in
 `assets/macos/Moonframe.entitlements`: wasmtime compiles the WASM providers
@@ -202,7 +244,7 @@ Without it, the zip's `moonframe.exe` is unsigned and SmartScreen warns on
 first launch. It is signed with Azure Artifact Signing, under the publisher
 `Fabien Penso`, by the account and certificate profile every one of the
 author's apps shares. There is no key, certificate or secret to store: the
-`sign-windows` job (and `sign-apps-windows`, for the apps' executables)
+`sign-windows` job (and `publish-apps.yml`'s, for the apps' executables)
 exchanges the `release` environment's GitHub OIDC token
 for an Azure token as the `moonframe-signing` app registration, whose
 federated credential trusts only

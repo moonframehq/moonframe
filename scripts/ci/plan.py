@@ -117,6 +117,7 @@ TOOLING_GLOBS = (
     "scripts/idlebench.py",
     "scripts/install-app.sh",
     "scripts/matinee-bench.py",
+    "scripts/media-ffmpeg.sh",
     "scripts/moonwave-audio/*",
     "scripts/pattern-shots.py",
     "scripts/patterns-data.py",
@@ -223,7 +224,8 @@ def plan(files=None, *, nightly=False, release=False):
         if top == ".github":
             flags.add("workflows")
             if name == "workflows":
-                if sub in {"package.yml", "release.yml", "release-product.yml"}:
+                if sub in {"package.yml", "publish-apps.yml", "release.yml", "release-app.yml", "release-apps.yml",
+                           "release-product.yml"}:
                     flags.add("planner")  # scripts/ci/test_release.py reads them.
                 if sub == "release-product.yml":
                     package(PRODUCTS)
@@ -337,17 +339,25 @@ def plan(files=None, *, nightly=False, release=False):
             # Line endings reach what is built into the framework and the apps.
             flags.update(["build", "lint"])
             select(PRODUCTS, "ui")
-        elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh", "scripts/draw-dmg-background.swift"}:
+        elif path in {"scripts/embed-dylibs.sh", "scripts/sign-app.sh"}:
             packages.add("macos")
+        elif path == "scripts/draw-dmg-background.swift" or path.startswith("assets/macos/dmg/"):
+            # The one disk image layout of Moonframe and every product.
+            packages.add("macos")
+            package(PRODUCTS, {"macos"})
         elif top == "homebrew" or path.startswith("assets/macos/"):
             packages.add("macos")
-        elif path == "scripts/release/gh-api.sh":
+        elif path in {"scripts/release/gh-api.sh", "scripts/release/release-number.sh",
+                      "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh"}:
             flags.add("planner")
         elif path.startswith("scripts/release/"):
-            if base == "stamp-version.py":
-                flags.add("planner")
+            if base in {"apps.py", "package-apps.sh", "render-app-casks.py", "sign-apps.sh", "stamp-version.py",
+                        "update-homebrew.sh"}:
+                flags.add("planner")  # scripts/ci/test_release.py runs them.
             if base == "version.sh":
                 package(PRODUCTS)
+            if "dmg" in base:
+                package(PRODUCTS, {"macos"})
             if "macos" in base or "dmg" in base or "homebrew" in base:
                 packages.add("macos")
             elif "windows" in base:

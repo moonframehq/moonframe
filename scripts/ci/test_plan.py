@@ -130,6 +130,12 @@ class Selection(unittest.TestCase):
         self.assertEqual(plan(["apps/moonmap/scripts/release/package-macos.sh"])["products"],
                          [{"app": "moonmap", "task": "package", "runner": MAC}])
         self.assertEqual(selected("scripts/release/version.sh"), set(PRODUCTS))
+        for path in ("scripts/release/make-dmg.sh", "scripts/draw-dmg-background.swift", "assets/macos/dmg/settings.py"):
+            with self.subTest(path):
+                jobs = plan([path])
+                self.assertEqual(jobs["package"], ["macos"])
+                self.assertEqual(jobs["products"],
+                                 [{"app": app, "task": "package", "runner": MAC} for app in sorted(PRODUCTS)])
 
     def pull_request(self, result, *labels):
         """What a pull request with `labels` checks, and whether it asked."""
@@ -200,7 +206,10 @@ class Selection(unittest.TestCase):
         jobs = set(re.findall(r"^  ([\w-]+):$", workflow.split("\njobs:\n")[1], re.M))
         gate = workflow.split("\n  ci-passed:\n")[1]
         required = set(re.search(r"needs: \[(.+)\]", gate)[1].split(", "))
-        self.assertEqual(required, jobs - {"ci-passed", "prune-caches"})
+        self.assertEqual(required, jobs - {"ci-passed", "moonframe-passed", "prune-caches"})
+        # What Moonframe is released on: all of it but the products.
+        own = workflow.split("\n  moonframe-passed:\n")[1]
+        self.assertEqual(set(re.search(r"needs: \[(.+)\]", own)[1].split(", ")), required - {"products", "smoke"})
 
     def test_a_replaced_run_lets_go_of_the_queue(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -232,6 +241,16 @@ class Selection(unittest.TestCase):
                 required.add("types")
             for recipe in required:
                 self.assertRegex(recipes, rf"(?m)^{recipe}(?: |:)", app)
+
+    def test_moonframe_does_not_wait_for_the_products(self):
+        gate = (ROOT / ".github/workflows/ci.yml").read_text().split("\n  moonframe-passed:\n")[1]
+        script = gate.split("run: |", 1)[1].split("\n\n", 1)[0]
+        for state, success in (("success", True), ("skipped", False), ("failure", False), (None, False)):
+            jobs = {"changes": {"result": "success", "outputs": {"required": '["checks", "products", "smoke"]'}}}
+            if state:
+                jobs["checks"] = {"result": state}
+            r = subprocess.run(["bash", "-ec", 'JOBS=$1\n' + script, "gate", json.dumps(jobs)], capture_output=True)
+            self.assertEqual(r.returncode == 0, success, (state, r.stderr))
 
     def test_workflow_gate_rejects_missing_and_failed_checks(self):
         gate = (ROOT / ".github/workflows/ci.yml").read_text().split("\n  ci-passed:\n")[1]
