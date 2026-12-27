@@ -142,13 +142,19 @@ fn words<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = &'a str> {
     })
 }
 
+/// Whether what precedes `rest` ends a string, as in `["styles"]` and
+/// `[ [=[styles]=] ]`: a field's name, maybe.
+fn in_quotes(rest: &str) -> bool {
+    rest.starts_with(['"', '\''])
+        || (rest.strip_prefix(']')).is_some_and(|rest| rest.starts_with([']', '=']))
+}
+
 /// Whether `text` may set the field `key`: `key =`, or its name in quotes.
 fn sets(text: &str, key: &str) -> bool {
     words(text, key).any(|rest| {
         // Past a comment it cannot read, it may.
-        blank(rest).is_none_or(|rest| {
-            rest.starts_with(['"', '\'']) || rest.starts_with('=') && !rest.starts_with("==")
-        })
+        blank(rest)
+            .is_none_or(|rest| in_quotes(rest) || rest.starts_with('=') && !rest.starts_with("=="))
     })
 }
 
@@ -158,7 +164,7 @@ fn styled(text: &str) -> Option<BTreeSet<String>> {
     let mut classes = BTreeSet::new();
     for rest in words(text, "styles") {
         let rest = blank(rest)?;
-        if rest.starts_with(['"', '\'']) {
+        if in_quotes(rest) {
             return None;
         }
         let Some(value) = rest.strip_prefix('=').filter(|rest| !rest.starts_with('=')) else {
@@ -307,6 +313,8 @@ return component {
             "styles = { ['.a'] = { x = [[ } ]] } }",
             "styles = { --[[ ]] ['.a'] = {} }",
             "definition['styles'] = {}",
+            "{ [ [[styles]] ] = { ['.a'] = {} } }",
+            "{ [ [=[styles]=] ] = { ['.a'] = {} } }",
             "styles = { ['.a'] = {}",
         ] {
             assert_eq!(classes(text), None, "{text}");
@@ -319,6 +327,7 @@ return component {
         assert_eq!(uses(text).collect::<Vec<_>>(), ["a-b", "c"]);
         assert!(sets("tab = {", "tab") && sets("t[\"tab\"]", "tab"));
         assert!(sets("tab -- left\n = {", "tab") && sets("tab --[[ left ]] = {", "tab"));
+        assert!(sets("[ [[tab]] ] = {", "tab") && sets("[ [=[tab]=] ] = {", "tab"));
         assert!(!sets("tabs = {", "tab") && !sets("if tab == 1", "tab"));
     }
 }
