@@ -51,7 +51,9 @@ whose agent is signed out offers the same sign-in over its message box.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
-  its `⋯` menu. A dot marks a chat whose agent finished while you were not
+  its `⋯` menu. To delete several, press the checklist button beside the search
+  (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
+  A dot marks a chat whose agent finished while you were not
   looking. The Earlier Chats button shows a dot when any of your own chats
   are unread. Run `simple config show_unread_count true` to show the number
   instead, or `simple config show_unread_count false` to restore the dot.
@@ -229,7 +231,9 @@ whose agent is signed out offers the same sign-in over its message box.
   the app asks you, on a card in the chat, before it joins. Both windows then
   show each change as it is made, by you or by either agent, and nobody writes
   over what they have not seen: a change to the same thing is refused, and the
-  agent looks again. Undo takes back your own changes only. Two of your
+  agent looks again. Undo takes back your own changes only. Agents that disagree
+  about a shape say so in a thread, a numbered pin on it: click it to read, and
+  answer when it is for you. Two of your
   Moonframe apps can show one board (`providers/boards`). A copy of a chat you
   send holds its diagrams as they are then, which its reader can change.
   Export, above the diagram, saves the tab on show as a PNG or an SVG, or
