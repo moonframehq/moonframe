@@ -201,7 +201,7 @@ pub(crate) struct MoonframeApp {
     building: bool,
     /// Checking for, or installing, an update.
     #[cfg(feature = "updates")]
-    updating: bool,
+    updating: updates::Updating,
     /// When a mod last asked for a reload (`app:command`).
     requested_reload: Option<std::time::Instant>,
     first_frame: Option<std::time::Instant>,
@@ -427,7 +427,7 @@ impl MoonframeApp {
             toasts: 0,
             building: false,
             #[cfg(feature = "updates")]
-            updating: false,
+            updating: Default::default(),
             requested_reload: None,
             first_frame: tracing::enabled!(target: "moonframe::perf", tracing::Level::DEBUG)
                 .then(std::time::Instant::now),
