@@ -388,6 +388,36 @@ fn an_agent_that_fails_twice_leaves_it_paused() {
     assert!(!sent.iter().any(|(_, msg)| msg.get("start").is_some()));
 }
 
+/// The user may let new chats start with an agent that can't be asked unseen.
+#[test]
+fn an_agent_that_may_not_be_asked_pauses_it_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = open(dir.path());
+    let gather = gathering(&mut ws);
+    let agents = |ws: &mut Workspace, default: &str, agents: Value| {
+        let chat = json!({ "available": true, "default": default, "agents": agents, "chats": [] });
+        ws.set_host("chat", map(&chat));
+        sent(ws)
+    };
+    // Which are installed is not known yet, as just after launch.
+    agents(&mut ws, "codex", json!([]));
+    let waits = says(&mut ws, "past", &gather, chats_told());
+    assert!(waits.is_empty(), "{waits:?}");
+    assert_eq!(news(&ws, "state"), "working");
+
+    agents(&mut ws, "codex", json!(["claude", "codex"]));
+    assert_eq!(news(&ws, "state"), "paused");
+    assert!(news(&ws, "why").contains("start with codex"));
+
+    // Back with one that can, it goes on once the user says so.
+    let sent = agents(&mut ws, "claude", json!(["claude", "codex"]));
+    assert!(sent.is_empty(), "{sent:?}");
+    let resume = json!({ "resume": { "agent": "claude", "mode": "plan", "name": "Claude" } });
+    let again = one(&tell(&mut ws, resume), "past", "gather");
+    let begun = says(&mut ws, "past", &again, chats_told());
+    prompted(&mut ws, &begun, "c1");
+}
+
 #[test]
 fn once_a_week_it_looks_at_the_chats_since() {
     let dir = tempfile::tempdir().unwrap();

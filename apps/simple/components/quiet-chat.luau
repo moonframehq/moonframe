@@ -46,6 +46,21 @@ local function plan(service: any): any
 	return { agent = agent, mode = mode, model = model and model.id, name = name }
 end
 
+-- Why there is no `plan`, for the user; nil while that may still change by
+-- itself: just after launch the installed agents are not looked for yet.
+local function why_not(service: any): string?
+	if not service or plan(service) then
+		return nil
+	elseif service.available == false then
+		return service.reason or "No agent can be started."
+	elseif #(service.agents or {}) == 0 then
+		return nil
+	end
+	local agent = service.default or "claude"
+	local name = ((service.controls or {})[agent] or {}).name or agent
+	return `New chats now start with {name}, which has offered no mode that only reads. Have one chat with it first, or let new chats start with another agent.`
+end
+
 -- The message that starts it, in a folder of its own, `cwd`: under the user's
 -- but not in `mods`, so its agent can never write a window and no list of
 -- chats shows it.
@@ -96,14 +111,14 @@ local function answer(service: any, id: string): any
 	return nil
 end
 
-local all = { plan = plan, start = start, answer = answer }
+local all = { plan = plan, why_not = why_not, start = start, answer = answer }
 
 return component {
 	title = "Quiet Chat",
 	category = "Simple",
 	icon = "message-square",
 	description = "The functions that start a chat nobody sees, in a mode that never acts, and read its answer; it draws nothing.",
-	when = "Inside `simple-ideas` and `learn-chats` only.",
+	when = "Inside `simple-ideas`, `learn-chats` and `learn-year` only.",
 	props = {},
 	example = { shows = true },
 

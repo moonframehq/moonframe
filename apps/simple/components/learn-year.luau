@@ -664,6 +664,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.waiting = if state.weekly then state.waiting else {}
 		state.open = false
 		return state, { { to = "provider:past", msg = { stop = true } } }
+	elseif msg.stuck and state.job and not state.job.paused and msg.turn == state.turn then
+		return state, pause(state, msg.stuck)
 	elseif msg.resume and state.job and state.job.paused then
 		-- The user was shown who goes on with it.
 		state.job.agent, state.job.name = msg.resume.agent, msg.resume.name
@@ -892,12 +894,17 @@ return component {
 		if state.run then
 			local text = quiet.answer(service, state.run)
 			watch = text ~= nil and simple_once { id = `answered-{state.run}`, msg = { answered = state.run, text = text or nil } }
-		elseif job and planned and not job.paused and not state.starting and (job.step == "merge" or #held.batches > 0) then
+		elseif job and not job.paused and not state.starting and (job.step == "merge" or #held.batches > 0) then
 			local known: { any } = {}
 			for _, one in (job.step == "merge" and app.memories and app.memories.list) or {} do
 				table.insert(known, { id = one.id, text = one.text })
 			end
-			watch = simple_once { id = `ask-{state.turn}`, msg = { ask = state.turn, plan = planned, known = known, partial = app.memories ~= nil and (app.memories.count or 0) > #known } }
+			local stuck = quiet.why_not(service)
+			if planned then
+				watch = simple_once { id = `ask-{state.turn}`, msg = { ask = state.turn, plan = planned, known = known, partial = app.memories ~= nil and (app.memories.count or 0) > #known } }
+			elseif stuck then
+				watch = simple_once { id = `stuck-{state.seq}-{state.turn}`, msg = { stuck = stuck, turn = state.turn } }
+			end
 		end
 		if not state.open then
 			return ui.row { width = 0, shrink = false, watch }
