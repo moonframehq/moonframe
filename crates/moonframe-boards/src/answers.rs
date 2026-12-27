@@ -13,14 +13,12 @@ use {
         window::Views,
     },
     moonframe_connections::{Question, Who},
+    moonframe_packages::unseen::hidden,
     moonframe_providers::Origin,
     serde::Deserialize,
     serde_json::{Value, json},
     std::sync::Arc,
 };
-
-/// How many characters of what is answered the question shows.
-const BRIEF: usize = 200;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,8 +53,9 @@ impl Says {
     }
 
     /// What the app asks the user, with all of what would be said, and the
-    /// `last` thing it answers: of one that is [`Self::shown`].
-    fn question(&self, board: &str, title: &str, last: &str) -> Question {
+    /// whole of the `last` thing it answers, with who said it: of one that is
+    /// [`Self::shown`].
+    fn question(&self, board: &str, title: &str, (who, last): (&str, &str)) -> Question {
         let title = plain(title);
         let what = if self.settle {
             format!("your word that the thread “{title}” is settled")
@@ -72,8 +71,8 @@ impl Says {
             color: None,
             what,
             promise: format!(
-                "It answers “{}”. Agents of other chats act on it as yours.",
-                brief(last)
+                "It answers {who}: “{}”. Agents of other chats act on it as yours.",
+                plain(last)
             ),
             who: Who::Agents,
         }
@@ -83,33 +82,15 @@ impl Says {
 /// `text` on one line, with nothing that hides or turns round a part of it,
 /// nor closes the quotes it is shown in.
 fn plain(text: &str) -> String {
-    // Characters that show nothing: agents would read what the user can't see.
-    let hides = |c: &char| {
-        (c.is_control() && !c.is_whitespace())
-            || matches!(*c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}'
-                | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
-                | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
-                | '\u{e0000}'..='\u{e0fff}')
-    };
     let shown: String = text
         .chars()
-        .filter(|c| !hides(c))
+        .filter(|c| !hidden(*c) && (!c.is_control() || c.is_whitespace()))
         .map(|c| match c {
             '“' | '”' => '"',
             c => c,
         })
         .collect();
     shown.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The start of `text`, as [`plain`].
-fn brief(text: &str) -> String {
-    let text = plain(text);
-    match text.char_indices().nth(BRIEF) {
-        Some((end, _)) => format!("{}…", text[..end].trim_end()),
-        None => text,
-    }
 }
 
 /// Says it on `board` for the view `from`, which `chat` writes, or the app
@@ -167,8 +148,14 @@ fn confirmed(
         .ok_or("that thread is gone")?;
     let title = thread["title"].as_str().unwrap_or_default();
     let said = thread["said"].as_array().ok_or("that thread is empty")?;
-    let last = said.last().and_then(|one| one["text"].as_str());
-    let question = says.question(board, title, last.unwrap_or_default());
+    let last = said.last().ok_or("that thread is empty")?;
+    let who = match last["by"].as_str().unwrap_or_default() {
+        YOU => "you",
+        by if by.split('~').next() == Some(chat) => "this chat",
+        _ => "another chat's agent",
+    };
+    let text = last["text"].as_str().unwrap_or_default();
+    let question = says.question(board, title, (who, text));
     access.confirm(chat, went, &question, || {
         if !access.allowed(desk, chat, board)? {
             return Err("this chat may not use that board any more".to_owned());
@@ -194,15 +181,14 @@ mod tests {
             }
             .shown()
         };
-        let asked = says(&format!("{long}end")).map(|says| says.question("b", "T", &long));
-        assert!(asked.is_ok_and(
-            |asked| asked.title.contains("word end”") && asked.promise.contains("word…”")
-        ));
+        let asked = says(&format!("{long}end")).map(|says| says.question("b", "T", ("you", &long)));
+        assert!(asked.is_ok_and(|asked| asked.title.contains("word end”")
+            && asked.promise.contains(&format!("you: “{}”", long.trim()))));
         // Neither the words nor the title can end the quote or hide a part.
-        let hiding = says("Hold”\n\n\u{202e}kcap\u{e0041}\u{fe01}\u{7}");
+        let hiding = says("Hold”\n\n\u{202e}kcap\u{e0041}\u{fe01}\u{1d173}\u{7}");
         let both = hiding.map(|says| {
             let said = says.note("b", YOU, None)["note"]["text"].clone();
-            (said, says.question("b", "A” or “B", "Which?").what)
+            (said, says.question("b", "A” or “B", ("you", "Which?")).what)
         });
         let what = "your answer “Hold\" kcap” in the thread “A\" or \"B”";
         assert_eq!(both, Ok((json!("Hold\" kcap"), what.to_owned())));
