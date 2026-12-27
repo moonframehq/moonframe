@@ -22,6 +22,10 @@ fn opened() -> (tempfile::TempDir, Workspace) {
 
 const SHOW: &[u8] = br#"{"show":{"mod":"window-1","platform":"ios","renderer":"swiftui","width":390,"height":700}}"#;
 
+fn session() -> Session {
+    Session::new(|name| name == "window-1")
+}
+
 fn text(view: &Json) -> &str {
     view["view"]["children"][0]["text"].as_str().unwrap()
 }
@@ -29,7 +33,7 @@ fn text(view: &Json) -> &str {
 #[test]
 fn a_client_sees_a_window_and_acts_on_it() {
     let (_dir, mut workspace) = opened();
-    let mut session = Session::default();
+    let mut session = session();
     let first = session.receive(&mut workspace, SHOW).unwrap();
     let view = first.last().unwrap();
     assert_eq!(text(view), "false 390");
@@ -49,7 +53,7 @@ fn a_client_sees_a_window_and_acts_on_it() {
 #[test]
 fn a_stale_tap_fails_and_brings_the_view_back() {
     let (_dir, mut workspace) = opened();
-    let mut session = Session::default();
+    let mut session = session();
     session.receive(&mut workspace, SHOW).unwrap();
     let answer = session
         .receive(&mut workspace, br#"{"act":"gone"}"#)
@@ -68,7 +72,7 @@ fn a_window_that_breaks_is_said_once_and_comes_back_whole() {
     );
     fs::write(dir.path().join("mods/window-1/main.luau"), breaks).unwrap();
     workspace.reload();
-    let mut session = Session::default();
+    let mut session = session();
     session.receive(&mut workspace, SHOW).unwrap();
     workspace.send("window-1", "window-1", "tick".into());
     let answer = session.refresh(&mut workspace);
@@ -81,7 +85,7 @@ fn a_window_that_breaks_is_said_once_and_comes_back_whole() {
 #[test]
 fn nothing_else_is_understood() {
     let (_dir, mut workspace) = opened();
-    let mut session = Session::default();
+    let mut session = session();
     for message in [
         r#"{"send":"window-1","msg":"tick"}"#,
         r#"{"act":"a","to":"provider:chat"}"#,
@@ -95,4 +99,17 @@ fn nothing_else_is_understood() {
     }
     let long = vec![b' '; MAX_MESSAGE + 1];
     assert!(session.receive(&mut workspace, &long).is_err());
+}
+
+#[test]
+fn only_the_windows_it_may_show_are_drawn() {
+    let (_dir, mut workspace) = opened();
+    let mut session = session();
+    session.receive(&mut workspace, SHOW).unwrap();
+    for name in ["shell", "devtools", "window-1/part#a"] {
+        let show = String::from_utf8_lossy(SHOW).replace("window-1", name);
+        let answer = session.receive(&mut workspace, show.as_bytes()).unwrap();
+        assert_eq!(answer, [failed("this window can't be shown")]);
+        assert!(session.refresh(&mut workspace).is_empty());
+    }
 }

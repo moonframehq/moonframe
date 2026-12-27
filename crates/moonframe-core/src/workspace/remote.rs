@@ -9,8 +9,8 @@
 use {
     super::*,
     crate::{
-        APP, Action,
-        module::remote::{Act, Drawn, Mounts, plain},
+        APP,
+        module::remote::{Act, Drawn, MAX_TEXT, MAX_VALUES, Mounts, plain},
     },
     serde_json::Value as Json,
 };
@@ -47,11 +47,33 @@ pub struct RemoteView {
 
 /// The parts other screens show, by the mod each shows.
 #[derive(Default)]
-pub(super) struct Screens(BTreeMap<String, BTreeMap<String, (String, Instance)>>);
+pub(super) struct Screens {
+    parts: BTreeMap<String, BTreeMap<String, (String, Instance)>>,
+    acting: Acting,
+}
+
+/// Whether what runs now began on another screen, and asked the app for
+/// something.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Acting {
+    #[default]
+    No,
+    Yes,
+    Refused,
+}
 
 impl Screens {
     pub(super) fn mounted(&self) -> impl Iterator<Item = (String, Instance)> {
-        self.0.values().flat_map(BTreeMap::values).cloned()
+        self.parts.values().flat_map(BTreeMap::values).cloned()
+    }
+
+    /// Whether a request to the app is refused, as another screen led to it.
+    pub(super) fn refuses(&mut self) -> bool {
+        if self.acting == Acting::No {
+            return false;
+        }
+        self.acting = Acting::Refused;
+        true
     }
 }
 
@@ -66,11 +88,11 @@ impl Workspace {
         for _ in 0..MAX_MOUNTS {
             let mut parts = Parts::default();
             let missing = self.remote_parts(name, screen, &mut parts)?;
-            self.remote.0.insert(name.to_owned(), parts.instances);
+            self.remote.parts.insert(name.to_owned(), parts.instances);
             if !missing {
-                let tree = fill(parts.trees.get(name), &parts.trees, 0);
+                let mut budget = Budget::default();
                 return Ok(RemoteView {
-                    tree,
+                    tree: budget.fill(parts.trees.get(name), &parts.trees, 0)?,
                     acts: parts.acts,
                 });
             }
@@ -87,7 +109,12 @@ impl Workspace {
         let data = |value: &mlua::Value| Data::read(value).map(|data| plain(&data));
         let sheet = Self::merged_style(&self.roots, data)?.unwrap_or(Json::Null);
         let mut rules = serde_json::Map::new();
-        let parts = self.remote.0.get(name).into_iter().flat_map(BTreeMap::keys);
+        let parts = self
+            .remote
+            .parts
+            .get(name)
+            .into_iter()
+            .flat_map(BTreeMap::keys);
         for key in std::iter::once(name).chain(parts.map(String::as_str)) {
             if let Some(module) = self.slot(key).and_then(|slot| slot.module.as_ref()) {
                 module.remote_styles(&self.library, &mut rules)?;
@@ -98,7 +125,7 @@ impl Workspace {
 
     /// No other screen shows `name` any more.
     pub fn close_remote(&mut self, name: &str) {
-        if self.remote.0.remove(name).is_some() {
+        if self.remote.parts.remove(name).is_some() {
             self.settle();
         }
     }
@@ -128,13 +155,17 @@ impl Workspace {
                 crate::with_fields(&act.msg, BTreeMap::from([("value".to_owned(), value)]))
             },
         };
-        // The app's own requests (quit, open a window) are for the person
-        // at the computer.
         if act.to.as_deref().is_some_and(|to| to.starts_with(APP)) {
             return Err(Error::new("only on the computer"));
         }
-        self.dispatch(&owner, &Action::Send { to: act.to, msg });
-        Ok(())
+        // Sent with no actor: the person's gesture was not made here, and
+        // some of what the desktop does asks for one.
+        self.remote.acting = Acting::Yes;
+        self.send(&owner, act.to.as_deref().unwrap_or(&owner), msg);
+        match std::mem::take(&mut self.remote.acting) {
+            Acting::Refused => Err(Error::new("only on the computer")),
+            _ => Ok(()),
+        }
     }
 
     /// Draws `name` and what it mounts into `parts`; whether something it
@@ -163,6 +194,11 @@ impl Workspace {
                 },
                 Err(error) => return Err(error),
             };
+            parts.values += drawn.values;
+            parts.text += drawn.text;
+            if parts.values > MAX_VALUES || parts.text > MAX_TEXT {
+                return Err(too_much());
+            }
             parts.trees.insert(key.clone(), drawn.tree);
             let acts = drawn.acts.into_iter();
             parts
@@ -244,33 +280,60 @@ struct Parts {
     trees: BTreeMap<String, Json>,
     acts: BTreeMap<String, (String, Act)>,
     instances: BTreeMap<String, (String, Instance)>,
+    values: usize,
+    text: usize,
 }
 
-/// `tree` with each mounted part in its place.
-fn fill(tree: Option<&Json>, parts: &BTreeMap<String, Json>, depth: usize) -> Json {
-    match tree {
-        Some(Json::Array(items)) => items
-            .iter()
-            .map(|item| fill(Some(item), parts, depth))
-            .collect(),
-        Some(Json::Object(fields)) => {
-            if fields.get("type").and_then(Json::as_str) == Some("instance") {
-                let part = fields.get("key").and_then(Json::as_str);
-                return match part.and_then(|key| parts.get(key)) {
-                    Some(part) if depth < MAX_MOUNTS => fill(Some(part), parts, depth + 1),
-                    _ => Json::Null,
-                };
-            }
-            Json::Object(
-                fields
-                    .iter()
-                    .map(|(key, value)| (key.clone(), fill(Some(value), parts, depth)))
-                    .collect(),
-            )
-        },
-        Some(other) => other.clone(),
-        None => Json::Null,
+/// What the whole has used of what one screen carries: a part mounted twice
+/// counts twice.
+#[derive(Default)]
+struct Budget {
+    values: usize,
+    text: usize,
+}
+
+impl Budget {
+    /// `tree` with each mounted part in its place.
+    fn fill(
+        &mut self,
+        tree: Option<&Json>,
+        parts: &BTreeMap<String, Json>,
+        depth: usize,
+    ) -> Result<Json, Error> {
+        self.values += 1;
+        if let Some(Json::String(text)) = tree {
+            self.text += text.len();
+        }
+        if self.values > MAX_VALUES || self.text > MAX_TEXT {
+            return Err(too_much());
+        }
+        Ok(match tree {
+            Some(Json::Array(items)) => items
+                .iter()
+                .map(|item| self.fill(Some(item), parts, depth))
+                .collect::<Result<_, _>>()?,
+            Some(Json::Object(fields)) => {
+                if fields.get("type").and_then(Json::as_str) == Some("instance") {
+                    let part = fields.get("key").and_then(Json::as_str);
+                    return match part.and_then(|key| parts.get(key)) {
+                        Some(part) if depth < MAX_MOUNTS => self.fill(Some(part), parts, depth + 1),
+                        _ => Ok(Json::Null),
+                    };
+                }
+                let mut filled = serde_json::Map::new();
+                for (key, value) in fields {
+                    filled.insert(key.clone(), self.fill(Some(value), parts, depth)?);
+                }
+                Json::Object(filled)
+            },
+            Some(other) => other.clone(),
+            None => Json::Null,
+        })
     }
+}
+
+fn too_much() -> Error {
+    Error::new("too much to draw on another screen")
 }
 
 /// What shows in place of a part that failed. Why is for the computer: an

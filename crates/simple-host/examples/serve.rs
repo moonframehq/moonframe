@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     println!("serving {} on 127.0.0.1:{port}", folder.display());
 
-    let mut session = Session::default();
+    let mut session = Session::new(|name| name == WINDOW);
     let mut client: Option<TcpStream> = None;
     for event in received {
         let started = Instant::now();

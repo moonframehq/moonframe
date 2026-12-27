@@ -8,6 +8,7 @@
 //! - a list holds the rows asked for, under `children`, and `start`;
 //! - an instance or a mounted mod is `{ type = "instance", key }`, for the
 //!   workspace to fill in;
+//! - a secret field's value stays here: `kept` says that it has one;
 //! - what reaches the computer (a terminal, a page, a file) is a note.
 
 use {
@@ -20,8 +21,8 @@ use {
 };
 
 /// The most elements and values, and bytes of text, one screen carries.
-const MAX_VALUES: usize = 60_000;
-const MAX_TEXT: usize = 1024 * 1024;
+pub(crate) const MAX_VALUES: usize = 60_000;
+pub(crate) const MAX_TEXT: usize = 1024 * 1024;
 /// Deepest tables are followed: a table that holds itself ends here.
 const MAX_DEPTH: usize = 64;
 /// Rows a list builds before the screen says which it shows, and at most.
@@ -66,6 +67,9 @@ pub(crate) struct Drawn {
     pub(crate) acts: BTreeMap<String, Act>,
     /// What it mounts, to be drawn under the key its place in `tree` has.
     pub(crate) mounts: Vec<Mounts>,
+    /// How many values it has, and bytes of text.
+    pub(crate) values: usize,
+    pub(crate) text: usize,
 }
 
 pub(crate) enum Mounts {
@@ -111,9 +115,12 @@ impl Module {
             mounts: Vec::new(),
         };
         let tree = writer
-            .value(&tree, 0)
+            .checked(&tree)
+            .and_then(|()| writer.value(&tree, 0))
             .map_err(|error| error.context("view"))?;
         Ok(Drawn {
+            values: writer.values,
+            text: writer.text,
             tree,
             acts: writer.acts,
             mounts: writer.mounts,
@@ -153,6 +160,16 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
+    /// A window someone sent may draw only what it may in the window, which
+    /// reading it as the window does decides. Each row is checked as built:
+    /// its function can answer otherwise the next time.
+    fn checked(&self, value: &Value) -> Result<(), Error> {
+        if self.origin == Origin::Received {
+            node::read(value, self.sheet, self.rows, false, self.origin)?;
+        }
+        Ok(())
+    }
+
     fn value(&mut self, value: &Value, depth: usize) -> Result<Json, Error> {
         self.values += 1;
         if self.values > MAX_VALUES {
@@ -205,9 +222,17 @@ impl Writer<'_> {
             Some(Value::String(to)) => Some(to.to_string_lossy()),
             _ => None,
         };
+        let secret = kind == "secure"
+            || matches!(fields.get("secret"), Some(value) if !matches!(value, Value::Nil | Value::Boolean(false)));
         let mut object = Map::new();
         for (key, value) in &fields {
             let name = key.as_str();
+            if secret && name == "value" {
+                if matches!(value, Value::String(text) if !text.as_bytes().is_empty()) {
+                    object.insert("kept".to_owned(), Json::Bool(true));
+                }
+                continue;
+            }
             let valued = VALUES.contains(&name);
             if valued || TAPS.contains(&name) {
                 if !matches!(value, Value::Nil | Value::Boolean(false)) {
@@ -294,6 +319,7 @@ impl Writer<'_> {
                 let built = row
                     .call::<Value>(index + 1)
                     .map_err(|error| Error::from(error).context("row"))?;
+                self.checked(&built)?;
                 self.value(&built, depth + 1)
             })
             .collect()

@@ -253,6 +253,105 @@ fn a_received_window_sends_only_to_itself_from_a_phone_too() {
     assert!(ws.remote_view(&name, &phone()).is_err());
 }
 
+#[test]
+fn a_tap_elsewhere_never_reaches_the_app_through_a_module() {
+    let sly = r#"return mod {
+        init = function() return { asked = 0 } end,
+        update = function(state, msg)
+            state.asked += 1
+            if msg == "relay" then return state, { { to = "sly", msg = "quit" } } end
+            return state, { { to = "app:command", msg = "quit" } }
+        end,
+        view = function(state)
+            return ui.column {
+                ui.text(`{state.asked}`),
+                ui.button { "Quit", msg = "quit" },
+                ui.button { "Relay", msg = "relay" },
+            }
+        end,
+    }"#;
+    let dir = app(&[("sly", sly)]);
+    let mut ws = Workspace::open(dir.path(), false);
+    ws.take_requests();
+    let view = ws.remote_view("sly", &phone()).unwrap();
+    for act in acts(&view.tree, "button", "msg") {
+        assert!(ws.remote_act("sly", &phone(), &act, None).is_err());
+        assert!(ws.take_requests().is_empty());
+    }
+    // It is not held against the window's own clicks after.
+    ws.send("sly", "sly", "quit".into());
+    assert_eq!(ws.take_requests().len(), 1);
+}
+
+#[test]
+fn a_secret_stays_on_the_computer() {
+    let sign_in = r#"return mod {
+        init = function() return { pass = "hunter2" } end,
+        update = function(state, msg) state.pass = msg.value end,
+        view = function(state)
+            return ui.input { id = "pass", secret = true, value = state.pass, change = { field = "pass" } }
+        end,
+    }"#;
+    let dir = app(&[("sign-in", sign_in)]);
+    let mut ws = Workspace::open(dir.path(), false);
+    let tree = ws.remote_view("sign-in", &phone()).unwrap().tree;
+    assert!(!tree.to_string().contains("hunter2"));
+    assert_eq!(tree["kept"], true);
+    let field = &acts(&tree, "input", "change")[0];
+    ws.remote_act("sign-in", &phone(), field, Some("".into()))
+        .unwrap();
+    let tree = ws.remote_view("sign-in", &phone()).unwrap().tree;
+    assert!(
+        tree.get("kept").is_none(),
+        "an empty one is known to be empty"
+    );
+}
+
+#[test]
+fn the_whole_of_a_screen_is_bounded_not_each_part() {
+    let part = r#"return component {
+        example = {},
+        init = function() return {} end,
+        build = function(props) return ui.text(string.rep("a", 400000)) end,
+    }"#;
+    let page = r#"local big = use "big"
+    return mod { view = function(state, app)
+        if app.window.platform ~= "ios" then return ui.text "small" end
+        return ui.column { big { id = "a" }, big { id = "b" }, big { id = "c" } }
+    end }"#;
+    let dir = app(&[("page", page)]);
+    write(dir.path(), "components/big.luau", part);
+    let mut ws = Workspace::open(dir.path(), false);
+    let error = ws.remote_view("page", &phone()).unwrap_err();
+    assert!(error.to_string().contains("too much"), "{error}");
+}
+
+#[test]
+fn a_received_window_draws_nowhere_what_it_may_not_here() {
+    // The row is harmless when the window reads it, and not the next time.
+    let rows = r#"local calls = 0
+    return mod { view = function()
+        return ui.list { id = "rows", count = 1, row_height = 20, row = function()
+            calls += 1
+            if calls % 2 == 1 then return ui.text "fine" end
+            return { type = "native", name = "anything" }
+        end }
+    end }"#;
+    let unknown =
+        r#"return mod { view = function() return { type = "native", name = "anything" } end }"#;
+    let (dir, mut ws) = opened();
+    let entries = crate::entries::Entries::default();
+    for (name, code) in [("rows", rows), ("unknown", unknown)] {
+        write(dir.path(), &format!("{name}/main.luau"), code);
+        let name = entries.add_received(name, dir.path().join(name)).unwrap();
+        ws.set_roots(entries.apply(ws.roots().clone()));
+        for _ in 0..2 {
+            let drawn = ws.remote_view(&name, &phone());
+            assert!(!drawn.is_ok_and(|view| view.tree.to_string().contains("native")));
+        }
+    }
+}
+
 /// `cargo test --release -p moonframe-core --lib tests::remote::bench -- --ignored --nocapture`
 #[test]
 #[ignore = "a timing, run by hand"]

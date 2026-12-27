@@ -77,8 +77,9 @@ enum Platform {
 }
 
 /// One client and the window it shows.
-#[derive(Default)]
 pub struct Session {
+    /// Which windows it may ask for, by name.
+    may_show: Box<dyn Fn(&str) -> bool>,
     shown: Option<Shown>,
 }
 
@@ -93,6 +94,16 @@ struct Shown {
 }
 
 impl Session {
+    /// A client that may show what `may_show` says: the user's windows, and
+    /// not the app's shell, its settings or its developer tools, which are
+    /// modules too.
+    pub fn new(may_show: impl Fn(&str) -> bool + 'static) -> Self {
+        Self {
+            may_show: Box::new(may_show),
+            shown: None,
+        }
+    }
+
     /// Takes one message, and returns what to answer. An error is a client
     /// that does not speak this: end the connection.
     pub fn receive(
@@ -106,6 +117,10 @@ impl Session {
         match serde_json::from_slice(message)? {
             Message::Show(show) => {
                 let (name, screen) = show.screen();
+                if !(self.may_show)(&name) {
+                    self.close(workspace);
+                    return Ok(vec![failed("this window can't be shown")]);
+                }
                 match &mut self.shown {
                     Some(shown) if shown.name == name => shown.screen = screen,
                     _ => {

@@ -59,8 +59,12 @@ that form:
   sends the message found there. The phone can never make up a message. A tap
   works for as long as the window still offers the same thing, whatever else
   changed, and otherwise fails and brings the view as it is.
-- What the phone may never do is left out or refused: messages to the app itself
-  (`app:`), map keys, finding where the computer is, pictures from its files.
+- What the phone may never do is left out or refused: anything asked of the app
+  itself (`app:`), also by a module its tap led to; map keys; the value of a
+  secret field; finding where the computer is; pictures from its files. A module
+  that asks the app later, when a provider has answered, is not covered yet.
+- The host says which windows a client may ask for. The app's shell, settings and
+  developer tools are modules too, and are not among them.
 - Each tap or key is answered, after the view it led to. Until all are, a field
   keeps what was typed over what an older view says.
 - A list sends the rows the phone asked for. The phone asks as it scrolls.
