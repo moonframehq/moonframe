@@ -167,7 +167,7 @@ fn tools() -> Value {
         },
         {
             "name": "board_read",
-            "description": "Reads a board: its revision, and its items in order, one a line. With `since`, a revision you read, only what changed after it. `by` says who changed an item last: `you` is the user, others are chats, and `~` after a chat names a sub-agent of it.",
+            "description": "Reads a board: its revision, and its items in order, one a line. With `since`, a revision you read, only what changed after it. The threads about its shapes come last. `by` says who changed an item last: `you` is the user, others are chats, and `~` after a chat names a sub-agent of it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -208,6 +208,24 @@ fn tools() -> Value {
                 },
                 "required": ["board", "seen", "ops"],
             },
+        },
+        {
+            "name": "board_note",
+            "description": "Says something about shapes of a board, in a thread the user sees pinned to them and every agent on the board reads. Use one when what another agent drew clashes with yours, when a fact is missing, or for a question; not for approval, nor to tell what you did. Whoever drew a shape changes it; the others ask here.\n- With `about`, `title` and `text`: begins a thread.\n- With `thread` and `text`: replies. You have two replies; then leave it to the user.\n- With `thread`, `text` and `choices`: asks the user, who picks one or writes. Nobody else can say more until they do.\n- With `thread`, `text` and `settle`: ends it. Say what was changed, once it is.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "board": board,
+                    "about": { "type": "array", "items": { "type": "string" }, "description": "To begin one: the ids of 1 to 8 shapes on one page" },
+                    "title": { "type": "string", "description": "To begin one: a few words" },
+                    "thread": { "type": "integer", "description": "The number of one there is" },
+                    "text": { "type": "string", "description": "One or two short sentences, plain words" },
+                    "choices": { "type": "array", "items": { "type": "string" }, "description": "2 to 4 answers for the user, a few words each" },
+                    "settle": { "type": "boolean" },
+                },
+                "required": ["board", "text"],
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false },
         },
         {
             "name": "board_undo",

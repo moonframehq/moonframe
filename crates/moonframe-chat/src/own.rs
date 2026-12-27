@@ -259,6 +259,7 @@ fn manages(tool: &Tool) -> bool {
                         | "app__run"
                         | "boards__board_change"
                         | "boards__board_list"
+                        | "boards__board_note"
                         | "boards__board_open"
                         | "boards__board_read"
                         | "boards__board_undo"
