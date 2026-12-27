@@ -275,10 +275,12 @@ fn settings_label(shell: &[AppMenu]) -> &'static str {
     }
 }
 
-/// A shell menu's items, each sending its id when chosen.
+/// A shell menu's items, each sending its id when chosen: one row for each
+/// entry that is listed.
 pub(crate) fn shell_items(menu: &AppMenu) -> Vec<MenuItem> {
     menu.items
         .iter()
+        .filter(|entry| entry.listed())
         .map(|entry| match entry {
             MenuEntry::Separator => MenuItem::separator(),
             MenuEntry::Item(item) => MenuItem::action(item.label.clone(), MenuSend {

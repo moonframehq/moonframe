@@ -70,8 +70,9 @@ pub(crate) fn join(app: &mut Menu, shell: &[AppMenu]) {
         .collect();
     let mut own = Vec::new();
     for menu in shell.iter().filter(|menu| !stands_alone(menu)) {
-        // `shell_items` makes one row per entry, in order.
-        for (entry, row) in menu.items.iter().zip(shell_items(menu)) {
+        // `shell_items` makes one row per listed entry, in order.
+        let listed = menu.items.iter().filter(|entry| entry.listed());
+        for (entry, row) in listed.zip(shell_items(menu)) {
             match entry {
                 MenuEntry::Item(item) if taken_by(&taken, &item.label) => {},
                 _ => own.push(row),
@@ -125,6 +126,7 @@ mod tests {
                         checked: false,
                         check: None,
                         once: false,
+                        hidden: false,
                     })
                 })
                 .collect(),
@@ -208,6 +210,24 @@ mod tests {
                 assert!(hidden(TITLE, item), "{:?}", item.label);
             }
         }
+    }
+
+    #[test]
+    fn a_hidden_row_is_not_listed_and_shifts_no_other() {
+        let mut menu = shell(&["Palette", "Quit Acme", "Changelog"]);
+        if let MenuEntry::Item(item) = &mut menu.items[0] {
+            item.hidden = true;
+        }
+        let mut app = host();
+        join(&mut app, std::slice::from_ref(&menu));
+        assert_eq!(names(&app), [
+            "About Acme",
+            "-",
+            "Changelog",
+            "-",
+            "Check for Updates…",
+            "Quit Acme",
+        ]);
     }
 
     #[test]

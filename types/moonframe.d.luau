@@ -5680,6 +5680,8 @@ export type WindowFrame = {
 -- far). With a mod's own window in front, the item acts on it: its `msg`
 -- gains `window = "<mod>"` (a table's own field; anything else arrives as
 -- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
+-- `hidden = true` leaves it out of the menu bar and keeps its `shortcut`,
+-- which then works in a text field too, unlike a mod's `keys`.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -5688,6 +5690,7 @@ export type MenuItem = {
 	shortcut: string?,
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
+	hidden: boolean?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
