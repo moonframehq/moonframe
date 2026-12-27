@@ -498,6 +498,22 @@ do {
     save(cx, "examples/gantry/icon.png")
 }
 
+// Kiln: a dark tile of sandboxes, blue while they run, amber as they start,
+// one just born, the last row still empty.
+do {
+    let cx = body([0x2b2b27, 0x171715, 0x0b0b0a])
+    let rows = ["bbabba", "abbsba", "bcbbab", "sbabnb", "babbs.", "bs...."]
+    let looks: [Character: UInt32] = ["a": 0x4a80e4, "b": 0x5c90f0, "c": 0xbcd0f8, "s": 0xf0b03f, "n": 0xfdf3dd, ".": 0x2a2a26]
+    for (row, letters) in rows.enumerated() {
+        for (column, letter) in letters.enumerated() {
+            let inset: CGFloat = letter == "n" ? 22 : 0
+            let cell = CGRect(x: 200 + CGFloat(column) * 106, y: 730 - CGFloat(row) * 106, width: 92, height: 92)
+            fill(cx, cell.insetBy(dx: inset, dy: inset), 22 - inset / 2, color(looks[letter]!))
+        }
+    }
+    save(cx, "examples/kiln/icon.png")
+}
+
 // Trellis: a project's work trees nested beside a terminal split in two.
 do {
     let cx = body([0xa855f7, 0x7e22ce, 0x3b0764])

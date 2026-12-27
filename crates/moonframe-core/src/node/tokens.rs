@@ -18,6 +18,7 @@ tokens! {
         Image = "image",
         Line = "line",
         Paths = "paths",
+        Cells = "cells",
         RevisionTimeline = "revision_timeline",
         Hatch = "hatch",
         Map = "map",
