@@ -75,8 +75,6 @@ type State = {
 	-- The start screen: all projects, not only the biggest, and the box.
 	all: boolean,
 	keeps: boolean,
-	-- The topics shown whole.
-	whole: { [string]: boolean },
 	problem: string?,
 }
 
@@ -88,9 +86,8 @@ local DAYS = 365
 -- A weekly look comes this many days after the last.
 local EVERY = 7
 local CWD = "user:learn"
--- Projects and memories of a topic shown before the user asks for all.
+-- Projects shown before the user asks for all.
 local FEW = 6
-local FIRST = 2
 local REFUSED = 100
 
 -- Not saved: what was found and said.
@@ -103,6 +100,9 @@ local held = {
 	chats = {} :: { any },
 	batches = {} :: { any },
 	known = {} :: { any },
+	-- What it is putting together, in the order it was asked about.
+	notes = {} :: { any },
+	partial = false,
 	looked = 0,
 	total = 0,
 	told = "",
@@ -110,7 +110,8 @@ local held = {
 }
 
 local function clear()
-	held.chats, held.batches, held.known, held.looked, held.total = {}, {}, {}, 0, 0
+	held.chats, held.batches, held.known, held.notes = {}, {}, {}, {}
+	held.partial, held.looked, held.total = false, 0, 0
 end
 
 local function has(list: { string }, one: string): boolean
@@ -240,7 +241,8 @@ end
 -- Asks for the weekly look, which says at once whether it is time.
 local function week(state: State): { any }
 	local weekly = state.weekly
-	if not weekly or state.job or state.open then
+	-- What was found last waits for the user first: the two might not agree.
+	if not weekly or state.job or state.result or state.open then
 		return {}
 	end
 	state.seq += 1
@@ -248,16 +250,16 @@ local function week(state: State): { any }
 	return { gather(new_job(weekly), `learn-weekly:{state.seq}`, EVERY) }
 end
 
-local function finish(state: State)
-	local job, result = state.job :: Job, state.result
+local function finish(state: State, found: { Row }, asks: { Row }, partial: boolean)
+	local job = state.job :: Job
 	if state.weekly then
 		state.weekly.after = job.now
 	else
 		state.waiting = {}
 	end
 	-- A weekly look that found nothing is not worth a word.
-	if result and job.after and #result.found + #result.asks == 0 then
-		state.result = nil
+	if not job.after or #found + #asks > 0 then
+		state.result = { found = found, asks = asks, chats = job.chats, now = job.now, partial = partial }
 	end
 	state.job, state.ran = nil, true
 	clear()
@@ -360,22 +362,15 @@ local function begin(state: State, msg: any): { any }
 		return pause(state, `New chats now start with {msg.plan.name}, not {job.name}.`)
 	end
 	if job.step == "merge" then
-		if not state.result then
-			state.result = { found = {}, asks = {}, chats = 0, now = job.now }
-		end
-		for _, one in state.waiting do
-			table.insert(job.candidates, one)
-		end
-		state.waiting = {}
-		if #job.candidates == 0 then
-			local result = state.result :: Result
-			result.chats, result.now = result.chats + job.chats, job.now
-			finish(state)
+		if #job.candidates + #state.waiting == 0 then
+			finish(state, {}, {}, false)
 			return {}
 		end
-		held.known = msg.known
-		local result = state.result :: Result
-		result.partial = result.partial or msg.partial
+		held.known, held.partial = msg.known, msg.partial == true
+		held.notes = table.clone(job.candidates)
+		for _, one in state.waiting do
+			table.insert(held.notes, one)
+		end
 	end
 	state.starting = true
 	return { quiet.start(msg.plan, CWD, data.BRIEF, `learn-start:{state.seq}:{state.turn}`) }
@@ -412,20 +407,12 @@ local function answered(state: State, text: any): { any }
 		state.turn += 1
 		return close(state)
 	end
-	local merged = data.merged(text, job.candidates, held.known, job.now)
+	local merged = data.merged(text, held.notes, held.known, job.now)
 	if not merged then
 		return fail(state, "Your agent's answer could not be read.")
 	end
-	local result = state.result :: Result
-	-- A weekly look adds to what the user did not see yet.
-	for _, name in { "found", "asks" } do
-		for _, row in merged[name] do
-			table.insert((result :: any)[name], row)
-		end
-	end
-	result.chats, result.now = result.chats + job.chats, job.now
 	state.waiting = merged.waiting
-	finish(state)
+	finish(state, merged.found, merged.asks, held.partial)
 	return close(state)
 end
 
@@ -450,12 +437,23 @@ local function refuse(state: State, row: Row)
 	end
 end
 
+local function saving(result: Result): boolean
+	for _, list in { result.found, result.asks } do
+		for _, row in list do
+			if row.sent then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- Drops all that was not kept.
 local function discard(state: State)
 	local result = state.result :: Result
 	for _, list in { result.found, result.asks } do
 		for _, row in list do
-			if not row.ended and not row.sent then
+			if not row.ended then
 				refuse(state, row)
 			end
 		end
@@ -541,7 +539,7 @@ local function reply(state: State, msg: any): (State?, { any }?)
 			return state, fail(state, msg.error or "Your agent could not be started.")
 		end
 		state.run = msg.chat
-		local ask = if job.step == "merge" then data.merge(job.candidates, held.known, state.refused) else data.ask(held.batches[1])
+		local ask = if job.step == "merge" then data.merge(held.notes, held.known, state.refused) else data.ask(held.batches[1])
 		return state, { { to = "provider:chat", msg = { prompt = ask, chat = msg.chat, id = `learn-prompt:{state.seq}:{state.turn}` } } }
 	elseif kind == "found" or kind == "asks" then
 		saved(state, kind, tonumber(rest) or 0, msg)
@@ -557,7 +555,7 @@ local function reply(state: State, msg: any): (State?, { any }?)
 		end
 		held.looking = msg.ok == true and not msg.done
 		return state, nil
-	elseif kind == "weekly" and state.weekly and not job then
+	elseif kind == "weekly" and state.weekly and not job and not state.result then
 		if msg.early or not msg.ok then
 			return nil, nil
 		end
@@ -580,6 +578,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "close" then
 		-- What it is at goes on, and shows when it is opened again.
 		state.open = false
+		local result = state.result
+		if result and left(result.found) + left(result.asks) == 0 then
+			state.result = nil
+		end
 		return state, if state.job then nil else { { to = "provider:past", msg = { stop = true } } }
 	elseif msg == "myself" then
 		state.open = false
@@ -599,11 +601,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "keep" and state.result then
 		return state, keep(state)
 	elseif msg == "done" and state.result then
-		state.open, state.whole = false, {}
-		-- A weekly look may be adding to it.
-		if not state.job then
-			discard(state)
+		-- One that can't be saved has yet to say so.
+		if saving(state.result) then
+			return nil, nil
 		end
+		state.open = false
+		discard(state)
 		return state, nil
 	elseif msg == "all" then
 		state.all = true
@@ -665,9 +668,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 		if app then
 			app.on = not app.on
 		end
-		return state, nil
-	elseif msg.whole then
-		state.whole[msg.whole] = true
 		return state, nil
 	elseif msg.drop and state.result then
 		drop(state, (state.result :: any)[msg.of or "found"][msg.drop])
@@ -800,13 +800,9 @@ local function summary(state: State, result: Result): { any }
 	for _, topic in topics do
 		local all = by[topic]
 		table.insert(rows, heading(data.topic(topic), data.number(#all)))
-		-- One more is shown rather than a button for it.
-		local few = if state.whole[topic] or #all <= FIRST + 1 then #all else FIRST
-		for at = 1, few do
-			table.insert(rows, row_of(result.found[all[at]], all[at], result))
-		end
-		if few < #all then
-			table.insert(rows, ui.row { shrink = false, ui.button { `Show {data.number(#all - few)} More`, small = true, variant = "ghost", msg = { whole = topic } } })
+		-- Each is shown: none may be kept that was not there to read.
+		for _, index in all do
+			table.insert(rows, row_of(result.found[index], index, result))
 		end
 	end
 	return {
@@ -834,7 +830,7 @@ return component {
 	init = function(previous: State?): (State, { any }?)
 		held.told = ""
 		if not previous then
-			local state: State = { open = false, seq = 0, turn = 0, starting = false, waiting = {}, refused = {}, ran = false, all = false, keeps = false, whole = {} }
+			local state: State = { open = false, seq = 0, turn = 0, starting = false, waiting = {}, refused = {}, ran = false, all = false, keeps = false }
 			return state, tell(state)
 		end
 		local state = previous
@@ -917,7 +913,7 @@ return component {
 			if found + asks == 0 then
 				buttons = { { label = "Done", msg = "done", variant = "primary" } }
 			else
-				buttons = { { label = "Discard", msg = "done", variant = "ghost" }, { label = if found > 0 then `Keep {data.number(found)}` else "Keep", msg = "keep", variant = "primary", disabled = found == 0 } }
+				buttons = { { label = "Discard", msg = "done", variant = "ghost", disabled = saving(result) }, { label = if found > 0 then `Keep {data.number(found)}` else "Keep", msg = "keep", variant = "primary", disabled = found == 0 or saving(result) } }
 			end
 		else
 			body = starting(state, planned)

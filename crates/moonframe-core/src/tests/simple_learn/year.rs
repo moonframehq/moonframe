@@ -203,6 +203,8 @@ fn what_comes_up_often_is_kept_once_the_user_says_so() {
         add.get("add").unwrap().get("text"),
         Some(&"Likes short answers.".into())
     );
+    // It can't be thrown away before it is known to be saved.
+    tell(&mut ws, json!("done"));
     ws.send(
         "provider:memories",
         YEAR,
@@ -273,6 +275,11 @@ fn what_waits_is_forgotten_once_its_project_is_unticked() {
     let begun = answers(&mut ws, "c1", PART);
     let ask = prompted(&mut ws, &begun, "c2");
     answers(&mut ws, "c2", &whole(&ask));
+    // What is not decided yet holds the next look back.
+    shell(&mut ws, "close");
+    ws.app_topic("window", YEAR, map(&json!({ "active": true })));
+    assert!(sent(&mut ws).is_empty());
+    ws.app_topic("window", YEAR, map(&json!({ "active": false })));
     tell(&mut ws, json!("done"));
 
     // Tea waits, and short answers were refused, until the client is unticked.
@@ -389,4 +396,17 @@ fn after_a_quit_it_goes_on_with_the_chats_not_done() {
     // The last one done may share its moment with others: only it is skipped.
     let skip = list(&again, "skip");
     assert_eq!(skip, [format!("claude:{}", NOW + 1 - before)]);
+}
+
+#[test]
+fn stopped_as_it_puts_things_together_it_shows_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = open(dir.path());
+    let gather = gathering(&mut ws);
+    let begun = says(&mut ws, "past", &gather, chats_told());
+    prompted(&mut ws, &begun, "c1");
+    let begun = answers(&mut ws, "c1", PART);
+    prompted(&mut ws, &begun, "c2");
+    shell(&mut ws, "learn-stop");
+    one(&shell(&mut ws, "learn"), "past", "find");
 }
