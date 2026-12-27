@@ -410,7 +410,7 @@ its own with `region`:
   plugin can go in both.
 - Ask a chat to turn a plugin on or off, or to change one ("make the countdown
   bigger"). The app asks you before it turns one on, with what the plugin
-  reaches, and before it loads a change to one that reaches outside the app.
+  reaches, and before it loads a change to any that reaches outside the app.
   The agent edits the plugin's own files, so its mode says whether each edit
   asks.
 - `Plugins…` in the app menu installs them. To try one you write:

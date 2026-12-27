@@ -267,6 +267,10 @@ impl Contents {
         self.components.iter().map(String::as_str)
     }
 
+    pub(super) fn providers(&self) -> impl Iterator<Item = &str> {
+        self.providers.iter().map(|(name, _)| name.as_str())
+    }
+
     /// The providers that would run code with the user's access.
     pub(crate) fn trusted(&self) -> impl Iterator<Item = (&str, &Provider)> {
         self.providers

@@ -20,12 +20,13 @@
 //!
 //! The app's plugins are managed the same way, by the host: see [`plugins`].
 
-mod plugins;
+pub(crate) mod plugins;
 
 use {
     crate::{
         app::{Chosen, Which, Windows},
-        paths, presence,
+        paths::{self, Folders},
+        presence,
     },
     gpui_kit::PromptLevel,
     moonframe_core::{AgentOffer, Data, ViewAct, agent_mod},
@@ -128,14 +129,17 @@ pub(crate) fn server(exe: &Path, window: Option<&str>) -> Option<Value> {
 /// Answers agents from now on, on threads of its own. Another run of the
 /// same app that answers them already keeps doing so, such as the one the
 /// user has open while a variant or a picture of it is drawn.
-pub(crate) fn listen(windows: Windows) {
+pub(crate) fn listen(windows: Windows, folders: &Folders) {
     let drawn = windows.clone();
     moonframe_providers::mcp::offer_look(Box::new(move |name| {
         let (which, name) = (Which::Drawing(name.to_owned()), name.to_owned());
         let (text, _) = drawn.on(which, WAIT, move |app, _, cx| app.look_at(&name, cx))?;
         Ok(text)
     }));
+    let own = folders.own();
     let start = move || {
+        // Before any agent can change it.
+        plugins::loaded(own.as_deref());
         if socket::answers(&address()) {
             tracing::info!("another run of this app answers its agents");
             return;
@@ -489,7 +493,7 @@ fn confirmed(
     if question.chars().count() > MAX_QUESTION || detail.chars().count() > 2 * MAX_QUESTION {
         return Err("too long to show the user: pass something shorter".to_owned());
     }
-    let question = question.to_owned();
+    let (question, detail) = (folded(question, 30), folded(&detail, 34));
     let (tell, told) = mpsc::channel();
     let _asking = Asking::begin();
     windows.on(Which::At(window), WAIT, move |_, window, cx| {
@@ -506,6 +510,40 @@ fn confirmed(
     }
     *refused = Some(Instant::now());
     Err("the user said no".to_owned())
+}
+
+/// `text` in lines of at most `most` characters where the dialog, gpui's own
+/// on Linux, would cut a longer one off: nobody agrees to what they can't
+/// read. The others wrap it themselves.
+fn folded(text: &str, most: usize) -> String {
+    if cfg!(target_os = "linux") {
+        fold(text, most)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn fold(text: &str, most: usize) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let mut now = String::new();
+        for word in line.split_whitespace() {
+            let mut word: Vec<char> = word.chars().collect();
+            let used = now.chars().count();
+            if used > 0 && used + 1 + word.len() > most {
+                lines.push(std::mem::take(&mut now));
+            } else if used > 0 {
+                now.push(' ');
+            }
+            // A word longer than a line, such as an address.
+            while word.len() > most {
+                lines.push(word.drain(..most).collect());
+            }
+            now.extend(word);
+        }
+        lines.push(now);
+    }
+    lines.join("\n")
 }
 
 /// `moonframe mcp app --socket PATH [--window NAME --pass-file FILE]`: the
@@ -624,6 +662,19 @@ mod tests {
         // One that names nobody is nobody, whom any hold holds.
         assert_eq!(who(json!({ "tool": "look" })).unwrap(), "");
         assert!(asker("nonsense", key).is_err());
+    }
+
+    #[test]
+    fn a_question_is_folded_with_nothing_lost() {
+        let text = "weather: web requests to api.open-meteo.com\n\nWith: averyveryverylongword";
+        let folded = fold(text, 16);
+        assert!(
+            folded.lines().all(|line| line.chars().count() <= 16),
+            "{folded}"
+        );
+        let words = |text: &str| text.split_whitespace().collect::<String>();
+        assert_eq!(words(&folded), words(text));
+        assert_eq!(fold("one two", 16), "one two");
     }
 
     #[test]

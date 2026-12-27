@@ -477,7 +477,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             cx,
         );
         #[cfg(any(feature = "acp", feature = "chat"))]
-        crate::agent_access::listen(launch.windows.clone());
+        crate::agent_access::listen(launch.windows.clone(), &folders);
         // A panel hangs under its item: no place to remember.
         let placement =
             placement.filter(|_| chrome.remember != moonframe_core::Remember::Never && !panel);

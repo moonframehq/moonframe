@@ -372,6 +372,12 @@ impl Hub {
         }
     }
 
+    /// How the provider `name` runs: `{ state, why?, reason? }`.
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    pub(super) fn run_state(&self, name: &str) -> Option<&Data> {
+        self.run_states.get(name)
+    }
+
     /// Restarts the providers whose folders `change` finds changed; the
     /// names of those that are gone, and `app.providers`
     /// shared again without them.

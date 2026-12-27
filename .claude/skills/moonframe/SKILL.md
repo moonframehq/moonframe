@@ -2757,7 +2757,8 @@ return mod {
 - What another mod draws inside this one is that mod's to offer.
 - `plugins = true` in the `agents` of `main.luau`, and nowhere else, lets them
   manage the app's plugins as `app:plugins`: `turn_on` (the app asks the user),
-  `turn_off`, and `reload` once they edited the files in a plugin's folder.
+  `turn_off`, and `reload` once they edited the files in a plugin's folder. The
+  app also asks before any of these loads changed files that reach outside it.
 
 ## Words in the user's language
 

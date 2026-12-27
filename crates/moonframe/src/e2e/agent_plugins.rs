@@ -83,6 +83,7 @@ fn start(shell: &str, cx: &mut TestAppContext) -> Session {
         open_main_window(cx);
     });
     cx.run_until_parked();
+    crate::agent_access::plugins::loaded(Some(user.path()));
     let app = cx.update(|cx| main_windows(cx).pop().unwrap());
     Session {
         windows,
@@ -117,7 +118,17 @@ impl Session {
 
     fn run(&self, cx: &mut TestAppContext, command: &str, press: &str) -> (Value, bool) {
         let args = json!({ "mod": "app:plugins", "command": command, "value": "threads" });
-        self.call(cx, json!({ "tool": "run", "args": args }), press)
+        loop {
+            let line = json!({ "tool": "run", "args": args });
+            let (told, asked) = self.call(cx, line, press);
+            // The app has one dialog at a time, which the tests share.
+            let busy = ["the user is being asked", "the user just said no"];
+            let error = told["error"].as_str().unwrap_or_default();
+            if asked || !busy.iter().any(|busy| error.starts_with(busy)) {
+                return (told, asked);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     fn runs(&self, cx: &mut TestAppContext) -> bool {
@@ -194,6 +205,14 @@ fn an_agent_turns_a_plugin_off_and_on_and_changes_it(cx: &mut TestAppContext) {
     let text = told["text"].as_str().unwrap();
     assert!(text.contains("Nothing is wrong"), "{told}");
 
+    // Not only its mods can be wrong.
+    fs::write(folder.join("style.luau"), "return nonsense(").unwrap();
+    let (told, _) = session.run(cx, "reload", "No");
+    let text = told["text"].as_str().unwrap();
+    assert!(text.contains("Problem: style"), "{told}");
+    fs::remove_file(folder.join("style.luau")).unwrap();
+    session.run(cx, "reload", "No");
+
     let (told, _) = session.run(cx, "remove", "Yes");
     assert!(told["error"].is_string(), "{told}");
     session.run(cx, "turn_off", "No");
@@ -210,4 +229,44 @@ fn an_app_that_does_not_say_so_keeps_its_plugins_to_the_user(cx: &mut TestAppCon
     let (told, _) = session.run(cx, "turn_off", "Yes");
     assert!(told["error"].is_string(), "{told}");
     assert!(session.runs(cx));
+}
+
+/// Loading one plugin reads them all, so a change to one that runs programs
+/// can't slip in behind a harmless one's name.
+#[gpui_kit::test]
+fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut TestAppContext) {
+    let session = start(ALLOWS, cx);
+    let user = session._dirs[1].path();
+    let runner = session._dirs[2].path().join("runner");
+    let provider = runner.join("providers/runner");
+    fs::create_dir_all(&provider).unwrap();
+    fs::write(
+        provider.join("provider.toml"),
+        "kind = 'process'\ncommand = ['./run']\n",
+    )
+    .unwrap();
+    fs::write(provider.join("run"), "one").unwrap();
+    packages::link(user, runner.to_str().unwrap(), &|_| Ok(())).unwrap();
+    crate::agent_access::plugins::loaded(Some(user));
+
+    // As it was loaded, it is no part of another's business.
+    let (told, asked) = session.run(cx, "reload", "No");
+    assert!(told["text"].is_string() && !asked, "{told}");
+    for (command, runs) in [("reload", "two"), ("turn_off", "three")] {
+        fs::write(provider.join("run"), runs).unwrap();
+        let (told, asked) = session.run(cx, command, "Yes");
+        assert!(told["text"].is_string() && asked, "{command}: {told}");
+    }
+    // A provider put beside the plugins is code too, and a no loads nothing.
+    session.run(cx, "turn_on", "Yes");
+    let mine = user.join("providers/mine");
+    fs::create_dir_all(&mine).unwrap();
+    fs::write(
+        mine.join("provider.toml"),
+        "kind = 'process'\ncommand = ['./x']\n",
+    )
+    .unwrap();
+    let (told, asked) = session.run(cx, "turn_off", "No");
+    assert_eq!(told["error"], "the user said no");
+    assert!(asked && session.runs(cx));
 }

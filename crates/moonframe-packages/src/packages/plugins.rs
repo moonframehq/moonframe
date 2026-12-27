@@ -23,6 +23,7 @@ use {
 // keep-sorted start
 mod bundled;
 mod icon;
+mod loaded;
 mod managed;
 // keep-sorted end
 
@@ -30,7 +31,8 @@ pub(super) use bundled::refresh;
 pub use {
     bundled::bundled,
     icon::OwnIcon,
-    managed::{Managed, managed, named},
+    loaded::{Loaded, Source},
+    managed::{Managed, Parts, managed, named},
 };
 
 /// Where the reviewed list is published: `website/site/plugins.json`.

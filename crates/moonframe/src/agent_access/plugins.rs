@@ -3,34 +3,113 @@
 //! once an agent changed one's files, with the file tools and the permission
 //! it has for them. The host answers these itself, so no mod can. Adding a
 //! plugin from elsewhere, and removing one, stay the user's.
+//!
+//! Loading one reads them all again. So whichever is named, the user is
+//! asked about every one that changed since and reaches outside the app.
 
 use {
     super::{WAIT, confirmed, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows},
-        packages::plugins::{Managed, managed, named},
+        packages::plugins::{Loaded, Managed, Source, managed, named},
         paths::Folders,
         presence,
     },
-    std::{fmt::Write as _, path::PathBuf, sync::mpsc, time::Duration},
+    std::{
+        collections::BTreeMap,
+        fmt::Write as _,
+        path::{Path, PathBuf},
+        sync::{Mutex, PoisonError, mpsc},
+        time::{Duration, Instant},
+    },
 };
 
 /// What `look` and `run` call them: no mod's name has a colon.
 pub(super) const NAME: &str = "app:plugins";
 /// How long the windows have to load what changed.
 const LOADS: Duration = Duration::from_secs(60);
+/// How long its providers have to say how they do.
+const STARTS: Duration = Duration::from_secs(5);
 /// Most characters of what a plugin asks that a question shows.
 const MAX_ASKS: usize = 450;
 
 const COMMANDS: &str = "\
 - run `turn_on`, value: a plugin's id. Turns it on; one that comes with the app and is not installed is installed first. The app asks the user first.
-- run `turn_off`, value: a plugin's id. Turns it off, and keeps it.
-- run `reload`, value: a plugin's id. Loads what you changed in its folder, and says what is wrong with it. The app asks the user first for one that reaches outside the app.
+- run `turn_off`, value: a plugin's id. Turns it off, and keeps it. The app asks the user first if other plugins changed that reach outside the app.
+- run `reload`, value: a plugin's id. Loads what you changed in its folder, and says what is wrong with it. The app asks the user first if it, or another that changed, reaches outside the app.
 ";
 
 const EDITING: &str = "\
 To change a plugin, when the user asks for it, edit the files in its `folder` with your own tools: its views are `main.luau` or `mods/<name>/main.luau`. Then run `reload`, and mend what it says is wrong. A plugin that is not installed has no folder: turn it on first. An update may replace what you changed in one that is not `linked`: say so. Only the user can add a plugin from elsewhere, or remove one: Plugins… in the app's menu.
 ";
+
+/// The files as the app last loaded them, by the user's folder; none if they
+/// could not be read, and then all of them count as changed.
+static LOADED: Mutex<BTreeMap<PathBuf, Loaded>> = Mutex::new(BTreeMap::new());
+
+/// Keeps what is in `own` now as what the app loads: right before it does, so
+/// a change made meanwhile still counts as one.
+pub(crate) fn loaded(own: Option<&Path>) {
+    let Some(own) = own else {
+        return;
+    };
+    let read = Loaded::read(own)
+        .inspect_err(|problem| tracing::warn!("cannot read the plugins: {problem}"));
+    let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+    loaded.insert(own.to_owned(), read.unwrap_or_default());
+}
+
+/// What else loading a plugin would load, that reaches outside the app.
+struct Others {
+    now: Loaded,
+    /// What a question says of it, a line each.
+    lines: Vec<String>,
+}
+
+impl Others {
+    /// Those beside `plugin`.
+    fn of(reach: &Reach, plugins: &[Managed], plugin: &Managed) -> Result<Self, String> {
+        let now = Loaded::read(&reach.own)?;
+        let before = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = now.since(&before.get(&reach.own).cloned().unwrap_or_default());
+        drop(before);
+        let shipped = reach.folders.shipped();
+        let mut lines = Vec::new();
+        for source in changed {
+            match source {
+                Source::Package(id) if id == plugin.id => {},
+                Source::Package(id) => {
+                    let Some(other) = plugins.iter().find(|other| other.id == id) else {
+                        lines.push(format!("load changes to {id}"));
+                        continue;
+                    };
+                    // One that can't be read says nothing of what it does.
+                    let asks = other
+                        .asks(&reach.own, &shipped)
+                        .unwrap_or_else(|_| vec!["what it does can't be read".to_owned()]);
+                    if !asks.is_empty() {
+                        lines.push(format!("load changes to “{}”:", other.title));
+                        lines.extend(asks);
+                    }
+                },
+                Source::Own(name) => {
+                    let name = crate::packages::printable(&name);
+                    lines.push(format!("load changes to your own {name}"));
+                },
+            }
+        }
+        Ok(Self { now, lines })
+    }
+
+    /// An error if files changed since, so what the user agreed to is what
+    /// loads.
+    fn still(&self, reach: &Reach) -> Result<(), String> {
+        match Loaded::read(&reach.own)? == self.now {
+            true => Ok(()),
+            false => Err("files changed while the user was asked: try again".to_owned()),
+        }
+    }
+}
 
 /// The app's folders, the one its plugins go in, and the window asked.
 struct Reach {
@@ -123,10 +202,11 @@ pub(super) fn run(
     let reach = Reach::of(windows)?;
     let plugins = reach.plugins()?;
     let plugin = named(&plugins, asked)?;
+    let others = Others::of(&reach, &plugins, plugin)?;
     match command {
-        "turn_on" => turn_on(windows, who, &reach, plugin),
-        "turn_off" => turn_off(windows, who, &reach, plugin),
-        _ => reload(windows, who, &reach, plugin),
+        "turn_on" => turn_on(windows, who, &reach, plugin, &others),
+        "turn_off" => turn_off(windows, who, &reach, plugin, &others),
+        _ => reload(windows, who, &reach, plugin, &others),
     }
 }
 
@@ -135,6 +215,7 @@ fn turn_on(
     who: &str,
     reach: &Reach,
     plugin: &Managed,
+    others: &Others,
 ) -> Result<String, String> {
     let title = &plugin.title;
     if plugin.on {
@@ -142,9 +223,15 @@ fn turn_on(
     }
     let shipped = reach.folders.shipped();
     let asks = plugin.asks(&reach.own, &shipped)?;
+    let print = plugin.print()?;
     let question = format!("Turn on the plugin “{title}”?");
-    confirmed(windows, reach.window, &question, &about(&asks)?, None)?;
+    let all = [&asks[..], &others.lines[..]].concat();
+    confirmed(windows, reach.window, &question, &about(&all)?, None)?;
     presence::may_act(who)?;
+    others.still(reach)?;
+    if plugin.print()? != print {
+        return Err("it changed while the user was asked: try again".to_owned());
+    }
     plugin.turn(&reach.own, &shipped, true, &asks)?;
     load(windows, reach, false)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
@@ -156,18 +243,32 @@ fn turn_off(
     who: &str,
     reach: &Reach,
     plugin: &Managed,
+    others: &Others,
 ) -> Result<String, String> {
     let title = &plugin.title;
     if !plugin.on {
         return Ok(format!("{title} is off already."));
     }
+    // Turning one off alone runs nothing new.
+    if !others.lines.is_empty() {
+        let question = format!("Turn off the plugin “{title}”?");
+        let about = about(&others.lines)?;
+        confirmed(windows, reach.window, &question, &about, None)?;
+    }
+    others.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), false, &[])?;
     load(windows, reach, false)?;
     Ok(format!("{title} is off. It stays installed."))
 }
 
-fn reload(windows: &Windows, who: &str, reach: &Reach, plugin: &Managed) -> Result<String, String> {
+fn reload(
+    windows: &Windows,
+    who: &str,
+    reach: &Reach,
+    plugin: &Managed,
+    others: &Others,
+) -> Result<String, String> {
     let title = &plugin.title;
     if !plugin.on {
         return Err(format!("{title} is off: `turn_on` loads it as it is now"));
@@ -175,14 +276,14 @@ fn reload(windows: &Windows, who: &str, reach: &Reach, plugin: &Managed) -> Resu
     let shipped = reach.folders.shipped();
     let asks = plugin.asks(&reach.own, &shipped)?;
     // Luau in the app's window can do no more than before; this can.
-    if !asks.is_empty() {
+    let all = [&asks[..], &others.lines[..]].concat();
+    if !all.is_empty() {
         let question = format!("Load the changes to the plugin “{title}”?");
-        confirmed(windows, reach.window, &question, &about(&asks)?, None)?;
+        confirmed(windows, reach.window, &question, &about(&all)?, None)?;
         presence::may_act(who)?;
-        if plugin.asks(&reach.own, &shipped)? != asks {
-            return Err("it changed while the user was asked: try again".to_owned());
-        }
     }
+    others.still(reach)?;
+    plugin.allow(&reach.own, &shipped, &asks)?;
     load(windows, reach, true)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("Loaded {title} again.\n{wrong}"))
@@ -226,19 +327,36 @@ fn load(windows: &Windows, reach: &Reach, edited: bool) -> Result<(), String> {
 fn wrong(windows: &Windows, reach: &Reach, id: &str) -> Result<String, String> {
     let plugins = reach.plugins()?;
     let plugin = named(&plugins, id)?;
-    let mods = plugin.mods.clone();
-    let (mut lines, _) = windows.on(Which::Front, WAIT, move |app, _, _| {
-        Ok(app.problems_of(&mods))
-    })?;
+    let parts = match plugin.parts() {
+        Ok(parts) => parts,
+        Err(problem) => return Ok(format!("Problem: {problem}")),
+    };
+    // A provider says how it does only once it began.
+    let until = Instant::now() + STARTS;
+    let (mut lines, starting) = loop {
+        let parts = parts.clone();
+        let (told, _) = windows.on(Which::Front, WAIT, move |app, _, cx| {
+            Ok(app.problems_of(&parts, cx))
+        })?;
+        if !told.1 || Instant::now() > until {
+            break told;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     lines.extend(plugin.problem.clone());
-    Ok(match lines.is_empty() {
-        true => "Nothing is wrong with it.".to_owned(),
-        false => lines
-            .iter()
-            .map(|line| format!("Problem: {line}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    })
+    let mut text: Vec<String> = lines
+        .iter()
+        .map(|line| format!("Problem: {line}"))
+        .collect();
+    if starting {
+        text.push(
+            "Its provider is still starting, or being built: `reload` later says how it went."
+                .to_owned(),
+        );
+    } else if text.is_empty() {
+        text.push("Nothing is wrong with it.".to_owned());
+    }
+    Ok(text.join("\n"))
 }
 
 #[cfg(test)]

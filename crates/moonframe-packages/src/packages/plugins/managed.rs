@@ -4,8 +4,8 @@
 
 use {
     super::{
-        super::{Contents, source::package_name, writers_over},
-        Listing, asks,
+        super::{Contents, consent, replaced, source::package_name, writers_over},
+        Listing, alone, asks,
         bundled::read_listing,
         install, installed, set_enabled,
     },
@@ -28,9 +28,16 @@ pub struct Managed {
     pub folder: Option<PathBuf>,
     /// Why it does not load, if it does not.
     pub problem: Option<String>,
-    /// The mods it brings, by the names they run under.
-    pub mods: Vec<String>,
     from: From,
+}
+
+/// What a plugin brings, by the names the app reports problems under.
+#[derive(Clone, Debug, Default)]
+pub struct Parts {
+    pub mods: Vec<String>,
+    /// As `components/<name>`.
+    pub components: Vec<String>,
+    pub providers: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -57,7 +64,6 @@ pub fn managed(own: &Path, shipped: &[PathBuf]) -> Result<Vec<Managed>, String> 
                 needed: plugin.needed,
                 folder: (!plugin.needed).then(|| plugin.folder.clone()),
                 problem: plugin.problem,
-                mods: plugin.mods,
                 from: From::Installed(plugin.folder),
                 id: plugin.id,
             }
@@ -80,7 +86,6 @@ pub fn managed(own: &Path, shipped: &[PathBuf]) -> Result<Vec<Managed>, String> 
             needed: false,
             folder: None,
             problem: None,
-            mods: Vec::new(),
             from: From::Shipped(Box::new(listing), folder),
         });
     }
@@ -92,18 +97,58 @@ impl Managed {
         matches!(self.from, From::Installed(_))
     }
 
+    /// What its files hold now.
+    fn contents(&self) -> Result<Contents, String> {
+        let name = package_name(&self.id);
+        match &self.from {
+            From::Shipped(_, folder) => Contents::read_bundled(folder, name),
+            From::Installed(folder) if self.id.starts_with("bundled/") => {
+                Contents::read_bundled(folder, name)
+            },
+            From::Installed(folder) => Contents::read(folder, name),
+        }
+    }
+
     /// What it asks to do beyond Luau in the app's window, a line each, as
     /// its files say now.
     pub fn asks(&self, own: &Path, shipped: &[PathBuf]) -> Result<Vec<String>, String> {
-        let name = package_name(&self.id);
-        let contents = match &self.from {
-            From::Shipped(_, folder) => Contents::read_bundled(folder, name)?,
-            From::Installed(folder) if self.id.starts_with("bundled/") => {
-                Contents::read_bundled(folder, name)?
-            },
-            From::Installed(folder) => Contents::read(folder, name)?,
+        Ok(asks(&self.contents()?, &writers_over(own, shipped)))
+    }
+
+    /// What it brings, as its files say now.
+    pub fn parts(&self) -> Result<Parts, String> {
+        let contents = self.contents()?;
+        Ok(Parts {
+            components: (contents.components())
+                .map(|name| format!("components/{name}"))
+                .collect(),
+            providers: contents.providers().map(str::to_owned).collect(),
+            mods: contents.mods,
+        })
+    }
+
+    /// Keeps the user's yes to `agreed`, all an installed one asks now:
+    /// without it, what an edit added stays refused.
+    pub fn allow(&self, own: &Path, shipped: &[PathBuf], agreed: &[String]) -> Result<(), String> {
+        let From::Installed(folder) = &self.from else {
+            return Ok(());
         };
-        Ok(asks(&contents, &writers_over(own, shipped)))
+        let mut contents = self.contents()?;
+        contents.placed(folder);
+        let writers = writers_over(own, shipped);
+        if asks(&contents, &writers) != agreed {
+            return Err("it changed while the user was asked".to_owned());
+        }
+        alone(own, || {
+            replaced::keep(&contents, own, &writers)?;
+            consent::choose(&contents, own, true, &mut |_, _, _| Ok(true))
+        })
+    }
+
+    /// A digest of its files now.
+    pub fn print(&self) -> Result<[u8; 32], String> {
+        let (From::Shipped(_, folder) | From::Installed(folder)) = &self.from;
+        super::loaded::print(folder)
     }
 
     /// Turns it on or off; one the app ships is installed first. `agreed` is
@@ -121,8 +166,8 @@ impl Managed {
             },
             From::Shipped(..) => Ok(()),
             From::Installed(_) => {
-                if on && self.asks(own, shipped)? != agreed {
-                    return Err("it changed while the user was asked".to_owned());
+                if on {
+                    self.allow(own, shipped, agreed)?;
                 }
                 set_enabled(own, &self.id, on)
             },
@@ -198,6 +243,26 @@ mod tests {
         let after = read();
         assert!(!after[0].on && after[0].folder.is_some());
         assert!(named(&after, "nothing").is_err());
+    }
+
+    #[test]
+    fn access_an_edit_adds_is_kept_once_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, shipped) = (dir.path().join("own"), dir.path().join("tally"));
+        plugin(&shipped, false);
+        let shipped = [shipped];
+        let read = || managed(&own, &shipped).unwrap().remove(0);
+        read().turn(&own, &[], true, &[]).unwrap();
+        let tally = read();
+        let manifest = tally.folder.clone().unwrap().join("moonframe.toml");
+        fs::write(manifest, "[plugin]\npermissions = [\"chats.read\"]\n").unwrap();
+        let asks = tally.asks(&own, &[]).unwrap();
+        assert!(!asks.is_empty());
+        let kept = own.join(moonframe_providers::CAPABILITIES_FILE);
+        assert!(tally.allow(&own, &[], &[]).is_err() && !kept.exists());
+        tally.allow(&own, &[], &asks).unwrap();
+        let kept = fs::read_to_string(kept).unwrap();
+        assert!(kept.contains("chats.read"), "{kept}");
     }
 
     #[test]

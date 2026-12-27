@@ -86,6 +86,8 @@ pub(crate) struct PluginsWindow {
     waiting: Option<Subscription>,
     /// How many changes were made here.
     changes: usize,
+    /// An agent changed the plugins during the one going on here.
+    behind: bool,
     /// The plugin being changed: one at a time.
     busy: Option<Busy>,
     question: Option<Question>,
@@ -209,6 +211,7 @@ impl PluginsWindow {
             pictures: tile::Pictures::default(),
             waiting: None,
             changes: 0,
+            behind: false,
             busy: None,
             question: None,
             problem: None,
@@ -220,11 +223,12 @@ impl PluginsWindow {
             focus: cx.focus_handle(),
             _heard: vec![changes, entered, raised, sized],
         };
-        // One that is changing here reads them again itself.
         #[cfg(any(feature = "acp", feature = "chat"))]
         this._heard.push(
             cx.observe_global::<crate::app::plugins::ChangedByAgent>(|this, cx| {
-                if this.busy.is_none() {
+                // A change going on here may have read them already.
+                this.behind = this.busy.is_some();
+                if !this.behind {
                     this.read_installed(cx);
                 }
             }),
@@ -430,6 +434,9 @@ impl PluginsWindow {
             let _ = this.update(cx, |this, cx| {
                 // With the change done, so no row can be clicked as it was.
                 this.busy = None;
+                if std::mem::take(&mut this.behind) {
+                    this.read_installed(cx);
+                }
                 this.question = None;
                 if let Ok(installed) = installed {
                     this.show_installed(installed, cx);
@@ -471,7 +478,13 @@ impl PluginsWindow {
     }
 
     /// The ids of the plugins it shows as on.
-    #[cfg(all(test, any(feature = "acp", feature = "chat"), not(feature = "sealed")))]
+    #[cfg(all(
+        test,
+        unix,
+        feature = "markdown",
+        any(feature = "acp", feature = "chat"),
+        not(feature = "sealed")
+    ))]
     pub(crate) fn turned_on(&self) -> Vec<&str> {
         (self.installed.iter())
             .filter(|plugin| plugin.enabled)
