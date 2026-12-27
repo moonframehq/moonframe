@@ -114,6 +114,27 @@ fn open(workspace: &mut Workspace) {
     assert!(sheet(workspace).open);
 }
 
+/// What the mod asked its provider since last looked at.
+fn asked(workspace: &mut Workspace) -> Vec<Data> {
+    workspace
+        .take_outbox()
+        .into_iter()
+        .filter(|(provider, ..)| provider == "usage")
+        .map(|(_, _, message)| message)
+        .collect()
+}
+
+#[test]
+fn opening_the_sheet_asks_for_fresh_countdowns_and_closing_it_does_not() {
+    let (_dir, mut workspace) = app(&two("codex"));
+    asked(&mut workspace);
+    open(&mut workspace);
+    assert_eq!(asked(&mut workspace), [Data::from("show")]);
+    workspace.send("usage", "usage", Data::from("close"));
+    assert!(!sheet(&workspace).open);
+    assert!(asked(&mut workspace).is_empty());
+}
+
 fn refresh_is_reachable(popover: &Popover) {
     assert!(nodes(&popover.content).iter().any(|node| {
         matches!(node, Node::Item(item) if item.action == Some(Action::Send {

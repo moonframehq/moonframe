@@ -7,7 +7,9 @@
 //! its service on a thread of its own, keeps the last good numbers when a
 //! refresh fails, and spaces reads out (every 10 minutes, longer when
 //! rate limited). This crate drives it from the provider's ticks and
-//! publishes what it has in the shape `publish` documents.
+//! publishes what it has in the shape `publish` documents. It sleeps
+//! between reads, so the ages and countdowns it publishes are as old as the
+//! last read until a mod asks for them again.
 //!
 //! Messages:
 //! - `{ allow = "<provider id>" }`: the user pressed Allow for a sign-in
@@ -17,6 +19,8 @@
 //!   machine's sign-ins, over SSH or through `wsl.exe`, with its own
 //!   credentials; only `local`, `[settings] host`, and the machines listed
 //!   in `[settings] hosts`, so a mod cannot point SSH anywhere else;
+//! - `"show"` writes the ages and countdowns out again, for a sheet that
+//!   opens, without asking any service;
 //! - anything else refreshes, at most once every 10 seconds.
 //!
 //! Only the mods named in provider.toml's `writers` setting may send
@@ -41,8 +45,14 @@ use {
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native},
     serde_json::{Map, Value},
-    std::time::Instant,
+    std::time::{Duration, Instant},
 };
+
+/// How long to sleep between reads: herdr-usage asks no service sooner.
+const IDLE: Duration = Duration::from_secs(10 * 60);
+
+/// How often to look for answers while a read is under way.
+const READING: Duration = Duration::from_secs(1);
 
 /// The keys of `[settings]` that are herdr's `[usage]` table; the rest are
 /// this provider's own (`host`, `hosts`, `grants`, `writers`).
@@ -104,6 +114,14 @@ impl Native for UsageProvider {
         Ok(())
     }
 
+    fn next_tick(&self) -> Option<Duration> {
+        Some(if self.usage.busy() {
+            READING
+        } else {
+            IDLE
+        })
+    }
+
     fn tick(&mut self, host: &Handle) {
         self.usage.poll(
             self.host.clone(),
@@ -162,7 +180,7 @@ impl Native for UsageProvider {
                     return;
                 },
             }
-        } else {
+        } else if message.as_str() != Some("show") {
             self.usage.refresh(now);
         }
         self.tick(host);

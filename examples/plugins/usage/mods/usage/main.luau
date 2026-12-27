@@ -60,7 +60,7 @@ local function bind(state: State, index: number, name: string, provider: string?
 	local action = ui.declare_action {
 		action = name,
 		id = `choice-{state.epoch}-{serial}`,
-		effects = {},
+		effects = if name == "usage.toggle" then { "send" } else {},
 		available = function(current: State): (boolean, "available" | "unavailable")
 			if current.open == open and current.tab == tab then
 				return true, "available"
@@ -395,6 +395,12 @@ return mod {
 			-- same selection before the next view.
 			table.clear(bindings)
 		end
+		if state.open and not open then
+			-- The provider sleeps between reads: have it bring the sheet's
+			-- countdowns up to date.
+			return state, { { to = "provider:usage", msg = "show" } }
+		end
+		return
 	end,
 
 	view = function(state: State, app)

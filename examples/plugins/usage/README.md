@@ -24,5 +24,5 @@ moonframe --profile simple mod link examples/plugins/usage
 
 The numbers come from the app's `usage` provider (`app.usage`), which reads
 each agent's own sign-in on this computer and asks its service at most every
-10 minutes. Its settings, such as services to hide or another machine to read
-over SSH, are in `app/providers/usage/provider.toml`.
+10 minutes, sleeping in between. Its settings, such as services to hide or
+another machine to read over SSH, are in `app/providers/usage/provider.toml`.

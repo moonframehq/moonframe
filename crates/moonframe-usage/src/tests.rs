@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod ui;
+mod wake_bench;
 mod words;
 
 use {
@@ -238,6 +239,40 @@ fn only_writers_may_allow_or_switch_hosts() {
     assert_eq!(provider.host, Some(Host::Wsl("Ubuntu".into())));
     provider.receive(&handle, "usage", message(json!({ "host": "local" })));
     assert_eq!(provider.host, Some(Host::Local));
+}
+
+#[test]
+fn it_sleeps_between_reads_and_a_sheet_opening_asks_no_service() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let published = Arc::new(AtomicUsize::new(0));
+    let events: moonframe_providers::Events = {
+        let published = Arc::clone(&published);
+        Arc::new(move |event| {
+            if !matches!(event, moonframe_providers::Event::Failed { .. }) {
+                published.fetch_add(1, Ordering::SeqCst);
+            }
+        })
+    };
+    let handle = Handle::new("usage", std::path::Path::new("."), Data::Nil, events);
+    let mut provider = UsageProvider {
+        // Read moments ago, so nothing is due.
+        usage: Usage::showing(Host::Local, Vec::new()),
+        host: Some(Host::Local),
+        // And no sign-in of this machine is read, whatever happens.
+        config: UsageConfig {
+            show: false,
+            ..UsageConfig::default()
+        },
+        ..UsageProvider::default()
+    };
+    assert_eq!(provider.next_tick(), Some(IDLE));
+    provider.receive(&handle, "usage", "show".into());
+    assert_eq!(published.load(Ordering::SeqCst), 1);
+    assert!(!provider.usage.busy());
+    assert_eq!(provider.next_tick(), Some(IDLE));
 }
 
 #[test]
