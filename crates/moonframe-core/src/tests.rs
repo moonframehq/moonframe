@@ -13,6 +13,7 @@ use {
 mod accessible_names;
 mod agent_chat;
 mod agent_talk_plugin;
+mod agent_tools;
 mod agents;
 mod app_icons;
 mod app_panes;

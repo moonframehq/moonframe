@@ -255,8 +255,12 @@ pub(crate) fn lay_over_read(ahead: Ahead, cx: &mut App) -> bool {
         let roots = files.roots().clone();
         app.update(cx, |app, cx| {
             app.lay(&roots, |workspace, _| workspace.set_roots_read(files), cx);
+            #[cfg(any(feature = "acp", feature = "chat"))]
+            app.sweep_agents();
         });
     }
+    // Also for the tools a provider of a plugin's gives.
+    moonframe_providers::mcp::changed();
     let (gone, shared) = hub.update(cx, |hub, _| {
         hub.reload_providers(|providers| providers.set_discovery(ahead.providers))
     });

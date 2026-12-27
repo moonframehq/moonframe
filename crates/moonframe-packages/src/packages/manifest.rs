@@ -39,6 +39,10 @@ pub(super) struct Plugin {
     /// What it asks to do with the app's chats (see [`super::permissions`]).
     #[serde(default)]
     pub(super) permissions: Vec<String>,
+    /// The jobs it does that one plugin is enough for, such as `memory`
+    /// (see [`super::plugins::rivals`]).
+    #[serde(default)]
+    pub(super) provides: Vec<String>,
 }
 
 impl ManifestFile {
@@ -68,7 +72,16 @@ impl ManifestFile {
 
 /// The `[plugin]` metadata of the package in `folder`, if it has one.
 pub(super) fn plugin(folder: &Path) -> Result<Option<Plugin>, String> {
-    Ok(ManifestFile::read(folder)?.and_then(|file| file.plugin))
+    let plugin = ManifestFile::read(folder)?.and_then(|file| file.plugin);
+    let jobs = plugin.iter().flat_map(|plugin| &plugin.provides);
+    if let Some(job) = jobs.into_iter().find(|job| !valid_name(job)) {
+        return Err(format!(
+            "{}: provides: `{}` is not a name of a-z, 0-9, - and _",
+            folder.join(MANIFEST).display(),
+            printable(job)
+        ));
+    }
+    Ok(plugin)
 }
 
 /// The permissions the plugin in `folder` names, as written.
