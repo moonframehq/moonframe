@@ -85,6 +85,7 @@ fn a_mod_that_says_who_draws_its_title_bar_keeps_that(cx: &mut TestAppContext) {
 }
 
 /// Settings at a page of the app's, in an app that draws its own bar.
+#[cfg(feature = "connections")]
 #[gpui_kit::test]
 fn settings_keeps_a_page_under_its_bar_which_a_full_screen_has_not(cx: &mut TestAppContext) {
     // Settings reads its connections on a thread of its own.
