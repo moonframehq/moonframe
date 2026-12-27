@@ -33,9 +33,16 @@ whose agent is signed out offers the same sign-in over its message box.
 - **View → Agents** is a map of every session Claude Code, Codex and Pi had on
   this computer over the last week, in Simple or elsewhere: a bubble each, as
   large as the time it worked, in a circle for each project, joined to the one
-  that started it. Drag the timeline or press Play to see the days go by, and
+  that started it. Drag the timeline or press Play to see the days go by, at up
+  to 10× with the button beside it, and
   pick a session for who started it, what it started, and **Carry On Here**.
-  Their logs are read where they are, only once the map is on screen, and
+  With Sheprd installed, the sessions on the computers it is connected to are
+  there too, and **Computers** gathers them by where they ran; those can't be
+  carried on here.
+  On a Mac, the share button saves what Play shows as an .mp4 to post, with or
+  without the names in it: sped up to fit in 15 seconds when it is longer, and
+  made while you go on.
+  The logs here are read where they are, only once the map is on screen, and
   nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
   in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
@@ -150,8 +157,9 @@ whose agent is signed out offers the same sign-in over its message box.
   A long request, or "always", waits for the chat itself
   (`components/asks-bar.luau`).
 - What you can do in the app, its agent can when you ask: show another chat,
-  hide the window, start a chat, make one a favorite, change a setting, click and fill the window it built. The app
-  asks you before it ends a chat, changes the model, or sets the shortcut or
+  hide the window, start a chat, make one a favorite, change a setting, turn a
+  plugin on or off or change what it does, click and fill the window it built. The app
+  asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
@@ -351,8 +359,9 @@ whose agent is signed out offers the same sign-in over its message box.
   `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
-  app's, and yours alone to change: who may read what you do here, and what code
-  is installed. No installed package can bring a mod whose
+  app's. Who may read what you do here is yours alone to change, and so is which
+  plugins are added from elsewhere or removed; an agent can turn one on or off and
+  [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.
 
 ## Accounts
@@ -463,6 +472,11 @@ its own with `region`:
   the bar, makes room.
 - `right`, `status` and `status-right` are the starter app's names too, so one
   plugin can go in both.
+- Ask a chat to turn a plugin on or off, or to change one ("make the countdown
+  bigger"). The app asks you before it turns one on, with what the plugin
+  reaches, and before it loads a change to any that reaches outside the app.
+  The agent edits the plugin's own files, so its mode says whether each edit
+  asks.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
 - `Plugins…` in the app menu installs them. To try one you write:

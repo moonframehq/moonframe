@@ -24,7 +24,7 @@ pub(super) enum Gesture {
 pub(super) fn cursor(view: &AgentMapView) -> CursorStyle {
     match &view.gesture {
         Some(Gesture::Pan { moved: true, .. }) => CursorStyle::ClosedHand,
-        _ if view.hovered.is_some() => CursorStyle::PointingHand,
+        _ if view.stage.hovered.is_some() => CursorStyle::PointingHand,
         _ => CursorStyle::OpenHand,
     }
 }
@@ -32,21 +32,21 @@ pub(super) fn cursor(view: &AgentMapView) -> CursorStyle {
 /// The bubble nearest `at`, a window position, within reach.
 fn hit(view: &AgentMapView, at: Point<Pixels>) -> Option<usize> {
     let origin = view.map.get().origin;
-    let Camera { x, y, zoom } = view.camera;
+    let Camera { x, y, zoom } = view.stage.camera;
     let (wx, wy) = (
         x + f32::from(at.x - origin.x) / zoom,
         y + f32::from(at.y - origin.y) / zoom,
     );
-    let moment = view.moment();
+    let moment = view.stage.moment();
     let mut near = (REACH / zoom, None);
     // Where each is drawn, which is on its way after another grouping.
-    let part = view.eased_by();
-    for agent in 0..view.layout.spots.len() {
-        let Some(spot) = view.spot(agent, part) else {
+    let part = view.stage.eased_by();
+    for agent in 0..view.stage.layout.spots.len() {
+        let Some(spot) = view.stage.spot(agent, part) else {
             continue;
         };
         let far = (spot.x - wx).hypot(spot.y - wy) - spot.r;
-        if far < near.0 && crate::time::stand(&view.board.agents[agent], moment).seen {
+        if far < near.0 && crate::time::stand(&view.stage.board.agents[agent], moment).seen {
             near = (far, Some(agent));
         }
     }
@@ -63,7 +63,7 @@ pub(super) fn down(
     cx.stop_propagation();
     view.gesture = Some(Gesture::Pan {
         start: event.position,
-        camera: view.camera,
+        camera: view.stage.camera,
         moved: false,
     });
 }
@@ -82,16 +82,17 @@ pub(super) fn scrub(
 
 /// Puts the playhead under `at`; at the right end it is now.
 fn seek(view: &mut AgentMapView, at: Point<Pixels>, cx: &mut Context<AgentMapView>) {
-    let (left, width) = super::scene::rail(view.track.get());
-    let part = ((f32::from(at.x) - left) / width.max(1.0)).clamp(0.0, 1.0);
+    let track = view.track.get();
+    let (left, width) = super::scene::rail(track.size.width.into());
+    let part = ((f32::from(at.x - track.origin.x) - left) / width.max(1.0)).clamp(0.0, 1.0);
     view.seek_to(part, cx);
 }
 
 pub(super) fn go(view: &mut AgentMapView, at: i64, cx: &mut Context<AgentMapView>) {
-    let end = view.now();
-    let at = (at < end - NEAR * 1000).then(|| at.max(view.start()));
-    if view.at != at {
-        view.at = at;
+    let end = view.stage.now();
+    let at = (at < end - NEAR * 1000).then(|| at.max(view.stage.start()));
+    if view.stage.at != at {
+        view.stage.at = at;
         if view.told.elapsed() >= super::TELL || at.is_none() {
             view.tell(cx);
         }
@@ -114,13 +115,13 @@ fn dragged(view: &mut AgentMapView, event: &MouseMoveEvent, cx: &mut Context<Age
                 return;
             }
             *moved = true;
-            view.camera = Camera {
+            view.stage.camera = Camera {
                 x: camera.x - dx / camera.zoom,
                 y: camera.y - dy / camera.zoom,
                 zoom: camera.zoom,
             };
             view.fitted = false;
-            view.hovered = None;
+            view.stage.hovered = None;
             cx.notify();
         },
         Some(Gesture::Scrub) => seek(view, event.position, cx),
@@ -131,8 +132,8 @@ fn dragged(view: &mut AgentMapView, event: &MouseMoveEvent, cx: &mut Context<Age
 fn released(view: &mut AgentMapView, event: &MouseUpEvent, cx: &mut Context<AgentMapView>) {
     match view.gesture.take() {
         Some(Gesture::Pan { moved: false, .. }) => {
-            let id = hit(view, event.position).map(|at| view.board.agents[at].id.clone());
-            if view.selected != id {
+            let id = hit(view, event.position).map(|at| view.stage.board.agents[at].id.clone());
+            if view.stage.selected != id {
                 cx.emit(MapEvent::Selected(id.clone()));
                 view.set_selected(id, cx);
             }
@@ -170,8 +171,8 @@ pub(super) fn hover(
         return;
     }
     let over = hit(view, event.position);
-    if view.hovered != over {
-        view.hovered = over;
+    if view.stage.hovered != over {
+        view.stage.hovered = over;
         view.pointer = event.position;
         cx.notify();
     }
@@ -191,10 +192,10 @@ pub(super) fn scroll(
     if event.modifiers.platform || event.modifiers.control {
         view.zoom_at((dy * 0.004).exp(), local(view, event.position), cx);
     } else {
-        view.camera.x -= dx / view.camera.zoom;
-        view.camera.y -= dy / view.camera.zoom;
+        view.stage.camera.x -= dx / view.stage.camera.zoom;
+        view.stage.camera.y -= dy / view.stage.camera.zoom;
         view.fitted = false;
-        view.hovered = None;
+        view.stage.hovered = None;
         cx.notify();
     }
 }
@@ -225,7 +226,7 @@ pub(super) fn key(
     } else {
         600
     } * 1000;
-    let at = view.at.unwrap_or_else(|| view.now());
+    let at = view.stage.at.unwrap_or_else(|| view.stage.now());
     match event.keystroke.key.as_str() {
         "left" => {
             view.stop(cx);
@@ -240,18 +241,18 @@ pub(super) fn key(
         },
         "home" => {
             view.stop(cx);
-            go(view, view.start(), cx);
+            go(view, view.stage.start(), cx);
             view.tell(cx);
         },
         "end" => view.live(cx),
         "space" => {
-            let on = !view.playing;
+            let on = !view.stage.playing;
             view.play(on, cx);
             if on {
                 cx.emit(MapEvent::Playing(true));
             }
         },
-        "escape" if view.selected.is_some() => {
+        "escape" if view.stage.selected.is_some() => {
             cx.emit(MapEvent::Selected(None));
             view.set_selected(None, cx);
         },

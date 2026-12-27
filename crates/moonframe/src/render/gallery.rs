@@ -22,6 +22,7 @@ use {
 const LIST_WIDTH: f32 = 220.;
 const LIST_MIN: f32 = 160.;
 const LIST_MAX: f32 = 420.;
+const LOADING_WIDTH: f32 = 220.;
 /// What a component without an `icon` shows.
 const DEFAULT_ICON: &str = "square";
 
@@ -35,6 +36,9 @@ impl<'w> Painter<'w, '_> {
         search: AnyElement,
         cx: Cx,
     ) -> AnyElement {
+        if let Some((done, total)) = self.workspace.catalogue_progress() {
+            return loading(done, total, cx.theme());
+        }
         let theme = cx.theme();
         let components: Vec<&Component> = self
             .workspace
@@ -325,6 +329,41 @@ impl<'w> Painter<'w, '_> {
             )
             .into_any_element()
     }
+}
+
+/// What the window shows while its components load: how many have.
+fn loading(done: usize, total: usize, theme: &component::Theme) -> AnyElement {
+    let part = done as f32 / total.max(1) as f32;
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .child(div().text_sm().child("Loading components"))
+        .child(
+            div()
+                .w(px(LOADING_WIDTH))
+                .h(px(4.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(theme.muted)
+                .child(
+                    div()
+                        .debug_selector(|| "gallery-progress".to_owned())
+                        .h_full()
+                        .w(relative(part.clamp(0., 1.)))
+                        .bg(theme.primary),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(format!("{done} of {total}")),
+        )
+        .into_any_element()
 }
 
 fn section(title: &str, theme: &component::Theme) -> AnyElement {

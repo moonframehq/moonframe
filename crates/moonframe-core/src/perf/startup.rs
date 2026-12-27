@@ -77,6 +77,32 @@ pub fn first_view<W: std::ops::Deref<Target = crate::Workspace>>(
     }
 }
 
+/// The first frame whose shell shows the text `MOONFRAME_STARTUP_TEXT` names,
+/// such as a word of the conversation the app opens on: what someone waits
+/// for, which may come frames after the first. Costs nothing unless asked
+/// for, and nothing more once found.
+#[inline]
+pub fn showing<W: std::ops::Deref<Target = crate::Workspace>>(workspace: impl FnOnce() -> W) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static TEXT: OnceLock<Option<String>> = OnceLock::new();
+    if !enabled() || DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    let text = TEXT.get_or_init(|| std::env::var("MOONFRAME_STARTUP_TEXT").ok());
+    let Some(text) = text.as_deref().filter(|text| !text.is_empty()) else {
+        return;
+    };
+    if has_text(&workspace(), text) {
+        mark_once(&DONE, "startup_text_shown");
+    }
+}
+
+fn has_text(workspace: &crate::Workspace, text: &str) -> bool {
+    workspace
+        .view_tree(crate::SHELL, &|_| true, &|_, _| None)
+        .is_ok_and(|tree| tree.nodes.iter().any(|node| node.name.contains(text)))
+}
+
 fn has_button(workspace: &crate::Workspace, label: &str) -> bool {
     workspace.problems().is_empty()
         && workspace

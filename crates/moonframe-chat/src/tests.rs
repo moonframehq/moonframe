@@ -134,6 +134,26 @@ fn a_new_chat_never_takes_the_id_of_a_saved_one() {
     assert_eq!(chats.new_id(1000), "1000-4");
 }
 
+/// The next launch still tells the app's MCP servers from an agent's own.
+#[test]
+fn the_servers_a_chat_was_given_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = ["1000-1", "1000-2"]
+        .map(|id| json!({ "id": id, "owner": "chat", "agent": "claude", "cwd": "/" }));
+    let [mut with, older] = saved;
+    with["given"] = json!(["plugin-brain"]);
+    let store = dir.path().join("chats.json");
+    std::fs::write(&store, json!({ "chats": [with, older] }).to_string()).unwrap();
+    let settings = r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
+    for _ in 0..2 {
+        let (chats, _host, _seen) = chats(dir.path(), settings);
+        let state = lock(&chats.state);
+        assert_eq!(state.chat("1000-1").unwrap().given, ["plugin-brain"]);
+        assert!(state.chat("1000-2").unwrap().given.is_empty());
+        chats.save(&state);
+    }
+}
+
 /// A chat ended while the app was closed resumes as its own mod shows it.
 #[test]
 fn a_chat_asleep_wakes_as_its_mod_shows_it() {
@@ -589,6 +609,7 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         context: None,
         fresh: false,
         settings: None,
+        given: Vec::new(),
         transcript: None,
         output_revisions: output::Revisions::default(),
         opened: subagents::Opened::default(),
@@ -660,6 +681,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             context: Some("You help with mail.".to_owned()),
             fresh: true,
             settings: None,
+            given: Vec::new(),
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),
@@ -945,6 +967,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             context: None,
             fresh: false,
             settings: None,
+            given: Vec::new(),
             transcript: Some(transcript),
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),

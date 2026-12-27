@@ -56,7 +56,8 @@ local function server_row(server: any, state: State): Element
 	local detail = if server.state == "ready" and server.tools then `{server.tools} tools` else look.text
 	local needs_sign_in = server.state == "sign_in" or server.state == "unknown"
 	return ui.row {
-		key = `server-{server.name}`,
+		-- As long as a key may be, so with nothing before it.
+		key = server.name,
 		class = "mcp-row",
 		align = "center",
 		gap = "small",

@@ -180,6 +180,50 @@ mod overlay_tests {
         );
         assert_eq!(installation(dir.path()), dir.path());
     }
+
+    /// Opened from its folder, hosted, or bundled, as in a profile.
+    #[test]
+    fn an_apps_mods_wait_to_be_mounted_however_it_is_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            folder
+        };
+        let (toolbox, app, user) = (folder("toolbox"), folder("app"), folder("user"));
+        let manifest = "[app]\nname = \"test\"\non_mount = [\"window-*\"]\n";
+        std::fs::write(app.join("moonframe.toml"), manifest).unwrap();
+        let layer = || AppLayer {
+            path: app.clone(),
+            keep: Vec::new(),
+        };
+        let opened = |builtin: &Path, host: Option<AppLayer>, bundled: Option<Bundled>| Folders {
+            builtin: builtin.to_owned(),
+            host,
+            user: Some(user.clone()),
+            profile: bundled.as_ref().map(|bundled| bundled.name.clone()),
+            bundled,
+        };
+        let bundled = Bundled {
+            name: "test".into(),
+            app: layer(),
+            packages: Vec::new(),
+        };
+        let hosted_profile = Folders {
+            profile: Some("test".into()),
+            ..opened(&toolbox, Some(layer()), None)
+        };
+        for folders in [
+            opened(&app, None, None),
+            opened(&toolbox, Some(layer()), None),
+            opened(&toolbox, None, Some(bundled)),
+            hosted_profile,
+        ] {
+            let roots = folders.own_roots();
+            let waiting = roots.clone().loading_on_mount(["window-*".to_owned()]);
+            assert_eq!(roots, waiting, "{folders:?}");
+        }
+    }
 }
 
 /// `$XDG_CACHE_HOME/<name>`, by default `~/.cache/<name>`.
@@ -424,14 +468,22 @@ impl Folders {
 
     /// [`Folders::roots`] before a variant run changes them.
     fn own_roots(&self) -> Roots {
+        let (roots, running) = self.layered_roots();
+        let manifest = packages::App::read(&running).ok().flatten();
+        roots.loading_on_mount(manifest.map(|app| app.on_mount).unwrap_or_default())
+    }
+
+    /// The layers, and the folder of the app they run.
+    fn layered_roots(&self) -> (Roots, PathBuf) {
         if cfg!(feature = "sealed")
             && let Some(bundled) = &self.bundled
         {
-            return Roots::bundled(
+            let roots = Roots::bundled(
                 self.builtin.clone(),
                 bundled.packages.clone(),
                 bundled.app.clone(),
             );
+            return (roots, bundled.app.path.clone());
         }
         match (&self.user, &self.profile) {
             (Some(user), Some(name)) => {
@@ -463,7 +515,9 @@ impl Folders {
                 let roots =
                     (shipped.iter().chain(&on)).fold(roots, |roots, folder| roots.trusting(folder));
                 let roots = packages::permissions::granted(roots, &own, running.as_deref());
-                self.with_shipped(packages::allow_replacing(roots, &own, &packages))
+                let roots = packages::unasked::apply(roots, &own, &on);
+                let roots = self.with_shipped(packages::allow_replacing(roots, &own, &packages));
+                (roots, running.unwrap_or_else(|| self.builtin.clone()))
             },
             (user, _) => {
                 let mut packages = user
@@ -478,13 +532,16 @@ impl Folders {
                     None => Roots::with_packages(builtin, over, user.clone()),
                 };
                 let roots = (on.iter()).fold(roots, |roots, folder| roots.trusting(folder));
-                match user {
+                let roots = match user {
                     Some(user) => {
                         let roots = packages::permissions::granted(roots, user, None);
+                        let roots = packages::unasked::apply(roots, user, &on);
                         packages::allow_replacing(roots, user, &packages)
                     },
                     None => roots,
-                }
+                };
+                let running = self.host.as_ref().map(|host| &host.path);
+                (roots, running.unwrap_or(&self.builtin).clone())
             },
         }
     }
