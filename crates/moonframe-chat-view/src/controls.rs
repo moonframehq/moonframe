@@ -554,3 +554,11 @@ pub(crate) fn activities(transcript: &Transcript) -> Vec<ActivityView> {
         })
         .collect()
 }
+
+/// How many sub-agents run, counted before [`activities`] leaves any out.
+pub(crate) fn running_subagents(transcript: &Transcript) -> usize {
+    let running = (transcript.activities.iter()).filter(|activity| activity.is_running());
+    running
+        .filter(|activity| activity.kind == ActivityKind::Subagent)
+        .count()
+}

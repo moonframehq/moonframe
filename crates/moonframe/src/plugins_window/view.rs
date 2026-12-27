@@ -36,7 +36,7 @@ impl PluginsWindow {
             .font_weight(FontWeight::SEMIBOLD)
     }
 
-    fn header(&self, cx: &Context<Self>) -> Div {
+    fn header(&self, named: bool, cx: &Context<Self>) -> Div {
         div()
             .flex_none()
             .pt_4()
@@ -46,13 +46,15 @@ impl PluginsWindow {
             .flex()
             .items_center()
             .gap_3()
-            .child(
-                div()
-                    .flex_none()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Plugins"),
-            )
+            .when(named, |header| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child("Plugins"),
+                )
+            })
             .child(div().flex_1())
             .child(
                 div().min_w(px(120.)).w(px(220.)).child(
@@ -693,6 +695,7 @@ impl Render for PluginsWindow {
             };
             rows.push(empty(title, hint, cx).into_any_element());
         }
+        let barred = window_bar::shown(self.barred, window);
         let theme = cx.theme();
         div()
             .key_context("Plugins")
@@ -706,7 +709,10 @@ impl Render for PluginsWindow {
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
-            .when(!paged, |view| view.child(self.header(cx)))
+            .when(barred && !self.within, |view| {
+                view.child(WindowBar::new("Plugins"))
+            })
+            .when(!paged, |view| view.child(self.header(!barred, cx)))
             .when_some(self.problem.clone(), |view, problem| {
                 view.child(
                     div()

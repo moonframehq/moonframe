@@ -250,6 +250,8 @@ return state, { { to = "app:dock", msg = { progress = false, badge = false } } }
 
 A panic in the app writes a report beside its state (`state.crashes/`, or
 `state-<profile>.crashes/`), with the message, version, thread and backtrace.
+Releases ship without symbols, so theirs lists addresses:
+[releasing.md](releasing.md#reading-a-crash-report) says how to name them.
 The next launch sets `app.crash` to `{ message, report }` once, so a mod can
 offer to show it. Nothing is sent anywhere by itself, and the last 20 reports
 are kept. A panic a provider's thread survives is written too. A crash below

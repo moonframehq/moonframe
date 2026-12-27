@@ -145,7 +145,7 @@ fn music<'a>(
         let path = piece["path"].as_str().ok_or("music needs a `path`")?;
         let holds = probe(path)?;
         if holds["audio"] != json!(true) {
-            return Err(format!("{path}: no sound in it"));
+            return Err(format!("{}: no sound in it", crate::input::path(path)));
         }
         let number = |key: &str| piece[key].as_f64();
         let at = number("at").unwrap_or(0.).max(0.);

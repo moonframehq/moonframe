@@ -56,11 +56,14 @@ fn markdown_view_cost() {
 fn per_answer_view(text: &str) -> f64 {
     let dir = tempfile::tempdir().unwrap();
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app/components");
-    write(
-        dir.path(),
-        "components/chat-markdown.luau",
-        &fs::read_to_string(app.join("chat-markdown.luau")).unwrap(),
-    );
+    // chat-markdown draws a machine's screen with machine-screen.
+    for name in ["chat-markdown", "machine-screen"] {
+        write(
+            dir.path(),
+            &format!("components/{name}.luau"),
+            &fs::read_to_string(app.join(format!("{name}.luau"))).unwrap(),
+        );
+    }
     write(
         dir.path(),
         "main.luau",
