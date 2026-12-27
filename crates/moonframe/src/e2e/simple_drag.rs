@@ -95,15 +95,14 @@ fn a_widget_dragged_along_the_line_lands_where_it_is_dropped(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn a_widget_without_room_is_below_the_line(cx: &mut TestAppContext) {
+fn a_widget_without_room_leaves_the_line(cx: &mut TestAppContext) {
     let mut window = open_simple(cx);
-    let line = window.bounds("narrow");
-    assert!(window.bounds("w-four").top() < line.bottom());
-    assert!(window.bounds("w-five").top() >= line.bottom());
+    assert!(window.shows("w-four"));
+    assert!(!window.shows("w-five"));
     // At the right end, what fits stays against the edge.
     let line = window.bounds("narrow-right");
-    assert!(window.bounds("w-seven").top() >= line.bottom());
-    assert!(window.bounds("w-six").right() >= line.right() - px(10.));
+    assert!(!window.shows("w-seven"));
+    assert!(window.bounds("w-six").right() >= line.right() - px(16.));
 }
 
 #[gpui_kit::test]

@@ -4,6 +4,7 @@
 
 // keep-sorted start
 mod agents;
+mod connected;
 mod show;
 mod sign;
 mod work;
@@ -24,6 +25,7 @@ use {
         keep::{Keep, Record, Secrets, hex},
         service::{ALL, Call, Method, Need, Service, find},
     },
+    moonframe_connections::{Act, Added, Connection, shared},
     moonframe_core::{Data, chat_window},
     moonframe_providers::{
         Handle, Mods, Native, Origin, from_json, mcp::socket::Listening, to_json,
@@ -78,6 +80,12 @@ impl Asker {
 
 pub(crate) enum Event {
     // keep-sorted start
+    /// What the user did to an account in the app's Settings.
+    Act {
+        id: String,
+        act: Act,
+        reply: Sender<Result<(), String>>,
+    },
     /// An agent's tool, for the window its pass names.
     Asked {
         party: String,
@@ -97,6 +105,8 @@ pub(crate) enum Event {
         asker: Asker,
         result: Result<Answer, String>,
     },
+    /// The app's Settings ask which accounts there are.
+    Listed(Sender<Result<Vec<Connection>, String>>),
     // keep-sorted end
 }
 
@@ -176,6 +186,8 @@ pub(crate) struct Accounts {
     /// How work gets a thread: a test's may refuse one.
     pub(crate) spawns: Spawn,
     listening: Option<Listening>,
+    /// In the app's connections while it runs.
+    added: Option<Added>,
     passes: Passes,
     published: Value,
 }
@@ -205,6 +217,7 @@ impl Accounts {
             events,
             spawns: thread,
             listening: None,
+            added: None,
             passes: Passes::default(),
             published: Value::Null,
         }
@@ -324,7 +337,7 @@ impl Accounts {
         let need = service.need(&call)?;
         if self.is_denied(party, service) {
             return Err(format!(
-                "the user said no to this chat using their {} account; they can allow it under Accounts",
+                "the user said no to this chat using their {} account; they can allow it in Settings, Connections",
                 service.name
             ));
         }
@@ -602,6 +615,9 @@ impl Accounts {
         let events: Vec<Event> = self.events.try_iter().collect();
         for event in events {
             match event {
+                // Settings may have stopped waiting.
+                Event::Act { id, act, reply } => drop(reply.send(self.act(host, &id, act))),
+                Event::Listed(reply) => drop(reply.send(self.connected())),
                 Event::Asked {
                     party,
                     tool,
@@ -706,6 +722,8 @@ impl Native for Accounts {
             tracing::info!("accounts: agents have no tools for them: {error}");
         }
         agents::starting(false);
+        let settings = connected::Settings::new(self.sender.clone(), host.clone());
+        self.added = Some(shared().add(connected::SERVICE, settings));
         self.publish(host);
         Ok(())
     }

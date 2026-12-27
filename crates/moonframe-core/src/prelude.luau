@@ -33,7 +33,7 @@ local function element(kind: string, primary: string?)
 end
 
 local ui = {}
-for _, kind in { "row", "column", "panel", "hsplit", "vsplit", "pane", "divider", "spacer", "popover", "overlay", "input", "line", "paths", "hatch", "map", "list", "revision_timeline" } do
+for _, kind in { "row", "column", "panel", "hsplit", "vsplit", "pane", "divider", "spacer", "popover", "overlay", "input", "line", "paths", "cells", "hatch", "map", "list", "revision_timeline" } do
 	ui[kind] = element(kind)
 end
 ui.text = element("text", "text")
