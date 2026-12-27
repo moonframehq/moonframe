@@ -115,13 +115,20 @@ local function detailed(provider: any, size: Size?)
 	end
 	local window = nearest(provider)
 	local used = percent(provider.used)
-	local versions = {
-		version(if #parts > 0 then table.concat(parts, " · ") else used, true),
-		version(if window then window.label else used, true),
-		version(used, true),
-		version(used, false),
+	local words_at: { string } = {
+		if #parts > 0 then table.concat(parts, " · ") else used,
+		if window then window.label else used,
+		used,
 	}
-	return ui.row { fit = "one", align = "center", table.unpack(versions, FROM[size or ""] or 1) }
+	local versions: { Element } = {}
+	for index = FROM[size or ""] or 1, #words_at do
+		-- With one limit, two sizes say the same: each version costs a layout.
+		if words_at[index] ~= words_at[index + 1] then
+			table.insert(versions, version(words_at[index], true))
+		end
+	end
+	table.insert(versions, version(used, false))
+	return ui.row { fit = "one", align = "center", table.unpack(versions) }
 end
 
 local function compact(provider: any)
