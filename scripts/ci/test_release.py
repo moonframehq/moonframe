@@ -164,10 +164,31 @@ class Workflow(unittest.TestCase):
                      "scripts/release/stamp-version.py", "scripts/ci/release_plan.py"):
             self.assertTrue(plan([path])["planner"], path)
 
+    def test_a_change_to_signing_and_publishing_builds_no_package(self):
+        for name in ("release.yml", "release-apps.yml", "release-app.yml", "publish-apps.yml", "release-product.yml"):
+            jobs = plan([f".github/workflows/{name}"], release=True)
+            self.assertEqual((jobs["package"], jobs["products"]), ([], []), name)
+        # What makes them does.
+        self.assertTrue(plan([".github/workflows/package.yml"])["package"])
+        self.assertTrue(plan([".github/workflows/products.yml"])["products"])
+
     def test_a_run_that_releases_nothing_replaces_no_other(self):
-        self.assertIn("github.triggering_actor == 'penso'", self.job(self.RELEASE, "audit"))
+        self.assertIn("github.triggering_actor == 'penso'", self.job(self.RELEASE, "validate"))
         group = re.search(r"(?m)^  group: (.*)$", self.RELEASE)[1]
         self.assertEqual(group, "release${{ github.triggering_actor != 'penso' && format('-{0}', github.run_id) || '' }}")
+
+    def test_a_release_starts_with_one_job_that_guards_it(self):
+        # Not one job after another, each waiting for a runner.
+        for workflow, first, audits in ((self.RELEASE, "validate", True), (self.APPS, "plan", True),
+                                        (self.PRODUCT, "validate", False), (self.APP, "check", False)):
+            starts = [name for name in re.findall(r"(?m)^  ([\w-]+):$", workflow.split("\njobs:\n")[1])
+                      if "\n    needs:" not in self.job(workflow, name)]
+            self.assertEqual(starts, [first])
+            job = self.job(workflow, first)
+            for guard in ("github.ref == 'refs/heads/main'", "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
+                self.assertIn(guard, job)
+            self.assertEqual("uses: zizmorcore/zizmor-action@" in job, audits)
+            self.assertNotRegex(job, r"\n    environment:|\bsecrets\.|: write\b")
 
     def test_nothing_is_signed_before_ci_has_passed(self):
         for workflow, name, gate in ((self.RELEASE, "sign-macos", "ci-gate"), (self.RELEASE, "sign-windows", "ci-gate"),

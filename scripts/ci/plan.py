@@ -226,10 +226,11 @@ def plan(files=None, *, nightly=False, release=False):
             if name == "workflows":
                 if sub in {"package.yml", "publish-apps.yml", "release.yml", "release-app.yml", "release-apps.yml",
                            "release-product.yml"}:
-                    flags.add("planner")  # scripts/ci/test_release.py reads them.
-                if sub == "release-product.yml":
-                    package(PRODUCTS)
-                elif sub == "ci.yml":
+                    # scripts/ci/test_release.py reads them. Packages would say
+                    # nothing of what comes after them, signing and publishing,
+                    # which no pull request can run.
+                    flags.add("planner")
+                if sub == "ci.yml":
                     flags.update(FLAGS)
                     select(PRODUCTS, "ui")
                     examples.add("*")
@@ -237,7 +238,7 @@ def plan(files=None, *, nightly=False, release=False):
                     flags.add("planner")
                     select(PRODUCTS)
                     package(PRODUCTS)
-                elif sub in {"package.yml", "release.yml"}:
+                elif sub == "package.yml":
                     packages.update(PACKAGE)
                 elif sub == "supply-chain.yml":
                     audits.update(["framework", "providers"])
