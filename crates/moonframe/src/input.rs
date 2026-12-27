@@ -794,7 +794,6 @@ impl MoonframeApp {
                 wiring.blur.as_ref()
             },
         };
-        let typed = matches!(event, InputEvent::Change);
         if let Some(msg) = msg {
             let action = match caret {
                 Some(caret) => Action::Send {
@@ -803,8 +802,8 @@ impl MoonframeApp {
                 },
                 None => wiring.send(msg, &value),
             };
-            self.dispatch_input(&wiring.owner, &action, typed, window, cx);
-        } else if typed {
+            self.dispatch_input(&wiring.owner, &action, event, window, cx);
+        } else if matches!(event, InputEvent::Change) {
             self.record_typing(&wiring.owner, key, cx);
         }
     }
@@ -845,27 +844,24 @@ impl MoonframeApp {
         }
         // Tab and shift-Tab walk the placeholders, until there is none; a
         // shortcut recorder records them instead.
-        let tab = |name| KeyChord::parse(name).is_ok_and(|chord| pressed(&chord, keystroke));
+        let chord = |name: &str| KeyChord::parse(name).is_ok_and(|c| pressed(&c, keystroke));
         if msg.is_none()
             && wiring.capture.is_none()
             && wiring.placeholders
             && let Some(forward) = [("tab", true), ("shift-tab", false)]
                 .into_iter()
-                .find_map(|(name, forward)| tab(name).then_some(forward))
+                .find_map(|(name, forward)| chord(name).then_some(forward))
             && let Some(editor) = self.inputs.editor(None, window, cx)
             && let Some(next) = placeholders::step(&value, &editor.selection(cx), forward)
         {
             editor.select(next, cx);
             return true;
         }
-        let msg = msg.or_else(|| {
-            let chord = |name: &str| KeyChord::parse(name).is_ok_and(|c| pressed(&c, keystroke));
-            let submits = wiring.multiline
-                && (chord("secondary-enter") || (wiring.enter_submits && chord("enter")));
-            submits.then_some(wiring.submit.as_ref()).flatten()
-        });
+        let submits = msg.is_none()
+            && wiring.multiline
+            && (chord("secondary-enter") || (wiring.enter_submits && chord("enter")));
+        let msg = msg.or(wiring.submit.as_ref().filter(|_| submits));
         if msg.is_none() && !wiring.history.is_empty() && wiring.capture.is_none() {
-            let chord = |name: &str| KeyChord::parse(name).is_ok_and(|c| pressed(&c, keystroke));
             let step = if chord("up") {
                 Some(recall::Step::Older)
             } else if chord("down") {
@@ -895,7 +891,11 @@ impl MoonframeApp {
             return false;
         };
         let action = wiring.send(msg, &value);
-        self.dispatch(&wiring.owner, &action, window, cx);
+        if submits {
+            self.press(&wiring.owner, &action, window, cx);
+        } else {
+            self.dispatch(&wiring.owner, &action, window, cx);
+        }
         true
     }
 }

@@ -357,7 +357,7 @@ fn a_mod_can_hide_its_windows_title_bar() {
     assert_eq!(
         meta.window,
         Some(crate::ModWindowSize {
-            titlebar: crate::Titlebar::Hidden,
+            titlebar: Some(crate::Titlebar::Hidden),
             traffic_lights: Some((20., 18.)),
             material: Some(crate::Material::Sidebar),
             ..Default::default()

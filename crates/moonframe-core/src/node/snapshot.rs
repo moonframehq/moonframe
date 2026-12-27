@@ -54,6 +54,7 @@ impl Node {
             Self::Browser(_) => "browser",
             Self::Document(_) => "document",
             Self::Video(_) => "video",
+            Self::Machine(_) => "machine",
             Self::View(_) => "view",
             Self::Luau(_) => "luau",
             Self::Input(_) => "input",

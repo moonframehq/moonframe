@@ -29,6 +29,8 @@ pub(crate) struct Access {
     /// What is being asked, and the answer for whoever waits for the same.
     asking: Mutex<BTreeMap<(String, String), Asking>>,
     answered: Condvar,
+    /// Chats whose answer in a thread the user is asked about: one each.
+    confirming: Mutex<BTreeSet<String>>,
     /// How often each chat was gone: a yes to one that went since is void.
     gone: Mutex<BTreeMap<String, u64>>,
     /// Chats that are gone while the boards still say what they may use:
@@ -51,6 +53,7 @@ impl Access {
             app: app.to_owned(),
             asking: Mutex::default(),
             answered: Condvar::new(),
+            confirming: Mutex::default(),
             gone: Mutex::default(),
             owed: Mutex::default(),
             over: Arc::default(),
@@ -105,6 +108,39 @@ impl Access {
         self.settle(desk, chat)?;
         let open = desk.done(&json!({ "ask": "open", "chat": chat, "board": board }))?;
         Ok(open["allowed"] == true)
+    }
+
+    /// Does `then` once the user agrees to `question`, which something in the
+    /// window of `chat` brought up; not if the chat went since `went`.
+    pub(crate) fn confirm(
+        &self,
+        chat: &str,
+        went: u64,
+        question: &Question,
+        then: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let confirming = || {
+            self.confirming
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if !confirming().insert(chat.to_owned()) {
+            return Err("the app still asks you about another answer".to_owned());
+        }
+        let ended = || self.went(chat) != went;
+        let answer = if ended() {
+            Ok(true)
+        } else {
+            (self.ask)(question, &self.over)
+        };
+        confirming().remove(chat);
+        if !answer? {
+            return Err("you did not confirm it, so nothing was said".to_owned());
+        }
+        if ended() {
+            return Err("that chat ended meanwhile".to_owned());
+        }
+        then()
     }
 
     /// Lets `chat` use `board` if the user agrees, whom it waits for: one

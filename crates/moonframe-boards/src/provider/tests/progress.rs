@@ -120,6 +120,42 @@ fn progress_pass_is_issued_after_number_reuse_and_kept_on_resume() {
 }
 
 #[test]
+fn without_its_store_a_pass_still_ends_with_its_chat_and_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let generation = |rig: &Rig| {
+        let access = &rig.boards.access;
+        access
+            .progress
+            .generation(&access.chat("window-1"))
+            .unwrap()
+    };
+    let mut first = rig(dir.path(), "lost", false);
+    // As when its file could not be opened.
+    first.boards.access.progress.close();
+    let socket = address(first.host.dir(), &first.boards.key);
+    let secret = pass::secret(&first.boards.key).unwrap();
+    let old = generation(&first);
+    assert!(old < 0);
+    assert_eq!(generation(&first), old);
+    let list = |generation: i64| {
+        let key = pass::pass(&secret, &format!("window-1/{generation}"));
+        mcp::ask(&socket, ("window-1", &key), None, "board_list", &json!({}))
+    };
+    list(old).unwrap();
+    first.tell("shell", &json!({"revoke":"window-1"}));
+    assert!(list(old).is_err());
+    let new = generation(&first);
+    assert_ne!(new, old);
+    list(new).unwrap();
+    // The same for every run was the old one.
+    assert!(list(-1).is_err());
+    drop(first);
+    let next = rig(dir.path(), "lost", false);
+    next.boards.access.progress.close();
+    assert!(![old, new].contains(&generation(&next)));
+}
+
+#[test]
 fn progress_survives_reopen_and_disappears_on_revoke() {
     let dir = tempfile::tempdir().unwrap();
     let first = rig(dir.path(), "save", false);

@@ -26,6 +26,7 @@ tokens! {
         Browser = "browser",
         Document = "document",
         Video = "video",
+        Machine = "machine",
         View = "view",
         Luau = "luau",
         Input = "input",

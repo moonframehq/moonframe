@@ -2,14 +2,18 @@
 //! change is there whole, or not at all.
 
 use {
-    crate::board::{Board, Draft, Entry, Item, State},
+    crate::{
+        board::{Board, Draft, Entry, Item, State},
+        threads::{Noted, Threads},
+    },
     rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params},
     serde_json::{Value, json},
     std::path::Path,
 };
 
 /// One step per version of the file; never change one that shipped.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE boards (
         id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL,
         revision INTEGER NOT NULL, floor INTEGER NOT NULL,
@@ -29,7 +33,15 @@ const MIGRATIONS: &[&str] = &["
         chat TEXT NOT NULL, board TEXT NOT NULL,
         PRIMARY KEY (chat, board)
     ) WITHOUT ROWID;
-"];
+",
+    "
+    -- What is said about its shapes, by number.
+    CREATE TABLE threads (
+        board TEXT NOT NULL, n INTEGER NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY (board, n)
+    ) WITHOUT ROWID;
+",
+];
 
 pub(crate) struct Store {
     db: Connection,
@@ -134,7 +146,17 @@ impl Store {
             let state: State = serde_json::from_value(state.into()).map_err(told)?;
             entries.push(Entry { state, ..entry });
         }
-        Ok(Some(Board::kept(head, items, entries)))
+        let mut threads = Vec::new();
+        let all = "SELECT n, body FROM threads WHERE board = ?1";
+        let mut ask = self.db.prepare_cached(all).map_err(told)?;
+        let rows = ask.query_map([id], |row| row.get::<_, String>(1));
+        let rows: Vec<String> = rows.and_then(Iterator::collect).map_err(told)?;
+        for body in rows {
+            threads.push(serde_json::from_str(&body).map_err(told)?);
+        }
+        let mut board = Board::kept(head, items, entries);
+        board.threads = Threads::kept(threads);
+        Ok(Some(board))
     }
 
     fn pairs(&self, sql: &str, id: &str) -> Told<Vec<(String, String)>> {
@@ -172,6 +194,26 @@ impl Store {
                         .execute(params![board, number(*n), state, body])?;
                 }
             }
+            tx.commit()
+        };
+        write().map_err(told)
+    }
+
+    /// Writes what was said on `board`, which makes it `revision`.
+    pub(crate) fn note(&mut self, board: &str, revision: u64, noted: &Noted) -> Told<()> {
+        let body = serde_json::to_string(&noted.thread).map_err(told)?;
+        let mut write = || {
+            let tx = self
+                .db
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.prepare_cached("UPDATE boards SET revision = ?2 WHERE id = ?1")?
+                .execute(params![board, number(revision)])?;
+            for n in &noted.gone {
+                tx.prepare_cached("DELETE FROM threads WHERE board = ?1 AND n = ?2")?
+                    .execute(params![board, number(*n)])?;
+            }
+            tx.prepare_cached("INSERT OR REPLACE INTO threads VALUES (?1, ?2, ?3)")?
+                .execute(params![board, number(noted.thread.n), body])?;
             tx.commit()
         };
         write().map_err(told)
@@ -217,6 +259,7 @@ impl Store {
                 "DELETE FROM items WHERE board = ?1",
                 "DELETE FROM log WHERE board = ?1",
                 "DELETE FROM chats WHERE board = ?1",
+                "DELETE FROM threads WHERE board = ?1",
                 "DELETE FROM boards WHERE id = ?1",
             ] {
                 tx.execute(sql, [id])?;

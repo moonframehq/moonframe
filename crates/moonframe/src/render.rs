@@ -27,6 +27,8 @@ mod keyed;
 mod layered;
 mod list;
 mod luau_mount;
+#[cfg_attr(not(feature = "machine"), path = "render/machine_left_out.rs")]
+mod machine;
 #[cfg_attr(not(feature = "map"), path = "render/map_left_out.rs")]
 mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
@@ -92,7 +94,7 @@ pub(crate) use divider::kept as dividers_kept;
 pub(crate) use viewer::forget_window;
 pub(crate) use {
     carry::cancel as cancel_carry,
-    confined::{confine, flatten, unconfine},
+    confined::{area, confine, flatten, unconfine},
     divider::{
         closed as dividers_closed, frame_drawn as dividers_drawn, keystroke as divider_keystroke,
     },
@@ -243,7 +245,7 @@ impl<'w> Place<'w> {
                 },
                 action => action.clone(),
             };
-            this.dispatch(&owner, &action, window, cx)
+            this.press(&owner, &action, window, cx)
         })
     }
 }
@@ -861,6 +863,7 @@ fn draw_node<'w>(
         Node::Browser(browser) => browser.draw(painter, place, cx),
         Node::Document(document) => document.draw(painter, place, cx),
         Node::Video(video) => video.draw(painter, place, cx),
+        Node::Machine(machine) => machine.draw(painter, place, cx),
         Node::View(view) => view.draw(painter, place, cx),
         Node::Luau(mount) => mount.draw(painter, place, cx),
         Node::Input(input) => input.draw(painter, place, cx),

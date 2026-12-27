@@ -338,10 +338,18 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               "${bundle%.sigstore.json}"
           done
+          # Sigstore's trusted keys, fetched once for all: eight at once, each
+          # fetching its own, failed to. Without Sigstore's own, try again.
+          root="$RUNNER_TEMP/trusted-root.jsonl"
+          for try in 1 2 3; do
+            gh attestation trusted-root > "$root" && grep -q 'https://fulcio.sigstore.dev' "$root" && break
+            [[ $try != 3 ]] || exit 1
+            sleep 10
+          done
           # Eight at a time, as each takes seconds and there are some 75. One
           # that fails has xargs, and so this step, fail.
           cut -c 67- SHA256SUMS | tr '\n' '\0' | xargs -0 -P 8 -I '{}' \
-            gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" \
+            gh attestation verify '{}' --repo "$GITHUB_REPOSITORY" --custom-trusted-root "$root" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-apps.yml" \
               --source-ref refs/heads/main --source-digest "$RELEASE_SHA"
       # Never the latest: that stays Moonframe's, which its updates read.

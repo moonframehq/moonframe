@@ -30,6 +30,7 @@ mod layout_constraints;
 mod layout_hit;
 mod list_scroll;
 mod luau_mount;
+mod machine;
 mod map;
 mod pointer;
 mod read;
@@ -47,8 +48,8 @@ mod width;
 pub use {
     blocking::*, causal::*, cells::*, document::*, embed::*, ends::*, font_size::*, gesture::*,
     icon::*, input::*, instance::*, layout::*, layout_constraints::*, layout_hit::LayoutHit,
-    list_scroll::*, luau_mount::*, map::*, pointer::*, revision_timeline::*, rows::*, snapshot::*,
-    style_provenance::*, tokens::*, transition::*, video::*, width::WidthDecision,
+    list_scroll::*, luau_mount::*, machine::*, map::*, pointer::*, revision_timeline::*, rows::*,
+    snapshot::*, style_provenance::*, tokens::*, transition::*, video::*, width::WidthDecision,
 };
 
 pub(crate) use read::{
@@ -80,6 +81,8 @@ pub enum Node {
     Document(Document),
     /// Frames from another process, from a ring in shared memory.
     Video(Video),
+    /// A Sheprd virtual machine's screen, live.
+    Machine(Machine),
     /// A view the app writes in Rust, by name.
     View(View),
     /// A Luau component run from source text, on a worker thread.

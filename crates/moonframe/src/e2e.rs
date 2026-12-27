@@ -79,6 +79,7 @@ mod paste;
 mod pick_block;
 mod pictures_frame_bench;
 mod plugins;
+mod press_starts_chat;
 mod project_editor;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]
 mod quit_key;
@@ -125,6 +126,8 @@ mod typed_command;
 mod view_access;
 #[cfg(feature = "messaging")]
 mod window_agent;
+mod window_bar;
+mod window_bar_bench;
 mod window_closed;
 mod window_panes;
 mod window_size;

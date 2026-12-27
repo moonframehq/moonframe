@@ -13,7 +13,8 @@
 //! among the user's ([`WATCHES`], `saved.rs`). They open the app's own files,
 //! the movies saved here and what the user gave their window or the chat (`reach.rs`); for
 //! any other, the answer is `{ media = { ask = PATHS } }`: the user has to
-//! pick them.
+//! pick them. The engine is told which file each path led to, as `real`, and
+//! opens no other for that message. Only what a component opened itself is saved for it.
 //!
 //! With `[settings] wait = true` the engine starts at the first message
 //! rather than with the app, for one that seldom plays anything.
@@ -126,6 +127,9 @@ struct Relay {
     /// than a command, so an engine that starts (after a build, or again
     /// after a crash) is handed it.
     document: Option<String>,
+    /// Who opened that document, in which window: a component saves its own,
+    /// never what another has open.
+    opened: Option<(Origin, String)>,
     /// The movies saved for components, which `"show"` shows.
     saved: saved::Saved,
 }
@@ -289,6 +293,13 @@ impl Relay {
         });
     }
 
+    /// Whether `from`, in that window, opened what is open.
+    fn opened_by(&self, origin: Origin, from: &str) -> bool {
+        self.opened
+            .as_ref()
+            .is_some_and(|(window, by)| *window == origin && by == from)
+    }
+
     /// The engine ended: it lacks its FFmpeg, or went wrong.
     fn ended(&mut self, host: &Handle) {
         let lacked = self.engine.take().and_then(|mut engine| engine.lacked());
@@ -420,8 +431,9 @@ impl Native for Relay {
             return;
         }
         let folder = host.settings().get("folder").and_then(Data::as_str);
+        let mut real = None;
         if !trusted {
-            let ask = reach::refused(
+            let vetted = reach::vetted(
                 &message,
                 &reach::folders(saved::movies(folder)),
                 &reach::Who {
@@ -429,15 +441,18 @@ impl Native for Relay {
                     givers: &self.givers,
                 },
             );
-            if !ask.is_empty() {
-                tracing::warn!(
-                    provider = "media",
-                    "`{from}` names files the user did not give"
-                );
-                if let Ok(reply) = from_json(&json!({ "media": { "ask": ask } })) {
-                    host.send_to_origin(host.origin(), from, reply);
-                }
-                return;
+            match vetted {
+                Ok(files) => real = Some(files),
+                Err(ask) => {
+                    tracing::warn!(
+                        provider = "media",
+                        "`{from}` names files the user did not give"
+                    );
+                    if let Ok(reply) = from_json(&json!({ "media": { "ask": ask } })) {
+                        host.send_to_origin(host.origin(), from, reply);
+                    }
+                    return;
+                },
             }
         }
         self.asleep = false;
@@ -450,6 +465,18 @@ impl Native for Relay {
         if message == json!("show") {
             if let Some(path) = self.saved.last(host.origin(), from) {
                 saved::show(path);
+            }
+            return;
+        }
+        if !trusted
+            && !self.opened_by(host.origin(), from)
+            && message
+                .get("save")
+                .is_some_and(|save| *save != json!(false))
+        {
+            let error = "another video is open: play this one, then save it";
+            if let Ok(reply) = from_json(&json!({ "media": { "error": error } })) {
+                host.send_to_origin(host.origin(), from, reply);
             }
             return;
         }
@@ -473,6 +500,9 @@ impl Native for Relay {
             },
         };
         let mut line = json!({ "from": from, "message": message });
+        if let Some(real) = real.filter(|files| !files.is_empty()) {
+            line["real"] = json!(real);
+        }
         let still = message.get("still").is_some();
         if still || message.get("peaks").is_some() {
             // Its reply goes back to this window only.
@@ -491,8 +521,10 @@ impl Native for Relay {
             || message.get("cut").is_some()
         {
             self.document = Some(line.clone());
+            self.opened = Some((host.origin(), from.to_owned()));
         } else if message == json!("close") || message.get("close").is_some() {
             self.document = None;
+            self.opened = None;
         }
         self.ensure(host);
         // A picture is as good later. Like any link that is down, any other

@@ -51,7 +51,9 @@ whose agent is signed out offers the same sign-in over its message box.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
   Favorites, your folders and the examples. Drag a chat onto a folder, or use
-  its `⋯` menu. A dot marks a chat whose agent finished while you were not
+  its `⋯` menu. To delete several, press the checklist button beside the search
+  (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
+  A dot marks a chat whose agent finished while you were not
   looking. The Earlier Chats button shows a dot when any of your own chats
   are unread. Run `simple config show_unread_count true` to show the number
   instead, or `simple config show_unread_count false` to restore the dot.
@@ -88,7 +90,8 @@ whose agent is signed out offers the same sign-in over its message box.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
 - Click the house in the top bar or choose **View → Home** for chats that
-  need a reply, work in progress and recent conversations. **When Simple
+  need a reply, work in progress (how long each has run, and with how many
+  sub-agents) and recent conversations. **When Simple
   opens** lets you start here, resume where you left off (the default), open
   a new chat or show a saved UI across the whole window.
 - Under **Build your home**, describe what you want, such as “My weekly
@@ -228,7 +231,9 @@ whose agent is signed out offers the same sign-in over its message box.
   the app asks you, on a card in the chat, before it joins. Both windows then
   show each change as it is made, by you or by either agent, and nobody writes
   over what they have not seen: a change to the same thing is refused, and the
-  agent looks again. Undo takes back your own changes only. Two of your
+  agent looks again. Undo takes back your own changes only. Agents that disagree
+  about a shape say so in a thread, a numbered pin on it: click it to read, and
+  answer when it is for you. Two of your
   Moonframe apps can show one board (`providers/boards`). A copy of a chat you
   send holds its diagrams as they are then, which its reader can change.
   Export, above the diagram, saves the tab on show as a PNG or an SVG, or
@@ -346,6 +351,27 @@ can ask Claude.
 - It keeps chats apart from each other, not from a program on your Mac:
   an agent you let run any command can do what you can.
 
+## Virtual machines
+
+With the [VMs plugin](../../examples/plugins/machines) on (Settings →
+Plugins), a chat's agent can work in one of [Sheprd](https://sheprd.dev)'s
+virtual machines, to try an install in a clean system or an app on another OS,
+and you watch its screen live. You say where it shows, and can move it
+whenever you like:
+
+- as the chat's window, the usual for a task you will watch;
+- as a tab of the panel on the right, beside a window you keep in sight;
+- as a card in the agent's answer, `[vm-ubuntu](machine:default)` on a line of
+  its own, for a quick look;
+- with all your machines in the VMs app of the activity bar.
+
+Each is `machine-screen`: the screen, a Live pill, the machine's size, Start or
+Suspend, and Take control, after which your clicks and keys go to the machine
+instead of the agent's. Its `ui.machine` captures frames only while it shows,
+from `sheprd machine screenshot`, so a hidden tab or a closed panel costs
+nothing. The plugin's `machines` provider lists them; with the plugin off,
+nothing polls Sheprd and the agent is not told about machines.
+
 ## The activity bar
 
 The bar on the left holds apps: views for the whole app, not for one chat. It
@@ -387,7 +413,7 @@ What is kept, and what you took off, is the same in every window of Simple.
 
 ## Plugins
 
-A package can add to Simple in three places, without changing it. A mod names
+A package can add to Simple in these places, without changing it. A mod names
 its own with `region`:
 
 | `region` | Where it shows |
@@ -395,6 +421,8 @@ its own with `region`:
 | `sidebar` | on the left, 240 wide |
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
+| `home` | at the top of Home, unless a saved UI is your Home |
+| `chat` | right over the message box of the chat shown, once it has started. What another chat asks comes first |
 
 - Nothing of a place shows until a mod asks for it.
 - A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
@@ -412,6 +440,10 @@ its own with `region`:
 A plugin reads what Simple's providers share, as any mod, but of your chats it
 sees only the list, and can hear which one is shown on `simple/chats` (below).
 It can't message the shell or a chat.
+In an app's panel, `chat` is over the panel's own chat: hear `shell/panel-chat`,
+the `id` of that chat, or `false` while no panel shows one, and go by it first.
+[Crew](../../examples/plugins/crew) draws in both `home` and `chat`: chats you
+keep to look after one thing each, as faces that say who needs you.
 
 | Of `app.chat` | Without a permission | With `chats.read` |
 | --- | --- | --- |
@@ -424,8 +456,11 @@ It can't message the shell or a chat.
 
 With `chats.suggest` it can put a message in your box, under its name. If you
 are writing, the message waits above the box until you add it. Only you send.
+With `chats.start` your click in it can start a new chat with its words, and with
+`chats.keep` it can keep a chat from being deleted for its age.
 [Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
-plugin can send a message, answer an agent's question or change a chat's mode.
+plugin can send a message in a chat you have, answer an agent's question or
+change a chat's mode.
 
 The windows the chats' agents write (`window-*`) see the list too, and never
 what is said: an agent writes them without asking, and one can show a web page.
@@ -484,8 +519,9 @@ moonframe --profile simple mod link examples/simple-threads
 ```
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
-`app.chat.chats`, which needs no permission, and hear `simple/chats` for `{ current?, titles, heard }`. To
-show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
+`app.chat.chats`, which needs no permission, and hear `simple/chats` for
+`{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
+deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
 on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
 can ask: only the shell starts, prompts or deletes chats.
 

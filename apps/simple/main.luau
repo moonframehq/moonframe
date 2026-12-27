@@ -11,6 +11,7 @@
 -- `simple/open` (show a chat or a new one) and publishes on `simple/chats`.
 -- With permission `app:suggest` puts words in the box; only the user sends.
 
+local forget_chats = use "forget-chats"
 local home_requests = use "home-requests"
 local icon_button = use "icon-button"
 local app_bar = use "app-bar"
@@ -26,6 +27,7 @@ local simple_told = use "simple-told"
 local status_line = use "status-line"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
+local many: any = forget_chats { data = true }
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -395,7 +397,7 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 			break
 		end
 	end
-	local sends: { any } = { { to = "provider:chat", msg = { close = id } }, { to = PLACES, msg = { forget = id } } }
+	local sends: { any } = { { to = "provider:chat", msg = { close = id } }, { to = "topic:shell/closed-chat", msg = id }, { to = PLACES, msg = { forget = id } } }
 	if work.forget(state, id) then table.insert(sends, work.told(state) :: any) end
 	return state, revoke(sends, window, true)
 end
@@ -559,6 +561,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.keep or msg.drop then
 		if msg.drop == state.app then state.app = nil end
 		return state, { { to = "provider:chat", msg = { keep_app = msg.keep, drop_app = msg.drop } } }
+	elseif msg.panel_chat ~= nil then
+		return state, { { to = "topic:shell/panel-chat", msg = msg.panel_chat } }
 	elseif msg.app_chat then
 		state.app = nil
 		return state, open(state, msg.app_chat, true)
@@ -573,6 +577,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^history:") then
 		-- One that comes after the list closed is for nobody.
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
+	elseif msg.forget_all or type(msg.reply) == "string" and string.match(msg.reply, "^forgot:") then
+		local function one(id: string, window: number?): { any }
+			local _, sends = forget(state, id, window)
+			return sends
+		end
+		return state, if msg.forget_all then many.start(msg.forget_all, one) else many.heard(msg, one, if state.history and not state.shelf then "chat-history#list" else nil)
 	elseif msg.reply == "home:recent" then
 		return state, if state.home and not state.history and not state.app then { { to = "simple-home#home", msg = msg } } else nil
 	elseif msg.reply == "favorites" then
@@ -647,6 +657,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.copy, state.example, state.home, state.app = nil, nil, nil, nil
 		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by } :: any
 		return state, close_history(state)
+	elseif msg.topic == "app/start-chat" then
+		-- As Home does: never with what is drafted for a new chat.
+		state.home = true
+		return step(state, { start_from = msg.value.text })
+	elseif msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
+		return state, { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -705,6 +721,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 			chat.room = (chat.room or 0) + 1
 		end
 		return state, nil
+	elseif msg.action == "keep_chat" then
+		-- What a plugin asked to keep was deleted while it was off.
+		return state, if msg.gone then { { to = "topic:shell/closed-chat", msg = msg.chat } } else nil
 	elseif msg.action == "favorite" or msg.action == "close" or msg.action == "start" then
 		state.refused = if msg.ok then nil else msg.error
 		return state, if msg.ok and msg.action == "start" then open(state, { window = 0, chat = msg.chat, title = msg.reply }, false) else nil
@@ -822,7 +841,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "work/ask" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/start-chat", "app/keep-chat", "app/keepers", "work/ask" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.

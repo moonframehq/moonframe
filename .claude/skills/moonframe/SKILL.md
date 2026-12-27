@@ -1081,8 +1081,9 @@ return mod {
 - `provider/<name>` carries a provider's data each time it publishes, for a
   mod that must react (not only redraw); views still read `app.<name>`.
 - Names are 1 to 128 of `a-z A-Z 0-9 - _ . / :`; `provider/` is the
-  providers', and `app/` the app's own (`app/inspect`, `app/notification`,
-  `app/url`, `app/window`). Previews (the Components window) hear nothing.
+  providers', `app/` the app's own (`app/inspect`, `app/notification`,
+  `app/url`, `app/window`), and `shell/` the shell's: it alone publishes
+  them. Previews (the Components window) hear nothing.
 - `app/window` tells each change of the window's state, with what views
   read as `app.window` (`active`, `hidden`, `maximized`, `fullscreen`,
   `display`, `size`, ...): a mod acts as the window comes to the front (marks what it
@@ -1660,6 +1661,15 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
+  `text`. As `app:suggest`, with the permission `chats.start`, and only in the
+  `update` a user's click in that mod, or Enter in its field, set off, once for
+  each: never typing, a shortcut or an agent's click; the shell
+  hears `app/start-chat` with `{ text, by }`.
+- `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
+  age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
+  hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
+  names of the packages that may. `examples/plugins/crew` uses both.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
@@ -2008,7 +2018,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws; `"package"` lets the mods of its own package), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {
@@ -2049,6 +2059,7 @@ Text-like elements take their main value positionally:
 | `ui.diagram { id = "flow", document = { nodes = ..., edges = ... } }` | `id`, `shapes`/`links` or `document`, `mode`, `tool`, `selected`, `highlight`, `camera`, `scroll`, `class`, `style` | a diagram drawn and laid out in Rust (the `diagram` feature, in the starter): flows laid out in layers or placed, sequence diagrams, pan and zoom; `mode = "edit"` selects, drags, resizes, connects and creates, sending `selected`, `moved`, `resized`, `created`, `connected`, `deleted`, `edited` to this mod, which keeps the document. See "A diagram" |
 | `ui.view { name = "editor", id = "main", props = {...} }` | `name`, `id`, `props`, `class`, `style` | a view the app writes in Rust (apps on the library only; the starter registers none), kept by mod and `id`, told when `props` change; its messages reach this mod's `update`. See "Extending the host" |
 | `ui.browser { id = "docs", url = "https://example.com" }` | `id`, `url`, `zoom`, `navigate`, `loading`, `class`, `style` | a web page in a native view that fills the space it gets; see "Browsers" |
+| `ui.machine { name = "default" }` | `name`, `host`, `control`, `fit` (`contain` `cover`), `fps`, `status`, `id`, `to`, `width`, `height`, `grow`, extras, `class`, `style` | a Sheprd virtual machine's screen, live (Linux and macOS): the host runs `sheprd machine [--host HOST] screenshot` at most `fps` a second (0.2 to 10, default 10; a machine shown twice goes at the higher) only while some element shows it on screen, stopping a second after none does, and redraws only when the picture changed. `status = msg` sends `msg` with `state` (`connecting`, `live`, `unavailable`) added, `reason` when unavailable and `width`, `height` (guest pixels) when live; the last frame stays, dimmed, while unavailable. With `control = true`, clicks (right, double), drags, the wheel and, once clicked, keys and typed text go to the guest, in its pixels through the fit (the bars take nothing); without it the element is inert. A mod never names a command: only the machine |
 | `ui.document { html = state.html }` | `id`, `html` or `src`, `link`, `scroll`, `scroll_to`, `select`, `editable`, `change`, `done`, `app_keys`, `find`, `find_index`, `found`, `class`, `style` | HTML shown sealed (no script, no network, light or dark as the app), or edited in place; see "Documents" |
 | `ui.markdown "# Notes"` | `text`, `size`, `tone`, `link`, `tooltips`, `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `class`, `style` | markdown the host renders (headings, emphasis, lists, task lists, tables, quotes, highlighted code), up to 1 MiB; `size` (a step or pixels, else the inherited size) is the body's, and headings, code and the gaps between blocks scale from it; a `line_height` style spaces the body's lines; its body text takes the color around it, as a `ui.text` does (a `color` from its rules or `style`, an ancestor's, or `tone`, which outranks them), while code, quotes and alerts keep their parts' colors and links the `markdown-link` part's; a link click sends `link` with `url` added, nothing opens by itself; pictures load only with `images` (from files a `ui.image` could show), except a picture titled `emoji` (`![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`), drawn inline at the line's height from the image cache alone, its alt text standing in until it loads. A link shows its title (`[text](url "title")`) on hover while every link to that address has the same one, or what `tooltips = { [url] = text }` gives for its address: where a wrapped (scanned) address really leads |
 | `ui.input { id = "q", value = state.q, change = "q" }` | `id`, `value`, `placeholder`, `change`, `submit`, `keys`, `to`, `multiline`, `rows`, `disabled`, `focus`, `mono`, `secret`, `paste`, `width`, `grow`, `browser`, `class`, `style` | a text field the host edits (caret, selection, IME, undo); see "Text input" |
@@ -2167,7 +2178,7 @@ Text-like elements take their main value positionally:
 
 **Extras** (`row`, `column`, `button`, `item`, `text`, `icon`, `image`,
 `badge`): `tooltip = "text"` shows
-under the pointer (styled by the `tooltip` rule, whose `transition` eases
+under the pointer, lines after its first as a quieter note (styled by the `tooltip` rule, whose `transition` eases
 it in and whose delay, `"slide-fade fast ease-out 400ms"`, is how long the
 pointer rests before it shows); `context = <data>` is sent
 on a right-click, to open a context menu (with `to` like `msg`);
@@ -2347,8 +2358,8 @@ Picking a font for the user:
 **Classes and inline styles.** These elements take `class = "a b"` (or
 `{ "a", "b" }`), `style = { ...same properties... }` and `state = "name"`:
 `row`, `column`, `panel`, `pane`, `text`, `button`, `item`, `badge`, `icon`,
-`image`, `terminal`, `browser`, `input`, `list`, `popover`, `overlay` (on its
-content).
+`image`, `terminal`, `browser`, `machine`, `input`, `list`, `popover`,
+`overlay` (on its content).
 
 **States.** As in QML, a view says which state an element is in, and the
 stylesheet says what each state looks like and how to move between them:
@@ -3391,6 +3402,17 @@ mod's `"install"` copies them, each skill folder replaced whole; it sends
 that when the user agrees on its offer, which comes back when an update
 ships newer skills.
 
+`app.machines` (machines, from `bash`, which the VMs plugin
+`examples/plugins/machines` brings, so it is there only while that plugin
+is on): Sheprd's virtual machines, `{
+available, reason?, slots?, machines = { { name, state, cpus, memory,
+display, disk, reservation, reserved } }, busy?, error? }`, every 30 s
+(every 3 while one starts) and on any message. `{ start = "<name>" }`
+(`claim`, `release`, `suspend`) runs that `sheprd machine` command, one at a
+time: `busy` names it meanwhile and `error` what the last that failed said.
+Nothing creates or deletes a machine. A screen shows live with `ui.machine`,
+or `machine-screen` with its strip and Take control.
+
 `app.github` (github) and `app.gitlab` (gitlab, for a remote on
 gitlab.com, `$GITLAB_HOST`, or a host listed in `[settings] hosts`): native
 (`crates/moonframe-forge`), over each forge's own API with the user's
@@ -3566,7 +3588,8 @@ something, `view` what a view draws (`ChatView` in
 crates/moonframe-chat-view: `rows` (`user`, `answer`, `thought`, `tools`,
 `image`, `notice`, `handoff`, `turn`), `permissions` (with `question` or
 `guest`), `queue` (`held`, `steered`), `plan`, `mode`, `model`, `effort`,
-`settings`, `usage`, `commands`, `activities` (`stoppable`), `agents`,
+`settings`, `usage`, `commands`, `activities` (`stoppable`, the first 16),
+`running_subagents` (all of them, unset for none), `agents`,
 `pull_requests`, `clients`, `continued`, `can_steer`, `title`, `last`).
 A mod of an installed package gets less unless it declares `chats.read` in its
 moonframe.toml (`[plugin] permissions = ["chats.read"]`) and the user allowed
@@ -3649,13 +3672,18 @@ diagrams that several chats, and the user's other apps, show and change at
 once. `{ available, error? }`, and nothing of a board. Ship
 `providers/boards/provider.toml` as apps/simple does, and draw
 `use "diagram-board"` with `board = "<id>"` in place of `pages`. Agents get
-`board_list`, `board_open`, `board_read`, `board_change` and `board_undo`. The
+`board_list`, `board_open`, `board_read`, `board_change`, `board_undo` and
+`board_note`, which talks about shapes in threads. The
 window of a chat may use the boards that chat made, and the user is asked for
 another's; `[settings] managers` may use all. A view of your own sends `{ watch
 = "<id>" }` and hears `{ board = { id, state = "ready", revision, view, items,
 removed } }`, then each change with `since`; it sends `{ change = { id, seen,
 ops } }`, `{ undo = "<new id>" }`, `{ redo = "<new id>" }` and `{ leave = true }`,
-and hears `{ changed = { id, revision | error } }`. `use "board-data"` holds all
+and hears `{ changed = { id, revision | error } }`. Threads come with the board as
+`threads`, those that changed (`{ thread, page, about, title, state, said, choices
+}`), and `all_threads`, the numbers of all; `{ note = { id, thread, text | settle }
+}` answers one for the user and hears `{ noted = { id, error? } }`, after one with
+`asking = true` where other chats' agents take part and the app asks the user first. `use "board-data"` holds all
 that. A change is refused where it would write over what its writer had not
 seen.
 

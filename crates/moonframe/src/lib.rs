@@ -85,6 +85,11 @@ mod key_repeat;
 mod keys;
 mod launch;
 mod live;
+#[cfg(feature = "machine")]
+mod machine;
+#[cfg(not(feature = "machine"))]
+#[path = "machine_left_out.rs"]
+mod machine;
 mod mcp;
 mod mockup;
 mod mod_window;
@@ -154,6 +159,7 @@ mod view_access;
 mod web_page;
 #[cfg(all(feature = "web-view", target_os = "macos"))]
 mod web_view;
+mod window_bar;
 mod window_flags;
 mod window_material;
 mod zoom;
