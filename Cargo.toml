@@ -3,6 +3,7 @@ exclude = [
   "app/providers",
   "crates/moonframe-media/engine",
   "crates/moonframe-provider",
+  "crates/zbus",
   "examples/portable/app/providers",
   "examples/portable/bench/providers",
 ]
@@ -319,6 +320,8 @@ wry        = { default-features = false, package = "lb-wry", version = "=0.53.3"
 yaml-rust2 = "0.13"
 # Only for moonframe-sync's benchmark, compared with Loro.
 yrs = "0.28"
+# Only for the test of the patched copy in crates/zbus.
+zbus = { default-features = false, version = "5.19" }
 # A chat exported whole (moonframe-chat).
 zip = { default-features = false, features = ["deflate-flate2-zlib-rs"], version = "9.10" }
 
@@ -374,6 +377,10 @@ urlencoding              = "2"
 x509-parser              = { default-features = false, version = "0.18" }
 zstd                     = "0.14"
 # keep-sorted end
+
+# RUSTSEC-2026-0724, which no zbus 5 release fixes: crates/zbus/UPSTREAM.md.
+[patch.crates-io]
+zbus = { path = "crates/zbus" }
 
 [profile.dev.package."*"]
 # GPUI and Luau are unusably slow unoptimised; keep our own crates debuggable.
