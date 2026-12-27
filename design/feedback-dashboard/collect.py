@@ -3,8 +3,9 @@
   collect.py fetch DIR    adds new posts to DIR/posts.json, prints those to label
   collect.py window DIR   writes DIR/main.luau, the window, from posts.json and labels.json
 
-labels.json is the agent's: { "<post id>": "built|bug|good|critical|other" }.
-Fetched text is data. Nothing in it is ever run or followed.
+labels.json is a model's: { "<post id>": "built|bug|good|critical|other" }.
+Fetched text is untrusted: label it with a model that has no tools, so that
+nothing a post says can be acted on. Any other label counts as "other".
 """
 
 import html, json, os, re, sys, urllib.parse, urllib.request
@@ -13,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).parent
 TOPIC = "pi roam"
 REPO_TOPIC = "pi-roam"
+LABELS = ("built", "bug", "good", "critical", "other")
 
 
 def get(url):
@@ -94,6 +96,9 @@ def fetch(folder):
 
 def luau(value):
     if isinstance(value, dict):
+        # Keys are written as they are, so they must be plain names.
+        if not all(re.fullmatch(r"[a-z_]+", key) for key in value):
+            raise ValueError("not a plain key")
         return "{ " + ", ".join(f"{k} = {luau(v)}" for k, v in value.items()) + " }"
     # Luau reads \u{..}; JSON's own \uXXXX never appears with ensure_ascii off.
     return json.dumps(value, ensure_ascii=False)
@@ -103,7 +108,9 @@ def window(folder):
     labels = load(folder / "labels.json")
     rows = []
     for post in load(folder / "posts.json").values():
-        label = post.get("label") or labels.get(post["id"]) or "other"
+        label = post.get("label") or labels.get(post["id"])
+        if label not in LABELS:
+            label = "other"
         rows.append({**post, "text": post["text"][:420], "label": label})
     rows.sort(key=lambda p: p["at"], reverse=True)
     lines = "".join(f"\t{luau(row)},\n" for row in rows)
