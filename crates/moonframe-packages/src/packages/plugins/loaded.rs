@@ -7,13 +7,24 @@ use {
     sha2::{Digest as _, Sha256},
     std::{
         collections::BTreeMap,
-        fs, io,
+        fs,
+        io::{self, Read as _},
         path::{Path, PathBuf},
         time::UNIX_EPOCH,
     },
 };
 
-type Print = [u8; 32];
+/// Most files and folders read of one [`Source`], and most bytes.
+const MAX_ENTRIES: usize = 50_000;
+const MAX_BYTES: u64 = 512 * 1024 * 1024;
+
+/// What a file or folder holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Print {
+    digest: [u8; 32],
+    /// All of it was read; else it always counts as changed.
+    sure: bool,
+}
 
 /// A thing of the user's folder that the app loads.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,35 +59,60 @@ impl Loaded {
         }
         for folder in shipped {
             for name in own_code(folder)? {
-                let mut hasher = Sha256::new();
-                let source = Source::App(name.clone());
+                let mut print = print(&folder.join(&name))?;
+                let source = Source::App(name);
                 // More than one may bring it.
-                hasher.update(found.get(&source).copied().unwrap_or_default());
-                hasher.update(print(&folder.join(name))?);
-                found.insert(source, hasher.finalize().into());
+                if let Some(under) = found.get(&source) {
+                    let both = [under.digest, print.digest].concat();
+                    print.digest = Sha256::digest(both).into();
+                    print.sure &= under.sure;
+                }
+                found.insert(source, print);
             }
         }
         Ok(Self(found))
     }
 
-    /// What is new or different here since `before`.
+    /// What is new or different here since `before`, or may be.
     pub fn since(&self, before: &Self) -> Vec<Source> {
-        let changed = self
-            .0
-            .iter()
-            .filter(|(of, now)| before.0.get(of) != Some(now));
+        let changed =
+            (self.0.iter()).filter(|(of, now)| !now.sure || before.0.get(of) != Some(now));
         changed.map(|(of, _)| of.clone()).collect()
+    }
+
+    /// Takes in what the user turned on or off themselves, from what is there
+    /// `now`. An edit to any other stays one: not every such change loads it.
+    pub fn switched(&mut self, now: &Self) {
+        let taken = |of: &Source| match of {
+            Source::Package(_) => true,
+            // Read whenever the packages are.
+            Source::Own(name) => is_rules(name),
+            Source::App(_) => false,
+        };
+        self.0.retain(|of, _| !taken(of) || now.0.contains_key(of));
+        for (of, print) in now.0.iter().filter(|(of, _)| taken(of)) {
+            let kept = self.0.entry(of.clone()).or_insert(*print);
+            if matches!(of, Source::Own(_)) {
+                *kept = *print;
+            }
+        }
     }
 
     /// Whether turning `id` on or off since `before` is all that changed: it
     /// may bring packages it needs, and what the user allows is kept.
     pub fn only(&self, id: &str, before: &Self) -> bool {
-        self.since(before).iter().all(|source| match source {
+        let mut changed = (self.0.iter()).filter(|(of, now)| before.0.get(of) != Some(now));
+        changed.all(|(source, _)| match source {
             Source::Package(other) => other == id || !before.0.contains_key(source),
-            Source::Own(name) => [CAPABILITIES_FILE, REPLACES_FILE].contains(&name.as_str()),
+            Source::Own(name) => is_rules(name),
             Source::App(_) => false,
         })
     }
+}
+
+/// Whether the user's file `name` says what packages may do.
+fn is_rules(name: &str) -> bool {
+    [CAPABILITIES_FILE, REPLACES_FILE].contains(&name)
 }
 
 /// What the user's folder holds that runs, or says what may.
@@ -121,77 +157,121 @@ fn said(path: &Path, error: &io::Error) -> String {
     format!("{}: {error}", path.display())
 }
 
-/// A digest of the file or folder at `path`: every name and byte in it but
-/// git's, through links too.
+/// The file or folder at `path`: every name and byte in it but git's. Links
+/// are not followed: what one leads to inside is read where it is, and one
+/// that leads outside makes the print unsure.
 pub(super) fn print(path: &Path) -> Result<Print, String> {
-    let mut hasher = Sha256::new();
-    add(path, &mut hasher, &mut Vec::new()).map_err(|error| said(path, &error))?;
-    Ok(hasher.finalize().into())
+    print_at(path, MAX_ENTRIES, MAX_BYTES).map_err(|error| said(path, &error))
 }
 
-/// `within` are the folders `path` is in, as they really are.
-fn add(path: &Path, hasher: &mut Sha256, within: &mut Vec<PathBuf>) -> io::Result<()> {
-    if fs::symlink_metadata(path).is_ok_and(|kind| kind.is_symlink()) {
-        let to = fs::read_link(path)?;
-        part(hasher, b"link", to.as_os_str().as_encoded_bytes());
-    }
-    let kind = match fs::metadata(path) {
-        Ok(kind) => kind,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            hasher.update(b"gone");
-            return Ok(());
-        },
-        Err(error) => return Err(error),
+fn print_at(path: &Path, entries: usize, bytes: u64) -> io::Result<Print> {
+    let mut walk = Walk {
+        root: path.canonicalize().unwrap_or_else(|_| path.to_owned()),
+        hasher: Sha256::new(),
+        sure: true,
+        entries,
+        bytes,
     };
-    if kind.is_file() {
-        part(hasher, b"file", &fs::read(path)?);
-        return Ok(());
-    }
-    // A socket has no bytes to read.
-    if !kind.is_dir() {
-        return Ok(());
-    }
-    let real = path.canonicalize()?;
-    if within.contains(&real) {
-        hasher.update(b"loop");
-        return Ok(());
-    }
-    within.push(real);
-    let builds = is_wasm(path);
-    hasher.update(b"folder");
-    for entry in entries(path)? {
-        let Some(name) = entry.file_name().filter(|name| *name != ".git") else {
-            continue;
-        };
-        part(hasher, b"name", name.as_encoded_bytes());
-        // The app builds elsewhere: this one is its author's, and large.
-        if builds && name == "target" {
-            stamp(&entry, hasher)?;
-            continue;
-        }
-        add(&entry, hasher, within)?;
-    }
-    hasher.update(b"end");
-    within.pop();
-    Ok(())
+    walk.add(path)?;
+    Ok(Print {
+        digest: walk.hasher.finalize().into(),
+        sure: walk.sure,
+    })
 }
 
-/// Adds what is in `path` by name, size and time.
-fn stamp(path: &Path, hasher: &mut Sha256) -> io::Result<()> {
-    let kind = fs::symlink_metadata(path)?;
-    part(hasher, b"size", &kind.len().to_le_bytes());
-    let since = (kind.modified()?.duration_since(UNIX_EPOCH)).unwrap_or_default();
-    part(hasher, b"time", &since.as_nanos().to_le_bytes());
-    if !kind.is_dir() {
-        return Ok(());
+struct Walk {
+    root: PathBuf,
+    hasher: Sha256,
+    sure: bool,
+    /// How many more names and bytes are read.
+    entries: usize,
+    bytes: u64,
+}
+
+impl Walk {
+    fn add(&mut self, path: &Path) -> io::Result<()> {
+        if self.entries == 0 || self.bytes == 0 {
+            self.sure = false;
+            return Ok(());
+        }
+        self.entries -= 1;
+        let kind = match fs::symlink_metadata(path) {
+            Ok(kind) => kind,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.hasher.update(b"gone");
+                return Ok(());
+            },
+            Err(error) => return Err(error),
+        };
+        if kind.is_symlink() {
+            let to = fs::read_link(path)?;
+            part(&mut self.hasher, b"link", to.as_os_str().as_encoded_bytes());
+            self.sure &= self.reads(path);
+            return Ok(());
+        }
+        if kind.is_file() {
+            self.sure &= kind.len() <= self.bytes;
+            let mut bytes = Vec::new();
+            (fs::File::open(path)?.take(self.bytes)).read_to_end(&mut bytes)?;
+            self.bytes -= bytes.len() as u64;
+            part(&mut self.hasher, b"file", &bytes);
+            return Ok(());
+        }
+        // A socket has no bytes to read.
+        if !kind.is_dir() {
+            return Ok(());
+        }
+        let builds = is_wasm(path);
+        self.hasher.update(b"folder");
+        for entry in entries(path)? {
+            let Some(name) = entry.file_name().filter(|name| *name != ".git") else {
+                continue;
+            };
+            part(&mut self.hasher, b"name", name.as_encoded_bytes());
+            // The app builds elsewhere: this one is its author's, and large.
+            if builds && name == "target" {
+                self.stamp(&entry)?;
+                continue;
+            }
+            self.add(&entry)?;
+        }
+        self.hasher.update(b"end");
+        Ok(())
     }
-    for entry in entries(path)? {
-        let name = entry.file_name().unwrap_or_default();
-        part(hasher, b"name", name.as_encoded_bytes());
-        stamp(&entry, hasher)?;
+
+    /// Whether what the link at `path` leads to is read for itself.
+    fn reads(&self, path: &Path) -> bool {
+        let Ok(to) = path.canonicalize() else {
+            return false;
+        };
+        (to.strip_prefix(&self.root)).is_ok_and(|inside| {
+            let unread = |name: &std::ffi::OsStr| name == ".git" || name == "target";
+            !inside.iter().any(unread)
+        })
     }
-    hasher.update(b"end");
-    Ok(())
+
+    /// Adds what is in `path` by name, size and time.
+    fn stamp(&mut self, path: &Path) -> io::Result<()> {
+        if self.entries == 0 {
+            self.sure = false;
+            return Ok(());
+        }
+        self.entries -= 1;
+        let kind = fs::symlink_metadata(path)?;
+        part(&mut self.hasher, b"size", &kind.len().to_le_bytes());
+        let since = (kind.modified()?.duration_since(UNIX_EPOCH)).unwrap_or_default();
+        part(&mut self.hasher, b"time", &since.as_nanos().to_le_bytes());
+        if !kind.is_dir() {
+            return Ok(());
+        }
+        for entry in entries(path)? {
+            let name = entry.file_name().unwrap_or_default();
+            part(&mut self.hasher, b"name", name.as_encoded_bytes());
+            self.stamp(&entry)?;
+        }
+        self.hasher.update(b"end");
+        Ok(())
+    }
 }
 
 /// Adds `bytes` with their length, so no two trees read the same.
@@ -213,6 +293,14 @@ fn is_wasm(folder: &Path) -> bool {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn loaded(of: &[(Source, u8)]) -> Loaded {
+        let print = |digest: u8| Print {
+            digest: [digest; 32],
+            sure: true,
+        };
+        Loaded((of.iter().cloned()).map(|(of, n)| (of, print(n))).collect())
+    }
 
     #[test]
     fn every_change_but_a_chats_window_is_seen() {
@@ -266,24 +354,58 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn what_a_link_leads_to_counts_and_a_loop_ends() {
+    fn a_link_is_not_followed_and_one_that_leaves_always_counts() {
+        use std::os::unix::fs::symlink;
         let dir = tempfile::tempdir().unwrap();
-        let (plugin, beside) = (dir.path().join("tally"), dir.path().join("beside"));
-        fs::create_dir_all(&plugin).unwrap();
-        fs::create_dir_all(&beside).unwrap();
-        std::os::unix::fs::symlink(&beside, plugin.join("providers")).unwrap();
-        std::os::unix::fs::symlink(&plugin, plugin.join("again")).unwrap();
-        let before = print(&plugin).unwrap();
-        assert_eq!(print(&plugin).unwrap(), before);
-        fs::write(beside.join("run"), "x").unwrap();
-        assert_ne!(print(&plugin).unwrap(), before);
+        let plugin = dir.path().join("tally");
+        fs::create_dir_all(plugin.join("mods")).unwrap();
+        fs::write(plugin.join("mods/a"), "x").unwrap();
+        symlink(&plugin, plugin.join("again")).unwrap();
+        symlink("mods/a", plugin.join("b")).unwrap();
+        assert!(print(&plugin).unwrap().sure);
+
+        symlink("/", plugin.join("all")).unwrap();
+        let now = print(&plugin).unwrap();
+        assert!(!now.sure);
+        assert_eq!(print(&plugin).unwrap(), now);
+        let loaded = Loaded([(Source::Package("a".to_owned()), now)].into());
+        assert_eq!(loaded.since(&loaded).len(), 1);
+        assert!(loaded.only("b", &loaded));
+    }
+
+    #[test]
+    fn a_folder_too_large_to_read_is_never_taken_as_known() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c"] {
+            fs::write(dir.path().join(name), "xxxx").unwrap();
+        }
+        assert!(print_at(dir.path(), 4, 13).unwrap().sure);
+        assert!(!print_at(dir.path(), 3, 13).unwrap().sure);
+        assert!(!print_at(dir.path(), 4, 8).unwrap().sure);
+        assert!(!print_at(dir.path(), 4, 10).unwrap().sure);
+    }
+
+    #[test]
+    fn the_users_own_switch_leaves_pending_edits_pending() {
+        let package = |id: &str| Source::Package(id.to_owned());
+        let own = || Source::Own("providers/x".to_owned());
+        let rules = || Source::Own(CAPABILITIES_FILE.to_owned());
+        let mut before = loaded(&[(package("a"), 0), (package("b"), 0), (rules(), 0)]);
+        // The user turned `c` on and `b` off; an agent changed `a` and planted
+        // a provider.
+        let now = loaded(&[
+            (package("a"), 1),
+            (package("c"), 0),
+            (own(), 0),
+            (rules(), 1),
+        ]);
+        before.switched(&now);
+        assert_eq!(now.since(&before), [package("a"), own()]);
+        assert!(!before.0.contains_key(&package("b")));
     }
 
     #[test]
     fn turning_one_on_covers_what_it_brings_and_nothing_else() {
-        let loaded = |of: &[(Source, u8)]| {
-            Loaded((of.iter().cloned()).map(|(of, n)| (of, [n; 32])).collect())
-        };
         let package = |id: &str| Source::Package(id.to_owned());
         let before = loaded(&[(package("a"), 0), (package("b"), 0)]);
         let brought = [(package("a"), 1), (package("b"), 0), (package("c"), 0)];

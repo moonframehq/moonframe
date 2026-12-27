@@ -47,15 +47,30 @@ To change a plugin, when the user asks for it, edit the files in its `folder` wi
 /// could not be read, and then all of them count as changed.
 static LOADED: Mutex<BTreeMap<PathBuf, Loaded>> = Mutex::new(BTreeMap::new());
 
-/// Keeps what is in `own` now as what the app loads: right before it does, so
-/// a change made meanwhile still counts as one.
+/// Keeps what is in `folders` now as what the app loaded: as it starts.
 pub(crate) fn loaded(folders: &Folders) {
-    let Some(own) = folders.own() else {
+    if let Some((own, now)) = read(folders) {
+        keep(own, now);
+    }
+}
+
+/// Keeps what the user turned on or off themselves, right before it loads.
+pub(crate) fn switched(folders: &Folders) {
+    let Some((own, now)) = read(folders) else {
         return;
     };
-    let read = Loaded::read(&own, &folders.shipped())
-        .inspect_err(|problem| tracing::warn!("cannot read the plugins: {problem}"));
-    keep(own, read.unwrap_or_default());
+    let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(before) = loaded.get_mut(&own) {
+        before.switched(&now);
+    }
+}
+
+fn read(folders: &Folders) -> Option<(PathBuf, Loaded)> {
+    let own = folders.own()?;
+    let now = Loaded::read(&own, &folders.shipped())
+        .inspect_err(|problem| tracing::warn!("cannot read the plugins: {problem}"))
+        .ok()?;
+    Some((own, now))
 }
 
 fn keep(own: PathBuf, read: Loaded) {

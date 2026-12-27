@@ -7,7 +7,9 @@ use {
         super::{Contents, consent, replaced, source::package_name, writers_over},
         Listing, alone, asks,
         bundled::read_listing,
-        install, installed, set_enabled,
+        install, installed,
+        loaded::{self, Print},
+        set_enabled,
     },
     std::path::{Path, PathBuf},
 };
@@ -146,9 +148,9 @@ impl Managed {
     }
 
     /// A digest of its files now.
-    pub fn print(&self) -> Result<[u8; 32], String> {
+    pub fn print(&self) -> Result<Print, String> {
         let (From::Shipped(_, folder) | From::Installed(folder)) = &self.from;
-        super::loaded::print(folder)
+        loaded::print(folder)
     }
 
     /// Turns it on or off; one the app ships is installed first. `agreed` is

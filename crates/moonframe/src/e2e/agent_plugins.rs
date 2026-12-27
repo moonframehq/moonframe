@@ -257,8 +257,15 @@ fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut TestAppCon
         let (told, asked) = session.run(cx, command, "Yes");
         assert!(told["text"].is_string() && asked, "{command}: {told}");
     }
-    // A provider put beside the plugins is code too, and a no loads nothing.
+    // The user changing something else meanwhile takes no edit in.
+    fs::write(provider.join("run"), "four").unwrap();
+    crate::agent_access::plugins::switched(&session.folders);
     session.run(cx, "turn_on", "Yes");
+    fs::write(provider.join("run"), "five").unwrap();
+    crate::agent_access::plugins::switched(&session.folders);
+    let (told, asked) = session.run(cx, "reload", "Yes");
+    assert!(told["text"].is_string() && asked, "{told}");
+    // A provider put beside the plugins is code too, and a no loads nothing.
     let mine = user.join("providers/mine");
     fs::create_dir_all(&mine).unwrap();
     fs::write(

@@ -41,8 +41,11 @@ it was not. The agent edits the files in the plugin's folder, and the app then
 loads them and tells it what is wrong.
 
 Whatever the agent asks for, the app asks you first if it would load changed
-files that reach outside the app: those of any plugin, or your own or the app's mods,
-components and providers.
+files that reach outside the app: those of any plugin, and your own or the
+app's mods, components and providers. The question covers what the agent has
+the app load. When you start the app, or change plugins yourself, it loads the
+files as they are, whoever wrote them: what an agent may write is up to the
+chat's mode.
 
 - It cannot add a plugin from elsewhere, nor remove one.
 - `moonframe mod update` may replace what it changed, or stop on it. To keep

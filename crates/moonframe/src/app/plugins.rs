@@ -176,7 +176,7 @@ pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
     {
         let folders = folders.clone();
         cx.background_executor()
-            .spawn(async move { crate::agent_access::plugins::loaded(&folders) })
+            .spawn(async move { crate::agent_access::plugins::switched(&folders) })
             .await;
     }
     lay_again(folders, false, cx).await;
