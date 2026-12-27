@@ -6,10 +6,12 @@
 //! A crash below Rust (a bad pointer in AppKit, say) never reaches it; macOS
 //! keeps its own report of those in `~/Library/Logs/DiagnosticReports`.
 
+mod trace;
+
+pub use trace::trace;
 use {
     moonframe_core::Data,
     std::{
-        backtrace::Backtrace,
         collections::BTreeMap,
         fs,
         panic::PanicHookInfo,
@@ -57,7 +59,7 @@ fn report(app: &str, info: &PanicHookInfo<'_>) -> String {
         thread.name().unwrap_or("unnamed"),
         info.location()
             .map_or_else(|| "unknown".to_owned(), ToString::to_string),
-        Backtrace::force_capture(),
+        trace(),
     )
 }
 

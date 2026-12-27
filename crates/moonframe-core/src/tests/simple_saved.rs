@@ -339,6 +339,42 @@ fn a_saved_home_opens_full_width_and_editing_starts_a_chat_on_it() {
 }
 
 #[test]
+fn home_says_how_long_a_chat_has_worked_and_with_how_many_sub_agents() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "home".into());
+    let at_work = |agents: f64| {
+        let view = map([
+            ("title", "Runs".into()),
+            ("status", "working".into()),
+            ("working_for", "2m 05s".into()),
+            ("running_subagents", agents.into()),
+        ]);
+        let chat = map([
+            ("id", "a".into()),
+            ("owner", SHELL.into()),
+            ("cwd", "/mods/window-1".into()),
+            ("status", "live".into()),
+            ("view", view),
+        ]);
+        map([
+            ("available", true.into()),
+            ("chats", Data::List(vec![chat])),
+        ])
+    };
+
+    ws.set_host("chat", at_work(2.0));
+    let home = text(&ws, HOME);
+    assert!(home.contains("2m 05s"), "{home}");
+    assert!(home.contains("2 sub-agents running"), "{home}");
+
+    ws.set_host("chat", at_work(0.0));
+    let home = text(&ws, HOME);
+    assert!(home.contains("2m 05s"), "{home}");
+    assert!(!home.contains("running"), "{home}");
+}
+
+#[test]
 fn home_is_optional_and_a_missing_saved_home_still_allows_a_new_choice() {
     let user = folder();
     let memory = Memory::default();

@@ -128,9 +128,12 @@ The Mac minis' Tart VMs are managed from herdr-gpui
 - Keep the cache's `AWS_*` keys out of the runner's `.env`: jobs inherit
   it, and a tool that finds AWS credentials may act on them (pi then picks
   an Amazon Bedrock model, failing Pilot's test). `RUSTC_WRAPPER` names
-  `~/.local/bin/sccache-wrap`, a copy of `scripts/ci-sccache-wrap.sh`, on
-  macOS and Linux: it loads the keys and runs `sccache`, or the compiler
-  itself while the cache does not answer.
+  `~/.local/lib/sccache-wrap/sccache`, a copy of
+  `scripts/ci-sccache-wrap.sh`, on macOS and Linux: it loads the keys and
+  runs the real `sccache`, or the compiler itself while the cache does not
+  answer. The file must be named `sccache`: the `cc` crate, which build
+  scripts compile C and C++ with, uses `RUSTC_WRAPPER` only under that name,
+  so as `sccache-wrap` it cached Rust alone.
 - The keys and the cache's address are in `~/.config/sccache-aws.env` (mode
   600): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `SCCACHE_ENDPOINT`.
   Name the cache by its host name, not its IP, which changes with the
