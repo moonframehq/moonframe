@@ -27,6 +27,7 @@
 // GPUI's macros write `::gpui::` paths; this crate has GPUI through the kit.
 extern crate gpui_kit as gpui;
 
+// keep-sorted start
 mod actions;
 #[cfg(any(feature = "acp", feature = "chat"))]
 mod agent_access;
@@ -165,6 +166,7 @@ mod window_bar;
 mod window_flags;
 mod window_material;
 mod zoom;
+// keep-sorted end
 
 #[cfg(all(
     test,

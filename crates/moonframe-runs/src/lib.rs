@@ -207,6 +207,7 @@ fn serve(
             },
             Some(Heard::Peers(answer)) => {
                 let news = peers.hear(answer, now());
+                peers.rest(&changes);
                 if news && lookers.iter().any(|looker| !looker.told) {
                     due = Some(Instant::now());
                 }

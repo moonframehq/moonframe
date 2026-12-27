@@ -47,7 +47,7 @@ struct Agent {
 }
 
 /// This computer, as the user calls it. Sessions of others have theirs.
-const HERE: &str = if cfg!(target_os = "macos") {
+pub(crate) const HERE: &str = if cfg!(target_os = "macos") {
     "This Mac"
 } else {
     "This computer"

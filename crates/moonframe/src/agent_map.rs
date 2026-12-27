@@ -9,12 +9,14 @@
 //! more: the view sends `{ look = stale }` once for each new one, and only
 //! while it is drawn, so a map no one sees asks for nothing.
 
+// keep-sorted start
 #[cfg(all(test, unix, feature = "capture"))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod bench;
 mod film;
 #[cfg(test)]
 mod tests;
+// keep-sorted end
 
 use {
     crate::hosted::{HostView, Messenger, Registry, ViewInit},

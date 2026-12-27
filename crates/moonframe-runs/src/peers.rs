@@ -3,10 +3,11 @@
 //! with one that cannot tell yet, there are none.
 
 use {
-    crate::{Heard, turns::OPEN},
+    crate::{Heard, board::HERE, turns::OPEN},
     moonframe_providers::sheprd,
     serde::Deserialize,
     std::{
+        collections::{BTreeMap, HashMap, HashSet},
         sync::{Arc, mpsc::Sender},
         thread,
         time::{Duration, Instant},
@@ -64,6 +65,11 @@ pub(crate) struct Peers {
     every: Duration,
     asking: bool,
     asked: Option<Instant>,
+    /// The most days asked for so far, which is what is asked again: a mod
+    /// that shows fewer leaves the others out itself.
+    days: i64,
+    /// More were wanted while an answer was on its way.
+    more: bool,
     found: Vec<Peer>,
     /// When `found` was told.
     told: i64,
@@ -90,21 +96,38 @@ impl Peers {
             every,
             asking: false,
             asked: None,
+            days: 0,
+            more: false,
             found: Vec::new(),
             told: 0,
         }
     }
 
-    /// Asks on a thread of its own, unless it just did: `Heard::Peers` has
-    /// the answer.
+    /// Asks on a thread of its own, unless it just did for as many days:
+    /// `Heard::Peers` has the answer.
     pub(crate) fn look(&mut self, days: i64, inbox: &Sender<Heard>) {
-        if self.asking
-            || self
-                .asked
-                .is_some_and(|asked| asked.elapsed() < self.every / 2)
-        {
+        let wider = days > self.days;
+        self.days = self.days.max(days);
+        if self.asking {
+            self.more |= wider;
             return;
         }
+        let recent = |asked: Instant| asked.elapsed() < self.every / 2;
+        if !wider && self.asked.is_some_and(recent) {
+            return;
+        }
+        self.ask(inbox);
+    }
+
+    /// Asks for what an answer that just came left out, if anything.
+    pub(crate) fn rest(&mut self, inbox: &Sender<Heard>) {
+        if std::mem::take(&mut self.more) {
+            self.ask(inbox);
+        }
+    }
+
+    fn ask(&mut self, inbox: &Sender<Heard>) {
+        let days = self.days;
         let (ask, inbox) = (Arc::clone(&self.ask), inbox.clone());
         let begun = thread::Builder::new()
             .name("runs-peers".to_owned())
@@ -151,15 +174,18 @@ impl Peers {
 
 fn parse(text: &str) -> Result<Vec<Peer>, String> {
     let told: Told = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    let peers = told.sessions.into_iter().filter(|session| !session.local);
+    let mut peers = told.sessions;
+    peers.retain(|session| !session.local);
+    let names = computers(&peers);
     Ok(peers
+        .into_iter()
         .map(|session| Peer {
             id: format!(
                 "{}/{}:{}",
                 session.host_id, session.agent, session.native_id
             ),
             app: name(session.agent),
-            host: computer(&session.host),
+            host: names[&session.host_id].clone(),
             title: session.title.filter(|title| !title.trim().is_empty()),
             cwd: session.cwd.unwrap_or_default(),
             runs: session
@@ -179,9 +205,27 @@ fn name(agent: String) -> String {
     known.map_or(agent, |app| app.name().to_owned())
 }
 
-/// Its name without the network's part, which comes and goes.
-fn computer(label: &str) -> String {
-    label.strip_suffix(".local").unwrap_or(label).to_owned()
+/// What each computer is called, by its id: its name without the network's
+/// part, which comes and goes, and a number after the first of that name, as
+/// the map gathers sessions by it.
+fn computers(sessions: &[Session]) -> HashMap<String, String> {
+    let ids: BTreeMap<&str, &str> = sessions
+        .iter()
+        .map(|session| (session.host_id.as_str(), session.host.as_str()))
+        .collect();
+    let mut taken = HashSet::from([HERE.to_owned()]);
+    let mut names = HashMap::new();
+    for (id, label) in ids {
+        let label = label.strip_suffix(".local").unwrap_or(label);
+        let mut name = label.to_owned();
+        let mut count = 1;
+        while !taken.insert(name.clone()) {
+            count += 1;
+            name = format!("{label} ({count})");
+        }
+        names.insert(id.to_owned(), name);
+    }
+    names
 }
 
 #[cfg(test)]
@@ -220,6 +264,55 @@ pub(crate) mod tests {
         assert_eq!(peer.runs, [(5, OPEN)]);
         // An older Sheprd takes `runs` for a path.
         assert!(parse(r#"{"root":"/x"}"#).is_err());
+    }
+
+    #[test]
+    fn computers_of_one_name_stay_apart() {
+        let session = |host: &str, label: &str| {
+            format!(
+                r#"{{"host_id":"{host}","host":"{label}","agent":"pi","native_id":"n","local":false,"runs":[]}}"#
+            )
+        };
+        let sessions = [
+            session("h2", "studio"),
+            session("h1", "studio.local"),
+            session("h2", "studio"),
+            session("h3", "attic"),
+        ];
+        let text = format!(r#"{{"sessions":[{}]}}"#, sessions.join(","));
+        let peers = parse(&text).unwrap();
+        let hosts: Vec<&str> = peers.iter().map(|peer| peer.host.as_str()).collect();
+        assert_eq!(hosts, ["studio (2)", "studio", "studio (2)", "attic"]);
+    }
+
+    #[test]
+    fn more_days_are_asked_for_at_once_and_fewer_are_not() {
+        let (inbox, heard) = std::sync::mpsc::channel();
+        let (tell, asked) = std::sync::mpsc::channel();
+        let ask = move |days| {
+            tell.send(days).unwrap();
+            None
+        };
+        let mut peers = Peers::new(Arc::new(ask), EVERY);
+        let answer = |peers: &mut Peers| {
+            let Ok(Heard::Peers(answer)) = heard.recv() else {
+                panic!("no answer");
+            };
+            peers.hear(answer, 0);
+            peers.rest(&inbox);
+        };
+        peers.look(1, &inbox);
+        // While it is asked for one.
+        peers.look(7, &inbox);
+        answer(&mut peers);
+        answer(&mut peers);
+        // It just heard of these.
+        peers.look(1, &inbox);
+        peers.look(7, &inbox);
+        peers.look(30, &inbox);
+        answer(&mut peers);
+        drop(peers);
+        assert_eq!(asked.iter().collect::<Vec<i64>>(), [1, 7, 30]);
     }
 
     #[test]
