@@ -125,6 +125,7 @@ return component {
 				chat = chat and chat.chat,
 				started = { started = n },
 				link = "link",
+				tools = state.tools == n,
 				ideas = state.ideas,
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,

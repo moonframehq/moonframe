@@ -1,9 +1,10 @@
 name: Release
 run-name: Release @ ${{ inputs.expected_sha || github.sha }}
 
-# Releases every merge to main that changes Moonframe: it, and the apps bundled
-# on it (apps-v*). A change to one app alone, and to a product, is
-# release-apps.yml's. Each goes out as a beta, a GitHub prerelease, and is
+# Releases every merge to main that changes Moonframe. The apps bundled on it
+# (apps-v*), which follow once it is out, a change to one of them alone, and to
+# a product, are release-apps.yml's, so none holds back the next Moonframe.
+# Each goes out as a beta, a GitHub prerelease, and is
 # promoted to production right after: the same files, no longer marked a
 # prerelease. To hold betas back, take the `Promote it to production` steps out,
 # here, in publish-apps.yml and in release-product.yml.
@@ -180,18 +181,6 @@ jobs:
       ref: ${{ needs.validate.outputs.sha }}
       number: ${{ github.run_number }}
       part: moonframe
-
-  # On their own, so that Moonframe is signed and published without them.
-  package-apps:
-    name: Package the apps
-    needs: [validate, package]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/package.yml # zizmor: ignore[self-repository]
-    with:
-      ref: ${{ needs.validate.outputs.sha }}
-      number: ${{ github.run_number }}
-      part: apps
 
   sbom:
     name: SBOM
@@ -613,28 +602,3 @@ jobs:
           HOMEBREW_TAP_SSH_KEY: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: scripts/release/update-homebrew.sh "$VERSION" moonframe.rb
-
-  # The apps with a [release] table go out as a release of their own,
-  # apps-v<version>: Check for Updates reads a release's assets, so Moonframe's
-  # must hold only Moonframe. They start once Moonframe is published, so
-  # nothing here can hold it up, and a failure is re-run on its own.
-  apps:
-    name: Release the apps
-    needs: [validate, publish, package-apps]
-    if: >-
-      !cancelled() && needs.publish.result == 'success' && needs.package-apps.result == 'success'
-    permissions:
-      contents: write # publish the release
-      id-token: write
-      attestations: write
-      actions: write # start the site's own deploy
-    uses: ./.github/workflows/publish-apps.yml # zizmor: ignore[self-repository]
-    # Without it, the called workflow's jobs find the release and homebrew
-    # environments' secrets empty. The repository has no others to pass on.
-    secrets: inherit # zizmor: ignore[secrets-inherit]
-    with:
-      sha: ${{ needs.validate.outputs.sha }}
-      version: ${{ needs.validate.outputs.version }}
-      artifacts: apps-
-      macos_signed: ${{ needs.validate.outputs.macos_signed == 'true' }}
-      windows_signed: ${{ needs.validate.outputs.windows_signed == 'true' }}

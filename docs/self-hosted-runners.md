@@ -150,6 +150,12 @@ The Mac minis' Tart VMs are managed from herdr-gpui
   `RUSTC_WRAPPER` for the job, which then builds without the cache, and warns
   on the run's page. `SCCACHE_LOG=debug SCCACHE_NO_DAEMON=1` on a runner
   names the reason.
+- `sccache-wrap` falling back while the cache does not answer leaves the job
+  passing, only slower, so that step warns on the run's page then too. Check
+  the address from the runner itself: `curl` to `SCCACHE_ENDPOINT` prints
+  Garage's `AccessDenied` when all is well. A host whose DNS lacks the LAN's
+  names, as Tailscale's does, needs them in its Tart VMs:
+  `/etc/resolver/localdomain` with the line `nameserver ROUTER-IP`.
 - Zig comes from `mlugg/setup-zig` in the job itself.
 - The job-start hook above, with `jq` and Git, on both, and the
   job-completed hook (The build directory, below).

@@ -33,7 +33,9 @@ set +a
 export SCCACHE_IGNORE_SERVER_IO_ERROR=1
 
 # Any HTTP answer will do; without keys Garage says 403.
-if $compiling && ! curl -s -o /dev/null --connect-timeout 1 -m 3 "$SCCACHE_ENDPOINT"; then
+# A busy VM can take most of a second to look the name up and connect, and
+# giving up costs a minute of the cache.
+if $compiling && ! curl -s -o /dev/null --connect-timeout 4 -m 5 "$SCCACHE_ENDPOINT"; then
   touch "$down"
   echo "sccache-wrap: no answer from $SCCACHE_ENDPOINT, compiling without the cache" >&2
   # The keys stay out of the compiler's environment.

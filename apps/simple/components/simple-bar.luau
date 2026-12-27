@@ -12,7 +12,6 @@ local history_button = use "history-button"
 local icon_button = use "icon-button"
 local learn_chats = use "learn-chats"
 local learn_year = use "learn-year"
-local mcp_servers = use "mcp-servers"
 local segmented = use "segmented"
 local simple_ideas = use "simple-ideas"
 local ui_bookmark = use "ui-bookmark"
@@ -187,7 +186,6 @@ return component {
 			learn_chats { id = "learn" },
 			learn_year { id = "learn" },
 			schedules and schedules_button(schedules),
-			mcp_servers { id = "tools", mcp = app.mcp },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {

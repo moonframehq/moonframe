@@ -11,6 +11,7 @@ name   = "simple"
 on_mount = ["saved-*", "window-*"]
 plugins = [
   # keep-sorted start
+  "../../examples/plugins/agent-talk",
   "../../examples/plugins/caffeine",
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",

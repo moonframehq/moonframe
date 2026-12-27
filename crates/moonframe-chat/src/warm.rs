@@ -109,6 +109,12 @@ impl State {
         self.warm.as_ref().is_some_and(|warm| warm.chat.id == id)
     }
 
+    /// The folder of the chat started ahead, if it is what `ask` wants.
+    pub(crate) fn warm_folder(&self, owner: &str, ask: &Ask) -> Option<String> {
+        let warm = self.warm.as_ref().filter(|warm| warm.fits(owner, ask))?;
+        Some(warm.chat.cwd.clone())
+    }
+
     /// The chat started ahead, if it is what `ask` wants. It is to be listed
     /// before the state is unlocked.
     pub(crate) fn take_warm(&mut self, owner: &str, ask: &Ask) -> Option<Chat> {

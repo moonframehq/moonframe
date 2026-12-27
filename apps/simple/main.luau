@@ -92,9 +92,9 @@ type State = {
 	-- The window has grown past the launcher, so closing Earlier Chats
 	-- leaves it as it is rather than giving the room back.
 	roomy: boolean,
-	-- The Tools panel is open, so closing Earlier Chats keeps the room it
-	-- needs (components/mcp-servers).
-	tools: boolean,
+	-- A chat's Tools panel is open (components/mcp-servers), so closing Earlier
+	-- Chats keeps the room it needs: the `n` of the chat an agent opened it for.
+	tools: boolean | number,
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
@@ -269,7 +269,7 @@ local function fresh(state: State)
 	state.opened = nil
 	state.seed = nil
 	state.back = nil
-	state.loading = nil
+	state.loading, state.tools = nil, false
 end
 
 -- Shows a saved UI beside a new chat, which starts on it.
@@ -332,8 +332,9 @@ end
 
 -- Boards reset before launch. By the first prompt a warm chat already has its pass.
 local function revoke(sends: { any }, number: number?, closing: boolean): { any }
-	if number and closing then table.insert(sends, { to = "provider:boards", msg = { revoke = `window-{number}` } }) end
-	for _, name in if number then { "accounts", "msgvault", "shared" } else {} do table.insert(sends, { to = `provider:{name}`, msg = { [if name == "shared" then "forget" else "revoke"] = `window-{number}` } }) end
+	for name, ask in if number then { accounts = "revoke", boards = if closing then "revoke" else nil, mcp = if closing then "forget" else nil, msgvault = "revoke", shared = "forget" } else {} :: { [string]: string } do
+		table.insert(sends, { to = `provider:{name}`, msg = { [ask] = `window-{number}` } })
+	end
 	return sends
 end
 
@@ -496,7 +497,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, give_back(state)
 	elseif msg == "show-tools" then
 		state.history = false
-		return state, { { to = "mcp-servers#tools", msg = "open" } }
+		-- Those have no message box to show them over.
+		if state.home or state.copy or state.example then
+			return state, { { to = "app:window", msg = { open = "settings/connections" } } }
+		end
+		state.tools = state.current or state.last + 1
+		return state, { { to = "app:grow", msg = { width = 680, height = 520 } }, { to = "provider:mcp", msg = { look = true } } }
 	elseif msg == "make-room" then
 		state.roomy = true
 		-- The view knows how much what packages show takes.

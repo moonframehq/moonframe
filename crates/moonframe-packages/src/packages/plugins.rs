@@ -490,7 +490,7 @@ pub fn set_unasked(own: &Path, id: &str, unasked: bool) -> Result<(), String> {
 
 /// [`install_with`], beside whatever is on.
 #[cfg(test)]
-fn install(
+pub(super) fn install(
     own: &Path,
     shipped: &[PathBuf],
     listing: &Listing,

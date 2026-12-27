@@ -15,13 +15,17 @@
 //!   found in Claude's or Codex's settings and not added yet; both may have
 //!   one of the same name. The `id` is another once anything of
 //!   the server is, and at each launch.
+//! - `chats`: the names of the servers a chat does not get, by its window
+//!   (`{ ["window-3"] = { "linear" } }`). One not in it gets what a
+//!   new one does: those whose `new_chats` is not false.
 
 use {
-    crate::sheprd::Status,
+    crate::{chats, sheprd::Status},
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
     std::{
         hash::{BuildHasher as _, RandomState},
+        path::Path,
         sync::LazyLock,
     },
 };
@@ -31,6 +35,7 @@ pub(crate) fn view(
     sheprd: bool,
     status: Option<&Status>,
     imports: Option<&[(&'static str, Server)]>,
+    mods: Option<&Path>,
 ) -> Value {
     let settings = match config.map(Config::read) {
         Some(Ok(settings)) => settings,
@@ -66,6 +71,9 @@ pub(crate) fn view(
                 "auth": auth(server.auth),
                 "shared": record.shared,
             });
+            if (settings.policies.get(&record.id)).is_some_and(|policy| !policy.future) {
+                row["new_chats"] = false.into();
+            }
             if let Some(tools) = known.and_then(|known| known.tools) {
                 row["tools"] = tools.into();
             }
@@ -102,6 +110,7 @@ pub(crate) fn view(
         "active": active,
         "servers": servers,
         "presets": presets,
+        "chats": mods.map(|mods| chats::without(&settings, mods)).unwrap_or_default(),
     });
     if let Some(imports) = imports {
         view["imports"] = imports

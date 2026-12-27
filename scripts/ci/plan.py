@@ -61,6 +61,7 @@ DOC_GLOBS = (
     "design/*.md",
     "design/*.png",
     "design/*.py",
+    "design/*.sh",
     "design/*.svg",
     "design/*.txt",
     "design/*.webp",
@@ -228,7 +229,7 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("workflows")
             if name == "workflows":
                 if sub in {"package.yml", "publish-apps.yml", "release.yml", "release-app.yml", "release-apps.yml",
-                           "release-product.yml"}:
+                           "release-bundled-apps.yml", "release-product.yml"}:
                     # scripts/ci/test_release.py reads them. Packages would say
                     # nothing of what comes after them, signing and publishing,
                     # which no pull request can run.
@@ -356,7 +357,8 @@ def plan(files=None, *, nightly=False, release=False):
         elif top == "homebrew" or path.startswith("assets/macos/"):
             packages.add("macos")
         elif path in {"scripts/release/gh-api.sh", "scripts/release/release-number.sh",
-                      "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh"}:
+                      "scripts/release/released-app.sh", "scripts/release/wait-for-ci.sh",
+                      "scripts/release/wait-for-moonframe.sh"}:
             flags.add("planner")
         elif path in {"scripts/release/split-symbols.sh", "scripts/release/symbolicate.py"}:
             flags.add("planner")  # scripts/ci/test_symbols.py runs them.

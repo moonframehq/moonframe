@@ -122,6 +122,29 @@ pub fn look(name: &str) -> Result<String, String> {
     look.ok_or("the app has no window")?(name)
 }
 
+/// The user's own servers picked for a chat, by name: on or off.
+pub type Picks = std::collections::BTreeMap<String, bool>;
+type Pick = Box<dyn Fn(&str, &Picks) -> Result<(), String> + Send + Sync>;
+static PICK: Mutex<Option<std::sync::Arc<Pick>>> = Mutex::new(None);
+
+/// Says what keeps the user's own servers by chat, for [`pick`].
+pub fn offer_pick(pick: Pick) {
+    if let Ok(mut offered) = PICK.lock() {
+        *offered = Some(std::sync::Arc::new(pick));
+    }
+}
+
+/// Gives the new chat that writes `window` the servers of `picks`, in place of
+/// what a chat of that name had. Once it returns, an agent asked in that chat
+/// has no other.
+pub fn pick(window: &str, picks: &Picks) -> Result<(), String> {
+    let pick = PICK.lock().ok().and_then(|slot| slot.clone());
+    let Some(pick) = pick else {
+        return Ok(());
+    };
+    pick(window, picks)
+}
+
 /// The servers for a chat by `agent`, and those for its own `window`, whose
 /// name `{window}` in the arguments of the others becomes. The
 /// caller names the window from what it started, never from what one asked.

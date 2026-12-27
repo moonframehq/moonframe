@@ -516,7 +516,12 @@ impl Folders {
                     (shipped.iter().chain(&on)).fold(roots, |roots, folder| roots.trusting(folder));
                 let roots = packages::permissions::granted(roots, &own, running.as_deref());
                 let roots = packages::unasked::apply(roots, &own, &on);
-                let roots = self.with_shipped(packages::allow_replacing(roots, &own, &packages));
+                let roots = self.with_shipped(packages::allow_replacing(
+                    roots,
+                    &own,
+                    &packages,
+                    &self.shipped(),
+                ));
                 (roots, running.unwrap_or_else(|| self.builtin.clone()))
             },
             (user, _) => {
@@ -536,7 +541,7 @@ impl Folders {
                     Some(user) => {
                         let roots = packages::permissions::granted(roots, user, None);
                         let roots = packages::unasked::apply(roots, user, &on);
-                        packages::allow_replacing(roots, user, &packages)
+                        packages::allow_replacing(roots, user, &packages, &self.shipped())
                     },
                     None => roots,
                 };

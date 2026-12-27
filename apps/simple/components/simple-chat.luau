@@ -7,13 +7,14 @@ local agent_chat = use "agent-chat"
 local agent_setup = use "agent-setup"
 local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
+local mcp_servers = use "mcp-servers"
 local progress_board = use "progress-board"
 local skill_offer = use "skill-offer"
 local subagents_pill = use "subagents-pill"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -221,7 +222,7 @@ Their plugins are under `app:plugins`: when they ask to turn one on or off, or t
 
 `look` with `mod = "{name}"` (with panes or tabs, the copy `look` names, such as `{name}#pane-page`) shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. They see your pointer go to each thing first, and can pause you; `appear` picks its name, color and cursor. Put `asks = "Delete 3 photos?"` on a control that deletes, sends or spends, and the app asks them before you click it. Change what the window is made of in its file.
 
-The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `sheprd-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug button if it needs one; a new chat gets it.
+The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `sheprd-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug under the message box if it needs one; a new chat gets it. The user turns each on or off for one chat there: one missing here may be off for this chat.
 
 {accounts}# Where the user is
 {location}
@@ -581,6 +582,7 @@ return component {
 		["launcher"] = "the window is only as high as the field: no title over it",
 		["loading"] = "the chat was asked for and is not there yet",
 		["room"] = "sent when the chat needs more than that",
+		["tools"] = "an agent opened its panel of tools",
 		["link"] = "sent with `url` when a link in an answer is clicked",
 		["saved"] = "`app.chat.saved`: UIs to start from, sent as `{ seed = id }`",
 		["seed"] = "the one a new chat starts from, { id, name, linked }: `linked` when it shows beside the chat already",
@@ -640,6 +642,7 @@ return component {
 			card = card_of(app, props.chat, window),
 			setup = setup,
 			above = above(props, service),
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = elsewhere(service, props.chat) },
 			no_agents = true,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
