@@ -146,6 +146,25 @@ impl Named {
             },
         )
     }
+
+    /// An error if files changed since, or say something else than the user
+    /// was told, so what they agreed to is what loads. What the files hold is
+    /// compared, not when they were touched: the app itself writes beside
+    /// them while the user reads. All is read anew, as when a file was
+    /// touched can be set back on Windows.
+    fn still(&self, reach: &Reach) -> Result<(), String> {
+        let now = Self::of(reach, &self.plugin.id)?;
+        let same = now.others.now.same(&self.others.now)
+            && now.others.lines == self.others.lines
+            && now.stamp.print == self.stamp.print
+            && now.plugin.title == self.plugin.title
+            && now.asks == self.asks
+            && now.rivals == self.rivals;
+        if !same {
+            return Err("files changed while the user was asked: try again".to_owned());
+        }
+        Ok(())
+    }
 }
 
 /// What a question says of changes to the package `title`, which `asks` that.
@@ -220,16 +239,6 @@ impl Others {
             now: now.clone(),
             changed,
             lines,
-        }
-    }
-
-    /// An error if files changed since, so what the user agreed to is what
-    /// loads. What they hold is compared, not when they were touched: the
-    /// app itself writes beside them while the user reads.
-    fn still(&self, reach: &Reach) -> Result<(), String> {
-        match reach.read()?.same(&self.now) {
-            true => Ok(()),
-            false => Err("files changed while the user was asked: try again".to_owned()),
         }
     }
 
@@ -404,7 +413,7 @@ fn turn_on(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result
     let all = [&asks[..], &beside[..], &others.lines[..]].concat();
     confirmed(windows, reach.window, &question, &about(&all)?, None)?;
     presence::may_act(who)?;
-    others.still(reach)?;
+    named.still(reach)?;
     let expected = plugin.expected()?;
     if plugin.print()? != named.stamp.print {
         return Err("it changed while the user was asked: try again".to_owned());
@@ -433,7 +442,7 @@ fn turn_off(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Resul
         let about = about(&others.lines)?;
         confirmed(windows, reach.window, &question, &about, None)?;
     }
-    others.still(reach)?;
+    named.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), None)?;
     let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
@@ -456,7 +465,7 @@ fn reload(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<
         confirmed(windows, reach.window, &question, &about(&all)?, None)?;
         presence::may_act(who)?;
     }
-    others.still(reach)?;
+    named.still(reach)?;
     plugin.allow(&reach.own, &shipped, asks)?;
     let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
     load(windows, reach, true, agreed)?;
