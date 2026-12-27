@@ -6,10 +6,15 @@ use {
         Chat, Chats, State, commands, keep, lock, missing, now_ms, offers, place, recording,
         versions::Seed,
     },
-    moonframe_providers::Handle,
+    moonframe_providers::{
+        Handle,
+        mcp::{self, Picks},
+    },
     serde_json::{Value, json},
     std::{borrow::Cow, path::Path, sync::Arc},
 };
+
+const SERVERS: &str = "`servers` is `{ [\"<server>\"] = true or false }`";
 
 /// What `{ start = .. }` and `{ warm = .. }` ask for.
 pub(crate) struct Ask {
@@ -22,6 +27,8 @@ pub(crate) struct Ask {
     pub(crate) settings: Option<String>,
     context: Option<String>,
     load: Option<String>,
+    /// The user's MCP servers picked for it.
+    servers: Picks,
 }
 
 impl Chats {
@@ -76,6 +83,7 @@ impl Chats {
             settings,
             context: commands::context_of(&message)?,
             load: text("load").map(str::to_owned),
+            servers: picks_of(message.get("servers"))?,
             agent,
         })
     }
@@ -161,6 +169,10 @@ impl Chats {
         let ask = self.ask(message, "start")?;
         let shared = Arc::clone(&self.state);
         if ask.load.is_none() && ask.host.is_none() {
+            let ahead = lock(&shared).warm_folder(owner, &ask);
+            if let Some(cwd) = ahead {
+                give_servers(Path::new(&cwd), &ask)?;
+            }
             // Taken and listed under one lock: its threads end a chat that
             // is in neither place.
             let mut state = lock(&shared);
@@ -169,6 +181,11 @@ impl Chats {
             }
         }
         let chat = self.new_chat(owner, &ask)?;
+        if let Err(error) = give_servers(Path::new(&chat.cwd), &ask) {
+            // Made for it alone, and still empty.
+            let _ = std::fs::remove_dir(&chat.cwd);
+            return Err(error);
+        }
         let (id, cwd) = self.list(&mut lock(&shared), chat, &ask);
         if ask.host.is_some() {
             self.launch_there(host, &id, ask.load);
@@ -204,5 +221,59 @@ impl Chats {
         state.show(&id);
         state.unsaved |= ask.agent != recording::AGENT;
         (id, cwd)
+    }
+}
+
+/// `{ ["linear"] = false }`. A Luau table with nothing in it is a list.
+fn picks_of(servers: Option<&Value>) -> Result<Picks, String> {
+    let picks = match servers {
+        None | Some(Value::Null) => return Ok(Picks::new()),
+        Some(Value::Array(none)) if none.is_empty() => return Ok(Picks::new()),
+        Some(Value::Object(picks)) => picks,
+        Some(_) => return Err(SERVERS.to_owned()),
+    };
+    (picks.iter())
+        .map(|(name, on)| Some((name.clone(), on.as_bool()?)))
+        .collect::<Option<_>>()
+        .ok_or_else(|| SERVERS.to_owned())
+}
+
+/// Gives a new chat of a numbered folder, `cwd`, the servers picked for it,
+/// before its agent is asked anything.
+fn give_servers(cwd: &Path, ask: &Ask) -> Result<(), String> {
+    if ask.host.is_some() || ask.cwd.as_deref().and_then(place::numbered).is_none() {
+        return Ok(());
+    }
+    let window = moonframe_providers::editable().and_then(|editable| place::window(cwd, editable));
+    let name = window.as_deref().and_then(Path::file_name);
+    let Some(name) = name.and_then(|name| name.to_str()) else {
+        return Ok(());
+    };
+    match mcp::pick(name, &ask.servers) {
+        Err(error) if ask.servers.is_empty() => {
+            tracing::warn!("chat: the MCP servers of `{name}` before it stay: {error}");
+            Ok(())
+        },
+        Err(error) => Err(format!("The tools picked were not saved: {error}")),
+        Ok(()) => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::picks_of, serde_json::json};
+
+    #[test]
+    fn picks_are_servers_by_name_on_or_off() {
+        let picks = picks_of(Some(&json!({ "linear": false, "my notes": true }))).unwrap();
+        assert_eq!(picks.get("linear"), Some(&false));
+        assert_eq!(picks.get("my notes"), Some(&true));
+        for none in [None, Some(json!(null)), Some(json!([])), Some(json!({}))] {
+            assert!(picks_of(none.as_ref()).unwrap().is_empty(), "{none:?}");
+        }
+        for wrong in [json!(["linear"]), json!({ "linear": "off" }), json!(true)] {
+            assert!(picks_of(Some(&wrong)).is_err(), "{wrong}");
+        }
     }
 }

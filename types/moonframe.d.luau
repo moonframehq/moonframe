@@ -6068,6 +6068,7 @@ type UseAgentChatProps = {
 	read card: { read key: string, read element: any }?,
 	read setup: { read card: any, read waits: string? }?,
 	read above: { any }?,
+	read tools: any,
 	read no_agents: boolean?,
 	read title: string?,
 	read started: any,
@@ -6451,6 +6452,8 @@ type UseChatActionsProps = {
 type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
+	read tools: any,
+	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,
 	read accepts: boolean?,

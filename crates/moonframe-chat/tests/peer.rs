@@ -30,6 +30,9 @@ mod remote;
 #[cfg(unix)]
 #[path = "peer/schedules.rs"]
 mod schedules;
+#[cfg(unix)]
+#[path = "peer/tools.rs"]
+mod tools;
 
 const FOLDER: &str = "MOONFRAME_PEER_TEST";
 /// Set for the test of a chat on another computer.
@@ -370,4 +373,6 @@ fn a_chat_starts_answers_outlives_the_app_and_ends(folder: &Path) {
         thread::sleep(Duration::from_millis(20));
     }
     app.counts(0, 0);
+    #[cfg(unix)]
+    tools::are_saved_before_a_start_answers(&mut app);
 }

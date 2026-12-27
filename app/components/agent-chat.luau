@@ -10,10 +10,8 @@
 -- what the agent suggests sending next, with Auto, and a composer that
 -- grows with its lines, sends on Enter, recalls earlier prompts with Up, completes `/` commands and takes pasted or dropped files.
 --
--- It draws one chat of `app.chat` from the view the provider prepares
--- (moonframe-chat-view), so it parses nothing itself. Without `chat` it
--- starts one on the first prompt and tells the mod through `started`. The
--- drawing mod must be in providers/chat's `starters`.
+-- It draws one chat of `app.chat` from the view the provider prepares, so it
+-- parses nothing itself. The mod must be in providers/chat's `starters`.
 
 type Props = {
 	id: string?,
@@ -38,6 +36,7 @@ type Props = {
 	card: { key: string, element: any }?,
 	setup: { card: any, waits: string? }?,
 	above: { any }?,
+	tools: any,
 	no_agents: boolean?,
 	title: string?,
 	started: any,
@@ -54,6 +53,7 @@ type State = {
 	host: string?,
 	-- What was picked for a new chat, by agent: `chat-controls`' `picks`.
 	picks: { [string]: any }?,
+	servers: any, -- the user's MCP servers picked for it, by `props.tools`
 	draft: string,
 	files: { string },
 	sent: { string },
@@ -307,6 +307,7 @@ local function send_prompt(props: Props, state: State, text: string): { any }
 		start.start = new_agent(props, state)
 		start.context = if start.host then props.remote_brief or props.brief else props.brief
 		start.id = "agent-chat-start"
+		start.servers = state.servers
 		table.insert(sends, tell(props, start))
 	end
 	state.draft = ""
@@ -507,7 +508,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings },
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
 			typed = string.match(state.draft, "%S") ~= nil,
 			working = working,
 			accepts = accepts,
@@ -576,6 +577,7 @@ return component {
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
 		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
+		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
@@ -693,8 +695,7 @@ end
 			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
 			sends = send_prompt(props, state, msg.suggest)
 		elseif type(msg) == "table" and msg.edit_next then
-			state.draft = msg.edit_next
-			state.seq += 1
+			state.draft, state.seq = msg.edit_next, state.seq + 1
 		elseif type(msg) == "table" and msg.put_away then
 			state.put_away = `{id}/{msg.put_away}`
 		elseif type(msg) == "table" and msg.auto ~= nil then
@@ -711,6 +712,8 @@ end
 			-- Asked for again while it is still in the box: it is there already.
 			local there = suggested and string.find(state.draft or "", suggested.text, 1, true)
 			state.offer = if there then nil else suggested
+		elseif type(msg) == "table" and msg.picked_servers then
+			state.servers = msg.picked_servers
 		elseif type(msg) == "table" and msg.close_output then
 			state.output = nil
 		elseif type(msg) == "table" and msg.inspect then
@@ -751,9 +754,7 @@ end
 		elseif kind == "complete-close" then
 			state.open = "no-complete"
 		elseif type(msg) == "table" and msg.complete_with then
-			state.draft = "/" .. msg.complete_with .. " "
-			state.seq += 1
-			state.open = "no-complete"
+			state.draft, state.seq, state.open = "/" .. msg.complete_with .. " ", state.seq + 1, "no-complete"
 		elseif kind == "stop" then
 			if id then
 				table.insert(sends, tell(props, { cancel = id }))
@@ -823,8 +824,6 @@ end
 		elseif type(msg) == "table" and msg.reply == "agent-chat-start" then
 			if msg.ok and msg.chat then
 				state.chat = msg.chat
-				-- Its own controls show them from here on.
-				state.picks, state.host = nil, nil
 				if props.started ~= nil then
 					local told = if type(props.started) == "table" then table.clone(props.started) else { msg = props.started }
 					told.chat = msg.chat
@@ -833,6 +832,8 @@ end
 					told.prompt = state.waiting and state.waiting.prompt
 					table.insert(sends, { to = "parent", msg = told })
 				end
+				-- Its own controls show what was picked from here on.
+				state.picks, state.host, state.servers = nil, nil, nil
 				local waiting = state.waiting
 				state.waiting = nil
 				if waiting then
@@ -845,8 +846,7 @@ end
 					}))
 				end
 			else
-				state.error = msg.error or "The chat could not start"
-				state.waiting = nil
+				state.error, state.waiting = msg.error or "The chat could not start", nil
 			end
 		elseif type(msg) == "table" and msg.reply == "agent-chat" then
 			state.error = if msg.ok then nil else msg.error

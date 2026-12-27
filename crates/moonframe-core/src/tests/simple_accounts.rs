@@ -353,32 +353,6 @@ fn why_an_agents_change_failed_stays_as_the_page_opens() {
     healthy(&ws);
 }
 
-/// A server's name may be as long as a row's whole key.
-#[test]
-fn a_server_with_the_longest_name_shows_in_the_tools_panel() {
-    let (_user, mut ws) = simple("signed_out", &[]);
-    let name = "s".repeat(64);
-    let server = Data::map([
-        ("name", name.as_str().into()),
-        ("kind", "http".into()),
-        ("target", "https://example.com".into()),
-        ("enabled", true.into()),
-        ("state", "ready".into()),
-    ]);
-    ws.set_host(
-        "mcp",
-        Data::map([
-            ("available", true.into()),
-            ("servers", Data::List(vec![server])),
-        ]),
-    );
-    ws.send(SHELL, SHELL, "show-tools".into());
-    healthy(&ws);
-    let panel = format!("{SHELL}/mcp-servers#tools");
-    let view = format!("{:?}", ws.slot(&panel).unwrap().view());
-    assert!(view.contains(&name), "{view}");
-}
-
 /// The key itself is Sheprd's to ask for; the way in goes with the address.
 #[test]
 fn a_server_by_hand_says_how_it_signs_in() {

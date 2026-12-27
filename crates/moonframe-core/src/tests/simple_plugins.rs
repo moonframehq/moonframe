@@ -13,6 +13,15 @@ pub(super) fn simple(regions: &[&str]) -> (tempfile::TempDir, Workspace) {
 
 /// Simple in a build with the features `built`.
 pub(super) fn simple_with(regions: &[&str], built: &[&str]) -> (tempfile::TempDir, Workspace) {
+    simple_kept(regions, built, None)
+}
+
+/// Simple with its state kept in `store`, as across launches.
+pub(super) fn simple_kept(
+    regions: &[&str],
+    built: &[&str],
+    store: Option<Box<dyn crate::Persist>>,
+) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let plugin = dir.path().join("plugin");
     for region in regions {
@@ -40,7 +49,7 @@ pub(super) fn simple_with(regions: &[&str], built: &[&str]) -> (tempfile::TempDi
         .iter()
         .map(|name| ((*name).to_owned(), true))
         .collect();
-    let mut ws = Workspace::open_with_capabilities(roots, false, None, built);
+    let mut ws = Workspace::open_with_capabilities(roots, false, store, built);
     ws.take_outbox();
     sized(&mut ws, 680, 480);
     (dir, ws)
