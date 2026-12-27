@@ -48,8 +48,20 @@ return mod<<State>> {
 - **`update`** returns the state, and optionally a list of messages to send:
   `return state, { { to = "provider:next-train", msg = { refresh = true } } }`.
 - **`view(state, app)`** only draws: it sends nothing and changes nothing.
-- A mod in `right` or `activity` names its tab:
+- A mod in `right`, `activity` or `header` names its tab:
   `tab = { title = "Trains", icon = "train-front" }`. Icons are Lucide names.
+
+## In the header
+
+Simple draws the icon and the popover of a `region = "header"` mod, and the mod
+draws only the panel, while it is open:
+
+- `subscribe = { "simple/header-open" }`: the topic's value is the name of the mod
+  whose panel shows, or `false`. Draw `ui.row { width = 0 }` while it is not yours.
+- `tab = { title, icon, props = { width = 360 } }` sets the panel's width, 200 to 480.
+- `{ to = "topic:simple/header/next-train", msg = { dot = true, text = "Leaves in 5" } }`
+  marks the icon and says how it stands in the menu, in 24 characters. A new
+  number as `close` closes the panel.
 
 ## Elements
 

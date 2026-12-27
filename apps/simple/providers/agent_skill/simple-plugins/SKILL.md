@@ -46,6 +46,7 @@ has it open.
    | `status`, `status-right` | the line under the chat, at its left or right end |
    | `right` | a tab of the panel on the right, 320 wide |
    | `sidebar` | on the left, 240 wide |
+   | `header` | a panel, opened from an icon or the plugins menu at the top; see `reference/luau.md` |
    | `activity` | an app of its own, over the whole window, opened from the bar on the left |
    | `settings` | a page of settings for the plugin, beside its other mod |
 
