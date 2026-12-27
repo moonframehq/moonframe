@@ -257,6 +257,10 @@ class Workflow(unittest.TestCase):
             self.assertRegex(self.job(workflow, publish), r"gh release create .*--draft --prerelease")
             # Run again, it starts over from what the failed one left.
             self.assertIn("gh release delete", self.job(workflow, publish))
+            # On a tag made before it: GitHub refuses a workflow a release straight
+            # on a commit once main's workflow files are no longer the same.
+            self.assertRegex(self.job(workflow, publish), r"git/refs\" -X POST(.*\n)+?.*gh release create .*--verify-tag")
+            self.assertNotIn("--target", self.job(workflow, publish))
             job = self.job(workflow, promote)
             self.assertIn(f"needs.{publish}.result == 'success'", job)
             self.assertIn("--prerelease=false", job)
