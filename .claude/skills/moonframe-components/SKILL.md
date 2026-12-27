@@ -1025,6 +1025,7 @@ A whole mod using it, with state: `app/components/demos/feedback.luau`.
 | `bare` | only what the panel shows, for an app that draws the button and the popover itself: it sends `closed` as Escape leaves an empty search |
 | `closed` | and as it closes |
 | `id` | names it, as an app draws one: "memories" |
+| `learn` | sent to the parent by a link that offers to learn from the user's chats in other apps; no link without it |
 | `memories` | `app.memories`; nothing shows without it, nor until there is a memory |
 | `name` | the app's name, for the memories that are only its own |
 | `opened` | sent to the parent as the panel opens |

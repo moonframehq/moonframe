@@ -5125,6 +5125,9 @@ export type EditMsg = {
 -- forward and the window that had the keyboard keeps it. At most 12 at once, and
 -- none on Rune: one refused sends `closed` at once, with `refused` saying
 -- why.
+--
+-- `{ open = "settings/connections" }`, and nothing else with it, opens the
+-- app's Settings on what it is connected to, in a build with `connections`.
 export type WindowMsg =
 	string
 	| {
@@ -7897,6 +7900,7 @@ type UseMemoriesProps = {
 	read room: { read width: number, read height: number }?,
 	read opened: any,
 	read closed: any,
+	read learn: any,
 	read to: string?,
 }
 type UseMemoriesState = any

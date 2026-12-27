@@ -15,13 +15,19 @@
 local confirm = use "confirm"
 local copy_row = use "copy-row"
 local example_gallery = use "example-gallery"
+local history_lines = use "history-lines"
 local history_picked = use "history-picked"
 local history_picks = use "history-picks"
 local history_rail = use "history-rail"
 local history_row = use "history-row"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
+local learn_offer = use "learn-offer"
 local picks: any = history_picks { data = true }
+local lines: any = history_lines { data = true }
+local pack: (Row) -> string = lines.pack
+local unpack_row: (string) -> Row = lines.unpack_row
+local id_of: (Item) -> string? = lines.id_of
 
 type Row = { [string]: any }
 -- A line of the list: a chat as `pack` made it, or a table with a day's
@@ -64,6 +70,10 @@ type State = {
 	-- All are to be ticked, and older ones are still being read.
 	all: boolean?,
 	problem: string?,
+	-- The user sent the offer to learn from other apps' chats away.
+	unoffered: boolean?,
+	-- How learning from them goes, as `learn-year` tells.
+	learning: any,
 }
 
 type Props = {
@@ -123,35 +133,6 @@ local function paged(place: any): boolean
 	return place ~= "examples" and place ~= "received"
 end
 
--- What of a chat its row shows, between marks no text has.
-local MARK = "\31"
-
-local function pack(row: Row): string
-	local function said(text: any, most: number): string
-		local line = string.gsub(tostring(text or ""), "[%c]", " ")
-		local cut = utf8.offset(line, most + 1)
-		return if cut and cut <= #line then string.sub(line, 1, cut - 1) .. "…" else line
-	end
-	local flags = `{if row.favorite then 1 else 0}{if row.unread then 1 else 0}{if row.working then 1 else 0}`
-	return table.concat({ row.chat, row.cwd or "", said(row.title, 160), said(row.reply, 200), tostring(row.folder or ""), flags, row.time or "" }, MARK)
-end
-
-local function unpack_row(packed: string): Row
-	local parts = string.split(packed, MARK)
-	local flags = parts[6]
-	return {
-		chat = parts[1],
-		cwd = parts[2],
-		title = parts[3],
-		reply = if parts[4] ~= "" then parts[4] else nil,
-		folder = if parts[5] ~= "" then parts[5] else nil,
-		favorite = string.sub(flags, 1, 1) == "1",
-		unread = string.sub(flags, 2, 2) == "1",
-		working = string.sub(flags, 3, 3) == "1",
-		time = parts[7],
-	}
-end
-
 local function fresh(place: any, want: number): Pages
 	return { place = place, items = {}, at = {}, count = 0, day = nil, next = nil, want = want }
 end
@@ -178,13 +159,6 @@ local function add(to: Pages, rows: { Row }, next: any)
 		end
 	end
 	to.next = if to.count < DEPTH then next else nil
-end
-
-local function id_of(item: Item): string?
-	if type(item) == "string" then
-		return string.sub(item, 1, (string.find(item, MARK, 1, true) or 1) - 1)
-	end
-	return if item.row then item.row.chat elseif item.copy then item.copy.id else nil
 end
 
 -- Leaves out those in `gone`, and the days with none left.
@@ -549,7 +523,7 @@ local function delete(state: State, props: Props): { any }
 	elseif asks.picked then
 		local chats: { string } = {}
 		for _, id in picked.order do
-			local parts = string.split(picked.rows[id], MARK)
+			local parts = string.split(picked.rows[id], lines.MARK)
 			table.insert(chats, `{id} {string.match(parts[2], "window%-(%d+)$") or ""}`)
 			gone[id] = true
 		end
@@ -632,7 +606,13 @@ local function step(state: State, msg: any, props: Props): { any }
 	end
 	state.problem = nil
 	local kind = if type(msg) == "table" then msg.msg else msg
-	if kind == "more" then
+	if type(msg) == "table" and msg.topic == "simple/learn" then
+		state.learning = msg.value
+	elseif kind == "learn" or kind == "learn-pause" or kind == "learn-stop" then
+		return { { to = "parent", msg = kind } }
+	elseif kind == "learn-dismissed" then
+		state.unoffered = true
+	elseif kind == "more" then
 		if pages and pages.next ~= nil and not waiting and pages.place == place_of(state, props) then
 			return { request(state, pages.place, pages.next, true) }
 		end
@@ -795,7 +775,7 @@ return component<<Props>> {
 	category = "Simple",
 	icon = "history",
 	description = "Earlier Chats: folders on the left, chats by date, unread ones marked, and a search in all that was said.",
-	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = <a line each: id, window> }`, `settings` and `history` to close.",
+	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = <a line each: id, window> }`, `learn`, `learn-pause`, `learn-stop`, `settings` and `history` to close.",
 	props = {
 		["history"] = "`app.chat.history`: { revision, total, unread, folders, keep }",
 		["examples"] = "`app.chat.examples`",
@@ -818,6 +798,8 @@ return component<<Props>> {
 	},
 	example = { id = "example", history = { revision = 1, total = 0, unread = 0, folders = {} } },
 
+	subscribe = { "simple/learn" },
+
 	init = function(previous: any)
 		-- Each time it opens it starts from the top.
 		local kept = previous or {}
@@ -832,6 +814,7 @@ return component<<Props>> {
 			at = nil,
 			reveal = kept.reveal or 0,
 			rail = false,
+			unoffered = kept.unoffered == true,
 		} :: State
 	end,
 
@@ -977,6 +960,7 @@ return component<<Props>> {
 					ui.spacer(),
 					ui.text { if state.picking then "↑↓ to move, ↩ to tick" else "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
 				},
+				not found and place == "recent" and learn_offer { apps = app and app.past and app.past.apps, elsewhere = app and app.past and app.past.elsewhere, memories = app and app.memories, learning = state.learning, unoffered = state.unoffered },
 				body,
 				state.picking and history_picked { count = #picked.order, some = found and hits ~= nil and hits.more, busy = state.all },
 			},

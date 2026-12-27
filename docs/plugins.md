@@ -48,7 +48,7 @@ the app load. When you start the app, or change plugins yourself, it loads the
 files as they are, whoever wrote them: what an agent may write is up to the
 chat's mode.
 
-- It cannot add a plugin from elsewhere, nor remove one.
+- It can add and remove a plugin it makes for you, but not one from elsewhere.
 - One that does the job of another that is on is asked about as such: a yes
   keeps both. Ask the agent to turn the other off if you want only one.
 - One that is a part of the app, such as Memories in Simple, it can turn on and
@@ -136,6 +136,9 @@ while it is picked: a calendar, a tracker, a game. It starts above the bar's
 line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
+
+An agent can build one for you: Simple's Settings, under General, installs a skill that
+teaches Claude Code, Codex and others how.
 
 ## An icon in Simple's header
 

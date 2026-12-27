@@ -4,30 +4,25 @@
 use {
     super::{
         scripts,
-        shell::{Fault, Machine, Reach},
+        shell::{Fault, Machine},
     },
     crate::{
         Shared, lock,
         offers::{self, Offer},
-        program::bounded::{self, Bounds},
         room,
     },
     moonframe_core::Data,
+    moonframe_reach::saved,
     serde_json::{Value, json},
-    sheprd_client::{SavedHost, relay_host},
     std::{
         collections::BTreeMap,
         ffi::{OsStr, OsString},
         path::{Path, PathBuf},
-        process::Command,
-        sync::{Arc, Once},
+        sync::Arc,
         thread,
-        time::{Duration, Instant},
     },
 };
 
-/// How long Sheprd may take to say which way to a host works now.
-const ROUTES: Duration = Duration::from_secs(5);
 /// The most a host's agents and their settings may be, in bytes.
 const MAX_AGENTS: u64 = 4 << 20;
 /// The most of one host's agents that are offered.
@@ -60,12 +55,7 @@ enum Look {
 
 impl Hosts {
     pub(super) fn from_settings(settings: &Value, sheprd: bool) -> Self {
-        let machines = settings.get("machines").and_then(Value::as_array);
-        let machines: Vec<Machine> = machines
-            .into_iter()
-            .flatten()
-            .filter_map(machine_of)
-            .collect();
+        let machines = moonframe_reach::machines(settings);
         Self {
             known: named(&machines),
             machines,
@@ -103,15 +93,7 @@ impl Hosts {
         if !self.sheprd {
             return Err(Fault::Unknown);
         }
-        let saved = saved().into_iter().find(|saved| saved.id == id);
-        let saved = saved.ok_or(Fault::Unknown)?;
-        prepare(&self.programs);
-        let target = route(&self.programs, id).unwrap_or(saved.target);
-        Ok(Machine {
-            id: saved.id,
-            name: saved.label,
-            reach: Reach::Ssh(target),
-        })
+        moonframe_reach::saved_machine(id, &self.programs)
     }
 
     /// `app.chat.hosts`, converted once as it changes, and how many values
@@ -158,64 +140,6 @@ fn named(machines: &[Machine]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// One of `[settings] machines`.
-fn machine_of(setting: &Value) -> Option<Machine> {
-    let text = |key: &str| {
-        let text = setting.get(key)?.as_str()?;
-        (!text.is_empty()).then(|| text.to_owned())
-    };
-    let words = setting.get("command")?.as_array()?;
-    let words: Option<Vec<String>> = words
-        .iter()
-        .map(|word| word.as_str().map(str::to_owned))
-        .collect();
-    let id = text("id")?;
-    Some(Machine {
-        name: text("name").unwrap_or_else(|| id.clone()),
-        id,
-        reach: Reach::Command(words.filter(|words| !words.is_empty())?),
-    })
-}
-
-/// The hosts saved in Sheprd that are on.
-fn saved() -> Vec<SavedHost> {
-    match sheprd_client::load_saved_hosts(false) {
-        Ok(hosts) => hosts.into_iter().filter(|host| host.enabled).collect(),
-        Err(error) => {
-            tracing::debug!("chat: Sheprd's hosts are not read: {error}");
-            Vec::new()
-        },
-    }
-}
-
-/// Has Sheprd's client reach hosts as Sheprd does: with what the user's login
-/// shell sets (their SSH agent), which an app opened from the Dock lacks, and
-/// through its relay for those behind one.
-fn prepare(programs: &[PathBuf]) {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        sheprd_client::set_command_environment(sheprd_client::login_env::apply);
-        let state = std::env::var_os("XDG_STATE_HOME")
-            .filter(|state| !state.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| moonframe_providers::program::home().map(|home| home.join(".local/state")));
-        let program = beside(programs, "sheprd-remote-control");
-        if let (Some(program), Some(state)) = (program, state) {
-            relay_host::set_relay_proxy(Some(relay_host::RelayProxy {
-                program,
-                state_dir: state.join("sheprd/gpui/remote"),
-            }));
-        }
-    });
-}
-
-/// Sheprd's program `name`, in the first of `folders` that has it.
-fn beside(folders: &[PathBuf], name: &str) -> Option<PathBuf> {
-    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    let mut found = folders.iter().map(|folder| folder.join(&name));
-    found.find(|program| program.is_file())
-}
-
 /// Where Sheprd's programs may be: beside its chat program, in an installed
 /// app, then on the search path.
 fn programs(program: Option<&Path>, path: &OsStr) -> Vec<PathBuf> {
@@ -227,30 +151,6 @@ fn programs(program: Option<&Path>, path: &OsStr) -> Vec<PathBuf> {
         .filter_map(|program| program.parent().map(Path::to_owned))
         .chain(std::env::split_paths(path))
         .collect()
-}
-
-/// The address of the route to host `id` that Sheprd uses now, when it runs.
-/// The one saved may be a network the user is not on.
-fn route(programs: &[PathBuf], id: &str) -> Option<String> {
-    let sheprd = beside(programs, "sheprd")?;
-    let bounds = Bounds {
-        deadline: Instant::now() + ROUTES,
-        keep: MAX_AGENTS,
-        cancelled: &|| false,
-    };
-    let said = bounded::output(
-        Command::new(sheprd).args(["host", "list", "--json"]),
-        &bounds,
-    );
-    route_in(&serde_json::from_slice(&said.ok()?).ok()?, id)
-}
-
-fn route_in(listed: &Value, id: &str) -> Option<String> {
-    let listed = listed.as_array()?.iter();
-    let name = format!("ssh:{id}");
-    let mut found = listed.filter(|host| host.get("id").and_then(Value::as_str) == Some(&name));
-    let target = found.next()?.get("route")?.get("target")?.as_str()?;
-    (!target.is_empty()).then(|| target.to_owned())
 }
 
 /// Reads which computers there are, and asks the one `which` names for its
@@ -342,21 +242,9 @@ mod tests {
         assert_eq!(hosts.name("box").as_deref(), Some("The box"));
         assert_eq!(hosts.name("bare").as_deref(), Some("bare"));
         assert_eq!(hosts.known.len(), 2, "{:?}", hosts.known);
-        let reach = Reach::Command(vec!["ssh".to_owned(), "box".to_owned()]);
-        assert_eq!(hosts.machine("box").unwrap().reach, reach);
+        let command = vec!["ssh".to_owned(), "box".to_owned()];
+        let machine = Machine::by_command("box", "The box", command);
+        assert_eq!(hosts.machine("box").unwrap(), machine);
         assert_eq!(hosts.machine("other"), Err(Fault::Unknown));
-    }
-
-    #[test]
-    fn a_host_is_reached_the_way_sheprd_reaches_it() {
-        let listed = json!([
-            { "id": "local", "status": "online" },
-            { "id": "ssh:abc", "route": { "kind": "relay", "target": "me@abc.sheprd.invalid" } },
-            { "id": "ssh:def", "route": {} },
-        ]);
-        let route = |id| route_in(&listed, id);
-        assert_eq!(route("abc").as_deref(), Some("me@abc.sheprd.invalid"));
-        assert_eq!(route("def"), None);
-        assert_eq!(route("local"), None);
     }
 }
