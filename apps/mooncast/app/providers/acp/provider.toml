@@ -23,6 +23,6 @@ thinking        = { type = "disabled" }
 
 # The MCP servers set up in Sheprd, the ones the launcher's own tools are from.
 [settings.session.shell.claude.claudeCode.options.mcpServers.sheprd]
-args    = ["gateway", "mcp"]
+args    = ["mcp", "gateway"]
 command = "/Applications/Sheprd.app/Contents/MacOS/sheprd"
 type    = "stdio"

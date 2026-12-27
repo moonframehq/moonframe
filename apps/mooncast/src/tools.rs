@@ -280,6 +280,9 @@ impl Tools {
     }
 }
 
+/// Sheprd's command for all its MCP servers, in this order.
+const GATEWAY: [&str; 2] = ["mcp", "gateway"];
+
 /// What to start: `[settings] command`, else Sheprd's gateway if it is here.
 fn command(settings: &Value) -> Option<(PathBuf, Vec<String>)> {
     if let Some(words) = settings["command"].as_array() {
@@ -295,7 +298,7 @@ fn command(settings: &Value) -> Option<(PathBuf, Vec<String>)> {
     } else {
         on_path("sheprd")
     }?;
-    Some((program, vec!["mcp".to_owned(), "gateway".to_owned()]))
+    Some((program, GATEWAY.map(str::to_owned).to_vec()))
 }
 
 /// The program `name` in one of the folders of `PATH`.
@@ -343,6 +346,13 @@ mod tests {
         ]});
         assert_eq!(said(&result), "Two issues\n\n[image]");
         assert_eq!(said(&json!({ "content": [] })), "Done.");
+    }
+
+    /// A formatter once sorted the agent's words, and it lost every tool.
+    #[test]
+    fn the_agent_starts_the_same_gateway() {
+        let provider = include_str!("../app/providers/acp/provider.toml");
+        assert!(provider.contains(&format!("{GATEWAY:?}")));
     }
 
     #[test]
