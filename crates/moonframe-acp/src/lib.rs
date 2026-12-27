@@ -52,6 +52,7 @@ mod keeper;
 mod launch;
 mod place;
 mod run;
+mod session;
 mod tree;
 mod verify;
 mod within;
@@ -129,6 +130,8 @@ pub struct Acp {
     allow: Vec<(String, Allow)>,
     /// What each mod's `within` runs may change (`[settings] within`).
     within: Vec<(String, Vec<String>)>,
+    /// What each mod's sessions open with (`[settings] session`).
+    sessions: session::Sessions,
     /// The agent a start without `agent` gets (`[settings] agent`).
     default_agent: String,
     /// Where agents work.
@@ -169,6 +172,7 @@ impl Native for Acp {
             .filter_map(|(name, level)| Some((name.clone(), Allow::parse(level.as_str()?)?)))
             .collect();
         self.within = within::settings(&settings);
+        self.sessions = session::Sessions::from_settings(&settings);
         self.default_agent = settings
             .get("agent")
             .and_then(Value::as_str)
@@ -597,8 +601,11 @@ impl Acp {
         // adopted, a new one starts under that id. Tailor runs never adopt a
         // warm agent so MCP servers and session model checks stay isolated.
         let now = now();
+        let meta = self
+            .sessions
+            .of(moonframe_providers::owner(from), agent.name);
         let id = (!is_tailor)
-            .then(|| self.warm_id(agent, &cwd))
+            .then(|| self.warm_id(agent, &cwd, meta.as_ref()))
             .flatten()
             .unwrap_or_else(|| {
                 self.serial += 1;
@@ -666,6 +673,7 @@ impl Acp {
                 ..self.scope(&cwd, on_app)
             },
             cwd: cwd.clone(),
+            meta,
             installed: self.installed.clone(),
             now,
         };

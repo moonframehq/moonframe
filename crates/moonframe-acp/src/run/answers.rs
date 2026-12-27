@@ -103,6 +103,21 @@ pub(super) fn named<T: serde::de::DeserializeOwned + Default>(word: Option<&Valu
         .unwrap_or_default()
 }
 
+/// The most characters of a tool's input a question shows.
+const INPUT: usize = 2000;
+
+/// A tool's input as a question shows it; one cut short says so.
+pub(super) fn shown(input: Option<&Value>) -> Option<String> {
+    let input = input.filter(|input| !input.is_null())?;
+    let text = serde_json::to_string_pretty(input).ok()?;
+    let more = text.chars().count().saturating_sub(INPUT);
+    if more == 0 {
+        return Some(text);
+    }
+    let start: String = text.chars().take(INPUT).collect();
+    Some(format!("{start}\n… and {more} more characters"))
+}
+
 #[cfg(test)]
 mod tests {
     use {super::*, serde_json::json};
@@ -142,5 +157,16 @@ mod tests {
         assert_eq!(model_name(&grouped).as_deref(), Some("x"));
         assert_eq!(model_name(&json!({})), None);
         assert!(agent_info(&json!({ "agentInfo": { "name": "" } })).is_none());
+    }
+
+    #[test]
+    fn a_question_shows_the_input_and_says_when_it_is_cut() {
+        assert_eq!(
+            shown(Some(&json!({ "q": 1 }))).as_deref(),
+            Some("{\n  \"q\": 1\n}")
+        );
+        assert_eq!(shown(None), None);
+        let long = shown(Some(&json!("x".repeat(3000)))).unwrap_or_default();
+        assert!(long.ends_with("more characters"), "{long}");
     }
 }

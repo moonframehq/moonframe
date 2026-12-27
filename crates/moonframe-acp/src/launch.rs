@@ -97,11 +97,16 @@ impl Acp {
     /// The id of the warm agent's run, if it fits a run of `agent` in
     /// `cwd`: left in place, so its replies still find it while the run is
     /// prepared.
-    pub(crate) fn warm_id(&self, agent: &Agent, cwd: &Path) -> Option<String> {
+    pub(crate) fn warm_id(
+        &self,
+        agent: &Agent,
+        cwd: &Path,
+        meta: Option<&Value>,
+    ) -> Option<String> {
         lock(&self.state)
             .warm
             .as_ref()
-            .filter(|run| fits(run, agent, cwd))
+            .filter(|run| fits(run, agent, cwd, meta))
             .map(|run| run.id.clone())
     }
 
@@ -110,7 +115,10 @@ impl Acp {
     /// `start` back to launch an agent for.
     pub(crate) fn adopt_warm(&self, start: Start) -> Option<Start> {
         let mut state = lock(&self.state);
-        let Some(mut run) = state.warm.take_if(|run| fits(run, start.agent, &start.cwd)) else {
+        let Some(mut run) = state
+            .warm
+            .take_if(|run| fits(run, start.agent, &start.cwd, start.meta.as_ref()))
+        else {
             return Some(start);
         };
         run.adopt(start);
@@ -132,12 +140,13 @@ impl Acp {
             return;
         };
         let cwd = self.cwd.clone();
+        let meta = self
+            .sessions
+            .of(moonframe_providers::owner(from), agent.name);
         {
             let mut state = lock(&self.state);
-            let fits = state.warm.as_ref().is_some_and(|run| {
-                run.agent.name == agent.name && *run.cwd() == cwd && !run.status.finished()
-            });
-            if fits {
+            let warm = state.warm.as_ref();
+            if warm.is_some_and(|run| fits(run, agent, &cwd, meta.as_ref())) {
                 return;
             }
             if let Some(mut stale) = state.warm.take() {
@@ -153,7 +162,7 @@ impl Acp {
         // the run they work for) opens before the run comes.
         self.serial += 1;
         let run = Run::new(
-            waiting(agent, cwd, crate::run_id(self.serial)),
+            waiting(agent, cwd, meta, crate::run_id(self.serial)),
             Some(host.clone()),
         );
         if let Err(error) = self.launch(run, &program, &args, true) {
@@ -174,14 +183,15 @@ impl Acp {
     }
 }
 
-/// Whether the warm agent `run` can take a run of `agent` in `cwd`.
-fn fits(run: &Run, agent: &Agent, cwd: &Path) -> bool {
-    run.agent.name == agent.name && run.cwd() == cwd && !run.status.finished()
+/// Whether the warm agent `run` can take a run of `agent` in `cwd` whose
+/// session opens with `meta`.
+fn fits(run: &Run, agent: &Agent, cwd: &Path, meta: Option<&Value>) -> bool {
+    run.agent.name == agent.name && run.cwd() == cwd && run.meta() == meta && !run.status.finished()
 }
 
 /// A run with no prompt yet, for a warm agent: the run that takes it
 /// keeps `id`.
-fn waiting(agent: &'static Agent, cwd: PathBuf, id: String) -> Start {
+fn waiting(agent: &'static Agent, cwd: PathBuf, meta: Option<Value>, id: String) -> Start {
     Start {
         id,
         owner: String::new(),
@@ -194,6 +204,7 @@ fn waiting(agent: &'static Agent, cwd: PathBuf, id: String) -> Start {
         expected_model: None,
         scope: crate::Scope::default(),
         cwd,
+        meta,
         installed: None,
         now: now(),
     }
