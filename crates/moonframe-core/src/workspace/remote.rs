@@ -85,17 +85,24 @@ impl Workspace {
         // A part that loads for this draw asks nothing of the app either.
         let before = std::mem::replace(&mut self.remote.acting, Acting::Yes);
         let view = self.draw_for(name, screen);
+        if view.is_err() {
+            // What loaded before it failed is heard now too, not later.
+            self.settle();
+        }
         self.remote.acting = before;
         view
     }
 
     fn draw_for(&mut self, name: &str, screen: &RemoteScreen) -> Result<RemoteView, Error> {
-        self.activate(name);
+        // Drawn again once settled: what `init` sent is delivered here, and
+        // not after, as if the computer had asked for it.
+        let mut loaded = self.activate(name);
         // What it mounts first loads and hears its topics, and may mount
         // more, so the whole is drawn again until nothing is new.
         for _ in 0..MAX_MOUNTS {
             let mut parts = Parts::default();
-            let missing = self.remote_parts(name, screen, &mut parts)?;
+            let missing =
+                self.remote_parts(name, screen, &mut parts)? | std::mem::take(&mut loaded);
             self.remote.parts.insert(name.to_owned(), parts.instances);
             if !missing {
                 let mut budget = Budget::default();
@@ -215,7 +222,7 @@ impl Workspace {
             for mounted in drawn.mounts {
                 match mounted {
                     Mounts::Mod(name) => {
-                        self.activate(&name);
+                        missing |= self.activate(&name);
                         queue.push((name, None));
                     },
                     Mounts::Instance(instance) => {

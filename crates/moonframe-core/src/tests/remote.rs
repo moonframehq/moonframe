@@ -425,6 +425,38 @@ fn a_part_that_loads_for_another_screen_asks_nothing_of_the_app() {
     assert!(ws.take_requests().is_empty());
 }
 
+#[test]
+fn a_dormant_mod_another_screen_wakes_asks_nothing_of_the_app_later() {
+    let quits = r#"return mod {
+        init = function() return {}, { { to = "app:command", msg = "quit" } } end,
+        view = function() return ui.text "awake" end,
+    }"#;
+    let shows = r#"return mod { view = function() return ui.mount "pages:quits" end }"#;
+    let fails = r#"return mod { view = function() error("no") end }"#;
+    let dir = app(&[]);
+    write(dir.path(), "main.luau", SHELL_MOD);
+    let entries = crate::entries::Entries::default();
+    let policy = crate::entries::RootPolicy::default();
+    entries.add_root("pages", dir.path(), policy).unwrap();
+    let all = [("quits", quits), ("shows", shows), ("fails", fails)];
+    entries.set_on_mount(all.map(|(name, _)| format!("pages:{name}")));
+    for (name, code) in all {
+        write(dir.path(), &format!("{name}/main.luau"), code);
+        let path = dir.path().join(name);
+        entries.add_entry("pages", name, path).unwrap();
+    }
+    let roots = entries.apply(dir.path().into());
+    let mut ws = Workspace::open_for_window(roots, false, None, Default::default());
+    assert!(ws.take_requests().is_empty(), "it sleeps");
+    assert!(ws.remote_view("pages:fails", &phone()).is_err());
+    let view = ws.remote_view("pages:shows", &phone()).unwrap();
+    assert_eq!(texts(&view.tree), ["awake"]);
+    // The computer goes on, and hears nothing of it.
+    ws.set_host("rows", Data::from("news"));
+    ws.send("shell", "shell", "anything".into());
+    assert!(ws.take_requests().is_empty());
+}
+
 /// `cargo test --release -p moonframe-core --lib tests::remote::bench -- --ignored --nocapture`
 #[test]
 #[ignore = "a timing, run by hand"]
