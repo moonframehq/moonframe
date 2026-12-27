@@ -17,7 +17,7 @@ use {
             Mutex,
             atomic::{AtomicUsize, Ordering},
         },
-        time::UNIX_EPOCH,
+        time::{SystemTime, UNIX_EPOCH},
     },
 };
 
@@ -85,7 +85,7 @@ pub(crate) struct Session {
 pub(crate) struct Log {
     pub(crate) app: App,
     pub(crate) session: Session,
-    changed: i64,
+    state: Option<State>,
     read: u64,
 }
 
@@ -97,12 +97,15 @@ pub(crate) struct Logs {
     logs: HashMap<PathBuf, Log>,
 }
 
+/// When a file was written last, and its length: two lines may come within one
+/// tick of its clock.
+pub(crate) type State = (SystemTime, u64);
+
 /// A log that is there.
 pub(crate) struct Found {
     pub(crate) app: App,
     pub(crate) path: PathBuf,
-    pub(crate) changed: i64,
-    size: u64,
+    pub(crate) state: State,
 }
 
 impl Logs {
@@ -144,7 +147,7 @@ impl Logs {
         claude::find(&self.claude, from, &mut found);
         codex::find(&self.codex, from, &mut found);
         pi::find(&self.pi, from, &mut found);
-        found.sort_by_key(|one| std::cmp::Reverse(one.size));
+        found.sort_by_key(|one| std::cmp::Reverse(one.state.1));
         found
     }
 
@@ -154,19 +157,22 @@ impl Logs {
         let mut before = std::mem::take(&mut self.logs);
         let mut work = Vec::new();
         for Found {
-            app, path, changed, ..
+            app, path, state, ..
         } in self.find(from)
         {
             let log = before.remove(&path).unwrap_or_else(|| Log {
                 app,
                 session: Session::default(),
-                changed: i64::MIN,
+                state: None,
                 read: 0,
             });
-            if log.changed == changed {
+            if log.state == Some(state) {
                 self.logs.insert(path, log);
             } else {
-                work.push((path, Log { changed, ..log }));
+                work.push((path, Log {
+                    state: Some(state),
+                    ..log
+                }));
             }
         }
         self.logs
@@ -257,9 +263,10 @@ fn add(app: App, dir: &Path, from: i64, found: &mut Vec<Found>) {
         let Some(about) = fs::metadata(&path).ok().filter(fs::Metadata::is_file) else {
             continue;
         };
-        let modified = about.modified().ok();
-        let Some(changed) = modified
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        let Ok(modified) = about.modified() else {
+            continue;
+        };
+        let Some(changed) = (modified.duration_since(UNIX_EPOCH).ok())
             .and_then(|at| i64::try_from(at.as_millis()).ok())
         else {
             continue;
@@ -268,8 +275,7 @@ fn add(app: App, dir: &Path, from: i64, found: &mut Vec<Found>) {
             found.push(Found {
                 app,
                 path,
-                changed,
-                size: about.len(),
+                state: (modified, about.len()),
             });
         }
     }

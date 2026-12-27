@@ -3,7 +3,7 @@
 //! no words has none read.
 
 use {
-    crate::logs::{App, Found, Logs, lines, side_by_side},
+    crate::logs::{App, Found, Logs, State, lines, side_by_side},
     moonkit_agent_talk::{self as talk, Event, Reader, Talk, Transcript},
     serde::Serialize,
     std::{
@@ -22,7 +22,7 @@ const AFRESH: i64 = 86_400_000;
 /// One log, read on from where it was left.
 struct Heard {
     reader: Reader,
-    changed: i64,
+    state: Option<State>,
     read: u64,
 }
 
@@ -55,7 +55,7 @@ impl Said {
         let mut before = std::mem::take(&mut self.logs);
         let mut work = Vec::new();
         for Found {
-            app, path, changed, ..
+            app, path, state, ..
         } in logs.find(from)
         {
             let app = match app {
@@ -66,14 +66,14 @@ impl Said {
             };
             let mut heard = before.remove(&path).unwrap_or_else(|| Heard {
                 reader: Reader::new(app),
-                changed: i64::MIN,
+                state: None,
                 read: 0,
             });
-            if heard.changed == changed {
+            if heard.state == Some(state) {
                 self.logs.insert(path, heard);
                 continue;
             }
-            heard.changed = changed;
+            heard.state = Some(state);
             work.push((path, heard, app, Vec::new()));
         }
         // One too old by now is read whole if it goes on: what it said is
@@ -222,14 +222,17 @@ mod tests {
         let next = line(1, "b", "assistant", "Yes.");
         fs::write(&log, first.clone() + &next[..40]).unwrap();
         let mut said = Said::default();
+        let tick = fs::metadata(&log).unwrap().modified().unwrap();
+        let same_tick = || {
+            let file = fs::File::options().write(true).open(&log).unwrap();
+            file.set_modified(tick).unwrap();
+        };
         // The files are of today, whatever their lines say.
         let now = AT + 3_600_000;
         assert_eq!(words(&said.write(&mut logs, now, 1)), ["Is it done?"]);
         fs::write(&log, first.clone() + &next).unwrap();
         // Two writes may fall in one tick of the file's clock.
-        for heard in said.logs.values_mut() {
-            heard.changed = i64::MIN;
-        }
+        same_tick();
         let told = said.write(&mut logs, now, 1);
         assert_eq!(words(&told), ["Is it done?", "Yes."]);
         assert_eq!(told.messages, 2);
@@ -241,9 +244,7 @@ mod tests {
         assert_eq!(written["agents"][0]["name"], "Is it done?");
         // Written anew, it is read anew, and says nothing twice.
         fs::write(&log, &first).unwrap();
-        for heard in said.logs.values_mut() {
-            heard.changed = i64::MIN;
-        }
+        same_tick();
         assert_eq!(said.write(&mut logs, now, 1).messages, 2);
         // Two days on it is no longer of the last day.
         let later = said.write(&mut logs, now + 2 * 86_400_000, 1);
