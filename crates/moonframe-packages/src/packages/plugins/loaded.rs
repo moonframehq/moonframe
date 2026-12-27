@@ -3,7 +3,7 @@
 
 use {
     super::{
-        super::{DIR, List, replaced::REPLACES_FILE},
+        super::{DIR, List, replaced::REPLACES_FILE, unasked::UNASKED_FILE},
         rules::{self, Rules},
     },
     moonframe_providers::CAPABILITIES_FILE,
@@ -245,9 +245,12 @@ impl Loaded {
     }
 }
 
-/// Whether the user's file `name` says what packages may do.
+/// The user's files that say what packages may do.
+const RULES: [&str; 3] = [CAPABILITIES_FILE, REPLACES_FILE, UNASKED_FILE];
+
+/// Whether the user's file `name` is one of [`RULES`].
 fn is_rules(name: &str) -> bool {
-    [CAPABILITIES_FILE, REPLACES_FILE].contains(&name)
+    RULES.contains(&name)
 }
 
 /// The folders of what the app loads.
@@ -255,8 +258,8 @@ const FOLDERS: [&str; 3] = ["components", "mods", "providers"];
 
 /// What the user's folder holds that runs, or says what may.
 fn own_code(own: &Path) -> Result<Vec<String>, String> {
-    let files = ["main.luau", "style.luau", CAPABILITIES_FILE, REPLACES_FILE];
-    let mut names: Vec<String> = (files.into_iter())
+    let files = ["main.luau", "style.luau"].into_iter().chain(RULES);
+    let mut names: Vec<String> = files
         .filter(|name| own.join(name).exists())
         .map(str::to_owned)
         .collect();
