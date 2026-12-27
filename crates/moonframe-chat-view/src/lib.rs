@@ -45,7 +45,7 @@ pub use {
         PlanItem, PlanView, QuestionAsked, QuestionChoice, QueuedView, UsageView, controls,
         never_asks,
     },
-    rows::{DiagramRef, FileChange, QuestionView, Row, ToolGroup, ToolItem, ToolView},
+    rows::{DiagramRef, FileChange, Page, QuestionView, Row, ToolGroup, ToolItem, ToolView, page},
     session::{AgentChoice, PullRequestView},
     subagents::{
         StepView, SubagentSteps, SubagentView, steps as subagent_steps, stop as stop_subagents,
@@ -82,7 +82,8 @@ pub fn unframe(text: &str) -> (Option<&str>, &str) {
 /// How much a prepared view holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
-    /// Rows kept, from the end; `hidden` counts the others.
+    /// The most rows kept, from the end; `hidden` counts the others. Where
+    /// there are more, up to a quarter fewer are.
     pub rows: usize,
     /// Bytes of an answer or a thought kept, from its end: the end is what
     /// is being read as it streams.
