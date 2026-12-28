@@ -276,9 +276,7 @@ impl Chats {
         let cwd = self.channels.cwd.clone().unwrap_or_default();
         let mut start = json!({ "start": "", "cwd": cwd });
         let agent = self.ask(&start, "start")?.agent;
-        if let Some(mode) = offers::asking_mode(&agent, &lock(&self.state).offers) {
-            start["mode"] = json!(mode);
-        }
+        offers::ask_first(&mut start, &agent, &lock(&self.state).offers);
         start["start"] = json!(agent);
         let started = self.start_chat(host, OWNER, &start)?;
         let id = started["chat"].as_str().unwrap_or_default().to_owned();

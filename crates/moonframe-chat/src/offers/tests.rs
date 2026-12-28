@@ -153,3 +153,49 @@ fn a_started_program_is_given_the_picked_settings() {
     );
     assert_eq!(given, [given[0], given[0], "[]"]);
 }
+
+#[test]
+fn a_chat_nobody_picked_a_mode_for_is_one_that_asks() {
+    let start = |offers: &Value, agent: &str| {
+        let mut start = json!({ "start": agent });
+        ask_first(&mut start, agent, &parse(&offers.to_string()));
+        (start["mode"].clone(), start["settings"].clone())
+    };
+    // One that has them as a setting, last left in what never asks.
+    let codex = |choices: &[&str], current: &str, picked: &str| {
+        let mode = json!({ "id": "access", "value": { "type": "choice", "id": picked } });
+        json!({ "agents": [{
+            "agent": "codex",
+            "options": [select("access", "mode", choices, current)],
+            "picked": { "agent": "codex", "options": [mode] },
+        }] })
+    };
+    let all = ["full-access", "read-only", "auto"];
+    let setting = |id: &str| (Value::Null, json!({ "access": id }));
+    let offers = codex(&all, "full-access", "full-access");
+    assert_eq!(start(&offers, "codex"), setting("read-only"));
+    assert_eq!(
+        start(&codex(&all, "read-only", "auto"), "codex"),
+        setting("auto")
+    );
+    // It is what the program is given, in place of the last pick.
+    let given = json!({ "settings": { "access": "read-only" } });
+    let given = settings(&given, "codex", &parse(&offers.to_string())).unwrap();
+    let given = given.unwrap();
+    assert!(
+        given.contains("read-only") && !given.contains("full-access"),
+        "{given}"
+    );
+    // None asks: the chat then says so itself.
+    let free = codex(&["yolo"], "yolo", "yolo");
+    assert_eq!(start(&free, "codex"), (Value::Null, Value::Null));
+
+    let modes = json!({ "agents": [{ "agent": "pi", "modes": {
+        "available": [{ "id": "yolo", "name": "Yolo" }, { "id": "ask", "name": "Ask" }],
+        "current": "yolo",
+    } }] });
+    assert_eq!(start(&modes, "pi"), (json!("ask"), Value::Null));
+    let none = json!({ "agents": [] });
+    assert_eq!(start(&none, "claude"), (json!("default"), Value::Null));
+    assert_eq!(start(&none, "codex"), (Value::Null, Value::Null));
+}

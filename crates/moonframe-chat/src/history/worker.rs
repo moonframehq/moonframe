@@ -551,11 +551,13 @@ impl Worker {
     }
 
     /// Loads the chat `id` among the others, with what was said in it.
-    fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
+    pub(super) fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
-                hosts.id, hosts.name
-             FROM chats LEFT JOIN hosts ON hosts.chat = n WHERE chats.id = ?",
+                hosts.id, hosts.name, unbriefed.chat IS NOT NULL
+             FROM chats LEFT JOIN hosts ON hosts.chat = n
+                LEFT JOIN unbriefed ON unbriefed.chat = n
+             WHERE chats.id = ?",
             [id],
             |row| {
                 let why = if row.get(7)? {
@@ -567,6 +569,7 @@ impl Worker {
                 chat.created = time(row.get(4)?);
                 chat.session = row.get(5)?;
                 chat.favorite = row.get(6)?;
+                chat.unbriefed = row.get(11)?;
                 chat.phase = Phase::Ended(why.to_owned());
                 chat.past.title = row.get(8)?;
                 let host: (Option<String>, Option<String>) = (row.get(9)?, row.get(10)?);

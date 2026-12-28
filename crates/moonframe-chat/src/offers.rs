@@ -121,24 +121,45 @@ fn offer(listed: &Value) -> Option<Offer> {
     })
 }
 
-/// The mode a chat with `agent` starts in when nobody is there to pick one:
-/// that in which it asks, else the user's own, unless it is one that never does.
-pub(crate) fn asking_mode(agent: &str, offers: &[Offer]) -> Option<String> {
-    let modes = offers
-        .iter()
-        .find(|offer| offer.agent == agent)
-        .and_then(|offer| offer.modes.as_ref());
-    // Claude's is known before it ever ran.
-    let Some(modes) = modes else {
-        return (agent == "claude").then(|| "default".to_owned());
+/// Has `start` open a chat with `agent` in a mode in which it asks, as nobody
+/// is there to pick one: its default, else the user's own, unless that is one
+/// that never does. Agents have their modes as such, or as a setting.
+pub(crate) fn ask_first(start: &mut Value, agent: &str, offers: &[Offer]) {
+    let asking = |ids: &[&str], own: &str| {
+        let asks = |id: &&str| !moonframe_chat_view::is_free(id);
+        let default = ids.iter().copied().find(|id| *id == "default");
+        default
+            .or_else(|| Some(own).filter(asks))
+            .or_else(|| ids.iter().copied().find(asks))
+            .map(str::to_owned)
     };
-    let asks = |id: &&str| !moonframe_chat_view::is_free(id);
-    let ids = || modes.available.iter().map(|mode| mode.id.as_str());
-    ids()
-        .find(|id| *id == "default")
-        .or_else(|| Some(modes.current.as_str()).filter(asks))
-        .or_else(|| ids().find(asks))
-        .map(str::to_owned)
+    let offer = offers.iter().find(|offer| offer.agent == agent);
+    if let Some(modes) = offer.and_then(|offer| offer.modes.as_ref()) {
+        let ids: Vec<&str> = modes.available.iter().map(|mode| &*mode.id).collect();
+        if let Some(mode) = asking(&ids, &modes.current) {
+            start["mode"] = json!(mode);
+        }
+        return;
+    }
+    let setting = offer.and_then(|offer| {
+        let mut options = offer.options.iter();
+        let option = options.find(|option| option.category == OptionCategory::Mode)?;
+        let OptionKind::Select { choices, current } = &option.kind else {
+            return None;
+        };
+        let ids: Vec<&str> = choices.iter().map(|choice| &*choice.id).collect();
+        let own = match offer.picked(option) {
+            Some(OptionValue::Choice { id }) => id,
+            _ => current,
+        };
+        Some((option.id.clone(), asking(&ids, own)?))
+    });
+    if let Some((id, mode)) = setting {
+        start["settings"] = json!({ id: mode });
+    } else if agent == "claude" {
+        // Its modes are known before it ever ran.
+        start["mode"] = json!("default");
+    }
 }
 
 impl Offer {

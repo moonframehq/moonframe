@@ -110,6 +110,14 @@ CREATE TABLE IF NOT EXISTS hosts (
 );
 ";
 
+/// The chats that lack the app's brief (see `channel`), likewise no part of
+/// [`VERSION`].
+const UNBRIEFED: &str = "
+CREATE TABLE IF NOT EXISTS unbriefed (
+    chat INTEGER PRIMARY KEY REFERENCES chats (n) ON DELETE CASCADE
+);
+";
+
 /// What is kept of a chat beside its words.
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
@@ -125,6 +133,7 @@ pub(crate) struct Record {
     pub(super) asleep: bool,
     /// It is from before the history, which may lack what was said in it.
     pub(super) old: bool,
+    pub(super) unbriefed: bool,
 }
 
 impl Record {
@@ -140,6 +149,7 @@ impl Record {
             favorite: chat.favorite,
             asleep: matches!(&chat.phase, crate::Phase::Ended(why) if why == crate::wake::ASLEEP),
             old: chat.past.old,
+            unbriefed: chat.unbriefed,
         }
     }
 }
@@ -180,6 +190,7 @@ impl Db {
             change.commit()?;
         }
         sqlite.execute_batch(HOSTS)?;
+        sqlite.execute_batch(UNBRIEFED)?;
         Ok(Self { sqlite })
     }
 
@@ -266,6 +277,12 @@ impl Db {
                 params![record.id, id, name],
             )?;
         }
+        let brief = if record.unbriefed {
+            "INSERT OR IGNORE INTO unbriefed (chat) SELECT n FROM chats WHERE id = ?"
+        } else {
+            "DELETE FROM unbriefed WHERE chat = (SELECT n FROM chats WHERE id = ?)"
+        };
+        self.run(brief, [&record.id])?;
         Ok(changed > 0)
     }
 
