@@ -9,14 +9,19 @@ app you are in.
 
 - **Available** lists what you can install. A grey label says what a plugin
   reaches outside the app; one without it runs only inside the app. Its
-  author's name opens its repository.
+  author's name opens its repository. One that comes with the app also says
+  what it is made of, such as Luau and Wasm, and how big it is.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
   removed. Neither can a plugin that comes with the app turned on, such as
   [Memories](../examples/plugins/memories) in Simple: turn it off instead.
-  Each says how much disk space it takes: its own files, and the data its
-  providers and web pages keep. Notes you keep in a folder of your own, and what
-  the app builds a provider into, are not counted.
+  Each says what it is made of, how big its own files are, and how much data its
+  providers and web pages keep. `built-in Rust` is a provider the app already
+  has, and `program` a command it runs; neither the app's own code nor what a
+  command installs is counted. Nor are notes you keep in a folder of your own,
+  git's files, and what the app builds a provider into.
+- Each heading says how many plugins are under it and how big they are together,
+  once the size of every one is known.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the
