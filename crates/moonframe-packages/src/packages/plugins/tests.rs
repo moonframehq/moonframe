@@ -130,7 +130,7 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
         source,
         false,
         &|asks| {
-            *asked.borrow_mut() = asks;
+            *asked.borrow_mut() = asks.iter().map(ToString::to_string).collect();
             false
         },
         &ANY,
@@ -177,7 +177,7 @@ fn a_plugin_that_takes_a_bundled_app_s_trusted_mod_asks() {
         repo.to_str().unwrap(),
         false,
         &|asks| {
-            *asked.borrow_mut() = asks;
+            *asked.borrow_mut() = asks.iter().map(ToString::to_string).collect();
             false
         },
         &ANY,
@@ -265,7 +265,7 @@ fn what_the_app_requires_stays() {
     write(&app, "kit/mods/kit/main.luau", MOD);
     let extra = dir.path().join("extra");
     write(&extra, "mods/extra/main.luau", MOD);
-    let yes = |_: &Contents| Ok(());
+    let yes = |_: &crate::packages::Contents| Ok(());
     link(&own, app.to_str().unwrap(), &yes).unwrap();
     link_shipped(&own, app.join("kit").to_str().unwrap(), &yes).unwrap();
     link(&own, extra.to_str().unwrap(), &yes).unwrap();

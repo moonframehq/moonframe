@@ -1,0 +1,6 @@
+# What a bug report says of the app and this computer, as `app.about =
+# { app, moonframe, system? }`: the versions, and the system, its processor and
+# memory in a line. No name, account, address or path is in it.
+# A native provider: Rust built into the app (moonframe-providers' `about`).
+# It is read once, as a mod first reads it, and then nothing of it runs.
+kind = "native"

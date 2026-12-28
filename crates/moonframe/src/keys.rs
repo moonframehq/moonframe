@@ -42,6 +42,10 @@ fn pressed(keystroke: &Keystroke) -> Pressed<'_> {
 pub(crate) fn intercept(cx: &mut Context<MoonframeApp>) -> Subscription {
     let app = cx.entity().downgrade();
     cx.intercept_keystrokes(move |event, window, cx| {
+        // A question of the host's own over the window hears its keys itself.
+        if window.has_active_prompt() {
+            return;
+        }
         if event.keystroke.key == "escape" && cx.has_active_drag() {
             crate::render::cancel_carry();
             if cx.stop_active_drag(window) {
