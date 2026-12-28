@@ -42,7 +42,7 @@ use {
 };
 
 #[cfg(unix)]
-pub use transport::connect;
+pub use {clock::upcoming, transport::connect};
 
 #[cfg(unix)]
 fn id() -> String {

@@ -65,6 +65,20 @@ pub(super) fn next(plan: &V, now: i64) -> Result<Option<i64>> {
     Ok(next.map(UnixMillis::as_secs))
 }
 
+/// When a plan's trigger runs from `first` (its next run) up to `until`, both
+/// in seconds, for a calendar of what is to come. At most `limit` of them.
+pub fn upcoming(plan: &V, first: i64, until: i64, limit: usize) -> Result<Vec<i64>> {
+    let trigger = trigger(plan)?;
+    let rest = trigger
+        .upcoming(UnixMillis::from_secs(first))
+        .map(UnixMillis::as_secs);
+    Ok(std::iter::once(first)
+        .chain(rest)
+        .take_while(|&t| t < until)
+        .take(limit)
+        .collect())
+}
+
 /// Where an active job stands. A run starts and ends in one transaction, so
 /// a stored job is never running.
 pub(super) fn timing(job: &V) -> Timing {
@@ -136,6 +150,18 @@ mod tests {
                 "{now}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_to_come_starts_at_the_next_run() -> Result<()> {
+        let hourly = json!({"trigger":{"kind":"every","seconds":3600}});
+        assert_eq!(upcoming(&hourly, 100, 7300, 9)?, [100, 3700]);
+        assert_eq!(upcoming(&hourly, 100, 1_000_000, 2)?, [100, 3700]);
+        assert!(upcoming(&hourly, 100, 100, 9)?.is_empty());
+        let once = json!({"trigger":{"kind":"at","at":"2026-12-28T17:00:00Z"}});
+        let at = instant("2026-12-28T17:00:00Z")?;
+        assert_eq!(upcoming(&once, at, at + 86400, 9)?, [at]);
         Ok(())
     }
 
