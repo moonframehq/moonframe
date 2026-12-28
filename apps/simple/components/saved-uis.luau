@@ -104,7 +104,9 @@ return component {
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		state.problem = nil
-		if msg == "close" then
+		-- A field names its message beside what is typed.
+		local kind = if type(msg) == "table" then msg.msg else msg
+		if kind == "close" then
 			state.menu = nil
 			state.naming = nil
 			state.choosing = false
@@ -114,14 +116,14 @@ return component {
 			state.focus = true
 		elseif msg == "rail" then
 			return state, { { to = "parent", msg = "rail" } }
-		elseif msg == "escape" then
+		elseif kind == "escape" then
 			if state.query == "" then
 				return state, { { to = "parent", msg = "escape" } }
 			end
 			state.query = ""
-		elseif msg == "left" or (type(msg) == "table" and msg.msg == "left") then
+		elseif kind == "left" then
 			state.focus = false
-		elseif msg == "rename" or (type(msg) == "table" and msg.msg == "rename") then
+		elseif kind == "rename" then
 			local id = state.naming
 			state.naming = nil
 			if id and string.match(state.name, "%S") then

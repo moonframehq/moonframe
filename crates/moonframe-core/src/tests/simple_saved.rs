@@ -453,6 +453,21 @@ fn deleting_a_custom_home_does_not_make_the_next_ui_with_its_number_home() {
 }
 
 #[test]
+fn escape_leaves_a_saved_ui_with_the_name_it_had() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "show-saved".into());
+    ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+    ws.send(SAVED, SAVED, map([("act", "rename".into())]));
+    let typed = |msg: &'static str| map([("msg", msg.into()), ("value", "Other".into())]);
+    for msg in ["name", "close", "rename"] {
+        ws.send(SAVED, SAVED, typed(msg));
+    }
+    let sent = settle(&mut ws);
+    assert!(sent.iter().all(|msg| msg.get("rename_ui").is_none()));
+}
+
+#[test]
 fn home_reads_recent_chats_only_while_visible_and_opens_the_one_picked() {
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());

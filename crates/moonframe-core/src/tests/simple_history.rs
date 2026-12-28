@@ -682,16 +682,24 @@ fn saved_uis_are_a_place_of_earlier_chats_with_a_search_of_their_own() {
     assert!(says(&ws, shelf, "When Simple opens"));
     assert!(says(&ws, LIST, "Favorites"));
     // The keys find in what shows; asked for, the chats come back.
-    ws.send(shelf, shelf, "left".into());
+    let typed = |msg: &'static str, value: &'static str| {
+        map([("msg", msg.into()), ("value", value.into())])
+    };
+    ws.send(shelf, shelf, typed("left", ""));
     ws.send(SHELL, SHELL, "find".into());
     let state = ws.slot(shelf).unwrap().state().unwrap().unwrap();
     assert_eq!(state.get("focus"), Some(&true.into()));
     ws.send(SHELL, SHELL, "show-chats".into());
     fine(&ws);
     assert!(ws.slot(shelf).is_none());
-    // The menu goes there from another place, and Escape leaves.
+    // The menu goes there from another place. Escape clears the search, then
+    // leaves.
     ws.send(SHELL, SHELL, "show-saved".into());
-    ws.send(shelf, shelf, "escape".into());
+    ws.send(shelf, shelf, typed("query", "map"));
+    ws.send(shelf, shelf, typed("escape", "map"));
+    let state = ws.slot(shelf).unwrap().state().unwrap().unwrap();
+    assert_eq!(state.get("query"), Some(&"".into()));
+    ws.send(shelf, shelf, typed("escape", ""));
     fine(&ws);
     assert!(ws.slot(LIST).is_none());
     ws.send(SHELL, SHELL, "show-saved".into());
