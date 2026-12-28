@@ -53,3 +53,13 @@ fn a_drop_inside_a_mark_goes_to_its_nearer_edge() {
         .collect();
     assert_eq!(lands, [0, 1, 1, 1, 5, 5, 5, 8, 8, 9]);
 }
+
+#[test]
+fn a_drop_inside_marks_that_overlap_splits_neither() {
+    // Together they are bytes 1 to 8; the third only touches them.
+    let input = read("marks = { { 4, 8 }, { 2, 6 }, { 9, 10 } }").unwrap();
+    let lands: Vec<usize> = (0..=10)
+        .map(|at| input.drop_offset("0123456789", at))
+        .collect();
+    assert_eq!(lands, [0, 1, 1, 1, 1, 8, 8, 8, 8, 8, 10]);
+}

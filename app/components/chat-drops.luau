@@ -7,15 +7,22 @@
 -- The most files one message takes.
 local MOST = 10
 
--- The marker of each of `files`, in their order.
+-- The marker of each of `files`, in their order, no two alike: a name that is
+-- taken is numbered, even when a file is really called `photo.png 2`.
 local function markers(files: { string }): { string }
-	local counts: { [string]: number } = {}
+	local taken: { [string]: boolean } = {}
 	local found: { string } = {}
 	for index, path in files do
 		local name = string.gsub(string.match(path, "([^/\\]+)[/\\]*$") or path, "%c", " ")
-		local count = (counts[name] or 0) + 1
-		counts[name] = count
-		found[index] = if count == 1 then `[{name}]` else `[{name} {count}]`
+		-- Without brackets of its own, no marker is found inside another.
+		name = string.gsub(string.gsub(name, "%[", "("), "%]", ")")
+		local marker, count = `[{name}]`, 1
+		while taken[marker] do
+			count += 1
+			marker = `[{name} {count}]`
+		end
+		taken[marker] = true
+		found[index] = marker
 	end
 	return found
 end
@@ -61,7 +68,8 @@ local function dropped(files: { string }, msg: any, field: string): any
 	return { to = "app:edit", msg = { field = field, insert = written(msg.value, msg.caret, files, held) } }
 end
 
--- `text` without `marker`, nor one of the two spaces that leaves together.
+-- `text` without `marker`, nor the space after it when a word would no longer
+-- come before that one.
 local function without(text: string, marker: string): string
 	local from = 1
 	while true do
@@ -70,7 +78,7 @@ local function without(text: string, marker: string): string
 			return text
 		end
 		local before, after = string.sub(text, 1, first - 1), string.sub(text, last + 1)
-		if string.sub(before, -1) == " " and string.sub(after, 1, 1) == " " then
+		if (before == "" or string.find(before, "%s$")) and string.sub(after, 1, 1) == " " then
 			after = string.sub(after, 2)
 		end
 		text, from = before .. after, #before + 1
@@ -104,11 +112,16 @@ end
 local function marks(text: string, files: { string }): { { number } }
 	local found: { { number } } = {}
 	for _, marker in markers(files) do
+		local length = utf8.len(marker) or #marker
+		-- Characters counted, up to the byte `from`: on from there each time,
+		-- as this runs with every key.
+		local counted, from = 0, 1
 		local first, last = string.find(text, marker, 1, true)
 		while first and last and #found < 256 do
-			local start = (utf8.len(text, 1, first - 1) or 0) + 1
-			table.insert(found, { start, start + (utf8.len(marker) or #marker) - 1 })
-			first, last = string.find(text, marker, last + 1, true)
+			counted += utf8.len(text, from, first - 1) or 0
+			table.insert(found, { counted + 1, counted + length })
+			counted, from = counted + length, last + 1
+			first, last = string.find(text, marker, from, true)
 		end
 	end
 	return found

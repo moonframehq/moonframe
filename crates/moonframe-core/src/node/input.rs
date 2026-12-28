@@ -188,21 +188,29 @@ impl Input {
     /// at the nearer edge of the mark it is inside, so what is written
     /// splits none.
     pub fn drop_offset(&self, text: &str, offset: usize) -> usize {
-        // Each on its own: two that touch have an edge between them.
-        for mark in &self.marks {
-            let ranges = text_marks::byte_ranges(text, std::slice::from_ref(mark));
-            for range in ranges.unwrap_or_default() {
-                if range.start < offset && offset < range.end {
-                    let nearer_end = range.end - offset < offset - range.start;
-                    return if nearer_end {
-                        range.end
-                    } else {
-                        range.start
-                    };
-                }
+        let mut ranges = text_marks::each_byte_range(text, &self.marks).unwrap_or_default();
+        ranges.sort_by_key(|range| range.start);
+        // Those that overlap are one, and two that only touch keep the edge
+        // between them. In order, so one that starts later than the offset
+        // can't reach it.
+        let mut around: Option<std::ops::Range<usize>> = None;
+        for range in ranges {
+            match &mut around {
+                Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+                Some(last) if offset < last.end => break,
+                _ => around = Some(range),
             }
         }
-        offset
+        match around {
+            Some(range) if range.start < offset && offset < range.end => {
+                if range.end - offset < offset - range.start {
+                    range.end
+                } else {
+                    range.start
+                }
+            },
+            _ => offset,
+        }
     }
 
     /// What the field sends for `msg` when its text is `value` with the

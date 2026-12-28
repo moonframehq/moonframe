@@ -109,3 +109,30 @@ fn marks_count_characters() {
 	return table.concat(shown, " ")"#;
     assert_eq!(run("/a/s.png,/b/s.png", body), "3-9 11-19");
 }
+
+#[test]
+fn no_two_files_share_a_marker() {
+    // The third file's own name is what the second was numbered as.
+    let files = "/a/s,/b/s,/c/s 2";
+    assert_eq!(
+        written(files, "", 0, "/a/s,/b/s,/c/s 2"),
+        "[s] [s 2] [s 2 2]|3"
+    );
+    let removed = |index: usize| {
+        run(
+            files,
+            &format!(r#"	return drops.remove(files, {index}, "[s] [s 2] [s 2 2]")"#),
+        )
+    };
+    assert_eq!(removed(1), "[s] [s 2]");
+    assert_eq!(removed(2), "[s] [s 2]");
+    assert_eq!(removed(3), "[s] [s 2] ");
+}
+
+#[test]
+fn no_marker_is_found_inside_another() {
+    assert_eq!(
+        written("", "", 0, "/a.png,/a.png]x.png,/x[a.png"),
+        "[a.png] [a.png)x.png] [x(a.png]|3"
+    );
+}
