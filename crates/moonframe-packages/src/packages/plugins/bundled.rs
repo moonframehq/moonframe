@@ -697,6 +697,7 @@ access = "Web requests to Open-Meteo"
             "Simple Threads",
             "Usage",
             "VMs",
+            "Voice",
             "Weather",
             "Worktrees",
         ]);
