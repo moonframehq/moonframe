@@ -204,11 +204,13 @@ fn gone<T: 'static>(waiting: &Waiting<T>, main: MainThreadMarker) {
 }
 
 /// Answers `done` with `error`, later, as a [`Page`] promises: for an app with
-/// no view to ask. Dropped off the main thread, where no page is.
+/// no view to ask. Off the main thread, where no page is and nothing may run
+/// later, it answers at once.
 pub fn refuse<T: 'static>(done: Done<T>, error: Error) {
-    if let Some(main) = MainThreadMarker::new() {
-        later(main, move || done(Err(error)));
-    }
+    let Some(main) = MainThreadMarker::new() else {
+        return done(Err(error));
+    };
+    later(main, move || done(Err(error)));
 }
 
 /// Runs `then` on a later turn of the main thread: whoever asked may be in the
@@ -267,4 +269,24 @@ fn failure(error: &NSError) -> Error {
             .unwrap_or_else(|| error.localizedDescription().to_string())
             .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_off_the_main_thread_is_heard() {
+        let refused = std::thread::spawn(|| {
+            let (tell, heard) = std::sync::mpsc::channel();
+            refuse::<()>(
+                Box::new(move |answer| {
+                    let _ = tell.send(answer);
+                }),
+                Error::Unsupported,
+            );
+            heard.try_recv()
+        });
+        assert!(matches!(refused.join(), Ok(Ok(Err(Error::Unsupported)))));
+    }
 }
