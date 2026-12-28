@@ -10,20 +10,22 @@
 mod capture;
 mod command;
 mod control;
+mod decode;
 mod geometry;
 // keep-sorted end
 
 pub(crate) use {
     capture::{Snapshot, Status},
     command::Target,
-    geometry::{NOTCH, placed},
+    geometry::{LINE, placed},
 };
 
 use {
     crate::app::MoonframeApp,
+    capture::Shown,
     command::Act,
     futures::{StreamExt as _, channel::mpsc::UnboundedSender},
-    geometry::{Held, Press},
+    geometry::{Drawn, Held, Press},
     gpui_kit::*,
     moonframe_core::MachineFit,
     std::{
@@ -81,6 +83,8 @@ struct Element {
     /// Some of it was on screen when last painted.
     visible: bool,
     bounds: Bounds<Pixels>,
+    /// The display's pixels to one of the window's.
+    scale: f32,
     /// The guest's screen size it was last painted with.
     screen: (u32, u32),
     /// What its mod was last told of the stream.
@@ -203,6 +207,7 @@ pub(crate) fn drawn(key: &str, setup: Setup, cx: &App) -> FocusHandle {
             swept: 0,
             visible: false,
             bounds: Bounds::default(),
+            scale: 1.,
             screen: (0, 0),
             told: None,
             pressed: None,
@@ -212,11 +217,13 @@ pub(crate) fn drawn(key: &str, setup: Setup, cx: &App) -> FocusHandle {
     })
 }
 
-/// Notes the element `key` painted at `bounds`, `visible` or not, and
-/// gives what to draw, and what its mod is to be told if that changed.
+/// Notes the element `key` painted at `bounds`, `visible` or not, on a
+/// display of that `scale`, and gives what to draw, and what its mod is to
+/// be told if that changed.
 pub(crate) fn painted(
     key: &str,
     bounds: Bounds<Pixels>,
+    scale: f32,
     visible: bool,
 ) -> Option<(Snapshot, Option<Told>)> {
     let (target, shown, events) = STATE.with_borrow_mut(|state| {
@@ -227,6 +234,7 @@ pub(crate) fn painted(
         let controlled = element.visible && element.setup.control;
         element.visible = visible;
         element.bounds = bounds;
+        element.scale = scale;
         let target = element.setup.target.clone();
         if controlled && !visible {
             state.release(&target);
@@ -251,14 +259,29 @@ pub(crate) fn painted(
 }
 
 impl State {
-    /// The most frames a second the visible elements showing `target` ask
-    /// for; `None` when none shows it.
-    fn shown(&self, target: &Target) -> Option<f32> {
-        self.elements
-            .values()
-            .filter(|element| element.visible && element.setup.target == *target)
-            .map(|element| element.setup.fps)
-            .reduce(f32::max)
+    /// How the visible elements showing `target` do; `None` when none
+    /// shows it.
+    fn shown(&self, target: &Target) -> Option<Shown> {
+        let mut shown: Option<Shown> = None;
+        for element in self.elements.values() {
+            if !element.visible || element.setup.target != *target {
+                continue;
+            }
+            let shown = shown.get_or_insert_with(|| Shown {
+                fps: element.setup.fps,
+                boxes: Vec::new(),
+            });
+            shown.fps = shown.fps.max(element.setup.fps);
+            let size = element.bounds.size;
+            shown.boxes.push(Drawn {
+                fit: element.setup.fit,
+                size: (
+                    f32::from(size.width) * element.scale,
+                    f32::from(size.height) * element.scale,
+                ),
+            });
+        }
+        shown
     }
 
     /// Tells the workers of `targets` how they are shown now.

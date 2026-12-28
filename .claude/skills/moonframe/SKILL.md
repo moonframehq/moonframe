@@ -933,6 +933,13 @@ ui.input {
   it, so act only when its page shows. What is pasted, the mod may show in
   `ui.image` and share, as a dropped file. To write a link to it at the
   caret, send `app:edit { field, insert = ... }`.
+- **Dropping files in the text.** `drop = msg` hears files let go over the
+  field: `msg` comes with `paths`, the field's `value` and `caret`, the
+  bytes before the character they were let go at. A caret in the accent
+  color shows the place while they are over it; then the field has focus and
+  its caret there, so `app:edit { field, insert = ... }` writes at it. A
+  drop inside one of its `marks` goes to the nearer edge of it. A
+  `drop` on a row or column around the field hears only the drops beside it.
 - **Look.** Style the `input` rule and its states, `:hover`, `:focus` and
   `:disabled`, and `input-placeholder`, `input-selection` and
   `input-caret` (see "Stylesheet"). Without a rule it has a 1px border and
@@ -1216,11 +1223,15 @@ return ui.row {
   the light one; `"Default"` (the stock look with the stylesheet's colors)
   is either. A name that does not fit is the sender's error. View > Themes
   lists the themes for the appearance the window is in and picks for it.
+  The user's own are Ghostty theme files in a `themes` folder beside
+  `settings.toml`, each named as its file is; they are read at launch and as
+  View > Themes opens.
   On the Omarchy desktop there is also `"Omarchy"`, its current theme, which
   is either too: it is the default wherever nothing was picked, follows
   `omarchy theme set` live, and its light or dark is the system's appearance.
   Views read `app.appearance.theme` (showing now), `light_theme`,
-  `dark_theme`, and `themes`: every theme as `{ name, dark, background,
+  `dark_theme`, and `themes`: the popular themes, the user's own and the
+  ones picked (View > Themes has hundreds more, each good for `app:theme`), as `{ name, dark, background,
   foreground, accent, colors }` (hex strings; `colors` is red, green,
   yellow, blue, magenta, cyan), `"Default"` listed once for each, so a mod
   can draw its own picker:

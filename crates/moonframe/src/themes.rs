@@ -3,12 +3,15 @@
 //! the whole window's colors are derived from them, and the terminals take
 //! the 16 colors as their palette.
 //!
-//! The Ghostty theme files in `assets/themes/` are unmodified copies from
-//! iTerm2-Color-Schemes; see `assets/themes/NOTICE.md`.
-//!
-//! On the Omarchy desktop, its theme is one more: see [`omarchy`].
+//! Most come from the [`collection`], iTerm2-Color-Schemes'; the user's
+//! [`own`] are Ghostty theme files. On the Omarchy desktop, its theme is one
+//! more: see [`omarchy`].
 
+// keep-sorted start
+mod collection;
 pub(crate) mod omarchy;
+pub(crate) mod own;
+// keep-sorted end
 
 use {
     gpui_kit::{
@@ -37,17 +40,9 @@ pub(crate) struct Scheme {
     pub(crate) ansi: [u32; 16],
 }
 
-/// Ghostty theme files compiled in, under their upstream file names.
-macro_rules! bundled {
-    ($($name:literal),* $(,)?) => {
-        const BUNDLED: &[(&str, &str)] = &[$((
-            $name,
-            include_str!(concat!("../../../assets/themes/", $name)),
-        )),*];
-    };
-}
-
-bundled![
+/// The schemes of the [`collection`] listed first, with those written here.
+const POPULAR_NAMES: &[&str] = &[
+    // keep-sorted start
     "Atom One Dark",
     "Atom One Light",
     "Ayu Mirage",
@@ -62,20 +57,21 @@ bundled![
     "Kanagawa Wave",
     "Material",
     "Monokai Classic",
-    "Monokai Pro",
     "Monokai Pro Light",
+    "Monokai Pro",
     "Night Owl",
     "Nightfox",
     "One Half Dark",
     "One Half Light",
-    "Rose Pine",
     "Rose Pine Dawn",
     "Rose Pine Moon",
+    "Rose Pine",
     "Snazzy",
-    "TokyoNight",
     "TokyoNight Moon",
     "TokyoNight Storm",
+    "TokyoNight",
     "Tomorrow Night",
+    // keep-sorted end
 ];
 
 /// Hand-written palettes: name, background, foreground, colors.
@@ -108,9 +104,9 @@ const HANDWRITTEN: &[(&str, u32, u32, [u32; 16])] = &[
     ]),
 ];
 
-/// Every scheme, by name without regard to case.
-static SCHEMES: LazyLock<Vec<Scheme>> = LazyLock::new(|| {
-    let mut schemes: Vec<Scheme> = HANDWRITTEN
+/// The schemes most people look for, by name without regard to case.
+static POPULAR: LazyLock<Vec<Scheme>> = LazyLock::new(|| {
+    let written = HANDWRITTEN
         .iter()
         .map(|&(name, background, foreground, ansi)| Scheme {
             name,
@@ -121,29 +117,71 @@ static SCHEMES: LazyLock<Vec<Scheme>> = LazyLock::new(|| {
             accent: ansi[4],
             dark: luminance(background) < 0.5,
             ansi,
-        })
-        .chain(BUNDLED.iter().filter_map(|(name, text)| {
-            Scheme::parse(name, text)
-                .inspect_err(|error| tracing::warn!("theme {name}: {error}"))
-                .ok()
-        }))
+        });
+    let mut schemes: Vec<Scheme> = written
+        .chain(collection::schemes(|name| POPULAR_NAMES.contains(&name)))
         .collect();
     schemes.sort_by_key(|scheme| scheme.name.to_lowercase());
     schemes
 });
 
-/// Every theme's name: the stock one first, then Omarchy's on Omarchy, then
-/// the schemes.
-pub(crate) fn names() -> impl Iterator<Item = &'static str> {
-    std::iter::once(DEFAULT)
-        .chain(omarchy::current().map(|scheme| scheme.name))
-        .chain(SCHEMES.iter().map(|scheme| scheme.name))
+/// The rest of the collection, in its order: by name without regard to case.
+/// A window on a popular theme, or on none, never reads it.
+static MORE: LazyLock<Vec<Scheme>> =
+    LazyLock::new(|| collection::schemes(|name| !is_popular(name)).collect());
+
+fn is_popular(name: &str) -> bool {
+    POPULAR_NAMES.contains(&name) || HANDWRITTEN.iter().any(|(written, ..)| *written == name)
+}
+
+/// Some of the themes, as the picker groups them.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Section {
+    /// Empty for the themes that need no heading.
+    pub(crate) title: &'static str,
+    pub(crate) names: Vec<&'static str>,
 }
 
 /// The themes made for dark windows, or for light ones: the stock look
-/// (which has both) first, then the schemes of that kind.
-pub(crate) fn names_for(dark: bool) -> impl Iterator<Item = &'static str> {
-    names().filter(move |name| find(name).is_none_or(|scheme| scheme.dark() == dark))
+/// (which has both) and Omarchy's on Omarchy, then the user's own, the
+/// popular ones, and the rest. One of the user's own stands in for a built-in
+/// one of the same name.
+pub(crate) fn sections(dark: bool) -> Vec<Section> {
+    let own = own::current();
+    let named = |schemes: &'static [Scheme]| {
+        schemes
+            .iter()
+            .filter(|scheme| scheme.dark() == dark)
+            .map(|scheme| scheme.name)
+    };
+    let built_in = |schemes: &'static [Scheme]| {
+        named(schemes)
+            .filter(|name| own.iter().all(|scheme| scheme.name != *name))
+            .collect()
+    };
+    let omarchy = omarchy::current().filter(|scheme| scheme.dark() == dark);
+    let mut sections = vec![
+        Section {
+            title: "",
+            names: std::iter::once(DEFAULT)
+                .chain(omarchy.map(|scheme| scheme.name))
+                .collect(),
+        },
+        Section {
+            title: "Yours",
+            names: named(own).collect(),
+        },
+        Section {
+            title: "Popular",
+            names: built_in(&POPULAR),
+        },
+        Section {
+            title: "More",
+            names: built_in(&MORE),
+        },
+    ];
+    sections.retain(|section| !section.names.is_empty());
+    sections
 }
 
 /// The theme a window shows when it is `dark`: the one `previewed` in the
@@ -225,18 +263,31 @@ impl Preview {
     }
 }
 
-/// Every theme as views read it in `app.appearance.themes`: `{ name,
+/// The themes as views read them in `app.appearance.themes`: `{ name,
 /// dark, background, foreground, accent, colors }`, the stock look twice
 /// (in `light` and in `dark`, its colors as the stylesheet makes them),
-/// then Omarchy's on Omarchy, then each scheme, by name.
-pub(crate) fn listing(light: Preview, dark: Preview) -> Data {
+/// then Omarchy's on Omarchy, the user's own, and the popular ones, by name.
+///
+/// The rest of the collection is left out: this is made again whenever the
+/// theme changes, each preview included, and views draw a card for each. One
+/// of the rest is listed, last, while it is in `picked`, so a view can show
+/// what is chosen.
+pub(crate) fn listing(light: Preview, dark: Preview, picked: [Option<&'static Scheme>; 2]) -> Data {
+    let own = own::current();
+    let mut schemes: Vec<&Scheme> = omarchy::current().into_iter().chain(own).collect();
+    let shadowed = |scheme: &&Scheme| own.iter().any(|own| own.name == scheme.name);
+    schemes.extend(POPULAR.iter().filter(|scheme| !shadowed(scheme)));
+    for scheme in picked.into_iter().flatten() {
+        if schemes.iter().all(|listed| listed.name != scheme.name) {
+            schemes.push(scheme);
+        }
+    }
     Data::List(
         [light.data(DEFAULT, false), dark.data(DEFAULT, true)]
             .into_iter()
             .chain(
-                omarchy::current()
+                schemes
                     .into_iter()
-                    .chain(SCHEMES.iter())
                     .map(|scheme| scheme.preview().data(scheme.name, scheme.dark())),
             )
             .collect(),
@@ -246,10 +297,15 @@ pub(crate) fn listing(light: Preview, dark: Preview) -> Data {
 /// The scheme called `name`; `None` for the stock look or a name no theme
 /// has.
 pub(crate) fn find(name: &str) -> Option<&'static Scheme> {
+    if name == DEFAULT {
+        return None;
+    }
     omarchy::current()
         .into_iter()
-        .chain(SCHEMES.iter())
+        .chain(own::current())
+        .chain(POPULAR.iter())
         .find(|scheme| scheme.name == name)
+        .or_else(|| MORE.iter().find(|scheme| scheme.name == name))
 }
 
 impl Scheme {
@@ -460,125 +516,4 @@ fn contrast(one: u32, other: u32) -> f32 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_bundled_theme_parses_with_its_own_colors() {
-        for (name, text) in BUNDLED {
-            let scheme = Scheme::parse(name, text).unwrap();
-            assert_ne!(scheme.ansi, XTERM, "{name} kept xterm's colors");
-        }
-        assert_eq!(
-            SCHEMES.len(),
-            BUNDLED.len() + HANDWRITTEN.len(),
-            "a theme failed to load"
-        );
-    }
-
-    #[test]
-    fn names_list_the_stock_look_first_then_schemes_by_name() {
-        let names: Vec<&str> = names().collect();
-        assert_eq!(names[0], DEFAULT);
-        assert_eq!(names.len(), 1 + SCHEMES.len());
-        let rest: Vec<String> = names[1..].iter().map(|name| name.to_lowercase()).collect();
-        assert!(rest.is_sorted());
-        assert!(find(DEFAULT).is_none());
-    }
-
-    #[test]
-    fn light_and_dark_each_list_their_own_themes() {
-        let dark: Vec<&str> = names_for(true).collect();
-        let light: Vec<&str> = names_for(false).collect();
-        assert_eq!(dark[0], DEFAULT);
-        assert_eq!(light[0], DEFAULT);
-        assert!(dark.contains(&"Gruvbox Dark") && !dark.contains(&"Gruvbox Light"));
-        assert!(light.contains(&"Gruvbox Light") && !light.contains(&"Gruvbox Dark"));
-        assert_eq!(dark.len() + light.len(), names().count() + 1);
-
-        assert_eq!(fits(DEFAULT, true), Ok(None));
-        assert_eq!(fits("Nord", true).unwrap().unwrap().name, "Nord");
-        assert!(fits("Nord", false).unwrap_err().contains("is a dark theme"));
-        assert!(fits("Nope", false).unwrap_err().contains("no theme called"));
-    }
-
-    #[test]
-    fn a_preview_for_the_other_appearance_gives_way_to_the_picked_theme() {
-        let nord = find("Nord");
-        let dawn = find("Rose Pine Dawn");
-        // Previewing in the appearance it is for.
-        assert_eq!(shown(Some(dawn), None, false), dawn);
-        // The stock look previewed fits either.
-        assert_eq!(shown(Some(None), nord, true), None);
-        // The window turned dark while a light theme was previewed.
-        assert_eq!(shown(Some(dawn), nord, true), nord);
-        // No preview: the picked one, only where it fits.
-        assert_eq!(shown(None, nord, true), nord);
-        assert_eq!(shown(None, nord, false), None);
-    }
-
-    #[test]
-    fn the_listing_has_the_stock_look_for_each_and_every_scheme() {
-        let Data::List(themes) = listing(STOCK_LIGHT, STOCK_DARK) else {
-            panic!("not a list");
-        };
-        assert_eq!(themes.len(), SCHEMES.len() + 2);
-        let field = |theme: &Data, key: &str| match theme {
-            Data::Map(fields) => fields.get(key).cloned().unwrap_or_default(),
-            _ => Data::Nil,
-        };
-        assert_eq!(field(&themes[0], "name"), Data::from(DEFAULT));
-        assert_eq!(field(&themes[0], "dark"), Data::Bool(false));
-        assert_eq!(field(&themes[1], "dark"), Data::Bool(true));
-        assert_eq!(field(&themes[1], "background"), Data::from("#0a0a0a"));
-        let gruvbox = themes
-            .iter()
-            .find(|theme| field(theme, "name") == Data::from("Gruvbox Dark"))
-            .unwrap();
-        assert_eq!(field(gruvbox, "dark"), Data::Bool(true));
-        assert_eq!(field(gruvbox, "background"), Data::from("#282828"));
-        assert_eq!(field(gruvbox, "accent"), Data::from("#458588"));
-        let Data::List(colors) = field(gruvbox, "colors") else {
-            panic!("no colors");
-        };
-        assert_eq!(colors.len(), 6);
-        assert_eq!(colors[0], Data::from("#cc241d"));
-    }
-
-    #[test]
-    fn a_ghostty_file_reads_its_colors() {
-        let scheme = Scheme::parse(
-            "Test",
-            "# comment\npalette = 1=#ff0000\nbackground = #fafafa\nforeground = 101010\n\
-             selection-background = #cccccc\nfont-family = ignored",
-        )
-        .unwrap();
-        assert_eq!(scheme.background, 0xfafafa);
-        assert_eq!(scheme.foreground, 0x101010);
-        assert_eq!(scheme.cursor, 0x101010);
-        assert_eq!(scheme.selection, Some(0xcccccc));
-        assert_eq!(scheme.ansi[1], 0xff0000);
-        assert_eq!(scheme.ansi[2], XTERM[2]);
-        assert!(!scheme.dark());
-        assert!(Scheme::parse("Bad", "background = #12").is_err());
-    }
-
-    #[test]
-    fn the_window_takes_the_scheme_colors() {
-        let gruvbox = find("Gruvbox Dark").unwrap();
-        assert!(gruvbox.dark());
-        let config = gruvbox.config();
-        assert_eq!(config.mode, ThemeMode::Dark);
-        assert_eq!(config.colors.background.as_deref(), Some("#282828"));
-        // Panels, and the terminals in them, are the scheme's background.
-        assert_eq!(config.colors.popover.as_deref(), Some("#282828"));
-        assert_eq!(config.colors.primary.as_deref(), Some("#458588"));
-        assert_eq!(config.colors.danger.as_deref(), Some("#cc241d"));
-        assert_eq!(gruvbox.palette()[1], (0xcc, 0x24, 0x1d));
-        assert_eq!(
-            find("Gruvbox Light").unwrap().config().mode,
-            ThemeMode::Light
-        );
-    }
-}
+mod tests;

@@ -1,0 +1,19 @@
+[package]
+description            = "Answers to HTTP GET requests, kept on disk and checked with their ETag, so that windows can ask often"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-http-cache"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde      = { workspace = true }
+serde_json = { workspace = true }
+sha2       = { workspace = true }
+tempfile   = { workspace = true }
+tracing    = { workspace = true }

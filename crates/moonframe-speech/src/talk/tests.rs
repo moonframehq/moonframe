@@ -534,3 +534,36 @@ fn the_local_voice_is_understood_by_the_local_recognizer() {
     eprintln!("heard in {:?}: {text}", start.elapsed());
     assert!(text.to_lowercase().contains("quick brown fox"), "{text}");
 }
+
+/// What the provider does with each piece of a long answer it is handed, and
+/// at each tick meanwhile, on its own thread. Run by hand:
+/// `cargo test --release -p moonframe-speech --features talk talk_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn talk_cost() {
+    const ROUNDS: usize = 1_000;
+    let mut rig = Rig::new();
+    rig.begin();
+    let mut text = String::new();
+    let (mut said, mut ticked) = (Vec::new(), Vec::new());
+    for round in 0..ROUNDS {
+        text.push_str(if round % 12 == 11 {
+            "end. "
+        } else {
+            "word "
+        });
+        let message = from_json(&json!({ "say": "a1", "text": text })).unwrap();
+        let start = Instant::now();
+        rig.talk.receive(&rig.host, CHAT, message);
+        said.push(start.elapsed());
+        let start = Instant::now();
+        rig.talk.tick(&rig.host);
+        ticked.push(start.elapsed());
+        rig.collect();
+    }
+    for (what, mut took) in [("a piece", said), ("a tick", ticked)] {
+        took.sort();
+        let (middle, high) = (took[ROUNDS / 2], took[ROUNDS * 95 / 100]);
+        println!("{what}: p50 {middle:.1?}, p95 {high:.1?}");
+    }
+}

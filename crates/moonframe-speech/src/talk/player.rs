@@ -3,7 +3,10 @@
 //! until the player is dropped.
 
 use {
-    crate::{Shared, audio, capture::Resampler},
+    crate::{
+        Shared, audio,
+        capture::{Resampler, passing},
+    },
     cpal::{
         FromSample, SampleFormat, SizedSample, StreamConfig,
         traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -166,7 +169,11 @@ where
                     frame.fill(T::from_sample(sample));
                 }
             },
-            move |error| {
+            move |error: cpal::Error| {
+                // Its end drops what is still to play, so only for a real one.
+                if passing(error.kind()) {
+                    return;
+                }
                 crate::lock(&failing).problem = Some(format!("The speaker stopped: {error}"));
             },
             None,

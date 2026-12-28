@@ -126,6 +126,16 @@ notes-lockbench:
 finderbench:
     cargo test --locked --release -p moonframe-fs finderbench -- --ignored --nocapture
 
+# Time a fast wheel over a `ui.machine` you control: the commands it runs in
+# the guest, and how long the guest goes on scrolling after it.
+wheelbench:
+    cargo test --locked --release -p moonframe --features machine --lib wheelbench -- --ignored --nocapture
+
+# Time decoding a frame of a `ui.machine` at the sizes it is drawn at. Set
+# MACHINEBENCH_PNG to a real `sheprd machine screenshot` for one of yours.
+machinebench:
+    cargo test --locked --release -p moonframe --features machine --lib machinebench -- --ignored --nocapture
+
 # Thumbnail engine, serial vs parallel (real Engine): `compare` for numbers,
 # `live` and `replay` for the eye. See scripts/thumbbench/README.md.
 thumbbench *args:

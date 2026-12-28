@@ -8973,6 +8973,7 @@ dependencies = [
  "objc2-user-notifications 0.3.2",
  "objc2-vision",
  "objc2-web-kit",
+ "png 0.18.1",
  "raw-window-handle",
  "regex",
  "rust-embed",
@@ -9000,6 +9001,7 @@ dependencies = [
  "getrandom 0.4.3",
  "moonframe-connections",
  "moonframe-core",
+ "moonframe-http-cache",
  "moonframe-providers",
  "secrecy",
  "serde_json",
@@ -9419,6 +9421,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-http-cache"
+version = "1.11.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-libtorrent"
 version = "1.11.0"
 dependencies = [
@@ -9493,6 +9506,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml 1.2.0+spec-1.1.0",
  "tracing",
 ]
 
@@ -9542,6 +9556,7 @@ name = "moonframe-packages"
 version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
+ "flate2",
  "moonframe-core",
  "moonframe-providers",
  "roxmltree 0.21.2",

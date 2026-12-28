@@ -1,3 +1,5 @@
+local loading = use "loading"
+
 -- Only this guarded activity sends decisions to the native chat provider.
 -- Approval always names an immutable daemon review and the identity on screen.
 local function send(msg: any)
@@ -144,6 +146,68 @@ local function editor(s: any): Element
 	}
 end
 
+-- What a first schedule could be. Picking one fills in the editor.
+local IDEAS: { any } = {
+	{ icon = "sun", title = "Plan the day", message = "Pick the three things that matter today.", time = "09:00" },
+	{ icon = "coffee", title = "Take a break", message = "Step away from the screen for ten minutes.", time = "15:00" },
+	{ icon = "moon", title = "Wrap up", message = "Write down where you stopped and what comes next.", time = "17:30" },
+}
+
+local function idea(item: any): Element
+	return ui.row {
+		key = `idea-{item.icon}`, class = "schedule-idea", shrink = false, align = "center",
+		msg = { idea = { title = item.title, message = item.message, time = item.time } },
+		ui.icon { name = item.icon, tone = "muted" },
+		ui.column {
+			grow = true, gap = "none",
+			ui.text { item.title, weight = "medium", truncate = true },
+			ui.text { item.message, size = "small", tone = "muted", truncate = true },
+		},
+		note(`Daily · {item.time}`),
+	}
+end
+
+-- The page while it has no rows: what it is for and how to begin, in the middle.
+-- Each line of `lines` is centred, so keep them short enough not to wrap.
+local function welcome(title: string, lines: { string }, ...: any): Element
+	local message: { Element } = {}
+	for _, line in lines do
+		table.insert(message, note(line))
+	end
+	return ui.column {
+		grow = true, align = "center", justify = "center",
+		ui.column {
+			class = "schedule-welcome", shrink = false, align = "center",
+			ui.row { class = "schedule-mark", align = "center", justify = "center", ui.icon { name = "calendar-clock", size = "title", tone = "accent" } },
+			ui.text { title, size = "large", weight = "semibold" },
+			ui.column { gap = "none", align = "center", shrink = false, table.unpack(message) },
+			...,
+		},
+	}
+end
+
+local function first(): Element
+	local ideas: { Element } = {}
+	for _, item in IDEAS do
+		table.insert(ideas, idea(item))
+	end
+	return welcome(
+		"No schedules yet",
+		{ "Start from one of these, or ask in a new chat:", "“Check every day at 9 for new items.”" },
+		ui.column { class = "schedule-ideas", shrink = false, table.unpack(ideas) },
+		ui.button { "New schedule", icon = "plus", variant = "primary", msg = "new" }
+	)
+end
+
+local function off(starting: boolean): Element
+	return welcome(
+		"Schedules are off",
+		{ "Schedules let you set reminders and have chats check things for you." },
+		-- As tall as the button, so nothing moves when it is pressed.
+		if starting then ui.row { height = 28, align = "center", loading { text = "Turning on schedules…" } } else ui.button { "Enable schedules", variant = "primary", msg = { scheduler = "enable" } }
+	)
+end
+
 return mod {
 	title = "Schedules",
 	region = "activity",
@@ -156,6 +220,11 @@ return mod {
 		[".schedule-job"] = { padding = 10, gap = 12, radius = 8 },
 		[".schedule-job:hover"] = { background = "list-hover" },
 		[".schedule-job:selected"] = { background = "accent/12" },
+		[".schedule-welcome"] = { width = 440, gap = 14, padding = { 24, 0 } },
+		[".schedule-mark"] = { width = 56, height = 56, radius = 16, background = "accent/12" },
+		[".schedule-ideas"] = { width = 440, gap = 6 },
+		[".schedule-idea"] = { padding = { 10, 12 }, gap = 12, radius = 10, border = true, border_color = "border" },
+		[".schedule-idea:hover"] = { background = "list-hover" },
 	},
 
 	init = function()
@@ -190,6 +259,8 @@ return mod {
 			local was = state.data.enabled
 			local before = state.data.inbox and state.data.inbox[1]
 			state.data = msg.schedules
+			-- An answer to something sent before the click says neither.
+			if state.data.enabled or state.data.error then state.starting = false end
 			state.zone = state.zone or state.data.zone
 			if not was and state.data.enabled and state.items then
 				return state, send { scheduler = "feeds", items = state.items }
@@ -201,9 +272,17 @@ return mod {
 			end
 		elseif msg.msg == "title" or msg.msg == "message" or msg.msg == "time" or msg.msg == "zone" then
 			state[msg.msg] = msg.value or ""
+		elseif msg.idea then
+			state.edit, state.wake = true, false
+			state.title, state.message, state.time = msg.idea.title, msg.idea.message, msg.idea.time
 		elseif msg.confirm then
 			state.confirm = msg.confirm
 		elseif msg.scheduler then
+			-- Shown at once: the service takes a moment to start.
+			if msg.scheduler == "enable" then
+				state.starting = true
+				state.data.error = nil
+			end
 			return state, send(msg)
 		end
 		return state
@@ -212,7 +291,6 @@ return mod {
 	view = function(state: any, app: any)
 		local data = state.data
 		local rows: { Element } = {}
-		local count = 0
 		for _, hold in data.holds or {} do
 			local name = (state.shell.titles or {})[hold.chat] or hold.chat or "Unknown conversation"
 			table.insert(rows, ui.column {
@@ -229,7 +307,6 @@ return mod {
 		end
 		for _, row in data.jobs or {} do
 			if row.state == "deleted" then continue end
-			count += 1
 			local open = data.detail and data.detail.job.job_id == row.job_id
 			table.insert(rows, job(row, open == true))
 			if open then table.insert(rows, detail(data)) end
@@ -249,23 +326,22 @@ return mod {
 			end
 		end
 		local supported = app.window.platform ~= "windows"
+		-- Not known yet whether it is on: neither page is right.
+		local waiting = supported and data.enabled == nil and not data.error and not state.starting
+		local empty = data.enabled and not state.edit and #rows == 0
 		return ui.column {
 			grow = true, scroll = true, padding = "large", gap = "normal",
 			ui.row {
 				shrink = false, align = "center", ui.text { "Schedules", size = "title", weight = "semibold" }, ui.spacer(),
-				supported and ui.button { "Refresh", small = true, variant = "ghost", msg = { scheduler = "refresh" } },
-				data.enabled and not state.edit and ui.button { "New", small = true, icon = "plus", msg = "new" },
+				(data.enabled or data.error) and ui.button { "Refresh", small = true, variant = "ghost", msg = { scheduler = "refresh" } },
+				data.enabled and not state.edit and not empty and ui.button { "New", small = true, icon = "plus", msg = "new" },
 			},
 			data.error and note(data.error, "danger"),
 			not supported and note("Schedules require macOS or Linux."),
-			supported and not data.enabled and ui.column {
-				shrink = false, class = "schedule-detail",
-				ui.text { "Keep track of recurring work", weight = "semibold" },
-				note("Run a local scheduler even after Simple closes. Conversation wakes wait for Simple to reopen. The scheduler keeps the ten latest feed headlines locally. New chats can read schedules and propose changes. You approve each change here."),
-				ui.row { ui.button { "Enable schedules", msg = { scheduler = "enable" } } },
-			},
+			waiting and loading { block = true, text = "Loading schedules…" },
+			supported and not waiting and not data.enabled and off(state.starting == true),
 			data.enabled and state.edit and editor(state),
-			data.enabled and not state.edit and count == 0 and #rows == 0 and note("Create a reminder here, or ask in a new chat, “Check every day at 9 for new items.”"),
+			empty and first(),
 			table.unpack(rows),
 		}
 	end,

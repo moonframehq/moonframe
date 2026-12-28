@@ -14,6 +14,16 @@ pub trait Service: Send + Sync + 'static {
     fn connections(&self) -> Result<Vec<Connection>, String>;
     /// An error says why not, in words for the user.
     fn act(&self, id: &str, act: Act) -> Result<(), String>;
+    /// Whether other apps on this computer have some it could import, which
+    /// the app's own page of what can be added lists.
+    fn importable(&self) -> bool {
+        false
+    }
+    /// How much of this computer's disk the connection `id` takes, in bytes;
+    /// nothing if that can't be told. It may walk many files.
+    fn disk(&self, _id: &str) -> Option<u64> {
+        None
+    }
 }
 
 /// What one service has, or why that is not known.
@@ -150,6 +160,16 @@ impl Connections {
         })
     }
 
+    /// Whether a service has some to import from other apps; waits for each.
+    pub fn importable(&self) -> bool {
+        // Asked with no lock held, as a service may take its time.
+        let services: Vec<_> = lock(&self.0.services)
+            .iter()
+            .map(|entry| Arc::clone(&entry.service))
+            .collect();
+        services.iter().any(|service| service.importable())
+    }
+
     fn service(&self, name: &str) -> Option<Arc<dyn Service>> {
         let services = lock(&self.0.services);
         let entry = services.iter().find(|entry| entry.name == name)?;
@@ -161,6 +181,12 @@ impl Connections {
         self.service(service)
             .ok_or_else(|| "this connection is not here any more".to_owned())?
             .act(id, act)
+    }
+
+    /// How much disk space the connection `id` of `service` takes, in bytes,
+    /// if it can tell; waits for it.
+    pub fn disk(&self, service: &str, id: &str) -> Option<u64> {
+        self.service(service)?.disk(id)
     }
 
     /// A service says so when what [`Self::list`] gives would differ.

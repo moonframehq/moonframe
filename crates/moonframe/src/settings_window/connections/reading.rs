@@ -39,7 +39,10 @@ impl ConnectionsPage {
                 }
                 if again {
                     this.read_one(service, cx);
+                } else {
+                    this.measure(service, cx);
                 }
+                this.look_elsewhere(cx);
             },
             cx,
         );

@@ -383,8 +383,6 @@ local STARTERS = {
 	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
 }
 
--- Whether there is one: not the chat that finds ideas (components/simple-ideas),
--- which works in no window's folder and is no one's.
 -- What the agent of a chat talked with aloud is told.
 local ALOUD = [==[The user is talking with you by voice. What they say is written down by a speech recognizer, so read past a misheard word, and what you write is read to them as you write it. Answer as you would speak: a few short sentences in {language}, in plain words, with no Markdown, list, code, link or emoji. What is better seen than heard (code, figures, a table, a plan) goes in the window; say in a sentence that it is there. Before work that takes more than a moment, say first, in one sentence, what you are going to do.]==]
 
@@ -417,6 +415,8 @@ local function together(notes: { string }): string?
 	return if #notes > 0 then table.concat(notes, "\n\n") else nil
 end
 
+-- Whether there is one: not the chat that finds ideas (components/simple-ideas),
+-- which works in no window's folder and is no one's.
 local function has_own(service: any): boolean
 	local others = 0
 	for _, chat in service.chats or {} do
