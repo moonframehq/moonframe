@@ -149,8 +149,12 @@ fn call(ws: &mut Workspace, tool: &str, args: Value) -> Result<String, String> {
         json!({ "tool": tool, "args": args, "call": "c1" }),
     );
     let answers: Vec<_> = (ws.take_requests().into_iter())
-        .filter_map(|(_, request)| match request {
-            Request::Answer(answer) => Some(answer.told),
+        .filter_map(|(from, request)| match request {
+            // The app takes an answer only from the mod that was asked.
+            Request::Answer(answer) => {
+                assert_eq!((from.as_str(), answer.call.as_str()), (BASE, "c1"));
+                Some(answer.told)
+            },
             _ => None,
         })
         .collect();
@@ -171,6 +175,46 @@ fn nothing_is_asked_before_the_user_connects() {
     assert!(asked(&mut ws).is_empty());
     click(&mut ws, "connect".into());
     assert_eq!(asked(&mut ws).len(), 1);
+}
+
+/// Its keys work as soon as it is on screen.
+#[test]
+fn keys_do_nothing_before_a_team_is_there() {
+    let (_user, mut ws) = opened();
+    let press = |ws: &mut Workspace| {
+        for key in ["next", "previous", "enter", "check", "new", "back"] {
+            click(ws, key.into());
+        }
+    };
+    press(&mut ws);
+    assert!(asked(&mut ws).is_empty());
+    told_accounts(&mut ws, "signed_in", true);
+    let loading = asked(&mut ws).len();
+    assert!(loading > 0);
+    press(&mut ws);
+    assert!(asked(&mut ws).is_empty());
+}
+
+/// An issue read for an agent is told once Linear has answered.
+#[test]
+fn an_agent_reads_an_issue() {
+    let (_user, mut ws) = loaded();
+    ws.take_requests();
+    let msg = json!({ "tool": "read_issue", "args": { "issue": "app-214" }, "call": "c1" });
+    tell(&mut ws, BASE, BASE, msg);
+    let read = one(&mut ws);
+    let mut node = issue("APP-214", "Sign-in loops", "s-doing", 1);
+    node["description"] = "After an hour away.".into();
+    reply(&mut ws, &read, json!({ "data": { "issue": node } }));
+    let requests = ws.take_requests();
+    let [(from, Request::Answer(answer))] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(from, BASE);
+    assert!(
+        (answer.told.as_ref().unwrap()).contains("After an hour away."),
+        "{answer:?}"
+    );
 }
 
 #[test]

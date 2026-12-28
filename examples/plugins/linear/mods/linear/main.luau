@@ -4,7 +4,8 @@
 -- app may use it, and makes the requests (`apps` in its provider.toml).
 --
 -- The shell mounts it as `linear#shown`; `linear` itself draws nothing, and is
--- the one agents ask, so it hands their calls on to the one shown.
+-- the one agents ask, so it hands their calls on to the one shown, and the
+-- answers back.
 
 local issues_fields = use "issues-fields"
 local issues_rows = use "issues-rows"
@@ -89,6 +90,9 @@ end
 
 -- Moves the highlight by `step` in what shows.
 local function move(state: State, step: number)
+	if not work.team then
+		return
+	end
 	local keys: { string } = {}
 	for _, one in rows.rows(work, state) do
 		if one.issue then
@@ -192,7 +196,7 @@ local function clicked(state: State, msg: string)
 		close_menus(state)
 	elseif msg == "next" or msg == "previous" then
 		move(state, if msg == "next" then 1 else -1)
-	elseif msg == "enter" and state.cursor and not state.open then
+	elseif msg == "enter" and work.team and state.cursor and not state.open then
 		open(state, state.cursor)
 	elseif msg == "check" and state.cursor and not state.open and state.view == "list" then
 		state.checked[state.cursor] = if state.checked[state.cursor] then nil else true
@@ -309,13 +313,15 @@ local function told(state: State, msg: any): { any }
 	return {}
 end
 
--- The mod itself: agents ask it, and it hands on what they ask.
+-- The mod itself: agents ask it, and it hands on what they ask and are told.
 local function handed(state: State, msg: any): (State?, { any }?)
 	if type(msg) ~= "table" then
 		return nil, nil
 	elseif msg.here ~= nil then
 		state.here = msg.here
 		return state, nil
+	elseif msg.answered then
+		return state, { { to = "app:answer", msg = msg.answered } }
 	elseif not msg.tool then
 		return nil, nil
 	elseif not state.here then

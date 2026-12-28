@@ -239,8 +239,9 @@ end
 
 -- Agents --------------------------------------------------------------------
 
+-- Said by the mod itself: only the one an agent asked may answer it.
 local function answer(call: string, text: string?, error: string?): any
-	return { to = "app:answer", msg = { call = call, text = text, error = error } }
+	return { to = "linear", msg = { answered = { call = call, text = text, error = error } } }
 end
 
 local function name_of(value: any): string
