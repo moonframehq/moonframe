@@ -27,6 +27,7 @@ impl Build for Input {
         "mono",
         "secret",
         "paste",
+        "paste_long",
         "width",
         "grow",
         "browser",
@@ -142,6 +143,7 @@ impl Build for Input {
         let blur = fields.get::<Data>("blur")?;
         let capture = fields.get::<Data>("capture")?;
         let paste = fields.get::<Data>("paste")?;
+        let paste_long = fields.get("paste_long")?.unwrap_or(false);
         let keys = fields
             .get::<InputKeys>("keys")?
             .map(|keys| keys.0)
@@ -192,6 +194,7 @@ impl Build for Input {
             mono: fields.get("mono")?.unwrap_or(false),
             secret,
             paste,
+            paste_long,
             width: fields.number("width", PIXELS)?,
             grow: fields.get("grow")?.unwrap_or(false),
             browser,

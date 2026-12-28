@@ -55,6 +55,7 @@ mod tests {
                 checked: false,
                 check: None,
                 once: false,
+                hidden: false,
             })],
         }
     }

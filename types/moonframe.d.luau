@@ -3452,6 +3452,11 @@ export type InputProps = {
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted into it; text pastes.
 	paste: Data,
+	-- With `paste`, a pasted text of 800 characters or 11 lines or more is
+	-- saved as a `.txt` file and sent as one of `files`, not typed. The
+	-- message comes at once with `long = true, saving = true` (hold what you
+	-- send), and again with `long = true` and the file.
+	paste_long: boolean?,
 	width: number?,
 	grow: boolean?,
 	-- Make it the address bar of this mod's `ui.browser` with this id (or
@@ -5693,6 +5698,8 @@ export type WindowFrame = {
 -- far). With a mod's own window in front, the item acts on it: its `msg`
 -- gains `window = "<mod>"` (a table's own field; anything else arrives as
 -- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
+-- `hidden = true` leaves it out of the menu bar and keeps its `shortcut`,
+-- which then works in a text field too, unlike a mod's `keys`.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -5701,6 +5708,7 @@ export type MenuItem = {
 	shortcut: string?,
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
+	hidden: boolean?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -6610,6 +6618,11 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatShellProps = {
+	read key: string?,
+	read row: any,
+	read open: boolean?,
+}
 type UseChatStatusProps = {
 	read chat: any,
 	read open: boolean?,
@@ -9881,6 +9894,7 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-shell"]: UseChatShellProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
 	["chat-tool-ask"]: UseChatToolAskProps,

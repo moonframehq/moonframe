@@ -121,6 +121,7 @@ fn row_type(row: &Row) -> &'static str {
         Row::Image { .. } => "image",
         Row::Notice { .. } => "notice",
         Row::Handoff { .. } => "handoff",
+        Row::Shell { .. } => "shell",
         Row::Turn { .. } => "turn",
     }
 }

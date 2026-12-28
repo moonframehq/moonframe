@@ -233,6 +233,46 @@ fn the_memories_panel_offers_to_learn_from_past_chats() {
     assert_eq!(state(&ws, YEAR, "open"), Some(false.into()));
 }
 
+/// They wait in the bar for `learn-myself` and draw nothing there: in its flow,
+/// each would leave a gap between two buttons.
+#[test]
+fn the_learn_dialogs_take_no_room_in_the_header() {
+    let (_dir, mut ws) = with_memories();
+    for (slot, opens) in [
+        ("shell/learn-chats#learn", "open"),
+        ("shell/learn-year#learn", "learn"),
+    ] {
+        for msg in ["close", opens] {
+            ws.send(SHELL, slot, msg.into());
+            fine(&ws);
+            assert_eq!(state(&ws, slot, "open"), Some((msg == opens).into()));
+            let view = ws.slot(slot).unwrap().view().unwrap();
+            let Node::Stack(row) = view else {
+                panic!("{slot}: {view:?}");
+            };
+            assert!(row.frame.float.is_some(), "{slot} after {msg}");
+        }
+    }
+}
+
+#[test]
+fn what_the_header_has_an_icon_for_keeps_its_key_out_of_the_menus() {
+    let (_dir, ws) = with_memories();
+    let items = ws.menus().iter().flat_map(|menu| &menu.items);
+    let items: Vec<_> = items
+        .filter_map(|entry| match entry {
+            crate::MenuEntry::Item(item) => Some((item, entry.listed())),
+            crate::MenuEntry::Separator => None,
+        })
+        .collect();
+    for label in ["Earlier Chats", "Saved UIs"] {
+        let (item, listed) = items.iter().find(|(item, _)| item.label == label).unwrap();
+        assert!(item.shortcut.is_some() && !listed, "{label}");
+    }
+    assert!(!items.iter().any(|(item, _)| item.label == "Home"));
+    assert!(items.iter().any(|(item, on)| item.label == "Agents" && *on));
+}
+
 #[test]
 fn no_other_mod_drives_the_memories() {
     let (_dir, mut ws) = with_memories();

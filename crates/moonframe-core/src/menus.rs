@@ -17,8 +17,8 @@
 //! ```
 //!
 //! The host draws them after its own app menu (About, Quit) and before its
-//! View menu, into which a menu of the same title merges. A menu titled
-//! `app` joins its items to the app menu, after About.
+//! View and Developer menus, into which a menu of the same title merges.
+//! A menu titled `app` joins its items to the app menu, after About.
 
 use crate::{
     Action, Error,
@@ -44,6 +44,13 @@ pub enum MenuEntry {
     Item(MenuCommand),
 }
 
+impl MenuEntry {
+    /// Whether the menu bar has a row for it.
+    pub fn listed(&self) -> bool {
+        !matches!(self, Self::Item(item) if item.hidden)
+    }
+}
+
 /// A menu item: what it says, what it does, and its key.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuCommand {
@@ -59,6 +66,9 @@ pub struct MenuCommand {
     /// Whether it runs once per press of its shortcut (`once = true`): a
     /// held shortcut's repeats run nothing.
     pub once: bool,
+    /// Left out of the menu bar (`hidden = true`): only its shortcut runs
+    /// it, in a text field too, where a mod's `keys` do not reach.
+    pub hidden: bool,
     /// `checked = { layout = "library" }`: checked while the shell's state
     /// has each of these values, so a choice the shell keeps shows as
     /// ticked. None for an item checked always or never.
@@ -144,7 +154,7 @@ impl Read for Menus {
     }
 }
 
-/// `"-"`, or `{ label, msg, to, command, shortcut, checked, once }`.
+/// `"-"`, or `{ label, msg, to, command, shortcut, checked, once, hidden }`.
 fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
     if let mlua::Value::String(text) = item {
         return match &*text.to_str().map_err(|error| cx.fail(error.to_string()))? {
@@ -153,7 +163,7 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         };
     }
     let fields = Fields::read(item, cx, &[&[
-        "label", "msg", "to", "command", "shortcut", "checked", "once",
+        "label", "msg", "to", "command", "shortcut", "checked", "once", "hidden",
     ]])?;
     let label: String = fields.need("label")?;
     let action = Action::from_fields(&fields)?
@@ -165,6 +175,12 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         .get::<String>("shortcut")?
         .map(|name| Chord::parse_typed(&name).map_err(|problem| cx.key("shortcut").fail(problem)))
         .transpose()?;
+    let hidden = fields.get("hidden")?.unwrap_or(false);
+    if hidden && shortcut.is_none() {
+        return Err(cx
+            .key("hidden")
+            .fail("a hidden menu item needs a `shortcut`: nothing else runs it"));
+    }
     let (checked, check) = match fields.raw("checked") {
         None | Some(mlua::Value::Nil) => (false, None),
         Some(mlua::Value::Boolean(on)) => (*on, None),
@@ -195,5 +211,6 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         checked,
         check,
         once: fields.get("once")?.unwrap_or(false),
+        hidden,
     }))
 }

@@ -136,6 +136,7 @@ mod update_pill;
 #[cfg(feature = "updates")]
 mod update_pill_bench;
 mod view_access;
+mod waiting_tabs;
 #[cfg(feature = "messaging")]
 mod window_agent;
 mod window_bar;
