@@ -47,6 +47,13 @@ fn worst_and_mean(mut times: Vec<Duration>) -> String {
     format!("mean {mean:.2?}, worst {worst:.2?}")
 }
 
+/// The most memory this process has held, where the system says (Linux).
+fn peak() -> String {
+    let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    line.map_or_else(|| "unknown".to_owned(), |peak| peak.trim().to_owned())
+}
+
 /// Ticks until the scan is over: how long it took, and each tick that told.
 fn run(maps: &mut Maps, host: &Handle, told: &Told) -> (Duration, Vec<Duration>) {
     let started = Instant::now();
@@ -140,6 +147,8 @@ fn diskbench() {
         worst_and_mean(costs)
     );
 
+    println!("memory: {} at most", peak());
+
     let again = Data::map([("rescan", root.to_str().unwrap().into())]);
     maps.receive(&host, MAP, again);
     let (took, costs) = run(&mut maps, &host, &told);
@@ -149,6 +158,7 @@ fn diskbench() {
         costs.len(),
         worst_and_mean(costs)
     );
+    println!("memory: {} at most, with the map from before", peak());
     let bytes = to_json(messages.last().unwrap()).to_string().len();
     println!("a message: {} KB", bytes / 1_000);
     println!("window: {}, for each", worst_and_mean(window(&messages)));

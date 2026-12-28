@@ -75,6 +75,9 @@ pub(crate) struct ViewConfig {
     pub(crate) include_hidden: bool,
     /// The folders at the top stand apart, each under its own name.
     pub(crate) groups: bool,
+    /// Findings are only what can be had again: not agents' worktrees nor old
+    /// experiments, which may hold work kept nowhere else.
+    pub(crate) reclaimable: bool,
 }
 
 impl Default for ViewConfig {
@@ -86,6 +89,7 @@ impl Default for ViewConfig {
             height: 240.0,
             include_hidden: true,
             groups: false,
+            reclaimable: false,
         }
     }
 }
@@ -440,8 +444,12 @@ pub(crate) fn build_tree_view(input: TreeViewInput<'_>) -> TreeViewOutput {
         Value::Null
     };
 
-    let findings = worth_a_look(focused, input.now_unix, MAX_FINDINGS)
+    // Left out before the largest are kept, or they would take their places.
+    let only = input.config.reclaimable;
+    let findings = worth_a_look(focused, input.now_unix, usize::MAX)
         .into_iter()
+        .filter(|candidate| !only || matches!(candidate.finding, Finding::Reclaimable(_)))
+        .take(MAX_FINDINGS)
         .filter_map(|candidate| {
             let node = focused.resolve(&candidate.crumbs)?;
             let finding_path = path_of(&focus_path, focused, &candidate.crumbs, style);

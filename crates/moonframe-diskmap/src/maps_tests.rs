@@ -245,3 +245,44 @@ fn a_folder_gone_since_leaves_the_map_and_says_why() {
     assert_eq!(last()["state"], "ready");
     assert!(last()["error"].is_null());
 }
+
+/// Six agents' worktrees, each larger than the one cache there is.
+#[test]
+fn what_may_hold_work_does_not_crowd_out_what_can_be_freed() {
+    use {
+        crate::layout::{TreeViewInput, ViewConfig, build_tree_view},
+        disktree_core::tree::{Draft, Metric, NodeKind, Tree},
+    };
+    let dir = |name: &str, children| {
+        let mut dir = Draft::directory(name);
+        dir.children = children;
+        dir
+    };
+    let file = |size: u64| Draft::entry("x", NodeKind::File, size << 30);
+    let mut children: Vec<_> = (0..6)
+        .map(|at| {
+            let tree = dir("a", vec![file(9)]);
+            dir(&format!("repo-{at}"), vec![dir("worktrees", vec![tree])])
+        })
+        .collect();
+    children.push(dir(".cache", vec![file(1)]));
+    let tree = Tree::from_draft(&dir("me", children), Metric::Bytes);
+    let kinds = |reclaimable| {
+        let home = Path::new("/home/me");
+        let view = build_tree_view(TreeViewInput {
+            tree: &tree,
+            root: home,
+            focus: home,
+            config: ViewConfig {
+                reclaimable,
+                ..ViewConfig::default()
+            },
+            now_unix: 0,
+        });
+        let kinds = view.findings.iter().map(|found| found["kind"].clone());
+        kinds.collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(true), ["regenerable"]);
+    // Cabinet says "worth a look", and keeps the largest of all.
+    assert_eq!(kinds(false), ["worktrees"; 6]);
+}

@@ -4,9 +4,9 @@
 //! names its readers instead: what is on the user's disk goes only to the mod
 //! that shows it to them, and `app.diskmap = { available = true }`, no more.
 //!
-//! - `{ look = "<path>", focus?, groups?, metric?, max_depth?, viewport? }`
-//!   measures a folder (`~` is the home folder; a file stands for the one it is in). The
-//!   mod hears `{ map = <as app.diskmap> }`, then and as anything in it
+//! - `{ look = "<path>", focus?, groups?, reclaimable?, metric?, max_depth?,
+//!   viewport? }` measures a folder (`~` is the home folder; a file stands for
+//!   the one it is in). The mod hears `{ map = <as app.diskmap> }`, then and as anything in it
 //!   changes, or `{ missing = "<path>" }`.
 //! - While one is open it takes what looks around it (`LOOKS`), and
 //!   `{ reveal = "<path>" }`, which shows something inside it in the system's
@@ -99,6 +99,7 @@ impl Maps {
             "groups",
             "max_depth",
             "metric",
+            "reclaimable",
             "viewport",
         ]));
         map.start_scan(root, false);

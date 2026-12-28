@@ -130,8 +130,8 @@ export type Published = {
 	findings: { Finding },
 	progress: Progress?,
 	scanned_at: number?,
-	-- Seconds since then, as this was told.
-	age: number?,
+	-- The same to read, in local time: "Dec 28 at 10:28".
+	scanned_label: string?,
 	elapsed_ms: number?,
 	errors: number,
 	error_samples: { string },
@@ -152,5 +152,7 @@ export type Message = {
 	include_hidden: boolean?,
 	-- The folders at the top stand apart, each under its own name.
 	groups: boolean?,
+	-- Findings are only what can be had again: no worktrees nor experiments.
+	reclaimable: boolean?,
 	viewport: { width: number, height: number }?,
 }

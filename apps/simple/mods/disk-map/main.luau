@@ -12,7 +12,6 @@ local breadcrumbs = use "breadcrumbs"
 local disk_boxes = use "disk-boxes"
 local empty_state = use "empty-state"
 local icon_button = use "icon-button"
-local relative_time = use "relative-time"
 local segmented = use "segmented"
 
 local look_of: any = disk_boxes { data = true }
@@ -47,8 +46,6 @@ local NARROW = 620
 -- many of them are named under it, on a line.
 local PARTS = 8
 local NAMED = 5
--- How old sizes are, in seconds, before it says so.
-local OLD = 3600
 
 -- Why something could be freed, for people who don't know the words.
 local REASONS: { [string]: { text: string, icon: string } } = {
@@ -62,9 +59,6 @@ local REASONS: { [string]: { text: string, icon: string } } = {
 	["trash"] = { text = "In the trash", icon = "trash-2" },
 	-- keep-sorted end
 }
-
--- Worth a look, but may hold work kept nowhere else: never "could be freed".
-local KEPT: { [string]: boolean } = { ["stale_experiments"] = true, ["worktrees"] = true }
 
 -- What the provider last said, and the path picked, by instance. Not in the
 -- state, which Moonframe saves to disk: it is asked again at each launch.
@@ -80,7 +74,7 @@ local function look(state: State): { any }
 	picked[state.id] = nil :: any
 	state.closed = nil
 	state.missing = nil
-	return { { to = DISK, msg = { look = state.asked, focus = state.at, groups = true, viewport = viewport(state) } } }
+	return { { to = DISK, msg = { look = state.asked, focus = state.at, groups = true, reclaimable = true, viewport = viewport(state) } } }
 end
 
 -- What is at `path`, among the rows or the boxes, which go deeper.
@@ -205,6 +199,8 @@ local function summary(state: State, map: any): Element
 		detail = `used in {if at_root(map) and state.asked == "~" then "your home folder" else "this folder"}, {files(map.total.files)}`
 		if map.scanning then
 			detail ..= ", measuring again…"
+		elseif map.scanned_label then
+			detail ..= `, measured {map.scanned_label}`
 		end
 	elseif map.progress then
 		title = map.progress.bytes_label
@@ -214,9 +210,6 @@ local function summary(state: State, map: any): Element
 		detail = if map.scanning then "" else "It was stopped before the end."
 	end
 	local volume = map.volume
-	-- Also once a new count was stopped or failed, however old they are.
-	local old = map.total and not map.scanning and map.age
-		and (map.age >= OLD or map.freshness == "cached" or map.freshness == "error")
 	return ui.row {
 		shrink = false,
 		align = "end",
@@ -224,11 +217,7 @@ local function summary(state: State, map: any): Element
 			grow = true,
 			gap = "none",
 			ui.text { title, size = "headline", weight = "bold", truncate = true },
-			ui.row {
-				gap = "small",
-				ui.text { detail, size = "small", tone = "muted", truncate = true },
-				old and relative_time { seconds = map.age, prefix = "measured" },
-			},
+			ui.text { detail, size = "small", tone = "muted", truncate = true },
 		},
 		volume and ui.row {
 			shrink = false,
@@ -417,12 +406,7 @@ end
 -- the boxes from under the next one.
 local function foot(state: State, map: any): Element
 	local entry = entry_at(map, picked[state.id])
-	local findings: { any } = {}
-	for _, found in map.findings or {} do
-		if not KEPT[found.kind] then
-			table.insert(findings, found)
-		end
-	end
+	local findings = map.findings or {}
 	local title = if entry then "Picked" elseif #findings > 0 then "Could be freed" else ""
 	local cards: { any } = {}
 	if entry then

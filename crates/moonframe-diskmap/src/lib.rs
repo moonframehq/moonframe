@@ -218,6 +218,13 @@ impl Provider {
             changed = true;
         }
 
+        if let Some(only) = obj.get("reclaimable").and_then(Value::as_bool)
+            && only != self.config.reclaimable
+        {
+            self.config.reclaimable = only;
+            changed = true;
+        }
+
         if let Some(hidden) = obj.get("include_hidden").and_then(Value::as_bool)
             && hidden != self.config.include_hidden
         {
@@ -701,7 +708,7 @@ impl Provider {
             "findings": findings,
             "progress": progress,
             "scanned_at": self.scanned_at,
-            "age": self.scanned_at.map(|at| unix_now().saturating_sub(at)),
+            "scanned_label": self.scanned_at.and_then(moment),
             "elapsed_ms": self.elapsed_ms,
             "errors": self.scan_errors,
             "error_samples": self.error_samples,
@@ -725,6 +732,14 @@ fn validate_dir(path: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// "Dec 28 at 10:28", here: a date, as an age would be wrong by the time it is
+/// read, and mods have no clock.
+fn moment(unix: u64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp(i64::try_from(unix).ok()?, 0)?;
+    let here = at.with_timezone(&chrono::Local);
+    Some(here.format("%b %-d at %H:%M").to_string())
 }
 
 fn default_storage_mode() -> StorageMode {

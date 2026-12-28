@@ -29,7 +29,12 @@ fn open() -> (tempfile::TempDir, Workspace, String) {
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let out = ws.take_outbox();
     let (_, from, msg) = out.iter().find(|(to, ..)| to == "diskmap").unwrap();
-    assert_eq!(msg, &map([("look", "~".into()), ("groups", true.into())]));
+    let asked = map([
+        ("look", "~".into()),
+        ("groups", true.into()),
+        ("reclaimable", true.into()),
+    ]);
+    assert_eq!(msg, &asked);
     (user, ws, from.clone())
 }
 
@@ -236,40 +241,39 @@ fn a_folder_picked_has_a_ring_though_it_is_drawn_as_boxes() {
 #[test]
 fn sizes_that_may_be_wrong_say_so() {
     let (_user, mut ws, disk) = open();
-    let age = 3 * 86_400;
-    hear(&mut ws, &disk, told_with([("age", 60.into())]));
-    assert!(!shown(&ws, &disk).contains(" ago"));
-    hear(&mut ws, &disk, told_with([("age", age.into())]));
-    assert!(shown(&ws, &disk).contains("measured 3 days ago"));
-    let failed = [("age", 60.into()), ("freshness", "error".into())];
-    hear(&mut ws, &disk, told_with(failed));
+    let from = || ("scanned_label", "Dec 25 at 14:06".into());
+    hear(&mut ws, &disk, told_with([from()]));
     let view = shown(&ws, &disk);
-    assert!(view.contains("could not be measured again") && view.contains("measured 1 min ago"));
+    assert!(view.contains("measured Dec 25 at 14:06") && !view.contains("measured again"));
+    let failed = [from(), ("freshness", "error".into())];
+    hear(&mut ws, &disk, told_with(failed));
+    assert!(shown(&ws, &disk).contains("could not be measured again"));
     hear(&mut ws, &disk, told_with([("state", "error".into())]));
     let view = shown(&ws, &disk);
     assert!(view.contains("can't be opened") && view.contains("533 GiB"));
 }
 
 #[test]
-fn what_may_hold_work_is_not_said_to_be_free() {
+fn the_list_goes_to_the_row_picked() {
     let (_user, mut ws, disk) = open();
-    let finding = |kind: &str, path: &str| {
-        map([
-            ("name", "x".into()),
-            ("path", path.into()),
-            ("kind", kind.into()),
-            ("reason", format!("reason of {kind}").into()),
-            ("bytes_label", "9 GiB".into()),
-        ])
-    };
-    let findings = Data::List(vec![
-        finding("worktrees", "/home/me/Movies/trees"),
-        finding("stale_experiments", "/home/me/Movies/tries"),
-        finding("trash", r"C:\Users\me\code\bin"),
+    hear(&mut ws, &disk, told());
+    act(&mut ws, &disk, map([("show", "list".into())]));
+    assert!(!shown(&ws, &disk).contains("scroll_to: Some"));
+    act(&mut ws, &disk, "previous".into());
+    assert!(shown(&ws, &disk).contains("scroll_to: Some"));
+}
+
+#[test]
+fn what_could_be_freed_is_named_on_windows_too() {
+    let (_user, mut ws, disk) = open();
+    let finding = map([
+        ("name", "bin".into()),
+        ("path", r"C:\Users\me\code\bin".into()),
+        ("kind", "trash".into()),
+        ("bytes_label", "9 GiB".into()),
     ]);
+    let findings = Data::List(vec![finding]);
     hear(&mut ws, &disk, told_with([("findings", findings)]));
     let view = shown(&ws, &disk);
-    assert!(!view.contains("reason of") && view.contains("In the trash"));
-    // The folder it is in and its name, on Windows too.
     assert!(view.contains(r#""code\\bin""#), "{view}");
 }
