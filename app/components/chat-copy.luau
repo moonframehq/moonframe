@@ -62,7 +62,8 @@ end]],
 			key = props.key,
 			class = "chat-copy",
 			outside = if copied then { copied = key, on = false } else nil,
-			to = props.to,
+			-- A box with nothing to send takes no `to`.
+			to = if copied then props.to else nil,
 			props[1],
 			shows and ui.row {
 				class = "chat-copy-bar",

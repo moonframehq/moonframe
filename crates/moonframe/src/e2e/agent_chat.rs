@@ -73,6 +73,34 @@ fn a_message_is_copied_as_written(cx: &mut TestAppContext) {
     assert!(!window.shows("chat-copy-bar"));
 }
 
+/// `chat-copy` sends what it does to the mod in `to`, and draws the message
+/// before anything was copied, when it has nothing of its own to send there.
+#[gpui_kit::test]
+fn a_copied_message_tells_the_mod_named_in_to(cx: &mut TestAppContext) {
+    const COPY: &str = r#"
+local chat_copy = use "chat-copy"
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		state.copied = if msg.on then msg.copied else nil
+		logged(state, `{msg.copied}:{msg.on}`)
+	end,
+	view = function(state)
+		return shell(state, ui.column {
+			chat_copy { key = "m1", text = "Hello", to = "shell", copied = state.copied == "m1",
+				ui.row { class = "words", ui.text "Hello" } },
+			ui.row { class = "elsewhere", height = 40, ui.text "Elsewhere" },
+		})
+	end,
+}"#;
+    let mut window = open(cx, COPY);
+    assert!(window.shows("words"));
+    window.click("chat-copy-bar");
+    assert_eq!(window.log(), "|m1:true");
+    window.click("elsewhere");
+    assert_eq!(window.log(), "|m1:true|m1:false");
+}
+
 /// Drive the recording example through GPUI's keyboard dispatch and the native provider.
 #[cfg(feature = "chat-recording")]
 #[gpui_kit::test]
