@@ -366,6 +366,11 @@ fn execute(command: &Command<'_>, session: &mut Session, shared: &Shared) -> Res
                 let all = matches!(pattern, b"*" | b"%");
                 let mut listed = false;
                 for (folder, role) in FOLDERS {
+                    let role = if store.all_mail && folder == "Archive" {
+                        "\\All"
+                    } else {
+                        role
+                    };
                     if all || pattern.eq_ignore_ascii_case(folder.as_bytes()) {
                         write!(out, "* {kind} ({role}) \"/\" \"{folder}\"\r\n")?;
                         listed = true;

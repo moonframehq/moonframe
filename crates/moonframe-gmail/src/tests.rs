@@ -13,7 +13,7 @@ use {
     moonframe_connections::{Act, Service as _, State},
     moonframe_core::Data,
     moonframe_providers::{Event, Handle, to_json},
-    moonmail_network::{Account, ExposeSecret as _, Provider, RustImap, SecretString},
+    moonmail_network::{Account, ExposeSecret as _, LoginSecret, Provider, RustImap, SecretString},
     moonmail_test_maild::{ACCOUNTS, Config, PASSWORD, Server as Maild},
     serde_json::{Value, json},
     std::{
@@ -47,21 +47,30 @@ fn tls(maild: &Maild) -> native_tls::TlsConnector {
 
 /// `maild` in the place of Gmail. It has no All Mail: INBOX stands for it.
 fn server(maild: &Maild) -> Server {
-    let (port, tls) = (maild.endpoints.imap_tls, tls(maild));
     Server::new(
-        |email| {
-            let mut account = Account::preset(Provider::Other, email)?;
-            account.imap_host = "localhost".into();
-            account.smtp_host = "localhost".into();
-            Ok(account)
-        },
-        Box::new(move |account, secret| {
-            let mut account = account.clone();
-            account.imap_port = port;
-            RustImap::connect_with_tls(&account, secret, &tls)
-        }),
+        |email| here(Provider::Other, email),
+        connect(maild),
         |folder| folder.name == "INBOX",
     )
+}
+
+fn here(provider: Provider, email: &str) -> moonmail_network::Result<Account> {
+    let mut account = Account::preset(provider, email)?;
+    account.imap_host = "localhost".into();
+    account.smtp_host = "localhost".into();
+    Ok(account)
+}
+
+type Connect =
+    Box<dyn Fn(&Account, &LoginSecret) -> moonmail_network::Result<RustImap> + Send + Sync>;
+
+fn connect(maild: &Maild) -> Connect {
+    let (port, tls) = (maild.endpoints.imap_tls, tls(maild));
+    Box::new(move |account, secret| {
+        let mut account = account.clone();
+        account.imap_port = port;
+        RustImap::connect_with_tls(&account, secret, &tls)
+    })
 }
 
 fn sign_in(password: &str) -> SignIn {
@@ -167,6 +176,30 @@ fn what_changes_in_gmail_changes_here() {
     assert!(mirror.message(ALICE, found.rows[0].id.0).is_err());
 }
 
+/// Gmail's own account and choice of folders, through Moonmail's adapter,
+/// which has roles of its own for a Google account.
+#[test]
+fn all_mail_is_what_is_kept_of_gmail() {
+    let maild = Maild::start(Config {
+        seed_corpus: 5,
+        all_mail: true,
+        ..Config::default()
+    })
+    .unwrap();
+    let mut user = session(&maild);
+    user.append("Archive", b"From: Zed <zed@example.org>\r\nTo: alice@moonmail.test\r\nSubject: Pelican\r\nMessage-ID: <pelican@example.org>\r\n\r\nAbout the wetlands.\r\n").finish().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let mirror = Mirror::new(folder.path().join("gmail"));
+    mirror.open(ALICE).unwrap();
+    let gmail = Server::gmail_at(|email| here(Provider::Google, email), connect(&maild));
+    mirror
+        .sync(&gmail, ALICE, &sign_in(PASSWORD).secret(), |_| {}, || false)
+        .unwrap();
+    // All Mail alone: neither INBOX, whose messages it has too, nor the rest.
+    assert_eq!(mirror.total().unwrap(), 1);
+    assert_eq!(mirror.search(ALICE, "pelican", 5).unwrap().rows.len(), 1);
+}
+
 #[test]
 fn another_accounts_mail_is_not_kept() {
     let maild = maild(5);
@@ -207,6 +240,13 @@ struct App1 {
 }
 
 fn app(maild: &Maild, root: &Path, kept: Memory) -> App1 {
+    let app = app_at(server(maild), root, kept);
+    app.gmail.start();
+    app
+}
+
+/// Not started: nothing is read or downloaded yet.
+fn app_at(server: Server, root: &Path, kept: Memory) -> App1 {
     let events = Arc::new(Mutex::new(Vec::new()));
     let heard = Arc::clone(&events);
     let host = Handle::new(
@@ -229,7 +269,7 @@ fn app(maild: &Maild, root: &Path, kept: Memory) -> App1 {
     let (count, answer) = (Arc::clone(&asked), Arc::clone(&says));
     let gmail = Arc::new(Gmail::new(
         host,
-        server(maild),
+        server,
         Box::new(kept.clone()),
         root.join("gmail"),
         App {
@@ -241,7 +281,6 @@ fn app(maild: &Maild, root: &Path, kept: Memory) -> App1 {
             changed: Box::new(|| {}),
         },
     ));
-    gmail.start();
     App1 {
         gmail,
         kept,
@@ -357,6 +396,118 @@ fn a_chat_searches_once_the_user_signed_in_and_said_yes() {
     let kept = app.kept.0.lock().unwrap().clone().unwrap();
     assert!(!kept.contains(PASSWORD) && !kept.contains(ALICE));
     assert_eq!(maild.changes(), Vec::<String>::new());
+}
+
+#[test]
+fn signing_out_ends_a_sign_in_that_is_still_tried() {
+    let maild = maild(5);
+    let folder = tempfile::tempdir().unwrap();
+    // A connection waits until it is let go.
+    let (held, let_go) = (
+        Arc::new(AtomicUsize::new(0)),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let (count, open, connect) = (Arc::clone(&held), Arc::clone(&let_go), connect(&maild));
+    let server = Server::new(
+        |email| here(Provider::Other, email),
+        Box::new(move |account, secret| {
+            if !open.load(Ordering::SeqCst) {
+                count.fetch_add(1, Ordering::SeqCst);
+                until("let go", || open.load(Ordering::SeqCst));
+                count.fetch_sub(1, Ordering::SeqCst);
+            }
+            connect(account, secret)
+        }),
+        |folder| folder.name == "INBOX",
+    );
+    let app = app_at(server, folder.path(), Memory::default());
+    app.gmail.start();
+    app.sign_in(PASSWORD);
+    app.in_step();
+
+    let_go.store(false, Ordering::SeqCst);
+    app.events.lock().unwrap().clear();
+    let asker = Asker {
+        to: "settings-connections".to_owned(),
+        origin: Default::default(),
+    };
+    app.gmail.attempt(asker, sign_in(PASSWORD));
+    until("it is tried", || held.load(Ordering::SeqCst) == 1);
+    app.gmail.sign_out().unwrap();
+    assert!(
+        app.sent().unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("cancelled")
+    );
+    let_go.store(true, Ordering::SeqCst);
+    until("the mail is gone", || !folder.path().join("gmail").exists());
+    // Its thread holds the account until it is through.
+    until("it ended", || Arc::strong_count(&app.gmail) == 2);
+    assert!(app.gmail.lock().record.sign_in.is_none());
+    assert!(
+        !app.kept
+            .0
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap()
+            .contains(PASSWORD)
+    );
+    assert!(!folder.path().join("gmail").exists());
+}
+
+#[test]
+fn a_yes_to_an_old_question_does_not_undo_a_later_no() {
+    let maild = maild(1);
+    let folder = tempfile::tempdir().unwrap();
+    let kept = Memory::default();
+    let signed_in = Record {
+        sign_in: Some(sign_in(PASSWORD)),
+        ..Record::default()
+    };
+    signed_in.save(&kept).unwrap();
+    let app = app_at(server(&maild), folder.path(), kept);
+    let question = AtomicBool::new(false);
+    assert_eq!(app.gmail.answered(&question, Ok(true)), Ok(true));
+    assert!(app.gmail.lock().record.allowed);
+
+    // What stops the sharing takes the open question back in the same step.
+    let question = app.gmail.lock().asking.open();
+    app.gmail.allow(false).unwrap();
+    assert_eq!(app.gmail.answered(&question, Ok(true)), Ok(false));
+    let state = app.gmail.lock();
+    assert!(!state.record.allowed && state.record.off);
+}
+
+#[test]
+fn mail_of_nobody_is_deleted_at_launch() {
+    let maild = maild(5);
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("gmail");
+    sync(&Mirror::new(root.clone()), &maild);
+    let kept = Memory::default();
+    // Signed out, and ended before the thread had begun to delete.
+    Record::default().save(&kept).unwrap();
+    let _app = app(&maild, folder.path(), kept);
+    until("the mail is gone", || !root.exists());
+}
+
+#[test]
+fn a_choice_before_the_record_is_read_keeps_the_sign_in() {
+    let maild = maild(1);
+    let folder = tempfile::tempdir().unwrap();
+    let kept = Memory::default();
+    let signed_in = Record {
+        sign_in: Some(sign_in(PASSWORD)),
+        allowed: true,
+        off: false,
+    };
+    signed_in.save(&kept).unwrap();
+    let app = app_at(server(&maild), folder.path(), kept.clone());
+    app.gmail.allow(false).unwrap();
+    let kept = Record::load(&kept).unwrap();
+    assert!(kept.sign_in.is_some() && !kept.allowed && kept.off);
 }
 
 #[cfg(unix)]

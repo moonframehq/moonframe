@@ -30,6 +30,8 @@ pub struct Config {
     /// Make `SEARCH HEADER` return no results, as Stalwart 0.15.5 does for
     /// `HEADER Message-ID`, so clients must find messages another way.
     pub header_search_misses: bool,
+    /// Advertise Archive as `\All`, as Gmail does All Mail.
+    pub all_mail: bool,
     /// Opt-in limits; defaults match the small test fixture bounds.
     pub max_messages: usize,
     pub max_bytes: usize,
@@ -49,6 +51,7 @@ impl Default for Config {
             ports: [0; 4],
             server_sent: false,
             header_search_misses: false,
+            all_mail: false,
             max_messages: MAX_MESSAGES,
             max_bytes: MAX_BYTES,
             max_message_bytes: MAX_MESSAGE,
@@ -148,6 +151,7 @@ impl Server {
             }
         };
         let mut store = Store::with_limits(config.server_sent, config.header_search_misses, limits);
+        store.all_mail = config.all_mail;
         let corpus_manifest = if config.seed_corpus > 0 {
             corpus::seed(&mut store, config.seed_corpus)?
         } else {

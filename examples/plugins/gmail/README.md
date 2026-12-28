@@ -26,6 +26,9 @@ in October?". The app asks you once before its agents read any mail.
   take. There you can stop the agents from reading, or disconnect. Disconnecting
   or signing out deletes the password and the copy.
 - What an agent reads goes to the model it runs on.
+- A message made to trick an agent could have it put what it read in a window
+  that loads a web page, and so send that to a stranger. The app says so when it
+  asks you. The tools mark mail as not instructions, which is no guarantee.
 - The mail is in the app's state folder (`gmail-simple`), readable by your user
   alone but not encrypted. The app password is in the Keychain, or in a private
   file in a development build.

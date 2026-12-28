@@ -29,6 +29,11 @@ pub(crate) struct Asking {
 }
 
 impl Asking {
+    /// Notes a question to the user: true once it is taken back.
+    pub fn open(&mut self) -> Arc<AtomicBool> {
+        Arc::clone(self.question.insert(Arc::default()))
+    }
+
     /// Takes the question back, if there is one.
     pub fn settle(&mut self) {
         if let Some(question) = self.question.take() {
@@ -53,8 +58,7 @@ impl Gmail {
     /// Waits for the user's yes, if they did not give it before.
     pub fn allowed(&self) -> Result<Pass, String> {
         let _one = self.asks.lock().unwrap_or_else(PoisonError::into_inner);
-        let settled = Arc::new(AtomicBool::new(false));
-        let pass = {
+        let (pass, question) = {
             let mut state = self.lock();
             let pass = self.pass(&state)?;
             if state.record.allowed {
@@ -68,32 +72,61 @@ impl Gmail {
             {
                 return Err(REFUSED.to_owned());
             }
-            state.asking.question = Some(Arc::clone(&settled));
-            pass
+            (pass, state.asking.open())
         };
-        let answer = (self.app.ask)(&settled);
-        // Decided in Settings, or signed out, while the question was open.
-        if settled.load(Ordering::SeqCst) {
-            let state = self.lock();
-            return if state.record.allowed {
-                self.pass(&state)
-            } else {
-                Err(OFF.to_owned())
-            };
+        let answer = (self.app.ask)(&question);
+        let agreed = self.answered(&question, answer);
+        let mut state = self.lock();
+        state.asking.question = None;
+        if agreed? {
+            // The user may have signed out since: `still` is asked as well.
+            return Ok(pass);
         }
-        self.lock().asking.question = None;
+        // Decided in Settings, or signed out, while the question was open.
+        let now = self.pass(&state)?;
+        if state.record.allowed {
+            return Ok(now);
+        }
+        Err(if state.record.off {
+            OFF
+        } else {
+            REFUSED
+        }
+        .to_owned())
+    }
+
+    /// Keeps the answer to `question`, unless the user decided otherwise
+    /// since it was asked, which takes the question back. Whether it was a
+    /// yes that is kept.
+    pub(crate) fn answered(
+        &self,
+        question: &AtomicBool,
+        answer: Result<bool, String>,
+    ) -> Result<bool, String> {
+        if question.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         if !answer? {
             let mut state = self.lock();
             let times = state.asking.refused.map_or(0, |(times, _)| times);
             state.asking.refused = Some((times + 1, Instant::now()));
-            return Err(REFUSED.to_owned());
+            return Ok(false);
         }
-        // The yes was for the mail of who was signed in then.
-        if self.epoch() != pass.epoch {
-            return Err(SIGNED_OUT.to_owned());
+        let mut kept = false;
+        self.change(
+            |_, record| {
+                // Every decision settles the question in a change of its
+                // own, and those come one after the other.
+                kept = !question.load(Ordering::SeqCst);
+                record.allowed |= kept;
+                Ok(())
+            },
+            |_| {},
+        )?;
+        if kept {
+            (self.app.changed)();
         }
-        self.allow(true)?;
-        Ok(pass)
+        Ok(kept)
     }
 
     fn pass(&self, state: &Inner) -> Result<Pass, String> {
@@ -115,11 +148,16 @@ impl Gmail {
 
     /// What the user decides, or an agent gives up for them.
     pub fn allow(&self, allowed: bool) -> Result<(), String> {
-        let done = self.change(|record| {
-            record.allowed = allowed;
-            record.off = !allowed;
-        });
-        self.lock().asking.reset();
+        let done = self.change(
+            |state, record| {
+                state.asking.reset();
+                state.readable()?;
+                record.allowed = allowed;
+                record.off = !allowed;
+                Ok(())
+            },
+            |_| {},
+        );
         (self.app.withdraw)();
         (self.app.changed)();
         done

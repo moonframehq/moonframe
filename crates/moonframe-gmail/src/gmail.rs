@@ -31,6 +31,9 @@ const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MOST: Duration = Duration::from_secs(30 * 60);
 /// How often another copy of the app that keeps the mail is looked for.
 const BUSY: Duration = Duration::from_secs(15);
+/// The same, to delete the mail.
+const AGAIN: Duration = Duration::from_secs(1);
+const CANCELLED: &str = "the sign-in was cancelled";
 
 type Ask = Box<dyn Fn(&Arc<AtomicBool>) -> Result<bool, String> + Send + Sync>;
 type Tell = Box<dyn Fn() + Send + Sync>;
@@ -68,6 +71,14 @@ pub(crate) struct Inner {
     /// The user signed out: the mail here goes.
     forget: bool,
     published: Option<Value>,
+}
+
+impl Inner {
+    /// Why the record could not be read, when it could not: what is changed
+    /// would be saved over it.
+    pub fn readable(&self) -> Result<(), String> {
+        self.loaded.clone().unwrap_or(Ok(()))
+    }
 }
 
 /// How the mail here stands.
@@ -143,13 +154,42 @@ impl Gmail {
     // The record ------------------------------------------------------------
 
     /// Changes the record and saves it. Not saved, it is as it was.
-    pub fn change(&self, change: impl FnOnce(&mut Record)) -> Result<(), String> {
+    ///
+    /// One change ends before the next begins, so `change` can tell whether
+    /// what led to it still holds, and give up with an error. `then` comes in
+    /// one step with the new record: nothing sees the one without the other.
+    pub fn change(
+        &self,
+        change: impl FnOnce(&mut Inner, &mut Record) -> Result<(), String>,
+        then: impl FnOnce(&mut Inner),
+    ) -> Result<(), String> {
         let _one = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut record = self.lock().record.clone();
-        change(&mut record);
+        self.load();
+        let record = {
+            let mut state = self.lock();
+            let mut record = state.record.clone();
+            change(&mut state, &mut record)?;
+            record
+        };
         record.save(&*self.keep)?;
-        self.lock().record = record;
+        let mut state = self.lock();
+        state.record = record;
+        then(&mut state);
         Ok(())
+    }
+
+    /// Reads the record, once. `changes` is held.
+    fn load(&self) {
+        if self.lock().loaded.is_some() {
+            return;
+        }
+        let loaded = Record::load(&*self.keep);
+        let mut state = self.lock();
+        state.loaded = Some(loaded.map(|record| {
+            // Signed out, but the app ended before the mail was gone.
+            state.forget = record.sign_in.is_none() && self.mirror.exists();
+            state.record = record;
+        }));
     }
 
     /// Where the sign-in stands, as the `sign-in` component takes it.
@@ -243,13 +283,16 @@ impl Gmail {
             .and_then(|account| self.server.connect(&account, &sign_in.secret()))
             .map(drop)
             .map_err(|error| words(&Error::Network(error)));
-        // Cancelled meanwhile.
-        let Some((_, asker)) = self.lock().trying.take_if(|(at, _)| *at == attempt) else {
-            return;
-        };
         let email = sign_in.email.clone();
-        let result = tried.and_then(|()| {
-            self.change(|record| {
+        let mut asker = None;
+        let result = self.change(
+            |state, record| {
+                // None when it was cancelled, or they signed out, meanwhile.
+                asker = state.trying.take_if(|(at, _)| *at == attempt);
+                if asker.is_none() {
+                    return Err(CANCELLED.to_owned());
+                }
+                tried?;
                 // What was allowed was of another person's mail.
                 let same = record
                     .sign_in
@@ -258,24 +301,26 @@ impl Gmail {
                 record.allowed &= same;
                 record.off &= same;
                 record.sign_in = Some(sign_in);
-            })
-        });
-        {
-            let mut state = self.lock();
-            match &result {
-                Ok(()) => {
-                    self.epoch.fetch_add(1, Ordering::SeqCst);
-                    state.loaded = Some(Ok(()));
-                    state.expired = false;
-                    state.forget = false;
-                    state.asking.reset();
-                    state.mail = Mail::default();
-                    state.failures = 0;
-                    state.due = None;
-                },
-                Err(error) => state.sign_in_error = Some(error.clone()),
-            }
+                Ok(())
+            },
+            |state| {
+                self.epoch.fetch_add(1, Ordering::SeqCst);
+                state.loaded = Some(Ok(()));
+                state.expired = false;
+                state.forget = false;
+                state.asking.reset();
+                state.mail = Mail::default();
+                state.failures = 0;
+                state.due = None;
+            },
+        );
+        let Some((_, asker)) = asker else {
+            return;
+        };
+        if let Err(error) = &result {
+            self.lock().sign_in_error = Some(error.clone());
         }
+        (self.app.withdraw)();
         self.wake.notify_all();
         self.reply(&asker, "sign_in", &result.map(|()| Some(email)));
         self.publish();
@@ -283,29 +328,42 @@ impl Gmail {
 
     pub fn cancel(&self) {
         let trying = self.lock().trying.take();
-        if let Some((_, asker)) = trying {
-            let error = "the sign-in was cancelled".to_owned();
-            self.reply(&asker, "sign_in", &Err(error));
-        }
+        self.cancelled(trying);
         self.publish();
     }
 
-    /// Forgets the password, who may read, and the mail kept here.
-    pub fn sign_out(&self) -> Result<(), String> {
-        self.change(|record| *record = Record::default())?;
-        {
-            let mut state = self.lock();
-            self.epoch.fetch_add(1, Ordering::SeqCst);
-            state.asking.reset();
-            state.expired = false;
-            state.sign_in_error = None;
-            state.mail = Mail::default();
-            state.forget = true;
+    fn cancelled(&self, trying: Option<(u64, Asker)>) {
+        if let Some((_, asker)) = trying {
+            self.reply(&asker, "sign_in", &Err(CANCELLED.to_owned()));
         }
+    }
+
+    /// Forgets the password, who may read, and the mail kept here. The mail
+    /// goes on the thread, or at the next launch: see [`Self::load`].
+    pub fn sign_out(&self) -> Result<(), String> {
+        let mut trying = None;
+        let done = self.change(
+            |state, record| {
+                // A sign-in still being tried would undo it.
+                trying = state.trying.take();
+                *record = Record::default();
+                Ok(())
+            },
+            |state| {
+                self.epoch.fetch_add(1, Ordering::SeqCst);
+                state.loaded = Some(Ok(()));
+                state.asking.reset();
+                state.expired = false;
+                state.sign_in_error = None;
+                state.mail = Mail::default();
+                state.forget = true;
+            },
+        );
+        self.cancelled(trying);
         self.wake.notify_all();
         (self.app.withdraw)();
         self.publish();
-        Ok(())
+        done
     }
 
     pub fn sign_out_for(self: &Arc<Self>, asker: Asker) {
@@ -325,21 +383,9 @@ impl Gmail {
     }
 
     fn run(&self) {
-        let loaded = Record::load(&*self.keep);
         {
-            let mut state = self.lock();
-            // Signed in while it was read, in which case that is newer.
-            if state.loaded.is_none() {
-                state.loaded = Some(match loaded {
-                    Ok(record) => {
-                        state.record = record;
-                        // Signed out, but the app ended before the mail was gone.
-                        state.forget = self.mirror.is_going();
-                        Ok(())
-                    },
-                    Err(error) => Err(error),
-                });
-            }
+            let _one = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+            self.load();
         }
         self.publish();
         while let Some(task) = self.next() {
@@ -384,9 +430,20 @@ impl Gmail {
     }
 
     fn forget(&self) {
-        let done = self.mirror.delete();
+        // Not under a download that has yet to see that it is cancelled.
+        let done = match self.hold() {
+            Ok(Some(_held)) => self.mirror.delete(),
+            Ok(None) => {
+                let state = self.lock();
+                if !self.quit.load(Ordering::SeqCst) {
+                    drop(self.wake.wait_timeout(state, AGAIN));
+                }
+                return;
+            },
+            Err(error) => Err(Error::Io(error)),
+        };
         let mut state = self.lock();
-        // Tried again at the next launch: the folder says that it goes.
+        // Tried again at the next launch, which finds the folder.
         state.forget = false;
         if let Err(error) = done {
             tracing::warn!("gmail: the mail kept here is not all deleted: {error}");

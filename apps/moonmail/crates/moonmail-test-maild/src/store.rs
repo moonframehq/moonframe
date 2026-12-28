@@ -55,6 +55,8 @@ pub(crate) struct Store {
     pub server_sent: bool,
     /// Imitate Stalwart 0.15.5: `SEARCH HEADER` matches nothing.
     pub header_search_misses: bool,
+    /// Imitate Gmail: Archive is listed as `\All`.
+    pub all_mail: bool,
     pub limits: Limits,
     bytes: usize,
 }
@@ -91,6 +93,7 @@ impl Store {
             accounts,
             server_sent,
             header_search_misses,
+            all_mail: false,
             limits,
             bytes: 0,
         }

@@ -280,7 +280,7 @@ fn question() -> Question {
         color: Some(COLOR.to_owned()),
         what: "your Gmail".to_owned(),
         promise:
-            "What it reads goes to the model it runs on. It can't send, change or delete mail."
+            "It can't send, change or delete mail. But a message made to trick it could have it put what it read in a window that loads a web page, and so send that to a stranger."
                 .to_owned(),
         who: Who::Agents,
     }

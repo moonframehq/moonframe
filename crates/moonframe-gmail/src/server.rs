@@ -17,8 +17,19 @@ impl Server {
             account: |email| Account::preset(Provider::Google, email),
             connect: Box::new(RustImap::connect),
             // Each message once, whatever its labels, but neither Spam nor
-            // Trash. Named in the user's language, so told by its role.
-            keeps: |folder| folder.role == Some(moonmail_core::MailboxRole::All),
+            // Trash. Named in the user's language, so told by its role:
+            // Moonmail calls Gmail's All Mail the archive.
+            keeps: |folder| folder.role == Some(moonmail_core::MailboxRole::Archive),
+        }
+    }
+
+    /// Gmail's own choice of folders, at another address.
+    #[cfg(test)]
+    pub fn gmail_at(account: fn(&str) -> Result<Account>, connect: Box<Connect>) -> Self {
+        Self {
+            account,
+            connect,
+            ..Self::gmail()
         }
     }
 

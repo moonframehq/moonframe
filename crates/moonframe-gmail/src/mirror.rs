@@ -121,7 +121,11 @@ impl Mirror {
         Ok(())
     }
 
-    pub fn is_going(&self) -> bool {
+    pub fn exists(&self) -> bool {
+        self.root.exists()
+    }
+
+    fn is_going(&self) -> bool {
         self.root.join(GOING).exists()
     }
 
