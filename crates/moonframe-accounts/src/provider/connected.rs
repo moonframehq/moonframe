@@ -58,6 +58,11 @@ impl Service for Settings {
         let id = id.to_owned();
         self.ask(ACTS, |reply| Event::Act { id, act, reply })
     }
+
+    fn disk(&self, id: &str) -> Option<u64> {
+        let id = id.to_owned();
+        self.ask(LISTS, |reply| Event::Disk { id, reply }).ok()?
+    }
 }
 
 impl Accounts {

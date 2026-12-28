@@ -15,6 +15,7 @@ workspace = true
 getrandom.workspace             = true
 moonframe-connections.workspace = true
 moonframe-core.workspace        = true
+moonframe-http-cache.workspace  = true
 moonframe-providers             = { features = ["secrets"], workspace = true }
 secrecy.workspace               = true
 serde_json.workspace            = true

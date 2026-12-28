@@ -939,6 +939,13 @@ ui.input {
   it, so act only when its page shows. What is pasted, the mod may show in
   `ui.image` and share, as a dropped file. To write a link to it at the
   caret, send `app:edit { field, insert = ... }`.
+- **Dropping files in the text.** `drop = msg` hears files let go over the
+  field: `msg` comes with `paths`, the field's `value` and `caret`, the
+  bytes before the character they were let go at. A caret in the accent
+  color shows the place while they are over it; then the field has focus and
+  its caret there, so `app:edit { field, insert = ... }` writes at it. A
+  drop inside one of its `marks` goes to the nearer edge of it. A
+  `drop` on a row or column around the field hears only the drops beside it.
 - **Look.** Style the `input` rule and its states, `:hover`, `:focus` and
   `:disabled`, and `input-placeholder`, `input-selection` and
   `input-caret` (see "Stylesheet"). Without a rule it has a 1px border and
@@ -3315,6 +3322,11 @@ send `provider:clock` `{ start = "<id>", seconds }` and hear `{ clock = "<id>",
 left, ends }` each minute (each second of the last one), then `{ clock =
 "<id>", done = true }`; `{ stop = "<id>" }` answers `{ clock, stopped = true,
 left }`. To go on after a restart, send `{ start = "<id>", ends }` from `init`.
+
+**The app and the computer.** `about` is native too, for a bug report:
+`app.about = { app, moonframe, system? }`, the app's version, that of the
+Moonframe it is built on, and "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM". It is
+read once, as a mod first reads it. `examples/plugins/report-issue` uses it.
 
 **Built-in providers.** `git` is native (Rust in the app); `system` is
 wasm; the rest are process providers in bash (3.2 or later), macOS and

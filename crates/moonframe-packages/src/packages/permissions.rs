@@ -159,6 +159,18 @@ pub(crate) fn granted(mut roots: Roots, own: &Path, app: Option<&Path>) -> Roots
     roots
 }
 
+/// `roots` with the package in `folder` allowed all it declares, asking
+/// nobody: for its own tests, which open it on nothing of the user's.
+pub fn granting_declared(roots: Roots, folder: &Path) -> Result<Roots, String> {
+    let mut grants = Grants::default();
+    for (asks, _) in declared(folder)? {
+        if let Some(permission) = known(&asks) {
+            (permission.grant)(&mut grants);
+        }
+    }
+    Ok(roots.granting(folder, grants))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;

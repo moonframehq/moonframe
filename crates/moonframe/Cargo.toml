@@ -212,7 +212,7 @@ http = ["moonframe-providers/http"]
 herdr-core = ["dep:moonframe-mux", "moonframe-mux/herdr-core"]
 # `ui.machine`: a Sheprd virtual machine's screen, live, captured with its
 # `sheprd` command while shown. Off by default; the starter turns it on.
-machine = ["dep:image"]
+machine = ["dep:image", "dep:png"]
 # `ui.map`: street maps from tile providers, fetched over HTTP. Off by
 # default, as few apps need one; the starter turns it on, and so do sealed
 # apps whose Luau uses `ui.map`.
@@ -369,6 +369,10 @@ updates = ["moonframe-packages/updates"]
 # The `usage` native provider (`app.usage`): plan usage of the AI services
 # signed in here (Claude, Codex, Copilot, ...), read by herdr-usage.
 usage = ["dep:moonframe-usage"]
+# The `voice` native provider (`app.voice`): a spoken conversation with a
+# chat, through open models on this computer or a service. Off by default; the
+# starter turns it on for Simple's Voice plugin.
+voice = ["dep:moonframe-speech", "moonframe-speech/talk"]
 # Wasm providers (`kind = "wasm"`), sandboxed on wasmtime: the starter's
 # `system` and providers users install. An app with none leaves it out to
 # build faster and smaller.
@@ -448,6 +452,7 @@ moonframe-torrent             = { optional = true, workspace = true }
 moonframe-transcripts         = { optional = true, workspace = true }
 moonframe-usage               = { optional = true, workspace = true }
 notify.workspace              = true
+png                           = { optional = true, workspace = true }
 rust-embed.workspace          = true
 serde.workspace               = true
 serde_json.workspace          = true

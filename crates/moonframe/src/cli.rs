@@ -291,6 +291,12 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         {
             return crate::plugin_icon::run(&folders, rest);
         }
+        if let [test, rest @ ..] = words.as_slice()
+            && test == "test"
+        {
+            let (folders, rest) = (folders.clone(), rest.to_vec());
+            return on_a_view_stack(move || crate::plugin_tests::run(&folders, &rest));
+        }
         let Some(own) = folders.own() else {
             eprintln!(
                 "{} mod: packages go in the user's folder; drop --no-user",

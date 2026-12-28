@@ -32,10 +32,14 @@ use {
     std::path::PathBuf,
 };
 
+// keep-sorted start
 mod page;
 mod rivals;
+mod source;
+mod space;
 mod tile;
 mod view;
+// keep-sorted end
 
 /// The reviewed list, as far as it has arrived.
 enum Listed {
@@ -99,6 +103,8 @@ pub(crate) struct PluginsWindow {
     /// before a change must not show after it.
     read: bool,
     pictures: tile::Pictures,
+    /// What each is made of, and how much it takes.
+    spaces: space::Spaces,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
     /// How many reads and changes were started: of what they read, only the
@@ -230,6 +236,7 @@ impl PluginsWindow {
             installed: Vec::new(),
             read: false,
             pictures: tile::Pictures::default(),
+            spaces: space::Spaces::default(),
             waiting: None,
             reads: 0,
             behind: false,
@@ -275,13 +282,15 @@ impl PluginsWindow {
         let bundled = cx.background_executor().spawn(async move {
             let bundled = plugins::bundled(&folders.bundled_plugins());
             let pictures = tile::listed(&bundled);
-            (bundled, pictures)
+            let made = space::shipped(&bundled);
+            (bundled, pictures, made)
         });
         cx.spawn(async move |this, cx| {
-            let (bundled, pictures) = bundled.await;
+            let (bundled, pictures, made) = bundled.await;
             let _ = this.update(cx, |this, cx| {
                 this.pictures.bundled = pictures;
                 this.bundled = bundled;
+                this.spaces.shipped = made;
                 this.draw_pictures(cx);
                 cx.notify();
             });
@@ -351,6 +360,7 @@ impl PluginsWindow {
         self.pictures.own = pictures;
         self.find_page(cx);
         self.draw_pictures(cx);
+        self.measure(cx);
         cx.notify();
     }
 

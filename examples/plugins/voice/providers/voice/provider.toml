@@ -1,0 +1,124 @@
+# Talking with a chat: you speak, its agent answers aloud. Shared as
+# `app.voice`: what can hear and what can read, which you picked, and what
+# the conversation is doing. What was said is never shared: it goes to the
+# chat you talk with alone.
+# A native provider: Rust built into the app (crates/moonframe-speech, the
+# `voice` feature), using the microphone with the permission the system asks
+# you for, and only while the chat's mic button is on.
+interval = 0.1
+kind     = "native"
+
+[settings]
+# The mods that may listen, and those that may change what you picked. Only
+# the shell, whose chats hold the mic button, and this plugin's own page in
+# Settings: the windows agents write can't.
+managers = ["shell", "voice-settings"]
+talkers  = ["shell"]
+
+# What hears you. `local` is always there too: Parakeet, on this computer.
+# Nothing is picked until you do, so your voice leaves this computer only
+# once you pick a service. To add your own, copy this folder to the app's
+# `providers/voice` and edit the copy; providers/speech in the starter says
+# what each kind takes.
+[settings.engines.apple]
+kind  = "apple"
+title = "Apple (on device)"
+
+[settings.engines.deepgram]
+key_env  = "DEEPGRAM_API_KEY"
+kind     = "remote"
+provider = "deepgram"
+title    = "Deepgram"
+
+[settings.engines.elevenlabs]
+key_env  = "ELEVENLABS_API_KEY"
+kind     = "remote"
+provider = "elevenlabs"
+title    = "ElevenLabs"
+
+[settings.engines.google]
+key_env  = "GOOGLE_API_KEY"
+kind     = "remote"
+provider = "google"
+title    = "Google"
+
+[settings.engines.groq]
+key_env  = "GROQ_API_KEY"
+kind     = "remote"
+provider = "groq"
+title    = "Groq"
+
+[settings.engines.mistral]
+key_env  = "MISTRAL_API_KEY"
+kind     = "remote"
+provider = "mistral"
+title    = "Mistral"
+
+[settings.engines.openai]
+key_env  = "OPENAI_API_KEY"
+kind     = "remote"
+provider = "openai"
+title    = "OpenAI"
+
+# whisper.cpp (`brew install whisper-cpp`, and a model from
+# huggingface.co/ggerganov/whisper.cpp): {file} is a 16 kHz mono WAV.
+[settings.engines.whisper]
+command = [
+  "whisper-cli",
+  "-m",
+  "~/.local/share/whisper/ggml-base.bin",
+  "-f",
+  "{file}",
+  "-nt",
+  "-np",
+]
+kind = "command"
+title = "Whisper (local)"
+
+# What reads the answers. `voice` is the one a service starts with, and
+# `model` its model; both have a default.
+[settings.voices.deepgram]
+key_env  = "DEEPGRAM_API_KEY"
+kind     = "remote"
+provider = "deepgram"
+title    = "Deepgram"
+
+[settings.voices.elevenlabs]
+key_env  = "ELEVENLABS_API_KEY"
+kind     = "remote"
+provider = "elevenlabs"
+title    = "ElevenLabs"
+
+[settings.voices.gemini]
+key_env  = "GEMINI_API_KEY"
+kind     = "remote"
+provider = "gemini"
+title    = "Gemini"
+
+[settings.voices.local]
+kind  = "local"
+title = "On this computer (Supertonic)"
+
+[settings.voices.openai]
+key_env  = "OPENAI_API_KEY"
+kind     = "remote"
+provider = "openai"
+title    = "OpenAI"
+
+[settings.voices.openrouter]
+key_env  = "OPENROUTER_API_KEY"
+kind     = "remote"
+provider = "openrouter"
+title    = "OpenRouter"
+
+# `say` on a Mac, `espeak-ng` on Linux.
+[settings.voices.system]
+kind  = "system"
+title = "The system's own voice"
+
+# A program of yours: {text} is a file with the words, {file} the WAV to
+# write, {rate} words a minute.
+# [settings.voices.piper]
+# command = ["piper", "--model", "~/voices/en_US-amy-medium.onnx", "--input-file", "{text}", "--output-file", "{file}"]
+# kind    = "command"
+# title   = "Piper"

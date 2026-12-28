@@ -19,13 +19,15 @@ package of its own: one mod, and a provider where it needs one.
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
+| [Report Issue](report-issue) | Simple | A bug report on GitHub, filled in with your versions, system and last error, from the line under the chat. On from the start. |
+| [Voice](voice) | Simple | Talk with a chat and hear its agent answer, on your computer with no key. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |
 | [VMs](machines) | Simple | Your Sheprd virtual machines, each live, as an app in the activity bar. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 
-These plugins ship inside Moonframe and Simple, off by default (but Memories, which
-is on until you turn it off): open
+These plugins ship inside Moonframe and Simple, off by default (but Memories and
+Report Issue, which are on until you turn them off): open
 **Plugins…** (or **Settings… → Plugins** in Simple) to install and turn them on.
 [Excalidraw](excalidraw) is the exception: at 4 MB it ships in neither, so link
 it from a checkout as below.
@@ -36,6 +38,9 @@ To develop one in place from a checkout, and take it away again:
 moonframe --profile simple mod link examples/plugins/notes
 moonframe --profile simple mod remove notes
 ```
+
+Tests go in the plugin's own `tests/` folder, and `just test-plugins notes` runs
+them. A change to such a plugin alone skips Moonframe's Rust checks in CI.
 
 Without `--profile` it goes in the starter app. To write your own or list it for
 others, see [docs/plugins.md](../../docs/plugins.md).
