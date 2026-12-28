@@ -66,9 +66,9 @@ pub struct Cache {
     flights: Flights,
     /// Counts what was forgotten.
     generation: AtomicU64,
-    /// Held to write to the store, from finding that an answer may still go
-    /// there until it has, and to forget: neither comes in the middle of the
-    /// other.
+    /// Held while the store is used, from finding that an answer may still go
+    /// there until it has: nothing comes in the middle of a write, and none is
+    /// of what was found before another.
     writes: Mutex<()>,
 }
 
@@ -163,6 +163,8 @@ impl Cache {
     }
 
     fn load(&self, server: &str, key: &Key) -> Option<(Reply, SystemTime)> {
+        // One too old or broken is removed: not the one written in its place.
+        let _held = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
         let found = self
             .store
             .load(server, key)
