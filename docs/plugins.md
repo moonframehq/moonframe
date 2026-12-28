@@ -8,8 +8,9 @@ app you are in.
 ## Using them
 
 - **Available** lists what you can install. A grey label says what a plugin
-  reaches outside the app; one without it runs only inside the app. Its
-  author's name opens its repository. One that comes with the app also says
+  reaches outside the app; one without it runs only inside the app. Beside
+  each name is the repository it comes from, which a click opens, or `core` for
+  one that comes with the app. A `core` one also says
   what it is made of, such as Luau and Wasm, and how big it is.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
