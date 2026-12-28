@@ -500,6 +500,85 @@ fn a_refresh_keeps_one_copy_of_an_open_issue() {
     assert!(words(&ws, PLUGIN).contains("Done"));
 }
 
+/// A read asked before a change was made may be answered after Linear took
+/// it, and says what was.
+#[test]
+fn a_late_read_does_not_undo_a_change() {
+    let line = |ws: &mut Workspace| call(ws, "issues", json!({ "find": "226" })).unwrap();
+    let old = |ws: &mut Workspace, read: &Asked| {
+        let mut node = issue("APP-226", "Renamed elsewhere", "s-todo", 0);
+        node["description"] = "Old words".into();
+        reply(ws, read, json!({ "data": { "issue": node } }));
+    };
+    let (_user, mut ws) = loaded();
+    click(&mut ws, json!({ "open": "APP-226" }));
+    let late = one(&mut ws);
+    set(&mut ws, "priority", "2");
+    let change = one(&mut ws);
+    accept(&mut ws, &change);
+    let fresh = one(&mut ws);
+    old(&mut ws, &late);
+    let listed = line(&mut ws);
+    assert!(listed.contains("priority: high"), "{listed}");
+    assert!(listed.contains("Renamed elsewhere"), "{listed}");
+    // One asked after it is believed, and one asked before that is not.
+    let node = issue("APP-226", "Renamed again", "s-doing", 4);
+    reply(&mut ws, &fresh, json!({ "data": { "issue": node } }));
+    old(&mut ws, &late);
+    let listed = line(&mut ws);
+    assert!(listed.contains("priority: low"), "{listed}");
+    assert!(listed.contains("Renamed again"), "{listed}");
+}
+
+/// The same for a list whose pages come while an issue is changed.
+#[test]
+fn a_late_list_does_not_undo_a_change() {
+    let (_user, mut ws) = loaded();
+    click(&mut ws, "refresh".into());
+    let find = |all: Vec<Asked>| {
+        (all.into_iter())
+            .find(|one| one.query.contains("issues(first"))
+            .expect("the list")
+    };
+    let first = find(asked(&mut ws));
+    set(&mut ws, "priority", "2");
+    let before = one(&mut ws);
+    accept(&mut ws, &before);
+    let page = json!({ "hasNextPage": true, "endCursor": "e1" });
+    reply(
+        &mut ws,
+        &first,
+        json!({ "data": { "issues": { "pageInfo": page, "nodes": two() } } }),
+    );
+    let second = find(asked(&mut ws));
+    set(&mut ws, "assignee", "u2");
+    let between = one(&mut ws);
+    accept(&mut ws, &between);
+    let page = json!({ "hasNextPage": false });
+    reply(
+        &mut ws,
+        &second,
+        json!({ "data": { "issues": { "pageInfo": page, "nodes": [] } } }),
+    );
+    let listed = call(&mut ws, "issues", json!({ "find": "226" })).unwrap();
+    assert!(listed.contains("priority: high"), "{listed}");
+    assert!(listed.contains("assignee: Theo"), "{listed}");
+    // Asked anew, Linear is believed again.
+    click(&mut ws, "refresh".into());
+    answer(&mut ws, &two());
+    let listed = call(&mut ws, "issues", json!({ "find": "226" })).unwrap();
+    assert!(listed.contains("priority: none"), "{listed}");
+}
+
+#[test]
+fn an_agent_proposes_to_clear_a_priority() {
+    let (_user, mut ws) = loaded();
+    let args = json!({ "issue": "APP-214", "priority": "none" });
+    call(&mut ws, "propose", args).unwrap();
+    click(&mut ws, "apply-all".into());
+    assert_eq!(one(&mut ws).variables["input"], json!({ "priority": 0 }));
+}
+
 /// The provider makes what is clicked in `linear#shown`, so another mod that
 /// draws the app has one of its own, which asks as that mod.
 #[test]

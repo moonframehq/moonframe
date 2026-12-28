@@ -15,6 +15,8 @@ local rows: any = linear_rows {}
 local MOST, AT_ONCE = 250, 8
 -- What an agent hears at most.
 local LISTED = 100
+-- What a read says of an issue that may have changed since.
+local PARTS = { "title", "priority", "estimate", "due", "state", "assignee", "labels", "project", "cycle", "subs", "pull" }
 
 local function new(life: number): any
 	return {
@@ -24,11 +26,19 @@ local function new(life: number): any
 		-- By issue: changes on their way, in line by field, those refused, and
 		-- descriptions Linear has not taken.
 		pending = {}, lines = {}, doubt = {}, unsaved = {},
+		-- What requests and changes are ordered by, and by issue and field the
+		-- last change made here: its value, and when it was made or answered.
+		clock = 0, edited = {},
 	}
 end
 
+local function tick(work: any): number
+	work.clock += 1
+	return work.clock
+end
+
 local function push(work: any, step: any, query: string, variables: any)
-	step.life = work.life
+	step.life, step.at = work.life, tick(work)
 	table.insert(work.queue, (api.ask(step, query, variables)))
 end
 
@@ -79,6 +89,30 @@ local function issue_of(work: any, key: any): any
 	return work.by[key] or (detail and detail.issue)
 end
 
+-- Puts what was changed here over what a read asked at `at` says: Linear may
+-- have answered it before it had the change.
+local function keep(work: any, issue: any, detail: any, at: number)
+	for name, one in work.edited[issue.key] or {} do
+		if one.at < at and not work.lines[`{issue.key} {name}`] then
+			continue
+		end
+		if name ~= "text" then
+			issue[name] = one.value
+		elseif detail then
+			detail.text = one.value
+		end
+	end
+end
+
+-- One table for the list and the issue open, so a change shows in both.
+local function place(work: any, issue: any)
+	work.by[issue.key] = issue
+	local detail = work.details[issue.key]
+	if detail and detail.issue then
+		detail.issue = issue
+	end
+end
+
 -- Changes -----------------------------------------------------------------
 
 -- Changes of one field go one at a time, in the order they were made: what
@@ -88,8 +122,9 @@ local function send_next(work: any, line: any)
 	push(work, { step = "set", key = one.key, name = one.name }, api.UPDATE, { id = one.key, input = one.input })
 end
 
-local function update(work: any, issue: any, name: string, was: any, input: any)
-	-- Until Linear has it, a list read meanwhile may still say what was.
+local function update(work: any, issue: any, name: string, was: any, now: any, input: any)
+	work.edited[issue.key] = work.edited[issue.key] or {}
+	work.edited[issue.key][name] = { at = tick(work), value = now }
 	work.pending[issue.key] = (work.pending[issue.key] or 0) + 1
 	local slot = `{issue.key} {name}`
 	local line = work.lines[slot] or {}
@@ -105,7 +140,7 @@ local function change(work: any, issue: any, field: string, id: string)
 	local was = if field == "labels" then table.clone(issue.labels) else issue[field]
 	local input = fields.set(work.team, issue, field, id)
 	if input then
-		update(work, issue, field, was, input)
+		update(work, issue, field, was, issue[field], input)
 	end
 end
 
@@ -133,7 +168,7 @@ local function rename(work: any, key: string, title: string)
 	if issue and text ~= "" and text ~= issue.title then
 		local was = issue.title
 		issue.title = text
-		update(work, issue, "title", was, { title = text })
+		update(work, issue, "title", was, text, { title = text })
 	end
 end
 
@@ -142,7 +177,7 @@ local function describe(work: any, key: string, text: string)
 	if detail and detail.issue and text ~= detail.text then
 		local was = detail.text
 		detail.text = text
-		update(work, detail.issue, "text", was, { description = text })
+		update(work, detail.issue, "text", was, text, { description = text })
 	end
 end
 
@@ -279,7 +314,9 @@ end
 -- one with these words.
 local function resolve(team: any, field: string, said: string): (string?, string?)
 	local needle = string.lower(said)
-	if field == "due" then
+	if field == "priority" and needle == "none" then
+		return "0", nil
+	elseif field == "due" then
 		if needle == "none" or (string.match(said, "^%d%d%d%d%-%d%d%-%d%d$") and api.day_of(said) and api.iso(api.day_of(said)) == said) then
 			return if needle == "none" then "none" else said, nil
 		end
@@ -437,7 +474,7 @@ end
 
 local function found(state: any, work: any, step: any, data: any)
 	if step.first then
-		work.next = {}
+		work.next, work.begun = {}, step.at
 		-- With nothing there yet, each page shows as it comes.
 		if #work.issues == 0 then
 			work.issues, work.by = work.next, {}
@@ -445,11 +482,11 @@ local function found(state: any, work: any, step: any, data: any)
 	end
 	local list = work.next
 	for _, node in api.nodes(data.issues) do
-		local old = work.by[node.identifier]
-		local issue = if old and work.pending[node.identifier] then old else api.issue_of(node)
+		local issue = api.issue_of(node)
 		table.insert(list, issue)
 		if work.issues == list then
-			work.by[issue.key] = issue
+			keep(work, issue, nil, work.begun)
+			place(work, issue)
 		end
 	end
 	local page = data.issues and data.issues.pageInfo or {}
@@ -459,12 +496,16 @@ local function found(state: any, work: any, step: any, data: any)
 	end
 	work.issues, work.by, work.loading = list, {}, false
 	for _, issue in list do
-		work.by[issue.key] = issue
-		-- One table for both, so a change shows in both.
 		local detail = work.details[issue.key]
-		if detail and detail.issue then
-			detail.issue = issue
+		-- The issue open may have been read after the list was asked for.
+		if detail and detail.issue and detail.at > work.begun then
+			for _, part in PARTS do
+				issue[part] = detail.issue[part]
+			end
 		end
+		-- Changes made while the pages came are not in them.
+		keep(work, issue, nil, work.begun)
+		place(work, issue)
 	end
 	for key in state.checked do
 		state.checked[key] = if work.by[key] then true else nil
@@ -482,6 +523,7 @@ local function revert(state: any, work: any, one: any, later: any)
 		later.was = one.was
 		return
 	end
+	work.edited[one.key][one.name].value = one.was
 	local detail = work.details[one.key]
 	if one.name == "text" then
 		if detail then
@@ -507,6 +549,7 @@ local function settled(state: any, work: any, step: any, wrong: string?)
 	local one = table.remove(line, 1)
 	local left = (work.pending[step.key] or 1) - 1
 	work.pending[step.key] = if left > 0 then left else nil
+	work.edited[step.key][step.name].at = tick(work)
 	if wrong then
 		revert(state, work, one, line[1])
 		work.said = { text = `{step.key} was not changed: {wrong}`, tone = "danger" }
@@ -557,21 +600,21 @@ local function hear(state: any, work: any, msg: any): { any }
 	elseif name == "found" then
 		found(state, work, step, data)
 	elseif name == "one" then
+		local before = work.details[step.key]
 		if data and data.issue then
-			local detail = detail_of(data.issue)
-			local listed = work.by[step.key]
-			local before = work.details[step.key]
-			if listed and work.pending[step.key] then
-				detail.text = if before then before.text else detail.text
-			elseif listed then
-				for _, part in { "title", "priority", "estimate", "due", "state", "assignee", "labels", "project", "cycle", "subs", "pull" } do
+			-- One asked later may have been answered first.
+			if not (before and before.issue and before.at > step.at) then
+				local detail = detail_of(data.issue)
+				detail.at = step.at
+				keep(work, detail.issue, detail, step.at)
+				local listed = work.by[step.key]
+				for _, part in if listed then PARTS else {} do
 					listed[part] = detail.issue[part]
 				end
+				detail.issue = listed or detail.issue
+				work.details[step.key] = detail
 			end
-			-- One table for both, so a change shows in both.
-			detail.issue = listed or detail.issue
-			work.details[step.key] = detail
-		elseif not work.details[step.key] then
+		elseif not before then
 			work.details[step.key] = { problem = wrong or "Linear has no such issue, or your key may not read it." }
 		end
 		if step.call then
