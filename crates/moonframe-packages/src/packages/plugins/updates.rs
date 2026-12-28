@@ -291,7 +291,12 @@ pub fn update_address(
         let incoming = Incoming::new(own)?;
         let entry = &change.entry;
         clone(&entry.url, entry.reference.as_deref(), &incoming.0)?;
-        if files(entry, &change.folder)? == files(entry, &incoming.0)? {
+        // The commit as well: one may only let a script run.
+        let known = Record::read(own)?;
+        let commit = known.of(id).and_then(|kept| kept.installed.commit.clone());
+        if commit == Some(head(&incoming.0)?)
+            && files(entry, &change.folder)? == files(entry, &incoming.0)?
+        {
             return Ok(false);
         }
         change.swap(&incoming.0, Asks::All, ask, || {

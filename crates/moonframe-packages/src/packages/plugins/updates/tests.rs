@@ -368,3 +368,31 @@ fn a_change_that_cannot_be_kept_is_taken_back() {
         assert!(change.as_installed());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_version_that_only_lets_a_script_run_is_newer() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
+    let allow = |folder: &Path| {
+        fs::set_permissions(folder.join("run"), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write(&shelf, "notes/run", "echo");
+    install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
+    allow(&shelf.join("notes"));
+    let same = ship(&shelf, "1", "");
+    assert_eq!(update_all(&own, &[], &same).unwrap().updated, ["Notes"]);
+    assert_eq!(update_all(&own, &[], &same).unwrap(), Updated::default());
+
+    let origin = repo(dir.path(), "clock", &[
+        ("mods/clock/main.luau", MOD),
+        ("run", "echo"),
+    ]);
+    let address = origin.to_str().unwrap();
+    install_from(&own, &[], address, true, &|_| true, &ANY).unwrap();
+    allow(&origin);
+    run_git(&origin, &["commit", "--quiet", "-am", "Let it run"]);
+    let update = || update_address(&own, &[], "local/clock", &|_| true);
+    assert_eq!((update(), update()), (Ok(true), Ok(false)));
+}

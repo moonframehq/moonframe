@@ -188,7 +188,21 @@ pub(super) fn copy(source: &Path, to: &Path) -> Result<(), String> {
     resolve_cargo_paths(source, to)
 }
 
-/// A digest of the files [`same`] compares of the plugin in `folder`.
+/// Whether the file at `path` may be run as a program.
+#[cfg(unix)]
+fn runs(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt as _;
+    Ok(path.metadata()?.permissions().mode() & 0o111 != 0)
+}
+
+/// Nothing says so of a file here.
+#[cfg(not(unix))]
+fn runs(_: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// A digest of the files [`same`] compares of the plugin in `folder`, and of
+/// which may be run.
 pub(super) fn digest(folder: &Path) -> Result<String, String> {
     let failed = |error: io::Error| format!("{}: {error}", folder.display());
     let mut hasher = Sha256::new();
@@ -196,11 +210,13 @@ pub(super) fn digest(folder: &Path) -> Result<String, String> {
         if file.file_name().is_some_and(|name| name == "Cargo.lock") {
             continue;
         }
-        let bytes = fs::read(folder.join(&file)).map_err(failed)?;
+        let path = folder.join(&file);
+        let bytes = fs::read(&path).map_err(failed)?;
         for part in [file.as_os_str().as_encoded_bytes(), &bytes] {
             hasher.update((part.len() as u64).to_le_bytes());
             hasher.update(part);
         }
+        hasher.update([u8::from(runs(&path).map_err(failed)?)]);
     }
     let digest = hasher.finalize();
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
