@@ -321,7 +321,7 @@ impl Accounts {
     /// What `party` asked, once: made now, or waiting on the user.
     /// `clicked` when one of our apps asks, which does on the user's click.
     fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker, clicked: bool) {
-        match self.read(party, request) {
+        match self.read(party, request, clicked) {
             Err(error) => Self::answer(host, asker, Err(error)),
             Ok((service, call, _)) if request["stored"] == true => {
                 Self::answer(host, asker, self.stored(party, service, &call));
@@ -339,7 +339,12 @@ impl Accounts {
         }
     }
 
-    fn read(&self, party: &str, request: &Value) -> Result<(&'static Service, Call, Need), String> {
+    fn read(
+        &self,
+        party: &str,
+        request: &Value,
+        clicked: bool,
+    ) -> Result<(&'static Service, Call, Need), String> {
         let id = request["account"].as_str().unwrap_or_default();
         let service = find(id).ok_or_else(|| {
             let ids: Vec<&str> = ALL.iter().map(|service| service.id).collect();
@@ -374,7 +379,10 @@ impl Accounts {
         if waiting + self.busy.get(party).copied().unwrap_or_default() >= MAX_AT_ONCE {
             return Err("too many requests at once; wait for their answers".to_owned());
         }
-        if matches!(need, Need::Change(_)) && shown(&call).len() > MAX_SHOWN {
+        // What the user clicked in our own app they wrote there, and are not
+        // asked about: nothing has to fit in a question.
+        let unasked = clicked && service.by_click && self.is_ready(party, service);
+        if matches!(need, Need::Change(_)) && !unasked && shown(&call).len() > MAX_SHOWN {
             return Err(
                 "the user has to read what a change sends, and this is too long to show; send less at once"
                     .to_owned(),
@@ -388,6 +396,12 @@ impl Accounts {
         let shown = from.split('/').next().unwrap_or(from);
         let (name, _) = shown.split_once('#')?;
         (self.apps.iter().any(|app| app == shown)).then(|| name.to_owned())
+    }
+
+    /// Whether the user let `party` use the account, and is signed in to it.
+    fn is_ready(&self, party: &str, service: &Service) -> bool {
+        let grant = (party.to_owned(), service.id.to_owned());
+        self.record.grants.contains(&grant) && self.record.accounts.contains_key(service.id)
     }
 
     fn is_denied(&self, party: &str, service: &Service) -> bool {
@@ -407,11 +421,7 @@ impl Accounts {
         asker: Asker,
         last: Instant,
     ) {
-        let granted = self
-            .record
-            .grants
-            .contains(&(party.to_owned(), service.id.to_owned()));
-        let ready = granted && self.record.accounts.contains_key(service.id);
+        let ready = self.is_ready(party, service);
         let change = match need {
             Need::Read if ready => {
                 self.request(host, party, service, call, asker);

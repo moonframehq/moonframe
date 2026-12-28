@@ -17,8 +17,9 @@ local rows: any = issues_rows {}
 local MOST, AT_ONCE = 250, 8
 -- What an agent hears at most.
 local LISTED = 100
+local NO_ISSUE = "Linear has no such issue, or your key may not read it."
 -- What a read says of an issue that may have changed since.
-local PARTS = { "title", "priority", "estimate", "due", "state", "assignee", "labels", "project", "cycle", "subs", "pull" }
+local PARTS = { "title", "priority", "estimate", "due", "state", "status", "team", "assignee", "labels", "project", "cycle", "subs", "pull" }
 
 local function new(life: number): any
 	return {
@@ -31,6 +32,8 @@ local function new(life: number): any
 		-- What requests and changes are ordered by, and by issue and field the
 		-- last change made here: its value, and when it was made or answered.
 		clock = 0, edited = {},
+		-- Agents' calls that wait for Linear.
+		calls = {},
 	}
 end
 
@@ -81,7 +84,7 @@ local function switch(state: any, work: any, team: string)
 	state.open, state.draft, state.cursor, state.checked = nil, nil, nil, {}
 	work.team, work.issues, work.by, work.details = nil, {}, {}, {}
 	work.run += 1
-	work.loading = true
+	work.loading, work.problem = true, nil
 	push(work, { step = "team", run = work.run }, api.TEAM, { id = team, team = team })
 	find(work, team)
 end
@@ -253,11 +256,12 @@ local function told(work: any, issue: any): string
 	for _, one in issue.labels do
 		table.insert(names, one.name)
 	end
+	local team = if fields.foreign(work.team, issue) then ` | team: {issue.team.name}` else ""
 	return table.concat({
-		issue.key, issue.title, name_of(fields.find(work.team.states, issue.state)), `priority: {fields.priority_key(issue.priority)}`,
+		issue.key, issue.title, name_of(fields.state_of(work.team, issue)), `priority: {fields.priority_key(issue.priority)}`,
 		`assignee: {name_of(issue.assignee)}`, `due: {issue.due or "none"}`, `estimate: {issue.estimate or "none"}`,
 		`project: {name_of(issue.project)}`, `cycle: {name_of(issue.cycle)}`, `labels: {if #names > 0 then table.concat(names, ", ") else "none"}`,
-	}, " | ")
+	}, " | ") .. team
 end
 
 local function names(list: { any }): string
@@ -369,25 +373,42 @@ local function propose(state: any, work: any, args: any): (string?, string?)
 		return nil, `{key} is not in the list the user has open; \`issues\` gives those that are`
 	end
 	local changes: { any }, problem: string? = {}, nil
+	local named: { [string]: boolean } = {}
 	for name: string, field: string in PROPOSED do
 		local said: any = args[name]
 		if said ~= nil and problem == nil then
 			local one: any, wrong: string? = proposed(work.team, issue, field, said)
-			problem = wrong
-			table.insert(changes, one)
+			problem, named[field] = wrong, true
+			if one then
+				table.insert(changes, one)
+			end
 		end
 	end
 	if problem then
 		return nil, problem
 	end
+	if next(named) == nil then
+		return nil, "no change was named"
+	end
+	-- What was proposed of other fields still waits for the user.
+	for _, one in state.proposed[key] or {} do
+		if not named[one.field] then
+			table.insert(changes, one)
+		end
+	end
 	if #changes == 0 then
-		return nil, `{key} is like that already, or no change was named`
+		state.proposed[key] = nil
+		return nil, `{key} is like that already, so nothing is proposed for it`
 	end
 	table.sort(changes, function(a: any, b: any)
 		return a.field < b.field
 	end)
 	state.proposed[key] = changes
-	return `Proposed for {key}. Nothing has changed: the user sees it in the Linear app, and applies it or not.`, nil
+	local list: { string } = {}
+	for _, one in changes do
+		table.insert(list, string.lower(fields.NAMES[one.field]))
+	end
+	return `Proposed for {key}: {table.concat(list, ", ")}. Nothing has changed: the user sees it in the Linear app, and applies it or not.`, nil
 end
 
 -- Answers an agent now, or once Linear has: what the base mod handed on.
@@ -405,10 +426,20 @@ local function asked(state: any, work: any, msg: any): { any }
 		if not string.match(key, "^%w+%-%d+$") then
 			return { answer(call, nil, "`issue` is an identifier such as APP-12") }
 		end
+		work.calls[call] = true
 		read(work, key, call)
 		return {}
 	end
 	return { answer(call, nil, `no tool {tool}`) }
+end
+
+-- Answers those that wait, as nothing of `work` will be heard any more.
+local function dropped(work: any): { any }
+	local sends: { any } = {}
+	for call in work.calls do
+		table.insert(sends, answer(call, nil, "The user is no longer signed in to Linear, or no longer lets this app use it"))
+	end
+	return sends
 end
 
 local function apply(state: any, work: any, key: string)
@@ -618,11 +649,12 @@ local function hear(state: any, work: any, msg: any): { any }
 				work.details[step.key] = detail
 			end
 		elseif not before then
-			work.details[step.key] = { problem = wrong or "Linear has no such issue, or your key may not read it." }
+			work.details[step.key] = { problem = wrong or NO_ISSUE }
 		end
 		if step.call then
-			local detail = work.details[step.key]
-			return { if detail.issue then answer(step.call, told_one(work, step.key)) else answer(step.call, nil, detail.problem) }
+			work.calls[step.call] = nil
+			-- What an earlier read said is not told as if it were how it is now.
+			return { if data and data.issue then answer(step.call, told_one(work, step.key)) else answer(step.call, nil, wrong or NO_ISSUE) }
 		end
 	elseif name == "set" then
 		if not wrong and not (data.issueUpdate and data.issueUpdate.success) then
@@ -644,8 +676,9 @@ local function hear(state: any, work: any, msg: any): { any }
 		begin(state, work)
 	elseif name == "said" then
 		if wrong or not (data.commentCreate and data.commentCreate.success) then
-			-- The words come back, unless others were written since.
-			state.comments[step.key] = state.comments[step.key] or step.text
+			-- The words come back, over those written since.
+			local since = state.comments[step.key]
+			state.comments[step.key] = if since then `{step.text}\n\n{since}` else step.text
 			work.said = { text = `Your comment on {step.key} was not sent: {wrong or "Linear refused"}`, tone = "danger" }
 		else
 			read(work, step.key)
@@ -657,7 +690,7 @@ end
 local all = {
 	new = new, pump = pump, begin = begin, switch = switch, read = read, issue_of = issue_of,
 	change = change, change_all = change_all, rename = rename, describe = describe, comment = comment,
-	draft = draft, create = create, asked = asked, apply = apply, hear = hear,
+	draft = draft, create = create, asked = asked, dropped = dropped, apply = apply, hear = hear,
 }
 
 return component {

@@ -35,6 +35,8 @@ end
 -- The fields: { name, what changes it }.
 local function properties(c: any, issue: any, detail: any): { any }
 	local list: { any } = {}
+	-- Another team's cycles and estimates are not this one's.
+	local foreign = fields.foreign(c.team, issue)
 	local function add(field: string, trigger: any)
 		table.insert(list, { name = fields.NAMES[field], body = fields.control(c, issue, issue.key, field, trigger, if c.rail then "end" else nil) })
 	end
@@ -50,10 +52,12 @@ local function properties(c: any, issue: any, detail: any): { any }
 	add("assignee", value(fields.face(issue.assignee), issue.assignee and issue.assignee.name))
 	add("labels", ui.row(labels))
 	add("project", value(fields.icon "box", issue.project and issue.project.name))
-	if c.team.cycle or issue.cycle then
+	if issue.cycle or (c.team.cycle and not foreign) then
 		add("cycle", value(fields.icon "iteration-cw", issue.cycle and issue.cycle.name))
 	end
-	if #c.team.estimates > 0 then
+	if foreign and issue.estimate then
+		add("estimate", value(fields.icon "triangle", tostring(issue.estimate)))
+	elseif #c.team.estimates > 0 and not foreign then
 		add("estimate", value(fields.icon "triangle", fields.estimate_name(c.team, issue.estimate)))
 	end
 	table.insert(list, { name = "Due", body = fields.due_control(c, issue, issue.key, if c.rail then "end" else nil) })

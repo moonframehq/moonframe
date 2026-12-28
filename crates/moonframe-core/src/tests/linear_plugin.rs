@@ -7,6 +7,9 @@ use {
     serde_json::{Value, json},
 };
 
+#[path = "linear_plugin/answers.rs"]
+mod answers;
+
 /// The plugin as Simple's activity bar shows it, and as agents ask it.
 const PLUGIN: &str = "linear#shown";
 const BASE: &str = "linear";

@@ -49,19 +49,22 @@ local function standing(accounts: any): string
 	return if among(accounts.grants) then "in" else "ask"
 end
 
-local function account(state: State, accounts: any)
+local function account(state: State, accounts: any): { any }
 	local now = standing(accounts)
 	if now == state.account then
-		return
+		return {}
 	end
 	state.account = now
 	if now == "in" then
 		worker.begin(state, work)
+		return {}
 	else
 		-- Signed out, or no longer allowed: nothing of Linear's stays.
+		local sends = worker.dropped(work)
 		state.life += 1
 		work = worker.new(state.life)
 		state.open, state.draft, state.proposed, state.checked, state.comments = nil, nil, {}, {}, {}
+		return sends
 	end
 end
 
@@ -319,14 +322,22 @@ local function handed(state: State, msg: any): (State?, { any }?)
 		return nil, nil
 	elseif msg.here ~= nil then
 		state.here = msg.here
-		return state, nil
+		-- One that left, or started over, has forgotten what it was asked.
+		local sends: { any } = {}
+		for call in state.calls do
+			table.insert(sends, { to = "app:answer", msg = { call = call, error = "The Linear app was closed before Linear answered. Try again." } })
+		end
+		state.calls = {}
+		return state, sends
 	elseif msg.answered then
+		state.calls[msg.answered.call] = nil
 		return state, { { to = "app:answer", msg = msg.answered } }
 	elseif not msg.tool then
 		return nil, nil
 	elseif not state.here then
 		return state, { { to = "app:answer", msg = { call = msg.call, error = "The Linear app is not open. Ask the user to open Linear in the bar on the left, then try again." } } }
 	end
+	state.calls[msg.call] = true
 	return state, { { to = SHOWN, msg = { asked = { tool = msg.tool, args = msg.args, call = msg.call } } } }
 end
 
@@ -371,7 +382,7 @@ return mod<<State>> {
 
 	init = function(previous: State?, props: any): (State, { any }?)
 		if not (props and props.shown) then
-			return { here = false }, nil
+			return { here = false, calls = {} }, nil
 		end
 		local was: any = previous or {}
 		local state: State = {
@@ -396,7 +407,7 @@ return mod<<State>> {
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif msg.topic == "provider/accounts" then
-			account(state, msg.value)
+			sends = account(state, msg.value)
 		elseif msg.topic == "simple/app-chat-shown" then
 			local shown = msg.value or {}
 			state.heard = shown.heard

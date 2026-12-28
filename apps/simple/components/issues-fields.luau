@@ -33,6 +33,22 @@ local function find(list: { any }?, id: any): any
 	return nil
 end
 
+-- What only an issue's own team can say what it may be.
+local TEAMS = { state = true, assignee = true, labels = true, project = true, cycle = true, estimate = true }
+
+-- Whether an issue, reached from another, is of a team that isn't the one
+-- shown, and so has other statuses, people and so on. `issue.team` is known
+-- of an open one alone, as the list has only the team's.
+local function foreign(team: any, issue: any): boolean
+	return issue.team ~= nil and (team == nil or issue.team.id ~= team.id)
+end
+
+-- The status an issue has: one of the team's, else what was read with it.
+local function state_of(team: any, issue: any): any
+	local own = issue.status
+	return find(team and team.states, issue.state) or (if own and own.id == issue.state then own else nil)
+end
+
 -- The glyph of a status, by its kind.
 local function glyph(state: any): string
 	local kind = state and state.type
@@ -123,7 +139,9 @@ end
 -- or { field, removed }. Nil where the pick changes nothing or is not one of
 -- the team's.
 local function set(team: any, issue: any, field: string, id: string): any
-	if field == "due" then
+	if TEAMS[field] and foreign(team, issue) then
+		return nil
+	elseif field == "due" then
 		local due = if id == "none" then nil else id
 		if due == issue.due or (due and not days.day_of(due)) then
 			return nil
@@ -201,12 +219,12 @@ local function count(name: string, value: any, tooltip: string): any
 end
 
 local function status(team: any, issue: any, named: boolean?): any
-	local state = find(team.states, issue.state)
+	local state = state_of(team, issue)
 	return status_icon { status = glyph(state), color = state and state.color, tooltip = state and state.name, label = if named and state then state.name else nil }
 end
 
 local function over(team: any, issue: any): boolean
-	local state = find(team.states, issue.state)
+	local state = state_of(team, issue)
 	return state ~= nil and (state.type == "completed" or state.type == "canceled")
 end
 
@@ -230,6 +248,12 @@ end
 -- hands each view: { team, state, today }. `issue` is nil for those checked,
 -- which have no one value.
 local function control(c: any, issue: any, target: string, field: string, trigger: any, align: string?): any
+	if issue and TEAMS[field] and foreign(c.team, issue) then
+		return ui.row {
+			align = "center", hug = true, shrink = false, class = "issues-fixed",
+			tooltip = `{NAMES[field]}: of {issue.team.name or "another team"}, changed where that team is shown`, trigger,
+		}
+	end
 	local pick = c.state.pick
 	local open = pick ~= nil and pick.of == target and pick.field == field
 	local toggle = { pick = field, of = target }
@@ -299,7 +323,7 @@ end
 local all = {
 	NEW = NEW, CHECKED = CHECKED, ICONS = ICONS, NAMES = NAMES,
 	PRIORITIES = PRIORITIES, priority_key = priority_key, glyph = glyph, estimate_name = estimate_name,
-	find = find, options = options, chosen = chosen, set = set, over = over,
+	find = find, foreign = foreign, state_of = state_of, options = options, chosen = chosen, set = set, over = over,
 	muted = muted, icon = icon, face = face, label = label, count = count, status = status, due = due,
 	control = control, due_control = due_control, boxed = boxed,
 }
@@ -314,6 +338,7 @@ return component {
 	styles = {
 		[".issues-label"] = { gap = 5, padding = { 1, 8 }, radius = 999, border = "all", border_color = "border" },
 		[".issues-control"] = { radius = 6, padding = { 2, 3 } },
+		[".issues-fixed"] = { padding = { 2, 3 } },
 		[".issues-control:hover"] = { background = "list-hover" },
 		[".issues-control:selected"] = { background = "list-hover" },
 		[".issues-box"] = { gap = 5, padding = { 1, 7 }, radius = 6, border = "all", border_color = "border" },

@@ -147,3 +147,27 @@ fn a_click_is_no_yes_where_a_change_can_not_be_undone() {
     rig.say("linear#shown", send("mail"));
     assert_eq!(rig.asks().remove(0).2, "change");
 }
+
+/// What has to be read before it is allowed is held to a length. What the user
+/// wrote in our own app is not asked about, so it is not.
+#[test]
+fn only_what_is_asked_about_has_to_be_short_enough_to_read() {
+    let mut rig = connected();
+    let long = |id: &str| {
+        let input = json!({ "issueId": "APP-12", "body": "x".repeat(MAX_SHOWN) });
+        json!({ "id": id, "request": { "account": "linear", "path": "/graphql", "body": {
+            "query": COMMENT, "variables": { "input": input },
+        } } })
+    };
+    // Not allowed yet: the change would be asked about after the access.
+    rig.say("linear#shown", long("early"));
+    assert_eq!(rig.reply("linear#shown", "early")["ok"], false);
+    for party in ["linear", "window-1"] {
+        rig.say("shell", json!({ "allow": party, "account": "linear" }));
+        rig.say(party, long("a"));
+        assert_eq!(rig.reply(party, "a")["ok"], false, "{party}");
+    }
+    rig.say("linear#shown", long("b"));
+    assert_eq!(rig.reply("linear#shown", "b")["ok"], true);
+    assert!(rig.asks().is_empty());
+}

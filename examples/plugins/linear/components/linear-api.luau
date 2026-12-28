@@ -16,6 +16,9 @@ export type Issue = {
 	estimate: number?,
 	due: string?,
 	state: string,
+	-- Read with one issue alone: a list has only the team's own.
+	status: { id: string, name: string, type: string, color: string }?,
+	team: Person?,
 	assignee: Person?,
 	labels: { Label },
 	project: Person?,
@@ -62,6 +65,8 @@ local ONE = [[query($id: String!) {
   issue(id: $id) {
     ]] .. ISSUE .. [[
     description branchName createdAt
+    team { id name }
+    state { id name type color }
     creator { displayName }
     parent { identifier title }
     subs: children(first: 50) { nodes { identifier title state { id name type color } assignee { id displayName } } }
@@ -182,6 +187,8 @@ local function issue_of(node: any): Issue
 		estimate = node.estimate,
 		due = node.dueDate,
 		state = node.state and node.state.id or "",
+		status = if node.state and node.state.name then node.state else nil,
+		team = person(node.team),
 		assignee = person(node.assignee),
 		labels = labels,
 		project = person(node.project),
