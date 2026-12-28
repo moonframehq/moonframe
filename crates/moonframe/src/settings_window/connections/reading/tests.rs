@@ -13,6 +13,8 @@ use {
 #[derive(Clone)]
 struct Gated {
     gate: Arc<Mutex<()>>,
+    /// Held, what it takes on the disk is still being measured.
+    archive: Arc<Mutex<()>>,
     has: Arc<Mutex<Result<Vec<Connection>, String>>>,
     fails: bool,
 }
@@ -22,6 +24,7 @@ impl Gated {
         let has = ids.iter().map(|id| server(id, true)).collect();
         Self {
             gate: Arc::default(),
+            archive: Arc::default(),
             has: Arc::new(Mutex::new(Ok(has))),
             fails: false,
         }
@@ -54,6 +57,11 @@ impl Service for Gated {
         };
         *held(&self.has) = Ok(vec![server(id, on)]);
         Ok(())
+    }
+
+    fn disk(&self, id: &str) -> Option<u64> {
+        let _open = held(&self.archive);
+        (id != "command").then_some(4_200_000_000)
     }
 }
 
@@ -200,4 +208,25 @@ fn the_selection_stays_while_its_service_cannot_be_read(cx: &mut TestAppContext)
     // It is gone, not only out of reach.
     let gone = answers(cx, Ok(vec![server("one", true)]));
     assert_eq!(gone, key("first", "mail"));
+}
+
+#[gpui_kit::test]
+fn a_connection_shows_before_what_it_takes_is_measured(cx: &mut TestAppContext) {
+    let connections = Connections::default();
+    let mail = Gated::new(&["mail", "command"]);
+    let _added = connections.add("mail", mail.clone());
+    let waits = held(&mail.archive);
+    let page = page(cx, &connections);
+    until(cx, "the mail", |cx| {
+        page.read_with(cx, |page, _| page.shown().is_some())
+    });
+    page.read_with(cx, |page, _| assert_eq!(page.disk_words(), "Measuring…"));
+    drop(waits);
+    until(cx, "what it takes", |cx| {
+        page.read_with(cx, |page, _| page.disk_words() == "4.2 GB")
+    });
+    page.update(cx, |page, _| {
+        page.selected = key("mail", "command");
+        assert_eq!(page.disk_words(), "Not known");
+    });
 }

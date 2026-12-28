@@ -8,6 +8,7 @@ pub mod bundle;
 pub mod packages;
 pub mod paths;
 pub mod relaunch;
+pub mod space;
 pub mod unseen;
 pub mod update;
 

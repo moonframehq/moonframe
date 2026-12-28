@@ -583,6 +583,25 @@ pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
     })
 }
 
+/// The folders in [`storage_folder`] with what the pages of the mod `name`
+/// keep, its instances' too; it reads the disk.
+pub(crate) fn storage_of(profile: Option<&str>, name: &str) -> Vec<PathBuf> {
+    let Ok(kept) = std::fs::read_dir(storage_folder(profile)) else {
+        return Vec::new();
+    };
+    let own = folder::storage::encode_name(name);
+    // `name#instance`
+    let instances = folder::storage::encode_name(&format!("{name}#"));
+    kept.flatten()
+        .filter(|entry| {
+            let owner = entry.file_name();
+            let owner = owner.to_string_lossy();
+            *owner == *own || owner.starts_with(&instances)
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
 /// `msg` with `fields` added: into it when it is a table with string keys,
 /// else as `{ msg = msg, ... }`.
 pub(crate) fn with<const N: usize>(msg: &Data, fields: [(&str, Data); N]) -> Data {

@@ -409,7 +409,7 @@ const MAX_COMPONENT: usize = 128;
 /// ASCII letters and every other byte are percent-encoded (`%XX`). Components
 /// exceeding [`MAX_COMPONENT`] bytes hash to `_<sha256-hex>`, which cannot
 /// collide with any direct encoding because `_` is always percent-encoded.
-fn encode_name(text: &str) -> String {
+pub(crate) fn encode_name(text: &str) -> String {
     let mut name = String::with_capacity(text.len().min(MAX_COMPONENT));
     for byte in text.bytes() {
         if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
