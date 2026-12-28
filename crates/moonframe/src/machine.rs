@@ -17,7 +17,7 @@ mod geometry;
 pub(crate) use {
     capture::{Snapshot, Status},
     command::Target,
-    geometry::{NOTCH, placed},
+    geometry::{LINE, placed},
 };
 
 use {
