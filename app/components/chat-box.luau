@@ -9,6 +9,7 @@ type Props = {
 	field: any,
 	settings: { any }?,
 	tools: any,
+	voice: any,
 	starting: boolean?,
 	typed: boolean?,
 	working: boolean?,
@@ -42,6 +43,7 @@ return component {
 		["field"] = "the `ui.input` to write in",
 		["settings"] = "elements at the start of the lower line, such as `chat-controls { compact = true }`",
 		["tools"] = "a component's element after those, given `starting`",
+		["voice"] = "an element beside Send, such as a mic",
 		["starting"] = "the chat is asked for and not there yet: what it starts with is settled",
 		["typed"] = "something is typed: Send is lit",
 		["working"] = "the agent works: the button stops it while nothing is typed",
@@ -89,6 +91,7 @@ return component {
 				align = "center",
 				ui.button { icon = "plus", small = true, variant = "ghost", msg = "attach", tooltip = "Add files", disabled = not accepts },
 				props.field or ui.input { id = "chat-box", placeholder = "Ask anything", grow = true },
+				props.voice or false,
 				ui.row {
 					class = "chat-box-send",
 					state = if typed or stopping then nil else "idle",

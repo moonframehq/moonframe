@@ -62,7 +62,7 @@ whose agent is signed out offers the same sign-in over its message box.
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
-  Favorites, your folders and the examples. Drag a chat onto a folder, or use
+  Favorites, your saved UIs, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. To delete several, press the checklist button beside the search
   (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
   A dot marks a chat whose agent finished while you were not
@@ -97,12 +97,12 @@ whose agent is signed out offers the same sign-in over its message box.
   it back. The newest 30 are kept, and go with their chat.
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
-- **Saved UIs**, beside Chats under Earlier Chats (Shift-Cmd-Y), shows them all.
+- **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
   A click opens one beside a new chat, where changes can be saved back to it;
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
-- Click the house in the top bar or choose **View → Home** for chats that
+- Click the house in the top bar or pick **Home** in the command palette (Cmd-K) for chats that
   need a reply, work in progress (how long each has run, and with how many
   sub-agents) and recent conversations. **When Simple
   opens** lets you start here, resume where you left off (the default), open
@@ -167,6 +167,10 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
+- With the [Voice plugin](../../examples/plugins/voice) on, the mic beside Send lets you
+  talk with the chat and hear its agent answer: with open models on your
+  computer, once downloaded, or the Mac's own, no key needed, or a service you
+  pick behind its gear in Settings, Plugins (`components/voice-mode.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -382,6 +386,11 @@ can ask Claude.
   build of your own, a private file) and makes the
   requests itself, only to that service's own addresses
   (`crates/moonframe-accounts`). Agents and windows never see a token.
+- What it reads from GitHub's REST API is kept in `~/.cache/moonframe/http`,
+  in files only you can open (they are not encrypted), so a window can show
+  the last answer at once. GitHub is still asked each time, and sends an
+  answer again only when it changed, which costs none of its hourly limit
+  otherwise. Signing out deletes them.
 - The first time a chat wants an account, the app asks you. A yes covers that
   chat, its agent and its window, until you take it back or delete the chat.
   An answer still on its way then is not handed over.
@@ -484,6 +493,11 @@ its own with `region`:
   reaches, and before it loads a change to any that reaches outside the app.
   The agent edits the plugin's own files, so its mode says whether each edit
   asks.
+- **Report issue**, at the right of the line under the chat, opens Moonframe's bug
+  report form on GitHub with your versions, system, agent and last error filled
+  in. A panel shows all of it first, and nothing is posted until you submit it
+  there. It can't read your chats. It is the plugin
+  [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
 - `Plugins…` in the app menu installs them. To try one you write:
@@ -588,6 +602,7 @@ can ask: only the shell starts, prompts or deletes chats.
 
 | Keys | |
 | --- | --- |
+| Cmd-K | Command palette: chats, apps, actions and settings by name |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |
