@@ -23,6 +23,10 @@ pub(super) struct Kept {
     /// The version installed: its commit, or a digest of its copy.
     #[serde(default)]
     pub(super) installed: String,
+    /// The same of the one kept to go back to, as it was installed: its files
+    /// may hold the user's edits.
+    #[serde(default)]
+    pub(super) before: String,
     /// The version the user went back from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) left: Option<String>,

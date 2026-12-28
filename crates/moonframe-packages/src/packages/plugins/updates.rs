@@ -229,7 +229,11 @@ fn put(
 ) -> Result<(), String> {
     alone(own, || {
         let mut list = List::read(own)?;
-        let id = listing.id();
+        // As it was installed: GitHub takes a name in any case.
+        let id = (list.package.keys())
+            .find(|id| id.eq_ignore_ascii_case(&listing.id()))
+            .cloned()
+            .unwrap_or_else(|| listing.id());
         let change = Change {
             untouched,
             ..Change::of(own, shipped, &list, &id)?
@@ -258,7 +262,7 @@ fn put(
         entry.reference = commit.or(entry.reference);
         list.package.insert(id.clone(), entry);
         list.write(own)?;
-        note(own, &id, !listing.is_bundled(), None)
+        note(own, &id, !listing.is_bundled(), Was::Replaced)
     })
 }
 
@@ -284,7 +288,7 @@ pub fn update_address(
             return Ok(false);
         }
         change.swap(&incoming.0, Asks::All, ask)?;
-        note(own, id, false, None)?;
+        note(own, id, false, Was::Replaced)?;
         Ok(true)
     })
 }
@@ -305,16 +309,25 @@ pub fn go_back(
         if !before.is_dir() {
             return Err("there is no version to go back to".to_owned());
         }
-        let left = Record::read(own)?.of(id).cloned();
         change.swap(&before, Asks::New, ask)?;
-        let reviewed = left.as_ref().is_some_and(|kept| kept.reviewed);
-        if reviewed {
+        let mut record = Record::read(own)?;
+        let left = record.of(id).cloned().unwrap_or_default();
+        if left.reviewed {
             let mut entry = change.entry.clone();
             entry.reference = Some(head(&change.folder)?);
             list.package.insert(id.to_owned(), entry);
             list.write(own)?;
         }
-        note(own, id, reviewed, left.map(|kept| kept.installed))
+        // Not told by its files, which may hold edits: those still count as
+        // edits once back.
+        record.plugin.insert(id.to_owned(), Kept {
+            installed: left.before,
+            before: left.installed.clone(),
+            left: Some(left.installed),
+            reviewed: left.reviewed,
+            told: None,
+        });
+        record.write(own)
     })
 }
 
@@ -387,18 +400,32 @@ fn tell(own: &Path, id: &str, is: &str) -> Result<bool, String> {
     })
 }
 
-/// Keeps which version of `id` is installed now, so a change made to its
-/// files shows; `left` is the one the user went back from.
-fn note(own: &Path, id: &str, reviewed: bool, left: Option<String>) -> Result<(), String> {
+/// What became of the version of a plugin that another took the place of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Was {
+    /// It is the one to go back to now.
+    Replaced,
+    /// It is gone, or there was none.
+    Gone,
+}
+
+/// Keeps which version of `id` was just installed, so a change made to its
+/// files shows.
+fn note(own: &Path, id: &str, reviewed: bool, was: Was) -> Result<(), String> {
     let list = List::read(own)?;
     let Some(entry) = list.package.get(id) else {
         return Err(format!("no package `{id}`"));
     };
     let installed = identity(entry, &entry.folder(own, id))?.unwrap_or_default();
     let mut record = Record::read(own)?;
+    let kept = record.of(id).cloned().unwrap_or_default();
     record.plugin.insert(id.to_owned(), Kept {
         installed,
-        left,
+        before: match was {
+            Was::Replaced => kept.installed,
+            Was::Gone => kept.before,
+        },
+        left: None,
         reviewed,
         told: None,
     });
@@ -408,7 +435,7 @@ fn note(own: &Path, id: &str, reviewed: bool, left: Option<String>) -> Result<()
 /// [`note`], of a plugin just installed or updated: it is there all the same
 /// where this fails, and then counts as changed.
 pub(in super::super) fn installed(own: &Path, id: &str, reviewed: bool) {
-    if let Err(problem) = note(own, id, reviewed, None) {
+    if let Err(problem) = note(own, id, reviewed, Was::Gone) {
         tracing::warn!("{id}: cannot keep its version: {problem}");
     }
 }
@@ -473,6 +500,9 @@ struct Change<'a> {
     entry: Entry,
     folder: PathBuf,
     writers: Vec<String>,
+    /// The folders inside it that are linked as packages of their own: they
+    /// run too, so what a version puts there is asked about with it.
+    links: Vec<PathBuf>,
     /// Not over files changed since they were installed.
     untouched: bool,
 }
@@ -490,19 +520,24 @@ impl<'a> Change<'a> {
             own,
             id,
             entry: entry.clone(),
+            links: list.links_inside(&folder),
             folder,
             writers: writers_over(own, shipped),
             untouched: false,
         })
     }
 
+    /// What the version in `folder` holds, at the plugin's place.
     fn read(&self, folder: &Path) -> Result<Contents, String> {
         let name = package_name(self.id);
-        if self.entry.bundled {
+        let mut contents = if self.entry.bundled {
             Contents::read_bundled(folder, name)
         } else {
             Contents::read(folder, name)
-        }
+        }?;
+        contents.add_links(folder, &self.links)?;
+        contents.placed(&self.folder);
+        Ok(contents)
     }
 
     /// Puts the version in `incoming` in place, and the one there in
@@ -513,8 +548,7 @@ impl<'a> Change<'a> {
         which: Asks,
         ask: &dyn Fn(Vec<Ask>) -> bool,
     ) -> Result<(), String> {
-        let mut contents = self.read(incoming)?;
-        contents.placed(&self.folder);
+        let contents = self.read(incoming)?;
         if contents.app.is_some() {
             return Err("it is a whole app now, not a plugin".to_owned());
         }

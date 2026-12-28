@@ -133,6 +133,50 @@ fn edits_and_the_user_s_choice_keep_a_version_until_a_click() {
     update(&own, &[], &second[0], &never).unwrap();
     go_back(&own, &[], id, &never).unwrap();
     assert_eq!(main_of(&own, id), "-- mine");
+    // Back, they still count as edits: the version after waits too.
+    let third = ship(&shelf, "3", "");
+    assert!(versions(&own, &third).unwrap().newer[id].edited);
+    let done = update_all(&own, &[], &third).unwrap();
+    assert!(done.updated.is_empty() && done.waiting == ["Notes"]);
+    assert_eq!(main_of(&own, id), "-- mine");
+}
+
+#[test]
+fn a_version_is_asked_about_with_what_is_linked_inside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
+    let id = "bundled/notes";
+    write(&shelf, "notes/more/mods/more/main.luau", MOD);
+    install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
+    let mut list = List::read(&own).unwrap();
+    list.package.insert("local/more".to_owned(), Entry {
+        url: own.join(DIR).join(id).join("more").display().to_string(),
+        reference: None,
+        link: true,
+        bundled: false,
+        enabled: true,
+    });
+    list.write(&own).unwrap();
+
+    write(
+        &shelf,
+        "notes/more/providers/run/provider.toml",
+        "kind = 'process'\ncommand = ['./run']\n",
+    );
+    let second = ship(&shelf, "2", "");
+    let done = update_all(&own, &[], &second).unwrap();
+    assert!(done.updated.is_empty() && done.waiting == ["Notes"]);
+    assert!(main_of(&own, id).starts_with("-- 1"));
+    let asked = RefCell::new(Vec::new());
+    let agree = |asks: Vec<Ask>| {
+        *asked.borrow_mut() = asks;
+        true
+    };
+    update(&own, &[], &second[0], &agree).unwrap();
+    assert!(asked.borrow()[0].what.contains("./run"), "{asked:?}");
+    // Allowed once, it is not asked about again.
+    let third = ship(&shelf, "3", "");
+    assert_eq!(update_all(&own, &[], &third).unwrap().updated, ["Notes"]);
 }
 
 #[test]
@@ -260,14 +304,14 @@ fn a_reviewed_plugin_follows_the_list_alone() {
     let reviewed = commit("-- 2");
     commit("-- 3");
     let listing: Listing = serde_json::from_value(serde_json::json!({
-        "repository": "someone/notes", "commit": reviewed, "apps": ["simple"],
+        "repository": "Someone/Notes", "commit": reviewed, "apps": ["simple"],
         "title": "Notes", "description": "Notes", "version": "2.0",
     }))
     .unwrap();
     let listings = [listing];
 
     // Not one the user pinned to a commit of their own.
-    note(&own, id, false, None).unwrap();
+    note(&own, id, false, Was::Gone).unwrap();
     let found = versions(&own, &listings).unwrap();
     assert!(found.newer.is_empty() && found.by_address.contains(id));
     // One from before versions were kept waits for a click, told of or not.
@@ -278,7 +322,7 @@ fn a_reviewed_plugin_follows_the_list_alone() {
         let done = update_all(&own, &[], &listings).unwrap();
         assert_eq!((done.updated.len(), done.waiting.len()), (0, waiting));
     }
-    note(&own, id, true, None).unwrap();
+    note(&own, id, true, Was::Gone).unwrap();
     // What a build leaves is no edit.
     write(&folder, "providers/x/target/out", "built");
     assert!(!versions(&own, &listings).unwrap().newer[id].edited);
