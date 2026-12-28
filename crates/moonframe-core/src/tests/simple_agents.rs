@@ -8,6 +8,8 @@ use {
     crate::SHELL,
 };
 
+mod search;
+
 const RAIL: &str = "shell/app-rail#rail";
 const MAP: &str = "agents#shown";
 

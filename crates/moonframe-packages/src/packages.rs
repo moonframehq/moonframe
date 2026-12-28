@@ -41,6 +41,7 @@ pub use {
     manifest::{App, valid_name, valid_scheme},
     replaced::REPLACES_FILE,
     source::beside,
+    unasked::UNASKED_FILE,
 };
 pub(crate) use {
     create::create,
@@ -368,6 +369,7 @@ const GATE_KEYS: &[&str] = &[
     "recorders",
     "runners",
     "starters",
+    "talkers",
     "within",
     "writers",
     // keep-sorted end
@@ -492,6 +494,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
+    ),
+    (
+        "voice",
+        include_str!("../../../examples/plugins/voice/providers/voice/provider.toml"),
+        &["managers", "talkers"],
     ),
     (
         "words",

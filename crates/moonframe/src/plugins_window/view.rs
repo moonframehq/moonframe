@@ -407,7 +407,7 @@ impl PluginsWindow {
         }
         let about =
             listing.map_or_else(|| plugin.id.clone(), |listing| listing.description.clone());
-        let mut lines = vec![Self::note(about, cx)];
+        let mut lines = vec![Self::note(about, cx), self.space_line(index, plugin, cx)];
         lines.extend(self.news(plugin, cx));
         if let Some(problem) = &plugin.problem {
             lines.push(

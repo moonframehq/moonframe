@@ -44,6 +44,7 @@ members = [
   "crates/moonframe-history",
   "crates/moonframe-html",
   "crates/moonframe-html-view",
+  "crates/moonframe-http-cache",
   "crates/moonframe-libtorrent",
   "crates/moonframe-location",
   "crates/moonframe-mcp-servers",
@@ -144,6 +145,11 @@ dispatch2 = { default-features = false, features = ["block2", "objc2", "std"], v
 # Headless filesystem scanner and squarified treemap layout (moonframe-diskmap).
 disktree-core    = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
 disktree-scanner = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
+# Speech to text (Parakeet) and text to speech (Supertonic) on this computer's
+# processor, with no key and no service (moonframe-speech's `talk`).
+speech-engine = { git = "https://github.com/badlogic/pi-roam-voice", rev = "3f6ba0f8657dcfe75f9c5135968b4db49070acfe" }
+# The MP3 some voice services answer with (moonframe-speech's `talk`).
+symphonia = { default-features = false, features = ["mp3"], version = "0.5" }
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
 getrandom           = "0.4"
 hdrhistogram        = { default-features = false, version = "7" }
@@ -214,6 +220,7 @@ moonframe-git         = { path = "crates/moonframe-git" }
 moonframe-history     = { path = "crates/moonframe-history" }
 moonframe-html        = { path = "crates/moonframe-html" }
 moonframe-html-view   = { path = "crates/moonframe-html-view" }
+moonframe-http-cache  = { path = "crates/moonframe-http-cache" }
 moonframe-location    = { path = "crates/moonframe-location" }
 moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }
 moonframe-media       = { path = "crates/moonframe-media" }
@@ -262,6 +269,7 @@ objc2-user-notifications   = { default-features = false, features = ["UNNotifica
 objc2-vision               = { default-features = false, features = ["VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "std"], version = "0.3" }
 objc2-web-kit              = { default-features = false, features = ["WKWebView", "objc2-app-kit", "std"], version = "0.3" }
 pkg-config                 = "0.3"
+png                        = "0.18"
 portable-pty               = "0.9"
 # Checks the qr-code component's Luau encoder in tests (moonframe-core).
 qrcode            = { default-features = false, version = "0.15" }

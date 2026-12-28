@@ -111,8 +111,10 @@ pub enum VadStep {
 
 /// Finds utterances in a run of 20 ms frames: speech is a frame well above
 /// the noise floor, which follows the room while nobody speaks.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Vad {
+    /// Quiet frames that end an utterance.
+    pause: usize,
     floor: Option<f32>,
     /// The first frames and their levels, until the floor is known.
     warmup: Vec<(Vec<f32>, f32)>,
@@ -128,7 +130,29 @@ pub struct Vad {
     voiced_end: usize,
 }
 
+impl Default for Vad {
+    fn default() -> Self {
+        Self::with_pause(PAUSE_FRAMES)
+    }
+}
+
 impl Vad {
+    /// A detector whose utterances end after `pause` quiet frames.
+    pub fn with_pause(pause: usize) -> Self {
+        Self {
+            pause: pause.max(1),
+            floor: None,
+            warmup: Vec::new(),
+            preroll: VecDeque::new(),
+            utterance: Vec::new(),
+            started: false,
+            speaking: false,
+            voiced: 0,
+            quiet: 0,
+            voiced_end: 0,
+        }
+    }
+
     /// Hears one frame of [`FRAME`] samples, whose [`rms`] is `level`.
     pub fn frame(&mut self, frame: &[f32], level: f32) -> Option<VadStep> {
         if self.floor.is_none() {
@@ -204,7 +228,7 @@ impl Vad {
             }
             return None;
         }
-        if self.quiet >= PAUSE_FRAMES || self.utterance.len() >= MAX_FRAMES * FRAME {
+        if self.quiet >= self.pause || self.utterance.len() >= MAX_FRAMES * FRAME {
             return self.end_now().map(VadStep::Ended);
         }
         None

@@ -583,6 +583,12 @@ pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
     })
 }
 
+/// The folders in [`storage_folder`] with what the pages of the mod `name`
+/// keep, its instances' too; it reads the disk.
+pub(crate) fn storage_of(profile: Option<&str>, name: &str) -> Vec<PathBuf> {
+    folder::storage::folders_of(&storage_folder(profile), name)
+}
+
 /// `msg` with `fields` added: into it when it is a table with string keys,
 /// else as `{ msg = msg, ... }`.
 pub(crate) fn with<const N: usize>(msg: &Data, fields: [(&str, Data); N]) -> Data {

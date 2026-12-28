@@ -32,11 +32,14 @@ use {
     std::path::PathBuf,
 };
 
+// keep-sorted start
 mod page;
 mod rivals;
+mod space;
 mod tile;
 mod updates;
 mod view;
+// keep-sorted end
 
 /// The reviewed list, as far as it has arrived.
 enum Listed {
@@ -103,6 +106,8 @@ pub(crate) struct PluginsWindow {
     read: bool,
     pictures: tile::Pictures,
     updates: updates::Updates,
+    /// How much disk space each takes.
+    spaces: space::Spaces,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
     /// How many reads and changes were started: of what they read, only the
@@ -235,6 +240,7 @@ impl PluginsWindow {
             read: false,
             pictures: tile::Pictures::default(),
             updates: updates::Updates::default(),
+            spaces: space::Spaces::default(),
             waiting: None,
             reads: 0,
             behind: false,
@@ -358,6 +364,7 @@ impl PluginsWindow {
         self.find_page(cx);
         self.draw_pictures(cx);
         self.read_versions(cx);
+        self.measure(cx);
         cx.notify();
     }
 

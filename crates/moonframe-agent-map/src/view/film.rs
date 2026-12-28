@@ -50,6 +50,10 @@ impl AgentMapView {
     pub fn film(&self, names: bool, cx: &App) -> Film {
         let mut stage = self.stage.clone();
         stage.nameless = !names;
+        // What was looked for is not for others to see.
+        if stage.find.take().is_some() {
+            stage.bars = None;
+        }
         let moving = seconds(stage.speed) * RATE as f64;
         Film {
             stage,
@@ -134,10 +138,7 @@ impl Film {
         let track = scene::track(stage, (WIDE, TRACK), self.ink);
         let working = (0..stage.board.agents.len())
             .filter(|agent| stage.looks.of(*agent).glow >= 0.5)
-            .filter(|agent| match &stage.only {
-                Some(only) => stage.board.agents[*agent].key(stage.group) == only,
-                None => true,
-            })
+            .filter(|agent| stage.wanted(*agent))
             .count();
 
         let mut out = String::with_capacity(64 * 1024);
