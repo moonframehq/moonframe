@@ -394,8 +394,8 @@ local HEARD: { [string]: string } = {
 	listening = "Listening. Talk, or type",
 	hearing = "Listening…",
 	transcribing = "Writing down what you said…",
-	speaking = "Answering. Click the orb to stop",
-	muted = "Muted. Type, or unmute to talk",
+	speaking = "Answering. Click the mic to stop",
+	muted = "Muted. Type, or click the mic to end",
 }
 
 -- The note above while `id`'s mic button (voice-mode) in `window` is on.

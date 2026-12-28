@@ -5,9 +5,9 @@ Turn it on in **Settings… → Plugins**: each message box gets a mic beside Se
 
 - Click the mic and talk. A pause ends what you say, which is sent as a message,
   and the answer is read to you sentence by sentence while it is still written.
-  The mic is an orb meanwhile: blue as it listens, green as it hears you, amber as
+  The mic lights up meanwhile: blue as it listens, red as it hears you, amber as
   it writes down what you said, violet as it answers.
-- Click the orb to end, or while it answers to stop that answer. "Stop" or
+- Click the mic again to end, or while it answers to stop that answer. "Stop" or
   "never mind", said alone, stops the agent too. You can type all the while.
 - The microphone is off while an answer is read, as it would hear itself. With
   headphones, turn on **Talk over an answer** in Voice's gear in **Settings… → Plugins**.
