@@ -38,7 +38,7 @@ pub(crate) use {
     attach::attach,
     ending::{Leaving, go_on},
     run::command,
-    scripts::Place,
+    scripts::{Place, probe},
 };
 
 use {
