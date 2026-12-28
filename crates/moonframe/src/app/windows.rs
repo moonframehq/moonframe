@@ -180,7 +180,14 @@ impl MoonframeApp {
             match open {
                 Some(_) if crate::background() => {},
                 // It is there already, under what the user works in.
-                Some(_) if sizing.place.desktop => {},
+                Some(handle) if crate::window_flags::on_desktop(&sizing.place) => {
+                    let Some(size) = size else {
+                        return;
+                    };
+                    let _ = handle.update(cx, |_, window, cx| {
+                        crate::window_flags::grow_on_desktop(window, size, cx);
+                    });
+                },
                 Some(handle) => {
                     // One that leaves the keyboard where it is still comes
                     // forward: the window that had it then comes back over.

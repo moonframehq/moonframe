@@ -43,6 +43,8 @@ struct OverWindow(Stateful<Div>);
 
 impl RenderOnce for OverWindow {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        // On the desktop too, a click beside the popover is for this.
+        super::solid::fill(window);
         let viewport = window.viewport_size();
         anchored()
             .position(point(px(0.), px(0.)))

@@ -177,3 +177,48 @@ fn a_window_on_the_desktop_knows_where_it_draws(cx: &mut TestAppContext) {
     crate::render::solid::forget(id);
     assert!(!at(50., 20.));
 }
+
+/// A menu open in a `fit` row, which closes on a click beside it.
+const MENU: &str = r##"
+return mod {
+	window = { size = { width = 300, height = 300 }, titlebar = "hidden" },
+	view = function()
+		return ui.column {
+			ui.row {
+				fit = "all",
+				ui.popover { open = true, dismiss = "close", content = ui.text "Menu", ui.text "Chats" },
+			},
+		}
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn a_menu_on_the_desktop_takes_the_clicks_beside_it(cx: &mut TestAppContext) {
+    let dir = folder(SHELL);
+    let meeting = dir.path().join("mods/meeting");
+    std::fs::create_dir_all(&meeting).unwrap();
+    std::fs::write(meeting.join("main.luau"), MENU).unwrap();
+    let mut window = open_in(cx, dir);
+    window.click("meet");
+    let app = window.app.clone();
+    let (handle, error) = app.read_with(window.cx, |app, _| {
+        let error = app.workspace.slot("meeting").and_then(|slot| slot.error());
+        let handle = app.mod_window_handle("meeting").unwrap();
+        (handle, error.map(ToString::to_string))
+    });
+    assert_eq!(error, None);
+    let id = handle.window_id();
+    crate::render::solid::note(id);
+    window
+        .cx
+        .cx
+        .update_window(handle.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+    let corner = point(px(290.), px(290.));
+    assert!(crate::render::solid::is_at(id, corner));
+    crate::render::solid::forget(id);
+}

@@ -7,6 +7,7 @@
 //! Each element's look is, lowest first: its default here, the stylesheet's
 //! rules (`Stylesheet::resolve`), and its own keys such as `padding`.
 
+// keep-sorted start
 mod anchor;
 mod browser;
 pub(crate) mod cached;
@@ -36,8 +37,6 @@ mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
 mod markdown;
 mod named;
-#[cfg(feature = "markdown")]
-pub(crate) use markdown::picking as markdown_blocks;
 mod outside;
 mod place;
 mod plot;
@@ -60,6 +59,10 @@ mod text_marks;
 mod video;
 mod view;
 mod viewer;
+// keep-sorted end
+
+#[cfg(feature = "markdown")]
+pub(crate) use markdown::picking as markdown_blocks;
 
 use {
     crate::{

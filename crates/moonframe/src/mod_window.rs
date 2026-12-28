@@ -235,9 +235,11 @@ impl ModWindow {
                         dismissed: pane.is_none() && !desktop,
                         on_desktop: desktop.then(|| Rc::new(OnDesktop::new(window))),
                         material,
-                        backdrop: (sizing.material).filter(|_| material).and_then(|material| {
-                            crate::window_material::Backdrop::attach(window, material, dark)
-                        }),
+                        backdrop: (sizing.material).filter(|_| material && !desktop).and_then(
+                            |material| {
+                                crate::window_material::Backdrop::attach(window, material, dark)
+                            },
+                        ),
                     };
                     this.sync_window(window, cx);
                     this

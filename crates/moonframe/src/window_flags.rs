@@ -8,7 +8,7 @@
 mod through;
 
 use {
-    gpui_kit::{Window, WindowId},
+    gpui_kit::{App, Window, WindowId},
     moonframe_core::WindowPlace,
 };
 
@@ -53,6 +53,35 @@ pub(crate) fn on_desktop(place: &WindowPlace) -> bool {
     cfg!(target_os = "macos") && place.desktop
 }
 
+/// Makes `window`, on the desktop, at least `size`. It keeps the corner of
+/// the screen it is nearest to, so that one at the bottom right grows up and
+/// to the left rather than off the screen.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(unused_variables, clippy::needless_pass_by_ref_mut)
+)]
+pub(crate) fn grow_on_desktop(window: &mut Window, size: (f32, f32), cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    macos::grow(window, size, cx);
+}
+
+/// Where a side of a window from `start` and `length` long goes as it
+/// becomes `wanted` long, on a screen's from `screen.0` and `screen.1` long:
+/// its new start and length. It keeps the end nearest the screen's, and
+/// never shrinks.
+#[cfg(any(target_os = "macos", test))]
+fn grown(start: f64, length: f64, wanted: f64, screen: (f64, f64)) -> (f64, f64) {
+    let longer = wanted.min(screen.1).max(length);
+    let before = start - screen.0;
+    let after = screen.0 + screen.1 - (start + length);
+    let start = if after < before {
+        start + length - longer
+    } else {
+        start
+    };
+    (start, longer)
+}
+
 /// Gives `window` what its mod asked for as it opened.
 pub(crate) fn apply(window: &Window, place: &WindowPlace) {
     if !(place.on_top || place.desktop || place.private) {
@@ -71,7 +100,7 @@ pub(crate) fn apply(window: &Window, place: &WindowPlace) {
 )]
 mod macos {
     use {
-        gpui_kit::Window,
+        gpui_kit::{App, Window},
         moonframe_core::WindowPlace,
         objc2::rc::Retained,
         objc2_app_kit::{
@@ -122,6 +151,37 @@ mod macos {
         }
     }
 
+    pub(super) fn grow(window: &Window, size: (f32, f32), cx: &mut App) {
+        let Some(native) = native(window) else {
+            return;
+        };
+        // Its new size is told to GPUI at once, which is busy until this
+        // update returns.
+        cx.spawn(async move |_| {
+            let Some(screen) = native.screen() else {
+                return;
+            };
+            let (now, visible) = (native.frame(), screen.visibleFrame());
+            let (x, width) = super::grown(
+                now.origin.x,
+                now.size.width,
+                f64::from(size.0),
+                (visible.origin.x, visible.size.width),
+            );
+            let (y, height) = super::grown(
+                now.origin.y,
+                now.size.height,
+                f64::from(size.1),
+                (visible.origin.y, visible.size.height),
+            );
+            let mut frame = now;
+            (frame.origin.x, frame.origin.y) = (x, y);
+            (frame.size.width, frame.size.height) = (width, height);
+            native.setFrame_display(frame, true);
+        })
+        .detach();
+    }
+
     /// The AppKit window of a GPUI window.
     pub(super) fn native(window: &Window) -> Option<Retained<NSWindow>> {
         // Window has an inherent `window_handle` of its own.
@@ -133,5 +193,21 @@ mod macos {
         // thread, where this runs.
         let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
         view.window()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grown;
+
+    #[test]
+    fn a_window_on_the_desktop_grows_away_from_its_corner() {
+        let screen = (100., 1000.);
+        // Near the start of the screen, then near its end.
+        assert_eq!(grown(108., 200., 300., screen), (108., 300.));
+        assert_eq!(grown(892., 200., 300., screen), (792., 300.));
+        // What is larger stays, and none outgrows the screen.
+        assert_eq!(grown(892., 200., 150., screen), (892., 200.));
+        assert_eq!(grown(900., 200., 5000., screen), (100., 1000.));
     }
 }

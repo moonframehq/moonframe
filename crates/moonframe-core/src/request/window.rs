@@ -305,6 +305,7 @@ fn desktop(asked: Option<&Data>) -> Option<Option<ScreenCorner>> {
     }
 }
 
+// keep-sorted start
 #[cfg(test)]
 mod desktop_tests;
 #[cfg(test)]
@@ -316,3 +317,4 @@ mod scratch_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
+// keep-sorted end
