@@ -18,9 +18,14 @@ use {
 /// How long a machine's thread waits for another command before it ends.
 const IDLE: Duration = Duration::from_secs(30);
 
-/// How long a command is tried again while Sheprd is busy, and how often:
-/// past it the command is dropped, as the user has moved on.
-const BUSY_FOR: Duration = Duration::from_secs(5);
+/// How long a command is tried again while Sheprd is busy, and how often.
+/// Past it the command is dropped, and all queued behind it: the user has
+/// moved on, and a Return must not follow a line that lost its end.
+const BUSY_FOR: Duration = Duration::from_secs(if cfg!(test) {
+    2
+} else {
+    5
+});
 const BUSY_WAIT: Duration = Duration::from_millis(100);
 
 /// Runs one command in the guest.
@@ -145,7 +150,8 @@ fn run(target: &Target, wake: &Condvar, idle: Duration, perform: Perform) {
 }
 
 /// Runs `act`, again while Sheprd is too busy to take it, so no click or
-/// letter is lost to that; `false` once control was let go.
+/// letter is lost to that; `false` when what comes after is not to run, as
+/// control was let go or Sheprd was busy for too long.
 fn performed(target: &Target, act: &Act, taken: u64, perform: Perform) -> bool {
     let started = Instant::now();
     loop {
@@ -154,8 +160,13 @@ fn performed(target: &Target, act: &Act, taken: u64, perform: Perform) -> bool {
         }
         match perform(target, act) {
             Err(Failed::Busy(_)) if started.elapsed() < BUSY_FOR => thread::sleep(BUSY_WAIT),
-            Err(failed) => {
-                tracing::warn!("ui.machine `{}`: {}", target.name, String::from(failed));
+            Err(Failed::Busy(reason)) => {
+                tracing::warn!("ui.machine `{}`: input dropped: {reason}", target.name);
+                cancel(target);
+                return false;
+            },
+            Err(Failed::Other(reason)) => {
+                tracing::warn!("ui.machine `{}`: {reason}", target.name);
                 return true;
             },
             Ok(()) => return true,
@@ -272,6 +283,24 @@ mod tests {
             enqueue(&target, act.clone(), IDLE, busy_twice);
         }
         assert_eq!(settle(&target.name, acts.len()), acts);
+    }
+
+    #[test]
+    fn a_command_given_up_on_takes_the_queue_with_it() {
+        let target = machine("control-busy-long-test");
+        enqueue(&target, Act::Type("rm x".into()), IDLE, busy);
+        enqueue(&target, Act::Key("return".into()), IDLE, busy);
+        settle(&target.name, 1);
+        thread::sleep(BUSY_FOR + BUSY_WAIT * 5);
+        let tried = ran(&target.name);
+        assert!(!tried.contains(&Act::Key("return".into())));
+        // Nothing is tried any more.
+        thread::sleep(BUSY_WAIT * 3);
+        assert_eq!(ran(&target.name), tried);
+        // What comes after is run.
+        let after = Act::Key("after".into());
+        enqueue(&target, after.clone(), IDLE, busy);
+        assert!(settle(&target.name, tried.len() + 1).contains(&after));
     }
 
     #[test]
