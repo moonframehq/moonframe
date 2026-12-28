@@ -136,6 +136,17 @@ fn it_goes_into_a_folder_and_back_there_when_asked_again() {
     let back = measured(&mut maps, &host, &told, MAP);
     assert_eq!(back["focus"], films.to_str().unwrap());
     assert_eq!(back["root"], inside["root"]);
+
+    // Measured again from the top, it stays there too.
+    let root = inside["root"].as_str().unwrap();
+    let mut again = ask("rescan", Path::new(root));
+    if let Data::Map(fields) = &mut again {
+        fields.insert("focus".into(), films.to_str().unwrap().into());
+    }
+    maps.receive(&host, MAP, again);
+    let back = measured(&mut maps, &host, &told, MAP);
+    assert_eq!(back["focus"], films.to_str().unwrap());
+    assert_eq!(back["root"], root);
 }
 
 #[test]

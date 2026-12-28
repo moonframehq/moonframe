@@ -286,14 +286,26 @@ end
 
 local function rows(state: State, map: any): Element
 	local nodes = map.nodes or {}
+	-- The provider lists the largest; the rest is one row, to say it is there.
+	local other = map.other
 	local largest = if nodes[1] then math.max(1, nodes[1].allocated) else 1
 	return ui.list {
 		id = "disk-list",
 		grow = true,
-		count = #nodes,
+		count = #nodes + (if other then 1 else 0),
 		row_height = 36,
 		row = function(index: number)
 			local node = nodes[index]
+			if not node then
+				return ui.row {
+					key = "row-other",
+					class = "disk-row-other",
+					align = "center",
+					ui.icon { name = "ellipsis", size = "small", tone = "muted" },
+					ui.row { grow = true, ui.text { `{count(other.count)} smaller ones`, tone = "muted", truncate = true } },
+					ui.row { width = 76, shrink = false, justify = "end", ui.text { other.allocated_label, size = "small", tone = "muted" } },
+				}
+			end
 			local share = math.clamp(node.allocated / largest, 0, 1)
 			local color: any = look_of.color(index)
 			return ui.row {
@@ -438,6 +450,7 @@ return mod<<State>> {
 		[".disk-badge"] = { radius = 8 },
 		[".disk-badge-free"] = { background = "#f59e0b/18" },
 		[".disk-row"] = { padding = { 0, 8 }, radius = 6, gap = 10 },
+		[".disk-row-other"] = { padding = { 0, 8 }, gap = 10 },
 		[".disk-row:hover"] = { background = "list-hover" },
 		[".disk-row:selected"] = { background = "accent/15" },
 	},
@@ -486,7 +499,7 @@ return mod<<State>> {
 			return
 		elseif msg == "again" then
 			picked[state.id] = nil :: any
-			return state, { { to = DISK, msg = { rescan = map.root } } }
+			return state, { { to = DISK, msg = { rescan = map.root, focus = map.focus } } }
 		elseif msg == "stop" then
 			return state, { { to = DISK, msg = { cancel = true } } }
 		elseif msg == "previous" or msg == "next" then

@@ -274,6 +274,9 @@ impl Provider {
                 .or_else(|| self.root.clone());
             if let Some(path) = target {
                 self.start_scan(path, true);
+                // With `focus`, it goes back there once that is measured.
+                self.focus_later = obj.get("focus").and_then(Value::as_str).map(PathBuf::from);
+                self.settle_focus();
                 return true;
             }
         }

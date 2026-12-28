@@ -83,6 +83,10 @@ fn told() -> Data {
         ),
         ("total", total),
         ("nodes", Data::List(entries.clone())),
+        (
+            "other",
+            map([("count", 1204.into()), ("allocated_label", "7 GiB".into())]),
+        ),
         ("tiles", Data::List(entries)),
     ]);
     map([("map", shown)])
@@ -140,6 +144,12 @@ fn a_list_says_the_same_and_what_could_be_freed_is_a_click_away() {
     let view = shown(&ws, &disk);
     assert!(view.contains("9 GiB") && view.contains("my code/target"));
     assert!(view.contains("Made again by a build") && view.contains("disk-list"));
+    // It says that there is more than it lists.
+    assert!(view.contains("1,204 smaller ones") && view.contains("7 GiB"));
+    // Measuring again stays in the folder shown.
+    let again = act(&mut ws, &disk, "again".into());
+    assert_eq!(again[0].get("rescan"), Some(&"/home/me".into()));
+    assert_eq!(again[0].get("focus"), Some(&"/home/me/Movies".into()));
     let target = "/home/me/Movies/my code/target";
     let into = [map([("focus", target.into())])];
     assert_eq!(act(&mut ws, &disk, map([("go", target.into())])), into);
