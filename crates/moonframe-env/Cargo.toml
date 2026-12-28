@@ -15,10 +15,11 @@ workspace = true
 # The `env` native provider (`app.env`), which keeps the variables in the
 # `secrets` capability and lets the Settings page edit them. Without it, a
 # launch only reads what a provider of this build published.
-provider = ["dep:moonframe-core", "dep:moonframe-providers", "dep:serde", "dep:tracing"]
+provider = ["dep:moonframe-core", "dep:moonframe-packages", "dep:moonframe-providers", "dep:serde", "dep:tracing"]
 
 [dependencies]
 moonframe-core       = { optional = true, workspace = true }
+moonframe-packages   = { optional = true, workspace = true }
 moonframe-providers  = { features = ["secrets"], optional = true, workspace = true }
 secrecy.workspace    = true
 serde                = { optional = true, workspace = true }

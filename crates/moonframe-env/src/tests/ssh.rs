@@ -257,6 +257,52 @@ impl Keep for Record {
     }
 }
 
+/// A shared record slow to answer, so two that read it at once both do so
+/// before either saves.
+struct Slow(Record);
+
+impl Keep for Slow {
+    fn load(&self) -> Result<Option<SecretString>, String> {
+        let kept = self.0.load();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        kept
+    }
+
+    fn save(&self, record: &SecretString) -> Result<(), String> {
+        self.0.save(record)
+    }
+}
+
+#[test]
+fn two_profiles_that_ask_at_once_get_one_key() {
+    let record = Record::default();
+    let folder = Fixture::new("turns");
+    let start = Arc::new(std::sync::Barrier::new(3));
+    let asks = ["at-once-one", "at-once-two"].map(|name| {
+        let mut own = Fixture::kept(name, Some(Box::new(Slow(record.clone()))));
+        own.env.lock = Some(folder.root.join("env.lock"));
+        let start = Arc::clone(&start);
+        std::thread::spawn(move || {
+            start.wait();
+            let told = own.ask("claude", &[]).unwrap();
+            // Kept until both are told: its key's file goes with it.
+            (own, told)
+        })
+    });
+    let mut third = Fixture::kept("at-once-three", Some(Box::new(Slow(record.clone()))));
+    third.env.lock = Some(folder.root.join("env.lock"));
+    start.wait();
+    // A variable saved meanwhile drops no key, nor is it dropped.
+    third.save(json!({ "name": "PLAIN", "value": "1", "scope": {} }));
+    let [(one, told), (two, also)] = asks.map(|ask| ask.join().unwrap());
+    assert_eq!(told, also);
+    assert_eq!(one.files() + two.files(), 2);
+    third.env.load();
+    let kept = &third.env.vars;
+    assert_eq!(kept.iter().filter(|var| var.ssh.is_some()).count(), 1);
+    assert!(kept.iter().any(|var| var.name == "PLAIN"));
+}
+
 #[test]
 fn two_profiles_that_share_a_record_share_its_key() {
     let record = Record::default();

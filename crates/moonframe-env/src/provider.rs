@@ -14,6 +14,7 @@ use {
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
     std::{
+        fs::{self, File},
         path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
     },
@@ -72,6 +73,9 @@ pub(crate) struct Env {
     keep: Option<Box<dyn Keep>>,
     /// Where the SSH keys it makes are.
     pub(crate) keys: Option<PathBuf>,
+    /// The file that gives one app or profile at a time the turn to change
+    /// the record; None when nothing is kept.
+    pub(crate) lock: Option<PathBuf>,
     /// Agents that ask for one.
     listens: Option<Listens>,
     pub(crate) vars: Vec<Var>,
@@ -91,6 +95,7 @@ impl Env {
             owner: INSTANCES.fetch_add(1, Ordering::Relaxed),
             keep,
             keys: None,
+            lock: None,
             listens: None,
             vars: Vec::new(),
             next: 1,
@@ -130,9 +135,30 @@ impl Env {
         self.next = kept["next"].as_u64().unwrap_or(1).max(highest + 1);
     }
 
-    /// Takes what another run of the app kept since: two profiles may share
-    /// one record, and a change made to an older one would drop the other's,
-    /// a key with it. Not while a change here is not saved.
+    /// Waits for the turn to change the record, until the file is dropped:
+    /// two profiles may share one, and each writes it whole, so what one
+    /// read must still be there as it saves.
+    fn turn(&self) -> Result<Option<File>, String> {
+        let Some(path) = &self.lock else {
+            return Ok(None);
+        };
+        let open = || {
+            path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)?;
+            file.lock().map(|()| file)
+        };
+        open()
+            .map(Some)
+            .map_err(|error: std::io::Error| format!("{}: {error}", path.display()))
+    }
+
+    /// Takes what another run of the app kept since, in this one's
+    /// [`turn`](Self::turn): a change made to an older record would drop the
+    /// other's, a key with it. Not while a change here is not saved.
     fn refresh(&mut self) {
         if self.unsaved.is_some() || self.unread.is_some() {
             return;
@@ -206,6 +232,13 @@ impl Env {
 
     /// What the page asked; the answer for the mod that asked.
     pub(crate) fn manage(&mut self, message: &Value) -> Option<Value> {
+        let _turn = match self.turn() {
+            Ok(turn) => turn,
+            Err(error) => {
+                tracing::warn!("env: not changed: {error}");
+                return Some(answer_to(message, json!({ "error": error })));
+            },
+        };
         if message["retry"] == true {
             self.retry();
             return None;
@@ -269,6 +302,7 @@ impl Env {
     /// What an agent is told of the key made for agents ([`agents`]), made
     /// now if there is none.
     pub(crate) fn key_for(&mut self, asked: &Asked) -> Result<String, String> {
+        let _turn = self.turn()?;
         self.refresh();
         if let Some(unread) = &self.unread {
             return Err(format!(
@@ -563,6 +597,11 @@ impl Native for Env {
             self.keep = Some(Box::new(Secrets(host.clone())));
         }
         self.keys = host.files_dir().map(|dir| dir.join("ssh"));
+        // The user's, not the profile's: the keyring has one record for all.
+        self.lock = self
+            .keys
+            .as_ref()
+            .map(|_| moonframe_packages::paths::state_dir().join("env.lock"));
         self.load();
         if let Some(error) = &self.unread {
             tracing::warn!("env: {error}");

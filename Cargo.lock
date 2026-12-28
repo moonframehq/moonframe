@@ -9304,6 +9304,7 @@ name = "moonframe-env"
 version = "1.11.0"
 dependencies = [
  "moonframe-core",
+ "moonframe-packages",
  "moonframe-providers",
  "secrecy",
  "serde",
