@@ -554,10 +554,15 @@ impl Workspace {
         let deliveries = self.deliveries(name, &value);
         if kept {
             let module = self.slot(from).and_then(|slot| slot.module.as_ref());
-            if let Some(persist) = &self.persist
-                && module.is_none_or(Module::is_saved)
-            {
-                persist.save_topic(name, &value);
+            let saved = module.is_none_or(Module::is_saved);
+            if let Some(persist) = &self.persist {
+                if saved {
+                    self.unsaved_topics.remove(name);
+                    persist.save_topic(name, &value);
+                } else if self.unsaved_topics.insert(name.to_owned()) {
+                    // What a version of it that was saved may have left.
+                    persist.save_topic(name, &Data::Nil);
+                }
             }
             self.topics.insert(name.to_owned(), value);
         }

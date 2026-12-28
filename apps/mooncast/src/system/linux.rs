@@ -34,7 +34,7 @@ pub(crate) use {
 /// How far down an applications folder entries are looked for.
 const DEEP: usize = 3;
 /// Programs that run others: one running says nothing of which app does.
-const RUNNERS: [&str; 9] = [
+const RUNNERS: &[&str] = &[
     "bash", "electron", "env", "flatpak", "java", "node", "python3", "sh", "snap",
 ];
 

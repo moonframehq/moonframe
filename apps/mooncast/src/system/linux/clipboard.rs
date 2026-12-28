@@ -26,6 +26,8 @@ const PATIENCE: Duration = Duration::from_millis(300);
 /// How many copies in a row, each made while the last was read, are read
 /// before the rest is left.
 const TRIES: usize = 5;
+/// Places for answers: far more than an app can be late by.
+const PLACES: usize = 16;
 /// Text kept at most, in the X server's units of four bytes.
 const LONGEST: u32 = 256 * 1024 / 4;
 /// What password managers mark a password with.
@@ -36,7 +38,6 @@ x11rb::atom_manager! {
         // keep-sorted start
         _NET_ACTIVE_WINDOW,
         CLIPBOARD,
-        MOONCAST,
         TARGETS,
         UTF8_STRING,
         // keep-sorted end
@@ -87,6 +88,10 @@ struct Listener {
     root: u32,
     window: u32,
     atoms: Atoms,
+    /// Where answers are put, one place an ask, in turn: an app that answers
+    /// late writes over no other's.
+    places: Vec<u32>,
+    asked: Cell<usize>,
     /// When something was copied that is still to be read.
     copied: Cell<Option<Timestamp>>,
 }
@@ -96,6 +101,13 @@ impl Listener {
         let (x11, screen) = x11rb::connect(None)?;
         let root = x11.setup().roots.get(screen).ok_or("no screen")?.root;
         let atoms = Atoms::new(&x11)?.reply()?;
+        let places: Vec<_> = (0..PLACES)
+            .map(|at| x11.intern_atom(false, format!("MOONCAST_{at}").as_bytes()))
+            .collect::<Result<_, _>>()?;
+        let places = places
+            .into_iter()
+            .map(|asked| Ok(asked.reply()?.atom))
+            .collect::<Result<_, Failure>>()?;
         // Never shown: what a selection is handed to has to be a window.
         let window = x11.generate_id()?;
         x11.create_window(
@@ -124,6 +136,8 @@ impl Listener {
             root,
             window,
             atoms,
+            places,
+            asked: Cell::new(0),
             copied: Cell::new(None),
         })
     }
@@ -186,25 +200,22 @@ impl Listener {
     /// that made it can answer, so an answer with none before it is from the
     /// app that was asked.
     fn ask(&self, kind: u32, copied: Timestamp) -> Result<Option<Vec<u8>>, Failure> {
-        self.x11.convert_selection(
-            self.window,
-            self.atoms.CLIPBOARD,
-            kind,
-            self.atoms.MOONCAST,
-            copied,
-        )?;
+        let turn = self.asked.replace(self.asked.get().wrapping_add(1));
+        let place = self.places[turn % PLACES];
+        self.x11
+            .convert_selection(self.window, self.atoms.CLIPBOARD, kind, place, copied)?;
         self.x11.flush()?;
         let asked = Instant::now();
         loop {
             match self.x11.poll_for_event()? {
-                // One to an earlier question, come late, has its time.
+                // One to an earlier question, come late, names its place.
+                Some(Event::SelectionNotify(answer)) if answer.property == place => break,
                 Some(Event::SelectionNotify(answer))
-                    if answer.target == kind && answer.time == copied =>
+                    if answer.property == x11rb::NONE
+                        && answer.target == kind
+                        && answer.time == copied =>
                 {
-                    if answer.property == x11rb::NONE {
-                        return Ok(None);
-                    }
-                    break;
+                    return Ok(None);
                 },
                 Some(event) => {
                     self.note(&event);
@@ -218,14 +229,7 @@ impl Listener {
         }
         let given = self
             .x11
-            .get_property(
-                true,
-                self.window,
-                self.atoms.MOONCAST,
-                AtomEnum::ANY,
-                0,
-                LONGEST,
-            )?
+            .get_property(true, self.window, place, AtomEnum::ANY, 0, LONGEST)?
             .reply()?;
         // In pieces, its kind is another, `INCR`.
         let whole = given.bytes_after == 0 && [kind, AtomEnum::ATOM.into()].contains(&given.type_);

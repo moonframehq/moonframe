@@ -49,8 +49,9 @@ impl App {
     }
 
     /// Answers requests with `text`, marked `private` or not, until it is not
-    /// asked for a while. `before` runs ahead of handing over the text.
-    fn serve(&self, text: &str, private: bool, mut before: impl FnMut()) {
+    /// asked for a while. `before` runs ahead of handing over either what
+    /// kinds it has (`true`) or the text.
+    fn serve(&self, text: &str, private: bool, before: impl Fn(bool)) {
         let quiet = Duration::from_millis(600);
         let mut asked = Instant::now();
         while asked.elapsed() < quiet {
@@ -60,6 +61,7 @@ impl App {
             };
             asked = Instant::now();
             let (from, to) = (ask.requestor, ask.property);
+            before(ask.target == self.atoms.TARGETS);
             if ask.target == self.atoms.TARGETS {
                 let mut kinds = vec![self.atoms.UTF8_STRING];
                 kinds.extend(private.then_some(self.private));
@@ -67,7 +69,6 @@ impl App {
                     .change_property32(PropMode::REPLACE, from, to, AtomEnum::ATOM, &kinds)
                     .unwrap();
             } else {
-                before();
                 let kind = self.atoms.UTF8_STRING;
                 self.x11
                     .change_property8(PropMode::REPLACE, from, to, kind, text.as_bytes())
@@ -110,26 +111,40 @@ fn a_copy_is_read_whole_or_not_at_all() {
     let plain = App::new();
     plain.copy();
     thread::scope(|scope| {
-        scope.spawn(|| plain.serve("plain", false, || {}));
+        scope.spawn(|| plain.serve("plain", false, |_| {}));
         assert_eq!(read(&listener).as_deref(), Some("plain"));
     });
 
-    // Seen not to be private; then a password is copied before the text is
-    // handed over.
-    let (first, manager) = (App::new(), App::new());
-    first.copy();
-    thread::scope(|scope| {
-        scope.spawn(|| first.serve("first", false, || manager.copy()));
-        scope.spawn(|| manager.serve("password", true, || {}));
-        assert_eq!(read(&listener), None);
-    });
+    // Seen not to be private; a password is copied as that is told, so that
+    // the text asked for next is the password's, or once the text is asked for.
+    for at_kinds in [true, false] {
+        let (first, manager) = (App::new(), App::new());
+        first.copy();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                first.serve("first", false, |kinds| {
+                    if kinds == at_kinds {
+                        manager.copy();
+                    }
+                });
+            });
+            scope.spawn(|| manager.serve("password", true, |_| {}));
+            assert_eq!(read(&listener), None);
+        });
+    }
 
     // The same with nothing private about the second: it is the one read.
     let (first, second) = (App::new(), App::new());
     first.copy();
     thread::scope(|scope| {
-        scope.spawn(|| first.serve("first", false, || second.copy()));
-        scope.spawn(|| second.serve("second", false, || {}));
+        scope.spawn(|| {
+            first.serve("first", false, |kinds| {
+                if !kinds {
+                    second.copy();
+                }
+            })
+        });
+        scope.spawn(|| second.serve("second", false, |_| {}));
         assert_eq!(read(&listener).as_deref(), Some("second"));
     });
 }

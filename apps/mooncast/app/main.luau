@@ -33,6 +33,8 @@ type State = {
 	mode: string,
 	text: string,
 	picked: number,
+	-- The row the arrows went to, which stays picked as others come.
+	held: any?,
 	-- What `provider/index` last said.
 	index: any,
 	-- Each plugin's rows, by its name.
@@ -43,6 +45,8 @@ type State = {
 	-- Why the last question's agent did not start.
 	trouble: string?,
 	asked: number,
+	-- The last question went out, and its run is not known yet.
+	starting: boolean?,
 	-- What `provider/tools` last said, and the MCP tool being filled in: its
 	-- name, and what was typed for each of its fields so far.
 	tools: any,
@@ -129,8 +133,8 @@ local function results(state: State): { Row }
 	table.sort(names)
 	for _, name in names do
 		local offer = state.offered[name]
-		if offer.query == state.text then
-			for at, row in offer.rows or {} do
+		if offer.query == state.text and type(offer.rows) == "table" then
+			for at, row in ipairs(offer.rows) do
 				if at <= 3 and type(row) == "table" and type(row.title) == "string" then
 					table.insert(rows, {
 						id = `{name}:{row.id or at}`, title = row.title, detail = row.detail,
@@ -158,18 +162,46 @@ local function results(state: State): { Row }
 	return rows
 end
 
+local function rows_of(state: State): { any }
+	return if state.mode == "clips" then state.index.clips or {} else results(state)
+end
+
+local function picked_id(state: State): any
+	local row = rows_of(state)[state.picked]
+	return row and row.id
+end
+
+-- Picks the row `id` again, wherever it is now; without it, the same place.
+local function pick(state: State, id: any?)
+	local rows = rows_of(state)
+	for at, row in rows do
+		if id ~= nil and row.id == id then
+			state.picked = at
+			return
+		end
+	end
+	state.picked = math.clamp(state.picked, 1, math.max(1, #rows))
+end
+
+-- Stops the agent, unless it is done: once left, nothing shows its answer or
+-- what it asks, and it would wait for that forever.
+local function stop(state: State): { any }
+	state.starting = nil
+	return if state.run then { { to = "provider:acp", msg = { cancel = state.run } } } else {}
+end
+
 local function rest(state: State): { any }
-	state.mode, state.text, state.picked, state.waiting = "search", "", 1, nil
+	local messages = if state.mode == "agent" then stop(state) else {}
+	state.mode, state.text, state.picked, state.waiting, state.held = "search", "", 1, nil, nil
 	state.tool, state.typed, state.step, state.sent = nil, {}, 1, nil
-	return {
-		{ to = TOOLS, msg = { cancel = true } },
-		{ to = INDEX, msg = { query = "" } },
-		{ to = INDEX, msg = { clips = "" } },
-	}
+	table.insert(messages, { to = TOOLS, msg = { cancel = true } })
+	table.insert(messages, { to = INDEX, msg = { query = "" } })
+	table.insert(messages, { to = INDEX, msg = { clips = "" } })
+	return messages
 end
 
 local function enter(state: State, mode: string): { any }
-	state.mode, state.text, state.picked, state.waiting = mode, "", 1, nil
+	state.mode, state.text, state.picked, state.waiting, state.held = mode, "", 1, nil, nil
 	if mode == "agent" then
 		-- Its program starts while the question is typed.
 		return { { to = "provider:acp", msg = { warm = true } } }
@@ -178,12 +210,15 @@ local function enter(state: State, mode: string): { any }
 end
 
 local function ask(state: State, words: string): { any }
+	local messages = stop(state)
 	state.mode, state.text, state.run, state.trouble = "agent", "", nil, nil
 	state.asked += 1
-	return { {
+	state.starting = true
+	table.insert(messages, {
 		to = "provider:acp",
 		msg = { start = words, id = `ask-{state.asked}`, instructions = INSTRUCTIONS },
-	} }
+	})
+	return messages
 end
 
 local function run(state: State, row: Row): { any }
@@ -262,10 +297,6 @@ local function pressed(state: State, clicked: boolean?): { any }
 	return if row then run(state, row) else {}
 end
 
-local function count(state: State): number
-	return if state.mode == "clips" then #(state.index.clips or {}) else #results(state)
-end
-
 local function picture(row: Row)
 	if row.icon and row.icon ~= "" then
 		return ui.image { row.icon, width = 26, height = 26 }
@@ -295,7 +326,14 @@ local function list(state: State)
 			row.detail and ui.text { row.detail, size = "small", tone = "muted", truncate = true },
 		})
 	end
-	return ui.column { gap = "none", ui.divider {}, ui.column { class = "cast-list", gap = "none", table.unpack(rows) } }
+	return ui.column {
+		gap = "none", ui.divider {}, ui.column { class = "cast-list", gap = "none", table.unpack(rows) },
+		-- Else a server that is not there looks like one without tools.
+		state.tools.error and ui.row {
+			class = "cast-foot", height = 32, align = "center",
+			ui.text { `MCP tools: {state.tools.error}`, size = "small", tone = "muted", truncate = true },
+		},
+	}
 end
 
 local function top(state: State, mac: boolean)
@@ -368,7 +406,7 @@ local function answer(state: State, app: any)
 	if not shown and state.trouble then
 		return ui.row { class = "cast-answer", ui.text { state.trouble, tone = "danger" } }
 	elseif not shown then
-		return state.asked > 0 and state.run == nil and ui.row { class = "cast-answer", ui.text { "Starting…", tone = "muted" } } or nil
+		return state.starting and ui.row { class = "cast-answer", ui.text { "Starting…", tone = "muted" } } or nil
 	end
 	local parts = { ui.text { shown.text, size = "small", tone = "muted" } }
 	if shown.message and shown.message ~= "" then
@@ -385,7 +423,7 @@ local function answer(state: State, app: any)
 		for _, option in shown.question.options do
 			-- One answer at a time: the provider refuses "always".
 			if option.kind == "allow_once" or option.kind == "reject_once" then
-				table.insert(choices, ui.button { option.name, small = true, to = "provider:acp", msg = { answer = shown.id, option = option.id } })
+				table.insert(choices, ui.button { option.name, small = true, to = "provider:acp", msg = { answer = shown.id, option = option.id, question = shown.question.id } })
 			end
 		end
 		table.insert(parts, ui.text { shown.question.title, weight = "medium" })
@@ -406,7 +444,10 @@ end
 -- A tool: what it does, what it will be given, then what it answered.
 local function tool_body(state: State)
 	local tool, call = picked_tool(state), state.tools.call
-	if not tool then
+	if not tool and call then
+		-- Its server went away; how the call ended still shows.
+		tool = { title = call.name, server = "", detail = "", fields = {} }
+	elseif not tool then
 		return ui.column { class = "cast-answer", ui.text { "This tool is no longer there.", tone = "muted" } }
 	end
 	local parts: { any } = {
@@ -438,7 +479,11 @@ local function tool_body(state: State)
 	elseif field then
 		local about = field.detail
 		if field.choices then
-			about = `One of: {table.concat(field.choices, ", ")}`
+			local words = {}
+			for _, choice in field.choices do
+				table.insert(words, tostring(choice))
+			end
+			about = `One of: {table.concat(words, ", ")}`
 		end
 		if about ~= "" then
 			table.insert(parts, ui.text { about, size = "small", tone = "muted" })
@@ -476,14 +521,20 @@ return mod<<State>> {
 		end
 		if msg.topic == "provider/index" then
 			state.index = msg.value
-			state.picked = math.clamp(state.picked, 1, math.max(1, count(state)))
+			pick(state, state.held)
 			local shown = if state.mode == "clips" then state.index.clip_query else state.index.query
 			if state.waiting and shown == state.text then
 				state.waiting = nil
 				return state, pressed(state)
 			end
 		elseif msg.topic == "provider/tools" then
+			-- They come late, above rows on screen: Return stays on its own.
+			local id = state.held
+			if state.mode == "search" and state.index.query == state.text then
+				id = picked_id(state)
+			end
 			state.tools = msg.value
+			pick(state, id)
 		elseif msg.topic == "app/window" then
 			if msg.value.active then
 				return state, { { to = INDEX, msg = { shown = true } }, { to = TOOLS, msg = { shown = true } } }
@@ -495,9 +546,10 @@ return mod<<State>> {
 			local name = string.match(msg.topic, "^launcher/rows/(.+)$")
 			if name and type(msg.value) == "table" then
 				state.offered[name] = msg.value
+				pick(state, state.held)
 			end
 		elseif msg.msg == "typed" then
-			state.text, state.picked, state.waiting = msg.value, 1, nil
+			state.text, state.picked, state.waiting, state.held = msg.value, 1, nil, nil
 			if state.mode == "tool" then
 				local tool = picked_tool(state)
 				if not (tool and tool.fields[state.step]) then
@@ -517,9 +569,10 @@ return mod<<State>> {
 		elseif msg.msg == "enter" then
 			return state, pressed(state)
 		elseif msg.msg == "up" or msg.msg == "down" then
-			local last = math.max(1, count(state))
+			local last = math.max(1, #rows_of(state))
 			local step = if msg.msg == "up" then -1 else 1
 			state.picked = (state.picked - 1 + step) % last + 1
+			state.held = picked_id(state)
 		elseif msg.msg == "tab" then
 			if state.mode == "search" and state.text ~= "" then
 				return state, ask(state, state.text)
@@ -540,8 +593,12 @@ return mod<<State>> {
 			if app then
 				return state, { HIDE, { to = INDEX, msg = { open = app.id } } }
 			end
-		elseif msg.reply and msg.action == "start" and msg.reply == `ask-{state.asked}` then
-			state.run = msg.run
+		elseif msg.reply and msg.action == "start" then
+			if not state.starting or msg.reply ~= `ask-{state.asked}` then
+				-- The question was left, or another asked, before it started.
+				return state, msg.run and { { to = "provider:acp", msg = { cancel = msg.run } } } or nil
+			end
+			state.run, state.starting = msg.run, nil
 			state.trouble = if msg.ok then nil else msg.error or "The agent did not start."
 		end
 		return state

@@ -32,6 +32,8 @@ impl Client {
     ) -> Result<Self, String> {
         let mut child = Command::new(program)
             .args(args)
+            // One opened at login has a short `PATH`, without `node`.
+            .env("PATH", moonframe::search_path())
             .current_dir(std::env::var_os("HOME").unwrap_or_else(|| "/".into()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -92,10 +94,14 @@ impl Client {
         self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 
-    /// A question from the server that this client has no answer for.
-    pub(super) fn refuse(&self, id: &Value) {
-        let error = json!({ "code": -32601, "message": "not supported" });
-        self.send(json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+    /// Answers a question from the server: only whether this end is there.
+    pub(super) fn answer(&self, id: &Value, method: &str) {
+        self.send(if method == "ping" {
+            json!({ "jsonrpc": "2.0", "id": id, "result": {} })
+        } else {
+            let error = json!({ "code": -32601, "message": "not supported" });
+            json!({ "jsonrpc": "2.0", "id": id, "error": error })
+        });
     }
 
     /// The next message, if one came; an error once the program ended.

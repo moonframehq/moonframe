@@ -83,7 +83,15 @@ fn sizes(bases: &[PathBuf], theme: &str) -> Vec<Size> {
     let mut all = Vec::new();
     let mut at = 0;
     // Themes can inherit one another: each is taken once.
-    while let Some(theme) = themes.get(at).cloned() {
+    loop {
+        let Some(theme) = themes.get(at).cloned() else {
+            // After all the others, those that cannot be read included.
+            if themes.iter().any(|theme| theme == COMMON) {
+                break;
+            }
+            themes.push(COMMON.to_owned());
+            continue;
+        };
         at += 1;
         let Some(index) = bases
             .iter()
@@ -112,9 +120,6 @@ fn sizes(bases: &[PathBuf], theme: &str) -> Vec<Size> {
             .collect();
         found.sort_by_key(|size| size.rank());
         all.extend(found);
-        if at == themes.len() && !themes.iter().any(|theme| theme == COMMON) {
-            themes.push(COMMON.to_owned());
-        }
     }
     // Loose ones, from before there were themes.
     all.push(Size {
@@ -263,6 +268,15 @@ mod tests {
         assert_eq!(found("b.png").unwrap(), Path::new("hicolor/128/apps/b.png"));
         assert_eq!(found("act"), None);
         assert_eq!(found("../a"), None);
+
+        // The common one is there for a theme that is not, and for one that
+        // takes after it.
+        put(base, "Child/index.theme", "[Icon Theme]\nInherits=Gone\n");
+        for theme in ["Gone", "Child"] {
+            let sizes = super::sizes(&[base.to_owned()], theme);
+            let found = find(&sizes, "a").unwrap();
+            assert_eq!(found, base.join("hicolor/48/apps/a.png"), "{theme}");
+        }
     }
 
     #[test]

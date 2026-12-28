@@ -19,7 +19,20 @@ fn file() -> Option<PathBuf> {
 }
 
 pub(crate) fn read() -> Option<String> {
-    fs::read_to_string(file()?).ok()
+    fs::read_to_string(file()?).ok().filter(|text| starts(text))
+}
+
+/// Whether desktops start the entry `text`: their settings turn one off by
+/// writing so in it.
+fn starts(text: &str) -> bool {
+    !text.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, value)| {
+            matches!(
+                (key.trim(), value.trim()),
+                ("Hidden", "true") | ("X-GNOME-Autostart-enabled", "false")
+            )
+        })
+    })
 }
 
 pub(crate) fn write(text: &str) -> io::Result<()> {
@@ -68,6 +81,14 @@ fn quoted(text: &str) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_turned_off_in_the_settings_is_off() {
+        let text = entry(Path::new("/usr/bin/mooncast"), None).unwrap();
+        assert!(starts(&text));
+        assert!(!starts(&format!("{text}Hidden=true\n")));
+        assert!(!starts(&text.replace("enabled=true", "enabled=false")));
+    }
 
     #[test]
     fn a_path_is_read_back_as_it_was() {

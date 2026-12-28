@@ -180,6 +180,189 @@ fn a_plugin_is_told_the_id_it_gave_and_nothing_private() {
 }
 
 #[test]
+fn an_answer_names_the_question_it_was_shown_for() {
+    let mut launcher = Launcher::open();
+    launcher.typed("why?");
+    launcher.press("tab");
+    launcher.send(map([
+        ("reply", "ask-1".into()),
+        ("action", "start".into()),
+        ("ok", true.into()),
+        ("run", "run-1".into()),
+    ]));
+    let option = map([
+        ("id", "yes".into()),
+        ("name", "Allow".into()),
+        ("kind", "allow_once".into()),
+    ]);
+    let question = map([
+        ("id", Data::Integer(7)),
+        ("title", "Search".into()),
+        ("options", Data::List(vec![option])),
+    ]);
+    let run = map([
+        ("id", "run-1".into()),
+        ("text", "why?".into()),
+        ("status", "waiting".into()),
+        ("question", question),
+    ]);
+    let runs = Data::List(vec![run]);
+    launcher
+        .ws
+        .set_host("acp", map([("private", true.into()), ("runs", runs)]));
+    launcher.sent();
+    let view = format!("{:?}", launcher.ws.slot(SHELL).unwrap().view());
+    assert!(view.contains(r#""question": Integer(7)"#), "{view}");
+}
+
+/// The agent's answer to question `id`: it runs as `run`.
+fn started(id: &str, run: &str) -> Data {
+    map([
+        ("reply", id.into()),
+        ("action", "start".into()),
+        ("ok", true.into()),
+        ("run", run.into()),
+    ])
+}
+
+/// Its answer shows nowhere then, nor what it asks before it goes on.
+#[test]
+fn an_agent_that_is_left_is_stopped() {
+    let mut launcher = Launcher::open();
+    let cancels = |sent: &str, run: &str| sent.contains(&format!("\"cancel\": String(\"{run}\")"));
+    launcher.typed("why?");
+    launcher.press("tab");
+    launcher.typed("and how?");
+    launcher.press("enter");
+    launcher.sent();
+    // The first started late: another was asked by then.
+    launcher.send(started("ask-1", "run-1"));
+    let sent = launcher.sent();
+    assert!(cancels(&sent, "run-1"), "{sent}");
+    launcher.send(started("ask-2", "run-2"));
+    let sent = launcher.sent();
+    assert!(!sent.contains("cancel"), "{sent}");
+    launcher.typed("again");
+    launcher.press("enter");
+    let sent = launcher.sent();
+    assert!(cancels(&sent, "run-2"), "{sent}");
+    // Escape before the third started.
+    launcher.press("escape");
+    launcher.sent();
+    launcher.send(started("ask-3", "run-3"));
+    let sent = launcher.sent();
+    assert!(cancels(&sent, "run-3"), "{sent}");
+}
+
+/// `app.tools` with one tool, and what a call of it came to.
+fn tools(listed: bool, call: Option<&str>, error: Option<&str>) -> Data {
+    let tool = map([
+        ("name", "a__find".into()),
+        ("server", "a".into()),
+        ("title", "Find".into()),
+        ("detail", "".into()),
+        ("fields", Data::List(Vec::new())),
+    ]);
+    let call = call.map(|text| {
+        map([
+            ("name", "a__find".into()),
+            ("state", "failed".into()),
+            ("text", text.into()),
+        ])
+    });
+    map([
+        ("private", true.into()),
+        (
+            "state",
+            if listed {
+                "ready"
+            } else {
+                "failed"
+            }
+            .into(),
+        ),
+        ("error", error.map_or(Data::Nil, Data::from)),
+        (
+            "tools",
+            Data::List(if listed {
+                vec![tool]
+            } else {
+                Vec::new()
+            }),
+        ),
+        ("call", call.unwrap_or(Data::Nil)),
+    ])
+}
+
+#[test]
+fn a_picked_row_stays_picked_as_others_come() {
+    let mut launcher = Launcher::open();
+    launcher.typed("find");
+    let mut none = index("find", "", &[]);
+    if let Data::Map(fields) = &mut none {
+        fields.insert("rows".into(), Data::List(Vec::new()));
+    }
+    launcher.ws.set_host("index", none);
+    // Past the plugin's three rows, to the question.
+    for _ in 0..3 {
+        launcher.press("down");
+    }
+    launcher.ws.set_host("tools", tools(true, None, None));
+    assert!(launcher.drawn(SHELL).contains("Find"));
+    launcher.sent();
+    launcher.press("enter");
+    let sent = launcher.sent();
+    assert!(sent.contains("ask-1"), "{sent}");
+}
+
+#[test]
+fn what_went_wrong_with_the_tools_is_said() {
+    let mut launcher = Launcher::open();
+    launcher.typed("find");
+    launcher.ws.set_host("index", index("find", "", &[]));
+    launcher
+        .ws
+        .set_host("tools", tools(false, None, Some("signed out")));
+    let drawn = launcher.drawn(SHELL);
+    assert!(drawn.contains("MCP tools: signed out"), "{drawn}");
+
+    // The connection ends during a call, and takes the tools with it.
+    let mut launcher = Launcher::open();
+    launcher.ws.set_host("tools", tools(true, None, None));
+    launcher.typed("find");
+    let mut none = index("find", "", &[]);
+    if let Data::Map(fields) = &mut none {
+        fields.insert("rows".into(), Data::List(Vec::new()));
+    }
+    launcher.ws.set_host("index", none);
+    for _ in 0..3 {
+        launcher.press("down");
+    }
+    launcher.press("enter");
+    launcher
+        .ws
+        .set_host("tools", tools(false, Some("it went away"), None));
+    let drawn = launcher.drawn(SHELL);
+    assert!(drawn.contains("it went away"), "{drawn}");
+}
+
+#[test]
+fn rows_that_are_no_list_break_nothing() {
+    let mut launcher = Launcher::open();
+    launcher.typed("sum");
+    for rows in ["text".into(), map([("one", true.into())])] {
+        let offer = map([("query", "sum".into()), ("rows", rows)]);
+        launcher.send(map([
+            ("topic", "launcher/rows/offers".into()),
+            ("value", offer),
+        ]));
+        let drawn = launcher.drawn(SHELL);
+        assert!(drawn.contains("Ask “sum”"), "{drawn}");
+        assert!(!drawn.contains("Row 1"), "{drawn}");
+    }
+}
+
+#[test]
 fn an_agent_that_does_not_start_says_why() {
     let mut launcher = Launcher::open();
     launcher.typed("why?");

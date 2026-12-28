@@ -25,7 +25,7 @@ const FOUND: usize = 7;
 /// Apps the resting bar offers.
 const TOP: usize = 4;
 /// Offered before anything was opened from here, as far as they are there.
-const FIRST: [&str; 11] = [
+const FIRST: &[&str] = &[
     "Safari",
     "Mail",
     "Calendar",

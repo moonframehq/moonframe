@@ -9,7 +9,8 @@
 //! - `{ cancel = true }` drops the call, running or done
 //!
 //! `app.tools` is `{ state, error?, tools, call? }`: `state` is `"off"`,
-//! `"starting"`, `"ready"` or `"failed"`; `call` is `{ name, state, text }`,
+//! `"starting"`, `"ready"` or `"failed"`, and `error` stays until the tools
+//! are listed; `call` is `{ name, state, text }`,
 //! `"running"`, `"done"` or `"failed"`. All of it is private: Moonframe keeps
 //! it from plugins.
 
@@ -37,6 +38,9 @@ const SHEPRD: [&str; 3] = [
 ];
 /// How long a tool may take.
 const PATIENCE: Duration = Duration::from_secs(120);
+/// How long the servers may take to connect and list their tools: one that
+/// `npx` first downloads needs a while.
+const CONNECT: Duration = Duration::from_secs(60);
 /// How long after a failure the launcher coming up tries again.
 const AGAIN: Duration = Duration::from_secs(10);
 /// Characters of an answer shown and copied.
@@ -52,6 +56,8 @@ pub(crate) struct Tools {
     /// The pages of a list still coming, and the request for the next.
     pages: Vec<Value>,
     listing: Option<u64>,
+    /// Since when an answer to connecting or listing is waited for.
+    waiting: Option<Instant>,
     call: Option<Call>,
 }
 
@@ -69,11 +75,9 @@ impl Native for Tools {
         Ok(())
     }
 
-    /// Only to give up on a call: all else wakes it.
+    /// Only to give up on an answer: all else wakes it.
     fn needs_tick(&self) -> bool {
-        self.call
-            .as_ref()
-            .is_some_and(|call| call.request.is_some())
+        self.waiting.is_some() || self.calling()
     }
 
     fn tick(&mut self, host: &Handle) {
@@ -86,6 +90,12 @@ impl Native for Tools {
             call.failed = true;
             "It took more than two minutes.".clone_into(&mut call.text);
             self.forget(id);
+            self.waited();
+            changed = true;
+        }
+        // One busy with a call may list its tools after it.
+        if !self.calling() && self.waiting.is_some_and(|since| since.elapsed() > CONNECT) {
+            self.fail("The MCP servers did not answer.".to_owned());
             changed = true;
         }
         if changed {
@@ -114,6 +124,16 @@ impl Native for Tools {
 }
 
 impl Tools {
+    fn calling(&self) -> bool {
+        let call = self.call.as_ref();
+        call.is_some_and(|call| call.request.is_some())
+    }
+
+    /// A call ended, which a list may have waited for: its time starts now.
+    fn waited(&mut self) {
+        self.waiting = self.waiting.map(|_| Instant::now());
+    }
+
     fn connect(&mut self, host: &Handle) {
         if self.client.is_some() || self.failed.is_some_and(|at| at.elapsed() < AGAIN) {
             return;
@@ -125,7 +145,7 @@ impl Tools {
         let waker = host.clone();
         match Client::start(&program, &args, move || waker.wake()) {
             Ok(mut client) => {
-                self.error = None;
+                self.waiting = Some(Instant::now());
                 // The first answer, whose id is 1.
                 client.ask(
                     "initialize",
@@ -148,7 +168,8 @@ impl Tools {
             call.failed = true;
             call.text.clone_from(&error);
         }
-        (self.client, self.ready, self.listing) = (None, false, None);
+        (self.client, self.ready) = (None, false);
+        (self.listing, self.waiting) = (None, None);
         (self.error, self.failed) = (Some(error), Some(Instant::now()));
         self.listed.clear();
     }
@@ -175,7 +196,7 @@ impl Tools {
         };
         if let Some(method) = message["method"].as_str() {
             if !message["id"].is_null() {
-                client.refuse(&message["id"]);
+                client.answer(&message["id"], method);
             } else if method == "notifications/tools/list_changed" && self.ready {
                 self.list(None);
             }
@@ -194,11 +215,18 @@ impl Tools {
             self.ready = true;
             self.list(None);
         } else if self.listing == Some(id) {
+            if result.is_null() {
+                self.fail(problem(message));
+                return;
+            }
             self.pages
                 .extend(result["tools"].as_array().into_iter().flatten().cloned());
             match result["nextCursor"].as_str() {
                 Some(next) => self.list(Some(next)),
-                None => (self.listing, self.listed) = (None, std::mem::take(&mut self.pages)),
+                None => {
+                    (self.listing, self.waiting, self.error) = (None, None, None);
+                    self.listed = std::mem::take(&mut self.pages);
+                },
             }
         } else if let Some(call) = &mut self.call
             && call.request.is_some_and(|(request, _)| request == id)
@@ -210,6 +238,7 @@ impl Tools {
             } else {
                 said(result)
             };
+            self.waited();
         }
     }
 
@@ -223,6 +252,7 @@ impl Tools {
             .client
             .as_mut()
             .map(|client| client.ask("tools/list", &params));
+        self.waiting = Some(Instant::now());
     }
 
     fn run(&mut self, name: &str, typed: Option<&Map<String, Value>>) {
@@ -337,6 +367,7 @@ fn problem(message: &Value) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -369,5 +400,38 @@ mod tests {
             Some((PathBuf::from("/bin/server"), vec!["--stdio".to_owned()]))
         );
         assert_eq!(command(&json!({ "command": [] })), None);
+    }
+
+    /// Connected to no real server: `hear` gets what one would have said.
+    #[cfg(unix)]
+    fn connected() -> Tools {
+        let mut client = Client::start(std::path::Path::new("/bin/cat"), &[], || {}).unwrap();
+        client.ask("initialize", &json!({}));
+        let mut tools = Tools {
+            client: Some(client),
+            waiting: Some(Instant::now()),
+            ..Tools::default()
+        };
+        tools.hear(&json!({ "id": 1, "result": {} }));
+        assert!(tools.ready && tools.needs_tick());
+        tools
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_that_comes_is_waited_for_no_more() {
+        let mut tools = connected();
+        tools.hear(&json!({ "id": 2, "result": { "tools": [{ "name": "a__b" }] } }));
+        assert_eq!(tools.listed.len(), 1);
+        assert!(!tools.needs_tick() && tools.error.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_refused_is_a_failure_to_try_again() {
+        let mut tools = connected();
+        tools.hear(&json!({ "id": 2, "error": { "message": "signed out" } }));
+        assert!(tools.client.is_none() && !tools.needs_tick());
+        assert_eq!(tools.error.as_deref(), Some("signed out"));
     }
 }

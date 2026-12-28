@@ -10,7 +10,6 @@ use {
         collections::HashMap,
         sync::{Mutex, OnceLock, PoisonError, mpsc},
         thread,
-        time::Duration,
     },
     windows::Win32::{
         Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, LPARAM, WPARAM},
@@ -26,9 +25,6 @@ use {
         },
     },
 };
-
-/// How long the thread may take to answer: it does nothing else.
-const PATIENCE: Duration = Duration::from_secs(1);
 
 enum Ask {
     Hold {
@@ -79,11 +75,13 @@ pub(super) fn register(keys: &str, chord: &Chord) -> Result<Option<Registered>, 
         code,
         answer,
     })?;
-    match answered.recv_timeout(PATIENCE) {
+    // Asked from a thread that may wait: given up on, the keys could be held
+    // after all, with nobody to give them back.
+    match answered.recv() {
         Ok(Ok(())) => Ok(Some(Registered(id))),
         Ok(Err(error)) if error.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() => Ok(None),
         Ok(Err(error)) => Err(format!("Windows refused it: {error}")),
-        Err(_) => Err("the shortcuts' thread does not answer".to_owned()),
+        Err(_) => Err("the shortcuts' thread is gone".to_owned()),
     }
 }
 
@@ -119,7 +117,7 @@ fn start() -> Result<Thread, String> {
         })
         .map_err(|error| error.to_string())?;
     let id = started
-        .recv_timeout(PATIENCE)
+        .recv()
         .map_err(|_| "the shortcuts' thread did not start")?;
     Ok(Thread {
         id,

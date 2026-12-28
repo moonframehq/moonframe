@@ -197,7 +197,8 @@ pub struct Workspace {
     /// When each key of `app` last changed, for views to tell whether
     /// what they read is still current.
     versions: Versions,
-    /// The same, for modules that may not read the user's chats.
+    unsaved_topics: BTreeSet<String>, // cleared on disk: see `Module::is_saved`
+    /// As `app`, for modules that may not read the user's chats.
     limited: limited::Limited,
     /// Counts stylesheet loads: every view draws again after one.
     style_generation: u64,
@@ -503,12 +504,13 @@ impl Workspace {
             appearance: (Appearance::System, BTreeMap::new()),
             topics: persist
                 .as_ref()
-                .map(|persist| persist.topics())
+                .map(|persist| crate::persist::saved_topics(&**persist))
                 .unwrap_or_default(),
             persist,
             returned: sent_state::Returned::default(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
+            unsaved_topics: BTreeSet::new(),
             limited: limited::Limited::default(),
             style_generation: 0,
             views_run: 0,

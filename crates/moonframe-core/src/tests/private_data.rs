@@ -97,11 +97,13 @@ fn a_mod_that_is_not_saved_leaves_nothing() {
         let memory = Memory::default();
         // As an earlier version of it left it.
         crate::Persist::save_state(&memory, "mod:shell", &Data::from(SECRET));
+        crate::Persist::save_topic(&memory, "news", &Data::from(SECRET));
         let (_dir, mut ws) = open(memory.clone(), &saved.to_string());
         ws.set_host("clips", clips(true));
         ws.flush();
-        let kept = format!("{:?}", memory.0.borrow().0);
-        assert_eq!(kept.contains("topic:news"), saved, "{kept}");
+        let kept = crate::persist::saved_topics(&memory);
+        assert_eq!(kept.contains_key("news"), saved, "{kept:?}");
+        assert!(!format!("{kept:?}").contains(SECRET), "{kept:?}");
         let state = crate::Persist::state(&memory, &crate::persist::state_key(SHELL));
         assert_eq!(format!("{state:?}").contains(SECRET), saved, "{state:?}");
         // It keeps it while the app runs, and hears its topics.

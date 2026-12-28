@@ -74,12 +74,29 @@ pub(super) fn arguments(tool: &Value, typed: &Map<String, Value>) -> Result<Valu
     Ok(Value::Object(arguments))
 }
 
+/// The type an argument takes, the first of several that is not null: servers
+/// write one that may be left out as `["integer", "null"]` or an `anyOf`.
+fn kind(about: &Value) -> Option<&str> {
+    let named = |value: &'_ Value| value.as_str().is_some_and(|kind| kind != "null");
+    let either = ["anyOf", "oneOf"].into_iter().find_map(|key| {
+        let mut kinds = about[key].as_array()?.iter().map(|one| &one["type"]);
+        kinds.find(|kind| named(kind))
+    });
+    let several = about["type"].as_array().into_iter().flatten();
+    std::iter::once(&about["type"])
+        .chain(several)
+        .chain(either)
+        .find(|kind| named(kind))?
+        .as_str()
+}
+
 fn value_of(about: &Value, text: &str) -> Option<Value> {
-    if about["type"].as_str().is_none_or(|kind| kind == "string") {
+    let kind = kind(about).unwrap_or("string");
+    if kind == "string" {
         return Some(json!(text));
     }
     let value: Option<Value> = serde_json::from_str(text.trim()).ok();
-    match about["type"].as_str()? {
+    match kind {
         "integer" => value.filter(|value| value.is_i64() || value.is_u64()),
         "number" => value.filter(Value::is_number),
         "boolean" => match text.trim().to_lowercase().as_str() {
@@ -99,7 +116,7 @@ fn value_of(about: &Value, text: &str) -> Option<Value> {
 }
 
 fn wanted(about: &Value) -> &'static str {
-    match about["type"].as_str() {
+    match kind(about) {
         Some("integer") => "a whole number",
         Some("number") => "a number",
         Some("boolean") => "yes or no",
@@ -167,5 +184,20 @@ mod tests {
         );
         assert_eq!(typed(json!({ "text": "" })), Ok(json!({})));
         assert!(typed(json!({ "n": "three" })).is_err());
+    }
+
+    #[test]
+    fn a_type_that_may_be_null_is_the_other_one() {
+        let tool = json!({ "inputSchema": { "properties": {
+            "a": { "type": ["null", "integer"] },
+            "b": { "anyOf": [{ "type": "null" }, { "type": "boolean" }] },
+            "c": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "d": {},
+        }}});
+        let typed = json!({ "a": "3", "b": "no", "c": "4", "d": "5" });
+        assert_eq!(
+            arguments(&tool, typed.as_object().unwrap_or(&Map::new())),
+            Ok(json!({ "a": 3, "b": false, "c": "4", "d": "5" }))
+        );
     }
 }
