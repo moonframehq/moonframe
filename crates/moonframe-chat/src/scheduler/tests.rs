@@ -102,6 +102,34 @@ fn worker(s: State) -> (tempfile::TempDir, Worker) {
 }
 
 #[test]
+fn enabling_does_not_wait_for_the_chat_started_ahead() {
+    let (release, held) = mpsc::channel::<()>();
+    let starting = thread::spawn(move || {
+        let _ = held.recv();
+    });
+    let mut state = conversation();
+    let chat = Chat::starting(
+        "2-1".into(),
+        "shell".into(),
+        "claude".into(),
+        "/work".into(),
+    );
+    state.warm = Some(crate::warm::Warm::on_its_way(chat, starting));
+    let (_folder, mut worker) = worker(state);
+    let (tx, rx) = mpsc::channel();
+    worker.tx = tx;
+
+    // Its agent is still starting when this returns, and no chat can take it.
+    worker.forget_warm();
+    assert!(lock(&worker.shared).warm.is_none());
+    assert!(rx.try_recv().is_err());
+
+    release.send(()).unwrap();
+    let event = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(event, Event::Forget(id) if id == "2-1"));
+}
+
+#[test]
 fn run_now_requires_the_approved_revision_and_identity() -> Result<()> {
     let s = conversation();
     let pin = identity(&s, "1-1", None)?;
