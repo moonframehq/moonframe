@@ -5,7 +5,7 @@
 
 use {
     crate::{
-        Awake, Data, Error, Node, PROVIDER, Request, SHELL, TOPIC, Workspace,
+        Action, Awake, Data, Error, Node, PROVIDER, Request, SHELL, TOPIC, Workspace,
         component::Library,
         vm::{self, Meter},
     },
@@ -120,8 +120,15 @@ fn app(lua: &Lua, ws: Workspace) -> mlua::Result<Table> {
     })?;
     method("send", |App { ws, .. }, args| {
         let to = args.name()?;
-        let from = args.third()?;
-        ws.send(from.as_str().unwrap_or(&to), &to, args.second()?);
+        let msg = args.second()?;
+        match args.third()?.as_str().filter(|from| *from != to) {
+            Some(from) => ws.send(from, &to, msg),
+            // Pressed, as some requests are only the user's to make. Only a
+            // command of the app comes back, and this sends none.
+            None => {
+                ws.dispatch_press(&to, &Action::Send { to: None, msg });
+            },
+        }
         fine(ws).map(|()| Data::Nil)
     })?;
     method("topic", |App { ws, .. }, args| {

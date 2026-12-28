@@ -213,6 +213,7 @@ impl Apps {
 impl Bench for Apps {
     fn open(&self, name: &str) -> Result<Workspace, String> {
         let roots = self.folders(name)?.roots_with(self.own.path());
+        let roots = packages::granting_declared(roots, &self.plugin)?;
         Ok(Workspace::open(roots, false))
     }
 
@@ -337,6 +338,67 @@ mod tests {
                 .unwrap()
                 .contains("no app `nowhere`")
         );
+    }
+
+    /// A chat starts only on the user's own click, in a plugin allowed to.
+    #[test]
+    fn a_plugin_has_what_it_declares_and_a_send_is_the_users_press() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let file = dir.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        };
+        write("apps/desk/moonframe.toml", "[app]\nname = \"desk\"\n");
+        write(
+            "apps/desk/main.luau",
+            r#"return mod {
+                subscribe = { "app/start-chat" },
+                update = function(state) return state end,
+                view = function() return ui.region "right" end,
+            }"#,
+        );
+        write(
+            "ask/mods/ask/main.luau",
+            r#"return mod {
+                region = "right",
+                init = function() return { said = "nothing" } end,
+                update = function(state, msg)
+                    if msg == "go" then
+                        return state, { send "app:start-chat" { text = "Hi", reply = "said" } }
+                    end
+                    state.said = msg.error or "started"
+                    return state
+                end,
+                view = function(state) return ui.text(state.said) end,
+            }"#,
+        );
+        write(
+            "ask/tests/ask.luau",
+            r#"return {
+                ["a press"] = function(test)
+                    local app = test.open "desk"
+                    app.send("ask", "go")
+                    test.equal(app.text "ask", "started")
+                end,
+                ["another mod"] = function(test)
+                    local app = test.open "desk"
+                    app.send("ask", "go", "other")
+                    test.has(app.text "ask", "own click")
+                end,
+            }"#,
+        );
+        let plugin = dir.path().join("ask");
+        let problems = || {
+            let ran = test(&folders(), &plugin).unwrap();
+            ran.into_iter().map(|ran| ran.problem).collect::<Vec<_>>()
+        };
+        assert!(problems()[0].is_some(), "it declares nothing");
+        write(
+            "ask/moonframe.toml",
+            "[plugin]\npermissions = [\"chats.start\"]\n",
+        );
+        assert_eq!(problems(), [None, None]);
     }
 
     #[cfg(unix)]

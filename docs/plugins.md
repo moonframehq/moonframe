@@ -400,7 +400,7 @@ moonframe mod test <folder>
 
 runs them with no window. `test.open` names the app: `moonframe` is the starter,
 and any other is one you have installed. It opens as it first does, with nothing
-of yours in it, and no provider runs: `app.host` says what one publishes,
+of yours in it, the plugin has the permissions it declares, and no provider runs: `app.host` says what one publishes,
 `app.answer` what it replies, and `app.sent` reads what your mods sent it.
 `PluginTest` in [`types/moonframe.d.luau`](../types/moonframe.d.luau) lists it all.
 

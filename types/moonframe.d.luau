@@ -10273,7 +10273,8 @@ export type PluginTest = {
 export type PluginTestApp = {
 	-- What the provider `name` publishes: `app.<name>` in views.
 	host: (name: string, value: any) -> (),
-	-- A message to a mod, from its own controls unless `from` names another.
+	-- What pressing a control of the mod sends it; with `from`, a message from
+	-- that mod instead.
 	send: (to: string, msg: any, from: string?) -> (),
 	-- What the provider `name` answers the mod `to`.
 	answer: (name: string, msg: any, to: string) -> (),
