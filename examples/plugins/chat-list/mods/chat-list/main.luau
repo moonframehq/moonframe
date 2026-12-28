@@ -118,12 +118,26 @@ local function title_of(state: State, chat: any): string
 	return (chat.view and chat.view.title) or state.titles[chat.id] or "New chat"
 end
 
--- The open pull requests of all of them, each once.
+-- The open pull requests of all of them, each once. A chat knows only what it
+-- did itself: one that any of them merged is done, and one closed is too,
+-- unless another opened it again.
 local function pulls_of(state: State, all: { any }): { Line }
 	local pulls: { Line }, seen: { [string]: boolean } = {}, {}
+	local states: { [string]: { [string]: boolean } } = {}
 	for _, chat in all do
 		for _, pull in (chat.view and chat.view.pull_requests) or {} do
-			if not pull.url or seen[pull.url] or pull.state == "Merged" or pull.state == "Closed" then
+			if pull.url and pull.state then
+				states[pull.url] = states[pull.url] or {}
+				states[pull.url][pull.state] = true
+			end
+		end
+	end
+	for url, found in states do
+		seen[url] = found.Merged or (found.Closed and not found.Reopened) or nil
+	end
+	for _, chat in all do
+		for _, pull in (chat.view and chat.view.pull_requests) or {} do
+			if not pull.url or seen[pull.url] then
 				continue
 			end
 			seen[pull.url] = true

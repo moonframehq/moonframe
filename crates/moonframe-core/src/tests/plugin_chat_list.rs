@@ -97,11 +97,21 @@ fn favorites_come_first_then_the_newest_with_what_each_waits_on() {
 fn only_open_pull_requests_show_each_once() {
     let pull = |number: u32, state: &str| json!({ "url": format!("https://github.com/o/r/pull/{number}"), "repo": "o/r", "number": number, "state": state });
     let mut one = chat(1, "idle");
-    one["view"]["pull_requests"] = json!([pull(7, "Open"), pull(8, "Merged")]);
+    one["view"]["pull_requests"] = json!([pull(7, "Created"), pull(8, "Created")]);
     let mut two = chat(2, "idle");
-    two["view"]["pull_requests"] = json!([pull(7, "Open")]);
-    let (_dir, mut ws) = with(&[one, two]);
-    assert_eq!(lines(&ws)[5..], ["Pull Requests", "Chat 2 #7"]);
+    two["view"]["pull_requests"] = json!([pull(7, "Pushed")]);
+    // Its chat merged one the other only made, before or after it in the list.
+    let mut three = chat(3, "idle");
+    three["view"]["pull_requests"] =
+        json!([pull(8, "Merged"), pull(9, "Created"), pull(10, "Reopened")]);
+    let mut zero = chat(0, "idle");
+    zero["view"]["pull_requests"] = json!([pull(9, "Closed"), pull(10, "Closed")]);
+    let (_dir, mut ws) = with(&[zero, one, two, three]);
+    assert_eq!(lines(&ws)[7..], [
+        "Pull Requests",
+        "Chat 3 #10",
+        "Chat 2 #7"
+    ]);
     click(&mut ws, json!({ "fold": "chats" }));
     click(&mut ws, json!({ "fold": "pulls" }));
     assert_eq!(lines(&ws)[2..], ["Chats", "Pull Requests"]);

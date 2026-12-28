@@ -145,29 +145,50 @@ fn agents_are_told_what_shows_over_the_list_of_chats() {
     assert_eq!(told(&ws), "icons");
 }
 
-#[test]
-fn a_saved_ui_brings_its_own_and_agents_are_told() {
-    let (dir, mut ws) = simple(&["activity"]);
+/// A saved UI, `saved-1`, whose tab has `navigation`, shown by a click.
+fn saved(dir: &tempfile::TempDir, ws: &mut Workspace, navigation: &str) {
     let saved = Data::map([("id", "saved-1".into()), ("name", "Desk".into())]);
     let service = Data::map([
         ("available", true.into()),
         ("saved", Data::List(vec![saved])),
     ]);
     ws.set_host("chat", service);
-    write(
-        &dir.path().join("user"),
-        "mods/saved-1/main.luau",
-        "return mod { tab = { title = 'Desk', props = { navigation = 'none' } },
-            view = function() return ui.text 'desk' end }",
+    let source = format!(
+        "return mod {{ tab = {{ title = 'Desk', props = {{ navigation = '{navigation}' }} }},
+            view = function() return ui.text 'desk' end }}"
     );
+    for name in ["saved-1", "saved-2"] {
+        let file = format!("mods/{name}/main.luau");
+        write(&dir.path().join("user"), &file, &source);
+    }
     ws.reload();
-    sized(&mut ws, 1100, 700);
+    sized(ws, 1100, 700);
     let go = Data::map([("saved", "saved-1".into())]);
     ws.send(SHELL, SHELL, Data::map([("go", go)]));
-    fine(&ws);
+    fine(ws);
+}
+
+#[test]
+fn a_saved_ui_brings_its_own_and_agents_are_told() {
+    let (dir, mut ws) = simple(&["activity"]);
+    saved(&dir, &mut ws, "none");
     assert_eq!((has_rail(&ws), told(&ws).as_str()), (false, "none"));
     ws.send(SHELL, SHELL, "usual-navigation".into());
     fine(&ws);
+    assert_eq!((has_rail(&ws), told(&ws).as_str()), (true, "icons"));
+}
+
+#[test]
+fn a_saved_ui_draws_its_own_but_brings_no_other() {
+    let (dir, mut ws) = simple(&["activity"]);
+    saved(&dir, &mut ws, "own");
+    assert_eq!((has_rail(&ws), told(&ws).as_str()), (false, "saved-1"));
+    assert!(ws.slot("saved-1#navigation").is_some());
+    ws.send(SHELL, SHELL, "new".into());
+    fine(&ws);
+    assert_eq!((has_rail(&ws), told(&ws).as_str()), (true, "icons"));
+    let (dir, mut ws) = simple(&["activity"]);
+    saved(&dir, &mut ws, "saved-2");
     assert_eq!((has_rail(&ws), told(&ws).as_str()), (true, "icons"));
 }
 

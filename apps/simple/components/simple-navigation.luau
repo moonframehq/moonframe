@@ -107,7 +107,8 @@ return component {
 			table.insert(styles, { id = name, title = if kind then kind.title else name, about = props_of(kind).about })
 		end
 
-		-- What draws the style `id`, or nil when it is not there.
+		-- What draws the style `id`, or nil when it is not there. A saved UI
+		-- draws its own only while it is the one that shows.
 		local function found(id: any): any
 			if id == "icons" then
 				return { id = id, width = RAIL }
@@ -119,7 +120,7 @@ return component {
 			local own = props_of(kind_of(id))
 			if table.find(plugins, id) then
 				return { id = id, mod = id, width = math.clamp(tonumber(own.width) or WIDTH, LEAST, MOST) }
-			elseif string.match(id, "^window%-%d+$") and own.navigation == "own" then
+			elseif own.navigation == "own" and (string.match(id, "^window%-%d+$") or (id == mod and string.match(id, "^saved%-%d+$"))) then
 				return { id = id, mod = id, own = true, width = math.clamp(tonumber(own.navigation_width) or WIDTH, LEAST, MOST) }
 			end
 			return nil
@@ -136,8 +137,8 @@ return component {
 		local asked: any = nil
 		if wanted == "own" then
 			asked = found(mod)
-		elseif wanted ~= nil and not (type(wanted) == "string" and string.match(wanted, "^window%-")) then
-			-- Another chat's is not its to bring.
+		elseif wanted ~= nil and not (type(wanted) == "string" and (string.match(wanted, "^window%-") or string.match(wanted, "^saved%-"))) then
+			-- Another chat's or saved UI's is not its to bring.
 			asked = found(wanted)
 		end
 		if asked and asked.id == usual.id then
