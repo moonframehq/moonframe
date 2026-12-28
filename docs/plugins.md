@@ -13,7 +13,8 @@ app you are in.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
   removed. Neither can a plugin that comes with the app turned on, such as
-  [Memories](../examples/plugins/memories) in Simple: turn it off instead.
+  [Memories](../examples/plugins/memories) and
+  [Memory Usage](../examples/plugins/memory-usage) in Simple: turn it off instead.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the

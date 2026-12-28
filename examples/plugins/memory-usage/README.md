@@ -1,6 +1,8 @@
 # Memory Usage
 
 How much memory [Simple](../../../apps/simple) uses, in the line under the chat.
+It comes with Simple, turned on. Turn it off in **Settings… → Plugins** and nothing
+of it runs.
 
 From a checkout of this repository:
 

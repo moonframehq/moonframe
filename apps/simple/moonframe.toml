@@ -29,7 +29,7 @@ plugins = [
   # keep-sorted end
 ]
 # Of those, on until the user turns them off.
-plugins_on = ["memories"]
+plugins_on = ["memories", "memory-usage"]
 requires   = ["../../examples/projects"]
 # Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
 # saved UI: components/simple-links. They never start an agent.
