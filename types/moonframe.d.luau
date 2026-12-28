@@ -3457,6 +3457,13 @@ export type InputProps = {
 	-- message comes at once with `long = true, saving = true` (hold what you
 	-- send), and again with `long = true` and the file.
 	paste_long: boolean?,
+	-- Sent with `paths`, `value` and `caret` (bytes before the character they
+	-- were let go at, where the caret now is) when files are dropped on it; a
+	-- caret shows where while they are over it. The field takes the drop, not
+	-- a row or column around it, and a drop inside one of its `marks` goes to
+	-- the nearer edge of it. Answer with `app:edit { field, insert }` to
+	-- write there. GPUI only for now.
+	drop: Data,
 	width: number?,
 	grow: boolean?,
 	-- Make it the address bar of this mod's `ui.browser` with this id (or

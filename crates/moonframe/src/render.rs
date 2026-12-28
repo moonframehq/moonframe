@@ -24,6 +24,7 @@ mod focus_keys;
 mod gallery;
 pub(crate) mod images;
 mod input;
+mod input_drop;
 mod keyed;
 mod layered;
 mod list;
