@@ -689,6 +689,7 @@ access = "Web requests to Open-Meteo"
         for title in [
             "Agent Talk",
             "Caffeine",
+            "Chat List",
             "Checklist",
             "Commonplace",
             "Countdown",
