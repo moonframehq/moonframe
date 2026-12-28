@@ -59,8 +59,13 @@ pub(super) fn possible() -> bool {
 /// Grabs `chord` as `keys`: `None` when another app has it.
 pub(super) fn register(keys: &str, chord: &Chord) -> Result<Option<Registered>, String> {
     let held = KEYS.get_or_init(connect).as_ref().map_err(Clone::clone)?;
-    let code = held.code(&chord.key)?;
-    let grab = (code, modifiers(chord));
+    let (code, shifted) = held.code(&chord.key)?;
+    let shift = if shifted {
+        u16::from(ModMask::SHIFT)
+    } else {
+        0
+    };
+    let grab = (code, modifiers(chord) | shift);
     for locks in locks() {
         let asked = held
             .x11
@@ -146,8 +151,8 @@ impl Keys {
         let _ = self.x11.flush();
     }
 
-    /// The key that types `name` on this keyboard.
-    fn code(&self, name: &str) -> Result<u8, String> {
+    /// The key that types `name` on this keyboard, and whether it takes Shift.
+    fn code(&self, name: &str) -> Result<(u8, bool), String> {
         let missing = || format!("`{name}` is not a key on this keyboard");
         let wanted = symbol(name).ok_or_else(missing)?;
         let setup = self.x11.setup();
@@ -159,12 +164,22 @@ impl Keys {
             .reply()
             .map_err(|error| error.to_string())?;
         let each = usize::from(map.keysyms_per_keycode).max(1);
-        map.keysyms
-            .chunks(each)
-            .position(|symbols| symbols.first() == Some(&wanted))
-            .and_then(|at| first.checked_add(u8::try_from(at).ok()?))
+        typing(wanted, &map.keysyms, each)
+            .and_then(|(at, shifted)| Some((first.checked_add(u8::try_from(at).ok()?)?, shifted)))
             .ok_or_else(missing)
     }
+}
+
+/// The key that types `wanted`, of a keyboard with `each` symbols a key, and
+/// whether with Shift, as a digit is on a French one. A key's first symbol is
+/// what it types alone, the second with Shift.
+fn typing(wanted: u32, keyboard: &[u32], each: usize) -> Option<(usize, bool)> {
+    [false, true].into_iter().find_map(|shifted| {
+        let at = keyboard
+            .chunks(each)
+            .position(|key| key.get(usize::from(shifted)) == Some(&wanted))?;
+        Some((at, shifted))
+    })
 }
 
 /// Every mix of [`LOCKS`].
@@ -231,6 +246,23 @@ mod tests {
         assert_eq!(symbol("f1"), Some(0xffbe));
         assert_eq!(symbol("f25"), None);
         assert_eq!(symbol("nonsense"), None);
+    }
+
+    #[test]
+    fn a_key_that_takes_shift_is_found_with_it() {
+        let [and, one, slash, question] = ['&', '1', '/', '?'].map(u32::from);
+        // A French keyboard's 1 is over &.
+        assert_eq!(
+            typing(one, &[and, one, slash, question], 2),
+            Some((0, true))
+        );
+        // One a key types alone comes first.
+        assert_eq!(typing(one, &[and, one, one, 0], 2), Some((1, false)));
+        assert_eq!(
+            typing(question, &[one, 0, slash, question], 2),
+            Some((1, true))
+        );
+        assert_eq!(typing(question, &[one, slash], 1), None);
     }
 
     #[test]
