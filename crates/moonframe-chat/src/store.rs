@@ -26,7 +26,7 @@ impl Chats {
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "favorite": chat.favorite,
-                    "given": chat.given,
+                    "given": chat.given, "unbriefed": chat.unbriefed,
                     "host": chat.host.as_ref().map(remote::Host::record),
                     "ended": match &chat.phase {
                         // Still to wake, if the user never opened it.
@@ -132,6 +132,7 @@ impl Chats {
                 },
                 given: serde_json::from_value(record["given"].clone()).unwrap_or_default(),
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
+                unbriefed: record.get("unbriefed") == Some(&Value::Bool(true)),
                 ..Chat::starting(id, owner, agent, cwd)
             };
             // Only a chat the history doesn't have yet is told so by this.

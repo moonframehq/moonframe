@@ -128,6 +128,7 @@ mod auto;
 mod bang;
 mod bar;
 mod caller;
+mod channel;
 mod commands;
 mod connection;
 mod copies;
@@ -215,6 +216,9 @@ pub(crate) struct Chat {
     /// Nothing was sent yet: its first prompt also brings the words the app
     /// has for every new chat (`mcp::offer_words`).
     pub(crate) fresh: bool,
+    /// Begun from a messaging service (see `channel`), and the app's own
+    /// brief is still to come, with the first prompt from a view.
+    pub(crate) unbriefed: bool,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
     /// The names of the MCP servers its program was started with: an agent may
@@ -254,6 +258,7 @@ impl Chat {
             phase: Phase::Starting,
             context: None,
             fresh: false,
+            unbriefed: false,
             settings: None,
             given: Vec::new(),
             transcript: None,
@@ -404,6 +409,9 @@ pub(crate) fn lock(shared: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 pub(crate) fn send(host: &Handle, to: &str, answer: &Value) {
+    if channel::answered(to, answer) {
+        return;
+    }
     if let Ok(data) = moonframe_providers::from_json(answer) {
         host.send(to, data);
     }
@@ -424,6 +432,8 @@ pub(crate) fn send_to(
 pub struct Chats {
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
+    /// What messaging services ask of the chats (see `channel`).
+    channels: channel::Channels,
     state: Shared,
     starters: Mods,
     /// Mods that may only change what [`KEEPS`] names (`keepers`).
@@ -584,6 +594,7 @@ impl Native for Chats {
             self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
         }
         self.look_for_agents(host);
+        self.channels = channel::Channels::from_settings(&settings, host);
         lock(&self.state).dirty = true;
         self.publish(host);
         Ok(())
@@ -597,6 +608,7 @@ impl Native for Chats {
         self.drive_autos();
         #[cfg(unix)]
         self.tick_scheduler(host);
+        self.tick_channels(host);
         self.tick_history(host);
         self.tick_setup(host);
         {
@@ -946,6 +958,9 @@ fn send_command(
     if prompts {
         chat.context = None;
         chat.fresh = false;
+        // One from a view brings the app's brief, if the chat still lacks it.
+        let briefed = !channel::is_from(from) && std::mem::take(&mut chat.unbriefed);
+        state.unsaved |= briefed;
     }
     state.autos.answered(id, answered);
     state.pending.insert(command_id, Pending {

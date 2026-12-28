@@ -104,6 +104,7 @@ default = [
   "storage",
   "studio",
   "tcp",
+  "telegram",
   "terminals",
   "tokio",
   "torrent",
@@ -222,6 +223,7 @@ studio         = ["moonframe/studio"]
 syntax         = ["moonframe/syntax"]
 system         = ["moonframe/system"]
 tcp            = ["moonframe/tcp"]
+telegram       = ["moonframe/telegram"]
 terminal       = ["moonframe/terminal"]
 terminals      = ["moonframe/terminals"]
 tokio          = ["moonframe/tokio"]

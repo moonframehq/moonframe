@@ -782,6 +782,7 @@ A whole mod using it, with state: `app/components/demos/account-mail.luau`.
 | `[children]` | shown while open: the service's `sign-in` |
 | `about` | what connecting it gives, while signed out |
 | `auth` | where its sign-in stands, as `sign-in` takes it |
+| `connect` | what the button says, for one with no sign-in; default "Sign in" |
 | `icon` | icon name |
 | `msg` | message a click sends, to open or close it |
 | `name` | the service, as the user knows it |

@@ -5988,6 +5988,7 @@ type UseAccountRowProps = {
 	read about: string?,
 	read auth: any,
 	read open: boolean?,
+	read connect: string?,
 	read msg: any,
 	read to: string?,
 	read [number]: any,

@@ -18,6 +18,7 @@ chat-recording = []
 base64.workspace                = true
 chrono.workspace                = true
 herdr-chat-protocol.workspace   = true
+moonframe-channels.workspace    = true
 moonframe-chat-view.workspace   = true
 moonframe-core.workspace        = true
 moonframe-env.workspace         = true

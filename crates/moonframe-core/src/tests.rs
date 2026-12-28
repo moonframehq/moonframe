@@ -146,6 +146,7 @@ mod simple_setup;
 mod simple_skill;
 mod simple_stack;
 mod simple_tabs;
+mod simple_telegram;
 mod simple_threads;
 mod simple_tools;
 mod sketch;

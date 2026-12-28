@@ -545,6 +545,17 @@ local function elsewhere(service: any, id: string?): boolean
 	return false
 end
 
+-- Whether the chat `id` was started from Telegram and has not been told yet
+-- what it can build here: its next prompt typed here says so.
+local function unbriefed(service: any, id: string?): boolean
+	for _, chat in if id and service then service.chats or {} else {} do
+		if chat.id == id then
+			return chat.unbriefed == true
+		end
+	end
+	return false
+end
+
 -- What shows in place of a new chat while this computer has no agent, or one
 -- is being installed or signed in to. Nothing until the provider has looked.
 local function setup_of(service: any, room: any): any
@@ -608,6 +619,7 @@ return component {
 			title = if service and not props.loading then "This chat was deleted" else ""
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
+		local about = brief(app, window, props.locates, props.seed)
 		return agent_chat {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
@@ -626,11 +638,11 @@ return component {
 			continued = true,
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
-			brief = brief(app, window, props.locates, props.seed) .. if props.inside and not props.chat then `\n\n{inside(props.inside)}` else "",
+			brief = about .. if props.inside and not props.chat then `\n\n{inside(props.inside)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank,
 			remote_brief = REMOTE,
-			context = if props.blank and not elsewhere(service, props.chat) then BLANK elseif props.inside and props.chat then inside(props.inside) else nil,
+			context = if props.blank and not elsewhere(service, props.chat) then BLANK elseif props.inside and props.chat then inside(props.inside) elseif unbriefed(service, props.chat) then about else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,

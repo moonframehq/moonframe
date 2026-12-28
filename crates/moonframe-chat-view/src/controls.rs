@@ -363,18 +363,19 @@ pub fn controls(modes: Option<Modes>, options: Vec<ConfigOption>) -> Controls {
 /// Gemini's.
 const FREE: &[&str] = &["bypassPermissions", "full-access", "yolo"];
 
-fn free(mode: &str) -> bool {
+/// Whether an agent in `mode` never asks.
+pub fn is_free(mode: &str) -> bool {
     FREE.contains(&mode)
 }
 
 /// Whether the user picked a mode in which the agent never asks.
 pub fn never_asks(transcript: &Transcript) -> bool {
     match &transcript.modes {
-        Some(modes) => free(&modes.current),
+        Some(modes) => is_free(&modes.current),
         None => transcript
             .option(OptionCategory::Mode)
             .is_some_and(|option| match &option.kind {
-                OptionKind::Select { current, .. } => free(current),
+                OptionKind::Select { current, .. } => is_free(current),
                 OptionKind::Toggle { .. } => false,
             }),
     }
@@ -410,10 +411,10 @@ pub(crate) fn mode(transcript: &Transcript, limits: &Limits) -> Option<Picker> {
                     .as_deref()
                     .map(|description| text::head(description, 500)),
                 group: None,
-                free: free(&mode.id),
+                free: is_free(&mode.id),
             })
             .collect(),
-        free: free(&modes.current),
+        free: is_free(&modes.current),
     })
 }
 
@@ -468,7 +469,7 @@ fn picker(option: &ConfigOption, limits: &Limits) -> Picker {
                         .as_deref()
                         .map(|description| text::head(description, 500)),
                     group: choice.group.as_deref().map(|group| text::head(group, 200)),
-                    free: is_mode && free(&choice.id),
+                    free: is_mode && is_free(&choice.id),
                 })
                 .collect(),
         ),
@@ -479,7 +480,7 @@ fn picker(option: &ConfigOption, limits: &Limits) -> Picker {
         name: text::head(&option.name, 200),
         send: "setting",
         kind,
-        free: is_mode && free(&current),
+        free: is_mode && is_free(&current),
         current,
         current_name: text::head(&option.current_name(), 200),
         description: option

@@ -676,3 +676,45 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
         assert!(ws.forgetful(user.path()).is_empty(), "{at} loses its state");
     }
 }
+
+/// One started from Telegram knows nothing of the app until it is written to
+/// here; then it is told, once.
+#[test]
+fn a_chat_from_telegram_gets_the_brief_with_the_first_prompt_typed_here() {
+    let (_user, mut ws) = simple(&[]);
+    let known = |unbriefed: bool| {
+        let mut service = service(&[("a", "/mods/window-4")]);
+        let Data::Map(fields) = &mut service else {
+            panic!("a map");
+        };
+        let chat = Data::map([
+            ("id", "a".into()),
+            ("owner", SHELL.into()),
+            ("cwd", "/mods/window-4".into()),
+            ("status", "live".into()),
+            ("unbriefed", unbriefed.into()),
+        ]);
+        fields.insert("chats".into(), Data::List(vec![chat]));
+        service
+    };
+    ws.set_host("chat", known(true));
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("4:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    ws.take_outbox();
+    let prompt = |ws: &mut Workspace| {
+        let send = Data::map([("msg", "send".into()), ("value", "go on".into())]);
+        ws.send(TALK, TALK, send);
+        let sent = ws.take_outbox().into_iter().map(|(.., msg)| msg);
+        let mut sent = sent.filter(|msg| msg.get("prompt").is_some());
+        sent.next().unwrap().get("context").cloned()
+    };
+    let Some(Data::String(brief)) = prompt(&mut ws) else {
+        panic!("no brief");
+    };
+    assert!(brief.contains("/mods/window-4/main.luau"));
+    ws.set_host("chat", known(false));
+    assert_eq!(prompt(&mut ws), None);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

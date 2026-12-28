@@ -121,6 +121,26 @@ fn offer(listed: &Value) -> Option<Offer> {
     })
 }
 
+/// The mode a chat with `agent` starts in when nobody is there to pick one:
+/// that in which it asks, else the user's own, unless it is one that never does.
+pub(crate) fn asking_mode(agent: &str, offers: &[Offer]) -> Option<String> {
+    let modes = offers
+        .iter()
+        .find(|offer| offer.agent == agent)
+        .and_then(|offer| offer.modes.as_ref());
+    // Claude's is known before it ever ran.
+    let Some(modes) = modes else {
+        return (agent == "claude").then(|| "default".to_owned());
+    };
+    let asks = |id: &&str| !moonframe_chat_view::is_free(id);
+    let ids = || modes.available.iter().map(|mode| mode.id.as_str());
+    ids()
+        .find(|id| *id == "default")
+        .or_else(|| Some(modes.current.as_str()).filter(asks))
+        .or_else(|| ids().find(asks))
+        .map(str::to_owned)
+}
+
 impl Offer {
     fn picked(&self, option: &ConfigOption) -> Option<&OptionValue> {
         self.picked

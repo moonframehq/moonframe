@@ -353,7 +353,7 @@ whose agent is signed out offers the same sign-in over its message box.
   new chat opens from other apps (macOS), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
-  Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
+  Mac's calendars, [Telegram](#telegram), and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
   The first three and what Add shows are Simple's own (`mods/settings-general`,
@@ -389,6 +389,29 @@ can ask Claude.
   they can everything the app shows.
 - It keeps chats apart from each other, not from a program on your Mac:
   an agent you let run any command can do what you can.
+
+## Telegram
+
+Write to Simple from your phone, through a Telegram bot of your own. Settings,
+Connections, Add, Telegram takes you through it: make a bot with @BotFather,
+paste its token, open its link on your phone (it works once, for ten minutes),
+then say on this computer that the account is yours.
+
+- A message starts a chat, which is in Simple's list as any other, and the next
+  ones go on with it. `/new` starts another, `/stop` stops the agent.
+- The agent asks before it acts, and you answer in Simple: Telegram only says
+  that it waits. A chat you set to never ask takes nothing from Telegram.
+- One account may write, known by its number and not its name, and only in its
+  private chat with the bot. Everyone else gets no answer.
+- It can't see your other chats, run `!` commands, or send an agent's own `/`
+  commands.
+- It works while Simple is open and the computer awake. What you wrote more than
+  ten minutes before is not acted on: the bot asks you to send it again.
+- Bot chats are not end-to-end encrypted: Telegram can read what you write and
+  what Simple answers.
+- The token is kept in the Keychain (in a build of your own, a private file), and
+  no chat, window or agent sees it (`crates/moonframe-channels`). Use a bot only
+  Simple uses: another app that reads its messages takes them away.
 
 ## Virtual machines
 

@@ -59,6 +59,7 @@ pub(crate) fn natives() -> Natives {
         ("shared", shared),
         ("shell", shell),
         ("speech", speech),
+        ("telegram", telegram),
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
@@ -344,6 +345,16 @@ fn shell() -> Box<dyn Native> {
 #[cfg(feature = "speech")]
 fn speech() -> Box<dyn Native> {
     moonframe_speech::native()
+}
+
+#[cfg(feature = "telegram")]
+fn telegram() -> Box<dyn Native> {
+    moonframe_channels::telegram::native()
+}
+
+#[cfg(not(feature = "telegram"))]
+fn telegram() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "terminals")]
@@ -645,6 +656,7 @@ mod tests {
             "repo",
             "runs",
             "shell",
+            "telegram",
             "terminals",
             "torrent",
             "usage",

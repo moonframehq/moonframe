@@ -6,19 +6,30 @@ local account_row = use "account-row"
 local mcp_add = use "mcp-add"
 local search_field = use "search-field"
 local sign_in = use "sign-in"
+local telegram_setup = use "telegram-setup"
 
-type Props = { accounts: any?, mcp: any? }
+type Props = { accounts: any?, mcp: any?, telegram: any? }
+
+-- How connecting Telegram stands, with its link: never in the state, which
+-- Moonframe saves to disk.
+local telegram: any = nil
 
 type State = {
 	query: string,
 	-- The service whose sign-in is open.
 	service: string?,
+	-- Telegram's steps show in place of the list.
+	telegram: boolean,
+	-- Counts what it told, so that shows.
+	told: number,
 	busy: boolean,
 	problem: string?,
 	-- Why a change an agent asked for failed. The page opens to say so, so it
 	-- stays until the user closes it or adds something.
 	agent_problem: string?,
 }
+
+local TELEGRAM = "Talk with your chats from your phone"
 
 local function matches(state: State, ...: string?): boolean
 	local query = string.lower(string.match(state.query, "^%s*(.-)%s*$") or "")
@@ -69,6 +80,7 @@ return component {
 	props = {
 		["accounts"] = "`app.accounts`",
 		["mcp"] = "`app.mcp`",
+		["telegram"] = "`app.telegram`",
 	},
 	styles = {
 		[".catalogue-group"] = { size = "small", weight = "semibold", padding = { 10, 12, 4, 12 } },
@@ -88,13 +100,14 @@ return component {
 	},
 
 	init = function(previous: State?): State
-		return { query = if previous then previous.query else "", service = previous and previous.service, busy = false, agent_problem = previous and previous.agent_problem }
+		return { query = if previous then previous.query else "", service = previous and previous.service, telegram = false, told = 0, busy = false, agent_problem = previous and previous.agent_problem }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
 		if msg == "look" then
 			state.query = ""
 			state.problem = nil
+			state.telegram = false
 			return state, { { to = "provider:mcp", msg = { look = true } } }
 		elseif msg == "adding" then
 			-- One by hand, which says itself how that goes.
@@ -103,6 +116,13 @@ return component {
 			return nil, nil
 		elseif msg.msg == "query" then
 			state.query = msg.value or ""
+		elseif msg.setup ~= nil then
+			state.telegram = msg.setup
+			state.agent_problem = nil
+			return state, if msg.setup then { { to = "provider:telegram", msg = { look = true } } } else nil
+		elseif msg.telegram then
+			telegram = msg.telegram
+			state.told += 1
 		elseif msg.service then
 			state.service = if state.service == msg.service then nil else msg.service
 		elseif msg.add or msg.import then
@@ -122,6 +142,9 @@ return component {
 	end,
 
 	build = function(props: Props, state: State): any
+		if state.telegram and props.telegram then
+			return telegram_setup { id = "telegram", stands = telegram, leave = { setup = false } }
+		end
 		local accounts: any = props.accounts or {}
 		local mcp: any = props.mcp or {}
 		local found: { any } = {}
@@ -152,6 +175,9 @@ return component {
 					},
 				})
 			end
+		end
+		if props.telegram and not props.telegram.connected and matches(state, "Telegram", TELEGRAM) then
+			table.insert(services, account_row { name = "Telegram", icon = "send", about = TELEGRAM, auth = { status = "signed_out" }, connect = "Connect", msg = { setup = true } })
 		end
 		for _, preset in mcp.presets or {} do
 			if not preset.added and matches(state, preset.name, preset.target) then

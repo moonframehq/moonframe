@@ -3668,6 +3668,17 @@ ready one goes first unless `prefer` orders it. A mod that stops drawing `dictat
 listening (a closing dialog) sends `{ cancel = true }` itself, or the
 microphone stays on until `max_seconds`. `mods/feedback` is the example.
 
+`app.telegram` (telegram, native, the `telegram` feature, crates/moonframe-channels):
+the user talks with the app's chats through a Telegram bot of their own, and
+answers what an agent asks in the app only. It publishes `{ available,
+connected }`; the mods in `[settings] keepers` connect it (`look`, `connect`,
+`pair`, `confirm`, `refuse`, `forget`, see its module comment), and what is
+written goes to the `chat` provider with no mod in between, into chats in the
+folder its `channels` setting names (`user:mods/window-*`). Without `channels`
+the chats take nothing. A chat started so has `unbriefed = true` until a prompt
+is typed in the app: send what the agent should know as that prompt's
+`context`. `apps/simple/components/telegram-setup` is the example.
+
 `app.feeds` (feeds, native, the `feeds` feature, crates/moonframe-feeds): the
 RSS, Atom and JSON feeds the user follows. `use "feed-reader"` is the whole
 reader, and its `follow` lists feeds it follows by itself and opens on; the mod that draws

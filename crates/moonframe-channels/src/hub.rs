@@ -1,0 +1,236 @@
+//! What a channel asks of the app's chats, and what it is told.
+
+use std::{
+    collections::VecDeque,
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak},
+};
+
+/// Most that waits for the chats: more is refused.
+const MOST: usize = 32;
+
+/// What a channel asks for its user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    // keep-sorted start
+    /// Its user is another from now on, or none: nothing more is told of what
+    /// it asked before.
+    Leave,
+    /// Sends `text` to `chat`, one of the channel's own, or to a new one.
+    Prompt { chat: Option<String>, text: String },
+    /// Stops what the agent does in `chat`.
+    Stop { chat: String },
+    // keep-sorted end
+}
+
+/// What a channel is told of the chat it asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    // keep-sorted start
+    /// The agent's answer; with `more`, another is to come.
+    Answer { text: String, more: bool },
+    /// The agent waits for the user, in the app: to allow `what`, or to
+    /// answer it where it is a `question`.
+    Asks {
+        agent: String,
+        what: String,
+        question: bool,
+    },
+    /// Why nothing came of it, for the user; `more` as above.
+    Problem { why: String, more: bool },
+    /// The chat the prompts of now go to.
+    Started { chat: String },
+    /// What the agent waited for was answered.
+    Working,
+    // keep-sorted end
+}
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+type Heard = Arc<dyn Fn(Told) + Send + Sync>;
+
+#[derive(Default)]
+struct Inner {
+    asks: VecDeque<(String, Ask)>,
+    /// The app's chats, while they run.
+    chats: Option<(u64, Wake)>,
+    channels: Vec<(u64, String, Heard)>,
+    next: u64,
+}
+
+/// Where the channels and the chats of an app meet. Clones are the same.
+#[derive(Clone, Default)]
+pub struct Hub(Arc<Mutex<Inner>>);
+
+/// That of the app this process runs.
+pub fn shared() -> &'static Hub {
+    static SHARED: LazyLock<Hub> = LazyLock::new(Hub::default);
+    &SHARED
+}
+
+fn lock(held: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Hub {
+    /// Hands `ask` to the app's chats; false when there are none, or too much
+    /// waits already.
+    pub fn ask(&self, channel: &str, ask: Ask) -> bool {
+        let wake = {
+            let mut inner = lock(&self.0);
+            let Some((_, wake)) = &inner.chats else {
+                return false;
+            };
+            let wake = Arc::clone(wake);
+            if inner.asks.len() >= MOST {
+                return false;
+            }
+            inner.asks.push_back((channel.to_owned(), ask));
+            wake
+        };
+        wake();
+        true
+    }
+
+    /// The app's chats take what is asked from now on; `wake` is called, on
+    /// any thread, as something is.
+    #[must_use = "nothing is taken once this is dropped"]
+    pub fn serve(&self, wake: impl Fn() + Send + Sync + 'static) -> Serving {
+        let mut inner = lock(&self.0);
+        inner.next += 1;
+        let number = inner.next;
+        inner.chats = Some((number, Arc::new(wake)));
+        Serving {
+            number,
+            inner: Arc::downgrade(&self.0),
+        }
+    }
+
+    /// What was asked since, by which channel, the oldest first.
+    pub fn take(&self) -> Vec<(String, Ask)> {
+        lock(&self.0).asks.drain(..).collect()
+    }
+
+    /// `heard` is told what comes of what `channel` asks, on the chats'
+    /// thread: it must not wait.
+    #[must_use = "it hears nothing once this is dropped"]
+    pub fn hear(&self, channel: &str, heard: impl Fn(Told) + Send + Sync + 'static) -> Hearing {
+        let mut inner = lock(&self.0);
+        inner.next += 1;
+        let number = inner.next;
+        inner.channels.retain(|(_, name, _)| name != channel);
+        inner
+            .channels
+            .push((number, channel.to_owned(), Arc::new(heard)));
+        Hearing {
+            number,
+            inner: Arc::downgrade(&self.0),
+        }
+    }
+
+    pub fn tell(&self, channel: &str, told: Told) {
+        // Called with no lock held: it may ask at once.
+        let heard = lock(&self.0)
+            .channels
+            .iter()
+            .find(|(_, name, _)| name == channel)
+            .map(|(_, _, heard)| Arc::clone(heard));
+        if let Some(heard) = heard {
+            heard(told);
+        }
+    }
+}
+
+/// Keeps the app's chats taking what is asked.
+pub struct Serving {
+    number: u64,
+    inner: Weak<Mutex<Inner>>,
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let mut inner = lock(&inner);
+        let number = self.number;
+        // Not one that took its place meanwhile, as at a reload.
+        if inner.chats.take_if(|(at, _)| *at == number).is_some() {
+            inner.asks.clear();
+        }
+    }
+}
+
+/// Keeps a channel hearing.
+pub struct Hearing {
+    number: u64,
+    inner: Weak<Mutex<Inner>>,
+}
+
+impl Drop for Hearing {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.upgrade() {
+            lock(&inner).channels.retain(|(at, ..)| *at != self.number);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        super::*,
+        std::sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    fn prompt(text: &str) -> Ask {
+        Ask::Prompt {
+            chat: None,
+            text: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn what_is_asked_reaches_the_chats_in_order_and_wakes_them() {
+        let hub = Hub::default();
+        assert!(!hub.ask("telegram", prompt("nobody serves")));
+        let woken = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&woken);
+        let serving = hub.serve(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        assert!(hub.ask("telegram", prompt("one")));
+        assert!(hub.ask("other", prompt("two")));
+        assert_eq!(woken.load(Ordering::Relaxed), 2);
+        assert_eq!(hub.take(), [
+            ("telegram".to_owned(), prompt("one")),
+            ("other".to_owned(), prompt("two")),
+        ]);
+        assert!(hub.take().is_empty());
+        for _ in 0..MOST {
+            assert!(hub.ask("telegram", prompt("again")));
+        }
+        assert!(!hub.ask("telegram", prompt("too many")));
+        // One that took over stays as the first leaves.
+        let next = hub.serve(|| {});
+        drop(serving);
+        assert_eq!(hub.take().len(), MOST);
+        drop(next);
+        assert!(!hub.ask("telegram", prompt("gone")));
+    }
+
+    #[test]
+    fn a_channel_hears_only_what_is_its_own_while_it_listens() {
+        let hub = Hub::default();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&heard);
+        let hearing = hub.hear("telegram", move |told| {
+            kept.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(told);
+        });
+        hub.tell("telegram", Told::Working);
+        hub.tell("other", Told::Working);
+        drop(hearing);
+        hub.tell("telegram", Told::Working);
+        let heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*heard, [Told::Working]);
+    }
+}

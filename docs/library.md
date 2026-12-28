@@ -166,6 +166,7 @@ ship only their selected components.
 | `memories` | The `memories` native provider: what the user and their agents want remembered, shared by the user's apps, for `use "memories"`, with tools for agents (`moonframe mcp memories`, on Unix); what an agent saves waits for the user to keep it, and what is pinned goes with each new chat's first prompt. An app ships `providers/memories/provider.toml` with the mod that draws the panel in `managers`. Off by default. |
 | `files` | The `files` capability: wasm providers read the files the user picked, once a mod hands them over with `app:allow-files` (macOS and Linux). Off by default. |
 | `browser` | Native web views and Wry on macOS/Windows, and `app:pdf` (pages made into PDF files, macOS). Linux keeps its system-browser fallback. |
+| `telegram` | The `telegram` native provider: the user talks with the app's chats through a Telegram bot of their own, and answers what an agent asks in the app. Opt-in; includes `connections` and `secrets`. |
 | `terminal` | Terminal rendering, local PTYs and tmux; choose an engine below to run a shell. |
 | `alacritty`, `ghostty` | Each enables `terminal` and its respective emulator. |
 | `herdr-core` | herdr-core state storage and, with `terminal`, persistent terminals. |
@@ -177,7 +178,7 @@ ship only their selected components.
 | `map` | `ui.map` street maps: tiles from OpenStreetMap and other listed providers, pins, and routes along streets, fetched over HTTP. Off by default. |
 | `map-benchmark` | A `ui.map` run with `MOONFRAME_MAP_BENCHMARK` drives itself through input events, reports what that cost, and quits. For measuring; off by default. |
 | `map-vector` | `vector-*` map providers: OpenFreeMap vector tiles drawn on the GPU by [gpui-maps](https://github.com/swatmobility/gpui-maps), tiltable, under the same pins, routes and buttons as the raster map. Off by default: it brings in wgpu and the map engine. |
-| `messaging` | The messaging components: `conversation-list`, `message-thread`, `rich-thread`, `contact-header`, `contact-inspector`, `pinned-banner`, `message-request-bar`, `voice-recorder`, `call-pip`, `safety-number`, `invite-card` and `qr-code` (enables `chat-ui-embeds` and `chat-ui-messages`). Without it they are missing for `use` and the gallery. Off by default. |
+| `messaging` | The messaging components: `conversation-list`, `message-thread`, `rich-thread`, `contact-header`, `contact-inspector`, `pinned-banner`, `message-request-bar`, `voice-recorder`, `call-pip`, `safety-number` and `invite-card` (enables `chat-ui-embeds` and `chat-ui-messages`). Without it they are missing for `use` and the gallery. Off by default. |
 | `markdown` | Rich `ui.markdown` rendering (headings, lists, tables, links and code). |
 | `prose` | The writing editor for `ui.input` with `prose`, `dim` or `typewriter`. Ordinary single-line and multiline inputs remain available without it. |
 | `sealed` | Staged app resources instead of the full embedded toolbox. |
