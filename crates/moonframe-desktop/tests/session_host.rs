@@ -3,6 +3,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
+mod private_dir;
+
 use {
     moonframe_core::{AppLayer, Data, Persist, Roots, Workspace},
     moonframe_desktop::{
@@ -14,6 +16,7 @@ use {
         desktop::session::{DesktopSessionHost, SessionSource},
         from_json,
     },
+    private_dir::private_dir,
     serde_json::{Value, json},
     std::{
         collections::BTreeMap,
@@ -271,7 +274,7 @@ fn sound(app: &App) -> Vec<String> {
 
 #[test]
 fn the_demo_comes_back_silent_with_its_draft_and_asks_before_the_recording() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let dir = dir.path();
     let note = dir.join("Private diary.md");
     fs::write(&note, "Dear diary").unwrap();
@@ -361,7 +364,7 @@ fn the_demo_comes_back_silent_with_its_draft_and_asks_before_the_recording() {
 
 #[test]
 fn a_newer_session_is_shown_as_such_and_kept() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let dir = dir.path();
     fs::write(dir.join("Private diary.md"), "text").unwrap();
     let newer = r#"{ "format": "moonframe.session", "version": 99 }"#;
@@ -414,7 +417,7 @@ fn idle(tabs: &Data) -> bool {
 
 #[test]
 fn cabinet_tabs_return_by_opaque_key_with_paths_kept_out_of_the_session() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let session = dir.path().join("session.json");
     let home = dir.path().canonicalize().unwrap().join("home");
     let (alpha, beta) = (home.join("Alpha"), home.join("Beta"));

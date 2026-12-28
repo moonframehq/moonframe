@@ -117,7 +117,7 @@ fn files(folder: &Path) -> std::io::Result<BTreeSet<PathBuf>> {
 }
 
 /// A digest of the [`files`] of the plugin in `folder`.
-fn digest(folder: &Path) -> Result<String, String> {
+pub(super) fn digest(folder: &Path) -> Result<String, String> {
     let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
     let mut all = Sha256::new();
     let mut add = |bytes: &[u8]| {
