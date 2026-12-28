@@ -1,8 +1,8 @@
--- Which issues the Linear app shows, in which order, grouped by status: the
--- same for the list, the board and the keys. `linear_rows {}` gives them.
+-- Which issues an issue app shows, in which order, grouped by status: the
+-- same for the list, the board and the keys. `issues_rows {}` gives them.
 
-local linear_fields = use "linear-fields"
-local fields: any = linear_fields {}
+local issues_fields = use "issues-fields"
+local fields: any = issues_fields {}
 
 export type Group = { state: any, issues: { any } }
 
@@ -91,7 +91,7 @@ local function groups(work: any, state: any): { Group }
 	local found: { Group } = {}
 	for _, one in work.team.states do
 		local issues = by_state[one.id] or {}
-		-- Alike ones keep the order Linear gave: the latest changed first.
+		-- Alike ones keep the order they came in.
 		for index, issue in issues do
 			issue.at = index
 		end
@@ -123,11 +123,11 @@ end
 local all = { groups = groups, rows = rows, counts = counts, matches = matches }
 
 return component {
-	title = "Linear Rows",
-	category = "Linear",
+	title = "Issues Rows",
+	category = "Simple",
 	icon = "list-filter",
-	description = "Which issues the Linear app shows, by status and in order; it draws nothing.",
-	when = "Inside the Linear plugin only.",
+	description = "Which issues an issue app shows, by status and in order; it draws nothing.",
+	when = "Inside the `issues-*` components and the plugins that use them.",
 	props = {},
 	example = { shows = true },
 

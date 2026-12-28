@@ -1,19 +1,27 @@
--- An issue's fields as the Linear app shows and changes them: the glyphs and
--- pills, a picker for each, and what a pick sends. `linear_fields {}` gives
+-- An issue's fields as an issue app shows and changes them: the glyphs and
+-- pills, a picker for each, and what a pick changes. `issues_fields {}` gives
 -- the functions. The mod keeps which picker is open (`state.pick`).
 
 local avatar = use "avatar"
 local date_picker = use "date-picker"
-local linear_api = use "linear-api"
+local issues_days = use "issues-days"
 local picker = use "picker"
 local priority_icon = use "priority-icon"
 local status_icon = use "status-icon"
-local api: any = linear_api {}
+local days: any = issues_days {}
+
+local PRIORITIES = {
+	{ id = 1, key = "urgent", name = "Urgent" },
+	{ id = 2, key = "high", name = "High" },
+	{ id = 3, key = "medium", name = "Medium" },
+	{ id = 4, key = "low", name = "Low" },
+	{ id = 0, key = "none", name = "No priority" },
+}
 
 local ICONS = { urgent = "triangle-alert", high = "signal-high", medium = "signal-medium", low = "signal-low", none = "minus" }
 local NAMES = { state = "Status", assignee = "Assignee", priority = "Priority", labels = "Labels", project = "Project", cycle = "Cycle", estimate = "Estimate", due = "Due" }
 -- What a new issue being written, and all those checked, are called where an
--- issue's key goes: no key of Linear's is without a number.
+-- issue's key goes: no key is without a number or a dash.
 local NEW, CHECKED = "new", "checked"
 
 local function find(list: { any }?, id: any): any
@@ -23,6 +31,32 @@ local function find(list: { any }?, id: any): any
 		end
 	end
 	return nil
+end
+
+-- The glyph of a status, by its kind.
+local function glyph(state: any): string
+	local kind = state and state.type
+	if kind == "started" then
+		return if string.find(string.lower(state.name), "review", 1, true) then "review" else "progress"
+	end
+	return if kind == "completed" then "done" elseif kind == "canceled" or kind == "duplicate" then "cancelled" elseif kind == "backlog" or kind == "triage" then "backlog" else "todo"
+end
+
+local function priority_key(priority: number): string
+	for _, one in PRIORITIES do
+		if one.id == priority then
+			return one.key
+		end
+	end
+	return "none"
+end
+
+local function estimate_name(team: any, value: number?): string?
+	if value == nil then
+		return nil
+	end
+	local name = tostring(value)
+	return team.estimate_names and team.estimate_names[name] or name
 end
 
 -- What a picker offers for `field`, by the team's own lists.
@@ -38,7 +72,7 @@ local function options(team: any, field: string): { any }
 			table.insert(list, { id = one.id, label = one.name, avatar = one.name })
 		end
 	elseif field == "priority" then
-		for _, one in api.PRIORITIES do
+		for _, one in PRIORITIES do
 			table.insert(list, { id = tostring(one.id), label = one.name, icon = ICONS[one.key] })
 		end
 	elseif field == "labels" then
@@ -57,8 +91,8 @@ local function options(team: any, field: string): { any }
 		end
 	elseif field == "estimate" then
 		table.insert(list, { id = "none", label = "No estimate", icon = "minus" })
-		for _, value in api.estimates(team) do
-			table.insert(list, { id = tostring(value), label = api.estimate_name(team, value), icon = "triangle" })
+		for _, value in team.estimates do
+			table.insert(list, { id = tostring(value), label = estimate_name(team, value), icon = "triangle" })
 		end
 	end
 	return list
@@ -84,16 +118,18 @@ local function chosen(issue: any, field: string): any
 	return if issue[field] then issue[field].id else "none"
 end
 
--- Makes the pick on `issue`, and gives what Linear is to be sent for it, or
--- nil where the pick changes nothing or is not one of the team's.
+-- Makes the pick on `issue`, and gives it for the plugin to send on: { field,
+-- value }, whose value is nil for one cleared, or for a label { field, added }
+-- or { field, removed }. Nil where the pick changes nothing or is not one of
+-- the team's.
 local function set(team: any, issue: any, field: string, id: string): any
 	if field == "due" then
 		local due = if id == "none" then nil else id
-		if due == issue.due or (due and not api.day_of(due)) then
+		if due == issue.due or (due and not days.day_of(due)) then
 			return nil
 		end
 		issue.due = due
-		return { dueDate = due or api.NULL }
+		return { field = field, value = due }
 	elseif not find(options(team, field), id) then
 		return nil
 	elseif field == "labels" then
@@ -102,31 +138,31 @@ local function set(team: any, issue: any, field: string, id: string): any
 		for index, one in labels do
 			if one.id == id then
 				table.remove(labels, index)
-				return { removedLabelIds = { id } }
+				return { field = field, removed = id }
 			end
 		end
 		table.insert(labels, find(team.labels, id))
-		return { addedLabelIds = { id } }
+		return { field = field, added = id }
 	elseif chosen(issue, field) == id then
 		return nil
 	elseif field == "state" then
 		issue.state = id
-		return { stateId = id }
+		return { field = field, value = id }
 	elseif field == "priority" then
 		issue.priority = tonumber(id) :: number
-		return { priority = issue.priority }
+		return { field = field, value = issue.priority }
 	elseif field == "estimate" then
 		issue.estimate = tonumber(id)
-		return { estimate = issue.estimate or api.NULL }
+		return { field = field, value = issue.estimate }
 	elseif field == "assignee" then
 		issue.assignee = find(team.members, id)
-		return { assigneeId = if issue.assignee then id else api.NULL }
+		return { field = field, value = issue.assignee and id }
 	elseif field == "project" then
 		issue.project = find(team.projects, id)
-		return { projectId = if issue.project then id else api.NULL }
+		return { field = field, value = issue.project and id }
 	elseif field == "cycle" then
 		issue.cycle = if id == "none" then nil else { id = team.cycle.id, name = team.cycle.name }
-		return { cycleId = if issue.cycle then id else api.NULL }
+		return { field = field, value = issue.cycle and id }
 	end
 	return nil
 end
@@ -154,7 +190,7 @@ end
 
 local function label(one: any): any
 	return ui.row {
-		align = "center", shrink = false, hug = true, class = "linear-label",
+		align = "center", shrink = false, hug = true, class = "issues-label",
 		ui.row { width = 8, height = 8, shrink = false, style = { background = one.color, radius = 999 } },
 		ui.text { one.name, size = "small" },
 	}
@@ -166,7 +202,7 @@ end
 
 local function status(team: any, issue: any, named: boolean?): any
 	local state = find(team.states, issue.state)
-	return status_icon { status = api.glyph(state), color = state and state.color, tooltip = state and state.name, label = if named and state then state.name else nil }
+	return status_icon { status = glyph(state), color = state and state.color, tooltip = state and state.name, label = if named and state then state.name else nil }
 end
 
 local function over(team: any, issue: any): boolean
@@ -175,7 +211,7 @@ local function over(team: any, issue: any): boolean
 end
 
 local function late(team: any, issue: any, today: number?): boolean
-	local day = api.day_of(issue.due)
+	local day = days.day_of(issue.due)
 	return day ~= nil and today ~= nil and day <= today and not over(team, issue)
 end
 
@@ -184,7 +220,7 @@ local function due(team: any, issue: any, today: number?): any
 	return issue.due and ui.row {
 		align = "center", shrink = false, style = { gap = 4 },
 		ui.icon { name = "calendar", size = 12, tone = tone :: any },
-		ui.text { api.short_day(issue.due, today), size = "small", tone = tone :: any },
+		ui.text { days.short_day(issue.due, today), size = "small", tone = tone :: any },
 	}
 end
 
@@ -198,7 +234,7 @@ local function control(c: any, issue: any, target: string, field: string, trigge
 	local open = pick ~= nil and pick.of == target and pick.field == field
 	local toggle = { pick = field, of = target }
 	local shown = ui.row {
-		align = "center", hug = true, shrink = false, class = "linear-control", selected = open,
+		align = "center", hug = true, shrink = false, class = "issues-control", selected = open,
 		msg = toggle, accessibility_label = `{NAMES[field]}`, trigger,
 	}
 	-- A closed one is its trigger alone: a list has several in each row.
@@ -206,7 +242,7 @@ local function control(c: any, issue: any, target: string, field: string, trigge
 		return shown
 	end
 	return picker {
-		id = "linear-pick", options = options(c.team, field), open = true, align = align,
+		id = "issues-pick", options = options(c.team, field), open = true, align = align,
 		selected = if issue then chosen(issue, field) else nil, multiple = field == "labels",
 		width = 250, event = "set", toggle = toggle, dismiss = "dismiss", trigger = shown,
 		query = c.state.query, search = "query", highlighted = c.state.highlighted,
@@ -218,17 +254,17 @@ local function due_control(c: any, issue: any, target: string, align: string?): 
 	local open = pick ~= nil and pick.of == target and pick.field == "due"
 	local title: string, weeks: { any } = "", {}
 	if open and c.today then
-		title, weeks = api.month(c.today, pick.month or 0)
+		title, weeks = days.month(c.today, pick.month or 0)
 	end
 	return date_picker {
 		toggle = { pick = "due", of = target }, open = open and c.today ~= nil, dismiss = "dismiss", align = align,
-		value = api.short_day(issue.due, c.today), overdue = late(c.team, issue, c.today),
+		value = days.short_day(issue.due, c.today), overdue = late(c.team, issue, c.today),
 		title = title, weeks = weeks, selected = issue.due, event = "set",
 		previous = { month = -1 }, next = { month = 1 },
 		presets = if c.today then {
-			{ id = api.iso(c.today), label = "Today" },
-			{ id = api.iso(c.today + 1), label = "Tomorrow" },
-			{ id = api.iso(c.today + 7), label = "In a week" },
+			{ id = days.iso(c.today), label = "Today" },
+			{ id = days.iso(c.today + 1), label = "Tomorrow" },
+			{ id = days.iso(c.today + 7), label = "In a week" },
 			{ id = "none", label = "No date" },
 		} else nil,
 		preset = "set", presets_side = "bottom",
@@ -242,8 +278,8 @@ local function boxed(c: any, issue: any, target: string, field: string): any
 		local state = find(c.team.states, issue.state)
 		glyph, name = status(c.team, issue), if state then state.name else name
 	elseif field == "priority" then
-		glyph = priority_icon { priority = api.priority_key(issue.priority), size = 12 }
-		name = if issue.priority == 0 then name else find(api.PRIORITIES, issue.priority).name
+		glyph = priority_icon { priority = priority_key(issue.priority), size = 12 }
+		name = if issue.priority == 0 then name else find(PRIORITIES, issue.priority).name
 	elseif field == "assignee" then
 		glyph, name = face(issue.assignee), if issue.assignee then issue.assignee.name else name
 	elseif field == "labels" then
@@ -253,33 +289,34 @@ local function boxed(c: any, issue: any, target: string, field: string): any
 		end
 		glyph, name = icon "tag", if #names > 0 then table.concat(names, ", ") else name
 	elseif field == "estimate" then
-		glyph, name = icon "triangle", api.estimate_name(c.team, issue.estimate) or name
+		glyph, name = icon "triangle", estimate_name(c.team, issue.estimate) or name
 	else
 		glyph, name = icon(if field == "project" then "box" else "iteration-cw"), if issue[field] then issue[field].name else name
 	end
-	return control(c, issue, target, field, ui.row { align = "center", class = "linear-box", glyph, ui.text { name, size = "small", truncate = true } })
+	return control(c, issue, target, field, ui.row { align = "center", class = "issues-box", glyph, ui.text { name, size = "small", truncate = true } })
 end
 
 local all = {
 	NEW = NEW, CHECKED = CHECKED, ICONS = ICONS, NAMES = NAMES,
+	PRIORITIES = PRIORITIES, priority_key = priority_key, glyph = glyph, estimate_name = estimate_name,
 	find = find, options = options, chosen = chosen, set = set, over = over,
 	muted = muted, icon = icon, face = face, label = label, count = count, status = status, due = due,
 	control = control, due_control = due_control, boxed = boxed,
 }
 
 return component {
-	title = "Linear Fields",
-	category = "Linear",
+	title = "Issues Fields",
+	category = "Simple",
 	icon = "square-kanban",
-	description = "An issue's fields in the Linear app: how each shows, its picker, and what a pick sends.",
-	when = "Inside the Linear plugin only.",
+	description = "An issue's fields in an issue app: how each shows, its picker, and what a pick sends.",
+	when = "Inside the `issues-*` components and the plugins that use them.",
 	props = {},
 	styles = {
-		[".linear-label"] = { gap = 5, padding = { 1, 8 }, radius = 999, border = "all", border_color = "border" },
-		[".linear-control"] = { radius = 6, padding = { 2, 3 } },
-		[".linear-control:hover"] = { background = "list-hover" },
-		[".linear-control:selected"] = { background = "list-hover" },
-		[".linear-box"] = { gap = 5, padding = { 1, 7 }, radius = 6, border = "all", border_color = "border" },
+		[".issues-label"] = { gap = 5, padding = { 1, 8 }, radius = 999, border = "all", border_color = "border" },
+		[".issues-control"] = { radius = 6, padding = { 2, 3 } },
+		[".issues-control:hover"] = { background = "list-hover" },
+		[".issues-control:selected"] = { background = "list-hover" },
+		[".issues-box"] = { gap = 5, padding = { 1, 7 }, radius = 6, border = "all", border_color = "border" },
 	},
 	example = { shows = true },
 

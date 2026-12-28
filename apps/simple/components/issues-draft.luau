@@ -1,23 +1,23 @@
 -- A new issue being written, where it will land.
 
-local linear_fields = use "linear-fields"
-local fields: any = linear_fields {}
+local issues_fields = use "issues-fields"
+local fields: any = issues_fields {}
 
 type Props = {
-	-- What every view of the app is given: components/linear-page.
+	-- What every view of the app is given: components/issues-page.
 	c: any,
 }
 
 return component {
-	title = "Linear Draft",
-	category = "Linear",
+	title = "Issues Draft",
+	category = "Simple",
 	icon = "square-pen",
 	description = "A new issue being written: its title, description and fields.",
-	when = "Inside the Linear plugin only.",
-	props = { ["c"] = "what every view of the Linear app is given" },
+	when = "Inside the `issues-*` components and the plugins that use them.",
+	props = { ["c"] = "what every view of an issue app is given: components/issues-page" },
 	styles = {
-		[".linear-draft"] = { gap = 8, padding = 12, radius = 10, background = "card", border = "all", border_color = "#5e6ad2" },
-		[".linear-draft-input"] = { background = "#00000000", border = "none", shadow = "none", padding = 0 },
+		[".issues-draft"] = { gap = 8, padding = 12, radius = 10, background = "card", border = "all" },
+		[".issues-draft-input"] = { background = "#00000000", border = "none", shadow = "none", padding = 0 },
 	},
 	example = {},
 
@@ -38,13 +38,13 @@ return component {
 		end
 		table.insert(boxes, (fields.due_control(c, made, fields.NEW)))
 		return ui.column {
-			class = "linear-draft", shrink = false,
+			class = "issues-draft", shrink = false, style = { border_color = c.service.color } :: any,
 			ui.input {
-				id = "linear-draft-title", class = "linear-draft-input", value = made.title, placeholder = "What needs doing?", focus = true, disabled = sent,
+				id = "issues-draft-title", class = "issues-draft-input", value = made.title, placeholder = "What needs doing?", focus = true, disabled = sent,
 				change = "draft-title", submit = "create", keys = { escape = "discard" },
 			},
 			ui.input {
-				id = "linear-draft-text", class = "linear-draft-input", value = made.text, placeholder = "Add a description…",
+				id = "issues-draft-text", class = "issues-draft-input", value = made.text, placeholder = "Add a description…",
 				multiline = true, rows = 2, max_rows = 8, disabled = sent, change = "draft-text", submit = "create", keys = { escape = "discard" },
 			},
 			ui.row(boxes),

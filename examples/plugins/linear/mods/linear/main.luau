@@ -6,13 +6,13 @@
 -- The shell mounts it as `linear#shown`; `linear` itself draws nothing, and is
 -- the one agents ask, so it hands their calls on to the one shown.
 
-local linear_fields = use "linear-fields"
+local issues_fields = use "issues-fields"
+local issues_rows = use "issues-rows"
 local linear_here = use "linear-here"
 local linear_page = use "linear-page"
-local linear_rows = use "linear-rows"
 local linear_work = use "linear-work"
-local fields: any = linear_fields {}
-local rows: any = linear_rows {}
+local fields: any = issues_fields {}
+local rows: any = issues_rows {}
 local worker: any = linear_work {}
 
 type State = any
