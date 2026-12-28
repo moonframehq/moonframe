@@ -94,7 +94,7 @@ return component {
 		accounts = { services = { { id = "fastmail", name = "Fastmail", icon = "mail", about = "Read your mail", methods = { { kind = "token" } }, auth = { status = "signed_out" } } } },
 		mcp = {
 			available = true,
-			presets = { { id = "linear", name = "Linear", kind = "http", target = "https://mcp.linear.app", added = false } },
+			presets = { { id = "linear", name = "Linear", kind = "http", target = "https://mcp.linear.app", icon = "square-kanban", about = "Find, create and update issues and projects", added = false } },
 			imports = { { id = "codex-computer-use", name = "computer-use", kind = "command", target = "SkyComputerUseClient", source = "Codex" } },
 		},
 	},
@@ -180,9 +180,10 @@ return component {
 			table.insert(services, account_row { name = "Telegram", icon = "send", about = TELEGRAM, auth = { status = "signed_out" }, connect = "Connect", msg = { setup = true } })
 		end
 		for _, preset in mcp.presets or {} do
-			if not preset.added and matches(state, preset.name, preset.target) then
-				local about = if preset.needs then `Needs {preset.needs}` else preset.target
-				table.insert(services, server(preset, state, about, if preset.kind == "http" then "globe" else "terminal", { add = preset.id }))
+			if not preset.added and matches(state, preset.name, preset.target, preset.about) then
+				local about = if preset.needs then `Needs {preset.needs}` else preset.about or preset.target
+				local icon = preset.icon or if preset.kind == "http" then "globe" else "terminal"
+				table.insert(services, server(preset, state, about, icon, { add = preset.id }))
 			end
 		end
 		local searched = string.match(state.query, "%S") ~= nil

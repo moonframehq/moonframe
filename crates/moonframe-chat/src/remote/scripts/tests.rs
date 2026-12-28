@@ -5,10 +5,15 @@ use {
 
 /// Runs `script` as the other computer would, with `home` as its home.
 fn run(home: &Path, script: &str) -> (Option<i32>, String) {
+    run_with("/usr/bin:/bin", home, script)
+}
+
+/// The same, with only the programs in the folders of `path`.
+fn run_with(path: &str, home: &Path, script: &str) -> (Option<i32>, String) {
     let output = Command::new("/bin/sh")
         .args(["-c", script])
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", path)
         .env("HOME", home)
         .output()
         .unwrap();
@@ -72,8 +77,11 @@ fn a_computer_without_the_program_says_so() {
     if installed {
         return;
     }
+    // Nor from a package, in `/usr/bin`: no programs at all.
+    let none = tempfile::tempdir().unwrap();
+    let path = none.path().to_str().unwrap();
     for script in [probe(), agents(), multiplex(), start] {
-        assert_eq!(run(home.path(), &script).0, Some(NO_PROGRAM));
+        assert_eq!(run_with(path, home.path(), &script).0, Some(NO_PROGRAM));
     }
     assert!(
         !home.path().join(".local").exists(),

@@ -4,6 +4,7 @@
 // keep-sorted start
 mod frames;
 mod made;
+mod repositories;
 mod rivals;
 mod unasked;
 // keep-sorted end
