@@ -44,6 +44,7 @@ members = [
   "crates/moonframe-history",
   "crates/moonframe-html",
   "crates/moonframe-html-view",
+  "crates/moonframe-http",
   "crates/moonframe-http-cache",
   "crates/moonframe-libtorrent",
   "crates/moonframe-location",
@@ -220,6 +221,7 @@ moonframe-git         = { path = "crates/moonframe-git" }
 moonframe-history     = { path = "crates/moonframe-history" }
 moonframe-html        = { path = "crates/moonframe-html" }
 moonframe-html-view   = { path = "crates/moonframe-html-view" }
+moonframe-http        = { path = "crates/moonframe-http" }
 moonframe-http-cache  = { path = "crates/moonframe-http-cache" }
 moonframe-location    = { path = "crates/moonframe-location" }
 moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }

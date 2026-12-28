@@ -9001,6 +9001,7 @@ dependencies = [
  "getrandom 0.4.3",
  "moonframe-connections",
  "moonframe-core",
+ "moonframe-http",
  "moonframe-http-cache",
  "moonframe-providers",
  "secrecy",
@@ -9008,7 +9009,6 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "tracing",
- "ureq",
 ]
 
 [[package]]
@@ -9423,9 +9423,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-http"
+version = "1.11.0"
+dependencies = [
+ "secrecy",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "moonframe-http-cache"
 version = "1.11.0"
 dependencies = [
+ "moonframe-http",
  "serde",
  "serde_json",
  "sha2 0.11.1",

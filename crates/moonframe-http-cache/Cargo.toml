@@ -1,5 +1,5 @@
 [package]
-description            = "Answers to HTTP GET requests, kept on disk and checked with their ETag, so that windows can ask often"
+description            = "A layer of moonframe-http that keeps answers on disk and checks them with their ETag, so that windows can ask often"
 edition.workspace      = true
 license.workspace      = true
 name                   = "moonframe-http-cache"
@@ -12,8 +12,9 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
-serde      = { workspace = true }
-serde_json = { workspace = true }
-sha2       = { workspace = true }
-tempfile   = { workspace = true }
-tracing    = { workspace = true }
+moonframe-http.workspace = true
+serde                    = { workspace = true }
+serde_json               = { workspace = true }
+sha2                     = { workspace = true }
+tempfile                 = { workspace = true }
+tracing                  = { workspace = true }

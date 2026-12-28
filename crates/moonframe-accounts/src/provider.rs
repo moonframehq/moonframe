@@ -22,12 +22,13 @@ use {
         work::{Spawn, thread},
     },
     crate::{
-        fetch::{Answer, Fetch, network},
+        fetch::{Answer, Fetch, https, over},
         keep::{Keep, Record, Secrets, hex},
         service::{ALL, Call, Method, Need, Service, find},
     },
     moonframe_connections::{Act, Added, Connection, shared},
     moonframe_core::{Data, chat_window},
+    moonframe_http::{Auth, Client, Pace, Signed, Transport, Vault},
     moonframe_http_cache::{Cache, Disk},
     moonframe_providers::{
         Handle, Mods, Native, Origin, from_json, mcp::socket::Listening, to_json,
@@ -57,7 +58,7 @@ pub(crate) const MAX_SHOWN: usize = 20_000;
 
 pub fn native() -> Box<dyn Native> {
     agents::starting(true);
-    let mut accounts = Accounts::new(network(), None);
+    let mut accounts = Accounts::new(https(), None);
     accounts.answers_at = Disk::default_root();
     Box::new(accounts)
 }
@@ -162,9 +163,22 @@ struct Standing {
     /// Counts the tokens it had: an answer to an earlier one says nothing
     /// of this one.
     epoch: u64,
+    /// Its token in the client's vault, once a request needed it.
+    signed: Option<Arc<Signed>>,
+}
+
+impl Standing {
+    /// Its account is another one now, or none.
+    fn renew(&mut self) {
+        self.epoch += 1;
+        self.signed = None;
+    }
 }
 
 pub(crate) struct Accounts {
+    /// What requests go through: its layers, then the token, then the network.
+    pub(crate) client: Arc<Client>,
+    vault: Vault,
     fetch: Fetch,
     /// Where answers to reads are kept, once it starts; `None` keeps none.
     pub(crate) answers_at: Option<PathBuf>,
@@ -207,10 +221,15 @@ pub(crate) struct Accounts {
 
 impl Accounts {
     /// `keep` stands in for the provider's own secrets.
-    pub(crate) fn new(fetch: Fetch, keep: Option<Box<dyn Keep>>) -> Self {
+    pub(crate) fn new(transport: impl Transport + 'static, keep: Option<Box<dyn Keep>>) -> Self {
+        let vault = Vault::default();
+        let client = Arc::new(Client::signed(transport, Auth::new(vault.clone())));
+        client.push("pace", Pace::default());
         let (sender, events) = channel();
         Self {
-            fetch,
+            fetch: over(client.clone()),
+            client,
+            vault,
             answers_at: None,
             answers: None,
             keep,
@@ -249,6 +268,9 @@ impl Accounts {
         match Record::load(keep.as_ref()) {
             Ok(record) => {
                 let secret = std::mem::replace(&mut self.record, record).secret;
+                for standing in self.standing.values_mut() {
+                    standing.signed = None;
+                }
                 if self.record.secret.is_empty() {
                     self.record.secret = secret;
                 }
@@ -445,7 +467,7 @@ impl Accounts {
         call: Call,
         asker: Asker,
     ) {
-        let Some(account) = self.record.accounts.get(service.id) else {
+        let Some((by, signed)) = self.lend(service, &call) else {
             Self::answer(
                 host,
                 asker,
@@ -453,8 +475,6 @@ impl Accounts {
             );
             return;
         };
-        let token = account.token.clone();
-        let reads = self.reads(service, &call, &token);
         let sent = Sent {
             party: party.to_owned(),
             service,
@@ -463,7 +483,9 @@ impl Accounts {
         };
         *self.busy.entry(party.to_owned()).or_default() += 1;
         self.spawn(host, move |fetch| {
-            let result = reads.make(fetch, service, &call, &token);
+            let result = fetch(service, &call, &by);
+            // Its token stays until the request is over, also once signed out.
+            drop(signed);
             Event::Fetched {
                 sent,
                 asker,
@@ -613,7 +635,7 @@ impl Accounts {
                     self.record.accounts.remove(service.id);
                     self.keep_or_warn();
                     let standing = self.standing(service);
-                    standing.epoch += 1;
+                    standing.renew();
                     standing.expired = true;
                     self.forget_answers(service);
                 }

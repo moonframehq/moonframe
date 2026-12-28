@@ -1,0 +1,17 @@
+[package]
+description            = "An HTTP client made of layers: each sees a request on its way out and its answer on the way back, and the token goes in last"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-http"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+secrecy.workspace   = true
+thiserror.workspace = true
+ureq.workspace      = true

@@ -1,96 +1,116 @@
-//! One request to a service: a deadline, a size cap, no redirects (a token
-//! must not travel to another host), and errors that never carry a token.
+//! One request to a service, through the app's HTTP client and its layers
+//! (`moonframe-http`): the token goes in last, where neither they nor an
+//! error can tell it.
 
 use {
     crate::service::{Call, Method, Sends, Service},
-    moonframe_http_cache::Known,
-    secrecy::{ExposeSecret as _, SecretString},
+    moonframe_http::{
+        Account, Client, Credential, Error, HeaderName, HeaderValue, Limits, Method as Verb,
+        Request, Transport, header, network,
+    },
+    moonframe_http_cache::Scope,
+    secrecy::SecretString,
     serde_json::Value,
     std::{sync::Arc, time::Duration},
 };
 
-/// The largest answer read.
-const LIMIT: u64 = 1024 * 1024;
+const LIMITS: Limits = Limits {
+    connect: Duration::from_secs(10),
+    total: Duration::from_secs(120),
+    answer: 1024 * 1024,
+};
 
-pub(crate) use moonframe_http_cache::Reply as Answer;
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Answer {
+    pub(crate) status: u16,
+    pub(crate) body: Value,
+    /// Its `ETag`: two answers with the same one are the same.
+    pub(crate) tag: Option<String>,
+}
 
-/// Makes a request, waiting for it: the network, or a test's stand-in. A
-/// `GET` that comes with what is known of its answer may bring a 304.
-pub(crate) type Fetch =
-    Arc<dyn Fn(&Service, &Call, &SecretString, &Known) -> Result<Answer, String> + Send + Sync>;
+/// Whose request it is.
+pub(crate) struct As {
+    pub(crate) account: Account,
+    /// Whose answers it brings, to have them kept.
+    pub(crate) scope: Option<Scope>,
+}
 
-pub(crate) fn network() -> Fetch {
-    let agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_global(Some(Duration::from_secs(120)))
-        .https_only(true)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .user_agent("Moonframe")
-        .build()
-        .new_agent();
-    Arc::new(move |service, call, token, known| {
-        let url = format!("{}{}", service.origin, call.path);
-        let (header, value) = match service.sends {
-            Sends::Bearer => ("Authorization", format!("Bearer {}", token.expose_secret())),
-            Sends::XApiKey => ("x-api-key", token.expose_secret().to_owned()),
-        };
-        let sent = if call.method != Method::Get {
-            let request = if call.method == Method::Put {
-                agent.put(&url)
-            } else {
-                agent.post(&url)
-            };
-            let mut request = request
-                .header(header, value)
-                .header("Accept", "application/json")
-                .header("Content-Type", "application/json");
-            if service.sends == Sends::XApiKey {
-                request = request.header("anthropic-version", "2023-06-01");
-            }
-            request.send(call.body.as_ref().unwrap_or(&Value::Null).to_string())
-        } else {
-            let mut request = agent
-                .get(&url)
-                .header(header, value)
-                .header("Accept", "application/json");
-            if service.sends == Sends::XApiKey {
-                request = request.header("anthropic-version", "2023-06-01");
-            }
-            if let Some(etag) = &known.etag {
-                request = request.header("If-None-Match", etag);
-            }
-            if let Some(modified) = &known.modified {
-                request = request.header("If-Modified-Since", modified);
-            }
-            request.call()
-        };
-        let mut response =
-            sent.map_err(|error| format!("cannot reach {}: {error}", service.name))?;
-        let status = response.status().as_u16();
-        let header = |name: &str| {
-            let value = response.headers().get(name)?.to_str().ok()?;
-            Some(value.to_owned())
-        };
-        let stores = header("cache-control")
-            .is_none_or(|control| !control.to_ascii_lowercase().contains("no-store"));
-        let known = Known {
-            etag: header("etag"),
-            modified: header("last-modified"),
-        };
-        let text = response
-            .body_mut()
-            .with_config()
-            .limit(LIMIT)
-            .read_to_string()
-            .map_err(|error| format!("{}'s answer: {error}; ask for less", service.name))?;
-        let body = serde_json::from_str(&text)
-            .unwrap_or_else(|_| Value::String(text.chars().take(500).collect()));
-        Ok(Answer {
-            status,
-            body,
-            known,
-            stores,
-        })
+/// Makes a request, waiting for it.
+pub(crate) type Fetch = Arc<dyn Fn(&Service, &Call, &As) -> Result<Answer, String> + Send + Sync>;
+
+pub(crate) fn https() -> impl Transport + 'static {
+    network("Moonframe", LIMITS)
+}
+
+pub(crate) fn over(client: Arc<Client>) -> Fetch {
+    Arc::new(move |service, call, by| {
+        let response = client
+            .send(request(service, call, by))
+            .map_err(|error| told(service, &error))?;
+        Ok(answer(response))
     })
+}
+
+pub(crate) fn credential(service: &Service, token: SecretString) -> Credential {
+    let (header, prefix) = match service.sends {
+        Sends::Bearer => (header::AUTHORIZATION, "Bearer "),
+        Sends::XApiKey => (HeaderName::from_static("x-api-key"), ""),
+    };
+    Credential {
+        origin: service.origin.to_owned(),
+        header,
+        prefix,
+        token,
+    }
+}
+
+pub(crate) fn request(service: &Service, call: &Call, by: &As) -> Request {
+    let verb = match call.method {
+        Method::Get => Verb::GET,
+        Method::Post => Verb::POST,
+        Method::Put => Verb::PUT,
+    };
+    let mut request = Request::new(verb, format!("{}{}", service.origin, call.path));
+    let json = HeaderValue::from_static("application/json");
+    request.headers.insert(header::ACCEPT, json.clone());
+    if call.method != Method::Get {
+        request.headers.insert(header::CONTENT_TYPE, json);
+        let body = call.body.as_ref().unwrap_or(&Value::Null);
+        request.body = body.to_string().into_bytes();
+    }
+    if service.sends == Sends::XApiKey {
+        let version = HeaderValue::from_static("2023-06-01");
+        request.headers.insert("anthropic-version", version);
+    }
+    request.extensions.insert(by.account);
+    if let Some(scope) = &by.scope {
+        request.extensions.insert(scope.clone());
+    }
+    request
+}
+
+pub(crate) fn answer(response: moonframe_http::Response) -> Answer {
+    let tag = response.header("etag").map(str::to_owned);
+    let body = serde_json::from_slice(&response.body).unwrap_or_else(|_| {
+        let text = String::from_utf8_lossy(&response.body);
+        Value::String(text.chars().take(500).collect())
+    });
+    Answer {
+        status: response.status,
+        body,
+        tag,
+    }
+}
+
+fn told(service: &Service, error: &Error) -> String {
+    let name = service.name;
+    match error {
+        Error::Limited(wait) => format!(
+            "{name} was asked too often; ask again in {} s",
+            wait.as_secs().max(1)
+        ),
+        Error::Network(why) => format!("cannot reach {name}: {why}"),
+        Error::Refused(why) => format!("{name}: {why}"),
+        Error::TooLarge => format!("{name}'s answer is too large; ask for less"),
+    }
 }

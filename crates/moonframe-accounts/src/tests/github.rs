@@ -3,8 +3,9 @@
 
 use {
     super::*,
-    crate::fetch::network,
-    moonframe_http_cache::{Bounds, Cache, Call as Asked, Disk},
+    crate::fetch::{As, credential, https, over, request},
+    moonframe_http::{Auth, Client, Next, Pace, Vault},
+    moonframe_http_cache::{Bounds, Cache, Disk, Scope},
     std::path::PathBuf,
 };
 
@@ -102,6 +103,52 @@ fn signing_out_or_in_drops_what_was_stored() {
     rig.ask("c", false);
     rig.github("third", "ghp_a-third");
     assert!(rig.kept().is_empty());
+}
+
+#[test]
+fn asked_too_often_it_is_left_alone_and_what_is_stored_stays() {
+    let mut rig = rig();
+    *rig.net.etag.lock().unwrap() = Some("\"one\"".to_owned());
+    rig.github("token", "ghp_a-token");
+    assert_eq!(rig.ask("a", false)["ok"], true);
+    *rig.net.etag.lock().unwrap() = Some("\"two\"".to_owned());
+    *rig.net.status.lock().unwrap() = 429;
+    let calls = rig.net.calls.lock().unwrap().len();
+    for id in ["b", "c"] {
+        let reply = rig.ask(id, false);
+        let error = reply["error"].as_str().unwrap();
+        assert!(error.starts_with("GitHub was asked too often"), "{error}");
+    }
+    // The second never left.
+    assert_eq!(rig.net.calls.lock().unwrap().len(), calls + 1);
+    assert_eq!(rig.ask("d", true)["ok"], true);
+    // Another account is not held back by it.
+    *rig.net.status.lock().unwrap() = 200;
+    rig.github("again", "ghp_another");
+    assert_eq!(rig.ask("e", false)["ok"], true);
+}
+
+#[test]
+fn a_layer_added_while_it_runs_sees_requests_without_their_token() {
+    let mut rig = rig();
+    rig.github("token", "ghp_a-token");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let on = seen.clone();
+    rig.accounts
+        .client
+        .push("log", move |request: Request, next: Next<'_>| {
+            on.lock().unwrap().push(format!("{request:?}"));
+            next.run(request)
+        });
+    assert_eq!(rig.ask("a", false)["ok"], true);
+    rig.accounts.client.remove("log");
+    assert_eq!(rig.ask("b", false)["ok"], true);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].contains(PULLS), "{}", seen[0]);
+    assert!(!seen[0].contains("ghp_"), "{}", seen[0]);
+    let calls = rig.net.calls.lock().unwrap();
+    assert_eq!(calls.last().unwrap().1, "ghp_a-token");
 }
 
 #[test]
@@ -215,9 +262,24 @@ fn github_reads_by_queries_and_names_what_it_changes() {
 #[ignore = "needs the network and GITHUB_TOKEN"]
 fn live_github_sends_an_unchanged_answer_once() {
     let token = SecretString::from(std::env::var("GITHUB_TOKEN").unwrap());
-    let (fetch, github) = (network(), find("github").unwrap());
+    let github = find("github").unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let cache = Cache::new(Disk::open(dir.path().join("http"), Bounds::default()).unwrap());
+    let disk = Disk::open(dir.path().join("http"), Bounds::default()).unwrap();
+    let cache = Arc::new(Cache::new(disk));
+    let vault = Vault::default();
+    let client = Arc::new(Client::signed(https(), Auth::new(vault.clone())));
+    client.push("cache", cache.clone());
+    client.push("pace", Pace::default());
+    // Nearest the network, it sees what GitHub itself answers.
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let seen = sent.clone();
+    client.push("log", move |request: Request, next: Next<'_>| {
+        assert!(!request.headers.contains_key(header::AUTHORIZATION));
+        let response = next.run(request)?;
+        seen.lock().unwrap().push(response.status);
+        Ok(response)
+    });
+    let fetch = over(client);
     // A release list hardly changes while this runs.
     let call = Call {
         method: Method::Get,
@@ -225,30 +287,32 @@ fn live_github_sends_an_unchanged_answer_once() {
         body: None,
     };
     assert_eq!(github.need(&call), Ok(Need::Read));
-    let asked = Asked {
-        server: "github",
-        revision: "live",
-        address: &call.path,
-        generation: 0,
+    let signed = vault.keep(credential(github, token));
+    let by = As {
+        account: signed.account(),
+        scope: Some(Scope {
+            server: "github".to_owned(),
+            revision: "live".to_owned(),
+            generation: cache.generation(),
+            changes: false,
+        }),
     };
     let ask = || {
-        let (started, mut status) = (Instant::now(), 0);
-        let got = cache.get(&asked, |known| {
-            let answer = fetch(github, &call, &token, known)?;
-            status = answer.status;
-            Ok(answer)
-        });
-        (got.unwrap(), status, started.elapsed())
+        let started = Instant::now();
+        let answer = fetch(github, &call, &by).unwrap();
+        println!(
+            "GitHub answered {:?} in {:?}",
+            sent.lock().unwrap().last(),
+            started.elapsed()
+        );
+        answer
     };
-    let (first, sent, took) = ask();
-    println!("GitHub answered {sent} in {took:?}");
-    let (again, unchanged, took) = ask();
-    println!("then {unchanged} in {took:?}");
+    let (first, again) = (ask(), ask());
     let started = Instant::now();
-    let (stored, _) = cache.stored(&asked).unwrap();
+    let (stored, _) = cache.stored(&request(github, &call, &by)).unwrap();
     println!("the disk alone: {:?}", started.elapsed());
-    assert_eq!((sent, unchanged), (200, 304));
+    assert_eq!(*sent.lock().unwrap(), [200, 304]);
     assert_eq!(first, again);
-    assert_eq!(first, stored);
+    assert_eq!(first, crate::fetch::answer(stored));
     assert!(first.body.as_array().is_some_and(|all| all.len() == 5));
 }

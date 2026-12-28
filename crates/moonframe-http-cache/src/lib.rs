@@ -1,37 +1,38 @@
-//! Answers to HTTP `GET` requests, kept on disk so that windows can ask the
-//! same thing often: the server is asked every time, but sends an answer again
-//! only when it changed.
+//! A layer of `moonframe-http` that keeps answers to `GET` requests on disk,
+//! so that windows can ask the same thing often: the server is asked every
+//! time, but sends an answer again only when it changed.
 //!
-//! - [`Cache::get`] sends what it knows of the stored answer (its `ETag`, its
+//! - It sends what it knows of the stored answer (its `ETag`, its
 //!   `Last-Modified`) with the request. A `304 Not Modified` has no body: the
 //!   stored answer is the answer. No time is guessed at which one goes stale.
 //! - [`Cache::stored`] is what is stored, without asking: to draw at once
-//!   while a `get` runs, or offline.
+//!   while the request runs, or offline.
 //! - Identical requests at the same time share one.
 //!
-//! Only a request that changes nothing may go through `get`. An answer without
-//! an `ETag` or a `Last-Modified` cannot be checked, and is not stored.
+//! Only a request with a [`Scope`] among its extensions goes through it, which
+//! says whose answers those are. One without an `ETag` or a `Last-Modified`
+//! cannot be checked, and is not stored; nor is one that says `no-store`.
 //!
 //! Where answers are kept is a [`Store`]; [`Disk`] is the one apps use. No
 //! answer stays in memory once its readers have it.
 //!
-//! This crate makes no request itself: its caller does, with the headers it is
-//! given. Every call may wait on the disk or the server: never make one on the
-//! main thread.
+//! Every call may wait on the disk or the server: never make one on the main
+//! thread.
 
 // keep-sorted start
 mod cache;
 mod call;
 mod disk;
 mod flight;
+mod kept;
 // keep-sorted end
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
 pub use {
-    cache::{Cache, Known, Reply},
-    call::{Call, Key},
+    cache::{Cache, Scope},
+    call::Key,
     disk::{Bounds, Disk},
 };
 
