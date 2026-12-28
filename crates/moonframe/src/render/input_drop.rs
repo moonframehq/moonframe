@@ -80,30 +80,19 @@ impl FieldDrop {
                 }
                 let at = landing(&editor, &input, window.mouse_position(), cx);
                 editor.focus_at(at, window, cx);
-                // A slow drive can hold up finding them, so that is done off
-                // this thread, and the mod told once they are its to show.
-                let paths = paths.to_vec();
-                let found = cx.background_spawn(async move {
-                    let real = super::images::find_grants(&paths);
-                    (paths, real)
-                });
-                let (msg, editor, sender) = (msg.clone(), editor.clone(), sender.clone());
-                let (input, before) = (input.clone(), editor.value(cx));
+                let msg = Input::drop_message(&msg, &editor.value(cx), at, paths);
+                sender.send(msg, window, cx);
+                // The mod may show them once they are found, which a slow
+                // drive can hold up: off this thread, as the drop itself
+                // must not wait. What is typed or sent next comes after it.
+                let (owner, paths) = (sender.owner.clone(), paths.to_vec());
+                let found = cx.background_spawn(async move { super::images::find_grants(&paths) });
                 window
                     .spawn(cx, async move |cx| {
-                        let (paths, real) = found.await;
-                        let _ = cx.update(|window, cx| {
-                            super::images::grant_resolved(&sender.owner, real);
-                            // Where the caret is by then: the text may have
-                            // been typed in since, and its marks with it.
-                            let text = editor.value(cx);
-                            let mut at = editor.selection(cx).end;
-                            if text == before {
-                                at = input.drop_offset(&text, at);
-                            }
-                            editor.select(at..at, cx);
-                            let msg = Input::drop_message(&msg, &text, at, &paths);
-                            sender.send(msg, window, cx);
+                        let real = found.await;
+                        let _ = cx.update(|window, _| {
+                            super::images::grant_resolved(&owner, real);
+                            window.refresh();
                         });
                     })
                     .detach();

@@ -3462,7 +3462,8 @@ export type InputProps = {
 	-- caret shows where while they are over it. The field takes the drop, not
 	-- a row or column around it, and a drop inside one of its `marks` goes to
 	-- the nearer edge of it. Answer with `app:edit { field, insert }` to
-	-- write there. GPUI only for now.
+	-- write there. The mod's `ui.image` may show them once they are found on
+	-- the disk, which can be after the message. GPUI only for now.
 	drop: Data,
 	width: number?,
 	grow: boolean?,

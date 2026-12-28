@@ -105,6 +105,20 @@ fn files_dropped_in_the_text_say_where_and_one_edit_writes_there(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_dropped_file_is_the_mods_to_show(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("sun.png");
+    std::fs::write(&file, "").unwrap();
+    let real = file.canonicalize().unwrap();
+    let mut window = open(cx, FIELD);
+    assert!(!crate::render::images::is_granted("shell", &real));
+    let at = place(&mut window, "shell", "draft", 4);
+    drop_at(&mut window, at, &[file.to_str().unwrap()]);
+    assert!(crate::render::images::is_granted("shell", &real));
+    assert!(!crate::render::images::is_granted("other", &real));
+}
+
+#[gpui_kit::test]
 fn files_dropped_beside_the_field_go_to_what_is_around_it(cx: &mut TestAppContext) {
     let mut window = open(cx, FIELD);
     let at = window.bounds("clear").center();
