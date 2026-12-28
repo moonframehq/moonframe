@@ -250,10 +250,8 @@ local function listed_above(): { [string]: boolean }
 			listed[row.id] = true
 		end
 	end
-	if found.said_count > #found.said or found.titled_count > #found.titled then
-		for _, id in search.ids do
-			listed[id] = true
-		end
+	for _, id in found.unlisted do
+		listed[id] = true
 	end
 	return listed
 end

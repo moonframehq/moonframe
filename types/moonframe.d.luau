@@ -3267,6 +3267,8 @@ export type AgentMapNow = {
 		titled_count: number,
 		said: { AgentMapRow },
 		said_count: number,
+		-- The ids of those counted that are in neither list, which are cut short.
+		unlisted: { string },
 	}?,
 }
 

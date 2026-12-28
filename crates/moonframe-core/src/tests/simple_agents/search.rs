@@ -27,7 +27,8 @@ fn told(detail: Data) -> Data {
             "said",
             Data::List(vec![row("past:claude:two", "Read the links", false)]),
         ),
-        ("said_count", Data::Integer(1)),
+        ("said_count", Data::Integer(2)),
+        ("unlisted", Data::List(vec!["past:claude:three".into()])),
     ]);
     let Data::Map(mut fields) = now(detail).get("now").unwrap().clone() else {
         panic!("no map");
@@ -212,13 +213,20 @@ fn what_is_listed_takes_no_place_among_the_older_chats() {
     let (_dir, mut ws) = searching("index");
     let id = asked(&mut ws, "past").get("id").unwrap().clone();
     ws.send(MAP, MAP, told(Data::Nil));
+    // The days it looks in go back a little further than the map's.
+    for session in ["two", "three", "early"] {
+        ws.send(MAP, MAP, answer(&id, session, "Read the links", false));
+    }
     ws.send(MAP, MAP, answer(&id, "two", "Read the links", true));
     tell(&mut ws, MAP, &[("older", true.into())]);
     let id = asked(&mut ws, "past").get("id").unwrap().clone();
     // As many as the list takes, all of them on the map.
-    for _ in 0..100 {
-        ws.send(MAP, MAP, answer(&id, "two", "Read the links", false));
+    for session in ["two", "three"].repeat(50) {
+        ws.send(MAP, MAP, answer(&id, session, "Read the links", false));
     }
+    // One found before that the map does not count is not lost.
+    ws.send(MAP, MAP, answer(&id, "early", "Sweep the yard", false));
+    assert!(drawn(&ws).contains("Sweep the yard"), "{}", drawn(&ws));
     assert!(ws.take_outbox().iter().all(|(to, ..)| to != "past"));
     ws.send(MAP, MAP, answer(&id, "old", "Sort the attic", true));
     assert!(drawn(&ws).contains("Sort the attic"), "{}", drawn(&ws));

@@ -339,11 +339,14 @@ fn now(now: &Now) -> Data {
         ])
     });
     let found = now.found.as_ref().map_or(Data::Nil, |found| {
+        let id = |agent: &usize| Data::String(now.board.agents[*agent].id.clone());
+        let unlisted = found.unlisted.iter().map(id);
         map([
             ("titled", rows(&found.titled)),
             ("titled_count", count(found.titled_count)),
             ("said", rows(&found.said)),
             ("said_count", count(found.said_count)),
+            ("unlisted", Data::List(unlisted.collect())),
         ])
     });
     map([

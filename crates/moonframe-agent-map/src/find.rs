@@ -37,6 +37,8 @@ pub struct Found {
     pub titled_count: usize,
     pub said: Vec<Row>,
     pub said_count: usize,
+    /// The sessions counted that have no place in either list.
+    pub unlisted: Vec<usize>,
 }
 
 impl Find {
@@ -95,13 +97,27 @@ impl Find {
                 Hit::Said => said.push(row),
             }
         }
+        let mut unlisted = Vec::new();
         Found {
             titled_count: titled.len(),
             said_count: said.len(),
-            titled: newest(titled, MOST_FOUND),
-            said: newest(said, MOST_FOUND),
+            titled: listed(titled, &mut unlisted),
+            said: listed(said, &mut unlisted),
+            unlisted,
         }
     }
+}
+
+/// The newest of `rows`, and which were left out.
+fn listed(rows: Vec<Row>, unlisted: &mut Vec<usize>) -> Vec<Row> {
+    if rows.len() <= MOST_FOUND {
+        return newest(rows, MOST_FOUND);
+    }
+    let all: Vec<usize> = rows.iter().map(|row| row.agent).collect();
+    let rows = newest(rows, MOST_FOUND);
+    let kept: HashSet<usize> = rows.iter().map(|row| row.agent).collect();
+    unlisted.extend(all.into_iter().filter(|agent| !kept.contains(agent)));
+    rows
 }
 
 #[cfg(test)]
@@ -144,6 +160,31 @@ mod tests {
         let both = find("trails draw", &[]).unwrap();
         assert_eq!(ids(&both.found(&board(), 0, 90, |_| true).titled), [0]);
         assert!(find("  ", &["c"]).is_none());
+    }
+
+    #[test]
+    fn it_tells_which_have_no_place_in_the_lists() {
+        // The last one there is the one that worked longest ago.
+        let agents: Vec<String> = (0..=MOST_FOUND)
+            .map(|index| {
+                let end = 1000 - index;
+                format!(r#"{{"id":"{index}","title":"Same","project":"p","runs":[[0,{end}]]}}"#)
+            })
+            .collect();
+        let board = format!(
+            r#"{{"from":0,"at":2000000,"agents":[{}]}}"#,
+            agents.join(",")
+        );
+        let board = Board::read(&board).unwrap();
+        let mut search = Find::new("same", []).unwrap();
+        search.look(&board);
+        let found = search.found(&board, 0, 2000, |_| true);
+        assert_eq!(found.titled.len(), MOST_FOUND);
+        assert_eq!(found.titled_count, MOST_FOUND + 1);
+        assert_eq!(found.unlisted, [MOST_FOUND]);
+        // One too old for the map is not counted, so it is not told either.
+        let found = search.found(&board, 1000 - MOST_FOUND as i64 + 1, 2000, |_| true);
+        assert_eq!((found.titled_count, found.unlisted), (MOST_FOUND, vec![]));
     }
 
     #[test]
