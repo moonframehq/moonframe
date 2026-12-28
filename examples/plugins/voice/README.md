@@ -51,8 +51,9 @@ To add another, see [`providers/voice/provider.toml`](providers/voice/provider.t
 
 Under **Your own servers**, **Find on This Computer** adds the speech servers
 already running, on ports 8000, 8080, 8880 and 5002. Or type an address: `https`,
-or one on this computer. If it wants a key, name the variable that has it in
-**Settings… → Environment**.
+or one on this computer. If it wants a key, put it in **Settings… → Environment**
+under a name that begins with `VOICE_`, and give that name. No other key is ever
+sent to a server you add.
 
 Voice asks the server which models and voices it has, and adds those that hear or
 read to the two lists. It works with:

@@ -149,7 +149,7 @@ local function servers_part(voice: any, state: State): any
 			gap = "small",
 			align = "center",
 			ui.input { id = "server-address", grow = true, value = address, placeholder = "localhost:8000 or https://…", change = { typed = "address" }, submit = { add = true } },
-			ui.input { id = "server-key", width = 190, value = state.key, placeholder = "Key's variable, if any", change = { typed = "key" }, submit = { add = true } },
+			ui.input { id = "server-key", width = 190, value = state.key, placeholder = "VOICE_… key, if any", change = { typed = "key" }, submit = { add = true } },
 			ui.button { "Add", small = true, variant = "outline", disabled = voice.finding == true or not typed, msg = { add = true } },
 		},
 	}

@@ -65,12 +65,26 @@ pub(super) struct Server {
     reads: Vec<Reads>,
 }
 
+/// Whether the variable `name` may go to a server the user added. Any address
+/// can be typed with it, so only one made for this: never the key of another
+/// service, nor another secret of the user's.
+fn for_a_server(name: &str) -> bool {
+    variable(name) && name.starts_with("VOICE_")
+}
+
 impl Server {
+    /// The variable with its key. The file it was kept in may have been edited.
+    fn variable(&self) -> Option<&str> {
+        self.key_env.as_deref().filter(|name| for_a_server(name))
+    }
+
     /// Asks the server at `address`, as the user typed it, what it has.
     pub(super) fn find(address: &str, key_env: Option<&str>) -> Result<Self, String> {
         let key_env = key_env.map(str::trim).filter(|name| !name.is_empty());
-        if key_env.is_some_and(|name| !variable(name)) {
-            return Err("The key is named by its variable, such as MY_SERVER_KEY".to_owned());
+        if key_env.is_some_and(|name| !for_a_server(name)) {
+            return Err(
+                "Name a variable that begins with VOICE_, such as VOICE_SERVER_KEY".to_owned(),
+            );
         }
         let found = match key_env {
             Some(name) => key(name).ok_or_else(|| format!("Set {name} in Environment first"))?,
@@ -257,7 +271,7 @@ impl Server {
                     Kind::Coqui => Arc::new(Coqui(base.clone())),
                     Kind::OpenAi => Arc::new(Service {
                         account: self.speech(reads),
-                        key_env: self.key_env.clone(),
+                        key_env: self.variable().map(str::to_owned),
                     }),
                 },
             })
@@ -374,7 +388,7 @@ struct Hears {
 
 impl Hears {
     fn key(&self) -> Result<ApiKey, String> {
-        let Some(name) = &self.server.key_env else {
+        let Some(name) = self.server.variable() else {
             return Ok(ApiKey::default());
         };
         key(name)

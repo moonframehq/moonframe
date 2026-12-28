@@ -196,3 +196,24 @@ fn what_is_no_speech_server_says_why() {
         "https://example.com/v1"
     );
 }
+
+#[test]
+fn only_a_key_made_for_it_goes_to_a_server() {
+    for name in ["HOME", "OPENAI_API_KEY", "voice_key", "VOICE_A B"] {
+        let refused = Server::find("https://example.com", Some(name)).unwrap_err();
+        assert!(refused.contains("VOICE_"), "{name}: {refused}");
+    }
+    let kept = |name: &str| -> Server {
+        let server = Server::new(
+            &Url::parse("https://example.com/v1").unwrap(),
+            Kind::OpenAi,
+            Vec::new(),
+        );
+        Server {
+            key_env: Some(name.to_owned()),
+            ..server
+        }
+    };
+    assert_eq!(kept("VOICE_KEY").variable(), Some("VOICE_KEY"));
+    assert_eq!(kept("OPENAI_API_KEY").variable(), None);
+}
