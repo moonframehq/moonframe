@@ -14,15 +14,18 @@
 -- (crates/moonframe-chat/src/interface.rs), picked in Settings. One that is
 -- not there gives way to the next, and at last to the icons.
 
+local chat_lookup = use "chat-lookup"
+local look: any = chat_lookup {}
+local entry = look.entry
+
 type Style = { id: string, title: string, about: string? }
 type Props = {
 	-- The shell's `app`; without it, as in a preview, it draws an empty row.
 	app: any,
-	-- The mod of the window or app that shows.
-	mod: string?,
-	-- The mods for which the user went back to their usual one.
-	usual: { [string]: boolean }?,
-	-- Changes that for `mod`, and returns nothing.
+	-- The shell's `state`, whose chat or app may bring one, and `usual`: the
+	-- mods for which the user went back to theirs. Without it, only theirs.
+	state: any?,
+	-- Changes `usual` for the one that shows, and returns nothing.
 	toggle: boolean?,
 }
 
@@ -38,6 +41,34 @@ local function props_of(kind: any): any
 	return if kind and type(kind.props) == "table" then kind.props else {}
 end
 
+-- The mod of the app, chat or saved UI that shows. None over Home and Earlier
+-- Chats, nor for what someone sent, an example or a chat on another computer.
+-- Without `app`, as in the shell's `update`, whatever is named is there.
+local function showing(app: any, state: any): string?
+	local service = (app and app.chat) or {}
+	local function there(mod: string?): boolean
+		return mod ~= nil and (app == nil or table.find(app.mods or {}, mod) ~= nil)
+	end
+	if there(state.app) then
+		return state.app
+	elseif state.home or state.history or entry(service.examples and service.examples.list, state.example) then
+		return nil
+	end
+	local copy = entry(service.copies, state.copy)
+	if copy and copy.window then
+		return nil
+	end
+	for _, chat in if state.current then state.chats else {} do
+		if chat.n == state.current then
+			local live = entry(service.chats, chat.chat)
+			local mod = `window-{chat.window}`
+			return if not (live and live.host) and there(mod) then mod else nil
+		end
+	end
+	local saved = copy == nil and (app == nil or entry(service.saved, state.opened) ~= nil)
+	return if saved and there(state.opened) then state.opened else nil
+end
+
 return component {
 	title = "Simple Navigation",
 	category = "Simple",
@@ -46,35 +77,33 @@ return component {
 	when = "Simple's shell and its page of Settings only.",
 	props = {
 		["app"] = "the caller's `app`",
-		["mod"] = "the mod of the window or app that shows, which may ask for one",
-		["usual"] = "the mods for which the user went back to their usual one",
-		["toggle"] = "changes `usual` for `mod` instead",
+		["state"] = "the shell's `state`: what shows, which may ask for one",
+		["toggle"] = "goes back to the user's usual one, or again to the one asked for, instead",
 	},
 	example = {},
 
 	build = function(props: Props): any
+		local app, state = props.app, props.state
+		local mod = if state then showing(app, state) else nil
 		if props.toggle then
-			if props.mod and props.usual then
-				props.usual[props.mod] = not props.usual[props.mod] or nil
+			if mod then
+				state.usual[mod] = not state.usual[mod] or nil
 			end
 			return ui.row {}
 		end
-		local app = props.app
 		if not app then
 			return ui.row {}
 		end
-		local kinds: { [string]: any } = {}
-		for _, kind in app.kinds or {} do
-			local name = string.match(kind.kind, "^mod:(.+)$")
-			if name then
-				kinds[name] = kind
-			end
+		-- This runs with each word of an answer, so it looks up only the mods
+		-- it needs, not every one there is.
+		local function kind_of(name: string): any
+			return look.kind_of(app, name)
 		end
 		local mods = app.mods or {}
 		local styles: { Style } = table.clone(STYLES)
 		local plugins = (app.regions and app.regions.navigation) or {}
 		for _, name in plugins do
-			local kind = kinds[name]
+			local kind = kind_of(name)
 			table.insert(styles, { id = name, title = if kind then kind.title else name, about = props_of(kind).about })
 		end
 
@@ -87,7 +116,7 @@ return component {
 			elseif type(id) ~= "string" or not table.find(mods, id) then
 				return nil
 			end
-			local own = props_of(kinds[id])
+			local own = props_of(kind_of(id))
 			if table.find(plugins, id) then
 				return { id = id, mod = id, width = math.clamp(tonumber(own.width) or WIDTH, LEAST, MOST) }
 			elseif string.match(id, "^window%-%d+$") and own.navigation == "own" then
@@ -99,12 +128,11 @@ return component {
 		local picked = app.chat and app.chat.interface and app.chat.interface.navigation
 		local usual = found(picked) or found "icons"
 		if usual.own then
-			local kind = kinds[usual.id]
+			local kind = kind_of(usual.id)
 			table.insert(styles, { id = usual.id, title = if kind then kind.title else usual.id, about = "Made in one of your chats." })
 		end
 
-		local mod = props.mod
-		local wanted = if mod then props_of(kinds[mod]).navigation else nil
+		local wanted = if mod then props_of(kind_of(mod)).navigation else nil
 		local asked: any = nil
 		if wanted == "own" then
 			asked = found(mod)
@@ -115,7 +143,7 @@ return component {
 		if asked and asked.id == usual.id then
 			asked = nil
 		end
-		local back = asked ~= nil and mod ~= nil and props.usual ~= nil and props.usual[mod] == true
+		local back = asked ~= nil and mod ~= nil and state.usual[mod] == true
 		return {
 			shown = if asked and not back then asked else usual,
 			usual = usual.id,

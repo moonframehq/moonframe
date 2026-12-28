@@ -61,6 +61,14 @@ fn open(ws: &mut Workspace) {
     sized(ws, 1100, 700);
 }
 
+/// The navigation agents are told shows.
+fn told(ws: &Workspace) -> String {
+    let look = ws.agent_offers().remove(0).tells.unwrap();
+    let navigation = look.get("navigation").expect("the navigation");
+    let shown = navigation.get("shown").and_then(Data::as_str);
+    shown.expect("one always shows").to_owned()
+}
+
 /// The mod the left side mounts, if one draws it.
 fn mounted(ws: &Workspace) -> Option<String> {
     ["window-7", PLUGIN]
@@ -121,6 +129,46 @@ fn a_chat_brings_its_own_only_while_it_shows_and_the_user_can_go_back() {
     ws.send(SHELL, SHELL, "new".into());
     fine(&ws);
     assert_eq!((mounted(&ws), has_rail(&ws)), (None, true));
+}
+
+#[test]
+fn agents_are_told_what_shows_over_the_list_of_chats() {
+    let (dir, mut ws) = simple(&["activity"]);
+    chats(&mut ws, None);
+    window(&dir, &mut ws, "navigation = 'own'");
+    open(&mut ws);
+    assert_eq!(told(&ws), "window-7");
+    // The list hides the chat, and with it what the chat brings.
+    ws.send(SHELL, SHELL, "history".into());
+    fine(&ws);
+    assert_eq!((mounted(&ws), has_rail(&ws)), (None, true));
+    assert_eq!(told(&ws), "icons");
+}
+
+#[test]
+fn a_saved_ui_brings_its_own_and_agents_are_told() {
+    let (dir, mut ws) = simple(&["activity"]);
+    let saved = Data::map([("id", "saved-1".into()), ("name", "Desk".into())]);
+    let service = Data::map([
+        ("available", true.into()),
+        ("saved", Data::List(vec![saved])),
+    ]);
+    ws.set_host("chat", service);
+    write(
+        &dir.path().join("user"),
+        "mods/saved-1/main.luau",
+        "return mod { tab = { title = 'Desk', props = { navigation = 'none' } },
+            view = function() return ui.text 'desk' end }",
+    );
+    ws.reload();
+    sized(&mut ws, 1100, 700);
+    let go = Data::map([("saved", "saved-1".into())]);
+    ws.send(SHELL, SHELL, Data::map([("go", go)]));
+    fine(&ws);
+    assert_eq!((has_rail(&ws), told(&ws).as_str()), (false, "none"));
+    ws.send(SHELL, SHELL, "usual-navigation".into());
+    fine(&ws);
+    assert_eq!((has_rail(&ws), told(&ws).as_str()), (true, "icons"));
 }
 
 #[test]

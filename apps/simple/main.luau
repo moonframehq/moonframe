@@ -209,7 +209,7 @@ local function tells(state: State, app: any): any
 	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved, opens_with = state.start }
 	local more: any = simple_told { app = app }
 	local shown = current(state)
-	local navigation: any = simple_navigation { app = app, usual = state.usual, mod = state.app or (shown and `window-{shown.window}`) }
+	local navigation: any = simple_navigation { app = app, state = state }
 	told.navigation = { usual = navigation.usual, shown = navigation.shown.id, styles = navigation.styles }
 	if shown then
 		local placed = state.placed[shown.chat]
@@ -497,8 +497,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.roomy = true
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "usual-navigation" then
-		local chat = current(state)
-		simple_navigation { toggle = true, usual = state.usual, mod = state.app or (if chat then `window-{chat.window}` else state.opened) }
+		simple_navigation { state = state, toggle = true }
 	elseif msg == "alone" then
 		state.alone = not state.alone
 	elseif msg == "show-chats" then
@@ -908,12 +907,7 @@ return mod<<State>> {
 		local apps: any = simple_apps { app = app, chats = all_chats(state, app), open = state.app }
 		-- A launcher has no room for it; its button makes some.
 		local launcher = empty and not opened and (app.window.height or CHAT.height) < 300
-		local wants = if state.app and apps.all[state.app] then state.app elseif home or state.history or received then nil else window_mod
-		-- Not again with each word of an answer.
-		local picked = service and service.interface and service.interface.navigation
-		local navigation: any = ui.memo("navigation", { app.kinds or false, app.mods or false, app.regions or false, picked or false, wants or false, state.usual[wants or ""] or false }, function(): any
-			return simple_navigation { app = app, usual = state.usual, mod = wants }
-		end)
+		local navigation: any = simple_navigation { app = app, state = state }
 		local left_side = navigation.shown
 		local framed = not launcher and (state.app ~= nil and apps.all[state.app] ~= nil or left_side.mod ~= nil or (left_side.id == "icons" and apps.any))
 		local rail = if framed then left_side.width else 0
