@@ -170,6 +170,11 @@ fn an_approved_schedule_reads_no_other_plugin_s_events() -> Result<()> {
     let late = s.call("grant", "", "schedule_propose", &plan("changed"))?;
 
     of(&s, "packages/bob/weather")?;
+    // Until it has an event here, there is none: not the other one's.
+    assert!(s.find("source", "event:weather/reading")?.is_none());
+    event(&s, 0, 0)?;
+    let source = s.get("source", "event:weather/reading")?;
+    assert_eq!(source["result"]["event"]["seq"], 0);
     event(&s, 2, NOW + 1)?;
     assert_eq!(s.decide(text(&late, "review_id"), true)?["status"], "stale");
     store::advance(&mut db, NOW + 60)?;

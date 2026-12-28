@@ -270,7 +270,7 @@ fn only_the_owner_publishes() {
         }
     }
     let names = engine.store.streams().unwrap();
-    assert!(names.iter().all(|stream| stream.name != "weather/x"));
+    assert!(!names.contains_key("weather/x"));
 }
 
 #[test]
@@ -422,9 +422,16 @@ fn a_mod_publishes_so_much_at_once() {
     assert_eq!(ask(&mut engine, "weather", publish, NOW + 1)["ok"], false);
 }
 
+/// Writes the mod `weather` in `folder`.
+fn put(folder: &Path) {
+    let folder = folder.join("mods/weather");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("main.luau"), "").unwrap();
+}
+
 /// Installs the plugin `id`, which brings the mod `weather`, alone.
 fn install(own: &Path, id: &str) {
-    std::fs::create_dir_all(own.join("packages").join(id).join("mods/weather")).unwrap();
+    put(&own.join("packages").join(id));
     let list = format!("[package.\"{id}\"]\nurl = \"https://{id}\"\n");
     std::fs::write(own.join("packages.toml"), list).unwrap();
 }
@@ -462,10 +469,23 @@ fn a_plugin_that_takes_the_name_of_a_removed_one_starts_anew() {
     install(&own, "github.com/bolette/weather");
     assert!(!offered(&engine).is_empty());
     // The user's own copy of a mod goes on where the plugin was.
-    std::fs::create_dir_all(own.join("mods/weather")).unwrap();
-    engine.settled.clear();
+    put(&own);
     assert_eq!(ask(&mut engine, "weather", publish, NOW)["again"], true);
+    // What is there is still the plugin's, until that copy adds to it.
+    assert_eq!(
+        offered(&engine),
+        from("packages/github.com/bolette/weather")
+    );
+    let more = json!({ "publish": "reading", "data": "mine" });
+    ask(&mut engine, "weather", more.clone(), NOW);
     assert_eq!(offered(&engine), from(""));
+    std::fs::remove_dir_all(own.join("mods")).unwrap();
+    assert_eq!(offered(&engine), from(""));
+    ask(&mut engine, "weather", more, NOW);
+    assert_eq!(
+        offered(&engine),
+        from("packages/github.com/bolette/weather")
+    );
 }
 
 /// A follower is told more than the data: what is on disk has to fit with it.
@@ -506,4 +526,20 @@ fn what_is_published_can_be_told() {
         now += 1;
     }
     assert!(heard > 0);
+}
+
+/// A package that is one mod is named after its folder, as the app does it.
+#[test]
+fn a_package_of_one_mod_is_known_by_the_mod_s_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("own");
+    let id = "github.com/ana/My.Weather";
+    let package = own.join("packages").join(id);
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("main.luau"), "").unwrap();
+    let list = format!("[package.\"{id}\"]\nurl = \"https://{id}\"\n");
+    std::fs::write(own.join("packages.toml"), list).unwrap();
+    let mut packages = Packages::new(Some(own));
+    assert!(packages.changed());
+    assert_eq!(packages.of("my-weather"), Some(format!("packages/{id}")));
 }

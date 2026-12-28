@@ -35,11 +35,10 @@ pub(super) fn permission(source: &str, package: &V) -> String {
     let Some(stream) = stream(source) else {
         return format!("Read {source}");
     };
-    let from = package.as_str().map(|package| format!(" ({package})"));
+    let from = package.as_str().unwrap_or("not an installed package");
     format!(
-        "Read the events {stream} of the plugin {}{}. Their contents are up to the plugin",
-        owner(stream),
-        from.unwrap_or_default()
+        "Read the events {stream} of the plugin {} ({from}). Their contents are up to the plugin",
+        owner(stream)
     )
 }
 
@@ -117,6 +116,10 @@ impl Store<'_> {
                 packages[stream] = json!(package);
             }
         }
+        let before = self.find("stream_list", "all")?.unwrap_or_default();
+        // The event kept here is the last package's: it goes with it.
+        let same =
+            |source: &String| stream(source).is_some_and(|s| before["packages"][s] == packages[s]);
         let list = json!({"streams":streams,"packages":packages});
         self.put("stream_list", "all", &list, None)?;
         let listed =
@@ -124,7 +127,7 @@ impl Store<'_> {
         for source in self.sources(
             "SELECT key FROM records WHERE scope=? AND kind='source' AND key LIKE 'event:%'",
         )? {
-            if !listed(&source) {
+            if !listed(&source) || !same(&source) {
                 self.withdraw(&source)?;
             }
         }

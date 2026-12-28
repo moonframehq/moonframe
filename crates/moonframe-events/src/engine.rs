@@ -5,7 +5,7 @@ use {
     crate::{
         Event, announce,
         packages::Packages,
-        store::{Next, Store},
+        store::{Next, Publisher, Store},
     },
     moonframe_core::chat_window,
     moonframe_providers::{Origin, from_json, owner},
@@ -177,8 +177,12 @@ impl Engine {
         };
         from_json(&telling(&event, 1, 1, 1)).map_err(|error| error.to_string())?;
         self.allow(owner, now)?;
-        self.settle(owner)?;
-        let published = (self.store).publish(owner, &event.stream, &text, key, now)?;
+        let package = self.settle(owner)?.unwrap_or_default();
+        let by = Publisher {
+            owner,
+            package: &package,
+        };
+        let published = (self.store).publish(by, &event.stream, &text, key, now)?;
         if !published.again {
             for one in (self.live.iter_mut()).filter(|one| one.stream == event.stream) {
                 one.look.get_or_insert(0);
@@ -276,19 +280,22 @@ impl Engine {
     }
 
     /// Sees that what is kept under the name `owner` is of the package it
-    /// comes from now.
-    fn settle(&mut self, owner: &str) -> Result<(), String> {
+    /// comes from now, and gives that package: none for a mod of the app's or
+    /// the user's own.
+    fn settle(&mut self, owner: &str) -> Result<Option<String>, String> {
         if self.packages.changed() {
             self.settled.clear();
         }
+        // The user may put a mod of their own in its place at any time.
+        let package = self.packages.of(owner);
         if self.settled.contains(owner) {
-            return Ok(());
+            return Ok(package);
         }
-        if let Some(package) = self.packages.of(owner) {
-            self.store.settle(owner, &package)?;
+        if let Some(package) = &package {
+            self.store.settle(owner, package)?;
+            self.settled.insert(owner.to_owned());
         }
-        self.settled.insert(owner.to_owned());
-        Ok(())
+        Ok(package)
     }
 
     /// What the followers are to be told at `now`, and when to look again.

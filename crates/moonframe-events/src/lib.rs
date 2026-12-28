@@ -85,8 +85,8 @@ pub fn latest(stream: &str) -> Result<Option<Event>, String> {
     }
 }
 
-/// The streams there are, each with the package its mod comes from, empty for a
-/// mod of the app's or the user's own. Those of a plugin that was removed or
+/// The streams there are, each with the package that published its newest
+/// event, empty for a mod of the app's or the user's own. Those of a plugin that was removed or
 /// turned off are kept, for when it is back, and not among them.
 pub fn streams() -> Result<BTreeMap<String, String>, String> {
     match store::Store::peek(&file())? {
@@ -100,14 +100,9 @@ fn present(
     packages: &mut packages::Packages,
 ) -> Result<BTreeMap<String, String>, String> {
     packages.changed();
-    let streams = store.streams()?.into_iter().filter_map(|stream| {
-        let package = match &stream.package {
-            Some(package) => packages.now(&stream.owner, package)?,
-            None => String::new(),
-        };
-        Some((stream.name, package))
-    });
-    Ok(streams.collect())
+    let mut streams = store.streams()?;
+    streams.retain(|_, package| package.is_empty() || packages.has(package));
+    Ok(streams)
 }
 
 /// Each app has a state folder of its own, and each of its profiles a file.

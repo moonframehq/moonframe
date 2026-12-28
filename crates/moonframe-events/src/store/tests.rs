@@ -8,9 +8,13 @@ fn open(folder: &tempfile::TempDir) -> Store {
     Store::open(&folder.path().join("events.sqlite"), NOW).unwrap()
 }
 
+fn by(owner: &str) -> Publisher<'_> {
+    Publisher { owner, package: "" }
+}
+
 fn say(store: &mut Store, data: &str, now: i64) -> i64 {
     store
-        .publish("weather", "weather/reading", data, None, now)
+        .publish(by("weather"), "weather/reading", data, None, now)
         .unwrap()
         .seq
 }
@@ -28,7 +32,7 @@ fn a_known_key_adds_nothing_even_after_a_restart() {
     let mut store = open(&folder);
     let add = |store: &mut Store, key| {
         store
-            .publish("weather", "weather/reading", "1", Some(key), NOW)
+            .publish(by("weather"), "weather/reading", "1", Some(key), NOW)
             .unwrap()
     };
     assert_eq!(add(&mut store, "a"), Published {
@@ -127,7 +131,7 @@ fn a_mod_has_so_many_streams_and_an_unused_one_makes_room() {
     let folder = tempfile::tempdir().unwrap();
     let mut store = open(&folder);
     let add = |store: &mut Store, name: &str, now| {
-        store.publish("weather", &format!("weather/{name}"), "1", None, now)
+        store.publish(by("weather"), &format!("weather/{name}"), "1", None, now)
     };
     for n in 0..MAX_STREAMS {
         add(&mut store, &n.to_string(), NOW).unwrap();
@@ -135,7 +139,7 @@ fn a_mod_has_so_many_streams_and_an_unused_one_makes_room() {
     assert!(add(&mut store, "more", NOW).is_err());
     // One of another mod's is not in the way, nor one it has.
     store
-        .publish("notes", "notes/saved", "1", None, NOW)
+        .publish(by("notes"), "notes/saved", "1", None, NOW)
         .unwrap();
     add(&mut store, "0", NOW).unwrap();
     // Followed, a stream stays, however long it says nothing.
@@ -145,7 +149,7 @@ fn a_mod_has_so_many_streams_and_an_unused_one_makes_room() {
     add(&mut store, "more", NOW + MAX_AGE + 1).unwrap();
     let streams = store.streams().unwrap();
     for name in ["weather/0", "weather/more", "notes/saved"] {
-        assert!(streams.iter().any(|stream| stream.name == name), "{name}");
+        assert!(streams.contains_key(name), "{name}");
     }
 }
 
@@ -190,7 +194,7 @@ fn another_package_under_the_name_gets_neither_events_nor_places() {
         .settle("weather", "packages/github.com/ana/weather")
         .unwrap();
     store
-        .publish("weather", "weather/reading", "1", Some("mon"), NOW)
+        .publish(by("weather"), "weather/reading", "1", Some("mon"), NOW)
         .unwrap();
     say(&mut store, "2", NOW);
     store
@@ -211,7 +215,7 @@ fn another_package_under_the_name_gets_neither_events_nor_places() {
     assert_eq!(store.latest("weather/reading").unwrap(), None);
     assert!(store.ack("weather", "notes/saved", 0).is_err());
     let added = store
-        .publish("weather", "weather/reading", "3", Some("mon"), NOW)
+        .publish(by("weather"), "weather/reading", "3", Some("mon"), NOW)
         .unwrap();
     assert_eq!(added, Published {
         seq: 3,
@@ -235,12 +239,12 @@ fn publish_many(path: &Path, who: &str) {
     for n in 0..EACH {
         let key = format!("{who}-{n}");
         store
-            .publish("weather", "weather/reading", "1", Some(&key), NOW)
+            .publish(by("weather"), "weather/reading", "1", Some(&key), NOW)
             .unwrap();
         // The same event from both is one.
         let key = format!("both-{n}");
         store
-            .publish("weather", "weather/reading", "2", Some(&key), NOW)
+            .publish(by("weather"), "weather/reading", "2", Some(&key), NOW)
             .unwrap();
     }
 }
@@ -298,7 +302,7 @@ fn reading_makes_no_file() {
     say(&mut store, "{\"high\":21}", NOW);
     let read = Store::peek(&path).unwrap().unwrap();
     let streams = read.streams().unwrap();
-    assert!(matches!(&streams[..], [one] if one.name == "weather/reading"));
+    assert!(streams.keys().eq(["weather/reading"]));
     let event = read.latest("weather/reading").unwrap().unwrap();
     assert_eq!(event, Event {
         stream: "weather/reading".to_owned(),

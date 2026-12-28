@@ -2,6 +2,7 @@
 //! a plugin may be removed and another take its name.
 
 use {
+    moonframe_core::mod_name,
     moonframe_packages::{packages, paths},
     std::{
         path::{Path, PathBuf},
@@ -66,26 +67,25 @@ impl Packages {
         Some(short(own, folder))
     }
 
-    /// Where the mod `name`, which came from `package`, comes from now: there
-    /// while that package is on, as of the last look, or from nowhere when the
-    /// user has a mod of that name in its place. `None` if it is gone.
-    pub(crate) fn now(&self, name: &str, package: &str) -> Option<String> {
+    /// Whether `package` is on, as of the last look.
+    pub(crate) fn has(&self, package: &str) -> bool {
         let Some(own) = self.own.as_deref() else {
-            return Some(package.to_owned());
+            return true;
         };
-        if brings(own, name) {
-            return Some(String::new());
-        }
-        (self.folders.iter())
+        self.folders
+            .iter()
             .any(|folder| short(own, folder) == package)
-            .then(|| package.to_owned())
     }
 }
 
-/// A package may be one mod, named as its folder.
+/// As the app looks for a mod: a package may be one, named after its folder.
 fn brings(folder: &Path, name: &str) -> bool {
-    folder.join("mods").join(name).is_dir()
-        || (folder.ends_with(name) && folder.join("main.luau").is_file())
+    let whole = || {
+        let folder = folder.file_name().and_then(|folder| folder.to_str());
+        folder.is_some_and(|folder| mod_name(folder) == name)
+    };
+    folder.join("mods").join(name).join("main.luau").is_file()
+        || (whole() && folder.join("main.luau").is_file())
 }
 
 /// How a package's folder is noted.

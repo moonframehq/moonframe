@@ -62,7 +62,7 @@ pub struct Event { pub stream: String, pub seq: i64, pub by: String, pub at: i64
 pub fn watch() -> std::sync::mpsc::Receiver<Event>;
 /// The newest event of a stream; opens the store read-only.
 pub fn latest(stream: &str) -> Result<Option<Event>, String>;
-/// The streams there are, each with the package its mod comes from.
+/// The streams there are, each with the package its newest event came from.
 pub fn streams() -> Result<BTreeMap<String, String>, String>;
 ```
 

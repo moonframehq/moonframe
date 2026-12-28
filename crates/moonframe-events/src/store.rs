@@ -8,6 +8,7 @@ use {
     crate::Event,
     rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension as _, Transaction, params},
     std::{
+        collections::BTreeMap,
         path::Path,
         time::{Duration, Instant},
     },
@@ -40,6 +41,8 @@ const MIGRATIONS: &[&str] = &["
 CREATE TABLE streams (
     name TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
+    -- The package the newest event came from, or none.
+    package TEXT NOT NULL,
     last INTEGER NOT NULL DEFAULT 0,
     bytes INTEGER NOT NULL DEFAULT 0,
     at INTEGER NOT NULL
@@ -105,13 +108,12 @@ pub(crate) struct Place {
     pub(crate) aside: i64,
 }
 
-/// A stream there is, and where the mod that owns it came from.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Stream {
-    pub(crate) name: String,
-    pub(crate) owner: String,
-    /// `None` for a mod of the app's or the user's own.
-    pub(crate) package: Option<String>,
+/// The mod that publishes, and the package it comes from, empty for one of the
+/// app's or the user's own.
+#[derive(Clone, Copy)]
+pub(crate) struct Publisher<'a> {
+    pub(crate) owner: &'a str,
+    pub(crate) package: &'a str,
 }
 
 /// What a follower is to be told now.
@@ -223,10 +225,10 @@ impl Store {
         })
     }
 
-    /// Adds an event to `stream`, one of `owner`'s.
+    /// Adds an event to `stream`, one of `by`'s.
     pub(crate) fn publish(
         &mut self,
-        owner: &str,
+        by: Publisher<'_>,
         stream: &str,
         data: &str,
         key: Option<&str>,
@@ -246,15 +248,16 @@ impl Store {
                     return Ok(Published { seq, again: true });
                 }
             }
-            room(tx, owner, stream, now)?;
+            room(tx, by.owner, stream, now)?;
             let size = i64::try_from(data.len()).unwrap_or(i64::MAX);
             let seq: i64 = tx
                 .query_row(
-                    "INSERT INTO streams (name, owner, last, bytes, at) VALUES (?1, ?2, 1, ?3, ?4)
+                    "INSERT INTO streams (name, owner, last, bytes, at, package)
+                     VALUES (?1, ?2, 1, ?3, ?4, ?5)
                      ON CONFLICT (name) DO UPDATE
-                        SET last = last + 1, bytes = bytes + ?3, at = ?4
+                        SET last = last + 1, bytes = bytes + ?3, at = ?4, package = ?5
                      RETURNING last",
-                    params![stream, owner, size, now],
+                    params![stream, by.owner, size, now, by.package],
                     |row| row.get(0),
                 )
                 .map_err(told)?;
@@ -450,20 +453,14 @@ impl Store {
         )
     }
 
-    pub(crate) fn streams(&self) -> Result<Vec<Stream>, String> {
-        let row = |row: &rusqlite::Row<'_>| {
-            Ok(Stream {
-                name: row.get(0)?,
-                owner: row.get(1)?,
-                package: row.get(2)?,
-            })
-        };
+    /// Every stream, with the package its newest event came from.
+    pub(crate) fn streams(&self) -> Result<BTreeMap<String, String>, String> {
         self.0
-            .prepare(
-                "SELECT s.name, s.owner, m.package FROM streams s
-                 LEFT JOIN mods m ON m.name = s.owner ORDER BY s.name",
-            )
-            .and_then(|mut all| all.query_map([], row)?.collect())
+            .prepare("SELECT name, package FROM streams")
+            .and_then(|mut all| {
+                all.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                    .collect()
+            })
             .map_err(told)
     }
 }
