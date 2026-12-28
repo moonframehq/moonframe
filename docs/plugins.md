@@ -414,7 +414,8 @@ end,
   published it, which the app sees to. A copy of a mod (`ui.mount` with an `id`)
   can't, as any mod may mount one. A component your mod draws can, if it is your
   package's own or the app's. One of another package that has the same name is
-  refused, so give your components names nobody else will pick.
+  refused, and so is the mod itself while it uses one, so give your components
+  names nobody else will pick. The same goes for one in the user's own folder.
 - **Any mod may follow any stream.** Never publish a secret, or what the user would
   not have every plugin read. Say in your README what your events hold.
 - `event` is `{ stream, seq, by, at, data, attempt, missed?, aside? }`: `by` the mod

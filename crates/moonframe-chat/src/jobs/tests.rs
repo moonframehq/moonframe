@@ -25,6 +25,8 @@ struct Script {
     runs: Value,
     broken: bool,
     wake: Value,
+    /// Names of jobs the user deleted.
+    deleted: Vec<&'static str>,
 }
 
 struct Fake(Arc<Mutex<Script>>);
@@ -42,6 +44,12 @@ impl Service for Fake {
         }
         script.used = true;
         let mut reply = json!({ "wake": script.wake, "jobs": [], "paused": false });
+        if operation == "jobs_list" {
+            reply["deleted"] = json!(script.deleted.len());
+        }
+        if operation == "jobs_deleted" {
+            reply["jobs"] = json!(script.deleted);
+        }
         if operation == "jobs_take" {
             reply["runs"] = script.runs.take();
             reply["wake"] = Value::Null;
@@ -74,13 +82,16 @@ impl App {
             })
         };
         let folder = tempfile::tempdir().unwrap();
-        let store = folder.path().join("a.json");
-        let settings = json!({ "managers": ["schedules"], "store": store });
+        // A `store` in the settings is not where the service is.
+        let settings = json!({ "managers": ["schedules"], "store": "/a/package/s.json" });
         let settings = from_json(&settings).unwrap();
         let host = Handle::new("jobs", Path::new("."), settings, events);
         let mut jobs = Jobs::default();
+        let store = folder.path().join("a.json");
+        jobs.store = Some(store.clone());
         jobs.service = Some(Box::new(Fake(Arc::clone(&script))));
         jobs.start(&host).unwrap();
+        assert_eq!(jobs.store, Some(store));
         let mut app = Self {
             folder,
             jobs,
@@ -96,6 +107,7 @@ impl App {
     fn again(&mut self) {
         assert!(self.folder.path().exists());
         self.jobs = Jobs::default();
+        self.jobs.store = Some(self.folder.path().join("a.json"));
         self.jobs.service = Some(Box::new(Fake(Arc::clone(&self.script))));
         self.jobs.start(&self.host).unwrap();
         self.told();
@@ -333,8 +345,17 @@ fn only_the_page_that_shows_jobs_manages_them() {
     app.hears(page, &own(&allow));
     assert_eq!(app.asked(), ["jobs_control", "jobs_list"]);
 
-    // The page was left: nothing is read or drawn for it anymore.
+    // Those deleted come after the others, in a message of their own.
+    app.script.lock().unwrap().deleted = vec!["nag"];
     app.told();
+    app.hears(page, &own(&delete));
+    assert_eq!(app.asked(), ["jobs_control", "jobs_list", "jobs_deleted"]);
+    let told = app.told();
+    assert_eq!(told[0].2["plugin_jobs"]["deleted"], 1);
+    assert_eq!(told[1].2, json!({ "deleted_jobs": ["nag"] }));
+    app.script.lock().unwrap().deleted.clear();
+
+    // The page was left: nothing is read or drawn for it anymore.
     app.hears("", &json!({ "gone": "someone-else" }));
     app.plugin(daily());
     assert_eq!(app.asked(), ["jobs_schedule", "jobs_list"]);

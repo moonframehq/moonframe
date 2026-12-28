@@ -49,19 +49,36 @@ impl Workspace {
         let top = top(from);
         let own = self.slot(top).and_then(Slot::source);
         let mut at = from;
+        let came_with = |source: &Path| own.is_some_and(|own| self.roots.together(own, source));
         for _ in 0..MAX_OWNERS {
+            if !self.runs_only(at, came_with) {
+                return Err(BORROWED);
+            }
             if at == top {
                 return Ok(());
             }
             let source = self.slot(at).and_then(Slot::source).ok_or(BORROWED)?;
-            if !self.roots.is_the_apps(source)
-                && !own.is_some_and(|own| self.roots.together(own, source))
-            {
+            if !self.roots.is_the_apps(source) && !came_with(source) {
                 return Err(BORROWED);
             }
             at = &self.instances.get(at).ok_or(BORROWED)?.owner;
         }
         Err("it is drawn too deep")
+    }
+
+    /// Whether each component the module `at` loaded is the app's or one that
+    /// `came_with` it. One without a state of its own is a part of the module
+    /// that uses it, and what it sends is that module's. One with a state is
+    /// loaded there too.
+    pub(super) fn runs_only(&self, at: &str, came_with: impl Fn(&Path) -> bool) -> bool {
+        let Some(Ok(names)) = self.slot(at).map(Slot::loaded_components) else {
+            return false;
+        };
+        let library = self.library_for(at);
+        names.iter().all(|name| {
+            let file = library.file(name);
+            file.is_some_and(|file| self.roots.is_the_apps(file) || came_with(file))
+        })
     }
 }
 

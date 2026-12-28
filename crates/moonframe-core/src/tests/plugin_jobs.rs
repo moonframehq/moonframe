@@ -217,6 +217,21 @@ fn a_plugin_s_mod_in_an_agent_s_window_has_no_jobs() {
     assert!(app.refused("one#g").contains("only an installed plugin"));
 }
 
+/// Nor does a component it wrote, which runs in the plugin's own mod.
+#[test]
+fn a_plugin_s_mod_that_runs_an_agent_s_component_has_no_jobs() {
+    let row = "return component { build = function() return ui.text 'row' end }";
+    let mut app = Parts::open(JOBS, JOBS, &[]);
+    let drawn = ASKS.replace("ui.text 'here'", "use 'row' {}");
+    write(app.dir.path(), "one/mods/one/main.luau", &drawn);
+    write(app.dir.path(), "one/components/row.luau", row);
+    app.ws.reload();
+    assert_eq!(app.ask("one"), [app.asked("one")]);
+    write(app.dir.path(), "user/components/row.luau", row);
+    app.ws.reload();
+    assert!(app.refused("one").contains("only an installed plugin"));
+}
+
 /// Shown by the app itself, a mod's copy asks as the mod.
 #[test]
 fn a_plugin_s_mod_the_app_shows_has_them() {

@@ -1,6 +1,6 @@
 -- The jobs plugins asked for, in Schedules: what each does when, how its last
--- runs went, and pausing or deleting it, or allowing a deleted one again. `provider:jobs` tells only this page,
--- which is the shell's own and `guarded`.
+-- runs went, and pausing or deleting it, or allowing a deleted one again.
+-- `provider:jobs` tells only this page, which is the shell's own and `guarded`.
 
 type Run = { due: number, state: string, attempt: number, error: string? }
 type Job = {
@@ -17,16 +17,21 @@ type Job = {
 	runs: { Run },
 }
 
+-- One the user deleted.
+type Gone = { plugin: string, mod: string, name: string }
+
 type State = {
 	jobs: { Job },
+	gone: { Gone },
 	error: string?,
 	open: string?,
 	-- The one whose Delete was clicked.
 	sure: string?,
 	-- Shows more than `FIRST` of them.
 	all: boolean?,
-	-- Shows those the user deleted.
+	-- Shows those the user deleted, and more than `FIRST` of them.
 	deleted: boolean?,
+	all_deleted: boolean?,
 }
 
 -- Rows drawn until the user asks for all: 200, the most there can be, take a
@@ -73,7 +78,7 @@ end
 
 -- `packages/github.com/ada/weather` is Weather's package: its folder's name is
 -- what the Plugins window shows.
-local function called(job: Job): string
+local function called(job: Gone): string
 	return string.match(job.plugin, "([^/]+)/*$") or job.plugin
 end
 
@@ -110,7 +115,7 @@ local function standing(job: Job): string
 end
 
 -- One the user deleted: its plugin may not bring it back, only they may.
-local function deleted(job: Job): Element
+local function deleted(job: Gone): Element
 	return ui.row {
 		class = "plugin-job",
 		shrink = false,
@@ -197,7 +202,7 @@ return component {
 	},
 
 	init = function()
-		return { jobs = {} }, { send "provider:jobs" { show = true } }
+		return { jobs = {}, gone = {} }, { send "provider:jobs" { show = true } }
 	end,
 
 	update = function(state: State, msg: any)
@@ -206,6 +211,12 @@ return component {
 		elseif msg.plugin_jobs then
 			state.jobs = msg.plugin_jobs.jobs or {}
 			state.error = msg.plugin_jobs.error
+			-- With any, they come in the next message.
+			if (msg.plugin_jobs.deleted or 0) == 0 then
+				state.gone = {}
+			end
+		elseif msg.deleted_jobs then
+			state.gone = msg.deleted_jobs
 		elseif msg.open then
 			state.open = if state.open == msg.open then nil else msg.open
 			state.sure = nil
@@ -213,6 +224,9 @@ return component {
 			state.all = true
 		elseif msg.deleted then
 			state.deleted = not state.deleted
+			state.all_deleted = nil
+		elseif msg.all_deleted then
+			state.all_deleted = true
 		elseif msg.sure then
 			state.sure = msg.sure
 		elseif msg.pause or msg.resume or msg.delete or msg.allow then
@@ -223,17 +237,14 @@ return component {
 	end,
 
 	build = function(_props: any, state: State)
-		if #state.jobs == 0 and not state.error then
+		if #state.jobs == 0 and #state.gone == 0 and not state.error then
 			return ui.row {}
 		end
 		local rows: { Element } = {}
-		local kept: { Job }, gone: { Job } = {}, {}
-		for _, job in state.jobs do
-			table.insert(if job.state == "deleted" then gone else kept, job)
-		end
-		for n, job in kept do
+		local gone = state.gone
+		for n, job in state.jobs do
 			if n > FIRST and not state.all then
-				table.insert(rows, ui.button { `Show all {#kept} jobs`, variant = "ghost", msg = { all = true } })
+				table.insert(rows, ui.button { `Show all {#state.jobs} jobs`, variant = "ghost", msg = { all = true } })
 				break
 			end
 			local open = state.open == key(job)
@@ -248,7 +259,11 @@ return component {
 				shrink = false,
 				ui.button { if state.deleted then `Hide {label}` else `Show {label}`, small = true, variant = "ghost", msg = { deleted = true } },
 			})
-			for _, job in if state.deleted then gone else {} do
+			for n, job in if state.deleted then gone else {} do
+				if n > FIRST and not state.all_deleted then
+					table.insert(rows, ui.button { `Show all {label}`, variant = "ghost", msg = { all_deleted = true } })
+					break
+				end
 				table.insert(rows, deleted(job))
 			end
 		end

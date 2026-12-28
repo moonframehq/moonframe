@@ -30,7 +30,7 @@ impl Plugin {
                 }
             })
         };
-        let settings = from_json(&json!({ "store": folder.join("jobs.json") })).unwrap();
+        let settings = from_json(&json!({})).unwrap();
         let host = Handle::new("jobs", folder, settings, events);
         let mut jobs = moonframe_chat::jobs();
         jobs.start(&host).unwrap();
@@ -83,9 +83,14 @@ impl Plugin {
     }
 }
 
+/// Where the service is, in the app's own state folder.
+fn service(folder: &Path) -> std::path::PathBuf {
+    folder.join("moonframe/chat/default.schedules")
+}
+
 /// Ends the service at once, as a crash would.
 fn kill(folder: &Path) {
-    let dir = folder.join("jobs.schedules");
+    let dir = service(folder);
     let pid = moonframe_scheduler::pid(&dir).unwrap().unwrap();
     let killed = Program::new("kill").args(["-9", &pid.to_string()]).status();
     assert!(killed.unwrap().success());
@@ -98,7 +103,7 @@ fn kill(folder: &Path) {
 
 pub(super) fn reach_a_plugin_across_launches(folder: &Path) {
     let mut plugin = Plugin::open(folder, true);
-    let service = folder.join("jobs.schedules");
+    let service = service(folder);
     assert!(!service.exists(), "the service started with no job");
 
     let at = now() + 3;

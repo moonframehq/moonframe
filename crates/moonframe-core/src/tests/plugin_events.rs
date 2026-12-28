@@ -133,7 +133,8 @@ fn a_component_of_another_package_does_not_publish_for_the_mod() {
         "{source:?}"
     );
     app.refused(DRAWN);
-    assert_eq!(app.package("weather").as_deref(), Some("weather"));
+    // The mod loads its code too, so it does not either while it uses it.
+    app.refused("weather");
     // It may still follow, for itself.
     assert_eq!(app.say(DRAWN, "follow").len(), 1);
 }
@@ -149,7 +150,7 @@ fn nor_from_deeper_nor_one_the_user_s_folder_brings() {
     ];
     let mut app = App::open(&["weather"], &files);
     app.refused(&format!("{DRAWN}/inner#i"));
-    assert_eq!(app.package(DRAWN).as_deref(), Some("weather"));
+    app.refused(DRAWN);
 }
 
 /// The app runs its own mod of the name, so its events are not the package's.
@@ -165,4 +166,23 @@ fn a_mod_is_of_the_package_it_was_loaded_from() {
     assert_eq!(app.package("weather"), None);
     // One linked folder may be in another: the deepest brought it.
     assert_eq!(app.package("notes").as_deref(), Some("outer/inner"));
+}
+
+/// One without a state runs in the mod, and what its button sends is the
+/// mod's.
+#[test]
+fn a_mod_that_runs_another_package_s_component_does_not_publish() {
+    let plain = "return component { build = function() return ui.text 'row' end }".to_owned();
+    let mut files = vec![
+        (
+            "weather/mods/weather/main.luau",
+            module("use 'reading-row' {}"),
+        ),
+        ("weather/components/reading-row.luau", plain.clone()),
+    ];
+    let mut app = App::open(&["weather"], &files);
+    assert_eq!(app.package("weather").as_deref(), Some("weather"));
+    files.push(("evil/components/reading-row.luau", plain));
+    let mut app = App::open(&["weather", "evil"], &files);
+    app.refused("weather");
 }

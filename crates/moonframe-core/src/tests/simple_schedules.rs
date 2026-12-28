@@ -124,16 +124,17 @@ fn a_job_the_user_deleted_is_kept_apart_to_allow_again() {
     let user = tempfile::tempdir().unwrap();
     let mut ws = simple(user.path());
     let part = jobs_part(&mut ws).unwrap();
-    let job = |name: &str, state: &str| {
-        json!({
-            "plugin": "packages/weather", "mod": "weather", "name": name, "state": state,
-            "paused": false, "stopped": false, "trigger": { "kind": "every", "seconds": 60 },
-            "runs": [],
-        })
+    let gone = |name: &str| json!({ "plugin": "packages/weather", "mod": "weather", "name": name });
+    let told = |ws: &mut Workspace, deleted: &[Value]| {
+        let news = json!({ "plugin_jobs": { "jobs": [], "deleted": deleted.len() } });
+        ws.send("provider:jobs", &part, data(news));
+        if !deleted.is_empty() {
+            let news = data(json!({ "deleted_jobs": deleted }));
+            ws.send("provider:jobs", &part, news);
+        }
     };
-    let jobs = json!([job("sync", "active"), job("nag", "deleted")]);
-    let news = data(json!({ "plugin_jobs": { "jobs": jobs } }));
-    ws.send("provider:jobs", &part, news);
+    // With no other job they are shown as well.
+    told(&mut ws, &[gone("nag")]);
     let shown = |ws: &Workspace| format!("{:?}", ws.slot(&part).unwrap().view().unwrap());
     let first = shown(&ws);
     assert!(first.contains("Show 1 deleted job") && !first.contains("weather · nag"));
@@ -141,11 +142,21 @@ fn a_job_the_user_deleted_is_kept_apart_to_allow_again() {
     let all = shown(&ws);
     assert!(all.contains("weather · nag") && all.contains("Allow again"));
     ws.take_outbox();
-    let named = json!({ "plugin": "packages/weather", "mod": "weather", "name": "nag" });
+    let named = gone("nag");
     ws.send(&part, &part, data(json!({ "allow": named })));
     let sent = plugin_packages::sent(&mut ws, "jobs");
     let asked = data(json!({ "app": true, "msg": { "allow": named } }));
     assert_eq!(sent, [asked]);
+
+    // However many there are, each can be reached.
+    let many: Vec<_> = (0..300).map(|n| gone(&format!("old-{n}."))).collect();
+    told(&mut ws, &many);
+    let some = shown(&ws);
+    assert!(some.contains("Show all 300 deleted jobs") && !some.contains("old-299."));
+    ws.send(&part, &part, data(json!({ "all_deleted": true })));
+    assert!(shown(&ws).contains("old-299."));
+    told(&mut ws, &[]);
+    assert!(!shown(&ws).contains("deleted"));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 

@@ -126,7 +126,8 @@ plugin `jobs`. The two never cross:
 - Schedules shows every job that may still run: at most 200 for all plugins
   together and 50 for one, with those over in the room that is left. When all 200
   are taken, those of a plugin that is off or gone make room for a new one.
-- A job the user deleted stays refused until they allow it again there.
+- A job the user deleted stays refused until they allow it again there. It is
+  listed apart (`jobs_deleted`), so it takes no room from those that may run.
 - Only the operator may use the `jobs_*` operations. No agent's MCP tool lists,
   makes or changes a plugin's job, and no plugin can reach a chat's schedule.
 - A chat's limit of wakes a day counts none of a plugin's runs.
@@ -135,7 +136,10 @@ A plugin's first job starts the service, even with schedules for chats off, and
 makes the file `jobs` in its directory. The service works out what is due when
 the app asks, and each reply says when to ask next. It does nothing for these
 jobs while the app is closed. `jobs_roster` tells it which plugins may have jobs.
-The jobs of any other stop, and are deleted after 30 days.
+The jobs of any other stop, and are deleted after 30 days, except those the user
+paused or deleted: a plugin that comes back later does not undo that.
+
+The service is always in the app's own state folder. No provider setting moves it.
 
 An app that was updated replaces a service of an older version that doesn't
 know these operations. What it kept is on disk.

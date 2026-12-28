@@ -32,6 +32,8 @@ pub(super) const MAX_THEIRS: i64 = 50;
 pub(super) const MAX_ROWS: i64 = 250;
 /// Jobs that may still run, of all plugins: the user sees each of them.
 pub(super) const MAX_LIVE: i64 = 200;
+/// Deleted ones shown to the user, the newest first: each was deleted by hand.
+pub(super) const MAX_DELETED: i64 = 1000;
 /// Runs handed out at once, which with their data fit one answer.
 const MAX_TAKEN: usize = 32;
 pub(super) const RUNS_KEPT: i64 = 20;
@@ -130,6 +132,7 @@ impl Store<'_> {
             "jobs_end" => self.end(a)?,
             "jobs_control" => self.control(a)?,
             "jobs_list" => self.listed()?,
+            "jobs_deleted" => self.deleted()?,
             _ => bail!("unsupported"),
         };
         out["wake"] = json!(self.soonest()?);
@@ -137,7 +140,8 @@ impl Store<'_> {
     }
 
     /// The packages that may have jobs now. The others' stop, and are dropped
-    /// if they stay away. `reopen`: the app started again, so what it was
+    /// if they stay away, but for what the user paused or deleted: the plugin
+    /// may be back, and their word is kept. `reopen`: the app started again, so what it was
     /// doing is not being done.
     fn roster(&self, a: &V) -> Result<V> {
         ensure!(a["plugins"].is_array(), "invalid");
@@ -153,7 +157,8 @@ impl Store<'_> {
             params![self.scope, plugins],
         )?;
         self.forget(
-            "scope=?1 AND (withheld<=?2 OR (state IN ('done','canceled') AND updated<=?2))",
+            "scope=?1 AND paused=0 AND state!='deleted'
+             AND (withheld<=?2 OR (state IN ('done','canceled') AND updated<=?2))",
             params![self.scope, self.now - RETAIN],
         )?;
         if a["reopen"] == true {
@@ -307,10 +312,11 @@ impl Store<'_> {
         let rows = || count("AND plugin=?3", theirs);
         let over = rows()? - MAX_ROWS;
         if over >= 0 {
-            // Not what the user deleted: that it may not come back is kept.
+            // Not what the user deleted or paused: their word is kept.
             self.forget(
                 &format!(
-                    "scope=?1 AND seq IS NOT ?2 AND plugin=?3 AND state!='deleted' AND NOT {LIVE}
+                    "scope=?1 AND seq IS NOT ?2 AND plugin=?3 AND state!='deleted' AND paused=0
+                     AND NOT {LIVE}
                      ORDER BY updated,seq LIMIT ?4"
                 ),
                 params![self.scope, again, by.plugin, over + 1],
@@ -586,14 +592,14 @@ impl Store<'_> {
     }
 
     /// The jobs the user sees, without what they carry: every one that may
-    /// still run, those they deleted, to allow again, and the newest of those
-    /// over.
+    /// still run, and the newest of those over. Of those they deleted, how many
+    /// there are: [`Self::deleted`] has them, as both would not fit one answer.
     fn listed(&self) -> Result<V> {
         let mut q = self.db.prepare_cached(&format!(
             "SELECT * FROM (
                SELECT seq,plugin,mod,name,plan,state,paused,next,withheld FROM plugin_jobs j
-               WHERE scope=? AND state IN ('active','done','deleted')
-               ORDER BY {LIVE} DESC,state='deleted' DESC,updated DESC,seq LIMIT ?)
+               WHERE scope=? AND state IN ('active','done')
+               ORDER BY {LIVE} DESC,updated DESC,seq LIMIT ?)
              ORDER BY plugin,mod,name"
         ))?;
         let rows = q
@@ -614,6 +620,27 @@ impl Store<'_> {
             row["runs"] = self.recent(seq)?;
             jobs.push(row);
         }
+        let deleted: i64 = self.db.query_row(
+            "SELECT count(*) FROM plugin_jobs WHERE scope=? AND state='deleted'",
+            [self.scope],
+            |r| r.get(0),
+        )?;
+        Ok(json!({"jobs":jobs,"deleted":deleted}))
+    }
+
+    /// Those the user deleted, to allow again.
+    fn deleted(&self) -> Result<V> {
+        let mut q = self.db.prepare_cached(
+            "SELECT plugin,mod,name FROM plugin_jobs WHERE scope=? AND state='deleted'
+             ORDER BY updated DESC,seq DESC LIMIT ?",
+        )?;
+        let jobs = q.query_map(params![self.scope, MAX_DELETED], |r| {
+            Ok(json!({
+                "plugin": r.get::<_, String>(0)?, "mod": r.get::<_, String>(1)?,
+                "name": r.get::<_, String>(2)?,
+            }))
+        })?;
+        let jobs = jobs.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!({"jobs":jobs}))
     }
 

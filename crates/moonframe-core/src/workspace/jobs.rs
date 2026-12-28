@@ -90,6 +90,11 @@ impl Workspace {
             if plugin.is_none() && !self.roots.is_the_apps(source) {
                 return Err(ONLY_PLUGINS.to_owned());
             }
+            // What runs in the plugin's own module asks as it.
+            let came_with = |file: &Path| self.roots.job_plugin(file) == plugin;
+            if plugin.is_some() && !self.runs_only(at, came_with) {
+                return Err(ONLY_PLUGINS.to_owned());
+            }
             if plugin.is_some_and(|plugin| !plugin.grants.jobs) {
                 return Err(
                     "the user did not allow it: list `jobs` in the package's moonframe.toml, \

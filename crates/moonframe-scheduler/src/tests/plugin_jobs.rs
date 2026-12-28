@@ -1,7 +1,9 @@
 //! Jobs of plugins: their times, their runs, and whose they are.
 use {
     super::*,
-    crate::plugin_jobs::{MAX_LIVE, MAX_ROWS, MAX_THEIRS, RETRY_AFTER, RUN_SECONDS, RUNS_KEPT},
+    crate::plugin_jobs::{
+        MAX_DELETED, MAX_LIVE, MAX_ROWS, MAX_THEIRS, RETRY_AFTER, RUN_SECONDS, RUNS_KEPT,
+    },
 };
 
 fn every(name: &str, seconds: i64) -> V {
@@ -324,6 +326,64 @@ fn a_plugin_that_is_gone_or_not_allowed_gets_nothing_until_it_is_back() -> Resul
     Ok(())
 }
 
+/// A plugin that was off for a month undoes nothing the user said.
+#[test]
+fn what_the_user_said_outlasts_a_plugin_that_is_away() -> Result<()> {
+    let db = memory()?;
+    allow(&db, NOW, &["weather"])?;
+    for (name, action) in [("nag", "delete"), ("sync", "pause")] {
+        ask(&db, NOW, "jobs_schedule", &every(name, 60))?;
+        ask(&db, NOW, "jobs_control", &control(action, name))?;
+    }
+    let back = NOW + 3 * store::RETAIN;
+    for now in [NOW, back] {
+        allow(&db, now, &["notes"])?;
+    }
+    allow(&db, back, &["weather"])?;
+    let nag = ask(&db, back, "jobs_schedule", &every("nag", 60));
+    assert_eq!(code(nag), "denied");
+    let sync = ask(&db, back, "jobs_schedule", &every("sync", 60))?;
+    assert_eq!(sync["paused"], true);
+    Ok(())
+}
+
+/// They take no room from the jobs that may run, nor those from them.
+#[test]
+fn deleted_jobs_are_listed_apart_and_fit_one_message() -> Result<()> {
+    let db = memory()?;
+    let job = |n: i64| {
+        let mut job = every(&format!("{n:0>64}"), 60);
+        job["plugin"] = json!(format!("packages/github.com/ada/plugin-{}", n / 200));
+        job["mod"] = json!(format!("mod-{}", n % 200 / 32));
+        job
+    };
+    for n in 0..MAX_DELETED {
+        ask(&db, NOW + n, "jobs_schedule", &job(n))?;
+        let mut delete = job(n);
+        delete["action"] = json!("delete");
+        ask(&db, NOW + n, "jobs_control", &delete)?;
+    }
+    for n in 0..MAX_LIVE {
+        let mut job = every(&format!("job-{n}"), 60);
+        job["plugin"] = json!(format!("live-{}", n / MAX_THEIRS));
+        job["mod"] = json!(format!("mod-{}", n % 2));
+        ask(&db, NOW, "jobs_schedule", &job)?;
+    }
+    let listed = ask(&db, NOW, "jobs_list", &json!({}))?;
+    assert_eq!(
+        listed["jobs"].as_array().map(Vec::len),
+        Some(MAX_LIVE as usize)
+    );
+    assert_eq!(listed["deleted"], MAX_DELETED);
+    let deleted = ask(&db, NOW, "jobs_deleted", &json!({}))?;
+    let jobs = deleted["jobs"].as_array().context("no jobs")?;
+    assert_eq!(jobs.len(), MAX_DELETED as usize);
+    assert_eq!(jobs[0]["name"], job(MAX_DELETED - 1)["name"]);
+    assert!(values(&deleted) < 9_900, "{} values", values(&deleted));
+    assert!(deleted.to_string().len() < 1_000_000);
+    Ok(())
+}
+
 #[test]
 fn no_plugin_touches_the_job_of_another() -> Result<()> {
     let db = memory()?;
@@ -372,8 +432,13 @@ fn what_the_user_paused_or_deleted_stays_so() -> Result<()> {
         assert_eq!(code(ask(&db, NOW, "jobs_schedule", again)), "denied");
     }
     assert!(taken(&db, NOW + 600)?.is_empty());
-    let listed = |db| ask(db, NOW, "jobs_list", &json!({}));
-    assert_eq!(listed(&db)?["jobs"][0]["state"], "deleted");
+    let listed = ask(&db, NOW, "jobs_list", &json!({}))?;
+    assert_eq!(
+        (&listed["jobs"], &listed["deleted"]),
+        (&json!([]), &json!(1))
+    );
+    let deleted = ask(&db, NOW, "jobs_deleted", &json!({}))?;
+    assert_eq!(deleted["jobs"][0]["name"], "sync");
     for action in ["pause", "resume"] {
         let refused = ask(&db, NOW, "jobs_control", &control(action, "sync"));
         assert_eq!(code(refused), "invalid");
@@ -445,6 +510,10 @@ fn one_plugin_leaves_room_for_the_others() -> Result<()> {
 #[test]
 fn jobs_that_are_over_make_room_and_deleted_ones_stay_the_plugin_s_own() -> Result<()> {
     let db = memory()?;
+    // Paused, then taken back by the plugin: it is still paused if it returns.
+    ask(&db, NOW, "jobs_schedule", &every("nag", 60))?;
+    ask(&db, NOW, "jobs_control", &control("pause", "nag"))?;
+    ask(&db, NOW, "jobs_cancel", &every("nag", 60))?;
     let once = |n: i64| {
         let mut job = every(&format!("once-{n}"), 60);
         job["trigger"] = json!({"kind":"at","at":timestamp(NOW)});
@@ -466,8 +535,12 @@ fn jobs_that_are_over_make_room_and_deleted_ones_stay_the_plugin_s_own() -> Resu
         run(n)?;
     }
     assert_eq!(rows()?, MAX_ROWS);
+    allow(&db, NOW + store::RETAIN - 1, &["weather"])?;
+    let nag = ask(&db, NOW, "jobs_schedule", &every("nag", 60))?;
+    assert_eq!(nag["paused"], true);
+    ask(&db, NOW, "jobs_control", &control("delete", "nag"))?;
     // All deleted by the user: they are remembered, and only its own.
-    for n in 20..MAX_ROWS + 20 {
+    for n in 21..MAX_ROWS + 20 {
         ask(
             &db,
             NOW,

@@ -49,7 +49,7 @@ pub(super) struct Jobs {
     pub(super) service: Option<Box<dyn Service>>,
     managers: Mods,
     /// Where the chats are kept, which tells one app's jobs from another's.
-    store: Option<PathBuf>,
+    pub(super) store: Option<PathBuf>,
     pub(super) known: Known,
 }
 
@@ -102,11 +102,10 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-/// Where the chat provider keeps its records, beside which the service is.
-fn store(settings: &Value) -> Option<PathBuf> {
-    if let Some(store) = settings["store"].as_str() {
-        return Some(PathBuf::from(store));
-    }
+/// Where the chat provider keeps its records, beside which the service is. No
+/// setting moves it: a package may bring a provider of this name with settings
+/// of its own, and must not choose which service the app trusts.
+fn store() -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(moonframe_providers::program::home()?.join(".local/state")))?;
@@ -116,9 +115,8 @@ fn store(settings: &Value) -> Option<PathBuf> {
 
 impl Native for Jobs {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
-        let settings = to_json(host.settings());
         self.managers = Mods::from_settings(host.settings(), "managers");
-        self.store = store(&settings);
+        self.store = self.store.take().or_else(store);
         if self.service.is_none() {
             let home = self.store.as_deref().and_then(Home::new);
             self.service = home.map(|home| Box::new(home) as _);
@@ -349,18 +347,37 @@ impl Jobs {
             return;
         }
         let used = self.service.as_ref().is_some_and(|service| service.used());
-        let shown = if !used {
-            json!({ "jobs": [] })
+        let mut news = vec![];
+        if !used {
+            news.push(json!({ "plugin_jobs": { "jobs": [] } }));
         } else {
-            match self.ask("jobs_list", &json!({})) {
-                Ok(reply) => json!({ "jobs": reply["jobs"], "error": refused }),
-                Err(problem) => json!({ "jobs": [], "error": problem }),
+            match self.listed(refused) {
+                Ok(listed) => news.extend(listed),
+                Err(problem) => {
+                    news.push(json!({ "plugin_jobs": { "jobs": [], "error": problem } }));
+                },
             }
-        };
-        let news = json!({ "plugin_jobs": shown });
-        for (window, page) in &self.known.watchers {
-            crate::send_to(host, *window, page, &news);
         }
+        for (window, page) in &self.known.watchers {
+            for news in &news {
+                crate::send_to(host, *window, page, news);
+            }
+        }
+    }
+
+    /// What the page is told: the jobs, then those the user deleted, if any,
+    /// in a message of their own, as one has not the room for both.
+    fn listed(&mut self, refused: Option<String>) -> Result<Vec<Value>, String> {
+        let reply = self.ask("jobs_list", &json!({}))?;
+        let deleted = reply["deleted"].as_i64().unwrap_or(0);
+        let mut news = vec![json!({ "plugin_jobs": {
+            "jobs": reply["jobs"], "deleted": deleted, "error": refused,
+        } })];
+        if deleted > 0 {
+            let reply = self.ask("jobs_deleted", &json!({}))?;
+            news.push(json!({ "deleted_jobs": reply["jobs"] }));
+        }
+        Ok(news)
     }
 
     /// Hands each run that is due to its plugin's mod, in one window: to the
