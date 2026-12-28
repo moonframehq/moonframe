@@ -36,6 +36,7 @@ members = [
   "crates/moonframe-edit",
   "crates/moonframe-edits",
   "crates/moonframe-env",
+  "crates/moonframe-events",
   "crates/moonframe-feeds",
   "crates/moonframe-forge",
   "crates/moonframe-frames",
@@ -204,6 +205,7 @@ moonframe-documents   = { path = "crates/moonframe-documents" }
 moonframe-edit        = { default-features = false, path = "crates/moonframe-edit" }
 moonframe-edits       = { path = "crates/moonframe-edits" }
 moonframe-env         = { default-features = false, path = "crates/moonframe-env" }
+moonframe-events      = { path = "crates/moonframe-events" }
 moonframe-feeds       = { path = "crates/moonframe-feeds" }
 moonframe-forge       = { path = "crates/moonframe-forge" }
 moonframe-frames      = { path = "crates/moonframe-frames" }

@@ -244,6 +244,7 @@ impl Store<'_> {
     fn targets(&self, page: &mut V, grant: &str, current: &str) -> Result<()> {
         page["subscription_id"] = json!(self.stream(grant));
         page["api_version"] = json!("1");
+        page["streams"] = self.stream_sources()?;
         let Some(receiver) = self.find("receiver", "host")? else {
             page["targets"] = json!([]);
             return Ok(());
@@ -389,13 +390,13 @@ impl Store<'_> {
                 self.put("source", key, &fields(a, "result version"), None)?;
                 Ok(json!({"source":key,"version":version}))
             },
+            "streams" => self.set_streams(a),
+            "stream" => self.publish_event(a),
             "withdraw" => {
-                if let Some(s) = self.find("source", key)? {
-                    self.put("withdrawn", key, &fields(&s, "version"), None)?;
-                }
-                self.delete("source", key)?;
+                self.withdraw(key)?;
                 Ok(json!({"removed":true}))
             },
+            _ if operation.starts_with("jobs_") => self.plugin_jobs(operation, a),
             _ => bail!("unsupported"),
         }
     }

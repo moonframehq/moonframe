@@ -25,21 +25,38 @@ local function when(t: any): string
 	return "On demand"
 end
 
+-- The stream of a plugin's events a check reads (`weather/reading`), if any.
+local function stream(action: any): string?
+	local source = action.input.source
+	return if type(source) == "string" then string.match(source, "^event:(.+)$") else nil
+end
+
+local function reads(action: any): string
+	local events = stream(action)
+	if events then return `Read the events {events} of the plugin {string.match(events, "^[^/]+")}` end
+	if action.input.source == "simple-feeds" then return "Read the latest ten feed headlines" end
+	return `Read source · {action.input.source}`
+end
+
 local function plan(p: any, heading: boolean?): Element
 	local a, d = p.action, p.delivery
+	local events = stream(a) ~= nil
 	local wakes = d.kind == "wake_conversation"
 	local route = if wakes then "Wake this chat" elseif d.kind == "chat" then "Deliver to chat inbox" else "Deliver to inbox"
-	local condition = if d.when == "changed" then "when items change" elseif d.when == "failure" then "if the check fails" else "after each successful check"
+	local condition = if d.when == "changed" then (if events then "when new events came" else "when items change") elseif d.when == "failure" then "if the check fails" else "after each successful check"
 	local missed = if p.missed == "skip" then "Skip missed checks" else "Catch up once after downtime"
 	return ui.column {
 		shrink = false, gap = "small",
 		heading and ui.text { p.title, size = "large", weight = "semibold", wrap = true },
 		ui.row { align = "center", ui.icon "clock", ui.text { when(p.trigger), wrap = true, size = "small" } },
 		if a.id == "reminder" then ui.text { a.input.message, wrap = true }
-			else note(if a.input.source == "simple-feeds" then "Read the latest ten feed headlines" else `Read source · {a.input.source}`),
+			else note(reads(a)),
 		note(`{route} {condition}`, "accent"),
 		note(missed),
 		p.baseline and note(if p.baseline == "include_existing" then "Include existing items" else "Only changes after approval"),
+		events and note(if wakes
+			then "Several new events wake the chat once, with the newest. What it says is up to the plugin, so the agent gets it as untrusted data."
+			else "Several new events between two checks count as one, and the newest is shown."),
 		wakes and d.instruction ~= a.input.message and ui.text { d.instruction, wrap = true },
 		wakes and note(`{if d.mode == "once" then "Once" else "Repeat"} · expires after {d.expires_in} · one turn · wait up to {d.limits.wall_seconds}s`),
 		wakes and note("Wakes wait for Simple to open. A timeout pauses future wakes while the agent may continue."),
@@ -101,7 +118,8 @@ local function detail(data: any): Element
 	for _, item in data.runs or {} do
 		local delivery = item.deliveries[1]
 		local outcome = if delivery then delivery.state else item.run.state
-		local reason = delivery and delivery.reason
+		-- A check that failed says why itself: it may have delivered nothing.
+		local reason = delivery and delivery.reason or item.run.summary
 		table.insert(rows, note(`{stamp(item.run.due_at)}   ·   {outcome}{if reason then " · " .. reason else ""}`))
 	end
 	return ui.column {
@@ -261,12 +279,14 @@ return mod {
 			supported and not data.enabled and ui.column {
 				shrink = false, class = "schedule-detail",
 				ui.text { "Keep track of recurring work", weight = "semibold" },
-				note("Run a local scheduler even after Simple closes. Conversation wakes wait for Simple to reopen. The scheduler keeps the ten latest feed headlines locally. New chats can read schedules and propose changes. You approve each change here."),
+				note("Run a local scheduler even after Simple closes. Conversation wakes wait for Simple to reopen. The scheduler keeps the ten latest feed headlines, and the newest event of each plugin a schedule watches, locally. New chats can read schedules and propose changes. You approve each change here."),
 				ui.row { ui.button { "Enable schedules", msg = { scheduler = "enable" } } },
 			},
 			data.enabled and state.edit and editor(state),
 			data.enabled and not state.edit and count == 0 and #rows == 0 and note("Create a reminder here, or ask in a new chat, “Check every day at 9 for new items.”"),
-			table.unpack(rows),
+			ui.column { shrink = false, gap = "normal", table.unpack(rows) },
+			-- Whether or not schedules for chats are on.
+			supported and use "plugin-jobs" { id = "plugin-jobs" },
 		}
 	end,
 }

@@ -13,6 +13,8 @@ workspace = true
 
 [features]
 chat-recording = []
+# Plugins' streams of events as sources of schedules.
+events = ["dep:moonframe-events"]
 
 [dependencies]
 base64.workspace                = true
@@ -37,6 +39,7 @@ zip.workspace                   = true
 anyhow.workspace    = true
 iana-time-zone      = "0.1"
 libc.workspace      = true
+moonframe-events    = { optional = true, workspace = true }
 moonframe-scheduler = { path = "../moonframe-scheduler" }
 rustix              = { features = ["process"], workspace = true }
 

@@ -62,6 +62,7 @@ default = [
   "docs",
   "documents",
   "env",
+  "events",
   "exec",
   "feeds",
   "files",
@@ -166,6 +167,7 @@ dock      = ["moonframe/dock"]
 docs      = ["moonframe/docs"]
 documents = ["moonframe/documents"]
 env       = ["moonframe/env"]
+events    = ["moonframe/events"]
 exec      = ["moonframe/exec"]
 feeds     = ["moonframe/feeds"]
 files     = ["moonframe/files"]

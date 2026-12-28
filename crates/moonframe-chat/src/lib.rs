@@ -133,6 +133,7 @@ mod examples;
 mod export;
 mod history;
 mod hold;
+mod jobs;
 mod keep;
 mod kept;
 mod launch;
@@ -161,7 +162,10 @@ mod wake;
 mod warm;
 // keep-sorted end
 
-pub use copies::{Fill, set_copy_fill};
+pub use {
+    copies::{Fill, set_copy_fill},
+    jobs::jobs,
+};
 
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},

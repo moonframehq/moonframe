@@ -1,0 +1,571 @@
+//! Jobs of plugins: times at which the app sends a plugin a message. They are
+//! the operator's alone (`jobs_*` on the admin channel), for the app, which
+//! knows who asks and what the user allowed. No agent's tool reaches them,
+//! and they start no agent.
+//!
+//! Nothing here sets the service's timer. A run matters only while the app is
+//! open to do it, so [`Store::take`] works out what is due when the app asks,
+//! and tells it when to ask again.
+use {
+    super::*,
+    moonkit_schedule::{Claim, Missed, Phase, State, Timing, Trigger, UnixMillis},
+    rusqlite::Row,
+    store::RETAIN,
+};
+
+/// How long a plugin has to end a run.
+pub(super) const RUN_SECONDS: i64 = 600;
+/// How long after each failed attempt the next comes. After the last there is
+/// none.
+pub(super) const RETRY_AFTER: &[i64] = &[60, 300, 900, 3600];
+const MAX_NAME: usize = 64;
+const MAX_DATA: usize = 16 * 1024;
+const MAX_ERROR: usize = 300;
+/// Jobs a mod may have, and rows kept of it, with those that are over.
+const MAX_JOBS: i64 = 32;
+const MAX_ROWS: i64 = 200;
+const MAX_ALL: i64 = 1000;
+/// Runs handed out at once, which with their data fit one answer.
+const MAX_TAKEN: usize = 32;
+const RUNS_KEPT: i64 = 20;
+const LISTED: i64 = 200;
+const RUNS_LISTED: i64 = 5;
+/// A run this late says so.
+const LATE: i64 = 60;
+
+/// Whose message it is.
+struct Owner<'a> {
+    plugin: &'a str,
+    module: &'a str,
+}
+
+struct Job {
+    seq: i64,
+    plan: V,
+    state: PluginJobState,
+    paused: bool,
+    next: Option<i64>,
+}
+
+const JOB: &str = "seq,plan,state,paused,next";
+/// A job whose runs may be handed out: neither paused nor withheld.
+const RUNS: &str =
+    "j.scope=?1 AND j.paused=0 AND j.withheld IS NULL AND j.state IN ('active','done')";
+
+fn job(row: &Row<'_>) -> rusqlite::Result<(i64, String, String, bool, Option<i64>)> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
+}
+
+impl Job {
+    fn read(row: (i64, String, String, bool, Option<i64>)) -> Result<Self> {
+        let (seq, plan, state, paused, next) = row;
+        Ok(Self {
+            seq,
+            plan: serde_json::from_str(&plan)?,
+            state: PluginJobState::parse(&state).context("invalid")?,
+            paused,
+            next,
+        })
+    }
+}
+
+fn required<'a>(a: &'a V, key: &str) -> Result<&'a str> {
+    let value = text(a, key);
+    ensure!(!value.is_empty() && value.len() <= 256, "invalid");
+    Ok(value)
+}
+
+fn owner(a: &V) -> Result<Owner<'_>> {
+    Ok(Owner {
+        plugin: required(a, "plugin")?,
+        module: required(a, "mod")?,
+    })
+}
+
+fn name(a: &V) -> Result<&str> {
+    let name = text(a, "name");
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.');
+    ensure!(
+        (1..=MAX_NAME).contains(&name.len()) && name.bytes().all(plain),
+        "invalid"
+    );
+    Ok(name)
+}
+
+/// The first time of a plan that is new. One that is over is refused.
+fn first(trigger: &Trigger, now: i64) -> Result<i64> {
+    if let Trigger::At { at } = trigger {
+        ensure!(at.as_secs() > now - LATE, "expired");
+        return Ok(at.as_secs());
+    }
+    let next = trigger.next_after(UnixMillis::from_secs(now), None);
+    Ok(next.context("invalid")?.as_secs())
+}
+
+impl Store<'_> {
+    pub(super) fn plugin_jobs(&self, operation: &str, a: &V) -> Result<V> {
+        let mut out = match operation {
+            "jobs_roster" => self.roster(a)?,
+            "jobs_schedule" => self.schedule(a)?,
+            "jobs_cancel" => self.cancel(a)?,
+            "jobs_take" => self.take()?,
+            "jobs_end" => self.end(a)?,
+            "jobs_control" => self.control(a)?,
+            "jobs_list" => self.listed()?,
+            _ => bail!("unsupported"),
+        };
+        out["wake"] = json!(self.soonest()?);
+        Ok(out)
+    }
+
+    /// The plugins that may have jobs now. The others' stop, and are dropped
+    /// if they stay away. `reopen`: the app started again, so what it was
+    /// doing is not being done.
+    fn roster(&self, a: &V) -> Result<V> {
+        ensure!(a["plugins"].is_array(), "invalid");
+        let plugins = a["plugins"].to_string();
+        self.db.execute(
+            "UPDATE plugin_jobs SET withheld=?2 WHERE scope=?1 AND withheld IS NULL
+             AND plugin NOT IN (SELECT value FROM json_each(?3))",
+            params![self.scope, self.now, plugins],
+        )?;
+        self.db.execute(
+            "UPDATE plugin_jobs SET withheld=NULL WHERE scope=?1 AND withheld IS NOT NULL
+             AND plugin IN (SELECT value FROM json_each(?2))",
+            params![self.scope, plugins],
+        )?;
+        self.forget(
+            "scope=?1 AND (withheld<=?2 OR (state IN ('done','canceled') AND updated<=?2))",
+            params![self.scope, self.now - RETAIN],
+        )?;
+        if a["reopen"] == true {
+            self.db.execute(
+                "UPDATE plugin_runs SET state='waiting',at=?2,updated=?2 WHERE state='running'
+                 AND job IN (SELECT seq FROM plugin_jobs WHERE scope=?1)",
+                params![self.scope, self.now],
+            )?;
+        }
+        Ok(json!({}))
+    }
+
+    /// Drops the jobs `which` names, with their runs.
+    fn forget(&self, which: &str, params: impl rusqlite::Params + Copy) -> Result<()> {
+        let jobs = format!("SELECT seq FROM plugin_jobs WHERE {which}");
+        self.db.execute(
+            &format!("DELETE FROM plugin_runs WHERE job IN ({jobs})"),
+            params,
+        )?;
+        self.db.execute(
+            &format!("DELETE FROM plugin_jobs WHERE seq IN ({jobs})"),
+            params,
+        )?;
+        Ok(())
+    }
+
+    fn job_of(&self, by: &Owner<'_>, name: &str) -> Result<Option<Job>> {
+        self.db
+            .query_row(
+                &format!(
+                    "SELECT {JOB} FROM plugin_jobs WHERE scope=? AND plugin=? AND mod=? AND name=?"
+                ),
+                params![self.scope, by.plugin, by.module, name],
+                job,
+            )
+            .optional()?
+            .map(Job::read)
+            .transpose()
+    }
+
+    fn save_plugin_job(&self, job: &Job) -> Result<()> {
+        self.db.execute(
+            "UPDATE plugin_jobs SET plan=?,state=?,paused=?,next=?,updated=? WHERE seq=?",
+            params![
+                job.plan.to_string(),
+                job.state.as_str(),
+                job.paused,
+                job.next,
+                self.now,
+                job.seq
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn schedule(&self, a: &V) -> Result<V> {
+        let (by, name) = (owner(a)?, name(a)?);
+        let plan = json!({"trigger":a["trigger"],"missed":a["missed"],"data":a["data"]});
+        ensure!(plan.to_string().len() <= MAX_DATA, "invalid");
+        ensure!(
+            plan["missed"] == "latest" || plan["missed"] == "skip",
+            "invalid"
+        );
+        let trigger = clock::trigger(&plan)?;
+        ensure!(trigger != Trigger::Manual, "invalid");
+        let (mut job, changed) = match self.job_of(&by, name)? {
+            Some(old) if old.plan == plan && old.state == PluginJobState::Deleted => {
+                bail!("denied")
+            },
+            Some(old) if old.plan == plan && old.state != PluginJobState::Canceled => (old, false),
+            // Only what it carries changed: the times stay.
+            Some(old)
+                if old.plan["trigger"] == plan["trigger"]
+                    && old.state == PluginJobState::Active =>
+            {
+                (old, true)
+            },
+            old => {
+                let next = Some(first(&trigger, self.now)?);
+                let over = !matches!(&old, Some(old) if old.state == PluginJobState::Active);
+                if over {
+                    self.make_room(&by)?;
+                }
+                let (seq, paused) = match old {
+                    Some(old) => (old.seq, old.paused),
+                    None => (self.insert_plugin_job(&by, name)?, false),
+                };
+                let state = PluginJobState::Active;
+                let plan = V::Null;
+                (
+                    Job {
+                        seq,
+                        plan,
+                        state,
+                        paused,
+                        next,
+                    },
+                    true,
+                )
+            },
+        };
+        if changed {
+            job.plan = plan;
+            self.save_plugin_job(&job)?;
+        }
+        Ok(json!({
+            "changed": changed,
+            "state": V::from(job.state),
+            "paused": job.paused,
+            "next": job.next,
+        }))
+    }
+
+    fn insert_plugin_job(&self, by: &Owner<'_>, name: &str) -> Result<i64> {
+        self.db.execute(
+            "INSERT INTO plugin_jobs(scope,plugin,mod,name,plan,state,updated)
+             VALUES(?,?,?,?,'null','active',?)",
+            params![self.scope, by.plugin, by.module, name, self.now],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// Refuses one more job than a mod may have, and drops its oldest that
+    /// are over once it has many.
+    fn make_room(&self, by: &Owner<'_>) -> Result<()> {
+        let count = |which: &str, params: &[&dyn rusqlite::ToSql]| -> Result<i64> {
+            let sql = format!("SELECT count(*) FROM plugin_jobs WHERE scope=?1 {which}");
+            Ok(self.db.query_row(&sql, params, |r| r.get(0))?)
+        };
+        const OWN: &str = "AND plugin=?2 AND mod=?3";
+        let own: &[&dyn rusqlite::ToSql] = &[&self.scope, &by.plugin, &by.module];
+        let active = count(&format!("{OWN} AND state='active'"), own)?;
+        ensure!(active < MAX_JOBS, "rate_limited");
+        ensure!(count("", &[&self.scope])? < MAX_ALL, "rate_limited");
+        let over = count(OWN, own)? - MAX_ROWS;
+        if over >= 0 {
+            self.forget(
+                "seq IN (SELECT seq FROM plugin_jobs WHERE scope=?1 AND plugin=?2 AND mod=?3
+                 AND state!='active' ORDER BY updated,seq LIMIT ?4)",
+                params![self.scope, by.plugin, by.module, over + 1],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn cancel(&self, a: &V) -> Result<V> {
+        let (by, name) = (owner(a)?, name(a)?);
+        let Some(mut job) = self.job_of(&by, name)? else {
+            return Ok(json!({"changed":false}));
+        };
+        if !job.paused {
+            self.forget("seq=?1", [job.seq])?;
+            return Ok(json!({"changed":true}));
+        }
+        // Scheduled again, it is still paused: only the user goes on with it.
+        self.db
+            .execute("DELETE FROM plugin_runs WHERE job=?", [job.seq])?;
+        job.state = PluginJobState::Canceled;
+        job.next = None;
+        self.save_plugin_job(&job)?;
+        Ok(json!({"changed":true}))
+    }
+
+    /// Every run to do now, each counted as begun.
+    fn take(&self) -> Result<V> {
+        self.time_out()?;
+        let mut runs = self.again()?;
+        let mut q = self.db.prepare_cached(&format!(
+            "SELECT {JOB} FROM plugin_jobs j WHERE {RUNS} AND state='active' AND next<=?2
+             AND NOT EXISTS (SELECT 1 FROM plugin_runs r WHERE r.job=j.seq AND r.at IS NOT NULL)
+             ORDER BY next,seq LIMIT ?3"
+        ))?;
+        let room = MAX_TAKEN.saturating_sub(runs.len());
+        let due = q
+            .query_map(params![self.scope, self.now, room as i64], job)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for row in due {
+            if let Some(run) = self.begin(Job::read(row)?)? {
+                runs.push(run);
+            }
+        }
+        let runs = runs
+            .into_iter()
+            .map(|run| self.told(run))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json!({"runs":runs}))
+    }
+
+    /// Runs the plugin did not end in time count as failed.
+    fn time_out(&self) -> Result<()> {
+        let mut q = self.db.prepare_cached(
+            "SELECT r.seq,r.attempt FROM plugin_runs r JOIN plugin_jobs j ON j.seq=r.job
+             WHERE j.scope=? AND r.state='running' AND r.at<=?",
+        )?;
+        let late = q
+            .query_map(params![self.scope, self.now], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
+        for (seq, attempt) in late {
+            self.failed(seq, attempt, "It did not end in time.")?;
+        }
+        Ok(())
+    }
+
+    /// Begins the runs whose next attempt is due.
+    fn again(&self) -> Result<Vec<i64>> {
+        let mut q = self.db.prepare_cached(&format!(
+            "SELECT r.seq FROM plugin_runs r JOIN plugin_jobs j ON j.seq=r.job
+             WHERE {RUNS} AND r.state='waiting' AND r.at<=?2 ORDER BY r.at,r.seq LIMIT ?3"
+        ))?;
+        let runs = q
+            .query_map(params![self.scope, self.now, MAX_TAKEN as i64], |r| {
+                r.get(0)
+            })?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        for run in &runs {
+            self.db.execute(
+                "UPDATE plugin_runs SET state='running',attempt=attempt+1,at=?2,updated=?3
+                 WHERE seq=?1",
+                params![run, self.now + RUN_SECONDS, self.now],
+            )?;
+        }
+        Ok(runs)
+    }
+
+    /// Begins the newest run `job` missed, or skips it as its plan says.
+    fn begin(&self, mut job: Job) -> Result<Option<i64>> {
+        let trigger = clock::trigger(&job.plan)?;
+        let now = UnixMillis::from_secs(self.now);
+        let mut timing = Timing {
+            state: State::Active,
+            next_at: job.next.map(UnixMillis::from_secs),
+            running: None,
+            expires_at: None,
+        };
+        let missed = if job.plan["missed"] == "skip" {
+            clock::missed(&job.plan)
+        } else {
+            Missed::Latest
+        };
+        let due = match timing.claim(&trigger, missed, now) {
+            Claim::Run { scheduled_at } => {
+                timing.finish(&trigger, Phase::Scheduled, now);
+                Some(scheduled_at.as_secs())
+            },
+            Claim::Idle | Claim::Skipped { .. } | Claim::Expired => None,
+        };
+        job.next = timing.next_at.map(UnixMillis::as_secs);
+        if timing.state != State::Active {
+            job.state = PluginJobState::Done;
+        }
+        self.save_plugin_job(&job)?;
+        let Some(due) = due else {
+            return Ok(None);
+        };
+        self.db.execute(
+            "INSERT INTO plugin_runs(run,job,state,due,attempt,at,updated)
+             VALUES(?,?,'running',?,1,?,?)",
+            params![id(), job.seq, due, self.now + RUN_SECONDS, self.now],
+        )?;
+        Ok(Some(self.db.last_insert_rowid()))
+    }
+
+    /// What the plugin is told of a run.
+    fn told(&self, run: i64) -> Result<V> {
+        let (mut told, due, plan) = self.db.query_row(
+            "SELECT j.plugin,j.mod,j.name,r.run,r.due,r.attempt,j.plan
+             FROM plugin_runs r JOIN plugin_jobs j ON j.seq=r.job WHERE r.seq=?",
+            [run],
+            |r| {
+                let due: i64 = r.get(4)?;
+                let told = json!({
+                    "plugin": r.get::<_, String>(0)?, "mod": r.get::<_, String>(1)?,
+                    "name": r.get::<_, String>(2)?, "run": r.get::<_, String>(3)?,
+                    "due": due, "attempt": r.get::<_, i64>(5)?,
+                });
+                Ok((told, due, r.get::<_, String>(6)?))
+            },
+        )?;
+        let late = self.now - due;
+        if late >= LATE {
+            told["late"] = json!(late);
+        }
+        told["data"] = serde_json::from_str::<V>(&plan)?["data"].take();
+        Ok(told)
+    }
+
+    /// Notes that attempt `attempt` of the run `seq` failed, and when the
+    /// next is.
+    fn failed(&self, seq: i64, attempt: i64, error: &str) -> Result<()> {
+        let error: String = error.chars().take(MAX_ERROR).collect();
+        let again = usize::try_from(attempt - 1)
+            .ok()
+            .and_then(|attempt| RETRY_AFTER.get(attempt))
+            .map(|after| self.now + after);
+        let state = match again {
+            Some(_) => PluginRunState::Waiting,
+            None => PluginRunState::Failed,
+        };
+        self.db.execute(
+            "UPDATE plugin_runs SET state=?2,at=?3,error=?4,updated=?5 WHERE seq=?1",
+            params![seq, state.as_str(), again, error, self.now],
+        )?;
+        Ok(())
+    }
+
+    /// The plugin says how a run went. Said again, it changes nothing.
+    fn end(&self, a: &V) -> Result<V> {
+        let by = owner(a)?;
+        let found = self
+            .db
+            .query_row(
+                "SELECT r.seq,r.job,r.state,r.attempt FROM plugin_runs r
+                 JOIN plugin_jobs j ON j.seq=r.job
+                 WHERE j.scope=? AND j.plugin=? AND j.mod=? AND r.run=? AND j.withheld IS NULL",
+                params![self.scope, by.plugin, by.module, text(a, "run")],
+                |r| {
+                    let state: String = r.get(2)?;
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, state, r.get(3)?))
+                },
+            )
+            .optional()?;
+        let (seq, job, state, attempt) = found.context("not_found")?;
+        let state = PluginRunState::parse(&state).context("invalid")?;
+        let open = matches!(state, PluginRunState::Running | PluginRunState::Waiting);
+        if a["ok"] == true && open {
+            self.db.execute(
+                "UPDATE plugin_runs SET state='done',at=NULL,error=NULL,updated=?2 WHERE seq=?1",
+                params![seq, self.now],
+            )?;
+        }
+        if a["ok"] != true && state == PluginRunState::Running {
+            self.failed(seq, attempt, text(a, "error"))?;
+        }
+        self.db.execute(
+            "DELETE FROM plugin_runs WHERE job=?1 AND at IS NULL AND seq NOT IN
+             (SELECT seq FROM plugin_runs WHERE job=?1 ORDER BY seq DESC LIMIT ?2)",
+            params![job, RUNS_KEPT],
+        )?;
+        Ok(json!({}))
+    }
+
+    /// What the user does to a job, whoever's it is.
+    fn control(&self, a: &V) -> Result<V> {
+        let (by, name) = (owner(a)?, name(a)?);
+        let mut job = self.job_of(&by, name)?.context("not_found")?;
+        match text(a, "action") {
+            "pause" => job.paused = true,
+            "resume" => {
+                job.paused = false;
+                // What it missed meanwhile is not made up for, but for a job
+                // that has no other time.
+                let trigger = clock::trigger(&job.plan)?;
+                let missed = job.next.is_some_and(|next| next <= self.now);
+                if missed && !matches!(trigger, Trigger::At { .. }) {
+                    job.next = Some(first(&trigger, self.now)?);
+                }
+            },
+            "delete" => {
+                self.db
+                    .execute("DELETE FROM plugin_runs WHERE job=?", [job.seq])?;
+                job.state = PluginJobState::Deleted;
+                job.paused = false;
+                job.next = None;
+            },
+            _ => bail!("invalid"),
+        }
+        self.save_plugin_job(&job)?;
+        Ok(json!({}))
+    }
+
+    /// The jobs the user sees, without what they carry.
+    fn listed(&self) -> Result<V> {
+        let mut q = self.db.prepare_cached(
+            "SELECT seq,plugin,mod,name,plan,state,paused,next,withheld FROM plugin_jobs
+             WHERE scope=? AND state IN ('active','done') ORDER BY plugin,mod,name LIMIT ?",
+        )?;
+        let rows = q
+            .query_map(params![self.scope, LISTED], |r| {
+                let plan: String = r.get(4)?;
+                let row = json!({
+                    "plugin": r.get::<_, String>(1)?, "mod": r.get::<_, String>(2)?,
+                    "name": r.get::<_, String>(3)?, "state": r.get::<_, String>(5)?,
+                    "paused": r.get::<_, bool>(6)?, "next": r.get::<_, Option<i64>>(7)?,
+                    "stopped": r.get::<_, Option<i64>>(8)?.is_some(),
+                });
+                Ok((r.get::<_, i64>(0)?, plan, row))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut jobs = vec![];
+        for (seq, plan, mut row) in rows {
+            row["trigger"] = serde_json::from_str::<V>(&plan)?["trigger"].take();
+            row["runs"] = self.recent(seq)?;
+            jobs.push(row);
+        }
+        Ok(json!({"jobs":jobs}))
+    }
+
+    fn recent(&self, job: i64) -> Result<V> {
+        let mut q = self.db.prepare_cached(
+            "SELECT due,state,attempt,error FROM plugin_runs WHERE job=? ORDER BY seq DESC LIMIT ?",
+        )?;
+        let runs = q.query_map(params![job, RUNS_LISTED], |r| {
+            Ok(json!({
+                "due": r.get::<_, i64>(0)?, "state": r.get::<_, String>(1)?,
+                "attempt": r.get::<_, i64>(2)?, "error": r.get::<_, Option<String>>(3)?,
+            }))
+        })?;
+        Ok(V::Array(runs.collect::<rusqlite::Result<_>>()?))
+    }
+
+    /// When the app should ask next: a job is due, or an attempt.
+    fn soonest(&self) -> Result<Option<i64>> {
+        Ok(self.db.query_row(
+            &format!(
+                "SELECT min(t) FROM (
+                   SELECT j.next AS t FROM plugin_jobs j WHERE {RUNS} AND NOT EXISTS
+                     (SELECT 1 FROM plugin_runs r WHERE r.job=j.seq AND r.at IS NOT NULL)
+                   UNION ALL
+                   SELECT r.at FROM plugin_runs r JOIN plugin_jobs j ON j.seq=r.job WHERE {RUNS})"
+            ),
+            [self.scope],
+            |r| r.get(0),
+        )?)
+    }
+}

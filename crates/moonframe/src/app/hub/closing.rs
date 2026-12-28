@@ -1,11 +1,34 @@
 //! A window closing: what the providers that keep something for each window
 //! are told.
 
-use {super::Hub, moonframe_core::Data};
+use {
+    super::{super::MoonframeApp, Hub},
+    gpui::Context,
+    moonframe_core::{Data, PROVIDER, Slot},
+};
 
 /// The providers told `{ closed = true }`, from no mod: the files a window
-/// follows or looks through, and the drafts in it that hold a chat's Auto.
-const TOLD: &[&str] = &["chat", "files", "folders"];
+/// follows or looks through, the drafts in it that hold a chat's Auto, the
+/// mods in it that follow events, and those that are told of their jobs.
+const TOLD: &[&str] = &["chat", "events", "files", "folders", "jobs"];
+
+/// The provider that keeps what a mod did not hear, to tell it later.
+const KEEPS: &str = "events";
+
+/// Tells [`KEEPS`] `{ gone = "<mod>" }`, from no mod, when what it sent `to` had
+/// no one to hear it in this window: a plugin turned off, or a copy of a mod
+/// that is no longer drawn.
+pub(super) fn unheard(app: &MoonframeApp, from: &str, to: &str, cx: &mut Context<MoonframeApp>) {
+    if from.strip_prefix(PROVIDER) != Some(KEEPS)
+        || app.workspace.slot(to).and_then(Slot::meta).is_some()
+    {
+        return;
+    }
+    let gone = Data::map([("gone", Data::from(to))]);
+    app.hub.update(cx, |hub, _| {
+        let _ = hub.providers.send_for(KEEPS, "", app.id, gone);
+    });
+}
 
 impl Hub {
     pub(super) fn window_closed(&mut self, id: gpui::WindowId) {

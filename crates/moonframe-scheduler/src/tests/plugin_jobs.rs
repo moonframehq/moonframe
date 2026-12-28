@@ -1,0 +1,342 @@
+//! Jobs of plugins: their times, their runs, and whose they are.
+use {
+    super::*,
+    crate::plugin_jobs::{RETRY_AFTER, RUN_SECONDS},
+};
+
+fn every(name: &str, seconds: i64) -> V {
+    json!({"plugin":"weather","mod":"weather","name":name,
+        "trigger":{"kind":"every","seconds":seconds},"missed":"latest","data":{"city":"Paris"}})
+}
+
+fn ask(db: &Connection, now: i64, op: &str, a: &V) -> Result<V> {
+    at(db, now).admin(op, a)
+}
+
+fn allow(db: &Connection, now: i64, plugins: &[&str]) -> Result<V> {
+    ask(
+        db,
+        now,
+        "jobs_roster",
+        &json!({"plugins":plugins,"reopen":true}),
+    )
+}
+
+fn taken(db: &Connection, now: i64) -> Result<Vec<V>> {
+    let mut reply = ask(db, now, "jobs_take", &json!({}))?;
+    Ok(serde_json::from_value(reply["runs"].take())?)
+}
+
+fn end(run: &V, ok: bool) -> V {
+    json!({"plugin":run["plugin"],"mod":run["mod"],"run":run["run"],"ok":ok,"error":"offline"})
+}
+
+fn control(action: &str, name: &str) -> V {
+    json!({"plugin":"weather","mod":"weather","name":name,"action":action})
+}
+
+fn code<T>(result: Result<T>) -> String {
+    result.err().map(|e| e.to_string()).unwrap_or_default()
+}
+
+fn memory() -> Result<Connection> {
+    store::open(Path::new(":memory:"))
+}
+
+#[test]
+fn times_missed_while_the_app_was_closed_come_once_after_a_restart() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("state");
+    let mut db = store::open(&path)?;
+    allow(&db, NOW, &["weather"])?;
+    let made = ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+    assert_eq!(made["wake"], NOW + 3600);
+    // The service has no timer of its own for it.
+    assert_eq!(store::advance(&mut db, NOW + 4 * 3600)?, None);
+    drop(db);
+
+    let now = NOW + 4 * 3600 + 120;
+    let db = store::open(&path)?;
+    allow(&db, now, &["weather"])?;
+    let runs = taken(&db, now)?;
+    assert_eq!(runs.len(), 1);
+    let run = &runs[0];
+    assert_eq!(run["due"], NOW + 3600);
+    assert_eq!(run["late"], 3 * 3600 + 120);
+    assert_eq!(
+        (&run["attempt"], &run["data"]["city"]),
+        (&json!(1), &json!("Paris"))
+    );
+    assert!(taken(&db, now)?.is_empty());
+    let reply = ask(&db, now, "jobs_end", &end(run, true))?;
+    assert_eq!(reply["wake"], NOW + 5 * 3600);
+    // On time, it is not late.
+    assert!(taken(&db, NOW + 5 * 3600)?[0]["late"].is_null());
+    Ok(())
+}
+
+#[test]
+fn a_run_missed_by_a_minute_is_skipped_if_the_job_says_so() -> Result<()> {
+    let db = memory()?;
+    let mut job = every("sync", 3600);
+    job["missed"] = json!("skip");
+    ask(&db, NOW, "jobs_schedule", &job)?;
+    assert!(taken(&db, NOW + 3660)?.is_empty());
+    assert_eq!(taken(&db, NOW + 7200)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn unchanged_it_keeps_its_times_and_only_new_times_start_over() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+    let again = ask(&db, NOW + 1800, "jobs_schedule", &every("sync", 3600))?;
+    assert_eq!(
+        (&again["changed"], &again["next"]),
+        (&json!(false), &json!(NOW + 3600))
+    );
+    let mut data = every("sync", 3600);
+    data["data"] = json!({"city":"Rome"});
+    let other = ask(&db, NOW + 1800, "jobs_schedule", &data)?;
+    assert_eq!(
+        (&other["changed"], &other["next"]),
+        (&json!(true), &json!(NOW + 3600))
+    );
+    assert_eq!(taken(&db, NOW + 3600)?[0]["data"]["city"], "Rome");
+    data["trigger"]["seconds"] = json!(7200);
+    let slower = ask(&db, NOW + 3600, "jobs_schedule", &data)?;
+    assert_eq!(slower["next"], NOW + 3 * 3600);
+    Ok(())
+}
+
+#[test]
+fn a_failed_run_is_tried_again_later_each_time_then_given_up() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 86400))?;
+    let mut now = NOW + 86400;
+    let first = taken(&db, now)?.remove(0);
+    let mut run = first.clone();
+    for (n, after) in RETRY_AFTER.iter().enumerate() {
+        // One fails, the next never ends: both count.
+        if n % 2 == 0 {
+            let reply = ask(&db, now, "jobs_end", &end(&run, false))?;
+            assert_eq!(reply["wake"], now + after);
+        } else {
+            now += RUN_SECONDS;
+            assert!(taken(&db, now)?.is_empty());
+        }
+        assert!(taken(&db, now + after - 1)?.is_empty());
+        now += after;
+        run = taken(&db, now)?.remove(0);
+        assert_eq!((&run["run"], &run["due"]), (&first["run"], &first["due"]));
+        assert_eq!(run["attempt"], n + 2);
+    }
+    ask(&db, now, "jobs_end", &end(&run, false))?;
+    assert!(taken(&db, now + 3600)?.is_empty());
+    let jobs = ask(&db, now, "jobs_list", &json!({}))?;
+    let last = &jobs["jobs"][0]["runs"][0];
+    assert_eq!(
+        (&last["state"], &last["error"]),
+        (&json!("failed"), &json!("offline"))
+    );
+    // The job itself goes on.
+    let next = taken(&db, NOW + 2 * 86400)?;
+    assert_eq!((next.len(), &next[0]["attempt"]), (1, &json!(1)));
+    Ok(())
+}
+
+#[test]
+fn a_run_the_app_was_closed_on_comes_again_at_the_next_launch() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+    let run = taken(&db, NOW + 3600)?.remove(0);
+    allow(&db, NOW + 3610, &["weather"])?;
+    let again = taken(&db, NOW + 3610)?.remove(0);
+    assert_eq!((&again["run"], &again["attempt"]), (&run["run"], &json!(2)));
+    ask(&db, NOW + 3611, "jobs_end", &end(&again, true))?;
+    // Said twice, as when the first answer was lost.
+    ask(&db, NOW + 3612, "jobs_end", &end(&again, true))?;
+    assert!(taken(&db, NOW + 3700)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_job_for_one_time_runs_once_however_often_it_is_asked_for() -> Result<()> {
+    let db = memory()?;
+    let mut job = every("later", 60);
+    job["trigger"] = json!({"kind":"at","at":timestamp(NOW + 100)});
+    ask(&db, NOW, "jobs_schedule", &job)?;
+    let run = taken(&db, NOW + 100)?.remove(0);
+    ask(&db, NOW + 100, "jobs_end", &end(&run, true))?;
+    let again = ask(&db, NOW + 200, "jobs_schedule", &job)?;
+    assert_eq!(
+        (&again["changed"], &again["state"]),
+        (&json!(false), &json!("done"))
+    );
+    assert!(taken(&db, NOW + 300)?.is_empty());
+    job["name"] = json!("too-late");
+    assert_eq!(code(ask(&db, NOW + 300, "jobs_schedule", &job)), "expired");
+    Ok(())
+}
+
+#[test]
+fn a_plugin_that_is_gone_or_not_allowed_gets_nothing_until_it_is_back() -> Result<()> {
+    let db = memory()?;
+    allow(&db, NOW, &["weather"])?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+    let run = taken(&db, NOW + 3600)?.remove(0);
+    let reply = allow(&db, NOW + 3600, &["notes"])?;
+    assert_eq!(reply["wake"], V::Null);
+    assert!(taken(&db, NOW + 9000)?.is_empty());
+    assert_eq!(
+        code(ask(&db, NOW + 9000, "jobs_end", &end(&run, true))),
+        "not_found"
+    );
+    let jobs = ask(&db, NOW + 9000, "jobs_list", &json!({}))?;
+    assert_eq!(jobs["jobs"][0]["stopped"], true);
+    allow(&db, NOW + 9000, &["weather"])?;
+    assert_eq!(taken(&db, NOW + 9000)?.len(), 1);
+    // Away for a month, it is forgotten.
+    allow(&db, NOW + 9000, &[])?;
+    allow(&db, NOW + 9000 + store::RETAIN, &[])?;
+    let count = |table: &str| {
+        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
+    assert_eq!((count("plugin_jobs")?, count("plugin_runs")?), (0, 0));
+    Ok(())
+}
+
+#[test]
+fn no_plugin_touches_the_job_of_another() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+    let run = taken(&db, NOW + 3600)?.remove(0);
+    for (key, value) in [("plugin", "notes"), ("mod", "weather-settings")] {
+        let mut other = every("sync", 60);
+        other[key] = json!(value);
+        assert_eq!(ask(&db, NOW, "jobs_cancel", &other)?["changed"], false);
+        // Its own of the same name is another job.
+        ask(&db, NOW, "jobs_schedule", &other)?;
+        let mut ends = end(&run, true);
+        ends[key] = json!(value);
+        assert_eq!(code(ask(&db, NOW + 3600, "jobs_end", &ends)), "not_found");
+    }
+    let jobs = ask(&db, NOW, "jobs_list", &json!({}))?;
+    let theirs = jobs["jobs"].as_array().context("no jobs")?;
+    let weather = theirs
+        .iter()
+        .find(|j| j["plugin"] == "weather" && j["mod"] == "weather")
+        .context("it is gone")?;
+    assert_eq!(weather["trigger"]["seconds"], 3600);
+    assert_eq!(weather["runs"][0]["state"], "running");
+    Ok(())
+}
+
+#[test]
+fn what_the_user_paused_or_deleted_stays_so() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+    ask(&db, NOW, "jobs_control", &control("pause", "sync"))?;
+    ask(&db, NOW, "jobs_cancel", &every("sync", 3600))?;
+    let again = ask(&db, NOW, "jobs_schedule", &every("sync", 60))?;
+    assert_eq!((&again["paused"], &again["wake"]), (&json!(true), &V::Null));
+    assert!(taken(&db, NOW + 600)?.is_empty());
+    ask(&db, NOW + 600, "jobs_control", &control("resume", "sync"))?;
+    assert!(taken(&db, NOW + 601)?.is_empty());
+    assert_eq!(taken(&db, NOW + 660)?.len(), 1);
+
+    ask(&db, NOW, "jobs_control", &control("delete", "sync"))?;
+    assert_eq!(
+        code(ask(&db, NOW, "jobs_schedule", &every("sync", 60))),
+        "denied"
+    );
+    assert!(ask(&db, NOW, "jobs_list", &json!({}))?["jobs"][0].is_null());
+    // The plugin's own button turned it off and on.
+    ask(&db, NOW, "jobs_cancel", &every("sync", 60))?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 60))?;
+    Ok(())
+}
+
+#[test]
+fn what_a_job_may_be_is_bounded() -> Result<()> {
+    let db = memory()?;
+    let mut big = every("big", 60);
+    big["data"] = json!("x".repeat(20_000));
+    let mut unnamed = every("a/b", 60);
+    for refused in [&big, &unnamed, &every("fast", 59)] {
+        assert_eq!(code(ask(&db, NOW, "jobs_schedule", refused)), "invalid");
+    }
+    for n in 0..32 {
+        ask(&db, NOW, "jobs_schedule", &every(&format!("job-{n}"), 60))?;
+    }
+    unnamed["name"] = json!("one-more");
+    assert_eq!(
+        code(ask(&db, NOW, "jobs_schedule", &unnamed)),
+        "rate_limited"
+    );
+    // Changing one of them is not one more.
+    ask(&db, NOW, "jobs_schedule", &every("job-3", 120))?;
+    assert_eq!(taken(&db, NOW + 60)?.len(), 31);
+    Ok(())
+}
+
+#[test]
+fn agents_have_no_part_in_them_and_their_schedules_lose_nothing() -> Result<()> {
+    let mut db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 60))?;
+    let watch = approve(&at(&db, NOW), "schedule_propose", &reminder())?;
+    let usage =
+        |db: &Connection| db.query_row("SELECT count(*) FROM records", [], |r| r.get::<_, i64>(0));
+    let before = usage(&db)?;
+    let events = at(&db, NOW).latest()?;
+    for n in 1..=30 {
+        let run = taken(&db, NOW + n * 60)?.remove(0);
+        ask(&db, NOW + n * 60, "jobs_end", &end(&run, true))?;
+    }
+    // Not one record (runs, deliveries, a day's wakes) nor event of theirs.
+    assert_eq!(usage(&db)?, before);
+    assert_eq!(at(&db, NOW).latest()?, events);
+    let s = at(&db, NOW + 60);
+    let listed = s.call("grant", "", "schedule_list", &json!({}))?;
+    assert_eq!(listed["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["items"][0]["job_id"], watch["job_id"]);
+    let mut plan = reminder();
+    plan["plan"]["action"] = json!({"id":"plugin.job","version":1,"input":{"name":"sync"}});
+    assert_eq!(
+        code(s.call("grant", "", "schedule_propose", &plan)),
+        "unsupported"
+    );
+    store::advance(&mut db, NOW + 60)?;
+    assert_eq!(at(&db, NOW + 60).rows("run")?.len(), 1);
+
+    // Neither an agent's nor a receiver's connection has the operations.
+    let catalog = protocol::Catalog::load()?;
+    for name in ["agent", "receiver"] {
+        let grant = ask(&db, NOW, "grant", &json!({"role":name}))?;
+        let token = text(&grant, "token");
+        assert!(protocol::Session::connect(&db, token, Channel::Admin).is_err());
+        let mut session = protocol::Session::connect(&db, token, Channel::Mcp)?;
+        let hello = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":
+            {"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}});
+        session.request(&mut db, &catalog, hello, NOW)?;
+        let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+        session.request(&mut db, &catalog, ready, NOW)?;
+        for op in [
+            "jobs_schedule",
+            "jobs_take",
+            "jobs_control",
+            "jobs_list",
+            "jobs_roster",
+        ] {
+            let call = json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":{"name":op,"arguments":every("sync", 60)}});
+            let reply = session
+                .request(&mut db, &catalog, call, NOW)?
+                .context("no reply")?;
+            assert_eq!(reply["error"]["code"], -32602, "{name} {op}");
+        }
+    }
+    Ok(())
+}

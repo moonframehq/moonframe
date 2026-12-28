@@ -1,0 +1,9 @@
+# Streams of events that plugins publish and follow, kept on disk (see
+# crates/moonframe-events, the `events` feature). A mod sends `{ publish =
+# "reading", data }` to add to its own stream `<mod>/reading`, and `{ follow =
+# "weather/reading" }` from `init` to hear another's, one event at a time, each
+# until it sends `{ ack = "weather/reading", seq }`. Any mod may follow any stream.
+# `app.events` says only whether they are there.
+# A native provider: Rust built into the app. It starts once a mod asks it.
+interval = 60.0
+kind     = "native"

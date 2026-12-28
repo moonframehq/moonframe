@@ -645,6 +645,7 @@ pub(super) fn deliver(deliveries: Vec<(WeakEntity<MoonframeApp>, Delivery)>, cx:
             Delivery::Send { from, to, msg } => {
                 app.workspace.send(&from, &to, msg);
                 app.flush(&from, cx);
+                closing::unheard(app, &from, &to, cx);
             },
         });
     }

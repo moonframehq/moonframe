@@ -93,6 +93,42 @@ fn a_plugin_that_asks_for_chats_installs_only_once_allowed() {
     assert_eq!(grants(&own, &folder), Grants::default());
 }
 
+/// Its jobs run by themselves, so the user says yes to them by name, and may
+/// take it back.
+#[test]
+fn a_plugin_has_jobs_only_while_the_user_allows_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("own");
+    let source = repo(dir.path(), "brief", &[
+        ("mods/brief/main.luau", MOD),
+        ("moonframe.toml", "[plugin]\npermissions = ['jobs']\n"),
+    ]);
+    let asked = RefCell::new(Vec::new());
+    install_address(&own, &[], source.to_str().unwrap(), &|asks| {
+        *asked.borrow_mut() = asks;
+        true
+    })
+    .unwrap();
+    let asked = asked.into_inner();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].contains("at set times"), "{asked:?}");
+    let folder = own.join("packages/local/brief");
+    let may = || {
+        let layers = packages::enabled_layers(&own, false).0;
+        let roots = Roots::with_packages("/app".into(), layers, Some(own.clone()));
+        let jobs = Grants {
+            jobs: true,
+            ..Grants::default()
+        };
+        granted(roots.clone(), &own, None) == roots.granting(&folder, jobs)
+    };
+    assert!(may());
+    let file = own.join(CAPABILITIES_FILE);
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("on = true", "on = false")).unwrap();
+    assert!(!may());
+}
+
 #[test]
 fn a_plugin_that_asks_for_nothing_gets_nothing() {
     let dir = tempfile::tempdir().unwrap();

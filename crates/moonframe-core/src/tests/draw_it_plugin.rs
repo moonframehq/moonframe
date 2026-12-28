@@ -13,6 +13,7 @@ const ALLOWED: Grants = Grants {
     brief: false,
     start_chats: false,
     keep_chats: false,
+    jobs: false,
 };
 
 /// Simple with the plugin, allowed to suggest or not, and its app shown.

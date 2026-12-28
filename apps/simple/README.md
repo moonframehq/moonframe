@@ -511,7 +511,9 @@ keep to look after one thing each, as faces that say who needs you.
 With `chats.suggest` it can put a message in your box, under its name. If you
 are writing, the message waits above the box until you add it. Only you send.
 With `chats.start` your click in it can start a new chat with its words, and with
-`chats.keep` it can keep a chat from being deleted for its age.
+`chats.keep` it can keep a chat from being deleted for its age. With `jobs` the app
+sends it messages at set times: **Schedules** lists every plugin's jobs, to pause or
+delete.
 [Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
 plugin can send a message in a chat you have, answer an agent's question or
 change a chat's mode.

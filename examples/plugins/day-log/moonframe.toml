@@ -1,0 +1,4 @@
+[plugin]
+description = "Writes down what your other plugins say happened, in the panel on the right"
+miniature   = '{"page":[{"lines":[[{"bar":{"width":0.4,"ink":"muted-foreground/70"}}],[{"bar":{"width":0.6,"ink":"muted-foreground/40"}}],[{"bar":{"width":0.5,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Day Log"

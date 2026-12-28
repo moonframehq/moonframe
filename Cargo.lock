@@ -8927,6 +8927,7 @@ dependencies = [
  "moonframe-edit",
  "moonframe-edits",
  "moonframe-env",
+ "moonframe-events",
  "moonframe-feeds",
  "moonframe-forge",
  "moonframe-frames",
@@ -9140,6 +9141,7 @@ dependencies = [
  "moonframe-chat-view",
  "moonframe-core",
  "moonframe-env",
+ "moonframe-events",
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-reach",
@@ -9302,6 +9304,19 @@ dependencies = [
  "moonframe-providers",
  "secrecy",
  "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "moonframe-events"
+version = "1.11.0"
+dependencies = [
+ "moonframe-core",
+ "moonframe-packages",
+ "moonframe-providers",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
  "tracing",
 ]
 

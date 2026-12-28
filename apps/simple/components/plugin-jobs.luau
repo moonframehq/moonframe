@@ -1,0 +1,198 @@
+-- The jobs plugins asked for, in Schedules: what each does when, how its last
+-- runs went, and pausing or deleting it. `provider:jobs` tells only this page,
+-- which is the shell's own and `guarded`.
+
+type Run = { due: number, state: string, attempt: number, error: string? }
+type Job = {
+	plugin: string,
+	mod: string,
+	name: string,
+	state: string,
+	paused: boolean,
+	-- Its plugin is gone, or no longer allowed jobs.
+	stopped: boolean,
+	next: number?,
+	trigger: any,
+	runs: { Run },
+}
+
+type State = {
+	jobs: { Job },
+	error: string?,
+	open: string?,
+	-- The one whose Delete was clicked.
+	sure: string?,
+}
+
+local function note(text: string, tone: any?): Element
+	return ui.text { text, size = "small", tone = tone or "muted", wrap = true }
+end
+
+-- Unix seconds in UTC, as Schedules shows times. Howard Hinnant's
+-- civil_from_days.
+local function stamp(time: number): string
+	local z = time // 86400 + 719468
+	local era = z // 146097
+	local of_era = z - era * 146097
+	local year = (of_era - of_era // 1460 + of_era // 36524 - of_era // 146096) // 365
+	local of_year = of_era - (365 * year + year // 4 - year // 100)
+	local shifted = (5 * of_year + 2) // 153
+	local month = shifted + (if shifted < 10 then 3 else -9)
+	local day = of_year - (153 * shifted + 2) // 5 + 1
+	local full = year + era * 400 + (if month <= 2 then 1 else 0)
+	local minutes = time % 86400 // 60
+	return string.format("%04d-%02d-%02d  %02d:%02d UTC", full, month, day, minutes // 60, minutes % 60)
+end
+
+local UNITS = { { 86400, "day" }, { 3600, "hour" }, { 60, "minute" }, { 1, "second" } }
+
+local function when(trigger: any): string
+	if trigger.kind == "calendar" then
+		local days = if type(trigger.days) == "table" then table.concat(trigger.days, ", ") else "Daily"
+		return `{days} at {trigger.time} · {trigger.zone}`
+	elseif trigger.kind == "every" then
+		for _, unit in UNITS do
+			local size, name = unit[1] :: number, unit[2] :: string
+			if trigger.seconds % size == 0 then
+				local count = trigger.seconds // size
+				return if count == 1 then `Every {name}` else `Every {count} {name}s`
+			end
+		end
+	end
+	return "Once"
+end
+
+local function key(job: Job): string
+	return `{job.plugin}/{job.mod}/{job.name}`
+end
+
+local function standing(job: Job): string
+	if job.stopped then
+		return "Stopped · its plugin is off, or may not have jobs"
+	elseif job.paused then
+		return "Paused"
+	end
+	-- Its next time waits for the run before it to end.
+	local last = job.runs[1]
+	if last and last.state == "waiting" then
+		return "The last run failed · tried again soon"
+	elseif last and last.state == "running" then
+		return "Running"
+	elseif job.next then
+		return `Next · {stamp(job.next)}`
+	end
+	return "Done"
+end
+
+local OUTCOMES: { [string]: string } = {
+	done = "done",
+	failed = "given up",
+	running = "running",
+	waiting = "tried again later",
+}
+
+local function detail(job: Job, sure: boolean): Element
+	local named = { plugin = job.plugin, mod = job.mod, name = job.name }
+	local rows: { Element } = {}
+	for _, run in job.runs do
+		local tries = if run.attempt > 1 then ` · attempt {run.attempt}` else ""
+		local why = if run.error and run.error ~= "" then ` · {run.error}` else ""
+		table.insert(rows, note(`{stamp(run.due)}   ·   {OUTCOMES[run.state] or run.state}{tries}{why}`))
+	end
+	return ui.column {
+		class = "plugin-job-detail",
+		shrink = false,
+		ui.row { align = "center", ui.icon "clock", ui.text { when(job.trigger), size = "small", wrap = true } },
+		note(`Sends the plugin {job.plugin} a message. It starts no agent.`),
+		ui.row {
+			job.state == "active" and not job.paused and ui.button { "Pause", small = true, variant = "outline", msg = { pause = named } },
+			job.paused and ui.button { "Resume", small = true, variant = "outline", msg = { resume = named } },
+			if sure
+				then ui.button { "Delete this job", small = true, variant = "danger", msg = { delete = named } }
+				else ui.button { "Delete", small = true, variant = "outline", msg = { sure = key(job) } },
+		},
+		ui.divider(),
+		ui.text { if #rows == 0 then "No runs yet" else "Recent runs", weight = "semibold", size = "small" },
+		table.unpack(rows),
+	}
+end
+
+local function row(job: Job, open: boolean): Element
+	local active = job.state == "active" and not job.paused and not job.stopped
+	return ui.row {
+		class = "plugin-job",
+		shrink = false,
+		align = "center",
+		selected = open,
+		msg = { open = key(job) },
+		ui.icon { name = if active then "puzzle" else "circle-pause" },
+		ui.column {
+			grow = true,
+			gap = "small",
+			ui.text { `{job.plugin} · {job.name}`, truncate = true, weight = "semibold" },
+			note(standing(job)),
+		},
+		ui.icon { name = if open then "chevron-up" else "chevron-down" },
+	}
+end
+
+return component {
+	title = "Plugin Jobs",
+	category = "Simple",
+	icon = "puzzle",
+	description = "The jobs plugins asked for, with their runs, to pause or delete.",
+	when = "Simple's Schedules page only.",
+	props = {},
+	example = {},
+	-- Only what it draws, and the provider, tell it anything.
+	guarded = true,
+	styles = {
+		[".plugin-job-detail"] = { background = "list-hover", padding = 14, radius = 10, gap = 10 },
+		[".plugin-job"] = { padding = 10, gap = 12, radius = 8 },
+		[".plugin-job:hover"] = { background = "list-hover" },
+		[".plugin-job:selected"] = { background = "accent/12" },
+	},
+
+	init = function()
+		return { jobs = {} }, { send "provider:jobs" { show = true } }
+	end,
+
+	update = function(state: State, msg: any)
+		if type(msg) ~= "table" then
+			return
+		elseif msg.plugin_jobs then
+			state.jobs = msg.plugin_jobs.jobs or {}
+			state.error = msg.plugin_jobs.error
+		elseif msg.open then
+			state.open = if state.open == msg.open then nil else msg.open
+			state.sure = nil
+		elseif msg.sure then
+			state.sure = msg.sure
+		elseif msg.pause or msg.resume or msg.delete then
+			state.sure = nil
+			return state, { { to = "provider:jobs", msg = msg } }
+		end
+		return state
+	end,
+
+	build = function(_props: any, state: State)
+		if #state.jobs == 0 and not state.error then
+			return ui.row {}
+		end
+		local rows: { Element } = {}
+		for _, job in state.jobs do
+			local open = state.open == key(job)
+			table.insert(rows, row(job, open))
+			if open then
+				table.insert(rows, detail(job, state.sure == key(job)))
+			end
+		end
+		return ui.column {
+			shrink = false,
+			gap = "normal",
+			ui.text { "From your plugins", weight = "semibold" },
+			state.error and note(state.error, "danger"),
+			table.unpack(rows),
+		}
+	end,
+}

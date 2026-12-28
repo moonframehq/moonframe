@@ -195,6 +195,16 @@ impl Workspace {
                 continue;
             }
             if let Some(provider) = to.strip_prefix(PROVIDER) {
+                let msg = match self.checked(provider, &from, msg) {
+                    Ok(msg) => msg,
+                    Err(refusal) => {
+                        if let Some(c) = &mut causes {
+                            c.forward(queue.len(), 1);
+                        }
+                        queue.push_back((to, from, refusal));
+                        continue;
+                    },
+                };
                 if let Some(cascade) = &causes {
                     let index = self.outbox.len();
                     if let Some(history) = self.slot_mut(&from).and_then(|s| s.history.as_mut()) {

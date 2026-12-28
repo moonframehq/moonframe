@@ -1,0 +1,5 @@
+[plugin]
+description = "What waits for you in your chats, told once a day at the time you pick"
+miniature   = '{"mark":[{"icon":{"name":"sunrise","ink":"muted-foreground"}},{"bar":{"width":0.25,"ink":"muted-foreground/40"}}]}'
+permissions = ["jobs"]
+title       = "Morning Brief"

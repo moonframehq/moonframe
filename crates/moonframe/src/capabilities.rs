@@ -44,6 +44,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "docs",
         "documents",
         "env",
+        "events",
         "exec",
         "feeds",
         "files",

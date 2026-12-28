@@ -22,6 +22,7 @@ mod explain;
 mod gallery;
 mod history;
 mod incremental;
+mod jobs;
 mod kept;
 mod limited;
 mod load;
@@ -602,7 +603,7 @@ impl Workspace {
         if roots != self.roots {
             self.shell_generation = Default::default();
         }
-        self.roots = roots;
+        self.change_roots(roots);
         self.reload_using(prepared, |_| {});
         // Whoever may keep chats now, a package gone or not.
         if let Some(keepers) = self.keepers() {

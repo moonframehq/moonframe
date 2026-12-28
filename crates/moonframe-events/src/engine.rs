@@ -1,0 +1,413 @@
+//! What each message does, and what the followers here are to be told: all but
+//! the thread it runs on ([`crate::provider`]).
+
+use {
+    crate::{
+        Event, announce,
+        packages::Packages,
+        store::{Next, Store},
+    },
+    moonframe_core::chat_window,
+    moonframe_providers::{Origin, from_json, owner},
+    serde_json::{Value, json},
+    std::collections::{BTreeMap, BTreeSet},
+};
+
+/// Bytes of an event's data, as JSON.
+pub(crate) const MAX_DATA: usize = 64 * 1024;
+/// Bytes of a key, and of a stream's own name.
+const MAX_KEY: usize = 128;
+const MAX_NAME: usize = 64;
+/// Events a mod may publish at once, and how many more each second.
+pub(crate) const BURST: i64 = 100;
+const PER_SECOND: i64 = 5;
+
+/// A message for a mod.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Out {
+    pub(crate) origin: Origin,
+    pub(crate) to: String,
+    pub(crate) message: Value,
+}
+
+/// A follower that is running, in one window or several.
+pub(crate) struct Live {
+    follower: String,
+    stream: String,
+    /// The windows it runs in. One is told, the first: the others are there
+    /// for when that one closes or does not answer.
+    origins: Vec<Origin>,
+    /// The event told and not acknowledged yet.
+    told: Option<i64>,
+    /// When to look for what is next for it, in unix seconds; `None` until
+    /// its stream has news.
+    look: Option<i64>,
+}
+
+/// What a mod may still publish now.
+struct Allowance {
+    left: i64,
+    at: i64,
+}
+
+pub(crate) struct Engine {
+    store: Store,
+    packages: Packages,
+    /// The mods whose package is known to be the one noted.
+    settled: BTreeSet<String>,
+    live: Vec<Live>,
+    rates: BTreeMap<String, Allowance>,
+}
+
+impl Engine {
+    /// `live` are the followers an engine before this one left running.
+    pub(crate) fn new(store: Store, packages: Packages, mut live: Vec<Live>) -> Self {
+        for one in &mut live {
+            one.look = Some(0);
+        }
+        Self {
+            store,
+            packages,
+            settled: BTreeSet::new(),
+            live,
+            rates: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn into_live(self) -> Vec<Live> {
+        self.live
+    }
+
+    /// Does what the mod `from` asks, or notes what the app says (`from` is
+    /// empty); the answer, if there is one.
+    pub(crate) fn heard(
+        &mut self,
+        from: &str,
+        origin: Origin,
+        message: &Value,
+        now: i64,
+    ) -> Option<Out> {
+        if from.is_empty() {
+            self.host(origin, message);
+            return None;
+        }
+        let action = ["publish", "follow", "ack", "unfollow"]
+            .into_iter()
+            .find(|action| !message[*action].is_null());
+        let done = match action {
+            Some("publish") => self.publish(from, message, now),
+            Some("follow") => self.follow(from, origin, message, now),
+            Some("ack") => self.ack(from, message, now),
+            Some("unfollow") => self.unfollow(from, message),
+            _ => Err("the events take `publish`, `follow`, `ack` or `unfollow`".to_owned()),
+        };
+        let id = &message["id"];
+        // Only who asks to know hears that it went well: an answer runs the
+        // mod's `update` and draws it again.
+        if done.is_ok() && id.is_null() {
+            return None;
+        }
+        let mut answer = done.unwrap_or_else(|error| json!({ "error": error }));
+        answer["events"] = json!(action);
+        answer["ok"] = json!(answer.get("error").is_none());
+        if !id.is_null() {
+            answer["id"] = id.clone();
+        }
+        Some(Out {
+            origin,
+            to: from.to_owned(),
+            message: answer,
+        })
+    }
+
+    /// A window closed, or an event came to a mod that no longer runs.
+    fn host(&mut self, origin: Origin, message: &Value) {
+        let gone = message["gone"].as_str();
+        if gone.is_none() && message["closed"] != true {
+            return;
+        }
+        let Self { live, store, .. } = self;
+        live.retain_mut(|one| {
+            if gone.is_some_and(|gone| gone != one.follower) {
+                return true;
+            }
+            let first = one.origins.first() == Some(&origin);
+            one.origins.retain(|known| *known != origin);
+            if first && let Some(seq) = one.told.take() {
+                if let Err(problem) = store.unheard(&one.follower, &one.stream, seq) {
+                    tracing::warn!("{problem}");
+                }
+                one.look = Some(0);
+            }
+            !one.origins.is_empty()
+        });
+    }
+
+    fn publish(&mut self, from: &str, message: &Value, now: i64) -> Result<Value, String> {
+        let owner = publisher(from)?;
+        let name = message["publish"].as_str().unwrap_or_default();
+        if !plain(name, MAX_NAME) {
+            return Err(format!(
+                "a stream's name is 1 to {MAX_NAME} of a-z, A-Z, 0-9, - _ .; it is published \
+                 under your mod's own name, `{owner}/`"
+            ));
+        }
+        let key = match &message["key"] {
+            Value::Null => None,
+            Value::String(key) if !key.is_empty() && key.len() <= MAX_KEY => Some(key.as_str()),
+            _ => return Err(format!("a key is text of 1 to {MAX_KEY} bytes")),
+        };
+        let data = &message["data"];
+        let text = data.to_string();
+        if text.len() > MAX_DATA {
+            return Err(format!(
+                "an event holds {MAX_DATA} bytes at most; this one has {}",
+                text.len()
+            ));
+        }
+        // What can't be told to a follower must not be kept for one.
+        from_json(&json!({ "event": { "data": data } })).map_err(|error| error.to_string())?;
+        self.allow(owner, now)?;
+        self.settle(owner)?;
+        let stream = format!("{owner}/{name}");
+        let published = self.store.publish(owner, &stream, &text, key, now)?;
+        if !published.again {
+            for one in self.live.iter_mut().filter(|one| one.stream == stream) {
+                one.look.get_or_insert(0);
+            }
+            announce(&Event {
+                stream,
+                seq: published.seq,
+                by: owner.to_owned(),
+                at: now,
+                data: data.clone(),
+            });
+        }
+        let mut answer = json!({ "seq": published.seq });
+        if published.again {
+            answer["again"] = json!(true);
+        }
+        Ok(answer)
+    }
+
+    fn follow(
+        &mut self,
+        from: &str,
+        origin: Origin,
+        message: &Value,
+        now: i64,
+    ) -> Result<Value, String> {
+        let stream = stream(&message["follow"])?;
+        let start = match &message["from"] {
+            Value::Null => false,
+            Value::String(at) if at == "now" => false,
+            Value::String(at) if at == "start" => true,
+            _ => return Err("`from` is \"now\" or \"start\"".to_owned()),
+        };
+        let owner = module(from);
+        self.settle(owner)?;
+        let at = (self.live.iter()).position(|one| one.follower == from && one.stream == stream);
+        let place = (self.store).follow(from, owner, stream, start, at.is_none(), now)?;
+        let at = at.unwrap_or_else(|| {
+            self.live.push(Live {
+                follower: from.to_owned(),
+                stream: stream.to_owned(),
+                origins: Vec::new(),
+                told: None,
+                look: None,
+            });
+            self.live.len() - 1
+        });
+        if let Some(one) = self.live.get_mut(at) {
+            if !one.origins.contains(&origin) {
+                one.origins.push(origin);
+            }
+            one.look = Some(0);
+        }
+        Ok(json!({ "stream": stream, "seq": place.seen, "aside": place.aside }))
+    }
+
+    fn ack(&mut self, from: &str, message: &Value, now: i64) -> Result<Value, String> {
+        let stream = stream(&message["ack"])?;
+        let seq = message["seq"]
+            .as_i64()
+            .ok_or("`ack` takes `seq`, the event's number")?;
+        self.store.ack(from, stream, seq)?;
+        for one in (self.live.iter_mut())
+            .filter(|one| one.follower == from && one.stream == stream)
+            .filter(|one| one.told.is_some_and(|told| told <= seq))
+        {
+            one.told = None;
+            one.look = Some(now);
+        }
+        Ok(json!({ "stream": stream, "seq": seq }))
+    }
+
+    fn unfollow(&mut self, from: &str, message: &Value) -> Result<Value, String> {
+        let stream = stream(&message["unfollow"])?;
+        self.live
+            .retain(|one| one.follower != from || one.stream != stream);
+        self.store.unfollow(from, stream)?;
+        Ok(json!({ "stream": stream }))
+    }
+
+    /// Takes one from what `owner` may publish now.
+    fn allow(&mut self, owner: &str, now: i64) -> Result<(), String> {
+        let rate = (self.rates.entry(owner.to_owned())).or_insert(Allowance {
+            left: BURST,
+            at: now,
+        });
+        let since = (now - rate.at).max(0);
+        rate.left = (since.saturating_mul(PER_SECOND))
+            .saturating_add(rate.left)
+            .min(BURST);
+        rate.at = now;
+        if rate.left == 0 {
+            return Err(format!(
+                "too many events at once: a mod publishes {PER_SECOND} a second, and up to \
+                 {BURST} in a burst"
+            ));
+        }
+        rate.left -= 1;
+        Ok(())
+    }
+
+    /// Sees that what is kept under the name `owner` is of the package it
+    /// comes from now.
+    fn settle(&mut self, owner: &str) -> Result<(), String> {
+        if self.packages.changed() {
+            self.settled.clear();
+        }
+        if self.settled.contains(owner) {
+            return Ok(());
+        }
+        if let Some(package) = self.packages.of(owner) {
+            self.store.settle(owner, &package)?;
+        }
+        self.settled.insert(owner.to_owned());
+        Ok(())
+    }
+
+    /// What the followers are to be told at `now`, and when to look again.
+    pub(crate) fn due(&mut self, now: i64) -> (Vec<Out>, Option<i64>) {
+        let mut news = Vec::new();
+        let Self { live, store, .. } = self;
+        for one in live.iter_mut() {
+            while one.look.is_some_and(|look| look <= now) {
+                match store.next(&one.follower, &one.stream, now) {
+                    Ok(next) => one.hear(next, now, &mut news),
+                    Err(problem) => {
+                        tracing::warn!("{problem}");
+                        one.look = Some(now + 60);
+                    },
+                }
+            }
+        }
+        (news, live.iter().filter_map(|one| one.look).min())
+    }
+}
+
+impl Live {
+    fn hear(&mut self, next: Next, now: i64, news: &mut Vec<Out>) {
+        let message = match next {
+            Next::Nothing => {
+                self.look = None;
+                return;
+            },
+            Next::Wait(due) => {
+                self.look = Some(due.max(now + 1));
+                return;
+            },
+            // The next event is looked for at once.
+            Next::Aside { seq, aside } => {
+                self.told = None;
+                json!({ "events": "aside", "stream": self.stream, "seq": seq, "aside": aside })
+            },
+            Next::Tell {
+                event,
+                attempt,
+                missed,
+                aside,
+                due,
+            } => {
+                // It did not answer there: another window may.
+                if self.told == Some(event.seq) {
+                    self.origins.rotate_left(1);
+                }
+                self.told = Some(event.seq);
+                self.look = Some(due);
+                let mut told = json!({
+                    "stream": event.stream,
+                    "seq": event.seq,
+                    "by": event.by,
+                    "at": event.at,
+                    "data": event.data,
+                    "attempt": attempt,
+                });
+                for (name, count) in [("missed", missed), ("aside", aside)] {
+                    if count > 0 {
+                        told[name] = json!(count);
+                    }
+                }
+                json!({ "event": told })
+            },
+        };
+        let Some(origin) = self.origins.first() else {
+            return;
+        };
+        news.push(Out {
+            origin: *origin,
+            to: self.follower.clone(),
+            message,
+        });
+    }
+}
+
+/// The mod whose streams the sender `from` publishes: itself, or the one that
+/// drew it. A copy of a mod (`weather#2`) may be mounted by any other, with
+/// props of its choosing, so it does not speak for the mod; a chat's window
+/// (`window-3#shown`) is mounted by the shell only. What is tried in a scratch
+/// window keeps nothing.
+fn publisher(from: &str) -> Result<&str, String> {
+    let owner = owner(from);
+    let name = module(from);
+    if name.starts_with("scratch:") || name.starts_with("demo:") {
+        return Err("a mod tried in a window of its own publishes no events".to_owned());
+    }
+    if owner != name && !chat_window(name) {
+        return Err(format!(
+            "`{owner}` is a copy of `{name}`: only the mod itself publishes its events"
+        ));
+    }
+    Ok(name)
+}
+
+/// The mod `from` is, is a copy of, or is drawn by.
+fn module(from: &str) -> &str {
+    from.split(['#', '/']).next().unwrap_or(from)
+}
+
+fn plain(name: &str, longest: usize) -> bool {
+    !name.is_empty()
+        && name.len() <= longest
+        && (name.bytes()).all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+}
+
+/// A stream's whole name, `<mod>/<name>`.
+fn stream(name: &Value) -> Result<&str, String> {
+    let name = name.as_str().unwrap_or_default();
+    let whole = name.split_once('/').is_some_and(|(owner, own)| {
+        // An entry a host added has a name of two parts: `acme:notes`.
+        owner.len() <= 2 * MAX_NAME
+            && owner.split(':').all(|part| plain(part, MAX_NAME))
+            && plain(own, MAX_NAME)
+    });
+    if !whole {
+        return Err("a stream is `<mod>/<name>`, such as `weather/reading`".to_owned());
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
+#[path = "engine/tests.rs"]
+mod tests;

@@ -70,6 +70,8 @@ pub struct Grants {
     pub start_chats: bool,
     /// Keeps a chat from being deleted for its age, with `app:keep-chat`.
     pub keep_chats: bool,
+    /// Has the app send it messages at set times, with `provider:jobs`.
+    pub jobs: bool,
 }
 
 impl Grants {
@@ -82,6 +84,7 @@ impl Grants {
             brief,
             start_chats,
             keep_chats,
+            jobs,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -89,6 +92,7 @@ impl Grants {
             && self.brief >= brief
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
+            && self.jobs >= jobs
     }
 }
 
@@ -107,6 +111,17 @@ impl Layer {
             folder: &self.path,
             name: self.path.file_name()?.to_str()?,
             grants: self.plugin?,
+        })
+    }
+
+    fn as_job_plugin(&self) -> Option<Plugin<'_>> {
+        if self.role != Role::Package {
+            return None;
+        }
+        Some(Plugin {
+            folder: &self.path,
+            name: self.path.file_name()?.to_str()?,
+            grants: self.plugin.unwrap_or_default(),
         })
     }
 }
@@ -486,10 +501,30 @@ impl Roots {
     /// Whether the app has the `chat` provider: then packages may do with
     /// chats only what the user allows.
     pub(crate) fn has_chats(&self) -> bool {
+        self.has_provider("chat")
+    }
+
+    /// Whether the app itself brings the provider `name`.
+    pub(crate) fn has_provider(&self, name: &str) -> bool {
+        let manifest = format!("providers/{name}/provider.toml");
         self.layers
             .iter()
             .filter(|layer| layer.plugin.is_none() && layer.brings("providers"))
-            .any(|layer| disk::is_file(&layer.path.join("providers/chat/provider.toml")))
+            .any(|layer| disk::is_file(&layer.path.join(&manifest)))
+    }
+
+    /// The package `source` is in, if it is in one. Its grants say whether it
+    /// may have jobs: one never asked about, as a part of the app, has none.
+    pub(crate) fn job_plugin(&self, source: &Path) -> Option<Plugin<'_>> {
+        self.layer_of(source)?.as_job_plugin()
+    }
+
+    /// The names of the packages that may have jobs now.
+    pub(crate) fn job_plugins(&self) -> impl Iterator<Item = &str> {
+        let plugins = self.layers.iter().filter_map(Layer::as_job_plugin);
+        plugins
+            .filter(|plugin| plugin.grants.jobs)
+            .map(|plugin| plugin.name)
     }
 
     /// Every folder, lowest first.

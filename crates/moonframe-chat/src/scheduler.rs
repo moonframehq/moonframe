@@ -4,6 +4,8 @@
 // keep-sorted start
 mod client;
 mod delivery;
+mod events;
+mod plugins;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -12,7 +14,7 @@ mod turn;
 use {
     crate::{Chats, Shared, lock, send},
     anyhow::{Context, Result, bail, ensure},
-    client::{Home, McpRole, Rpc, read, save},
+    client::{McpRole, Rpc, read, save},
     moonframe_providers::Handle,
     serde_json::{Value as V, json},
     std::{
@@ -24,6 +26,8 @@ use {
         time::Duration,
     },
 };
+
+pub(crate) use client::Home;
 
 /// The guarded mod, and where the shell shows it: the same code as an
 /// instance of its own, with a state of its own. Nothing within it counts.
@@ -81,6 +85,7 @@ impl Bridge {
         let (tx, rx) = mpsc::channel();
         let mut worker = Worker {
             home: home.clone(),
+            streams: events::Streams::start(&home),
             shared,
             host: host.clone(),
             tx: tx.clone(),
@@ -106,6 +111,7 @@ impl Bridge {
 
 struct Worker {
     home: Home,
+    streams: events::Streams,
     shared: Shared,
     host: Handle,
     tx: Sender<Event>,
@@ -238,6 +244,11 @@ impl Worker {
         if !self.connect(op == "enable")? {
             return Ok(json!({"enabled":false}));
         }
+        // Before the rest: an approval counts from the newest event there is.
+        let events = self.streams.sync().err();
+        if let Some(e) = &events {
+            tracing::warn!("scheduler: events not handed over: {e:#}")
+        }
         let mut rpc = self.home.rpc(McpRole::Agent)?;
         match op {
             "refresh" | "enable" | "read" => {},
@@ -286,7 +297,7 @@ impl Worker {
             },
             _ => bail!("Unknown scheduler operation"),
         }
-        let problem = self.pump().err();
+        let problem = self.pump().err().or(events);
         // Replayed completion receipts can retire a recovered guard.
         if !lock(&self.shared).scheduler.recovered.is_empty() {
             self.recover_guards()?;
@@ -336,11 +347,12 @@ impl Worker {
         }
         for item in inbox.as_array_mut().context("Missing inbox")? {
             let result = item["result"].take();
-            let message = result["message"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| result.to_string());
-            item["text"] = json!(message.chars().take(4096).collect::<String>());
+            item["text"] = json!(
+                events::inbox_text(&result)
+                    .chars()
+                    .take(4096)
+                    .collect::<String>()
+            );
         }
         data["inbox"] = inbox;
         if let Some(problem) = problem {

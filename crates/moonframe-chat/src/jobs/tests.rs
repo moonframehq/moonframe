@@ -1,0 +1,294 @@
+//! The provider with a service that is made up: who it hears, and which
+//! window is told. The real service is in `tests/peer/jobs.rs`.
+#![allow(clippy::unwrap_used)]
+
+use {
+    super::{
+        plan,
+        worker::{Jobs, Service},
+    },
+    moonframe_core::Data,
+    moonframe_providers::{Event, Handle, Native, Origin, from_json, to_json},
+    serde_json::{Value, json},
+    std::{
+        path::Path,
+        sync::{Arc, Mutex},
+        time::Duration,
+    },
+};
+
+#[derive(Default)]
+struct Script {
+    used: bool,
+    asked: Vec<(String, Value)>,
+    /// What `jobs_take` gives, once.
+    runs: Value,
+    broken: bool,
+    wake: Value,
+}
+
+struct Fake(Arc<Mutex<Script>>);
+
+impl Service for Fake {
+    fn used(&self) -> bool {
+        self.0.lock().unwrap().used
+    }
+
+    fn ask(&mut self, operation: &str, args: &Value) -> Result<Value, String> {
+        let mut script = self.0.lock().unwrap();
+        script.asked.push((operation.to_owned(), args.clone()));
+        if script.broken {
+            return Err("it is gone".to_owned());
+        }
+        script.used = true;
+        let mut reply = json!({ "wake": script.wake, "jobs": [], "paused": false });
+        if operation == "jobs_take" {
+            reply["runs"] = script.runs.take();
+            reply["wake"] = Value::Null;
+        }
+        Ok(reply)
+    }
+}
+
+struct App {
+    jobs: Jobs,
+    host: Handle,
+    script: Arc<Mutex<Script>>,
+    sent: Arc<Mutex<Vec<(Option<u64>, String, Value)>>>,
+}
+
+impl App {
+    fn open(allowed: &[&str]) -> Self {
+        let script: Arc<Mutex<Script>> = Arc::default();
+        let sent: Arc<Mutex<Vec<_>>> = Arc::default();
+        let events: moonframe_providers::Events = {
+            let sent = Arc::clone(&sent);
+            Arc::new(move |event| {
+                if let Event::Sent {
+                    to, msg, origin, ..
+                } = event
+                {
+                    sent.lock().unwrap().push((origin, to, to_json(&msg)));
+                }
+            })
+        };
+        let settings = from_json(&json!({ "managers": ["schedules"] })).unwrap();
+        let host = Handle::new("jobs", Path::new("."), settings, events);
+        let mut jobs = Jobs::default();
+        jobs.service = Some(Box::new(Fake(Arc::clone(&script))));
+        jobs.start(&host).unwrap();
+        let mut app = Self {
+            jobs,
+            host,
+            script,
+            sent,
+        };
+        app.hears("", &json!({ "plugins": allowed }));
+        app
+    }
+
+    fn hears(&mut self, from: &str, message: &Value) {
+        let message: Data = from_json(message).unwrap();
+        self.jobs.receive(&self.host, from, message);
+    }
+
+    /// As the app passes on what the plugin `brief`'s mod says.
+    fn plugin(&mut self, message: Value) -> Value {
+        self.hears(
+            "brief",
+            &json!({ "by": { "plugin": "brief", "mod": "brief" }, "msg": message }),
+        );
+        self.told().pop().unwrap().2
+    }
+
+    fn told(&self) -> Vec<(Option<u64>, String, Value)> {
+        std::mem::take(&mut *self.sent.lock().unwrap())
+    }
+
+    fn asked(&self) -> Vec<String> {
+        let asked = std::mem::take(&mut self.script.lock().unwrap().asked);
+        asked.into_iter().map(|(operation, _)| operation).collect()
+    }
+}
+
+fn daily() -> Value {
+    json!({ "schedule": "morning", "daily": "09:00", "id": 7 })
+}
+
+#[test]
+fn a_plugin_is_answered_and_the_service_told_who_may_first() {
+    let mut app = App::open(&["brief"]);
+    // Nobody had a job: there is nothing to start the service for.
+    assert!(app.asked().is_empty());
+    assert!(!app.jobs.needs_tick());
+    let cancelled = app.plugin(json!({ "cancel": "morning" }));
+    assert_eq!(cancelled, json!({ "jobs": "cancel", "ok": true }));
+    assert!(app.asked().is_empty());
+
+    let answer = app.plugin(daily());
+    assert_eq!(answer["jobs"], "schedule");
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["id"], 7);
+    let asked = std::mem::take(&mut app.script.lock().unwrap().asked);
+    assert_eq!(asked[0].0, "jobs_roster");
+    assert_eq!(asked[0].1, json!({ "plugins": ["brief"], "reopen": true }));
+    assert_eq!(asked[1].0, "jobs_schedule");
+    assert_eq!(asked[1].1["plugin"], "brief");
+    assert_eq!(asked[1].1["mod"], "brief");
+}
+
+#[test]
+fn only_what_the_app_vouches_for_is_heard() {
+    let mut app = App::open(&["brief"]);
+    // A message that does not come as the app passes one on.
+    app.hears("brief", &daily());
+    // Its own word for whose it is counts for nothing inside `msg`.
+    let forged = json!({
+        "schedule": "x", "every": 60, "by": { "plugin": "other", "mod": "other" },
+    });
+    assert!(app.told().is_empty() && app.asked().is_empty());
+    assert_eq!(app.plugin(forged)["ok"], true);
+    let asked = std::mem::take(&mut app.script.lock().unwrap().asked);
+    assert_eq!(asked.last().unwrap().1["plugin"], "brief");
+
+    // One taken off the list is refused, whatever window it asks from.
+    app.hears("", &json!({ "plugins": [] }));
+    assert_eq!(app.asked(), ["jobs_roster"]);
+    let refused = app.plugin(daily());
+    assert_eq!(refused["ok"], false);
+    assert!(refused["error"].as_str().unwrap().contains("not allow"));
+    assert!(app.asked().is_empty());
+    // The same list again, from another window, asks nothing.
+    app.hears("", &json!({ "plugins": [] }));
+    assert!(app.asked().is_empty());
+}
+
+#[test]
+fn a_run_reaches_one_window() {
+    let mut app = App::open(&["brief"]);
+    let (one, two) = (Origin::from(Some(1)), Origin::from(Some(2)));
+    let owner = || ("brief".to_owned(), "brief".to_owned());
+    app.jobs.windows = [one, two].into();
+    app.script.lock().unwrap().used = true;
+    let given = |app: &mut App| {
+        app.script.lock().unwrap().wake = json!(1);
+        app.script.lock().unwrap().runs = json!([{
+            "plugin": "brief", "mod": "brief", "name": "morning", "run": "r",
+            "due": 1, "attempt": 1, "late": null, "data": null,
+        }]);
+        // Whatever is asked, the service says a run is due.
+        app.hears(
+            "schedules",
+            &json!({ "app": true, "msg": { "show": true } }),
+        );
+        let told = app.told().into_iter();
+        let runs: Vec<_> = told.filter(|(_, _, msg)| !msg["job"].is_null()).collect();
+        assert_eq!(runs.len(), 1);
+        runs.into_iter().next().unwrap()
+    };
+    // Where it asked, and without what there is none of.
+    app.jobs.asked.insert(owner(), two);
+    let run = json!({ "name": "morning", "run": "r", "due": 1, "attempt": 1 });
+    let told = (Some(2), "brief".to_owned(), json!({ "job": run }));
+    assert_eq!(given(&mut app), told);
+    // With that window gone, the other gets it.
+    app.jobs.windows = [one].into();
+    app.jobs.asked.remove(&owner());
+    assert_eq!(given(&mut app).0, Some(1));
+}
+
+#[test]
+fn nothing_ticks_without_a_job_or_a_window() {
+    let mut app = App::open(&["brief"]);
+    app.plugin(daily());
+    assert!(!app.jobs.needs_tick(), "no time to come");
+    app.script.lock().unwrap().wake = json!(i64::MAX);
+    app.plugin(daily());
+    assert!(app.jobs.needs_tick());
+    // Only to see whether the machine slept: nothing is asked.
+    assert_eq!(app.jobs.next_tick(), Some(Duration::from_secs(300)));
+    app.asked();
+    app.jobs.tick(&app.host);
+    assert!(app.asked().is_empty());
+    app.hears("", &json!({ "closed": true }));
+    assert!(!app.jobs.needs_tick());
+}
+
+#[test]
+fn a_service_that_fails_is_asked_again_later_each_time() {
+    let mut app = App::open(&["brief"]);
+    app.plugin(daily());
+    app.script.lock().unwrap().broken = true;
+    app.script.lock().unwrap().wake = json!(1);
+    app.hears("", &json!({ "plugins": [] }));
+    let first = app.jobs.next_tick().unwrap();
+    assert!(first > Duration::from_secs(3), "{first:?}");
+    app.asked();
+    // Not before then.
+    app.jobs.tick(&app.host);
+    assert!(app.asked().is_empty());
+    app.hears("", &json!({ "plugins": ["brief"] }));
+    assert!(app.jobs.next_tick().unwrap() > first);
+}
+
+#[test]
+fn only_the_page_that_shows_jobs_manages_them() {
+    let mut app = App::open(&["brief"]);
+    app.plugin(daily());
+    app.asked();
+    let delete = json!({ "delete": { "plugin": "brief", "mod": "brief", "name": "morning" } });
+    let own = |msg: &Value| json!({ "app": true, "msg": msg });
+    app.hears("shell", &own(&delete));
+    app.hears("shell", &own(&json!({ "show": true })));
+    assert!(app.asked().is_empty() && app.told().is_empty());
+    // A plugin of that name is no manager.
+    app.hears(
+        "schedules",
+        &json!({ "by": { "plugin": "schedules", "mod": "schedules" }, "msg": delete }),
+    );
+    assert_eq!(app.told()[0].2["ok"], false);
+    assert!(app.asked().is_empty());
+
+    let page = "schedules#shown/jobs";
+    app.hears(page, &own(&json!({ "show": true })));
+    let told = app.told();
+    assert_eq!(told[0].1, page);
+    assert_eq!(told[0].2["plugin_jobs"]["jobs"], json!([]));
+    app.asked();
+    app.hears(page, &own(&delete));
+    assert_eq!(app.asked(), ["jobs_control", "jobs_list"]);
+}
+
+#[test]
+fn a_plan_is_read_or_refused() {
+    let read = |message: Value| plan::read(&message, "Europe/Paris");
+    let trigger = |message| read(message).unwrap()["trigger"].take();
+    assert_eq!(
+        trigger(json!({ "schedule": "a", "every": 3600 })),
+        json!({ "kind": "every", "seconds": 3600 })
+    );
+    // In the week's order, so the same days are the same plan.
+    assert_eq!(
+        trigger(json!({ "schedule": "a", "daily": "07:30", "days": ["fri", "mon", "fri"] })),
+        json!({ "kind": "calendar", "time": "07:30", "zone": "Europe/Paris", "days": ["mon", "fri"] })
+    );
+    assert_eq!(
+        trigger(json!({ "schedule": "a", "at": 1_800_000_000 }))["at"],
+        "2027-01-15T08:00:00Z"
+    );
+    for wrong in [
+        json!({ "schedule": "a" }),
+        json!({ "schedule": "a", "every": 59 }),
+        json!({ "schedule": "a", "every": 60, "at": 5 }),
+        json!({ "schedule": "a", "every": 60, "zone": "UTC" }),
+        json!({ "schedule": "a", "daily": "9:00" }),
+        json!({ "schedule": "a", "daily": "24:00" }),
+        json!({ "schedule": "a", "daily": "09:00", "days": ["someday"] }),
+        json!({ "schedule": "a", "daily": "09:00", "days": [] }),
+        json!({ "schedule": "a b", "every": 60 }),
+        json!({ "schedule": "a", "every": 60, "missed": "all" }),
+        json!({ "schedule": "a", "every": 60, "data": "x".repeat(20_000) }),
+    ] {
+        assert!(read(wrong.clone()).is_err(), "{wrong}");
+    }
+}

@@ -23,6 +23,32 @@ ten entry IDs and titles from its feed reader on completed refreshes.
 Reordering, a title change or removal can count as a change. Read and
 star flags are omitted. The protected local database keeps the most recent
 snapshot. The source is available once the feeds provider has published.
+
+### Events of plugins
+
+> When the weather plugin reports a new reading, look at it and tell me if I
+> should leave earlier.
+
+A stream of [events](plugins.md#events) a plugin publishes is a
+source too, `event:<plugin>/<stream>`. `schedule_actions` lists those there are
+in `streams`; one that is not listed can't be proposed. The review names the
+stream and the plugin that owns it.
+
+- The chat wakes at the schedule's next check, not the moment an event comes.
+- Several events between two checks are one change. The result holds the newest
+  as `event`, and `new_events` says how many came; the chat is told both.
+- What came while Simple was closed is found as it starts. Events from before
+  the approval don't count, unless the plan says `include_existing`.
+- An event's `data` is the plugin's word. The agent gets it as one line of JSON,
+  marked as untrusted. Over 24 KiB of it is left out, and `left_out` says so.
+- When a stream is gone, the checks fail and the runs say why. If it begins
+  again, its next event counts. Removing a plugin or turning it off
+  withdraws its streams until it is back.
+- The service gets the names of all streams, and the newest event only of those
+  an active schedule or open review watches.
+
+### Checks and reviews
+
 For a fixed check every morning regardless of changes, use a reminder
 with a wake on success. For a reminder without an agent, choose **New**
 and leave the wake option off.
@@ -81,6 +107,28 @@ the standalone protocol with their own receiver and scope.
 Run `cargo test --locked -p moonframe-chat --test peer` for the Unix
 end-to-end check. It uses a real daemon, stdio bridge, native provider
 and a synthetic ACP peer in a disposable profile.
+
+### Jobs of plugins
+
+The same service keeps the jobs of [plugins](plugins.md#work-at-set-times), in
+tables of their own (`plugin_jobs`, `plugin_runs`). They are not schedules: they
+hold no action, wake no chat and need no review, since the user allowed the
+plugin `jobs`. The two never cross:
+
+- The app checks the permission at every message to `provider:jobs`, and tells
+  the provider which plugin asks. A message can't say so itself.
+- Only the operator may use the `jobs_*` operations. No agent's MCP tool lists,
+  makes or changes a plugin's job, and no plugin can reach a chat's schedule.
+- A chat's limit of wakes a day counts none of a plugin's runs.
+
+A plugin's first job starts the service, even with schedules for chats off, and
+makes the file `jobs` in its directory. The service works out what is due when
+the app asks, and each reply says when to ask next. It does nothing for these
+jobs while the app is closed. `jobs_roster` tells it which plugins may have jobs.
+The jobs of any other stop, and are deleted after 30 days.
+
+An app that was updated replaces a service of an older version that doesn't
+know these operations. What it kept is on disk.
 
 ## Try it without touching any personal schedules
 
@@ -240,7 +288,13 @@ restart may be needed to notice an overdue check immediately.
   A host without a source version can use the operator operation
   `snapshot` with `id` and `result`. A changed object advances the stored
   version atomically. Equal objects keep the version across restarts.
-  Source versions continue increasing after withdrawal. The daemon does
+  Source versions continue increasing after withdrawal.
+  Streams of events have two operations of their own. `streams` with
+  `{"streams":["weather/reading"]}` names all there are, withdraws the sources
+  of those gone, and answers `{"watched":[…]}`. `stream` with `stream`, `seq`,
+  `at` (unix seconds) and `result` hands over the newest event of one, as the
+  source `event:weather/reading`. Its version counts events. An older or known
+  `seq` changes nothing. The daemon does
   not query GitHub, feeds or arbitrary URLs. The publisher supplies data.
 - `chat` and `publish` need a receiver. A wake additionally needs an
   authorized host capable of enforcing the turn budget. The host must

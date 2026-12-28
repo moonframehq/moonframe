@@ -9,7 +9,8 @@ pub(super) fn actions() -> V {
         {"id":"reminder","version":1,"background":true,"supports_change":false,"permissions":[],
         "input_schema":{"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","minLength":1,"maxLength":512}},"required":["message"]}},
         {"id":"source.latest","version":1,"background":true,"supports_change":true,"permissions":["Read one paired source"],
-        "input_schema":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,128}$"}},"required":["source"]}}
+        "input_schema":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","maxLength":200,"pattern":"^([A-Za-z0-9_-]{1,128}|event:[A-Za-z0-9._:-]+/[A-Za-z0-9._-]+)$",
+            "description":"A paired source, or one listed in `streams`: events a plugin publishes"}},"required":["source"]}}
     ])
 }
 
@@ -45,7 +46,13 @@ impl Store<'_> {
         );
         match text(act, "id") {
             "source.latest" => {
-                self.get("source", text(input, "source"))?;
+                let source = text(input, "source");
+                // The host publishes only streams something watches, so one
+                // may have no snapshot before its first review.
+                match plugin_events::stream(source) {
+                    Some(stream) => ensure!(self.has_stream(stream)?, "not_found"),
+                    None => drop(self.get("source", source)?),
+                }
             },
             "reminder" => ensure!(
                 (1..=512).contains(&text(input, "message").chars().count()),
@@ -155,7 +162,10 @@ impl Store<'_> {
         }
         let mut permissions = vec![format!("Deliver via {}", text(&p["delivery"], "kind"))];
         if p["action"]["id"] == "source.latest" {
-            permissions.push(format!("Read {}", text(&p["action"]["input"], "source")))
+            permissions.push(plugin_events::permission(text(
+                &p["action"]["input"],
+                "source",
+            )))
         }
         r["permissions"] = json!(permissions);
         let similar: Vec<_> = self
@@ -321,9 +331,15 @@ impl Store<'_> {
         }
         let key = text(&action["input"], "source");
         let Some(mut source) = self.find("source", key)? else {
-            return Ok((RunState::Failed, json!({"error":"source unavailable"})));
+            return Ok((RunState::Failed, json!({"error":self.unavailable(key)?})));
         };
         let changed = job["version"] != source["version"];
+        if changed
+            && plugin_events::stream(key).is_some()
+            && let Some(seen) = job["version"].as_i64()
+        {
+            source["result"]["new_events"] = json!(number(&source, "version") - seen);
+        }
         job["version"] = source["version"].take();
         let state = if changed {
             RunState::Changed
@@ -344,6 +360,9 @@ impl Store<'_> {
         run["due_at"] = json!(timestamp(at));
         run["finished_at"] = json!(timestamp(self.now));
         run["delivery_ids"] = json!([]);
+        if state == RunState::Failed {
+            run["summary"] = result["error"].clone();
+        }
         let matches = match text(d, "when") {
             "success" => state != RunState::Failed,
             "failure" => state == RunState::Failed,

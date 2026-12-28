@@ -1,0 +1,126 @@
+#![allow(clippy::unwrap_used)]
+use {
+    super::{
+        streams::{Source, Streams, held},
+        *,
+    },
+    moonframe_events::Event as Published,
+    std::sync::{Arc, Mutex},
+};
+
+#[derive(Clone, Default)]
+struct Store(Arc<Mutex<Vec<Published>>>);
+
+impl Source for Store {
+    fn streams(&self) -> Result<Vec<String>, String> {
+        let mut names: Vec<_> = held(&self.0).iter().map(|e| e.stream.clone()).collect();
+        names.dedup();
+        Ok(names)
+    }
+
+    fn latest(&self, stream: &str) -> Result<Option<Published>, String> {
+        let all = held(&self.0);
+        Ok(all.iter().rev().find(|e| e.stream == stream).cloned())
+    }
+}
+
+/// A store, the service's side of what it was told, and the way to publish.
+struct Rig {
+    store: Store,
+    told: mpsc::Receiver<(String, V)>,
+    publish: Sender<Published>,
+    streams: Streams,
+}
+
+fn rig(watched: &'static [&'static str]) -> Rig {
+    let store = Store::default();
+    let (tell, told) = mpsc::channel();
+    let (publish, published) = mpsc::channel();
+    let service = move |op: &str, args: V| {
+        tell.send((op.to_owned(), args))?;
+        Ok(json!({"watched":watched}))
+    };
+    let streams = Streams::with(Box::new(store.clone()), Box::new(service), published);
+    Rig {
+        store,
+        told,
+        publish,
+        streams,
+    }
+}
+
+impl Rig {
+    fn event(&self, stream: &str, seq: i64) {
+        let event = Published {
+            stream: stream.into(),
+            seq,
+            by: "weather".into(),
+            at: 1_800_000_000,
+            data: json!({"n":seq}),
+        };
+        held(&self.store.0).push(event.clone());
+        self.publish.send(event).unwrap();
+    }
+
+    fn next(&self) -> (String, V) {
+        self.told.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+}
+
+#[test]
+fn what_was_published_while_no_one_watched_is_caught_up_on() {
+    let rig = rig(&["weather/reading"]);
+    // Before the service is reached, nothing is sent to it.
+    rig.event("weather/reading", 1);
+    rig.event("weather/reading", 2);
+    rig.streams.sync().unwrap();
+    assert_eq!(
+        rig.next(),
+        ("streams".into(), json!({"streams":["weather/reading"]}))
+    );
+    let (op, newest) = rig.next();
+    assert_eq!((op.as_str(), &newest["seq"]), ("stream", &json!(2)));
+    assert_eq!(newest["result"]["event"]["data"], json!({"n":2}));
+    assert_eq!(newest["result"]["event"]["plugin"], "weather");
+}
+
+#[test]
+fn only_a_watched_stream_is_handed_over_and_a_new_one_is_named() {
+    let rig = rig(&["weather/reading"]);
+    rig.event("weather/reading", 1);
+    rig.event("other/news", 1);
+    rig.streams.sync().unwrap();
+    rig.next();
+    rig.next();
+    rig.event("other/news", 2);
+    rig.event("weather/reading", 2);
+    let (op, told) = rig.next();
+    assert_eq!(
+        (op.as_str(), &told["stream"]),
+        ("stream", &json!("weather/reading"))
+    );
+    rig.event("third/one", 1);
+    let named = std::iter::from_fn(|| Some(rig.next())).find(|(op, _)| op == "streams");
+    assert!(
+        named.unwrap().1["streams"]
+            .to_string()
+            .contains("third/one")
+    );
+}
+
+#[test]
+fn data_too_large_for_a_check_is_left_out_and_said_so() {
+    let rig = rig(&["weather/reading"]);
+    held(&rig.store.0).push(Published {
+        stream: "weather/reading".into(),
+        seq: 1,
+        by: "weather".into(),
+        at: 0,
+        data: json!("x".repeat(40_000)),
+    });
+    rig.streams.sync().unwrap();
+    rig.next();
+    let event = rig.next().1["result"]["event"].take();
+    assert!(event["data"].is_null());
+    assert!(event["left_out"].as_str().unwrap().contains("too large"));
+}

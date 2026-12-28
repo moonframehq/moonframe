@@ -9,6 +9,7 @@ use {
         os::unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt},
         path::{Path, PathBuf},
         process::{Command, Stdio},
+        sync::{Mutex, PoisonError},
         time::Duration,
     },
 };
@@ -56,7 +57,7 @@ pub(crate) struct Home {
 }
 
 impl Home {
-    pub(super) fn new(store: &Path) -> Option<Self> {
+    pub(crate) fn new(store: &Path) -> Option<Self> {
         let custom = std::env::var_os("MOONFRAME_SCHEDULER_BIN");
         let program = custom
             .clone()
@@ -95,21 +96,45 @@ impl Home {
     }
 
     pub(super) fn start(&self, enable: bool) -> Result<bool> {
-        let token = self.dir.join("operator");
         let enabled = self.dir.join("enabled");
-        let needs_init = !token.try_exists()?;
+        let needs_init = !self.dir.join("operator").try_exists()?;
         let needs_enable = !enabled.try_exists()?;
         if !enable && (needs_init || needs_enable) {
             return Ok(false);
         }
-        if needs_init {
-            self.initialize(&token)?;
-        }
-        self.ensure_running()?;
+        self.prepare()?;
         if needs_enable {
             save(&enabled, "1")?;
         }
         Ok(true)
+    }
+
+    /// The service running, its folder made if there is none. The chats and
+    /// the plugins' jobs each ask from a thread of their own.
+    pub(super) fn prepare(&self) -> Result<()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let token = self.dir.join("operator");
+        if !token.try_exists()? {
+            self.initialize(&token)?;
+        }
+        self.ensure_running()
+    }
+
+    /// Starts this version's service in place of the one that runs. What it
+    /// keeps is on disk at every answer, so ending it loses nothing.
+    pub(super) fn replace_service(&self) -> Result<()> {
+        let old = moonframe_scheduler::pid(&self.dir)?;
+        let old = old.and_then(rustix::process::Pid::from_raw);
+        let old = old.context("Restart the computer to update the schedule service.")?;
+        rustix::process::kill_process(old, rustix::process::Signal::TERM)?;
+        for _ in 0..100 {
+            if moonframe_scheduler::connect(&self.dir).is_err() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        self.prepare()
     }
 
     fn ensure_running(&self) -> Result<()> {
