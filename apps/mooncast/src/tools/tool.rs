@@ -5,12 +5,41 @@ use serde_json::{Map, Value, json};
 /// Descriptions are the server's words, and some run to pages.
 const DETAIL: usize = 300;
 
-/// What the views show of the tools a server listed.
-pub(super) fn shown(tools: &[Value]) -> Vec<Value> {
-    tools.iter().filter_map(tool).collect()
+/// Fields a form asks for: nobody types more, and all a view gets has a limit.
+pub(super) const FIELDS: usize = 40;
+/// Choices named under a field.
+const CHOICES: usize = 20;
+
+/// A tool a server listed.
+pub(super) struct Listed {
+    /// Its server and title, in small letters, to search.
+    words: String,
+    /// What the views show of it.
+    pub shown: Value,
+    /// As the server gave it.
+    pub tool: Value,
 }
 
-fn tool(tool: &Value) -> Option<Value> {
+impl Listed {
+    pub(super) fn new(tool: Value) -> Option<Self> {
+        let shown = shown(&tool)?;
+        let text = |key: &str| shown[key].as_str().unwrap_or_default();
+        Some(Self {
+            // As `string.lower` does in the shell, which looks once more.
+            words: format!("{} {}", text("server"), text("title")).to_ascii_lowercase(),
+            shown,
+            tool,
+        })
+    }
+
+    /// Whether it has every one of `words`, in small letters.
+    pub(super) fn has(&self, words: &[&str]) -> bool {
+        words.iter().all(|word| self.words.contains(word))
+    }
+}
+
+/// None for one without a name, or that needs more than a form asks for.
+fn shown(tool: &Value) -> Option<Value> {
     let name = tool["name"].as_str()?;
     // The gateway names each `server__tool`.
     let (server, own) = name.split_once("__").unwrap_or(("", name));
@@ -22,12 +51,17 @@ fn tool(tool: &Value) -> Option<Value> {
     let detail = detail
         .strip_prefix(&format!("[{server}] "))
         .unwrap_or(detail);
+    let fields = fields(&tool["inputSchema"]);
+    if fields.len() > FIELDS {
+        tracing::warn!("tools: {name} needs more than {FIELDS} arguments, so it is left out");
+        return None;
+    }
     Some(json!({
         "name": name,
         "server": server,
         "title": title,
         "detail": cut(detail),
-        "fields": fields(&tool["inputSchema"]),
+        "fields": fields,
     }))
 }
 
@@ -44,7 +78,7 @@ fn fields(schema: &Value) -> Vec<Value> {
             "title": spaced(name),
             "detail": cut(about["description"].as_str().unwrap_or_default()),
             "needed": needed,
-            "choices": about["enum"],
+            "choices": about["enum"].as_array().map(|all| choices(all)),
         })
     };
     let needed: Vec<Value> = schema["required"]
@@ -59,16 +93,31 @@ fn fields(schema: &Value) -> Vec<Value> {
     all.keys().take(1).map(|name| field(name, false)).collect()
 }
 
-/// `typed`, by field, as the types `tool` takes.
-pub(super) fn arguments(tool: &Value, typed: &Map<String, Value>) -> Result<Value, String> {
+fn choices(all: &[Value]) -> Vec<String> {
+    let word = |one: &Value| one.as_str().map_or_else(|| one.to_string(), str::to_owned);
+    let mut words: Vec<String> = all.iter().take(CHOICES).map(word).collect();
+    if all.len() > CHOICES {
+        words.push("…".to_owned());
+    }
+    words
+}
+
+/// `typed`, by field, as the types `tool` takes; else the field that is not,
+/// and why.
+pub(super) fn arguments(
+    tool: &Value,
+    typed: &Map<String, Value>,
+) -> Result<Value, (String, String)> {
     let mut arguments = Map::new();
     for (name, value) in typed {
         let Some(text) = value.as_str().filter(|text| !text.is_empty()) else {
             continue;
         };
         let about = &tool["inputSchema"]["properties"][name.as_str()];
-        let value = value_of(about, text)
-            .ok_or_else(|| format!("{} is not {}", spaced(name), wanted(about)))?;
+        let Some(value) = value_of(about, text) else {
+            let problem = format!("{} is not {}", spaced(name), wanted(about));
+            return Err((name.clone(), problem));
+        };
         arguments.insert(name.clone(), value);
     }
     Ok(Value::Object(arguments))
@@ -159,7 +208,7 @@ mod tests {
             "properties": { "title": { "type": "string" }, "notes": { "type": "string" } },
             "required": ["title"],
         }});
-        let shown = &shown(&[listed])[0];
+        let shown = shown(&listed).unwrap_or_default();
         assert_eq!(shown["server"], "linear");
         assert_eq!(shown["title"], "Create issue");
         let names: Vec<_> = shown["fields"]
@@ -169,6 +218,14 @@ mod tests {
             .map(|f| &f["name"])
             .collect();
         assert_eq!(names, ["title"]);
+    }
+
+    #[test]
+    fn a_long_list_of_choices_is_cut() {
+        let all: Vec<Value> = (0..5000).map(|at| json!(at)).collect();
+        let words = choices(&all);
+        assert_eq!(words.len(), CHOICES + 1);
+        assert_eq!((words[0].as_str(), words[CHOICES].as_str()), ("0", "…"));
     }
 
     #[test]

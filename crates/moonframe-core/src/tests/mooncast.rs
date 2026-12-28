@@ -329,6 +329,95 @@ fn a_tool_that_matches_always_shows() {
     assert!(!drawn.contains("App 3"), "{drawn}");
 }
 
+/// `app.tools` after `query`: a tool of two fields, and its call refused.
+fn form(query: &str, refused: bool) -> Data {
+    let field = |name: &str| {
+        map([
+            ("name", name.into()),
+            ("title", name.into()),
+            ("detail", "".into()),
+            ("needed", true.into()),
+        ])
+    };
+    let tool = map([
+        ("name", "a__find".into()),
+        ("server", "a".into()),
+        ("title", "Find".into()),
+        ("detail", "".into()),
+        ("fields", Data::List(vec![field("count"), field("words")])),
+    ]);
+    let call = map([
+        ("name", "a__find".into()),
+        ("state", "refused".into()),
+        ("field", "count".into()),
+        ("text", "Count is not a whole number".into()),
+    ]);
+    map([
+        ("private", true.into()),
+        ("state", "ready".into()),
+        ("query", query.into()),
+        ("tools", Data::List(vec![tool])),
+        (
+            "call",
+            if refused {
+                call
+            } else {
+                Data::Nil
+            },
+        ),
+    ])
+}
+
+#[test]
+fn a_refused_field_is_typed_again_in_place() {
+    let mut launcher = Launcher::open();
+    launcher.typed("find");
+    launcher.ws.set_host("index", index("find", "", &[]));
+    launcher.ws.set_host("tools", form("find", false));
+    launcher.send(map([("pick", "a__find".into())]));
+    for text in ["three", "red ones"] {
+        launcher.typed(text);
+        launcher.press("enter");
+    }
+    launcher.sent();
+    launcher.press("enter");
+    assert!(launcher.sent().contains("three"));
+    launcher.ws.set_host("tools", form("find", true));
+    assert!(launcher.sent().contains("cancel"));
+    launcher.ws.set_host("tools", form("find", false));
+    let drawn = launcher.drawn(SHELL);
+    assert!(drawn.contains("Count is not a whole number"), "{drawn}");
+    launcher.typed("3");
+    let drawn = launcher.drawn(SHELL);
+    assert!(!drawn.contains("Count is not"), "{drawn}");
+    // The second field still has what was typed, so Return goes past it.
+    for _ in 0..3 {
+        launcher.press("enter");
+    }
+    let sent = launcher.sent();
+    assert!(
+        sent.contains("String(\"3\")") && sent.contains("red ones"),
+        "{sent}"
+    );
+}
+
+#[test]
+fn return_waits_for_the_tools_of_what_is_typed() {
+    let mut launcher = Launcher::open();
+    launcher.ws.set_host("tools", form("", false));
+    launcher.typed("find");
+    launcher.ws.set_host("index", index("find", "", &[]));
+    launcher.sent();
+    launcher.press("enter");
+    assert_eq!(launcher.sent(), "[]");
+    assert_eq!(
+        launcher.drawn("offers"),
+        "ran nothing, heard provider/window, nil"
+    );
+    launcher.ws.set_host("tools", form("find", false));
+    assert!(launcher.drawn("offers").contains("ran row-1"));
+}
+
 /// `app.index` with one row less: the app `id` went.
 fn without(mut index: Data, id: &str) -> Data {
     if let Data::Map(fields) = &mut index

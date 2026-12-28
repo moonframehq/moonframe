@@ -61,7 +61,8 @@ or picks another agent. Tab on an empty bar starts it while you type.
 Mooncast finds the tools of the MCP servers set up in Sheprd (Settings > MCP):
 type part of a tool's or server's name, pick it, and fill in what it needs, a
 field at a time. The last step shows all it will send, and only Return there
-runs it. Return again copies the answer; Escape drops it.
+runs it. Return again copies the answer; Escape drops it. When the tool did
+not take something, or failed, what you typed is still there to change.
 
 It talks to Sheprd's gateway, `sheprd mcp gateway`, which keeps the sign-ins
 and works with Sheprd's window closed. To use another server instead, name its

@@ -23,7 +23,7 @@ type Row = {
 	from: string?,
 	-- The row's own id, as its plugin gave it.
 	run: any?,
-	tool: string?,
+	tool: any?,
 	-- Turns opening at login on or off.
 	login: boolean?,
 	quit: boolean?,
@@ -51,9 +51,11 @@ type State = {
 	-- What `provider/tools` last said, and the MCP tool being filled in: its
 	-- name, and what was typed for each of its fields so far.
 	tools: any,
-	tool: string?,
+	tool: any?,
 	typed: { [string]: string },
 	step: number,
+	-- What was wrong with the field to type again.
+	refused: string?,
 	-- The call went out: Return again must not run it twice.
 	sent: boolean?,
 }
@@ -94,7 +96,8 @@ local function commands(state: State): { Row }
 	return rows
 end
 
--- The MCP tools whose name, or server and name, hold every word typed.
+-- The MCP tools whose name, or server and name, hold every word typed: those
+-- the provider found, which are for what was typed before until it answers.
 local function tools(state: State): { Row }
 	local rows: { Row } = {}
 	if #state.text < 2 then
@@ -107,19 +110,23 @@ local function tools(state: State): { Row }
 			all = all and string.find(name, word, 1, true) ~= nil
 		end
 		if all and #rows < 4 then
-			table.insert(rows, { id = tool.name, title = tool.title, detail = tool.server, glyph = "wrench", tool = tool.name })
+			table.insert(rows, { id = tool.name, title = tool.title, detail = tool.server, glyph = "wrench", tool = tool })
 		end
 	end
 	return rows
 end
 
-local function picked_tool(state: State): any
-	for _, tool in state.tools.tools or {} do
-		if tool.name == state.tool then
-			return tool
-		end
-	end
-	return nil
+-- The tool's call. One refused never went out: its field is typed again.
+local function called(state: State): any
+	local call = state.tools.call
+	return if call and call.state ~= "refused" then call else nil
+end
+
+-- Goes to a field of the tool, with what was typed there before.
+local function step_to(state: State, step: number)
+	local field = state.tool.fields[step]
+	state.step, state.refused, state.sent = step, nil, nil
+	state.text = field and state.typed[field.name] or ""
 end
 
 -- The rows plugins answered to what is typed.
@@ -192,7 +199,10 @@ end
 
 -- Whether the rows on screen are for what is typed.
 local function settled(state: State): boolean
-	return state.text == (if state.mode == "clips" then state.index.clip_query else state.index.query)
+	if state.mode == "clips" then
+		return state.text == state.index.clip_query
+	end
+	return state.text == state.index.query and state.text == (state.tools.query or state.text)
 end
 
 -- Picks the row `id` again, wherever it is now, or without one the same
@@ -222,7 +232,7 @@ end
 local function rest(state: State): { any }
 	local messages = if state.mode == "agent" then stop(state) else {}
 	state.mode, state.text, state.picked, state.waiting, state.held = "search", "", 1, nil, nil
-	state.tool, state.typed, state.step, state.sent = nil, {}, 1, nil
+	state.tool, state.typed, state.step, state.sent, state.refused = nil, {}, 1, nil, nil
 	table.insert(messages, { to = TOOLS, msg = { cancel = true } })
 	table.insert(messages, { to = INDEX, msg = { query = "" } })
 	table.insert(messages, { to = INDEX, msg = { clips = "" } })
@@ -258,7 +268,7 @@ local function run(state: State, row: Row): { any }
 		return { { to = INDEX, msg = { login = row.login } } }
 	elseif row.tool then
 		state.mode, state.text, state.picked = "tool", "", 1
-		state.tool, state.typed, state.step, state.sent = row.tool, {}, 1, nil
+		state.tool, state.typed, state.step, state.sent, state.refused = row.tool, {}, 1, nil, nil
 		return {}
 	elseif row.mode == "agent" then
 		return ask(state, state.text)
@@ -277,8 +287,12 @@ end
 -- Return while a tool is filled in: the next field, then the call, which
 -- the user has seen whole by then, then its answer on the clipboard.
 local function fill(state: State): { any }
-	local tool, call = picked_tool(state), state.tools.call
-	if call then
+	local tool, call = state.tool, called(state)
+	if call and call.state == "failed" then
+		-- Back to the first field, all as it was typed, to try again.
+		step_to(state, 1)
+		return { { to = TOOLS, msg = { cancel = true } } }
+	elseif call then
 		return if call.state == "done" then { HIDE, { to = INDEX, msg = { copy = call.text } } } else {}
 	elseif not tool then
 		return {}
@@ -294,8 +308,7 @@ local function fill(state: State): { any }
 		return {}
 	end
 	state.typed[field.name] = state.text
-	state.step += 1
-	state.text = ""
+	step_to(state, state.step + 1)
 	return {}
 end
 
@@ -317,7 +330,7 @@ local function pressed(state: State, clicked: boolean?): { any }
 		return if clip then { HIDE, { to = INDEX, msg = { copy_clip = clip.id } } } else {}
 	elseif state.text == "" then
 		return {}
-	elseif state.index.query ~= state.text and not clicked then
+	elseif not settled(state) and not clicked then
 		-- The rows on screen are for what was typed before.
 		state.waiting = true
 		return {}
@@ -472,12 +485,9 @@ end
 
 -- A tool: what it does, what it will be given, then what it answered.
 local function tool_body(state: State)
-	local tool, call = picked_tool(state), state.tools.call
-	if not tool and call then
-		-- Its server went away; how the call ended still shows.
-		tool = { title = call.name, server = "", detail = "", fields = {} }
-	elseif not tool then
-		return ui.column { class = "cast-answer", ui.text { "This tool is no longer there.", tone = "muted" } }
+	local tool, call = state.tool, called(state)
+	if not tool then
+		return nil
 	end
 	local parts: { any } = {
 		ui.row { align = "center", gap = "small",
@@ -500,6 +510,7 @@ local function tool_body(state: State)
 				ui.icon { "loader-circle", spin = true, tone = "muted" }, ui.text { "Running…", size = "small", tone = "muted" } })
 		elseif call.state == "failed" then
 			table.insert(parts, ui.text { call.text, tone = "danger" })
+			table.insert(parts, ui.row { ui.spacer {}, hint("Edit and try again", "enter") })
 		else
 			-- Plain text: it is a server's, and may hold anything.
 			table.insert(parts, ui.column { class = "cast-preview", ui.text { call.text } })
@@ -508,11 +519,10 @@ local function tool_body(state: State)
 	elseif field then
 		local about = field.detail
 		if field.choices then
-			local words = {}
-			for _, choice in field.choices do
-				table.insert(words, tostring(choice))
-			end
-			about = `One of: {table.concat(words, ", ")}`
+			about = `One of: {table.concat(field.choices, ", ")}`
+		end
+		if state.refused then
+			table.insert(parts, ui.text { state.refused, tone = "danger" })
 		end
 		if about ~= "" then
 			table.insert(parts, ui.text { about, size = "small", tone = "muted" })
@@ -558,11 +568,25 @@ return mod<<State>> {
 		elseif msg.topic == "provider/tools" then
 			-- They come late, above rows on screen: Return stays on its own.
 			local id = state.held
-			if not id and state.mode == "search" and settled(state) then
+			if not id and state.mode == "search" and settled(state) and state.tools.query == state.text then
 				id = picked_id(state)
 			end
 			state.tools = msg.value
+			local call = state.tools.call
+			if state.mode == "tool" and state.sent and call and call.state == "refused" then
+				local step = 1
+				for at, field in state.tool.fields do
+					step = if field.name == call.field then at else step
+				end
+				step_to(state, step)
+				state.refused = call.text
+				return state, { { to = TOOLS, msg = { cancel = true } } }
+			end
 			pick(state, id)
+			if state.waiting and settled(state) then
+				state.waiting = nil
+				return state, pressed(state)
+			end
 		elseif msg.topic == "app/window" then
 			if msg.value.active then
 				return state, { { to = INDEX, msg = { shown = true } }, { to = TOOLS, msg = { shown = true } } }
@@ -579,8 +603,8 @@ return mod<<State>> {
 		elseif msg.msg == "typed" then
 			state.text, state.picked, state.waiting, state.held = msg.value, 1, nil, nil
 			if state.mode == "tool" then
-				local tool = picked_tool(state)
-				if not (tool and tool.fields[state.step]) then
+				state.refused = nil
+				if not (state.tool and state.tool.fields[state.step]) then
 					-- Nothing left to type.
 					state.text = ""
 				end
@@ -590,8 +614,7 @@ return mod<<State>> {
 				return state, {
 					{ to = INDEX, msg = { query = state.text } },
 					{ to = "topic:launcher/query", msg = { text = state.text } },
-					-- Connects to the MCP servers, unless it is.
-					state.tools.state ~= "ready" and { to = TOOLS, msg = { shown = true } } or nil,
+					{ to = TOOLS, msg = { query = state.text } },
 				}
 			end
 		elseif msg.msg == "enter" then
@@ -648,7 +671,7 @@ return mod<<State>> {
 		end
 		local placeholder = mode.hint
 		if state.mode == "tool" then
-			local tool = picked_tool(state)
+			local tool = state.tool
 			local field = tool and tool.fields[state.step]
 			placeholder = if field then `{field.title}{if field.needed then "" else " (optional)"}…` else (if tool then tool.title else "")
 		end

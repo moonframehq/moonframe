@@ -5,14 +5,17 @@
 //!
 //! Messages, from the shell only:
 //! - `{ shown = true }`: the launcher came up; connects, unless it is
+//! - `{ query = "bug" }` looks for tools; connects too
 //! - `{ call = "linear__search", typed = { query = "bug" } }` runs a tool
 //! - `{ cancel = true }` drops the call, running or done
 //!
-//! `app.tools` is `{ state, error?, tools, call? }`: `state` is `"off"`,
+//! `app.tools` is `{ state, error?, query, tools, call? }`: `tools` are the
+//! first few `query` found, as servers may have thousands; `state` is `"off"`,
 //! `"starting"`, `"ready"` or `"failed"`, and `error` stays until the tools
-//! are listed; `call` is `{ name, state, text }`,
-//! `"running"`, `"done"` or `"failed"`. All of it is private: Moonframe keeps
-//! it from plugins.
+//! are listed; `call` is `{ name, state, field?, text }`, its state
+//! `"running"`, `"done"`, `"failed"`, or `"refused"` when `field` holds what
+//! the tool does not take. All of it is private: Moonframe keeps it from
+//! plugins.
 
 // keep-sorted start
 mod client;
@@ -27,6 +30,7 @@ use {
         path::PathBuf,
         time::{Duration, Instant},
     },
+    tool::Listed,
 };
 
 /// Where Sheprd's command may be: an installed app's on a Mac, else in `PATH`.
@@ -45,6 +49,8 @@ const CONNECT: Duration = Duration::from_secs(60);
 const AGAIN: Duration = Duration::from_secs(10);
 /// Characters of an answer shown and copied.
 const LONGEST: usize = 20_000;
+/// Tools a search finds.
+const FOUND: usize = 4;
 
 #[derive(Default)]
 pub(crate) struct Tools {
@@ -52,13 +58,16 @@ pub(crate) struct Tools {
     ready: bool,
     error: Option<String>,
     failed: Option<Instant>,
-    listed: Vec<Value>,
+    listed: Vec<Listed>,
     /// The pages of a list still coming, and the request for the next.
     pages: Vec<Value>,
     listing: Option<u64>,
     /// Since when an answer to connecting or listing is waited for.
     waiting: Option<Instant>,
     call: Option<Call>,
+    /// What was last looked for, and what was last published.
+    query: String,
+    shared: Value,
 }
 
 struct Call {
@@ -66,6 +75,8 @@ struct Call {
     /// The request, while it runs.
     request: Option<(u64, Instant)>,
     failed: bool,
+    /// The field to type again: the tool was not called.
+    refused: Option<String>,
     text: String,
 }
 
@@ -110,6 +121,9 @@ impl Native for Tools {
         }
         let message = to_json(&message);
         if message["shown"].is_boolean() {
+            self.connect(host);
+        } else if let Some(query) = message["query"].as_str() {
+            query.clone_into(&mut self.query);
             self.connect(host);
         } else if let Some(name) = message["call"].as_str() {
             self.run(name, message["typed"].as_object());
@@ -222,7 +236,8 @@ impl Tools {
                 Some(next) => self.list(Some(next)),
                 None => {
                     (self.listing, self.waiting, self.error) = (None, None, None);
-                    self.listed = std::mem::take(&mut self.pages);
+                    let pages = std::mem::take(&mut self.pages);
+                    self.listed = pages.into_iter().filter_map(Listed::new).collect();
                 },
             }
         } else if let Some(call) = &mut self.call
@@ -259,26 +274,36 @@ impl Tools {
             name: name.to_owned(),
             request: None,
             failed: true,
+            refused: None,
             text,
         };
-        let tool = self.listed.iter().find(|tool| tool["name"] == name);
+        let tool = self
+            .listed
+            .iter()
+            .find(|listed| listed.tool["name"] == name);
         let (Some(tool), Some(client)) = (tool, &mut self.client) else {
             self.call = Some(failed("This tool is no longer there.".to_owned()));
             return;
         };
-        self.call = Some(match tool::arguments(tool, typed.unwrap_or(&Map::new())) {
-            Ok(arguments) => {
-                let params = json!({ "name": name, "arguments": arguments });
-                let id = client.ask("tools/call", &params);
-                Call {
-                    name: name.to_owned(),
-                    request: Some((id, Instant::now())),
-                    failed: false,
-                    text: String::new(),
-                }
+        self.call = Some(
+            match tool::arguments(&tool.tool, typed.unwrap_or(&Map::new())) {
+                Ok(arguments) => {
+                    let params = json!({ "name": name, "arguments": arguments });
+                    let id = client.ask("tools/call", &params);
+                    Call {
+                        name: name.to_owned(),
+                        request: Some((id, Instant::now())),
+                        failed: false,
+                        refused: None,
+                        text: String::new(),
+                    }
+                },
+                Err((field, error)) => Call {
+                    refused: Some(field),
+                    ..failed(error)
+                },
             },
-            Err(error) => failed(error),
-        });
+        );
     }
 
     /// Drops the call, telling the server if it still runs.
@@ -295,7 +320,28 @@ impl Tools {
         }
     }
 
-    fn share(&self, host: &Handle) {
+    /// The first tools whose name, or server and name, hold every word of
+    /// the query.
+    fn found(&self) -> Vec<&Value> {
+        if self.query.len() < 2 {
+            return Vec::new();
+        }
+        let query = self.query.to_ascii_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let found = self.listed.iter().filter(|listed| listed.has(&words));
+        found.take(FOUND).map(|listed| &listed.shown).collect()
+    }
+
+    /// Publishes what changed, if anything did.
+    fn share(&mut self, host: &Handle) {
+        let now = self.now();
+        if now != self.shared {
+            host.publish_json(&now);
+            self.shared = now;
+        }
+    }
+
+    fn now(&self) -> Value {
         let state = match (&self.client, &self.error) {
             (Some(_), _) if self.ready => "ready",
             (Some(_), _) => "starting",
@@ -305,19 +351,21 @@ impl Tools {
         let call = self.call.as_ref().map(|call| {
             let state = match (call.request, call.failed) {
                 (Some(_), _) => "running",
+                (None, true) if call.refused.is_some() => "refused",
                 (None, true) => "failed",
                 (None, false) => "done",
             };
-            json!({ "name": call.name, "state": state, "text": call.text })
+            json!({ "name": call.name, "state": state, "field": call.refused, "text": call.text })
         });
-        host.publish_json(&json!({
+        json!({
             // Holds what the tools answered: no plugin gets any of this.
             "private": true,
             "state": state,
             "error": self.error,
-            "tools": tool::shown(&self.listed),
+            "query": self.query,
+            "tools": self.found(),
             "call": call,
-        }));
+        })
     }
 }
 
@@ -429,6 +477,51 @@ mod tests {
         assert!(!tools.needs_tick() && tools.error.is_none());
     }
 
+    fn size(value: &Value) -> usize {
+        1 + match value {
+            Value::Array(all) => all.iter().map(size).sum(),
+            Value::Object(all) => all.values().map(size).sum(),
+            _ => 0,
+        }
+    }
+
+    /// Moonframe takes no update of more than 10,000 values.
+    #[cfg(unix)]
+    #[test]
+    fn one_of_thousands_of_tools_is_found() {
+        let mut tools = connected();
+        let field = |at: usize| (format!("f{at}"), json!({ "enum": vec!["x"; 30] }));
+        let schema = json!({
+            "properties": (0..tool::FIELDS).map(field).collect::<Map<_, _>>(),
+            "required": (0..tool::FIELDS).map(|at| format!("f{at}")).collect::<Vec<_>>(),
+        });
+        let all: Vec<Value> = (0..3000)
+            .map(|at| json!({ "name": format!("a__find_{at}"), "inputSchema": schema }))
+            .collect();
+        tools.hear(&json!({ "id": 2, "result": { "tools": all } }));
+        "FIND a".clone_into(&mut tools.query);
+        assert_eq!(tools.found().len(), FOUND);
+        assert!(size(&tools.now()) < 10_000);
+        "find 2999".clone_into(&mut tools.query);
+        assert_eq!(tools.found()[0]["name"], "a__find_2999");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_value_of_the_wrong_kind_names_its_field() {
+        let mut tools = connected();
+        let schema = json!({ "properties": { "n": { "type": "integer" } }, "required": ["n"] });
+        let all = json!([{ "name": "a__b", "inputSchema": schema }]);
+        tools.hear(&json!({ "id": 2, "result": { "tools": all } }));
+        tools.run("a__b", json!({ "n": "three" }).as_object());
+        let call = &tools.now()["call"];
+        assert_eq!(
+            (&call["state"], &call["field"]),
+            (&json!("refused"), &json!("n"))
+        );
+        assert!(!tools.needs_tick());
+    }
+
     /// The server may only get to the list once the call is gone.
     #[cfg(unix)]
     #[test]
@@ -440,6 +533,7 @@ mod tests {
             name: "a__b".to_owned(),
             request: Some((3, long_ago)),
             failed: false,
+            refused: None,
             text: String::new(),
         });
         tools.cancel();
