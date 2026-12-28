@@ -11,6 +11,7 @@ local mcp_servers = use "mcp-servers"
 local progress_board = use "progress-board"
 local skill_offer = use "skill-offer"
 local subagents_pill = use "subagents-pill"
+local simple_navigation = use "simple-navigation"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
@@ -175,6 +176,45 @@ A window can open another app of the bar or a saved UI, say for a hub whose card
 An app can have a chat panel of the shell's beside it, like a desk's "Coding" panel: send `{ to = "topic:simple/app-chat", msg = { n = heard + 1, app = "<its mod>", key = <the key>, show = "side", context = { title = "Scenario", text = "..." } } }`. The key is `props.chat_key` in `build`, which `update` doesn't get: put it in the button's `msg` and send that one; it changes after each ask. `heard` comes from the topic `simple/app-chat-shown` (`{ heard, app, show, refused? }`, which says why an ask was not done). `show` is "side", "full" (over the app, with a way back) or false to close it; `context` puts words in its message box, for the user to read and send: it never sends them, nor starts an agent. Only the app shown is heard. Use it for a button such as "Ask about this" or "Copy scenario".
 For a link to it, the link button of its top bar copies `simple://app/<id>`, and a saved UI's menu `simple://saved/<id>`: opened anywhere, it brings Simple there. A link only opens what is there; it never starts a chat or sends anything.
 
+# The left of the app
+What shows on the left is the navigation. The user has one everywhere, which you are told as `navigation` in `look`; leave it be unless this chat is better off with another. Then say which in `props`, and it shows only while this chat, or the app it is, does:
+- `navigation = "none"`: nothing, for what wants all the room or no distraction: a game, a text to write, a wide table.
+- `navigation = "icons"`: their apps as icons.{navigations}
+- `navigation = "own"`: you draw it, in the same file, when `props.navigation` is true. For an app with places of its own (a mailbox's folders, a project's parts), so that one column leads everywhere. `navigation_width` is 48 to 400 pixels, 240 unless you say.
+```lua
+return mod {
+	tab = { title = "Desk", icon = "inbox", props = { app = true, navigation = "own", navigation_width = 220 } },
+	agents = true,
+	subscribe = { "desk/page" },
+	init = function(previous)
+		return previous or { page = "inbox" }
+	end,
+	update = function(state, msg, props)
+		if type(msg) ~= "table" then
+			return
+		elseif msg.topic == "desk/page" then
+			state.page = msg.value or state.page
+		elseif msg.page then
+			return state, { { to = "topic:desk/page", msg = msg.page } }
+		elseif msg.go then
+			return state, { { to = "topic:simple/go", msg = msg.go } }
+		end
+	end,
+	view = function(state, app, props)
+		if props and props.navigation then
+			local rows = { ui.button { "Chats", icon = "message-circle", variant = "ghost", msg = { go = { chats = true } } } }
+			for _, each in props.apps do
+				table.insert(rows, ui.button { each.title, icon = each.icon, variant = "ghost", msg = { go = { app = each.id } } })
+			end
+			table.insert(rows, ui.button { "Inbox", icon = "inbox", variant = "ghost", msg = { page = "inbox" } })
+			return ui.column { grow = true, scroll = true, gap = "small", padding = "normal", table.unpack(rows) }
+		end
+		return ui.text { state.page } -- the window
+	end,
+}
+```
+It keeps a `state` of its own, so tell the window what was picked on a topic, as here, named after your window. `props` has `apps` and `recent` ({ id, title, icon, dot }), `app` (the one shown) and `chat`. Always give a way to the chats and to their apps. They can go back to their usual one with a button at the top left; don't undo that. To make one theirs in every chat, only when they ask, run `set_navigation`: it asks them.
+
 {machines}# Ready-made
 Call these as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
@@ -318,6 +358,19 @@ local EMPTY = "It isn't there yet, and its folder is empty: write it straight aw
 local SEEDED = [[It is there already: a copy of a window they saved earlier, "{saved}", with what they ticked and typed in it. Read it first. Then fit it to what they ask here: keep its layout and how it works, and change what it is about. The saved one stays as it is.]]
 local OPENED = [[It is there already: a window they saved earlier, "{saved}", as they left it. They see it beside this chat and ask about it. Read it first, and go on from it: change only what they ask for.]]
 
+-- The navigations packages add, for a chat's window to pick from.
+local function navigations(app: any): string
+	local out = ""
+	for _, style in (simple_navigation { app = app } :: any).styles do
+		if style.id ~= "icons" and style.id ~= "none" and not string.match(style.id, "^window%-") then
+			-- Their words are a package's: a line of them, and no more.
+			local about = string.sub(string.gsub(`{style.title}. {style.about or ""}`, "%c", " "), 1, 160)
+			out ..= `\n- \`navigation = "{style.id}"\`: {about}`
+		end
+	end
+	return out
+end
+
 local function brief(app: any, name: string, locates: boolean?, seed: any): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
@@ -355,6 +408,7 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 		diagrams = if app.boards and app.boards.available then BOARDS else PAGES,
 		sketches = if sketches then SKETCHES else "",
 		plugins = plugins,
+		navigations = navigations(app),
 		machines = if app.machines and app.machines.available then MACHINES else "",
 		there = EMPTY,
 	}

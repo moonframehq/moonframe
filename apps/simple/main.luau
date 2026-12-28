@@ -22,6 +22,7 @@ local simple_commands = use "simple-commands"
 local simple_frame = use "simple-frame"
 local simple_body = use "simple-body"
 local simple_helpers = use "simple-helpers"
+local simple_navigation = use "simple-navigation"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
@@ -74,6 +75,9 @@ type State = {
 	behind: (string | boolean)?,
 	-- A chat asked for that is not loaded yet.
 	loading: string?,
+	-- The windows and apps for which the user went back to the navigation they
+	-- have everywhere (components/simple-navigation), by mod.
+	usual: { [string]: boolean },
 	-- Only the chat, for a window that is in the way.
 	alone: boolean,
 	-- A package's sidebar shows, where there is one.
@@ -205,6 +209,8 @@ local function tells(state: State, app: any): any
 	local told: { [string]: any } = { apps = apps, chats = chats, list_open = state.history, window_hidden = state.alone, saved_uis = app.chat and app.chat.saved, opens_with = state.start }
 	local more: any = simple_told { app = app }
 	local shown = current(state)
+	local navigation: any = simple_navigation { app = app, usual = state.usual, mod = state.app or (shown and `window-{shown.window}`) }
+	told.navigation = { usual = navigation.usual, shown = navigation.shown.id, styles = navigation.styles }
 	if shown then
 		local placed = state.placed[shown.chat]
 		told.views = if placed then placed.views else {}
@@ -270,6 +276,12 @@ local function fresh(state: State)
 	state.seed = nil
 	state.back = nil
 	state.loading, state.tools = nil, false
+end
+
+local function go_home(state: State): { any }
+	fresh(state)
+	state.history, state.home, state.roomy = false, true, true
+	return { { to = "app:grow", msg = ROOM } }
 end
 
 -- Shows a saved UI beside a new chat, which starts on it.
@@ -346,6 +358,7 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 			break
 		end
 	end
+	if window then state.usual[`window-{window}`] = nil end
 	for index, chat in state.chats do
 		if chat.chat == id then
 			table.remove(state.chats, index)
@@ -365,6 +378,8 @@ local function run(state: State, command: string, value: string): (State, { any 
 	local shown = current(state)
 	if command == "keep-app" or command == "remove-app" then
 		return state, { { to = "provider:chat", msg = if command == "keep-app" then { keep_app = value } else { drop_app = value } } }
+	elseif command == "set-navigation" then
+		return state, { { to = "provider:chat", msg = { interface = { navigation = value } } } }
 	elseif command == "open-saved" then
 		return state, open_saved(state, value)
 	elseif command == "save-ui" or command == "use-version" then
@@ -389,7 +404,8 @@ local function run(state: State, command: string, value: string): (State, { any 
 	return state, nil
 end
 
--- What a sidebar asks for: `{ n, new = true }` or `{ n, chat, window, title? }`.
+-- What a sidebar or a navigation asks for: `{ n, new = true }`, `home`,
+-- `earlier` or `{ n, chat, window, title? }`.
 local function asked(state: State, ask: any): { any }?
 	if type(ask) ~= "table" or type(ask.n) ~= "number" or ask.n == state.heard then
 		return nil
@@ -398,6 +414,10 @@ local function asked(state: State, ask: any): { any }?
 	if ask.new then
 		fresh(state)
 		state.history = false
+	elseif ask.home then
+		return go_home(state)
+	elseif ask.earlier then
+		return open_history(state)
 	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
 		return open(state, { window = ask.window, chat = ask.chat, title = if type(ask.title) == "string" then ask.title else nil }, false)
 	end
@@ -446,9 +466,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 		return state, sends
 	elseif msg == "home" then
-		fresh(state)
-		state.history, state.home, state.roomy = false, true, true
-		return state, { { to = "app:grow", msg = ROOM } }
+		return state, go_home(state)
 	elseif msg == "history" then
 		if state.history then
 			local back = close_history(state)
@@ -478,6 +496,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "room" then
 		state.roomy = true
 		return state, { { to = "app:grow", msg = CHAT } }
+	elseif msg == "usual-navigation" then
+		local chat = current(state)
+		simple_navigation { toggle = true, usual = state.usual, mod = state.app or (if chat then `window-{chat.window}` else state.opened) }
 	elseif msg == "alone" then
 		state.alone = not state.alone
 	elseif msg == "show-chats" then
@@ -774,6 +795,7 @@ return mod<<State>> {
 		state.place = nil
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
+		state.usual = state.usual or {}
 		state.favorites = state.favorites or {}
 		state.begin = nil
 		state.loading = nil
@@ -886,8 +908,15 @@ return mod<<State>> {
 		local apps: any = simple_apps { app = app, chats = all_chats(state, app), open = state.app }
 		-- A launcher has no room for it; its button makes some.
 		local launcher = empty and not opened and (app.window.height or CHAT.height) < 300
-		local framed = apps.any and not launcher
-		local rail = if framed then RAIL else 0
+		local wants = if state.app and apps.all[state.app] then state.app elseif home or state.history or received then nil else window_mod
+		-- Not again with each word of an answer.
+		local picked = service and service.interface and service.interface.navigation
+		local navigation: any = ui.memo("navigation", { app.kinds or false, app.mods or false, app.regions or false, picked or false, wants or false, state.usual[wants or ""] or false }, function(): any
+			return simple_navigation { app = app, usual = state.usual, mod = wants }
+		end)
+		local left_side = navigation.shown
+		local framed = not launcher and (state.app ~= nil and apps.all[state.app] ~= nil or left_side.mod ~= nil or (left_side.id == "icons" and apps.any))
+		local rail = if framed then left_side.width else 0
 		local open = framed and state.app and apps.all[state.app] or nil
 		local sidebar = has_sidebar and state.sidebar and not launcher
 		local status = has_status and not launcher
@@ -907,14 +936,15 @@ return mod<<State>> {
 		local progress = if chat and state.progress and state.progress.board and state.progress.window == `window-{chat.window}` then { data = state.progress, questions = state.questions, chat = chat.chat, window = chat.window, agents = live and live.view and live.view.subagents, folded = panel and state.progress_front } else nil
 		local body = simple_body { app = app, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
+		local swap = navigation.brought ~= nil and not launcher and icon_button { icon = "compass", size = "small", tooltip = if navigation.brought then "Use my usual navigation" else "Use the navigation this chat brings", active = navigation.brought, msg = "usual-navigation" }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
 		local with_panel = math.max(beside_panel, rail + (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
 		-- Over the window and the panel alike.
 		local bar = if open
-			then app_bar { app = open, back = state.from, lights = lights, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
+			then app_bar { app = open, back = state.from, chats_button = left_side.id ~= "icons", lights = ui.row { align = "center", lights, swap }, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
 			else simple_bar {
 				app = app, back = state.opened and state.from,
-				left = (framed or not sidebar) and ui.row { align = "center", lights, toggle },
+				left = if framed or not sidebar then ui.row { align = "center", lights, toggle, swap } else swap,
 				favorites = if empty and not state.history then state.favorites else nil,
 				title = if custom then custom.name else title,
 				home = home, custom = custom and custom.id,
@@ -955,6 +985,7 @@ return mod<<State>> {
 			bar = bar,
 			chats = chats,
 			apps = apps,
+			navigation = left_side, current = chat and chat.chat, heard = state.heard,
 			open = open,
 			state = state,
 			status = line,

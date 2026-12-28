@@ -38,6 +38,7 @@ impl Chats {
             "saved": state.versions.shared(),
             "setup": state.setup.shared(),
             "bar": state.bar.shared(),
+            "interface": state.interface.shared(),
             "menu_bar": state.quick.menu_bar,
             "new_chat_keys": state.quick.keys,
             "versions": versions::shared(&state),
