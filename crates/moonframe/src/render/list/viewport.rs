@@ -189,6 +189,7 @@ impl Buffered {
                 owner: &self.owner,
                 path: self.path.clone(),
                 parent: self.parent,
+                index: 0,
                 crumb: None,
             };
             let mut motion = Motion::default();

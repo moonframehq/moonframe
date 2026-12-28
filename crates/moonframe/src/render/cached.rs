@@ -406,6 +406,7 @@ impl<'w> Painter<'w, '_> {
             owner: &source.owner,
             path: source.path.clone(),
             parent: source.parent,
+            index: 0,
             crumb: None,
         };
         self.in_drag = source.in_drag;
@@ -478,6 +479,7 @@ fn nodes(node: &Node) -> Option<usize> {
     }
     fn stack(stack: &Stack) -> Option<usize> {
         let plain = stack.key.is_none()
+            && stack.fly.is_none()
             && stack.pointer.is_none()
             && stack.scroll_to.is_none()
             // A `fit` row around it asks what it can shrink to as it is laid
@@ -557,6 +559,7 @@ mod tests {
             selected: false,
             scroll_to: None,
             measure: None,
+            fly: None,
             outside: None,
             action: None,
             extras: Default::default(),

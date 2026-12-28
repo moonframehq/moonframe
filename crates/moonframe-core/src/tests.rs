@@ -61,6 +61,7 @@ mod feed_reader;
 mod feed_reader_cost;
 mod feedback_variants;
 mod flow_diagram;
+mod fly;
 mod focus_keys;
 mod font_size;
 mod gestures;

@@ -9,7 +9,7 @@
   "prompt": "Build me a factory to follow my coding agents: what is planned, being built, waiting for my review and shipped, and who works on what. Ask me which agents and projects I have first, and make up no figures.",
   "placeholder": "Or say what your agents work on"
  },
- "shown": 2,
+ "shown": 3,
  "steps": [
   {
    "ask": "I have a few coding agents. Build me a factory to follow them, from plan to ship.",
@@ -18,6 +18,10 @@
   {
    "ask": "Let me approve things and start new ones from there.",
    "answer": "Cards in **Plan** have a **Start** button now, and those in **Review** an **Approve** one.\n\nYou can also tell me, as in \"approve the login fix\", and I'll click it for you."
+  },
+  {
+   "ask": "Can I watch a whole day of it?",
+   "answer": "Press **Play the day**. Free agents walk up to the next card, carry it to **Build**, and go home once it is in **Review**.\n\nIt plays a made-up day, approvals included. Pause it whenever you like and take over with the buttons."
   }
  ],
  "picture": {
