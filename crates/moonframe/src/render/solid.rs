@@ -35,7 +35,7 @@ pub(crate) fn is_noted(id: WindowId) -> bool {
 }
 
 /// Whether the window `id`, on the desktop, drew something at `position`.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn is_at(id: WindowId, position: Point<Pixels>) -> bool {
     WINDOWS.with_borrow(|windows| {
         windows.get(&id).is_some_and(|boxes| {
