@@ -190,6 +190,39 @@ fn a_message_picked_is_there_in_full(cx: &mut TestAppContext) {
     assert!(tall > px(56.0) && tall <= px(200.0), "{tall}");
 }
 
+/// A shell that searches the board for what it is told.
+const SEARCH: &str = r#"
+local BOARD = [=[{"from":0,"at":7200000,"agents":[
+	{"id":"one","title":"Draw the profile","project":"A","runs":[[60,-1]]},
+	{"id":"two","title":"Try another way","project":"A","runs":[[90,400]]}],"links":[]}]=]
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		if type(msg) == "string" then state.words = msg
+		elseif msg.now then
+			local found = msg.now.found
+			logged(state, if found then `found {found.titled_count} {found.said_count}` else "no search")
+		end
+		return state
+	end,
+	view = function(state)
+		return shell(state, ui.column { class = "slot", grow = true,
+			ui.agent_map { id = "map", data = BOARD, find = if state.words then { words = state.words, said = { "two" } } else nil } })
+	end,
+}"#;
+
+#[gpui_kit::test]
+fn it_tells_what_a_search_finds(cx: &mut TestAppContext) {
+    let mut views = Registry::default();
+    crate::agent_map::register(&mut views);
+    let mut window = open_with(cx, folder(SEARCH), views);
+    assert!(window.log().contains("no search"), "{}", window.log());
+    say(&mut window, "PROFILE");
+    assert!(window.log().contains("found 1 1"), "{}", window.log());
+    say(&mut window, "another");
+    assert!(window.log().contains("found 1 0"), "{}", window.log());
+}
+
 /// A shell that asks for a video at `path`, and stops it when told.
 #[cfg(target_os = "macos")]
 fn filming(path: &str) -> String {

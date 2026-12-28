@@ -133,7 +133,7 @@ impl Remote {
     }
 }
 
-fn variable(name: &str) -> bool {
+pub(crate) fn variable(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -143,7 +143,7 @@ fn variable(name: &str) -> bool {
 /// The variable's value. An app opened from the Dock doesn't have what the
 /// user's shell profile exports, so the login shell is asked after this
 /// process. `name` was checked by [`variable`], and goes as an argument.
-fn key(name: &str) -> Option<String> {
+pub(crate) fn key(name: &str) -> Option<String> {
     let found = std::env::var(name).ok().or_else(|| login_shell(name))?;
     let found = found.trim().to_owned();
     (!found.is_empty()).then_some(found)

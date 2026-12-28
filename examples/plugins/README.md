@@ -19,6 +19,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
+| [Voice](voice) | Simple | Talk with a chat and hear its agent answer, on your computer with no key. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |
 | [VMs](machines) | Simple | Your Sheprd virtual machines, each live, as an app in the activity bar. |

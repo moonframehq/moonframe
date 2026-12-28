@@ -171,6 +171,11 @@ impl Vault {
 
     // Who may read -----------------------------------------------------------
 
+    /// Where the archive is on this computer.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        self.archive.folders()
+    }
+
     /// Whether agents may read, and whether the user turned that off.
     pub fn access(&self) -> (bool, bool) {
         let state = self.lock();

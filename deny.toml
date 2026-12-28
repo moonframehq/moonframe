@@ -83,10 +83,12 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # libghostty-rs until a release pins a Ghostty that builds with Zig 0.17;
 # our fork of gpui-maps until a release is on GPUI 0.3.0;
 # moonkit, the crates we share with Moltis and Sheprd;
+# pi-roam-voice's speech engine, which has no release on crates.io;
 # and Rune, which ships only as revisions of its `dev` branch; each pinned to a
 # commit in Cargo.toml.
 allow-git = [
   "https://github.com/anomalyco/rune",
+  "https://github.com/badlogic/pi-roam-voice",
   "https://github.com/moonframehq/gpui-maps",
   "https://github.com/moonframehq/moonkit",
   "https://github.com/penso/herdr-gpui",

@@ -14,6 +14,9 @@ app you are in.
   **…** menu. A package the app itself needs is shown there and cannot be
   removed. Neither can a plugin that comes with the app turned on, such as
   [Memories](../examples/plugins/memories) in Simple: turn it off instead.
+  Each says how much disk space it takes: its own files, and the data its
+  providers and web pages keep. Notes you keep in a folder of your own, and what
+  the app builds a provider into, are not counted.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the
