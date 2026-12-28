@@ -5,6 +5,7 @@ use {
         App, Contents, DIR, Entry, List,
         git::{checkout, git, head, resolve, short},
         plugins::refresh,
+        repositories,
         source::{Source, expand_home, package_name},
     },
     std::{
@@ -20,38 +21,62 @@ pub(crate) type Approve<'a> = &'a dyn Fn(&Contents) -> Result<(), String>;
 /// Clones `source` into the user's folder and enables it.
 pub fn install(user: &Path, source: &str, approve: Approve) -> Result<(String, Contents), String> {
     let source = Source::parse(source)?;
+    let entry = Entry {
+        url: source.url,
+        reference: source.reference,
+        link: false,
+        bundled: false,
+        enabled: true,
+    };
+    let clone = |packages: &Path, incoming: &Path| {
+        git(packages, &[
+            "clone",
+            "--quiet",
+            "--",
+            &entry.url,
+            &incoming.display().to_string(),
+        ])?;
+        match &entry.reference {
+            Some(reference) => checkout(incoming, Some(reference)),
+            None => Ok(()),
+        }
+    };
+    let contents = put(user, &source.id, &entry, &clone, approve)?;
+    Ok((source.id, contents))
+}
+
+/// Has `fetch` make the package `id` in a folder beside the others, given
+/// theirs and its own, then moves it into place, lists it as `entry` and so
+/// enables it, once `approve` allows it.
+pub(super) fn put(
+    user: &Path,
+    id: &str,
+    entry: &Entry,
+    fetch: &dyn Fn(&Path, &Path) -> Result<(), String>,
+    approve: Approve,
+) -> Result<Contents, String> {
+    let name = package_name(id);
     let mut list = List::read(user)?;
-    if list.package.contains_key(&source.id) {
+    if list.package.contains_key(id) {
         return Err(format!(
-            "{} is already installed; `moonframe mod update {}` fetches the latest",
-            source.id,
-            source.name()
+            "{id} is already installed; `moonframe mod update {name}` fetches the latest"
         ));
     }
     let packages = user.join(DIR);
-    let target = packages.join(&source.id);
+    let target = packages.join(id);
     if target.exists() {
         return Err(format!(
             "{} already exists; move it away first",
             target.display()
         ));
     }
-    // Cloned beside the others, so it moves into place in one rename.
+    // Made beside the others, so it moves into place in one rename.
     let incoming = packages.join(format!(".incoming-{}", std::process::id()));
     let _ = fs::remove_dir_all(&incoming);
     fs::create_dir_all(&packages).map_err(|error| format!("{}: {error}", packages.display()))?;
     let installed = (|| {
-        git(&packages, &[
-            "clone",
-            "--quiet",
-            "--",
-            &source.url,
-            &incoming.display().to_string(),
-        ])?;
-        if let Some(reference) = &source.reference {
-            checkout(&incoming, Some(reference))?;
-        }
-        let mut contents = Contents::read(&incoming, source.name())?;
+        fetch(&packages, &incoming)?;
+        let mut contents = Contents::read(&incoming, name)?;
         contents.asking = super::contents::Asking::Fresh;
         contents.placed(&target);
         approve(&contents)?;
@@ -68,19 +93,13 @@ pub fn install(user: &Path, source: &str, approve: Approve) -> Result<(String, C
             return Err(problem);
         },
     };
-    list.package.insert(source.id.clone(), Entry {
-        url: source.url,
-        reference: source.reference,
-        link: false,
-        bundled: false,
-        enabled: true,
-    });
+    list.package.insert(id.to_owned(), entry.clone());
     // Unlisted, the folder would only block the next install.
     if let Err(problem) = list.write(user) {
         let _ = fs::remove_dir_all(&target);
         return Err(problem);
     }
-    Ok((source.id, contents))
+    Ok(contents)
 }
 
 /// Uses `folder` in place as a package, so edits show as they are made.
@@ -159,7 +178,8 @@ pub(crate) enum Updated {
 /// Fetches each named package, or all of them, and checks out the latest
 /// of what it follows; a plugin shipped with the app is copied again from
 /// its folder in `bundled` where that has changed. A package whose new
-/// version `approve` refuses stays where it was.
+/// version `approve` refuses stays where it was. Those of plugin repositories
+/// are [`repositories::update`]'s.
 pub(crate) fn update(
     user: &Path,
     query: Option<&str>,
@@ -176,7 +196,7 @@ pub(crate) fn update(
             vec![id]
         },
         None => (list.package.iter())
-            .filter(|(id, entry)| !entry.only_off(user, id))
+            .filter(|(id, entry)| !entry.only_off(user, id) && !repositories::holds(id))
             .map(|(id, _)| id.clone())
             .collect(),
     };
@@ -216,7 +236,12 @@ pub(crate) fn update(
 
 /// Asks about the capabilities of the package at `folder` that are not
 /// answered about the reach they have now; never about its code.
-fn recheck(folder: &Path, name: &str, bundled: bool, approve: Approve) -> Result<(), String> {
+pub(super) fn recheck(
+    folder: &Path,
+    name: &str,
+    bundled: bool,
+    approve: Approve,
+) -> Result<(), String> {
     let mut contents = if bundled {
         Contents::read_bundled(folder, name)?
     } else {

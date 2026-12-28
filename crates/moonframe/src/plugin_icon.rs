@@ -48,7 +48,7 @@ enum Printed {
     Miniature(Miniature),
 }
 
-fn icon(folders: &Folders, dir: &str, data: Option<&Path>) -> Result<String, String> {
+pub(crate) fn icon(folders: &Folders, dir: &str, data: Option<&Path>) -> Result<String, String> {
     // Linked in a folder of its own, so nothing of the user's is read or
     // changed. It is drawn, sandboxed as any mod; its providers never run.
     let own = tempfile::tempdir().map_err(|error| error.to_string())?;
