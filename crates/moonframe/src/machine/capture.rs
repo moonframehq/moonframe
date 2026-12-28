@@ -217,8 +217,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `target` is `shown` so, painted just now, or no longer (`None`). Starts its worker if
-/// none runs. What to draw of it.
+/// `target` is `shown` so, painted just now, or no longer (`None`). Starts
+/// its worker if none runs. What to draw of it.
 pub(crate) fn show(
     target: &Target,
     shown: Option<Shown>,

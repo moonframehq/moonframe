@@ -311,4 +311,21 @@ mod tests {
         assert_eq!(press("left", None, none), Some(Press::Key("left".into())));
         assert_eq!(press("", None, none), None);
     }
+
+    #[test]
+    fn a_picture_is_as_large_as_its_largest_box_shows_it() {
+        let boxed = |fit, size| Drawn { fit, size };
+        let small = boxed(MachineFit::Contain, (200., 200.));
+        assert_eq!(largest(&[small], SCREEN), (200, 100));
+        // Cropped to fill, it is drawn larger than its box.
+        let filled = boxed(MachineFit::Cover, (200., 200.));
+        assert_eq!(largest(&[small, filled], SCREEN), (400, 200));
+        assert_eq!(largest(&[filled, small], SCREEN), (400, 200));
+        // Never past the guest's own pixels, nor down to nothing.
+        let huge = boxed(MachineFit::Contain, (9000., 9000.));
+        assert_eq!(largest(&[small, huge], SCREEN), SCREEN);
+        let sliver = boxed(MachineFit::Contain, (0.2, 9.));
+        assert_eq!(largest(&[sliver], SCREEN), (1, 1));
+        assert_eq!(largest(&[], SCREEN), SCREEN);
+    }
 }

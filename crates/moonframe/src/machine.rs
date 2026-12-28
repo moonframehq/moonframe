@@ -218,7 +218,8 @@ pub(crate) fn drawn(key: &str, setup: Setup, cx: &App) -> FocusHandle {
 }
 
 /// Notes the element `key` painted at `bounds`, `visible` or not, on a
-/// display of that `scale`, and gives what to draw, and what its mod is to be told if that changed.
+/// display of that `scale`, and gives what to draw, and what its mod is to
+/// be told if that changed.
 pub(crate) fn painted(
     key: &str,
     bounds: Bounds<Pixels>,
