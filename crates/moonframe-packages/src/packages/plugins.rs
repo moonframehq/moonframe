@@ -49,7 +49,7 @@ pub use {
 };
 pub(super) use {
     ask::asks,
-    bundled::{plugin_files, refresh, title_case},
+    bundled::{refresh, title_case},
     on::id as shipped_id,
 };
 

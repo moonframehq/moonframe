@@ -251,9 +251,23 @@ fn an_update_leaves_a_plugin_that_was_changed_here() {
         assert!(problem.contains("changed here"), "{problem}");
         assert_eq!(fs::read_to_string(&main).unwrap(), "mine");
     }
-    // Put back as it was, with what a build leaves, it is updated.
     fs::write(&main, MOD).unwrap();
-    write(main.parent().unwrap(), "Cargo.lock", "built");
+    // Nor is anything added there lost, under names a build uses too.
+    let folder = plugins_in(&place.own).unwrap().remove(0).folder;
+    for file in [
+        "mods/target/main.luau",
+        ".claude/notes.md",
+        "mods/clock/Cargo.lock",
+    ] {
+        write(&folder, file, "mine");
+        assert!(place.update()[0].is_err(), "{file}");
+        fs::remove_file(folder.join(file)).unwrap();
+    }
+    // Put back as it was, with what a build leaves, it is updated.
+    for file in ["Cargo.lock", "target/debug/out"] {
+        write(&folder.join("providers/runs"), file, "built");
+    }
+    write(&folder, "mods/.DS_Store", "seen");
     assert!(matches!(place.update()[..], [Ok(Updated::Moved { .. })]));
     assert_eq!(fs::read_to_string(&main).unwrap(), newer);
 }

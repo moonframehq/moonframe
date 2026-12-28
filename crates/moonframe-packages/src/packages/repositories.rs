@@ -25,7 +25,7 @@ use {
     sha2::{Digest as _, Sha256},
     std::{
         cell::RefCell,
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         fs,
         io::{ErrorKind, Write as _},
         path::{Path, PathBuf},
@@ -84,8 +84,39 @@ struct Version {
     files: String,
 }
 
-/// A digest of the files of the plugin in `folder`, but for a lockfile, which
-/// a build writes.
+/// Every file in the plugin at `folder`, relative to it and in order, but for
+/// what is written there without anyone editing it: our own `.git`, the
+/// Finder's notes, and a provider's lockfile and build. Whatever else is there
+/// would be lost with the folder, so all of it counts.
+fn files(folder: &Path) -> std::io::Result<BTreeSet<PathBuf>> {
+    let written = |path: &Path| {
+        let parts: Vec<_> = path.iter().filter_map(|part| part.to_str()).collect();
+        matches!(
+            parts.as_slice(),
+            [".git"] | [.., ".DS_Store"] | ["providers", _, "Cargo.lock" | "target"]
+        )
+    };
+    let mut found = BTreeSet::new();
+    let mut within = vec![PathBuf::new()];
+    while let Some(inside) = within.pop() {
+        for entry in fs::read_dir(folder.join(&inside))? {
+            let entry = entry?;
+            let path = inside.join(entry.file_name());
+            if written(&path) {
+                continue;
+            }
+            // A link is a file here, never followed.
+            if entry.file_type()?.is_dir() {
+                within.push(path);
+            } else {
+                found.insert(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A digest of the [`files`] of the plugin in `folder`.
 fn digest(folder: &Path) -> Result<String, String> {
     let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
     let mut all = Sha256::new();
@@ -94,10 +125,7 @@ fn digest(folder: &Path) -> Result<String, String> {
         all.update((bytes.len() as u64).to_le_bytes());
         all.update(bytes);
     };
-    for file in plugins::plugin_files(folder).map_err(failed)? {
-        if file.file_name().is_some_and(|name| name == "Cargo.lock") {
-            continue;
-        }
+    for file in files(folder).map_err(failed)? {
         let path = folder.join(&file);
         let link = path.symlink_metadata().map_err(failed)?.is_symlink();
         add(file.as_os_str().as_encoded_bytes());
