@@ -79,8 +79,12 @@ impl PluginsWindow {
             )
     }
 
-    fn heading(text: &'static str, cx: &Context<Self>) -> AnyElement {
+    /// A section's name, and what is in it.
+    fn heading(text: &'static str, total: String, cx: &Context<Self>) -> AnyElement {
         div()
+            .flex()
+            .justify_between()
+            .gap_2()
             .px_3()
             .pt_3()
             .pb_1()
@@ -88,6 +92,7 @@ impl PluginsWindow {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
             .child(text)
+            .child(div().font_weight(FontWeight::NORMAL).child(total))
             .into_any_element()
     }
 
@@ -142,48 +147,19 @@ impl PluginsWindow {
             .into_any_element()
     }
 
-    /// Who made a reviewed plugin, which opens its repository (or "Built in"
-    /// for one shipped with the app), and what it reaches beyond the app, if
-    /// it does.
-    fn beside(
+    /// What a listed plugin reaches beyond the app, if it does.
+    fn access(
         key: &'static str,
         index: usize,
         listing: &Listing,
         cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        let theme = cx.theme();
-        let source = match listing.repository() {
-            Some(repository) => {
-                let repository = repository.to_owned();
-                let owner = repository.split('/').next().unwrap_or_default().to_owned();
-                let url = format!("https://github.com/{repository}");
-                div()
-                    .id((key, index))
-                    .flex_none()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .cursor_pointer()
-                    .hover(|link| link.text_color(theme.foreground).underline())
-                    .tooltip(move |window, cx| Tooltip::new(repository.clone()).build(window, cx))
-                    .child(owner)
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-                    .into_any_element()
-            },
-            None => div()
-                .flex_none()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child("Built in")
-                .into_any_element(),
-        };
-        let access = listing.access.clone().map(|access| {
-            let whole = SharedString::from(access.clone());
-            Self::tag("icons/shield.svg", access, cx)
-                .id(SharedString::from(format!("{key}-access-{index}")))
-                .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
-                .into_any_element()
-        });
-        std::iter::once(source).chain(access).collect()
+    ) -> Option<AnyElement> {
+        let access = listing.access.clone()?;
+        let whole = SharedString::from(access.clone());
+        let tag = Self::tag("icons/shield.svg", access, cx)
+            .id(SharedString::from(format!("{key}-{index}")))
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
+        Some(tag.into_any_element())
     }
 
     /// A small grey label, cut short when the row is too narrow for it.
@@ -272,22 +248,25 @@ impl PluginsWindow {
                 .into_any_element(),
             ];
         }
-        let mut rows: Vec<AnyElement> = combined
-            .iter()
+        let shown: Vec<(usize, &Listing)> = combined
+            .into_iter()
             .enumerate()
             .filter(|(_, listing)| {
-                !self.is_installed(&listing.id())
+                let id = listing.id();
+                !self.is_installed(&id)
                     && matches(query, &[
                         &listing.title,
                         &listing.description,
-                        listing.repository().unwrap_or("built in"),
+                        source::named(&id, false).unwrap_or_default(),
                     ])
             })
-            .map(|(index, listing)| self.available_row(index, listing, cx))
             .collect();
-        if !rows.is_empty() {
-            rows.insert(0, Self::heading("Available", cx));
+        let mut rows = Vec::new();
+        if !shown.is_empty() {
+            let total = self.listed_total(shown.iter().map(|(_, listing)| *listing));
+            rows.push(Self::heading("Available", total, cx));
         }
+        rows.extend((shown.iter()).map(|(index, listing)| self.available_row(*index, listing, cx)));
         if let Listed::Failed(problem) = &self.listed
             && query.is_empty()
         {
@@ -315,7 +294,12 @@ impl PluginsWindow {
         rows
     }
 
-    fn available_row(&self, index: usize, listing: &Listing, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn available_row(
+        &self,
+        index: usize,
+        listing: &Listing,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let id = listing.id();
         let install = listing.clone();
         let controls = if self.is_busy(&id) {
@@ -330,12 +314,26 @@ impl PluginsWindow {
                 .on_click(cx.listener(move |this, _, _, cx| this.install(install.clone(), cx)))
                 .into_any_element()
         };
+        // The heading over one of a repository says where it is from.
+        let from = match listing.unreviewed() {
+            Some(_) => None,
+            None => Self::source("plugin-from", index, &id, false, cx),
+        };
         Self::row(
             self.tile(&id, cx),
             &listing.title,
-            Self::beside("plugin-owner", index, listing, cx),
-            vec![Self::note(listing.description.clone(), cx)],
-            controls,
+            from.into_iter()
+                .chain(Self::access("plugin-access", index, listing, cx))
+                .collect(),
+            std::iter::once(Self::note(listing.description.clone(), cx))
+                .chain(self.made_line(index, listing, cx))
+                .collect(),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .children(self.listed_size(index, listing))
+                .child(controls),
         )
     }
 
@@ -352,7 +350,7 @@ impl PluginsWindow {
                     .into_any_element(),
             ];
         }
-        let mut rows: Vec<AnyElement> = self
+        let shown: Vec<(usize, &Plugin, Option<&Listing>)> = self
             .installed
             .iter()
             .enumerate()
@@ -360,14 +358,19 @@ impl PluginsWindow {
                 let listing = self.listing(plugin);
                 let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
                 let about = listing.map_or("", |listing| &listing.description);
-                matches(query, &[title, about, &plugin.id])
-                    .then(|| self.installed_row(index, plugin, listing, cx))
+                let from = source::named(&plugin.id, plugin.needed).unwrap_or_default();
+                matches(query, &[title, about, &plugin.id, from])
+                    .then_some((index, plugin, listing))
             })
+            .collect();
+        let mut rows: Vec<AnyElement> = (shown.iter())
+            .map(|(index, plugin, listing)| self.installed_row(*index, plugin, *listing, cx))
             .collect();
         if let Some(busy) = self
             .busy
             .as_ref()
             .filter(|busy| !self.is_installed(&busy.id) && self.listing_of(&busy.id).is_none())
+            .filter(|busy| !self.repositories.has(&busy.id))
         {
             rows.push(Self::row(
                 self.tile(&busy.id, cx),
@@ -378,7 +381,11 @@ impl PluginsWindow {
             ));
         }
         if !rows.is_empty() {
-            rows.insert(0, Self::heading("Installed", cx));
+            let total = match shown.as_slice() {
+                [] => String::new(),
+                shown => self.installed_total(shown.iter().map(|(_, plugin, _)| *plugin)),
+            };
+            rows.insert(0, Self::heading("Installed", total, cx));
         }
         rows
     }
@@ -391,17 +398,24 @@ impl PluginsWindow {
         cx: &Context<Self>,
     ) -> AnyElement {
         let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
-        let mut beside = listing.map_or_else(Vec::new, |listing| {
-            Self::beside("plugin-installed-owner", index, listing, cx)
-        });
-        if plugin.link {
+        let from = Self::source(
+            "plugin-installed-from",
+            index,
+            &plugin.id,
+            plugin.needed,
+            cx,
+        );
+        let access =
+            listing.and_then(|listing| Self::access("plugin-installed-access", index, listing, cx));
+        let mut beside: Vec<AnyElement> = from.into_iter().chain(access).collect();
+        if plugin.link && !plugin.needed {
             beside.push(
                 Self::tag("icons/folder.svg", "A folder on this computer", cx).into_any_element(),
             );
         }
         let about =
             listing.map_or_else(|| plugin.id.clone(), |listing| listing.description.clone());
-        let mut lines = vec![Self::note(about, cx)];
+        let mut lines = vec![Self::note(about, cx), self.space_line(index, plugin, cx)];
         if let Some(problem) = &plugin.problem {
             lines.push(
                 div()
@@ -414,9 +428,19 @@ impl PluginsWindow {
         let controls = div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .children(self.settings_button(index, plugin, title, cx))
-            .child(self.controls(index, plugin, title, cx));
+            .gap(px(14.))
+            .children(self.installed_size(plugin, cx))
+            .child(
+                div()
+                    // As wide with every button as with few, so sizes line up.
+                    .min_w(px(112.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.))
+                    .children(self.settings_button(index, plugin, title, cx))
+                    .child(self.controls(index, plugin, title, cx)),
+            );
         Self::row(self.tile(&plugin.id, cx), title, beside, lines, controls)
     }
 
@@ -539,8 +563,9 @@ impl PluginsWindow {
             },
             Question::Add => (
                 "Add a plugin from Git".to_owned(),
-                "A GitHub owner/repo, or the address of any git repository. End it with @ and a \
-                 branch, tag or commit to pick a version."
+                "A GitHub owner/repo, or the address of any git repository, private ones too: a \
+                 plugin, or a repository that lists several. End it with @ and a branch, tag or \
+                 commit to pick a version."
                     .to_owned(),
                 &[][..],
                 "Continue",
@@ -552,6 +577,12 @@ impl PluginsWindow {
                 } else {
                     "Its files are deleted, with any changes made to them.".to_owned()
                 },
+                &[][..],
+                "Remove",
+            ),
+            Question::RemoveRepository { name, .. } => (
+                format!("Remove the repository {name}?"),
+                "Its plugins are no longer listed. Those you installed stay.".to_owned(),
                 &[][..],
                 "Remove",
             ),
@@ -599,20 +630,8 @@ impl PluginsWindow {
                     })
             })
             .when(!asks.is_empty(), |card| {
-                card.child(
-                    div()
-                        .id("plugins-asks")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .rounded(theme.radius)
-                        .bg(theme.muted)
-                        .text_sm()
-                        .children(asks.iter().map(|line| div().child(line.clone()))),
-                )
+                let rows = asks::rows(asks, theme);
+                card.child(asks::boxed(rows, &self.asks_scroll, theme))
             })
             .child(
                 div()
@@ -666,7 +685,7 @@ impl PluginsWindow {
 }
 
 /// Whether any of `texts` holds `query`, already in lowercase.
-fn matches(query: &str, texts: &[&str]) -> bool {
+pub(super) fn matches(query: &str, texts: &[&str]) -> bool {
     texts.iter().any(|text| text.to_lowercase().contains(query))
 }
 
@@ -702,6 +721,7 @@ impl Render for PluginsWindow {
         let mut rows = Vec::new();
         if !paged {
             rows.extend(self.installed(&query, cx));
+            rows.extend(self.repository_rows(&query, cx));
             rows.extend(self.available(&query, cx));
         }
         if rows.is_empty() && !paged {

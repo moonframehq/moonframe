@@ -1,4 +1,5 @@
 -- Mockup E. Both views use the same snapshot and the same job order.
+local pieces = use "progress-pieces"
 local pill = use "pill"
 local question = use "progress-question"
 
@@ -7,15 +8,6 @@ type State = { snapshot: any?, folded: boolean, heard: number, job: string? }
 
 local function line(text: string, tone: any?): any
 	return ui.text { text, size = "small", tone = tone or "muted", truncate = true, tooltip = text }
-end
-
-local function pieces(job: any, color: string): any
-	local out: { Element } = {}
-	for _, step in job.steps do
-		local fill = if step.state == "checked" then "success" elseif step.state == "said" then "success/45" elseif step.state == "now" then color else "muted-foreground/20"
-		table.insert(out, ui.row { grow = true, width = 0, height = 4, style = { background = fill, radius = 2 } })
-	end
-	return ui.row { style = { gap = 2 }, shrink = false, table.unpack(out) }
 end
 
 local function describe(job: any, now: number, agent: any, blocked: boolean): any
@@ -46,7 +38,7 @@ local function compact(p: any, job: any, info: any): any
 		ui.row { width = 8, height = 8, shrink = false, style = { background = info.color, radius = 999 } },
 		ui.row { width = 124, ui.text { job.title, size = "small", truncate = true } },
 		ui.row { grow = true, width = 0, line(info.summary, if info.warn then "warning" else nil) },
-		ui.column { width = 70, shrink = false, pieces(job, info.color) },
+		ui.column { width = 70, shrink = false, pieces { steps = job.steps, color = info.color } },
 	}
 end
 
@@ -73,7 +65,7 @@ local function expanded(p: any, job: any, info: any, agent: any, open: boolean):
 				ui.spacer(), line(info.age, if info.warn then "warning" else nil),
 			},
 			ui.row { gap = "small", line(info.text), ui.spacer(), line(info.count) },
-			pieces(job, info.color),
+			pieces { steps = job.steps, color = info.color },
 		},
 		job.line ~= "" and ui.text { job.line, size = "small", wrap = true, tone = "muted" },
 		open and ui.column { gap = "small", table.unpack(steps) },

@@ -9,6 +9,8 @@ local listing_comfortable = use "listing-comfortable"
 local listing_console = use "listing-console"
 local listing_data = use "listing-data"
 local found: any = listing_data {}
+local listing_threads = use "listing-threads"
+local threads: any = listing_threads {}
 
 type Props = {
 	id: string?,
@@ -45,6 +47,8 @@ type State = {
 	every: boolean?,
 	-- The console's filters show at the left.
 	side: boolean?,
+	-- How high the console's open row was dragged.
+	tall: number?,
 	width: number,
 	-- Scrolls the list to a row.
 	reveal: any,
@@ -85,10 +89,17 @@ local function settle(state: State)
 	state.open = if open then state.open else nil
 end
 
+-- Those shown, in the order the look draws them: threads keep together.
+local function ordered(state: State): { any }
+	local held = board(state)
+	local rows = found.shown(held, state)
+	return if held.about.look == "console" then rows else threads.of(held, rows).rows
+end
+
 -- Goes to a row of those shown, and to its place in the list.
 local function reveal(state: State, id: any)
 	state.selected = id
-	for index, row in found.shown(board(state), state) do
+	for index, row in ordered(state) do
 		if row.id == id then
 			state.reveal = { row = index, seq = (if state.reveal then state.reveal.seq else 0) + 1 }
 		end
@@ -104,7 +115,7 @@ local function open(state: State, props: Props, id: any): { any }
 end
 
 local function move(state: State, props: Props, by: number): { any }
-	local rows = found.shown(board(state), state)
+	local rows = ordered(state)
 	local at = 0
 	for index, row in rows do
 		at = if row.id == state.selected then index else at
@@ -304,6 +315,10 @@ listing { id = "orders", items = rows, message = state.opened }
 		elseif msg.msg == "found" then
 			state.finding = (msg.value or "") ~= "" or nil
 			return state, move(state, props, 0)
+		elseif msg.msg == "sized" then
+			-- The open row's pane, under the list's; 0 while hidden.
+			local tall = msg.sizes[2]
+			state.tall = if tall and tall > 0 then tall else state.tall
 		elseif msg.measured then
 			state.width = math.floor(msg.width or state.width)
 		elseif msg.move then

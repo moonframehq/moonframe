@@ -29,6 +29,7 @@ mod manifest;
 pub(crate) mod permissions;
 pub mod plugins;
 mod replaced;
+pub mod repositories;
 mod source;
 pub(crate) mod unasked;
 // keep-sorted end
@@ -39,8 +40,10 @@ pub use {
     create::git_init,
     install::{install, installed, link, link_shipped},
     manifest::{App, valid_name, valid_scheme},
+    permissions::granting_declared,
     replaced::REPLACES_FILE,
     source::beside,
+    unasked::UNASKED_FILE,
 };
 pub(crate) use {
     create::create,
@@ -54,7 +57,7 @@ use {
     serde::{Deserialize, Serialize},
     source::Source,
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         fs,
         io::ErrorKind,
         path::{Path, PathBuf},
@@ -135,19 +138,7 @@ impl List {
     }
 
     fn write(&self, user: &Path) -> Result<(), String> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
-        let path = user.join(FILE);
-        let text = toml::to_string(self).map_err(|error| error.to_string())?;
-        fs::create_dir_all(user).map_err(|error| format!("{}: {error}", user.display()))?;
-        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-        let temp = user.join(format!(".{FILE}.{}-{seq}.tmp", std::process::id()));
-        let body = format!("# Written by `moonframe mod`.\n\n{text}");
-        if let Err(error) = fs::write(&temp, body).and_then(|()| fs::rename(&temp, &path)) {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("{}: {error}", path.display()));
-        }
-        Ok(())
+        save(user, FILE, self)
     }
 
     /// The id of the package linked from `folder`, if one is.
@@ -203,6 +194,23 @@ impl List {
             )),
         }
     }
+}
+
+/// Writes `list` as `file` in `user`, whole or not at all.
+fn save(user: &Path, file: &str, list: &impl Serialize) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+    let path = user.join(file);
+    let text = toml::to_string(list).map_err(|error| error.to_string())?;
+    fs::create_dir_all(user).map_err(|error| format!("{}: {error}", user.display()))?;
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let temp = user.join(format!(".{file}.{}-{seq}.tmp", std::process::id()));
+    let body = format!("# Written by `moonframe mod`.\n\n{text}");
+    if let Err(error) = fs::write(&temp, body).and_then(|()| fs::rename(&temp, &path)) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("{}: {error}", path.display()));
+    }
+    Ok(())
 }
 
 /// Whether `user` (the app's own folder or profile folder) contains an
@@ -368,6 +376,7 @@ const GATE_KEYS: &[&str] = &[
     "recorders",
     "runners",
     "starters",
+    "talkers",
     "within",
     "writers",
     // keep-sorted end
@@ -382,6 +391,37 @@ const COMPONENTS: &str = "components";
 /// the shell first, run what it says as their own, so a package's component
 /// of that name has every right they have.
 const DRAWN: &str = "drawn/";
+
+/// How [`writers_over`] lists a mod that an app's provider trusts only as the
+/// app's shell mounts it (`agents#shown`), by its name. Before these were
+/// asked about, a package that brought one was not, so the answer is kept
+/// ([`replaced`]) and the app's own is used without it.
+const MOUNTED: &str = "mounted/";
+
+/// The mods the providers of the app folder `app` trust so, and by no other name.
+fn mounted(app: &Path) -> BTreeSet<String> {
+    let files = fs::read_dir(app.join("providers")).into_iter().flatten();
+    let mut found = BTreeSet::new();
+    for file in files.flatten() {
+        let Ok(text) = fs::read_to_string(file.path().join("provider.toml")) else {
+            continue;
+        };
+        let Ok(manifest) = text.parse::<toml::Table>() else {
+            continue;
+        };
+        let settings = manifest.get("settings").and_then(toml::Value::as_table);
+        let names: Vec<&str> = GATE_KEYS
+            .iter()
+            .filter_map(|key| settings?.get(*key)?.as_array())
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .collect();
+        let alone = names.iter().filter_map(|name| name.split_once('#'));
+        let alone = alone.filter(|(name, _)| !names.contains(name));
+        found.extend(alone.map(|(name, _)| name.to_owned()));
+    }
+    found
+}
 
 /// The components in the app folder `app`, as [`DRAWN`].
 fn drawn(app: &Path) -> Vec<String> {
@@ -461,6 +501,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
+    ),
+    (
+        "voice",
+        include_str!("../../../examples/plugins/voice/providers/voice/provider.toml"),
+        &["managers", "talkers"],
     ),
     (
         "words",
@@ -549,8 +594,15 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             toml::Value::Table(table) => table.keys().cloned().collect(),
             _ => Vec::new(),
         })
+        // An instance the shell mounts (`agents#shown`) is the mod before it.
+        .map(|name| match name.split_once('#') {
+            Some((name, _)) => name.to_owned(),
+            None => name,
+        })
         .collect();
     writers.extend(apps.iter().flat_map(|app| drawn(app)));
+    let mounted = apps.iter().flat_map(|app| mounted(app));
+    writers.extend(mounted.map(|name| format!("{MOUNTED}{name}")));
     writers.sort();
     writers.dedup();
     writers

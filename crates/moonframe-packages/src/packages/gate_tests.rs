@@ -146,9 +146,10 @@ fn a_reader_that_replaces_simple_s_is_named() {
     let trusted = writers_over(&dir.path().join("user"), &[simple]);
     let asked = plugins::asks(&news, &trusted);
     assert!(
-        asked.iter().any(
-            |line| line.starts_with("components/feed-reader:") && line.contains("follow feeds")
-        ),
+        asked
+            .iter()
+            .any(|line| line.what.starts_with("components/feed-reader:")
+                && line.what.contains("follow feeds")),
         "{asked:?}"
     );
 }
@@ -176,7 +177,11 @@ fn a_component_that_replaces_one_the_app_draws_is_named() {
     assert_eq!(looks.writers(&over).collect::<Vec<_>>(), ["drawn/dialog"]);
     let asked = plugins::asks(&looks, &over);
     assert_eq!(asked.len(), 1, "{asked:?}");
-    assert!(asked[0].starts_with("components/dialog: takes the place"));
+    assert!(
+        asked[0]
+            .what
+            .starts_with("components/dialog: takes the place")
+    );
     // With the app not known, any of them may be one it draws.
     assert_eq!(all_mods(&looks), ["drawn/dialog", "drawn/own-card"]);
     // An app's own component over the toolbox's is the app itself.
@@ -187,4 +192,22 @@ fn a_component_that_replaces_one_the_app_draws_is_named() {
     fs::create_dir_all(&user).unwrap();
     link(&user, app.to_str().unwrap(), &|_| Ok(())).unwrap();
     assert!(writers_over(&user, &[]).contains(&"drawn/dialog".to_owned()));
+}
+
+/// A provider trusts an instance the shell mounts (`agent-talk#shown`): a
+/// package's own mod of that name would be mounted so too, and is asked about.
+#[test]
+fn a_mod_that_takes_the_place_of_a_trusted_instance_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
+    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    for name in ["agents", "agent-talk"] {
+        let own = dir.path().join(name);
+        let main = own.join("mods").join(name).join("main.luau");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        fs::write(main, "return mod {}").unwrap();
+        let own = Contents::read(&own, name).unwrap();
+        assert_eq!(own.writers(&trusted).collect::<Vec<_>>(), [name]);
+        assert!(!plugins::asks(&own, &trusted).is_empty());
+    }
 }

@@ -8,6 +8,11 @@
 //! `types/moonframe.d.luau`. `stale` is for a provider that says when it has
 //! more: the view sends `{ look = stale }` once for each new one, and only
 //! while it is drawn, so a map no one sees asks for nothing.
+//!
+//! With `show = "list"` it is what the agents said to each other instead
+//! ([`talk`]).
+
+mod talk;
 
 // keep-sorted start
 #[cfg(all(test, unix, feature = "capture"))]
@@ -23,11 +28,13 @@ use {
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_agent_map::{
         Board, Group,
+        find::Find,
         summary::Row,
         view::{AgentMapView, MapEvent, Now},
     },
     moonframe_core::Data,
     std::sync::Arc,
+    talk::TalkHost,
 };
 
 /// Registers the view as `agent_map`, which `ui.agent_map` names.
@@ -47,7 +54,12 @@ pub(crate) struct AgentMapHost {
     camera: Option<Data>,
     stale: Option<Data>,
     selected: Data,
+    /// The search as the mod last gave it.
+    find: Data,
     playing: Option<bool>,
+    /// What shows instead of the map, once `show` asked for it.
+    talk: Option<Entity<TalkHost>>,
+    listed: bool,
     /// The film being made or the last one made.
     film: Option<film::Making>,
     _events: Subscription,
@@ -77,7 +89,10 @@ impl AgentMapHost {
             camera: None,
             stale: None,
             selected: Data::Nil,
+            find: Data::Nil,
             playing: None,
+            talk: None,
+            listed: false,
             film: None,
             _events: events,
         };
@@ -104,10 +119,8 @@ impl AgentMapHost {
     }
 
     fn read(&mut self, data: &Data, cx: &mut Context<Self>) {
-        let text = match data {
-            Data::String(text) => text.clone(),
-            Data::List(parts) => parts.iter().filter_map(Data::as_str).collect(),
-            _ => return,
+        let Some(text) = text(data) else {
+            return;
         };
         let read = cx.background_spawn(async move { Board::read(&text) });
         self.reading = Some(cx.spawn(async move |host, cx| {
@@ -130,20 +143,31 @@ impl AgentMapHost {
 impl HostView for AgentMapHost {
     fn set_props(&mut self, props: &Data, cx: &mut Context<Self>) {
         let get = |key: &str| props.get(key).cloned().unwrap_or(Data::Nil);
-        let data = get("data");
-        if data != self.data {
-            self.read(&data, cx);
-            self.data = data;
-        }
         let stale = get("stale");
         if stale != Data::Nil && self.stale.as_ref() != Some(&stale) {
             self.messenger
                 .send(Data::map([("look".to_owned(), stale.clone())]));
             self.stale = Some(stale);
         }
+        self.listed = get("show").as_str() == Some("list");
+        if self.listed {
+            let messenger = &self.messenger;
+            let talk = self
+                .talk
+                .get_or_insert_with(|| TalkHost::new(messenger.clone(), cx));
+            return talk.update(cx, |talk, cx| talk.set_props(props, cx));
+        }
+        let data = get("data");
+        if data != self.data {
+            self.read(&data, cx);
+            self.data = data;
+        }
         let selected = get("selected");
         let picked = (selected != self.selected).then(|| selected.as_str().map(str::to_owned));
         self.selected = selected;
+        let find = get("find");
+        let searched = (find != self.find).then(|| search(&find));
+        self.find = find;
         let playing = matches!(get("playing"), Data::Bool(true));
         let played = self.playing.replace(playing) != Some(playing);
         let camera = get("camera");
@@ -160,6 +184,9 @@ impl HostView for AgentMapHost {
             );
             view.set_days(number(&get("days")).map_or(2, |days| days as i64), cx);
             view.set_only(get("only").as_str().map(str::to_owned), cx);
+            if let Some(find) = searched {
+                view.set_find(find, cx);
+            }
             if let Some(picked) = picked {
                 view.set_selected(picked, cx);
             }
@@ -187,8 +214,16 @@ impl HostView for AgentMapHost {
 
 impl Render for AgentMapHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let talk = self.talk.as_ref().filter(|_| self.listed);
+        let (view, problem) = match talk {
+            Some(talk) => {
+                let talk = talk.read(cx);
+                (AnyView::from(talk.view.clone()), talk.problem.clone())
+            },
+            None => (AnyView::from(self.view.clone()), self.problem.clone()),
+        };
         let theme = cx.theme();
-        let problem = self.problem.clone().map(|problem| {
+        let problem = problem.map(|problem| {
             div()
                 .absolute()
                 .top_2()
@@ -197,12 +232,27 @@ impl Render for AgentMapHost {
                 .text_color(theme.danger)
                 .child(problem)
         });
-        div()
-            .relative()
-            .size_full()
-            .child(self.view.clone())
-            .children(problem)
+        div().relative().size_full().child(view).children(problem)
     }
+}
+
+/// Text as a mod gives it: whole, or its parts in a list.
+fn text(data: &Data) -> Option<String> {
+    match data {
+        Data::String(text) => Some(text.clone()),
+        Data::List(parts) => Some(parts.iter().filter_map(Data::as_str).collect()),
+        _ => None,
+    }
+}
+
+/// The `find` a mod gives: `{ words, said? }`.
+fn search(data: &Data) -> Option<Find> {
+    let said = match data.get("said") {
+        Some(Data::List(ids)) => ids.as_slice(),
+        _ => &[],
+    };
+    let said = said.iter().filter_map(Data::as_str).map(str::to_owned);
+    Find::new(data.get("words")?.as_str()?, said)
 }
 
 fn number(data: &Data) -> Option<f64> {
@@ -288,6 +338,17 @@ fn now(now: &Now) -> Data {
             ("with", Data::List(with.collect())),
         ])
     });
+    let found = now.found.as_ref().map_or(Data::Nil, |found| {
+        let id = |agent: &usize| Data::String(now.board.agents[*agent].id.clone());
+        let unlisted = found.unlisted.iter().map(id);
+        map([
+            ("titled", rows(&found.titled)),
+            ("titled_count", count(found.titled_count)),
+            ("said", rows(&found.said)),
+            ("said_count", count(found.said_count)),
+            ("unlisted", Data::List(unlisted.collect())),
+        ])
+    });
     map([
         (
             "clock",
@@ -300,5 +361,6 @@ fn now(now: &Now) -> Data {
         ("groups", Data::List(groups.collect())),
         ("seconds", Data::Integer(summary.seconds)),
         ("detail", detail),
+        ("found", found),
     ])
 }

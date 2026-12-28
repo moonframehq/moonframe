@@ -3,7 +3,7 @@
 
 use {
     super::{
-        super::{DIR, List, replaced::REPLACES_FILE},
+        super::{DIR, List, replaced::REPLACES_FILE, unasked::UNASKED_FILE},
         rules::{self, Rules},
     },
     moonframe_providers::CAPABILITIES_FILE,
@@ -28,6 +28,14 @@ pub struct Print {
     digest: [u8; 32],
     /// All of it was read; else it always counts as changed.
     sure: bool,
+}
+
+/// What a file or folder holds, and when it was last touched: the same only
+/// if nobody wrote there in between, not even to put it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub print: Print,
+    touched: [u8; 32],
 }
 
 /// A thing of the user's folder that the app loads.
@@ -72,7 +80,7 @@ impl Loaded {
             Ok::<_, String>(read.print)
         };
         // Those that hold what is read: one can be swapped whole.
-        let mut around: Vec<PathBuf> = rules::FILES.map(|file| own.join(file)).into();
+        let mut around: Vec<PathBuf> = rules::FILES.iter().map(|file| own.join(file)).collect();
         for folder in iter::once(own).chain(shipped.iter().map(PathBuf::as_path)) {
             around.push(folder.to_owned());
             around.extend(FOLDERS.map(|name| folder.join(name)));
@@ -237,9 +245,12 @@ impl Loaded {
     }
 }
 
-/// Whether the user's file `name` says what packages may do.
+/// The user's files that say what packages may do.
+const RULES: &[&str] = &[CAPABILITIES_FILE, REPLACES_FILE, UNASKED_FILE];
+
+/// Whether the user's file `name` is one of [`RULES`].
 fn is_rules(name: &str) -> bool {
-    [CAPABILITIES_FILE, REPLACES_FILE].contains(&name)
+    RULES.contains(&name)
 }
 
 /// The folders of what the app loads.
@@ -247,8 +258,8 @@ const FOLDERS: [&str; 3] = ["components", "mods", "providers"];
 
 /// What the user's folder holds that runs, or says what may.
 fn own_code(own: &Path) -> Result<Vec<String>, String> {
-    let files = ["main.luau", "style.luau", CAPABILITIES_FILE, REPLACES_FILE];
-    let mut names: Vec<String> = (files.into_iter())
+    let files = ["main.luau", "style.luau"].iter().chain(RULES).copied();
+    let mut names: Vec<String> = files
         .filter(|name| own.join(name).exists())
         .map(str::to_owned)
         .collect();
@@ -299,6 +310,15 @@ pub(super) fn print(path: &Path) -> Result<Print, String> {
     let read = print_at(path, MAX_ENTRIES, MAX_BYTES);
     read.map(|read| read.print)
         .map_err(|error| said(path, &error))
+}
+
+/// [`print`], and when it was last touched.
+pub(super) fn stamped(path: &Path) -> Result<Stamp, String> {
+    let read = print_at(path, MAX_ENTRIES, MAX_BYTES).map_err(|error| said(path, &error))?;
+    Ok(Stamp {
+        print: read.print,
+        touched: read.touched,
+    })
 }
 
 /// What reading one [`Source`] gave.

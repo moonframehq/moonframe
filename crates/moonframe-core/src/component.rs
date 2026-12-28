@@ -78,6 +78,13 @@ pub(crate) struct LibrarySnapshot {
     words: WordSnapshot,
 }
 
+impl LibrarySnapshot {
+    /// Whether both are of the very same library.
+    pub(crate) fn shares(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.sources, &other.sources) && self.words.shares(&other.words)
+    }
+}
+
 impl Library {
     /// Every component's name, in the order their styles layer.
     pub(crate) fn names(&self) -> impl ExactSizeIterator<Item = &String> {
@@ -114,6 +121,12 @@ impl Library {
 
     pub(crate) fn matches_snapshot(&self, snapshot: &LibrarySnapshot) -> bool {
         self.sources == snapshot.sources && self.words.matches_snapshot(&snapshot.words)
+    }
+
+    /// Whether `snapshot` is of this very library, not only an equal one:
+    /// what to ask before comparing every source.
+    pub(crate) fn shares_snapshot(&self, snapshot: &LibrarySnapshot) -> bool {
+        self.snapshot().shares(snapshot)
     }
 
     pub(crate) fn snapshot(&self) -> LibrarySnapshot {

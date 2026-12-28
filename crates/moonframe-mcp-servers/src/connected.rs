@@ -65,6 +65,32 @@ impl Service for Servers {
         self.host.wake();
         done
     }
+
+    /// One at an address has nothing here but its line in the settings. What
+    /// a command runs may be anywhere on this computer.
+    fn disk(&self, id: &str) -> Option<u64> {
+        let view = view::view(Some(&self.config), self.sheprd.is_some(), None, None, None);
+        let servers = view["servers"].as_array()?;
+        let server = servers.iter().find(|server| server["name"] == id)?;
+        (server["kind"] == "http").then_some(0)
+    }
+
+    fn importable(&self) -> bool {
+        let Ok(found) = herdr_mcp::gateway::sourced_candidates() else {
+            return false;
+        };
+        // Without those added already.
+        let view = view::view(
+            Some(&self.config),
+            self.sheprd.is_some(),
+            None,
+            Some(&found),
+            None,
+        );
+        view["imports"]
+            .as_array()
+            .is_some_and(|imports| !imports.is_empty())
+    }
 }
 
 /// A row of `app.mcp.servers` as a connection.

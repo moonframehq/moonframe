@@ -12,7 +12,7 @@ use {
         Agent, ConfigOption, Modes, OptionCategory, OptionKind, OptionValue, Setting, Settings,
     },
     serde_json::{Map, Value, json},
-    std::{sync::Arc, thread},
+    std::{collections::BTreeMap, sync::Arc, thread},
 };
 
 /// The order settings are applied in: the model before the settings of the
@@ -34,6 +34,47 @@ pub(crate) struct Offer {
     /// What the user last picked in any chat with it, in Sheprd too: what a
     /// chat given no settings starts with.
     picked: Option<Settings>,
+}
+
+/// Commands a new chat's `/` offers, an agent; they share a publish with
+/// the chats, whose room is bounded.
+const COMMANDS: usize = 80;
+
+/// Each agent's slash commands, as `app.chat.commands` shares them.
+pub(crate) type Commands = BTreeMap<String, Vec<Value>>;
+
+impl crate::State {
+    /// Keeps what the agent of chat `id` offers, for a new chat with it.
+    /// `said` when the agent has just told its list: an empty one then
+    /// takes the kept one away, where a snapshot's may not be in yet.
+    pub(crate) fn learn_commands(&mut self, id: &str, said: bool) {
+        let Some(chat) = self.chat_mut(id).filter(|chat| chat.host.is_none()) else {
+            return;
+        };
+        let Some(transcript) = &chat.transcript else {
+            return;
+        };
+        if transcript.commands.is_empty() {
+            if said {
+                let agent = chat.agent.clone();
+                self.dirty |= self.commands.remove(&agent).is_some();
+            }
+            return;
+        }
+        let short = |text: &str| text.chars().take(120).collect::<String>();
+        let commands = (transcript.commands.iter().take(COMMANDS))
+            .map(|command| {
+                json!({
+                    "name": command.name.trim_start_matches('/'),
+                    "description": short(&command.description),
+                    "hint": command.hint.as_deref().map(short),
+                })
+            })
+            .collect();
+        let agent = chat.agent.clone();
+        self.commands.insert(agent, commands);
+        self.dirty = true;
+    }
 }
 
 /// The agents in what the program's `agents --json` printed: one JSON

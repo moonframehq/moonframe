@@ -54,6 +54,7 @@ local function rows_of(items: { any }): ({ any }, boolean)
 			row.year = row.year or tonumber(year)
 			row.day = row.day or said
 			row.date = row.date or `{string.sub(year, 3)}-{month}-{day}`
+			row.time = row.time or string.match(row.sent, "^.-[T ](%d%d:%d%d)")
 		else
 			dated = false
 		end
@@ -277,7 +278,30 @@ local function without(said: any, name: string): (string?, string?)
 	return nil, nil
 end
 
+-- What stands where the rows would be when there are none: the props of an
+-- `empty-state`. `held` has no row at all, or its filters leave none.
+local function nothing(held: Held, refresh: boolean?, words: Words?): any
+	local rows = words and words.many or (words and words.one or "message") .. "s"
+	if #held.rows > 0 then
+		return { icon = "list-filter", title = `No {rows} match`, message = "The filters or the words typed leave none.", action = "Show All", msg = "all" }
+	end
+	local searches: { any } = held.about.searches or {}
+	local last = searches[#searches]
+	local again = if refresh then "Refresh" else nil
+	if running(held) then
+		return { icon = "search", title = "Searching…", message = `{rows} show here as they are found.` }
+	elseif last and last.state == "failed" then
+		return { icon = "circle-x", title = "The search failed", message = last.error or "Ask the agent to try again.", action = again, msg = "refresh" }
+	elseif last and last.state == "stopped" then
+		return { icon = "circle-stop", title = `No {rows} yet`, message = "The search was stopped before it found any.", action = again, msg = "refresh" }
+	elseif last then
+		return { icon = "search-x", title = `No {rows} found`, message = "Ask the agent to search for something else.", action = again, msg = "refresh" }
+	end
+	return { icon = "inbox", title = `No {rows} yet`, action = again, msg = "refresh" }
+end
+
 local all = {
+	nothing = nothing,
 	new = new,
 	hear = hear,
 	take = take,

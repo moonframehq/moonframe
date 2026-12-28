@@ -275,6 +275,8 @@ return { available = true, agents = { "claude", "codex" }, default = "claude", c
 fn texts(node: &Node, out: &mut Vec<String>) {
     match node {
         Node::Text(text) => out.push(text.text.clone()),
+        // An icon's button has no words.
+        Node::Button(button) if button.label.is_empty() => {},
         Node::Button(button) => out.push(button.label.clone()),
         Node::Stack(stack) => stack.children.iter().for_each(|child| texts(child, out)),
         Node::List(list) => list.rows.iter().for_each(|child| texts(child, out)),
@@ -285,6 +287,11 @@ fn texts(node: &Node, out: &mut Vec<String>) {
 /// What the chat's request for `title` shows, before and after a click on
 /// its "Show all of it", where the call it is about is titled `tool`.
 fn request(title: &str, tool: &str) -> (Vec<String>, Vec<String>) {
+    request_answered(title, tool, "Yes")
+}
+
+/// [`request`], with what the agent calls the answer that allows it.
+fn request_answered(title: &str, tool: &str, yes: &str) -> (Vec<String>, Vec<String>) {
     let main = format!(
         r#"local chat = use "agent-chat"
 return mod {{ view = function()
@@ -293,12 +300,13 @@ return mod {{ view = function()
         rows = {{ {{ type = "tools", key = "e2", live = true, title = "`ls`", current = "`ls`", count = 1, status = "running", items = {{
             {{ type = "tool", id = "a", kind = "execute", title = "`inner call`", status = "running" }} }} }} }},
         permissions = {{ {{ id = 7, title = {title}, tool = {tool}, options = {{
-            {{ id = "y", name = "Yes", kind = "allow_once", allows = true }},
+            {{ id = "y", name = {yes}, kind = "allow_once", allows = true }},
             {{ id = "n", name = "No", kind = "reject_once", allows = false }} }} }} }},
     }} }} }}
 end }}"#,
         title = serde_json::to_string(title).unwrap(),
         tool = serde_json::to_string(tool).unwrap(),
+        yes = serde_json::to_string(yes).unwrap(),
     );
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "main.luau", &main);
@@ -435,4 +443,153 @@ end }"#,
     let mut out = Vec::new();
     texts(list.rows.last().unwrap(), &mut out);
     assert_eq!(out, ["prompt 2000"]);
+}
+
+/// Only what the user typed may run as a `!` command: a suggestion's click
+/// sends the same words unmarked.
+#[test]
+fn only_a_typed_prompt_is_marked_as_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod { view = function()
+    return chat {id="test", view={id="c", status="live", view={status="idle", accepts=true, rows={}}}}
+end }
+"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut workspace = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    let instance = "shell/agent-chat#test";
+    let mut sent = |msg: Data| {
+        workspace.take_outbox();
+        workspace.send("app:test", instance, msg);
+        let requests = workspace.take_outbox();
+        let prompt = requests
+            .iter()
+            .find(|(_, _, msg)| msg.get("prompt").is_some());
+        prompt.map(|(_, _, msg)| msg.get("typed") == Some(&true.into()))
+    };
+    let typed = Data::map([("msg", "send".into()), ("value", "!ls".into())]);
+    assert_eq!(sent(typed), Some(true));
+    assert_eq!(sent(Data::map([("suggest", "!ls".into())])), Some(false));
+    // Put in the box by a click, it stays not the user's, even edited there,
+    // until the box is emptied.
+    let borrowed = Data::map([("edit_next", "!rm -r build".into())]);
+    assert_eq!(sent(borrowed), None);
+    let edited = Data::map([("msg", "draft".into()), ("value", "!rm -r builds".into())]);
+    assert_eq!(sent(edited), None);
+    let send = Data::map([("msg", "send".into()), ("value", "!rm -r builds".into())]);
+    assert_eq!(sent(send), Some(false));
+    // Nothing goes while a pasted text is still being saved.
+    let paste = |fields: &[(&str, Data)]| {
+        let msg = [("msg", "paste".into()), ("long", true.into())];
+        Data::map(msg.into_iter().chain(fields.iter().cloned()))
+    };
+    let again = || Data::map([("msg", "send".into()), ("value", "why".into())]);
+    assert_eq!(sent(paste(&[("saving", true.into())])), None);
+    assert_eq!(sent(again()), None);
+    // A clicked suggestion stays to be clicked again, not put away.
+    assert_eq!(sent(Data::map([("suggest", "go on".into())])), None);
+    let file = Data::List(vec!["/tmp/pasted-1.txt".into()]);
+    assert_eq!(sent(paste(&[("files", file)])), None);
+    assert!(sent(again()).is_some());
+}
+
+#[test]
+fn an_answer_does_not_repeat_what_the_request_names() {
+    let shown = |scope: &str| {
+        let name = "my-maps: find place";
+        let yes = format!("Yes, and don't ask again for {scope}");
+        let (text, buttons) = request_answered(name, name, &yes);
+        format!("{text:?} {buttons:?}")
+    };
+    assert!(!shown("my-maps: find place").contains("again for"));
+    assert!(shown("the maps folder").contains("for the maps folder"));
+}
+
+/// A long paste is a file in the composer, and may be all there is to send.
+#[test]
+fn attached_files_send_without_a_message() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod { view = function()
+    return chat {id="test", view={id="c", status="live", view={status="idle", accepts=true, rows={}}}}
+end }
+"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut workspace = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    let instance = "shell/agent-chat#test";
+    let file = Data::from("/tmp/pasted-1.txt");
+    workspace.send(
+        "app:test",
+        instance,
+        Data::map([("msg", "paste".into()), ("files", Data::List(vec![file]))]),
+    );
+    workspace.take_outbox();
+    workspace.send(
+        "app:test",
+        instance,
+        Data::map([("msg", "send".into()), ("value", "".into())]),
+    );
+    let requests = workspace.take_outbox();
+    assert!(
+        requests
+            .iter()
+            .any(|(_, _, msg)| msg.get("prompt") == Some(&"".into()) && msg.get("files").is_some())
+    );
+}
+
+/// What the chat sends counts as typed, so no other mod may type in it, even
+/// where the mod drawing it takes anyone's messages.
+#[test]
+fn another_mod_cannot_type_in_a_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "main.luau",
+        r#"
+local chat = use "agent-chat"
+return mod { view = function()
+    return chat {id="test", view={id="c", status="live", view={status="idle", accepts=true, rows={}}}}
+end }
+"#,
+    );
+    write(
+        dir.path(),
+        "mods/other/main.luau",
+        r#"return mod { view = function() return ui.text "other" end }"#,
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut workspace = Workspace::open(
+        crate::Roots::bundled(root, vec![], crate::AppLayer {
+            path: dir.path().into(),
+            keep: vec![],
+        }),
+        false,
+    );
+    workspace.take_outbox();
+    let typed = Data::map([("msg", "send".into()), ("value", "!ls".into())]);
+    workspace.send("other", "shell/agent-chat#test", typed);
+    let prompted = |(_, _, msg): &(String, String, Data)| msg.get("prompt").is_some();
+    assert!(!workspace.take_outbox().iter().any(prompted));
 }

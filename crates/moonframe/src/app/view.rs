@@ -39,6 +39,7 @@ impl Render for MoonframeApp {
                     render_to_callback = ?started.elapsed(), "first frame callback");
             });
         }
+        self.read_waiting_tabs(cx);
         let gallery_open = self.gallery.is_some_and(|gallery| {
             cx.windows()
                 .iter()
@@ -168,6 +169,11 @@ impl Render for MoonframeApp {
             self.project.follow(folder);
         }
         let problems = self.problems_layer(cx);
+        // Both sit at the top: under a problem, which it may well mend.
+        #[cfg(feature = "updates")]
+        let update = self.update_pill(!problems.is_empty(), cx);
+        #[cfg(not(feature = "updates"))]
+        let update = None::<AnyElement>;
         let layers = if self.inspector.in_window(None) {
             self.inspector_layers(crate::render::area(window), cx)
         } else {
@@ -233,6 +239,8 @@ impl Render for MoonframeApp {
             // The shell takes what the branch bar leaves.
             .child(div().flex_1().min_h_0().child(body))
             .children(crate::branch_bar::label().map(crate::branch_bar::render))
+            // Before the problems, whose details cover it.
+            .children(update)
             .children(problems)
             .children(layers)
             .children(presence)
@@ -247,6 +255,30 @@ impl Render for MoonframeApp {
 }
 
 impl MoonframeApp {
+    /// Learns which tab each mod offers that loads only once it shows, off
+    /// the main thread and after this frame: lists of them go without their
+    /// icons until then.
+    fn read_waiting_tabs(&self, cx: &mut Context<Self>) {
+        if !self.workspace.tabs_unread() {
+            return;
+        }
+        cx.spawn(async move |app, cx| {
+            while let Ok(Some(job)) = app.update(cx, |app, _| app.workspace.tabs_job()) {
+                let read = cx.background_spawn(async move { job.run() }).await;
+                let shown = app.update(cx, |app, cx| {
+                    if app.workspace.show_tabs(read) {
+                        app.flush("waiting tabs", cx);
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// A kept view again, for GPUI drawing it without a frame having asked.
     pub(crate) fn redraw_kept(
         &mut self,

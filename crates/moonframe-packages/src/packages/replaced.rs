@@ -5,9 +5,13 @@
 //! package goes in (`replaces.toml`); without one, the app's own is used,
 //! also when a later version of the app brings a name the package had
 //! first.
+//!
+//! So it is with a mod an app's provider trusts only as the shell mounts it
+//! ([`MOUNTED`]), kept as `mods/<name>`: packages with one were installed
+//! before anybody was asked about it.
 
 use {
-    super::{Contents, DRAWN},
+    super::{Contents, DRAWN, List, MOUNTED, mounted},
     moonframe_core::{Replaces, Roots},
     serde::{Deserialize, Serialize},
     std::{
@@ -21,7 +25,7 @@ use {
 /// Where the answers are, in the user's folder or a profile's.
 pub const REPLACES_FILE: &str = "replaces.toml";
 
-/// Component names, by where the package is ([`moonframe_providers::place`]).
+/// Component names, and mods as `mods/<name>`, by where the package is ([`moonframe_providers::place`]).
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Answers {
@@ -54,8 +58,12 @@ impl Answers {
     }
 }
 
+/// How the answers have a mod.
+const MODS: &str = "mods/";
+
 /// The components of `part` that replace one the app draws, or one a
-/// provider trusts, as [`super::writers_over`] lists them.
+/// provider trusts, as [`super::writers_over`] lists them, and its mods that
+/// are [`MOUNTED`].
 fn replacing(part: &Contents, writers: &[String]) -> BTreeSet<String> {
     let listed: BTreeSet<&str> = writers
         .iter()
@@ -64,9 +72,12 @@ fn replacing(part: &Contents, writers: &[String]) -> BTreeSet<String> {
                 .or_else(|| name.strip_prefix("components/"))
         })
         .collect();
-    part.components()
-        .filter(|name| listed.contains(name))
+    let components = part.components().filter(|name| listed.contains(name));
+    let mounted = writers.iter().filter_map(|name| name.strip_prefix(MOUNTED));
+    let mods = mounted.filter(|name| part.mods.iter().any(|own| own == name));
+    components
         .map(str::to_owned)
+        .chain(mods.map(|name| format!("{MODS}{name}")))
         .collect()
 }
 
@@ -111,19 +122,37 @@ pub(super) fn unasked(
 }
 
 /// `roots` with each of the package folders `packages`, installed in
-/// `user`, replacing the components the user agreed to. Answers that can't
-/// be read allow none.
-pub(crate) fn allow(mut roots: Roots, user: &Path, packages: &[PathBuf]) -> Roots {
+/// `user`, replacing the components and mods the user agreed to. Answers that
+/// can't be read allow none. `shipped` are the app's folders, as
+/// [`super::writers_over`] takes them.
+pub(crate) fn allow(
+    mut roots: Roots,
+    user: &Path,
+    packages: &[PathBuf],
+    shipped: &[PathBuf],
+) -> Roots {
+    if packages.is_empty() {
+        return roots;
+    }
+    let mut trusted: BTreeSet<String> = shipped.iter().flat_map(|app| mounted(app)).collect();
+    // An app installed here is one of its packages.
+    for (id, entry) in List::read(user).unwrap_or_default().package {
+        let folder = entry.folder(user, &id);
+        if matches!(super::App::read(&folder), Ok(Some(_))) {
+            trusted.extend(mounted(&folder));
+        }
+    }
     let mut answers = Answers::read(user)
         .inspect_err(|problem| tracing::warn!("the app's own components are used: {problem}"))
         .unwrap_or_default();
     for folder in packages {
-        if let Some(names) = answers
-            .replaces
-            .remove(&moonframe_providers::place(user, folder))
-        {
-            roots = roots.replacing(folder, &Replaces::These(names));
-        }
+        let place = moonframe_providers::place(user, folder);
+        let names = answers.replaces.remove(&place).unwrap_or_default();
+        let asked = |name: &String| names.contains(&format!("{MODS}{name}"));
+        let withheld = trusted.iter().filter(|name| !asked(name)).cloned();
+        roots = roots
+            .withholding(folder, &withheld.collect())
+            .replacing(folder, &Replaces::These(names));
     }
     roots
 }
@@ -218,6 +247,68 @@ mod tests {
         // The user's own folder needs no yes.
         rig.component("user", "dialog");
         assert_eq!(rig.draws("dialog"), "user");
+    }
+
+    /// The app's provider trusts `agents` as its shell mounts it: a package
+    /// installed before it did, whose own nobody asked about, brings none.
+    #[test]
+    fn a_mod_the_app_trusts_later_stays_the_apps() {
+        let rig = Rig::new();
+        let write = |path: &str, text: &str| {
+            let path = rig.dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let draws = |name: &str| {
+            let found = rig.folders.roots().folders("mods", "main.luau");
+            fs::read_to_string(found[name].join("main.luau")).unwrap()
+        };
+        for name in ["agents", "own"] {
+            write(&format!("looks/mods/{name}/main.luau"), "looks");
+        }
+        let looks = rig.dir.path().join("looks");
+        rig.run(true, &["link", looks.to_str().unwrap()]);
+        assert_eq!(draws("agents"), "looks");
+        write("app/mods/agents/main.luau", "app");
+        write(
+            "app/providers/runs/provider.toml",
+            "kind = 'native'\n[settings]\nreaders = ['agents#shown', 'own', 'own#shown']\n",
+        );
+        assert_eq!(draws("agents"), "app");
+        assert_eq!(draws("own"), "looks", "asked about by its own name");
+        rig.run(false, &["update"]);
+        assert_eq!(draws("agents"), "app");
+        rig.run(true, &["update"]);
+        assert_eq!(draws("agents"), "looks");
+    }
+
+    /// Simple trusts Agent Talk by name, a mod it has none of: the plugin the
+    /// user turned on, which asks for that, still brings it.
+    #[test]
+    fn a_plugin_the_user_turned_on_brings_the_mod_the_app_trusts() {
+        let mut rig = Rig::new();
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        rig.folders.builtin = repository.join("apps/simple");
+        let shipped = rig.folders.shipped();
+        assert!(
+            shipped
+                .iter()
+                .any(|app| mounted(app).contains("agent-talk"))
+        );
+        let brings = || {
+            let found = rig.folders.roots().folders("mods", "main.luau");
+            found.contains_key("agent-talk")
+        };
+        assert!(!brings());
+        let plugin = repository.join("examples/plugins/agent-talk");
+        let listings = plugins::bundled(&[plugin]);
+        plugins::install(&rig.user(), &shipped, &listings[0], &|asks| {
+            !asks.is_empty()
+        })
+        .unwrap();
+        assert!(brings());
+        fs::remove_file(rig.user().join(REPLACES_FILE)).unwrap();
+        assert!(!brings(), "not without the user's yes");
     }
 
     /// Another package later at the same place has none of its answers.

@@ -6,6 +6,7 @@ use {
     super::{COLORS, Camera, DARK, DAY, EASE, LIGHT, looks::Looks},
     crate::{
         board::{Board, Group},
+        find::Find,
         layout::{Layout, Spot},
         time,
     },
@@ -53,6 +54,8 @@ pub(super) struct Stage {
     pub(super) group: Group,
     pub(super) days: i64,
     pub(super) only: Option<String>,
+    /// What is searched for: the rest is faint.
+    pub(super) find: Option<Find>,
     pub(super) selected: Option<String>,
     /// Who the selected one comes from, and all that came of it.
     pub(super) family: Option<Vec<bool>>,
@@ -81,6 +84,7 @@ impl Default for Stage {
             group: Group::default(),
             days: 2,
             only: None,
+            find: None,
             selected: None,
             family: None,
             at: None,
@@ -124,6 +128,12 @@ impl Stage {
     pub(super) fn picked(&self) -> Option<usize> {
         let id = self.selected.as_ref()?;
         self.board.agents.iter().position(|agent| agent.id == *id)
+    }
+
+    /// Whether the group kept bright, if any, and the search have it.
+    pub(super) fn wanted(&self, agent: usize) -> bool {
+        let of = |only: &String| self.board.agents[agent].key(self.group) == only;
+        self.only.as_ref().is_none_or(of) && self.find.as_ref().is_none_or(|find| find.finds(agent))
     }
 
     /// The color a project has, [`COLORS`] for those past the last.

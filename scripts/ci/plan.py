@@ -61,6 +61,7 @@ DOC_GLOBS = (
     "design/*.md",
     "design/*.png",
     "design/*.py",
+    "design/*.sh",
     "design/*.svg",
     "design/*.txt",
     "design/*.webp",
@@ -121,6 +122,7 @@ TOOLING_GLOBS = (
     "scripts/matinee-bench.py",
     "scripts/media-ffmpeg.sh",
     "scripts/moonwave-audio/*",
+    "scripts/pack-themes.py",
     "scripts/pattern-shots.py",
     "scripts/patterns-data.py",
     "scripts/perf/*",
@@ -162,6 +164,19 @@ def released(top, name):
 
 
 @cache
+def tested_plugin(name):
+    """Whether examples/plugins/`name` is checked by the tests in its folder
+    alone (`moonframe mod test`), so a change to it builds no Rust but the app
+    that runs them. Not one the crates read or test too."""
+    if re.fullmatch("[a-z0-9_-]+", name) is None or not (ROOT / "examples/plugins" / name / "tests").is_dir():
+        return False
+    read = rf'examples/plugins/{name}["/]|(simple|starter)\("{name}"\)'
+    # 1 is git's word for none found; anything else, and it is not known.
+    return subprocess.run(["git", "grep", "-qE", read, "--", "crates/*.rs"], cwd=ROOT,
+                          stderr=subprocess.DEVNULL).returncode == 1
+
+
+@cache
 def consumers():
     graph = {}
     for app in PRODUCTS:
@@ -191,7 +206,7 @@ def plan(files=None, *, nightly=False, release=False):
     requests package only for packaging changes, as four release builds are
     a lot to wait for."""
     flags, packages, examples, audits = set(), set(), set(), set()
-    bundles = set()
+    bundles, plugins = set(), set()
     apps, packaging, provider_dirs = {}, set(), set()
 
     def package(names, platforms=PACKAGE):
@@ -316,8 +331,8 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("rune")
         elif path in {"scripts/test_t3_provider.py", "app/providers/t3/t3.py"}:
             flags.update(["lint", "t3"])
-        elif path == "scripts/test_machines_provider.py":
-            # The machines provider's test runs with the types step.
+        elif path in {"scripts/test_footprint_provider.py", "scripts/test_machines_provider.py"}:
+            # The plugins' process providers' tests run with the types step.
             flags.update(["lint", "types"])
         elif path.startswith(("scripts/setup-luau-lsp", "scripts/luau-types")):
             flags.update(["lint", "types"])
@@ -415,6 +430,16 @@ def plan(files=None, *, nightly=False, release=False):
                 select(TYPED, "ui")
             elif name in {"mods", "providers"}:
                 select(PRODUCTS, "ui")
+        elif path.startswith("examples/plugins/") and path.endswith(".md"):
+            continue
+        elif path.startswith("examples/plugins/") and tested_plugin(sub.partition("/")[0]):
+            plugin, _, inner = sub.partition("/")
+            flags.add("ui")
+            plugins.add(plugin)
+            if inner.startswith("providers/") and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
+                provider_dirs.add(f"examples/plugins/{plugin}")
+            if not inner.startswith("tests/"):  # scripts/stage-app.sh leaves them out.
+                bundles.update(PACKAGE)
         elif path.startswith(("app/providers/", "apps/", "examples/")) and "/providers/" in path and path.endswith((".rs", "Cargo.toml", "Cargo.lock", ".wit")):
             directory = path.split("/providers/", 1)[0]
             if name in {"plugins", "portable"} or path.startswith("examples/helpdesk/"):
@@ -451,8 +476,8 @@ def plan(files=None, *, nightly=False, release=False):
                 flags.add("pi")
         elif top == "examples" or top == "assets":
             flags.update(["lint", "build", "rune", "providers", "site"])
-            if path.startswith("examples/plugins/machines/providers/"):
-                flags.add("types")  # runs its test against a fake sheprd
+            if path.startswith(("examples/plugins/machines/providers/", "examples/plugins/memory-usage/providers/")):
+                flags.add("types")  # runs its test, against a fake sheprd or ps
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":
@@ -489,7 +514,7 @@ def plan(files=None, *, nightly=False, release=False):
     rows.extend({"app": app, "task": "package", "runner": runner}
                 for app, runner in sorted(packaging))
     return {"smoke": smoke, "provider_dirs": sorted(provider_dirs), **{flag: flag in flags for flag in sorted(FLAGS)}, "products": rows,
-            "examples": sorted(examples), "package": sorted(packages), "audits": sorted(audits)}
+            "examples": sorted(examples), "plugins": sorted(plugins), "package": sorted(packages), "audits": sorted(audits)}
 
 
 def without_packages(result, runners=DESKTOP):

@@ -126,6 +126,8 @@ impl PluginsWindow {
     /// Back to the list.
     pub(crate) fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_page(cx);
+        // What they keep may have grown since.
+        self.measure(cx);
         self.focus_search(window, cx);
     }
 
@@ -323,14 +325,12 @@ impl PluginsWindow {
         let plugin = &self.installed[index];
         let listing = self.listing(plugin);
         let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
-        let from = match listing {
-            Some(listing) => listing.repository().unwrap_or("Built in").to_owned(),
-            None => plugin.id.clone(),
-        };
+        let from = source::named(&plugin.id, plugin.needed).unwrap_or(&plugin.id);
         let access = listing.and_then(|listing| listing.access.clone());
-        let about = ["Plugin".to_owned(), from]
+        let about = ["Plugin".to_owned(), from.to_owned()]
             .into_iter()
             .chain(access)
+            .chain(self.space(plugin))
             .collect::<Vec<_>>()
             .join(" · ");
         div()

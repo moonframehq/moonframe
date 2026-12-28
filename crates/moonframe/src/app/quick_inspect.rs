@@ -72,7 +72,7 @@ impl MoonframeApp {
 
     /// Starts picking for the dialog, or stops. An app without the feedback
     /// mod gets the inspector's own card, in Developer Mode only, as the
-    /// View menu offers it.
+    /// Developer menu offers it.
     fn quick_inspect(&mut self, cx: &mut Context<Self>) {
         if self.inspector.picking {
             self.toggle_inspect(cx);

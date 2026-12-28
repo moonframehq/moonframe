@@ -29,10 +29,18 @@ Updates…**, under About:
   **Download**, which opens the build for this platform in the browser, and
   **Release Notes**, which opens the release's page.
 - An installed app (a bundle, a Linux install, or an app on the library
-  built for release) also checks by itself once a day, at launch and while
-  it stays open, whatever Developer Mode says, and says something only when
-  there is a newer release. A check that cannot reach GitHub is tried again
-  within the hour. Runs from source check only when asked.
+  built for release) also checks by itself every hour, at launch if one is
+  due and while it stays open, whatever Developer Mode says. It says
+  something only when there is a newer release: a small pill at the top of
+  the window, which takes no focus, with **What's new**, **Update** (or
+  **Download**) and a × for later. A version put off, there or with the
+  dialog's Later, is not offered again until a newer one is out; Check for
+  Updates still offers it. A check that cannot reach GitHub is tried again
+  an hour later. Runs from source check only when asked.
+- GitHub answers 60 requests an hour from one address without signing in,
+  for every app there together. So in a repository that releases several
+  apps, or with Beta Releases on, an hourly check is one request, for the
+  100 newest releases; once a day, and when asked, it reads them all.
 - **Beta Releases**, under Check for Updates, lets the user take
   pre-releases too: with it checked, the check reads the repository's
   releases (`/repos/OWNER/REPO/releases`) and offers the one with the

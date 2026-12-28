@@ -982,8 +982,8 @@ fn a_component_that_shadows_a_trusted_one_is_named() {
     assert!(
         asked
             .iter()
-            .any(|line| line.starts_with("components/trip-map:")
-                && line.ends_with("know where you are")),
+            .any(|line| line.what.starts_with("components/trip-map:")
+                && line.what.ends_with("know where you are")),
         "{asked:?}"
     );
 }

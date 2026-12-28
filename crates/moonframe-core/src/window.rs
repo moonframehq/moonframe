@@ -383,6 +383,9 @@ impl Read for ModWindowSize {
 /// The window as views see it: `app.window`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowState {
+    /// Which of the app's main windows it is, as a provider names the one a
+    /// message came from; none for another kind, or where the host has one.
+    pub id: Option<u64>,
     pub platform: Platform,
     /// The title bar the window has: `hidden` only where the system agreed
     /// to leave it out (a Linux compositor may insist on its own).
@@ -404,6 +407,7 @@ pub struct WindowState {
 impl Default for WindowState {
     fn default() -> Self {
         Self {
+            id: None,
             platform: Platform::current(),
             titlebar: Titlebar::System,
             maximized: false,
@@ -426,6 +430,9 @@ impl WindowState {
             ("active".to_owned(), Data::Bool(self.active)),
             ("hidden".to_owned(), Data::Bool(self.hidden)),
         ]);
+        if let Some(id) = self.id.and_then(|id| i64::try_from(id).ok()) {
+            fields.insert("id".to_owned(), Data::Integer(id));
+        }
         if let Some(display) = self.display {
             fields.insert("display".to_owned(), Data::Integer(display));
         }

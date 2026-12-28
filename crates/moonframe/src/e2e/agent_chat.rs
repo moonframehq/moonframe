@@ -38,6 +38,69 @@ fn enter_completes_a_slash_command_then_sends_it(cx: &mut TestAppContext) {
     assert_eq!(window.log(), "|prompt:/reset now");
 }
 
+/// The Copy button under a message copies its text as written, shows a check,
+/// and is a Copy button again once the user clicks elsewhere.
+#[gpui_kit::test]
+fn a_message_is_copied_as_written(cx: &mut TestAppContext) {
+    const PROMPT: &str = "  Why?\n\tline two";
+    const ANSWER: &str = "**Because** of `this`";
+    let chat = |kind: &str, text: &str| {
+        CHAT.replace(
+            "rows = {}",
+            &format!("rows = {{ {{ type = {kind:?}, key = \"m1\", text = {text:?} }} }}"),
+        )
+    };
+    let copied = |window: &mut Window<'_>| {
+        window.cx.read_entity(&window.app, |app, _| {
+            let rows = app.workspace.list("shell/agent-chat#test", "transcript");
+            format!("{:?}", rows.expect("the transcript").rows).contains("\"Copied\"")
+        })
+    };
+    for (kind, text) in [("user", PROMPT), ("answer", ANSWER)] {
+        let mut window = open(cx, &chat(kind, text));
+        assert!(!copied(&mut window), "{kind}");
+        window.click("chat-copy-bar");
+        let held = window.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(held.as_deref(), Some(text), "{kind}");
+        assert!(copied(&mut window), "{kind}");
+        window.click("agent-chat-composer");
+        assert!(!copied(&mut window), "{kind}");
+    }
+    let streaming =
+        chat("answer", ANSWER).replace("key = \"m1\"", "key = \"m1\", streaming = true");
+    let mut window = open(cx, &streaming);
+    assert!(window.shows("chat-copy"));
+    assert!(!window.shows("chat-copy-bar"));
+}
+
+/// `chat-copy` sends what it does to the mod in `to`, and draws the message
+/// before anything was copied, when it has nothing of its own to send there.
+#[gpui_kit::test]
+fn a_copied_message_tells_the_mod_named_in_to(cx: &mut TestAppContext) {
+    const COPY: &str = r#"
+local chat_copy = use "chat-copy"
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		state.copied = if msg.on then msg.copied else nil
+		logged(state, `{msg.copied}:{msg.on}`)
+	end,
+	view = function(state)
+		return shell(state, ui.column {
+			chat_copy { key = "m1", text = "Hello", to = "shell", copied = state.copied == "m1",
+				ui.row { class = "words", ui.text "Hello" } },
+			ui.row { class = "elsewhere", height = 40, ui.text "Elsewhere" },
+		})
+	end,
+}"#;
+    let mut window = open(cx, COPY);
+    assert!(window.shows("words"));
+    window.click("chat-copy-bar");
+    assert_eq!(window.log(), "|m1:true");
+    window.click("elsewhere");
+    assert_eq!(window.log(), "|m1:true|m1:false");
+}
+
 /// Drive the recording example through GPUI's keyboard dispatch and the native provider.
 #[cfg(feature = "chat-recording")]
 #[gpui_kit::test]

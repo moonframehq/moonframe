@@ -4,23 +4,29 @@
 
 use {
     super::{
-        super::{Contents, DIR, consent, replaced, source::package_name, writers_over},
-        Listing, Meets, Rival, alone, asks,
+        super::{
+            Contents, DIR, List, consent, printable, replaced, source::package_name, writers_over,
+        },
+        Ask, Listing, Meets, OwnIcon, Rival, alone, asks,
         bundled::{self, read_listing},
         install_with, installed_with,
-        loaded::{self, Print},
+        loaded::{self, Print, Stamp},
         rivals::beside,
         set_enabled, set_enabled_with,
     },
+    moonframe_core::Miniature,
     std::path::{Path, PathBuf},
 };
 
 /// A plugin that is installed, or that the app ships.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Managed {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// The icon it brings, and its view in miniature, as it ships them.
+    pub icon: Option<OwnIcon>,
+    pub miniature: Option<Miniature>,
     pub on: bool,
     /// A folder of the user's, used in place.
     pub link: bool,
@@ -55,7 +61,7 @@ enum From {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Agreed<'a> {
     /// What it asks to do ([`Managed::asks`]).
-    pub asks: &'a [String],
+    pub asks: &'a [Ask],
     /// Those on that do the same job, and stay on ([`Managed::rivals`]).
     pub rivals: &'a [Rival],
     /// The app's plugins that start on, which may be among those.
@@ -69,12 +75,15 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
         .into_iter()
         .map(|plugin| {
             let words = read_listing(&plugin.folder);
-            let (title, description) = words
-                .map(|words| (words.title, words.description))
-                .unwrap_or_else(|| (plugin.name.clone(), String::new()));
+            let (title, description, icon, miniature) = words
+                .map(|words| (words.title, words.description, words.icon, words.miniature))
+                // Its folder's name, which can be anything.
+                .unwrap_or_else(|| (printable(&plugin.name), String::new(), None, None));
             Managed {
                 title,
                 description,
+                icon,
+                miniature,
                 on: plugin.enabled,
                 link: plugin.link,
                 needed: plugin.needed,
@@ -100,6 +109,8 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
             id,
             title: listing.title.clone(),
             description: listing.description.clone(),
+            icon: listing.icon.clone(),
+            miniature: listing.miniature.clone(),
             on: false,
             link: false,
             needed: false,
@@ -109,6 +120,25 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
         });
     }
     Ok(found)
+}
+
+/// What the package `id` in `own` asks, as [`Managed::asks`] tells of a
+/// plugin: a whole app is a package too, and none of [`managed`].
+pub fn package_asks(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<Ask>, String> {
+    let list = List::read(own)?;
+    let entry = (list.package.get(id)).ok_or_else(|| format!("no package `{id}` is installed"))?;
+    let (folder, name) = (entry.folder(own, id), package_name(id));
+    let contents = match entry.bundled {
+        true => Contents::read_bundled(&folder, name)?,
+        false => Contents::read(&folder, name)?,
+    };
+    Ok(asks(&contents, &writers_over(own, shipped)))
+}
+
+impl Default for From {
+    fn default() -> Self {
+        Self::Installed(PathBuf::new())
+    }
 }
 
 impl Managed {
@@ -133,9 +163,9 @@ impl Managed {
         }
     }
 
-    /// What it asks to do beyond Luau in the app's window, a line each, as
-    /// its files say now.
-    pub fn asks(&self, own: &Path, shipped: &[PathBuf]) -> Result<Vec<String>, String> {
+    /// What it asks to do beyond Luau in the app's window, as its
+    /// files say now.
+    pub fn asks(&self, own: &Path, shipped: &[PathBuf]) -> Result<Vec<Ask>, String> {
         Ok(asks(&self.contents()?, &writers_over(own, shipped)))
     }
 
@@ -159,7 +189,7 @@ impl Managed {
 
     /// Keeps the user's yes to `agreed`, all an installed one asks now:
     /// without it, what an edit added stays refused.
-    pub fn allow(&self, own: &Path, shipped: &[PathBuf], agreed: &[String]) -> Result<(), String> {
+    pub fn allow(&self, own: &Path, shipped: &[PathBuf], agreed: &[Ask]) -> Result<(), String> {
         let From::Installed(folder) = &self.from else {
             return Ok(());
         };
@@ -175,10 +205,20 @@ impl Managed {
         })
     }
 
+    /// Where its files are now.
+    fn files(&self) -> &Path {
+        let (From::Shipped(_, folder) | From::App(folder) | From::Installed(folder)) = &self.from;
+        folder
+    }
+
     /// A digest of its files now.
     pub fn print(&self) -> Result<Print, String> {
-        let (From::Shipped(_, folder) | From::App(folder) | From::Installed(folder)) = &self.from;
-        loaded::print(folder)
+        loaded::print(self.files())
+    }
+
+    /// The same, and when they were last touched.
+    pub fn stamp(&self) -> Result<Stamp, String> {
+        loaded::stamped(self.files())
     }
 
     /// What its files are once it is on: a copy, for one the app ships.
@@ -263,7 +303,7 @@ pub fn pick<'a>(plugins: &'a [Managed], asked: &str) -> Result<&'a Managed, Stri
 mod tests {
     use {super::*, std::fs};
 
-    fn told(asks: &[String]) -> Agreed<'_> {
+    fn told(asks: &[Ask]) -> Agreed<'_> {
         Agreed {
             asks,
             ..Agreed::default()
@@ -395,6 +435,44 @@ mod tests {
         tally.allow(&own, &[], &asks).unwrap();
         let kept = fs::read_to_string(kept).unwrap();
         assert!(kept.contains("chats.read"), "{kept}");
+    }
+
+    #[test]
+    fn an_app_is_no_plugin_and_still_says_what_it_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, whole) = (dir.path().join("own"), dir.path().join("whole"));
+        plugin(&whole, true);
+        super::super::super::link(&own, whole.to_str().unwrap(), &|_| Ok(())).unwrap();
+        let id = "local/whole";
+        let asks = managed(&own, &[], &[]).unwrap()[0].asks(&own, &[]).unwrap();
+        assert!(!asks.is_empty());
+
+        fs::write(whole.join("moonframe.toml"), "[app]\nname = 'whole'\n").unwrap();
+        fs::write(
+            whole.join("main.luau"),
+            "return mod { view = function() end }",
+        )
+        .unwrap();
+        let listed = managed(&own, &[], &[]).unwrap();
+        assert!(listed.is_empty(), "{listed:?}");
+        assert_eq!(package_asks(&own, &[], id).unwrap(), asks);
+        assert!(package_asks(&own, &[], "local/none").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folders_name_can_not_disguise_a_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, odd) = (dir.path().join("own"), dir.path().join("a\u{202e}b"));
+        plugin(&odd, false);
+        fs::create_dir_all(&own).unwrap();
+        let list = format!(
+            "[package.\"local/a\\u202eb\"]\nurl = '{}'\nlink = true\n",
+            odd.display()
+        );
+        fs::write(own.join("packages.toml"), list).unwrap();
+        let title = &managed(&own, &[], &[]).unwrap()[0].title;
+        assert_eq!(title, "a\\u{202e}b");
     }
 
     #[test]

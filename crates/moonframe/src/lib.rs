@@ -111,6 +111,8 @@ mod persist;
 mod persist;
 mod placement;
 mod plugin_icon;
+mod plugin_index;
+mod plugin_tests;
 mod plugins_window;
 #[cfg_attr(
     not(any(feature = "acp", feature = "chat")),
@@ -274,7 +276,7 @@ pub(crate) fn developer_choice(file: &std::path::Path) -> Option<bool> {
 }
 
 /// Turns Developer Mode on or off for this run, and keeps the choice for
-/// the next ones: View's Components…, Inspect Element and Reload Modules,
+/// the next ones: the Developer menu (Components…, Inspect Element, …)
 /// and their keys.
 pub(crate) fn set_developer(on: bool) {
     if !cfg!(feature = "studio") {

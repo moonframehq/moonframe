@@ -27,6 +27,7 @@ mod ending;
 mod files;
 mod hosts;
 mod mux;
+mod run;
 mod scripts;
 mod shell;
 mod tools;
@@ -36,8 +37,12 @@ mod window;
 pub(crate) use {
     attach::attach,
     ending::{Leaving, go_on},
+    run::command,
     scripts::Place,
 };
+
+#[cfg(unix)]
+pub(crate) use scripts::probe;
 
 use {
     crate::{Chat, Chats, Phase, State, lock, place, start::Ask},
