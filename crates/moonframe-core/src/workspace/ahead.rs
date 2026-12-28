@@ -8,6 +8,7 @@ use {
         component::{
             Library, LibrarySnapshot,
             later::{self, Later},
+            read_beside_of,
         },
         disk::{self, Answers},
         vm::{self, PreviewCache},
@@ -44,6 +45,13 @@ struct Described {
     /// draws what they style.
     later: Later,
     compiled: PreviewCache,
+}
+
+/// Reads a mod's file and those beside it that it asks for.
+fn read_with_modules(path: &Path) {
+    if let Ok(text) = disk::read_to_string(path) {
+        read_beside_of(path, &text, 0);
+    }
 }
 
 impl Described {
@@ -178,9 +186,10 @@ impl Workspace {
                     let _ = disk::read(&path);
                 }
                 let (words, _) = Words::read(&roots, &languages);
-                let read = Library::read(roots.entries("components", "luau"))
+                let read = Library::of(&roots)
                     .with_features(&capabilities)
                     .with_words(words);
+                read.read_beside();
                 library = Some(read.snapshot());
                 if demos {
                     for path in roots.entries("components/demos", "luau").values() {
@@ -188,11 +197,11 @@ impl Workspace {
                     }
                 }
                 for path in roots.candidates("main.luau") {
-                    let _ = disk::read(&path);
+                    read_with_modules(&path);
                 }
                 for name in roots.folders("mods", "main.luau").keys() {
                     for path in roots.mod_candidates(name) {
-                        let _ = disk::read(&path);
+                        read_with_modules(&path);
                     }
                 }
                 for entry in roots.external_entries().values() {

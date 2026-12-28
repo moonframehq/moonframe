@@ -129,7 +129,14 @@ pub fn check_in(path: &Path, policy: &RootPolicy, options: &CheckOptions) -> Vec
     } else {
         roots.entries("components", "luau")
     })
-    .with(entry.components());
+    .with(entry.components())
+    .with_modules(roots.modules());
+    for (file, _, error) in library.module_problems() {
+        // The app's own are its check's to tell.
+        if file.starts_with(&entry.path) {
+            found.push(diagnose(&file, &error.to_string(), lenient));
+        }
+    }
     for (name, file) in entry.components() {
         let meter = Meter::default();
         let loaded = vm::open(
@@ -158,7 +165,7 @@ pub fn check_in(path: &Path, policy: &RootPolicy, options: &CheckOptions) -> Vec
 
 /// An error, or a warning for a component only the host app can bring.
 pub(super) fn diagnose(file: &Path, message: &str, lenient: bool) -> Diagnostic {
-    if lenient && message.contains("no component named") {
+    if lenient && (message.contains("no component named") || message.contains("no module `@lib/")) {
         Diagnostic::warning(
             file,
             format!("{message} (not in the miniapp: the host app must bring it)"),

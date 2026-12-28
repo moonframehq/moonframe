@@ -13,11 +13,13 @@ use {
 
 type Sources = BTreeMap<String, Arc<Source>>;
 
-fn read_text(name: &str, path: &Path) -> Result<Arc<str>, Error> {
+const COMPONENT: &str = "component";
+
+fn read_text(kind: &str, name: &str, path: &Path) -> Result<Arc<str>, Error> {
     // The name goes into the demo's and usage's Luau as `use "name"`.
     if !style::valid_name(name) {
         return Err(Error::new(format!(
-            "{}: a component's file name is a-z, 0-9, - and _",
+            "{}: a {kind}'s file name is a-z, 0-9, - and _",
             path.display()
         )));
     }
@@ -26,11 +28,13 @@ fn read_text(name: &str, path: &Path) -> Result<Arc<str>, Error> {
         .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))
 }
 
+/// `kind` is what a problem with a name calls it: a component or a module.
 pub(super) fn serial(
+    kind: &'static str,
     files: BTreeMap<String, PathBuf>,
 ) -> impl Iterator<Item = (String, Arc<Source>)> {
-    files.into_iter().map(|(name, path)| {
-        let text = read_text(&name, &path);
+    files.into_iter().map(move |(name, path)| {
+        let text = read_text(kind, &name, &path);
         (name, Arc::new(Source { path, text }))
     })
 }
@@ -43,27 +47,27 @@ struct Job {
 
 fn fill(batch: &mut [Job]) {
     for job in batch {
-        job.text = Some(read_text(&job.name, &job.path));
+        job.text = Some(read_text(COMPONENT, &job.name, &job.path));
     }
 }
 
 pub(super) fn read(files: BTreeMap<String, PathBuf>) -> Sources {
     #[cfg(test)]
     if super::startup::baseline() {
-        return serial(files).collect();
+        return serial(COMPONENT, files).collect();
     }
     if crate::disk::on_this_thread() {
-        return serial(files).collect();
+        return serial(COMPONENT, files).collect();
     }
     // Match the catalogue budget, including the caller. Avoid the system
     // query and job allocation altogether for small libraries.
     let limit = (files.len() / 24).min(8);
     if limit < 2 {
-        return serial(files).collect();
+        return serial(COMPONENT, files).collect();
     }
     let workers = thread::available_parallelism().map_or(1, |n| n.get().min(limit));
     if workers == 1 {
-        return serial(files).collect();
+        return serial(COMPONENT, files).collect();
     }
     parallel(files, workers)
 }
@@ -97,7 +101,7 @@ fn parallel(files: BTreeMap<String, PathBuf>, workers: usize) -> Sources {
         .map(|Job { name, path, text }| {
             // A failed launch or interrupted worker leaves empty slots. An
             // actual read error is a completed result and must not be retried.
-            let text = text.unwrap_or_else(|| read_text(&name, &path));
+            let text = text.unwrap_or_else(|| read_text(COMPONENT, &name, &path));
             (name, Arc::new(Source { path, text }))
         })
         .collect()
@@ -106,7 +110,7 @@ fn parallel(files: BTreeMap<String, PathBuf>, workers: usize) -> Sources {
 #[cfg(test)]
 mod tests {
     use {
-        super::{parallel, serial},
+        super::{COMPONENT, parallel, serial},
         crate::{Roots, component::Library},
         std::{collections::BTreeMap, fs, io},
     };
@@ -126,7 +130,7 @@ mod tests {
             files.insert(name, path);
         }
         files.insert("not valid".into(), dir.path().join("missing.luau"));
-        let expected = serial(files.clone()).collect();
+        let expected = serial(COMPONENT, files.clone()).collect();
         for workers in [2, 3, 8] {
             let got = parallel(files.clone(), workers);
             assert_eq!(got, expected);

@@ -186,7 +186,7 @@ mod tests {
                 components.join(format!("c{i:02}.luau")),
                 format!(
                     r#"
-                assert(seen == nil and loadstring == nil and require == nil)
+                assert(seen == nil and loadstring == nil)
                 seen = {i}
                 return component {{
                     styles={{[".probe"]={{ radius=2 }}}},

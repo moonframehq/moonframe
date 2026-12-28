@@ -104,7 +104,11 @@ impl Workspace {
         }
         let previous = slot.state()?.ok()?;
         let props = (slot.props != Data::Nil).then_some(&slot.props);
-        let module = match Module::load(key, source, Some(&previous), false, props, &self.library) {
+        let library = match &slot.source {
+            Some(path) => self.library.at(path),
+            None => self.library.clone(),
+        };
+        let module = match Module::load(key, source, Some(&previous), false, props, &library) {
             Ok(module) => module,
             Err(error) => {
                 return Some(Slot {

@@ -64,6 +64,7 @@ impl Workspace {
         let component_names: Vec<String> = component_files.keys().cloned().collect();
         startup_mark("workspace_component_discovery");
         self.library = Library::read(component_files)
+            .with_modules(self.roots.modules())
             .with_features(&self.capabilities)
             .with_words(self.words.clone());
         mark("sources");
@@ -203,6 +204,22 @@ impl Workspace {
         };
         slot.load_layered(name, &candidates, &library);
         self.settle();
+    }
+
+    /// The modules under `lib` that do not load, by name. It loads each,
+    /// used or not, as a check does; [`problems`](Self::problems) has only
+    /// what the app's own files ran into.
+    pub fn module_problems(&self) -> Vec<(String, Error)> {
+        self.library
+            .module_problems()
+            .into_iter()
+            .map(|(_, name, error)| (name, error))
+            .collect()
+    }
+
+    /// The modules `require("@lib/<name>")` gives any file of the app.
+    pub fn module_names(&self) -> impl Iterator<Item = &str> {
+        self.library.module_names()
     }
 
     /// Reads every view strictly from now on, as a check does: classes and

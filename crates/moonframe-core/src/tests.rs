@@ -95,6 +95,7 @@ mod menu_checks;
 mod messaging;
 mod miniature;
 mod mods;
+mod modules;
 mod motion;
 mod orbit;
 mod outside;

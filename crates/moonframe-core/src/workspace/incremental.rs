@@ -134,7 +134,7 @@ impl ShellLoader {
         let previews = self.previews.as_ref()?;
         let stylesheet = Workspace::read_stylesheet(&self.roots).ok()?;
         let (words, _) = Words::read(&self.roots, &self.languages);
-        let library = Library::read(self.roots.entries("components", "luau"))
+        let library = Library::of(&self.roots)
             .with_features(&self.capabilities)
             .with_words(words);
         previews.install();
