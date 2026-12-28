@@ -116,7 +116,10 @@ fn one_repository_lists_its_plugins_and_fetches_only_the_one_installed() {
         panic!("two plugins");
     };
     assert_eq!(tally.id(), format!("repository/{}/tally", added_now.id));
-    assert_eq!((clock.from(), clock.repository()), (&*added_now.id, None));
+    assert_eq!(
+        (clock.unreviewed(), clock.repository()),
+        (Some(&*added_now.id), None)
+    );
     let clone = clock.origin.as_ref().unwrap().clone.clone();
     assert_eq!(files_in(&clone), 1, "the list alone");
 

@@ -20,9 +20,11 @@
 //!
 //! The app's plugins are managed the same way, by the host: see [`plugins`].
 
+// keep-sorted start
+mod dialog;
 pub(crate) mod plugins;
-
 pub(crate) mod tools;
+// keep-sorted end
 
 use {
     crate::{
@@ -30,7 +32,7 @@ use {
         paths::{self, Folders},
         presence,
     },
-    gpui_kit::PromptLevel,
+    gpui_kit::{App as GpuiApp, PromptLevel, Window},
     moonframe_core::{AgentOffer, Data, ViewAct, agent_mod},
     moonframe_providers::mcp::{
         pass::{pass, secret, write_private},
@@ -473,15 +475,38 @@ fn unasked() -> Result<(), String> {
     Ok(())
 }
 
-/// Asks the user `question` over their window: an error unless they say
-/// yes. One at a time, and not again right after a no, so an agent cannot
-/// hold them in a loop of dialogs.
+/// Asks the user `question` over their window, in the system's own dialog.
 fn confirmed(
     windows: &Windows,
     window: Chosen,
     question: &str,
     about: &str,
     value: Option<&str>,
+) -> Result<(), String> {
+    let mut detail = format!("The agent in a chat asks for this. {about}");
+    // A mod's words may leave out what the agent passed.
+    if let Some(value) = value.filter(|value| !question.contains(value)) {
+        let _ = write!(detail, "\n\nWith: {value}");
+    }
+    // Never a yes to something the user could not read whole.
+    let long = question.chars().count() > MAX_QUESTION || detail.chars().count() > 2 * MAX_QUESTION;
+    let (question, detail) = (folded(question, 30), folded(&detail, 34));
+    answered(windows, window, long, move |window, cx| {
+        let answers = &["Yes", "No"];
+        let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), answers, cx);
+        async move { answer.await == Ok(0) }
+    })
+}
+
+/// Waits for the user's answer to what `put` shows over their window: an
+/// error unless they say yes, or if it is too `long` to read. One at a time,
+/// and not again right after a no, so an agent cannot hold them in a loop of
+/// dialogs.
+fn answered<A: Future<Output = bool> + 'static>(
+    windows: &Windows,
+    window: Chosen,
+    long: bool,
+    put: impl FnOnce(&mut Window, &mut GpuiApp) -> A + Send + 'static,
 ) -> Result<(), String> {
     static REFUSED: Mutex<Option<Instant>> = Mutex::new(None);
     let Ok(mut refused) = REFUSED.try_lock() else {
@@ -490,23 +515,15 @@ fn confirmed(
     if refused.is_some_and(|at| at.elapsed() < AGAIN) {
         return Err("the user just said no: talk with them first".to_owned());
     }
-    let mut detail = format!("The agent in a chat asks for this. {about}");
-    // A mod's words may leave out what the agent passed.
-    if let Some(value) = value.filter(|value| !question.contains(value)) {
-        let _ = write!(detail, "\n\nWith: {value}");
-    }
-    // Never a yes to something the user could not read whole.
-    if question.chars().count() > MAX_QUESTION || detail.chars().count() > 2 * MAX_QUESTION {
+    if long {
         return Err("too long to show the user: pass something shorter".to_owned());
     }
-    let (question, detail) = (folded(question, 30), folded(&detail, 34));
     let (tell, told) = mpsc::channel();
     let _asking = Asking::begin();
     windows.on(Which::At(window), WAIT, move |_, window, cx| {
-        let answers = &["Yes", "No"];
-        let answer = window.prompt(PromptLevel::Warning, &question, Some(&detail), answers, cx);
+        let answer = put(window, cx);
         cx.spawn(async move |_, _| {
-            let _ = tell.send(answer.await.ok() == Some(0));
+            let _ = tell.send(answer.await);
         })
         .detach();
         Ok(())

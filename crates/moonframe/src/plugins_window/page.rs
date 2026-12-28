@@ -325,12 +325,9 @@ impl PluginsWindow {
         let plugin = &self.installed[index];
         let listing = self.listing(plugin);
         let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
-        let from = match listing {
-            Some(listing) => listing.from().to_owned(),
-            None => plugin.id.clone(),
-        };
+        let from = source::named(&plugin.id, plugin.needed).unwrap_or(&plugin.id);
         let access = listing.and_then(|listing| listing.access.clone());
-        let about = ["Plugin".to_owned(), from]
+        let about = ["Plugin".to_owned(), from.to_owned()]
             .into_iter()
             .chain(access)
             .chain(self.space(plugin))

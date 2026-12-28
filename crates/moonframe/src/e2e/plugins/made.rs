@@ -43,6 +43,9 @@ fn a_shipped_plugin_says_what_it_is_made_of(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("plugin-made-0").is_some());
     assert!(cx.debug_bounds("plugin-size-0").is_some());
+    // Both say where they are from: the app, and a repository.
+    assert!(cx.debug_bounds("plugin-from-0").is_some());
+    assert!(cx.debug_bounds("plugin-from-1").is_some());
     assert!(cx.debug_bounds("plugin-made-1").is_none());
     assert!(cx.debug_bounds("plugin-size-1").is_none());
 }

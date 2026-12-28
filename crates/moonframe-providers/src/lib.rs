@@ -44,6 +44,7 @@
 //! restarts only the providers whose folders changed.
 
 // keep-sorted start
+pub mod about;
 #[cfg(feature = "tokio")]
 mod asynchronous;
 mod builds;

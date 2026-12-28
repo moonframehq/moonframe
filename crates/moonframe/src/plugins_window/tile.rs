@@ -26,7 +26,7 @@ const GLYPH: f32 = 7.;
 
 /// What stands for a plugin.
 #[derive(Clone, PartialEq)]
-pub(super) enum Picture {
+pub(crate) enum Picture {
     Image(Arc<Image>),
     Miniature(Miniature),
 }
@@ -152,36 +152,41 @@ impl PluginsWindow {
 
     /// The square for the plugin `id`.
     pub(super) fn tile(&self, id: &str, cx: &Context<Self>) -> Div {
-        let theme = cx.theme();
-        let square = div()
-            .flex_none()
-            .size(px(SIDE))
-            .overflow_hidden()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.popover);
         let picture = self.pictures.get(id);
+        let square = square(picture, cx.theme());
         #[cfg(test)]
         let square = square.when(picture.is_some(), |square| {
             square.debug_selector(|| format!("plugin-picture-{id}"))
         });
-        match picture {
-            Some(Picture::Image(image)) => {
-                let muted = theme.muted_foreground;
-                square.child(
-                    img(image.clone())
-                        .size_full()
-                        .rounded(px(9.))
-                        .object_fit(ObjectFit::Contain)
-                        // One that says it is a picture may not be.
-                        .with_fallback(move || plug(muted).into_any_element()),
-                )
-            },
-            Some(Picture::Miniature(Miniature::Mark(pieces))) => square.child(mark(pieces, theme)),
-            Some(Picture::Miniature(Miniature::Page(cards))) => square.child(page(cards, theme)),
-            None => square.child(plug(theme.muted_foreground)),
-        }
+        square
+    }
+}
+
+/// The square a plugin's `picture` shows in, a plug for one without.
+pub(crate) fn square(picture: Option<&Picture>, theme: &Theme) -> Div {
+    let square = div()
+        .flex_none()
+        .size(px(SIDE))
+        .overflow_hidden()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.popover);
+    match picture {
+        Some(Picture::Image(image)) => {
+            let muted = theme.muted_foreground;
+            square.child(
+                img(image.clone())
+                    .size_full()
+                    .rounded(px(9.))
+                    .object_fit(ObjectFit::Contain)
+                    // One that says it is a picture may not be.
+                    .with_fallback(move || plug(muted).into_any_element()),
+            )
+        },
+        Some(Picture::Miniature(Miniature::Mark(pieces))) => square.child(mark(pieces, theme)),
+        Some(Picture::Miniature(Miniature::Page(cards))) => square.child(page(cards, theme)),
+        None => square.child(plug(theme.muted_foreground)),
     }
 }
 

@@ -16,7 +16,7 @@ use {
         Approve, Contents, List, MANIFEST, Updated,
         git::short,
         install::{put, recheck},
-        plugins::{self, Listing, Meets, alone},
+        plugins::{self, Ask, Listing, Meets, alone},
         save,
         source::{Source, package_name},
         writers_over,
@@ -138,6 +138,12 @@ pub(super) struct Origin {
     clone: PathBuf,
     commit: String,
     folder: String,
+}
+
+/// The repository the plugin `id` came from, if it came from one the user
+/// added.
+pub fn repository_of(id: &str) -> Option<&str> {
+    Some(id.strip_prefix(PREFIX)?.rsplit_once('/')?.0)
 }
 
 /// The id the plugin `name` of `repository` installs as.
@@ -446,7 +452,7 @@ pub(super) fn install(
     shipped: &[PathBuf],
     id: &str,
     origin: &Origin,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
     let writers = writers_over(own, shipped);
@@ -550,8 +556,7 @@ pub(crate) fn update(
         .cloned();
     Ok(ids
         .map(|id| {
-            let from = &id[PREFIX.len()..];
-            let from = from.rsplit_once('/').map_or(from, |(from, _)| from);
+            let from = repository_of(&id).unwrap_or(&id);
             let repository =
                 (fetched.entry(from.to_owned())).or_insert_with(|| refresh(own, cache, from, None));
             let updated = match repository {
