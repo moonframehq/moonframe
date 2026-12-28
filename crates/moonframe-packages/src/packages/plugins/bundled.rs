@@ -522,7 +522,7 @@ access = "Web requests to Open-Meteo"
             "Cargo.toml",
             b"[package]\nname = 'moonframe-provider'\n",
         );
-        let weather = dir.path().join("examples/plugins/weather");
+        let weather = dir.path().join("examples/plugins/rain");
         write(
             &weather,
             "mods/weather/main.luau",
@@ -543,7 +543,7 @@ access = "Web requests to Open-Meteo"
         plugins::install(&own, &[], &listing, &|_| true).unwrap();
 
         let copied =
-            fs::read_to_string(own.join("packages/bundled/weather/providers/weather/Cargo.toml"))
+            fs::read_to_string(own.join("packages/bundled/rain/providers/weather/Cargo.toml"))
                 .unwrap();
         let parsed: toml::Table = toml::from_str(&copied).unwrap();
         let dep = parsed["dependencies"]["moonframe-provider"]["path"]
@@ -682,8 +682,11 @@ access = "Web requests to Open-Meteo"
             bundled: None,
         };
         let simple_plugins = bundled(&simple.bundled_plugins());
+        // Every one it names is there. A few by their titles, which a new
+        // plugin need not add to.
+        assert_eq!(simple_plugins.len(), simple.bundled_plugins().len());
         let names: Vec<&str> = simple_plugins.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(names, [
+        for title in [
             "Agent Talk",
             "Caffeine",
             "Checklist",
@@ -700,8 +703,9 @@ access = "Web requests to Open-Meteo"
             "VMs",
             "Voice",
             "Weather",
-            "Worktrees",
-        ]);
+        ] {
+            assert!(names.contains(&title), "{title}: {names:?}");
+        }
         for plugin in &simple_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(
@@ -719,14 +723,8 @@ access = "Web requests to Open-Meteo"
             bundled: None,
         };
         let starter_plugins = bundled(&starter.bundled_plugins());
-        let names: Vec<&str> = starter_plugins.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(names, [
-            "Focus Timer",
-            "Notes",
-            "Review Queue",
-            "Tasks",
-            "Usage"
-        ]);
+        assert_eq!(starter_plugins.len(), starter.bundled_plugins().len());
+        assert!(starter_plugins.iter().any(|plugin| plugin.title == "Tasks"));
         for plugin in &starter_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(

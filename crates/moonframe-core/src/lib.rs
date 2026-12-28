@@ -46,6 +46,7 @@ mod peaks;
 pub mod perf;
 mod persist;
 mod pick_report;
+pub mod plugin_tests;
 mod read;
 mod received;
 mod request;

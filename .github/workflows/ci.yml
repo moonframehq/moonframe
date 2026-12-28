@@ -89,6 +89,7 @@ jobs:
       package: ${{ steps.classify.outputs.package }}
       pi: ${{ steps.classify.outputs.pi }}
       planner: ${{ steps.classify.outputs.planner }}
+      plugins: ${{ steps.classify.outputs.plugins }}
       products: ${{ steps.classify.outputs.products }}
       required: ${{ steps.classify.outputs.required }}
       provider_dirs: ${{ steps.classify.outputs.provider_dirs }}
@@ -467,6 +468,15 @@ jobs:
               target/debug/moonframe --user "$user" --profile "$app" --check
             done < <(jq -r '.[]' <<<"$EXAMPLES")
           fi
+      # Plugins that bring their own tests, and are all a change touched.
+      - name: Test changed plugins
+        if: needs.changes.outputs.plugins != '[]'
+        env:
+          MOONFRAME: target/debug/moonframe
+          PLUGINS: ${{ needs.changes.outputs.plugins }}
+        run: |
+          mapfile -t plugins < <(jq -r '.[]' <<<"$PLUGINS")
+          just test-plugins "${plugins[@]}"
 
   # A shared dependency can affect several apps.
   # Build their actual binaries once on a single runner, reusing dependencies.
