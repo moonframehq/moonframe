@@ -448,6 +448,12 @@ fn a_server_is_added_picked_kept_and_taken_off() {
     rig.tell("voice-settings", json!({ "server": { "remove": address } }));
     assert_eq!(rig.state["servers"], json!([]));
     assert_eq!(rig.state["listen"], LOCAL);
+    // Taken off while it is looked at again, it stays off.
+    rig.tell("voice-settings", json!({ "server": { "add": address } }));
+    rig.tell("voice-settings", json!({ "server": { "remove": address } }));
+    rig.until("looked", |rig| rig.state["finding"] == false);
+    assert_eq!(rig.state["servers"], json!([]));
+
     rig.tell(
         "voice-settings",
         json!({ "server": { "add": "http://example.com" } }),

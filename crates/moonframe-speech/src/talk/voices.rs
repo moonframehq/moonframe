@@ -288,7 +288,7 @@ impl Program {
         self.words.first().map_or("", String::as_str)
     }
 
-    /// The voices in its folder, by their files' names.
+    /// The voices in its folder that have both their files, by their names.
     fn choices(&self) -> Vec<(String, String)> {
         let Some(folder) = &self.folder else {
             return Vec::new();
@@ -296,7 +296,12 @@ impl Program {
         let mut names: Vec<String> = (std::fs::read_dir(folder).into_iter().flatten().flatten())
             .filter_map(|entry| {
                 let name = entry.file_name().into_string().ok()?;
-                Some(name.strip_suffix(".onnx")?.to_owned())
+                let voice = name.strip_suffix(".onnx")?;
+                // One still downloading, or without what describes it.
+                folder
+                    .join(format!("{name}.json"))
+                    .is_file()
+                    .then(|| voice.to_owned())
             })
             .collect();
         names.sort();
@@ -560,7 +565,13 @@ mod tests {
             Voice::read("piper", &value, &local).unwrap()
         };
         assert!(read().speaker.check().unwrap().contains(".onnx.json"));
-        for file in ["b.onnx", "a.onnx", "a.onnx.json", "notes.txt"] {
+        for file in [
+            "b.onnx",
+            "b.onnx.json",
+            "a.onnx",
+            "a.onnx.json",
+            "half.onnx",
+        ] {
             std::fs::write(dir.path().join(file), "").unwrap();
         }
         let ids: Vec<String> = read().choices.into_iter().map(|(id, _)| id).collect();

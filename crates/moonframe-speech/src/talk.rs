@@ -115,6 +115,8 @@ struct Talk {
     checking: Arc<std::sync::atomic::AtomicUsize>,
     /// The last look for speech servers: under way, or what it found.
     looking: bool,
+    /// The servers taken off since that look began: it may still find them.
+    removed: Vec<String>,
     found: Shared<Option<Result<Vec<Server>, String>>>,
     server_error: Option<String>,
     session: Option<Session>,
@@ -140,6 +142,7 @@ impl Talk {
             checked: Shared::default(),
             checking: Arc::default(),
             looking: false,
+            removed: Vec::new(),
             found: Shared::default(),
             server_error: None,
             session: None,
@@ -171,6 +174,7 @@ impl Talk {
         let text = |key: &str| asked.get(key).and_then(Value::as_str).map(str::to_owned);
         if let Some(address) = text("remove") {
             let next = self.choices.without(&address);
+            self.removed.push(address);
             self.keep_servers(host, next);
             return;
         }
@@ -198,7 +202,10 @@ impl Talk {
                 waker.wake();
             });
         match spawned {
-            Ok(_) => self.looking = true,
+            Ok(_) => {
+                self.looking = true;
+                self.removed.clear();
+            },
             Err(error) => self.server_error = Some(format!("Could not look: {error}")),
         }
     }
@@ -209,7 +216,8 @@ impl Talk {
         };
         self.looking = false;
         match found {
-            Ok(servers) => {
+            Ok(mut servers) => {
+                servers.retain(|server| !self.removed.iter().any(|gone| server.is(gone)));
                 let next = self.choices.with_servers(servers);
                 self.keep_servers(host, next);
             },

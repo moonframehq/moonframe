@@ -11,6 +11,8 @@ use {
     crate::run,
     serde_json::Value,
     std::{
+        fs::File,
+        io::{Read as _, Seek as _, SeekFrom},
         path::{Path, PathBuf},
         time::Duration,
     },
@@ -64,8 +66,54 @@ fn text(stdout: &str) -> Option<String> {
     })
 }
 
+/// How much of a model's end holds what it says of itself.
+const TAIL: u64 = 64 * 1024;
+
+/// Whether the model in `file` is one of `families`: by what it says of
+/// itself (`model_type`, after its graph), else by its folder's name.
+fn is_of(file: &Path, families: &[&str]) -> bool {
+    let tail = || {
+        let mut file = File::open(file).ok()?;
+        let start = file.metadata().ok()?.len().saturating_sub(TAIL);
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut tail = Vec::new();
+        file.take(TAIL).read_to_end(&mut tail).ok()?;
+        let at = tail
+            .windows(MODEL_TYPE.len())
+            .rposition(|part| part == MODEL_TYPE)?;
+        let said = tail.get(at + MODEL_TYPE.len()..)?;
+        Some(String::from_utf8_lossy(&said[..said.len().min(48)]).to_lowercase())
+    };
+    let named = || {
+        let folder = file.parent().and_then(Path::file_name).unwrap_or_default();
+        folder.to_string_lossy().to_lowercase().replace('-', "_")
+    };
+    let said = tail().unwrap_or_else(named);
+    families.iter().any(|family| said.contains(family))
+}
+
+const MODEL_TYPE: &[u8] = b"model_type";
+
+/// Where the model is: `folder`, or the first folder in it that holds one, as
+/// unpacking a model there leaves it.
+fn unpacked(folder: &Path) -> PathBuf {
+    let holds = |folder: &Path| {
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        (files.map(|entry| entry.file_name()))
+            .any(|name| name.to_string_lossy().ends_with("tokens.txt"))
+    };
+    if holds(folder) {
+        return folder.to_owned();
+    }
+    let within = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut within: Vec<PathBuf> = within.map(|entry| entry.path()).collect();
+    within.sort();
+    (within.into_iter().find(|within| holds(within))).unwrap_or_else(|| folder.to_owned())
+}
+
 /// The arguments that name the model in `folder`.
 fn arguments(folder: &Path) -> Result<Vec<String>, String> {
+    let folder = &unpacked(folder);
     let shown = folder.display();
     let mut files: Vec<String> = std::fs::read_dir(folder)
         .map_err(|_| format!("Unpack a sherpa-onnx model in {shown}"))?
@@ -92,8 +140,7 @@ fn arguments(folder: &Path) -> Result<Vec<String>, String> {
                 at("joiner", joiner),
             ]);
             // NVIDIA's are read another way than Zipformer's.
-            let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            if ["nemo", "parakeet"].iter().any(|one| name.contains(one)) {
+            if is_of(&folder.join(encoder), &["encdec", "nemo", "parakeet"]) {
                 words.push("--model-type=nemo_transducer".to_owned());
             }
         },
@@ -105,10 +152,10 @@ fn arguments(folder: &Path) -> Result<Vec<String>, String> {
         },
         _ => {
             let model = part("model").ok_or_else(|| format!("{shown} holds no model it knows"))?;
-            let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            let flag = if name.contains("sense-voice") {
+            let file = folder.join(model);
+            let flag = if is_of(&file, &["sense_voice"]) {
                 "sense-voice-model"
-            } else if name.contains("paraformer") {
+            } else if is_of(&file, &["paraformer"]) {
                 "paraformer"
             } else {
                 "nemo-ctc-model"
@@ -167,6 +214,32 @@ mod tests {
         assert_eq!(named("empty", &[]).unwrap_err(), "it has no tokens.txt");
         assert!(named("half", &["tokens.txt"]).is_err());
         assert!(arguments(Path::new("/nowhere")).is_err());
+    }
+
+    #[test]
+    fn a_model_tells_its_family_whatever_its_folder_is_called() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("unpacked-here");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("tokens.txt"), "").unwrap();
+        let last = |file: &str, says: &str| {
+            let mut bytes = vec![0; 100_000];
+            bytes.extend_from_slice(b"r\x1f\n\nmodel_type\x12\x11");
+            bytes.extend_from_slice(says.as_bytes());
+            std::fs::write(folder.join(file), bytes).unwrap();
+            // Found in the folder it was unpacked in too.
+            let word = arguments(dir.path()).unwrap().pop().unwrap();
+            word.split_once('=').unwrap().0.to_owned()
+        };
+        let model = "model.int8.onnx";
+        assert_eq!(last(model, "sense_voice_ctc"), "--sense-voice-model");
+        assert_eq!(last(model, "paraformer"), "--paraformer");
+        assert_eq!(last(model, "EncDecCTCModelBPE"), "--nemo-ctc-model");
+        for part in ["decoder.onnx", "joiner.onnx"] {
+            std::fs::write(folder.join(part), "").unwrap();
+        }
+        assert_eq!(last("encoder.onnx", "zipformer2"), "--joiner");
+        assert_eq!(last("encoder.onnx", "EncDecRNNTBPEModel"), "--model-type");
     }
 
     #[test]
