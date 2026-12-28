@@ -275,6 +275,8 @@ return { available = true, agents = { "claude", "codex" }, default = "claude", c
 fn texts(node: &Node, out: &mut Vec<String>) {
     match node {
         Node::Text(text) => out.push(text.text.clone()),
+        // An icon's button has no words.
+        Node::Button(button) if button.label.is_empty() => {},
         Node::Button(button) => out.push(button.label.clone()),
         Node::Stack(stack) => stack.children.iter().for_each(|child| texts(child, out)),
         Node::List(list) => list.rows.iter().for_each(|child| texts(child, out)),
