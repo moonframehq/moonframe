@@ -1,0 +1,74 @@
+# Simple's plugin Report Issue (examples/plugins/report-issue) fills this in
+# through the link it opens, by the `id` of each field and the text of each
+# option of `app`: change them in both. A test checks that they agree
+# (crates/moonframe-core/src/tests/plugin_report_issue.rs).
+name: Bug report
+description: Something in Moonframe, Simple or another app is broken or behaves unexpectedly
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Leave out passwords, keys, private paths and what you would not share of your chats, also in screenshots.
+  - type: dropdown
+    id: app
+    attributes:
+      label: Which app?
+      options:
+        - Simple
+        - Moonframe
+        - Another app made with Moonframe
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong?
+      description: What you saw, and what you expected instead. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: The steps, from opening the app. If it happened once and you can't repeat it, say so.
+      placeholder: |
+        1. Open…
+        2. Click…
+        3. See…
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: On a Mac, in the app's menu under About. Elsewhere, what `moonframe --version` prints. For a build of your own, add the commit.
+      placeholder: "1.11.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: "macOS 26.2, Apple M1 Pro, 32 GB RAM"
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: If it is about a chat, the agent that runs it.
+      placeholder: "Claude Code"
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message or log
+      description: Only the part that matters.
+      render: text
+  - type: input
+    id: worked
+    attributes:
+      label: Last version where it worked
+      description: If it worked before and you know when.

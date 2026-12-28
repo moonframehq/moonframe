@@ -1,4 +1,5 @@
 local loading = use "loading"
+local schedule_hosts = use "schedule-hosts"
 local schedule_parts = use "schedule-parts"
 local schedule_request = use "schedule-request"
 local schedule_row = use "schedule-row"
@@ -276,7 +277,10 @@ return mod {
 	},
 
 	init = function()
-		return { data = {}, shell = {}, time = "09:00", title = "", message = "" }, send { scheduler = "refresh" }
+		return { data = {}, shell = {}, time = "09:00", title = "", message = "" }, {
+			{ to = "provider:chat", msg = { scheduler = "refresh" } },
+			{ to = "provider:chat", msg = { scheduler = "elsewhere", op = "list" } },
+		}
 	end,
 
 	update = function(state: any, msg: any, props: any?)
@@ -308,6 +312,11 @@ return mod {
 				state.items = items
 				if state.data.enabled then return state, send { scheduler = "feeds", items = items } end
 			end
+		elseif msg.elsewhere then
+			state.elsewhere = msg.elsewhere
+		elseif msg.hosts then
+			-- What only this page shows of the other computers.
+			state.hosts_shown = msg.hosts
 		elseif msg.schedules then
 			local was = state.data.enabled
 			local before = state.data.inbox and state.data.inbox[1]
@@ -362,6 +371,7 @@ return mod {
 			elseif msg.job_id then
 				state.busy, state.asking = true, nil
 			end
+			if msg.op == "remove" then state.hosts_shown = nil end
 			return state, send(msg)
 		end
 		return state
@@ -392,11 +402,24 @@ return mod {
 		end
 		local inbox = results(state)
 		if inbox then table.insert(rows, inbox) end
+		-- One being looked at or installed on has the page.
+		for _, host in (state.elsewhere or {}).hosts or {} do
+			if host.state == "review" or host.state == "installing" then
+				return ui.column { grow = true, scroll = true, padding = "large", gap = "normal", schedule_hosts { host = host } }
+			end
+		end
 		local supported = app.window.platform ~= "windows"
 		-- Not known yet whether it is on: neither page is right.
 		local waiting = supported and data.enabled == nil and not data.error and not state.starting
 		local empty = data.enabled and not state.edit and #rows == 0
 		local count = data.enabled and summary(data)
+		if data.enabled and not state.edit and state.elsewhere then
+			table.insert(rows, schedule_hosts {
+				hosts = state.elsewhere.hosts,
+				dismissed = state.elsewhere.dismissed or empty,
+				shown = state.hosts_shown,
+			})
+		end
 		return ui.column {
 			grow = true, scroll = true,
 			ui.row { grow = true, shrink = false, justify = "center", align = "stretch", ui.column {

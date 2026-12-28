@@ -9001,6 +9001,7 @@ dependencies = [
  "getrandom 0.4.3",
  "moonframe-connections",
  "moonframe-core",
+ "moonframe-http-cache",
  "moonframe-providers",
  "secrecy",
  "serde_json",
@@ -9150,11 +9151,13 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sheprd-chat-protocol",
  "sheprd-client",
  "tempfile",
  "tracing",
  "unicode-normalization",
+ "ureq",
  "windows-sys 0.61.2",
  "zip",
 ]
@@ -9420,6 +9423,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-http-cache"
+version = "1.11.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-libtorrent"
 version = "1.11.0"
 dependencies = [
@@ -9494,6 +9508,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml 1.2.0+spec-1.1.0",
  "tracing",
 ]
 
@@ -9794,6 +9809,7 @@ dependencies = [
  "block2 0.6.2",
  "cpal",
  "moonframe-core",
+ "moonframe-packages",
  "moonframe-providers",
  "moonframe-voice-core",
  "objc2 0.6.5",
@@ -9801,6 +9817,9 @@ dependencies = [
  "objc2-speech",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "speech-engine",
+ "symphonia",
  "tempfile",
  "thiserror 2.0.21",
  "toml 1.2.0+spec-1.1.0",
@@ -14995,6 +15014,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "speech-engine"
+version = "0.1.0"
+source = "git+https://github.com/badlogic/pi-roam-voice?rev=3f6ba0f8657dcfe75f9c5135968b4db49070acfe#3f6ba0f8657dcfe75f9c5135968b4db49070acfe"
+dependencies = [
+ "anyhow",
+ "libc",
+ "memmap2",
+ "num_cpus",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15265,10 +15297,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5773a4c030a19d9bfaa090f49746ff35c75dfddfa700df7a5939d5e076a57039"
 dependencies = [
  "lazy_static",
+ "symphonia-bundle-mp3",
  "symphonia-codec-vorbis",
  "symphonia-core",
  "symphonia-format-mkv",
  "symphonia-format-ogg",
+ "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-bundle-mp3"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4872dd6bb56bf5eac799e3e957aa1981086c3e613b27e0ac23b176054f7c57ed"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
  "symphonia-metadata",
 ]
 

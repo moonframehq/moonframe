@@ -33,6 +33,7 @@ mod preview;
 mod render;
 mod scope;
 mod sent_state;
+mod show;
 mod slot;
 mod suggest;
 mod text;

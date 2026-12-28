@@ -3197,6 +3197,10 @@ export type AgentMapProps = {
 	days: number?,
 	-- One group's name: the others are faint.
 	only: string?,
+	-- A search: the sessions with each of the words in their title or project,
+	-- and those `said` names (ids the mod found by what was said in them),
+	-- stay bright and the others are faint. `AgentMapNow.found` lists them.
+	find: { words: string, said: { string }? }?,
 	-- A session's id.
 	selected: string?,
 	playing: boolean?,
@@ -3255,6 +3259,16 @@ export type AgentMapNow = {
 		children: { AgentMapRow },
 		children_count: number,
 		with: { AgentMapRow },
+	}?,
+	-- With `find`: those found by title or project, then the others `said`
+	-- names, newest first and at most 100 each, and how many there are.
+	found: {
+		titled: { AgentMapRow },
+		titled_count: number,
+		said: { AgentMapRow },
+		said_count: number,
+		-- The ids of those counted that are in neither list, which are cut short.
+		unlisted: { string },
 	}?,
 }
 
@@ -3936,6 +3950,9 @@ export type Titlebar = "system" | "hidden"
 
 -- The window, for a title bar the layout draws itself.
 export type WindowState = {
+	-- Which of the app's main windows it is, as a provider that shares the
+	-- window it answers names it (`Voice.window`). Nil for another kind.
+	id: number?,
 	platform: Platform,
 	-- `hidden` when the shell asked for it and the system agreed (a Linux
 	-- compositor can insist on its own title bar).
@@ -4592,6 +4609,53 @@ export type Speech = {
 	seconds: number,
 }
 
+-- `app.voice`, from the Voice plugin's providers/voice: a spoken conversation
+-- with a chat. What was said is never here: only its chat hears it.
+export type VoiceChoice = {
+	name: string,
+	title: string,
+	kind: string,
+	-- Whether what is said or read leaves this machine.
+	remote: boolean,
+	ready: boolean,
+	-- What the user can do about it, when it is not ready.
+	reason: string?,
+}
+
+export type Voice = {
+	-- The engines and voices were looked at once.
+	looked: boolean,
+	-- The user picked what hears and what reads.
+	chosen: boolean,
+	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
+	muted: boolean,
+	-- How loud whoever talks is, from 0 to 1, in eighths.
+	level: number,
+	-- The mod talking, while it is on.
+	owner: string?,
+	-- The main window that mod is in: its `app.window.id`.
+	window: number?,
+	error: string?,
+	-- What can hear and what can read, each with its voices.
+	engines: { VoiceChoice },
+	voices: { VoiceChoice & { voices: { { id: string, name: string } } } },
+	-- Those picked, by name; `voice` is one of the reader's.
+	listen: string,
+	speak: string,
+	voice: string?,
+	language: string,
+	languages: { { id: string, name: string } },
+	speed: number,
+	-- Seconds of quiet that end what was said.
+	pause: number,
+	-- Listens while it reads.
+	interrupt: boolean,
+	-- A voice is being tried.
+	sampling: boolean,
+	-- The models of `local`; `size` in bytes.
+	models: { state: "missing" | "downloading" | "ready" | "failed", percent: number, size: number, error: string? },
+}
+
 -- A native provider's answer to an action a mod asked for, arriving in that
 -- mod's `update`: `reply` is the `id` the mod sent, else the action's name.
 export type Reply = {
@@ -4739,6 +4803,7 @@ export type App = {
 	herdr: Herdr?,
 	acp: Acp?,
 	speech: Speech?,
+	voice: Voice?,
 	usage: Usage?,
 	-- What tab bars can open: each component and mod with a `tab` entry.
 	kinds: { TabKind },
@@ -4749,6 +4814,7 @@ export type App = {
 	-- Each provider with a types.luau beside its provider.toml (`system`,
 	-- `agents`, ...), nil until it first publishes.
 	-- generated: provider fields (just provider-types) start
+	about: ProviderAboutPublished?,
 	agents: ProviderAgentsPublished?,
 	audio: ProviderAudioPublished?,
 	clock: ProviderClockPublished?,
@@ -5074,6 +5140,19 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:show", msg = ... }` shows: where a mod of an installed
+-- package is, `mod` or the sender, by its `region`, with a note that says
+-- `text` (one line, up to 160 characters). Only in the `update` set off by the
+-- topic `app/turned-on`, which a package's mods hear as the user turns it on,
+-- or by the user's own click in the mod, or Enter in its field. The app's
+-- shell hears `{ mod, region, title, text?, turned_on, by }` on `app/show` and
+-- goes there. `reply` comes back as `SuggestMsg`'s.
+export type ShowMsg = {
+	text: string?,
+	mod: string?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`.
@@ -5225,13 +5304,22 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
 }
 
 -- generated: provider types (just provider-types) start
+type ProviderAboutPublished = {
+	-- The app's own version, "1.11.0".
+	app: string,
+	-- That of the Moonframe it is built on.
+	moonframe: string,
+	-- "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM"; nil in a build without the
+	-- `system` capability.
+	system: string?,
+}
 type ProviderAgentsAgent = {
 	pid: number,
 	ppid: number,
@@ -6100,6 +6188,7 @@ type UseAgentChatProps = {
 	read setup: { read card: any, read waits: string? }?,
 	read above: { any }?,
 	read tools: any,
+	read voice: any,
 	read no_agents: boolean?,
 	read title: string?,
 	read started: any,
@@ -6484,6 +6573,7 @@ type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
 	read tools: any,
+	read voice: any,
 	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,
@@ -10187,6 +10277,43 @@ end
 -- same but is too complex for the solver at every call.
 declare function use<K>(name: K & ("" | string)): (props: UseOf<K>) -> Element
 -- generated: component props end
+
+-- What each test in a plugin's `tests/*.luau` is given (docs/plugins.md): the
+-- file returns a table of `function(test: PluginTest)`, by what they check.
+export type PluginTest = {
+	-- An app as it first opens, with the plugin in it: `"moonframe"`, the
+	-- starter, or another by its name, such as `"simple"`. Nothing it had
+	-- before is there, and no provider runs.
+	open: (app: string) -> PluginTestApp,
+	-- A JSON file in the plugin's folder, such as a provider's published.json.
+	json: (path: string) -> any,
+	-- Fail unless both are the same, tables by what they hold.
+	equal: (got: any, want: any) -> (),
+	-- Fail unless `text` has `part` in it, as written; `lacks` if it has.
+	has: (text: string, part: string) -> (),
+	lacks: (text: string, part: string) -> (),
+}
+export type PluginTestApp = {
+	-- What the provider `name` publishes: `app.<name>` in views.
+	host: (name: string, value: any) -> (),
+	-- What pressing a control of the mod sends it; with `from`, a message from
+	-- that mod instead.
+	send: (to: string, msg: any, from: string?) -> (),
+	-- What the provider `name` answers the mod `to`.
+	answer: (name: string, msg: any, to: string) -> (),
+	-- What the app's shell says on a topic, such as `simple/chats`.
+	topic: (name: string, value: any) -> (),
+	-- The texts and buttons a mod shows, in order, parted by ` | `. A
+	-- component that keeps state of its own is left out.
+	text: (mod: string) -> string,
+	state: (mod: string) -> any,
+	-- What mods sent the provider since the last look.
+	sent: (provider: string) -> { any },
+	-- What mods asked of the app since the last look: `{ to = "app:notify",
+	-- title, body }`, `{ to = "app:awake", hold, display }`, and anything
+	-- else as text in `shown`.
+	asked: () -> { any },
+}
 
 -- Prints to the terminal that runs the app.
 declare function log(...: any): ()

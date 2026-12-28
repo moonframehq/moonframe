@@ -1,6 +1,7 @@
 """Selection contracts, including real workspaces and the workflow interface."""
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from unittest import mock
 
 from framework import command
 from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, for_pull_request, luau_app, plan,
-                  required_jobs, without_packages)
+                  required_jobs, tested_plugin, without_packages)
 
 
 def selected(*paths):
@@ -35,6 +36,39 @@ class Selection(unittest.TestCase):
         self.assertEqual(jobs["examples"], ["relay"])
         self.assertTrue(jobs["ui"] and jobs["site"])
         self.assertFalse(jobs["build"] or jobs["products"] or jobs["providers"])
+
+    def test_a_plugin_with_its_own_tests_builds_no_framework(self):
+        for path in ("mods/notes/main.luau", "tests/notes.luau", "moonframe.toml"):
+            jobs = plan([f"examples/plugins/notes/{path}"])
+            self.assertEqual(jobs["plugins"], ["notes"], path)
+            self.assertEqual(required_jobs(jobs, "pull_request"), ["repository", "ui"], path)
+        jobs = plan(["examples/plugins/weather/providers/weather/src/lib.rs"])
+        self.assertEqual((jobs["plugins"], jobs["provider_dirs"]), (["weather"], ["examples/plugins/weather"]))
+        self.assertEqual(required_jobs(jobs, "pull_request"), ["lint", "repository", "ui"])
+        self.assertFalse(any(plan(["examples/plugins/README.md"]).values()))
+        # It ships with the app, but for its tests.
+        self.assertEqual(set(plan(["examples/plugins/notes/moonframe.toml"], release=True)["package"]), PACKAGE)
+        self.assertFalse(plan(["examples/plugins/notes/tests/notes.luau"], release=True)["package"])
+        # The crates' own tests cover it beside a change to them.
+        self.assertTrue(plan(["examples/plugins/notes/moonframe.toml", "crates/moonframe-core/src/lib.rs"])["build"])
+
+    def test_a_plugin_the_crates_read_or_without_tests_has_theirs_run(self):
+        # Compiled into a crate, opened by a crate's test, and in neither.
+        for name in ("memories", "caffeine", "tic-tac-toe"):
+            self.assertTrue(plan([f"examples/plugins/{name}/moonframe.toml"])["build"], name)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name in ("read", "opened", "alone"):
+                (root / "examples/plugins" / name / "tests").mkdir(parents=True)
+            (root / "crates/one").mkdir(parents=True)
+            (root / "crates/one/lib.rs").write_text('include_str!("../../examples/plugins/read/a.toml"); simple("opened");')
+            for command in (["init", "-q"], ["add", "."]):
+                subprocess.run(["git", *command], cwd=root, check=True)
+            with mock.patch("plan.ROOT", root):
+                tested_plugin.cache_clear()
+                self.assertEqual([tested_plugin(name) for name in ("read", "opened", "alone", "gone")],
+                                 [False, False, True, False])
+            tested_plugin.cache_clear()
 
     def test_tooling_does_not_trigger_unrelated_app_builds(self):
         for file in ["scripts/sealed_plan.py", "scripts/tabbench.py", "scripts/ci-runner-job-started.sh",

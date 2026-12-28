@@ -29,6 +29,7 @@ mod manifest;
 pub(crate) mod permissions;
 pub mod plugins;
 mod replaced;
+pub mod repositories;
 mod source;
 pub(crate) mod unasked;
 // keep-sorted end
@@ -39,6 +40,7 @@ pub use {
     create::git_init,
     install::{install, installed, link, link_shipped},
     manifest::{App, valid_name, valid_scheme},
+    permissions::granting_declared,
     replaced::REPLACES_FILE,
     source::beside,
     unasked::UNASKED_FILE,
@@ -136,19 +138,7 @@ impl List {
     }
 
     fn write(&self, user: &Path) -> Result<(), String> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
-        let path = user.join(FILE);
-        let text = toml::to_string(self).map_err(|error| error.to_string())?;
-        fs::create_dir_all(user).map_err(|error| format!("{}: {error}", user.display()))?;
-        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-        let temp = user.join(format!(".{FILE}.{}-{seq}.tmp", std::process::id()));
-        let body = format!("# Written by `moonframe mod`.\n\n{text}");
-        if let Err(error) = fs::write(&temp, body).and_then(|()| fs::rename(&temp, &path)) {
-            let _ = fs::remove_file(&temp);
-            return Err(format!("{}: {error}", path.display()));
-        }
-        Ok(())
+        save(user, FILE, self)
     }
 
     /// The id of the package linked from `folder`, if one is.
@@ -204,6 +194,23 @@ impl List {
             )),
         }
     }
+}
+
+/// Writes `list` as `file` in `user`, whole or not at all.
+fn save(user: &Path, file: &str, list: &impl Serialize) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+    let path = user.join(file);
+    let text = toml::to_string(list).map_err(|error| error.to_string())?;
+    fs::create_dir_all(user).map_err(|error| format!("{}: {error}", user.display()))?;
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let temp = user.join(format!(".{file}.{}-{seq}.tmp", std::process::id()));
+    let body = format!("# Written by `moonframe mod`.\n\n{text}");
+    if let Err(error) = fs::write(&temp, body).and_then(|()| fs::rename(&temp, &path)) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("{}: {error}", path.display()));
+    }
+    Ok(())
 }
 
 /// Whether `user` (the app's own folder or profile folder) contains an
@@ -354,7 +361,9 @@ fn invisible(c: char) -> bool {
 const GATE_KEYS: &[&str] = &[
     // keep-sorted start
     "accounts",
+    "adders",
     "allow",
+    "apps",
     "askers",
     "components",
     "editors",
@@ -369,6 +378,7 @@ const GATE_KEYS: &[&str] = &[
     "recorders",
     "runners",
     "starters",
+    "talkers",
     "within",
     "writers",
     // keep-sorted end
@@ -493,6 +503,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
+    ),
+    (
+        "voice",
+        include_str!("../../../examples/plugins/voice/providers/voice/provider.toml"),
+        &["managers", "talkers"],
     ),
     (
         "words",

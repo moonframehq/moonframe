@@ -28,6 +28,7 @@ use {
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_agent_map::{
         Board, Group,
+        find::Find,
         summary::Row,
         view::{AgentMapView, MapEvent, Now},
     },
@@ -53,6 +54,8 @@ pub(crate) struct AgentMapHost {
     camera: Option<Data>,
     stale: Option<Data>,
     selected: Data,
+    /// The search as the mod last gave it.
+    find: Data,
     playing: Option<bool>,
     /// What shows instead of the map, once `show` asked for it.
     talk: Option<Entity<TalkHost>>,
@@ -86,6 +89,7 @@ impl AgentMapHost {
             camera: None,
             stale: None,
             selected: Data::Nil,
+            find: Data::Nil,
             playing: None,
             talk: None,
             listed: false,
@@ -161,6 +165,9 @@ impl HostView for AgentMapHost {
         let selected = get("selected");
         let picked = (selected != self.selected).then(|| selected.as_str().map(str::to_owned));
         self.selected = selected;
+        let find = get("find");
+        let searched = (find != self.find).then(|| search(&find));
+        self.find = find;
         let playing = matches!(get("playing"), Data::Bool(true));
         let played = self.playing.replace(playing) != Some(playing);
         let camera = get("camera");
@@ -177,6 +184,9 @@ impl HostView for AgentMapHost {
             );
             view.set_days(number(&get("days")).map_or(2, |days| days as i64), cx);
             view.set_only(get("only").as_str().map(str::to_owned), cx);
+            if let Some(find) = searched {
+                view.set_find(find, cx);
+            }
             if let Some(picked) = picked {
                 view.set_selected(picked, cx);
             }
@@ -233,6 +243,16 @@ fn text(data: &Data) -> Option<String> {
         Data::List(parts) => Some(parts.iter().filter_map(Data::as_str).collect()),
         _ => None,
     }
+}
+
+/// The `find` a mod gives: `{ words, said? }`.
+fn search(data: &Data) -> Option<Find> {
+    let said = match data.get("said") {
+        Some(Data::List(ids)) => ids.as_slice(),
+        _ => &[],
+    };
+    let said = said.iter().filter_map(Data::as_str).map(str::to_owned);
+    Find::new(data.get("words")?.as_str()?, said)
 }
 
 fn number(data: &Data) -> Option<f64> {
@@ -318,6 +338,17 @@ fn now(now: &Now) -> Data {
             ("with", Data::List(with.collect())),
         ])
     });
+    let found = now.found.as_ref().map_or(Data::Nil, |found| {
+        let id = |agent: &usize| Data::String(now.board.agents[*agent].id.clone());
+        let unlisted = found.unlisted.iter().map(id);
+        map([
+            ("titled", rows(&found.titled)),
+            ("titled_count", count(found.titled_count)),
+            ("said", rows(&found.said)),
+            ("said_count", count(found.said_count)),
+            ("unlisted", Data::List(unlisted.collect())),
+        ])
+    });
     map([
         (
             "clock",
@@ -330,5 +361,6 @@ fn now(now: &Now) -> Data {
         ("groups", Data::List(groups.collect())),
         ("seconds", Data::Integer(summary.seconds)),
         ("detail", detail),
+        ("found", found),
     ])
 }

@@ -135,6 +135,7 @@ pub mod copy;
 mod earlier;
 mod examples;
 mod export;
+pub mod helpers;
 mod history;
 mod hold;
 mod keep;
@@ -282,6 +283,7 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    teams: helpers::Teams,
     #[cfg(unix)]
     scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
@@ -422,6 +424,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
     state: Shared,
@@ -466,6 +469,7 @@ pub struct Chats {
 impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         caller::offer(&self.state);
+        self.bridge.bind(host, &self.state);
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keepers = Mods::from_settings(host.settings(), "keepers");
@@ -581,7 +585,9 @@ impl Native for Chats {
         }
         #[cfg(unix)]
         if scheduler_enabled && let Some(store) = &self.store {
-            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
+            let computers = on("scheduler_elsewhere")
+                .then(|| moonframe_reach::Computers::new(&settings, !self.isolated));
+            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store, computers);
         }
         self.look_for_agents(host);
         lock(&self.state).dirty = true;
@@ -611,6 +617,12 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        if let Some(control) = message.get("helper") {
+            if self.starters.allows(from) && owner(from) == "shell" {
+                self.control_helper(host, control);
+            }
+            return;
+        }
         #[cfg(unix)]
         if message.get("scheduler").is_some() {
             if scheduler::is_page(from)
@@ -657,6 +669,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.teams.stop();
         state.hang_up();
         let recordings: Vec<Chat> = state
             .chats

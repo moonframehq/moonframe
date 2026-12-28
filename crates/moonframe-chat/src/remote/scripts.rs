@@ -168,7 +168,7 @@ pub(super) fn agents() -> String {
 }
 
 /// Only finds the program: whether the computer can be reached, and used.
-pub(super) fn probe() -> String {
+pub(crate) fn probe() -> String {
     find_program()
 }
 
