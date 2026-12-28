@@ -17,7 +17,7 @@ app you are in.
   [Memories](../examples/plugins/memories) in Simple: turn it off instead.
   Each says what it is made of, how big its own files are, and how much data its
   providers and web pages keep. `built-in Rust` is a provider the app already
-  has, and `program` a command it runs; neither the app's own code nor what a
+  has, and `program` a command it runs or a program it connects to; neither the app's own code nor what a
   command installs is counted. Nor are notes you keep in a folder of your own,
   git's files, and what the app builds a provider into.
 - Each heading says how many plugins are under it and how big they are together,
