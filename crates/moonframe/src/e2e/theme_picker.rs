@@ -66,6 +66,23 @@ fn the_arrows_step_over_headings_and_wrap_to_the_last_theme(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_preview_stays_as_the_users_own_themes_are_read_again(cx: &mut TestAppContext) {
+    let mut window = open(cx, SHELL);
+    let mut picker = themes(&mut window);
+    let app = window.app.clone();
+    let background = |cx: &mut VisualTestContext| {
+        use gpui_kit::component::ActiveTheme as _;
+        cx.update(|_, cx| cx.theme().background)
+    };
+    let stock = background(&mut picker);
+    app.update(&mut *picker, |app, cx| app.preview_theme(Some("Nord"), cx));
+    let nord = background(&mut picker);
+    assert_ne!(nord, stock);
+    app.update(&mut *picker, |app, cx| app.own_themes_changed(cx));
+    assert_eq!(background(&mut picker), nord);
+}
+
+#[gpui_kit::test]
 #[ignore = "a benchmark: run it with --ignored in release"]
 fn frames_of_the_themes_window(cx: &mut TestAppContext) {
     let mut window = open(cx, SHELL);

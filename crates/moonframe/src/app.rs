@@ -378,11 +378,10 @@ impl MoonframeApp {
         // Watch before reading, so a swap during startup cannot be missed.
         let omarchy = omarchy::watching(cx);
         themes::omarchy::load();
-        themes::own::load(&folders.settings());
         // Another window looks as those open do, saved or not.
         let look = joined
             .look
-            .unwrap_or_else(|| Look::saved(&folders, omarchy.is_some()));
+            .unwrap_or_else(|| Look::at_launch(&folders, omarchy.is_some()));
         show_appearance(look.appearance);
         let mut app = Self {
             #[cfg(feature = "terminal")]

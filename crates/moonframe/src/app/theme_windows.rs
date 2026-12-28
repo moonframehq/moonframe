@@ -42,14 +42,17 @@ impl MoonframeApp {
         .detach();
     }
 
-    fn own_themes_changed(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn own_themes_changed(&mut self, cx: &mut Context<Self>) {
         for (slot, dark) in [
             (&mut self.look.light_scheme, false),
             (&mut self.look.dark_scheme, true),
         ] {
             refresh(slot, dark);
         }
-        self.look.preview = None;
+        // Someone may be previewing already: that theme as it is now.
+        if let Some(Some(previewed)) = self.look.preview {
+            self.look.preview = Some(themes::find(previewed.name).or(Some(previewed)));
+        }
         self.apply_theme(cx);
         cx.notify();
     }

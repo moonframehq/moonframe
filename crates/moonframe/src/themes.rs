@@ -7,9 +7,11 @@
 //! [`own`] are Ghostty theme files. On the Omarchy desktop, its theme is one
 //! more: see [`omarchy`].
 
+// keep-sorted start
 mod collection;
 pub(crate) mod omarchy;
 pub(crate) mod own;
+// keep-sorted end
 
 use {
     gpui_kit::{

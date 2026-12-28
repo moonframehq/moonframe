@@ -121,6 +121,7 @@ TOOLING_GLOBS = (
     "scripts/matinee-bench.py",
     "scripts/media-ffmpeg.sh",
     "scripts/moonwave-audio/*",
+    "scripts/pack-themes.py",
     "scripts/pattern-shots.py",
     "scripts/patterns-data.py",
     "scripts/perf/*",
