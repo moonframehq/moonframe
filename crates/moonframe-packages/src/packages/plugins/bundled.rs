@@ -698,6 +698,7 @@ access = "Web requests to Open-Meteo"
             "Usage",
             "VMs",
             "Weather",
+            "Worktrees",
         ]);
         for plugin in &simple_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);

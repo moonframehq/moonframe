@@ -576,8 +576,13 @@ To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
 `{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
 deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
-on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
-can ask: only the shell starts, prompts or deletes chats.
+on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
+`folder = <path>` the new chat is to work in that git worktree, one of those in
+`app.projects`; its name shows over the box, and no agent starts before the user
+sends. `{ n = heard + 1, worktree = <repository> }` has Simple ask the user for a
+new worktree's branch. While a new chat has a folder, `simple/chats` says which in
+`folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
+or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
 
 ## Keys
 

@@ -45,8 +45,9 @@ local function first_line(text: string): string
 end
 
 -- The number of the window a chat's agent writes, from the folder it works in.
+-- One of the app's `mods`: a git worktree may be called `window-3` too.
 local function window_number(cwd: string?): number?
-	return tonumber(string.match(cwd or "", "window%-(%d+)$") or "")
+	return tonumber(string.match(cwd or "", "/mods/window%-(%d+)$") or "")
 end
 
 return component {
