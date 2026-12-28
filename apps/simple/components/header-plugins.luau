@@ -224,6 +224,9 @@ return component {
 		elseif msg.open then
 			local plugin = find(props, state, msg.open)
 			return state, show(state, props, false, if state.open == msg.open then nil else plugin)
+		elseif msg.show then
+			-- Asked for by the plugin itself (components/plugin-show).
+			return state, show(state, props, false, find(props, state, msg.show))
 		elseif msg.pin then
 			state.pins[msg.pin] = msg.on == true
 			return state, nil

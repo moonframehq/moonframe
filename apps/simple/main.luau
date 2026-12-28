@@ -18,6 +18,7 @@ local icon_button = use "icon-button"
 local palette_asks = use "palette-asks"
 local app_bar = use "app-bar"
 local new_worktree = use "new-worktree"
+local plugin_show = use "plugin-show"
 local simple_apps = use "simple-apps"
 local simple_bar = use "simple-bar"
 local simple_commands = use "simple-commands"
@@ -33,6 +34,7 @@ local tree_asks = use "tree-asks"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
+local shows: any = plugin_show { data = true }
 local palette: any = palette_asks { data = true }
 local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
@@ -59,6 +61,7 @@ type State = {
 	folder: { path: string, sure: boolean? }?,
 	adding: { repo: string, n: number }?,
 	home: boolean?, -- the dashboard, or the saved UI picked as Home
+	plain: boolean?, note: any, notes: number?, front: any, fronted: number?, fronts: number?, -- components/plugin-show
 	start: string, -- `last`, `new`, `home` or a saved UI's id
 	home_choice: number?, -- the last launch choice requested
 	-- The version the window of the chat `n` went back to, and from which.
@@ -272,7 +275,7 @@ end
 
 -- Leaves what shows for an empty new chat, which starts from nothing yet.
 local function fresh(state: State)
-	state.home = nil
+	state.home, state.plain = nil, nil
 	state.app = nil
 	state.current = nil
 	state.copy = nil
@@ -445,6 +448,7 @@ local function viewing(state: State, sends: { any })
 	table.insert(sends, { to = "provider:boards", msg = { progress = if not state.active then "hide" else { show = if seen and chat then `window-{chat.window}` else "" } } })
 end
 
+local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, sidebar = SIDEBAR, panel = PANEL }
 local OVER_CHATS = { "alone", "export-debug", "hide-window", "open-copy", "send-copy", "show-tools", "show-window" }
 local function step(state: State, msg: any): (State?, { any }?)
 	state.refused = nil
@@ -638,6 +642,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		-- As Home does: never with what is drafted for a new chat.
 		state.home = true
 		return step(state, { start_from = msg.value.text })
+	elseif msg.topic == "app/show" then
+		return state, shows.show(state, msg.value, SHELL)
+	elseif msg.shown_note then
+		return state, shows.heard(state, msg.shown_note, SHELL)
 	elseif msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
 		return state, { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
 	elseif msg.sidebar ~= nil then
@@ -657,6 +665,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 			return state, { { to = "app:grow", msg = { width = msg.width, height = CHAT.height } } }
 		end
 	elseif msg.subagents then
+		shows.yield(state)
 		state.agents = { n = (if state.agents then state.agents.n else 0) + 1, chat = msg.subagents, pick = msg.pick, job = msg.job }
 		local shown = current(state)
 		local sends: { any } = {}
@@ -785,6 +794,7 @@ return mod<<State>> {
 			state.history = false
 			state.home = state.start ~= "new"
 		end
+		if restored then state.note = nil end
 		state.place, state.palette = nil, nil
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
@@ -817,7 +827,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/start-chat", "app/keep-chat", "app/keepers", "work/ask" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "work/ask" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.
@@ -839,6 +849,7 @@ return mod<<State>> {
 			state.active, state.viewing = active, nil
 		else
 			local _, sends = palette.hear(state, msg, { step = step, back = give_back, history = open_history, room = CHAT })
+			shows.tidy(state)
 			out = sends or {}
 			table.insert(out, shared(state))
 		end
@@ -851,7 +862,7 @@ return mod<<State>> {
 		local chat = current(state)
 		local home = state.home and not state.history
 		local service = app.chat
-		local saved = home and entry(service and service.saved, state.start)
+		local saved = home and not state.plain and entry(service and service.saved, state.start)
 		local custom = if saved and table.find(app.mods, saved.id) then saved else nil
 		local copy = entry(service and service.copies, state.copy)
 		local example = entry(service and service.examples and service.examples.list, state.example)
@@ -963,7 +974,7 @@ return mod<<State>> {
 			not framed and line and status_line(line),
 		}
 		local agents = if chat and (progress or (live and live.view and live.view.subagents)) then (if state.agents and state.agents.chat == chat.chat then state.agents else { n = 0 }) else nil
-		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil, progress = progress, agents = agents }
+		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil, progress = progress, agents = agents, front = state.front and state.front.at == state.current and state.front or nil }
 		return simple_frame {
 			framed = framed,
 			bar = bar,

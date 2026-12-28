@@ -7,6 +7,7 @@ mod made;
 mod repositories;
 mod rivals;
 mod unasked;
+mod welcome;
 // keep-sorted end
 
 use {
