@@ -20,10 +20,11 @@
 //!
 //! The app's plugins are managed the same way, by the host: see [`plugins`].
 
+// keep-sorted start
 mod dialog;
 pub(crate) mod plugins;
-
 pub(crate) mod tools;
+// keep-sorted end
 
 use {
     crate::{
