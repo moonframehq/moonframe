@@ -368,4 +368,38 @@ mod tests {
             Act::Type("c".into()),
         ]);
     }
+
+    /// `just wheelbench`: the commands a fast wheel runs in the guest, and
+    /// how long it goes on scrolling once the wheel stopped.
+    #[test]
+    #[ignore = "a benchmark"]
+    #[allow(clippy::print_stdout)]
+    fn wheelbench() {
+        /// About what one `sheprd machine scroll` takes.
+        const COMMAND: Duration = Duration::from_millis(50);
+        fn command(target: &Target, act: &Act) -> Result<(), Failed> {
+            thread::sleep(COMMAND);
+            record(target, act)
+        }
+        let target = machine("control-wheel-bench");
+        for _ in 0..60 {
+            let (x, y, dx, dy) = (1, 1, 0, 1);
+            enqueue(&target, Act::Scroll { x, y, dx, dy }, IDLE, command);
+            thread::sleep(Duration::from_millis(16));
+        }
+        let stopped = Instant::now();
+        let mut last = (0, stopped);
+        while last.1.elapsed() < COMMAND * 4 {
+            let count = ran(&target.name).len();
+            if count != last.0 {
+                last = (count, Instant::now());
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        println!(
+            "60 turns in 1 s: {} commands, the last {:.0?} after the wheel stopped",
+            last.0,
+            last.1.saturating_duration_since(stopped),
+        );
+    }
 }
