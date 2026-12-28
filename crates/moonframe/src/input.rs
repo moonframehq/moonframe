@@ -64,6 +64,7 @@ macro_rules! on_state {
 }
 
 // After `on_state!`, which they use.
+mod drops;
 mod focus;
 pub(crate) mod marks;
 mod scrolling;
@@ -550,7 +551,7 @@ impl Inputs {
             .map(|editor| editor.value(cx).to_string())
     }
 
-    #[cfg(all(test, unix, feature = "markdown", feature = "desktop"))]
+    #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn test_field(&self, owner: &str, id: &str) -> Option<Editor> {
         self.drawn(owner, id)
     }

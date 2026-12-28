@@ -8,6 +8,7 @@ use {
         service::{ALL, Call, Method, Need, find},
     },
     moonframe_core::Data,
+    moonframe_http_cache::Known,
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
@@ -22,6 +23,7 @@ use {
 use crate::mcp;
 
 mod connected;
+mod github;
 
 const TOKEN: &str = "fmu1-a-real-token";
 
@@ -61,6 +63,8 @@ impl Keep for Kept {
 #[derive(Clone)]
 struct Net {
     status: Arc<Mutex<u16>>,
+    /// The `ETag` it gives answers, and takes for a 304.
+    etag: Arc<Mutex<Option<String>>>,
     calls: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -100,15 +104,18 @@ fn start(kept: Kept) -> Rig {
     );
     let net = Net {
         status: Arc::new(Mutex::new(200)),
+        etag: Arc::default(),
         calls: Arc::default(),
     };
     let on = net.clone();
-    let fetch: Fetch = Arc::new(move |service, call, token| {
+    let fetch: Fetch = Arc::new(move |service, call, token, known| {
         let what = format!("{} {}", service.id, call.path);
         let mut calls = on.calls.lock().unwrap();
         calls.push((what, token.expose_secret().to_owned()));
         let status = if token.expose_secret().contains("wrong") {
             401
+        } else if known.etag.is_some() && known.etag == *on.etag.lock().unwrap() {
+            304
         } else {
             *on.status.lock().unwrap()
         };
@@ -118,9 +125,15 @@ fn start(kept: Kept) -> Rig {
                 "username": if token.expose_secret().contains("sam") { "sam" } else { "alex@example.com" },
                 "got": call.body,
             }),
+            known: Known {
+                etag: on.etag.lock().unwrap().clone(),
+                modified: None,
+            },
+            stores: true,
         })
     });
     let mut accounts = Accounts::new(fetch, Some(Box::new(kept.clone())));
+    accounts.answers_at = Some(dir.path().join("answers"));
     accounts.start(&host).unwrap();
     #[cfg(unix)]
     let server = crate::servers("moonframe".as_ref(), "window-1").remove(0);
@@ -697,80 +710,6 @@ fn jmap_reads_are_told_from_changes() {
         assert!(matches!(need, Ok(Need::Change(_))), "{name}: {need:?}");
     }
     assert!(need(&[]).is_err());
-}
-
-#[test]
-fn github_reads_by_queries_and_names_what_it_changes() {
-    let need = |method: Method, path: &str, body: Value| {
-        find("github").unwrap().need(&Call {
-            method,
-            path: path.to_owned(),
-            body: Some(body),
-        })
-    };
-    let query = |text: &str| need(Method::Post, "/graphql", json!({ "query": text }));
-    assert_eq!(query("query { viewer { login } }"), Ok(Need::Read));
-    for text in [
-        "mutation { x }",
-        "query A { viewer { login } } mutation B { x }",
-        "subscription { x }",
-    ] {
-        assert!(query(text).is_err(), "{text}");
-    }
-    assert!(need(Method::Post, "/graphql", json!({ "id": "stored" })).is_err());
-    let change = |what: &str| Ok(Need::Change(what.to_owned()));
-    let pull = "/repos/harbor/desk.app/pulls/482";
-    let sha = "0123456789abcdef0123456789abcdef01234567";
-    assert_eq!(
-        need(Method::Put, &format!("{pull}/merge"), json!({ "sha": sha })),
-        change("merge pull request #482 of harbor/desk.app at commit 0123456")
-    );
-    // A yes is for the commit that was read, so both have to name it whole.
-    let not_hex = "z".repeat(40);
-    for commit in [json!(null), json!("0123456"), json!(not_hex), json!(7)] {
-        for (method, action, body) in [
-            (Method::Put, "merge", json!({ "sha": commit })),
-            (
-                Method::Post,
-                "reviews",
-                json!({ "event": "APPROVE", "commit_id": commit }),
-            ),
-        ] {
-            let path = format!("{pull}/{action}");
-            assert!(need(method, &path, body).is_err(), "{action} {commit}");
-        }
-    }
-    assert_eq!(
-        need(
-            Method::Post,
-            &format!("{pull}/reviews"),
-            json!({ "event": "APPROVE", "commit_id": sha })
-        ),
-        change("approve pull request #482 of harbor/desk.app at commit 0123456")
-    );
-    assert_eq!(
-        need(
-            Method::Post,
-            "/repos/harbor/desk/issues/7/comments",
-            json!({ "body": "Thanks" })
-        ),
-        change("comment on #7 of harbor/desk")
-    );
-    for path in [
-        "/repos/harbor/desk/pulls/482/merge?x",
-        "/repos/harbor/desk/pulls/x/merge",
-        "/repos/harbor/../pulls/482/merge",
-        "/repos/harbor/a%2fb/pulls/482/merge",
-        "/repos/harbor//pulls/482/merge",
-        "/repos/harbor/desk/pulls/482/merge/more",
-        "/repos/*/*/pulls/*/merge",
-    ] {
-        assert!(
-            need(Method::Put, path, json!({ "sha": sha })).is_err(),
-            "{path}"
-        );
-    }
-    assert!(need(Method::Post, &format!("{pull}/merge"), json!({})).is_err());
 }
 
 #[test]

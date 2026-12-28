@@ -39,8 +39,16 @@
 //! - `{ save = true }`: tries again to save what `unsaved` says was not.
 //!
 //! From any mod: `{ id?, request = { account, path, method?, body? } }`,
-//! answered `{ reply = id, ok, status, body | error }`. `body` is a table or
-//! JSON text.
+//! answered `{ reply = id, ok, status, body, tag? | error }`. `body` is a table
+//! or JSON text.
+//!
+//! Answers to `GET` are kept on disk (moonframe-http-cache) where the service
+//! gives them an `ETag` or a date: it is asked each time, and sends one again
+//! only when it changed. Two answers with one `tag` are the same, so a window
+//! that has it need not draw again. `stored = true` in the request answers
+//! with what is kept, and its `age` in seconds since the service last said it
+//! holds, or fails at once when nothing is: ask with it first, to draw while
+//! the same request without it runs. Signing out drops what was kept.
 //!
 //! `app.accounts = { services = { { id, name, icon, about, access, methods,
 //! auth } },

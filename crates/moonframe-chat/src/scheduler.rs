@@ -4,16 +4,18 @@
 // keep-sorted start
 mod client;
 mod delivery;
+mod elsewhere;
 #[cfg(test)]
 mod tests;
 mod turn;
 // keep-sorted end
 
 use {
-    crate::{Chats, Shared, lock, send},
+    crate::{Chats, Shared, lock, send, warm::Warm},
     anyhow::{Context, Result, bail, ensure},
     client::{Home, McpRole, Rpc, read, save},
     moonframe_providers::Handle,
+    moonframe_reach::Computers,
     serde_json::{Value as V, json},
     std::{
         collections::{HashMap, HashSet},
@@ -68,6 +70,7 @@ pub(super) struct Runtime {
 pub(super) struct Bridge {
     pub(super) home: Home,
     tx: Sender<Event>,
+    elsewhere: Option<elsewhere::Elsewhere>,
 }
 
 impl Drop for Bridge {
@@ -76,7 +79,12 @@ impl Drop for Bridge {
     }
 }
 impl Bridge {
-    pub(super) fn start(host: &Handle, shared: Shared, store: &Path) -> Option<Self> {
+    pub(super) fn start(
+        host: &Handle,
+        shared: Shared,
+        store: &Path,
+        computers: Option<Computers>,
+    ) -> Option<Self> {
         let home = Home::new(store)?;
         let (tx, rx) = mpsc::channel();
         let mut worker = Worker {
@@ -92,7 +100,13 @@ impl Bridge {
             .spawn(move || worker.listen(rx))
             .ok()?;
         let _ = tx.send(Event::Changed);
-        Some(Self { home, tx })
+        let elsewhere =
+            computers.map(|computers| elsewhere::Elsewhere::new(host, computers, store));
+        Some(Self {
+            home,
+            tx,
+            elsewhere,
+        })
     }
 
     pub(super) fn forget(&self, chat: &str) {
@@ -100,6 +114,12 @@ impl Bridge {
     }
 
     pub(super) fn ui(&self, message: V) {
+        if message["scheduler"] == "elsewhere" {
+            if let Some(elsewhere) = &self.elsewhere {
+                elsewhere.receive(&message);
+            }
+            return;
+        }
         let _ = self.tx.send(Event::Ui(message));
     }
 }
@@ -170,7 +190,9 @@ impl Worker {
             } else {
                 None
             };
-            if data == previous && message["scheduler"] != "refresh" {
+            // The page shows that it waits for these two until an answer comes.
+            let awaited = matches!(message["scheduler"].as_str(), Some("enable" | "refresh"));
+            if data == previous && !awaited {
                 continue;
             }
             let badge = json!({
@@ -194,14 +216,39 @@ impl Worker {
         }
     }
 
+    // It was started without the scheduler, so no chat may take it. Ending it
+    // waits for an agent still on its way, seconds at times: not here, where
+    // the page waits for its answer.
     fn forget_warm(&self) {
         let warm = lock(&self.shared).warm.take();
         let Some(warm) = warm else {
             return;
         };
-        let id = warm.chat.id.clone();
-        warm.end();
-        let _ = self.home.forget(&id);
+        let tx = self.tx.clone();
+        let end = move |warm: Warm| {
+            let id = warm.chat.id.clone();
+            warm.end();
+            let _ = tx.send(Event::Forget(id));
+        };
+        // Handed over only once the thread runs: one that cannot start leaves
+        // it here to end.
+        let (hand, given) = mpsc::channel::<Warm>();
+        let ending = thread::Builder::new()
+            .name("schedule-warm-end".into())
+            .spawn({
+                let end = end.clone();
+                move || {
+                    if let Ok(warm) = given.recv() {
+                        end(warm);
+                    }
+                }
+            });
+        if let Err(e) = ending {
+            tracing::warn!("scheduler: no thread to end the chat started ahead: {e}");
+        }
+        if let Err(mpsc::SendError(warm)) = hand.send(warm) {
+            end(warm);
+        }
     }
 
     fn connect(&mut self, enable: bool) -> Result<bool> {

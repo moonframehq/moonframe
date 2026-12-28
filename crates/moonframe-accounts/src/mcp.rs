@@ -49,7 +49,7 @@ pub(crate) fn tools() -> Value {
                 "properties": {
                     "account": { "type": "string", "description": "An id from `accounts`." },
                     "method": { "type": "string", "enum": ["GET", "POST", "PUT"] },
-                    "path": { "type": "string", "description": "One of the paths the service takes." },
+                    "path": { "type": "string", "description": "One of the paths the service takes. A GET may add `?` and a percent-encoded query." },
                     "body": { "type": "object", "description": "The JSON to send." },
                 },
                 "required": ["account", "path"],
