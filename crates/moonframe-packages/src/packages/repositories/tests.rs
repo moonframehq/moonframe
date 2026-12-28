@@ -389,6 +389,40 @@ fn a_list_too_large_to_read_is_not_written() {
     assert!((1..280).contains(&icons), "{icons}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_plugin_can_not_bring_the_repository_git_uses_in_its_folder() {
+    let place = Place::new();
+    let ran = place.cache.with_file_name("ran");
+    let config = format!(
+        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = {}\n\tfsmonitor = \"touch '{}'; false\"\n",
+        place.repo.join("plugins/clock").display(),
+        ran.display()
+    );
+    // Under every name git may look for one, the plugin's own folder too.
+    for inside in ["", "in-a-plugin-repository/", "none/", "git/none/"] {
+        for (file, text) in [
+            ("HEAD", "ref: refs/heads/main\n"),
+            ("config", config.as_str()),
+            ("objects/keep", ""),
+            ("refs/keep", ""),
+        ] {
+            write(&place.repo, &format!("plugins/clock/{inside}{file}"), text);
+        }
+    }
+    place.change("README.md", "Next");
+    let clock = place.add().plugins.remove(1);
+    // The app runs git there to tell what it holds, before anyone is asked.
+    assert!(place.install(&clock, false).is_err());
+    assert!(!ran.exists(), "ran before the user was asked");
+    place.install(&clock, true).unwrap();
+    let folder = plugins_in(&place.own).unwrap().remove(0).folder;
+    for args in [&["status"][..], &["ls-files", "--others"], &["log"]] {
+        assert!(super::super::git::git(&folder, args).is_err(), "{args:?}");
+    }
+    assert!(!ran.exists());
+}
+
 #[test]
 fn a_repository_without_a_list_is_not_added() {
     let dir = tempfile::tempdir().unwrap();

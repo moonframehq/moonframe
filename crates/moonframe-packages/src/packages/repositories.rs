@@ -517,10 +517,13 @@ impl Origin {
     fn fetch(&self, folder: &Path) -> Result<Version, String> {
         let tree = self.tree()?;
         clone::checkout(&self.clone, &tree, folder)?;
-        // Not a repository of its own. Without this, git run there would find
-        // one around the user's folder, such as that of their dotfiles.
+        // Not a repository of its own. Without this, git run there, by the app
+        // too, would find one around the user's folder, such as that of their
+        // dotfiles, or one the plugin brings, whose settings run commands. It
+        // names a place inside itself, a file: git never checks out a `.git`,
+        // so no plugin can put anything there, and git stops at it.
         let git = folder.join(".git");
-        fs::write(&git, "gitdir: in-a-plugin-repository\n")
+        fs::write(&git, "gitdir: .git/none\n")
             .map_err(|error| format!("{}: {error}", git.display()))?;
         Ok(Version {
             commit: self.commit.clone(),
