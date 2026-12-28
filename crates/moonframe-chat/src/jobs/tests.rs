@@ -13,7 +13,7 @@ use {
     std::{
         path::Path,
         sync::{Arc, Mutex},
-        time::Duration,
+        time::{Duration, Instant},
     },
 };
 
@@ -313,6 +313,39 @@ fn a_service_that_fails_is_asked_again_later_each_time() {
     assert!(app.asked().is_empty());
     app.hears("", &json!({ "plugins": ["brief"] }));
     assert!(app.jobs.next_tick().unwrap() > first);
+}
+
+/// A job is due in an hour as the service fails to hear who may have jobs. It
+/// is told once the wait is over, and the app sleeps on either way.
+#[test]
+fn a_wait_that_is_over_is_not_woken_for_again() {
+    let over = |app: &mut App| {
+        let (_, wait) = app.jobs.known.hold.unwrap();
+        app.jobs.known.hold = Some((Instant::now(), wait));
+        assert_eq!(app.jobs.next_tick(), Some(Duration::ZERO));
+        app.asked();
+        app.jobs.tick(&app.host);
+        (app.asked(), app.jobs.next_tick().unwrap())
+    };
+    let mut app = App::open(&["brief"]);
+    app.script.lock().unwrap().wake = json!(super::worker::now() + 3600);
+    app.plugin(daily());
+    app.script.lock().unwrap().broken = true;
+    app.hears("", &json!({ "plugins": [] }));
+    let first = app.jobs.next_tick().unwrap();
+    let (asked, next) = over(&mut app);
+    assert_eq!(asked, ["jobs_roster"]);
+    assert!(next > first, "{next:?}");
+
+    app.script.lock().unwrap().broken = false;
+    let (asked, next) = over(&mut app);
+    assert_eq!(asked, ["jobs_roster"]);
+    assert!(next > Duration::from_secs(60), "{next:?}");
+
+    // Told already, by a mod that asked meanwhile say: nothing is left to do.
+    app.jobs.known.hold = Some((Instant::now(), first));
+    let (asked, next) = over(&mut app);
+    assert!(asked.is_empty() && next > Duration::from_secs(60));
 }
 
 #[test]

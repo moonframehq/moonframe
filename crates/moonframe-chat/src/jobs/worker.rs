@@ -71,7 +71,7 @@ pub(super) struct Known {
     /// When the service has something to do, in unix seconds.
     wake: Option<i64>,
     /// It failed: not asked before then, unless a mod wants something.
-    hold: Option<(Instant, Duration)>,
+    pub(super) hold: Option<(Instant, Duration)>,
 }
 
 /// A window, and the mod in it: itself, or a copy of it (`brief#shown`).
@@ -91,7 +91,7 @@ impl Drop for Jobs {
     }
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| {
         i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
@@ -380,11 +380,37 @@ impl Jobs {
         Ok(news)
     }
 
+    /// Whether the service failed, and is not to be asked yet. Once the wait is
+    /// over, what it was not told is told, though no job may be due for long.
+    /// No wait stays behind: the app would be woken for it over and over.
+    fn waits(&mut self, host: &Handle) -> bool {
+        let Some((until, _)) = self.known.hold else {
+            return false;
+        };
+        if until > Instant::now() {
+            return true;
+        }
+        if !self.known.told {
+            if let Err(problem) = self.tell() {
+                self.failed(&problem);
+                return true;
+            }
+            self.known.hold = None;
+            self.show(host);
+            return false;
+        }
+        // With a run due, it is asked next: if that fails too, the wait grows.
+        if self.known.wake.is_none_or(|wake| wake > now()) {
+            self.known.hold = None;
+        }
+        false
+    }
+
     /// Hands each run that is due to its plugin's mod, in one window: to the
     /// copy that asked for it, else the mod itself in the app's first. The app
     /// sees that it is still that plugin's.
     fn give(&mut self, host: &Handle) {
-        if (self.known.hold).is_some_and(|(until, _)| until > Instant::now()) {
+        if self.waits(host) {
             return;
         }
         let due = self.known.wake.is_some_and(|wake| wake <= now());
