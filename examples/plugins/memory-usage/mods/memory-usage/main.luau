@@ -99,7 +99,7 @@ return mod<<State>> {
 	region = "status-right",
 	title = "Memory Usage",
 	order = 60,
-	subscribe = { "simple/chats" },
+	subscribe = { "simple/chats", "provider/footprint" },
 
 	styles = {
 		[".memory-usage"] = { padding = { 2, 6 }, gap = 5, radius = 6, color = "muted-foreground" },
@@ -117,6 +117,12 @@ return mod<<State>> {
 	update = function(state, msg)
 		if type(msg) == "table" and msg.topic == "simple/chats" then
 			state.titles = (msg.value and msg.value.titles) or {}
+			return
+		elseif type(msg) == "table" and msg.topic == "provider/footprint" then
+			-- Another window opened, or closed its sheet, while this one shows.
+			if state.open and msg.value and msg.value.watching == false then
+				return state, { send "provider:footprint" "watch" }
+			end
 			return
 		elseif msg ~= "toggle" and msg ~= "close" then
 			return

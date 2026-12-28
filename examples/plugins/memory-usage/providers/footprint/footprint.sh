@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Prints the memory this app uses as one JSON line (types.luau):
-#   { "available", "reason"?, "total", "app", "helpers", "helper_count",
+#   { "available", "reason"?, "watching", "total", "app", "helpers", "helper_count",
 #     "chats": [ { "cwd", "memory", "processes" } ] }
 # in whole megabytes: every 30 seconds, and then only when the total moved by
 # 2% or a chat came or went; every 2 once a mod says "watch", until "rest".
+# `watching` says which, so that one window whose sheet is open can ask again
+# after another said "rest".
 # Exits when the app closes its stdin.
 #
 # A chat's program leaves the app's process tree when the app quits (it goes
@@ -19,9 +21,10 @@ SAVED=${XDG_STATE_HOME:-$HOME/.local/state}/moonframe/chat/${MOONFRAME_PROFILE:-
 
 # Prints "TOTAL CHATS JSON".
 look() {
-    local ids
+    local ids watching
     ids=$(grep -o '"pid":[0-9][0-9]*' "$SAVED" 2>/dev/null | tr -dc '0-9\n' | tr '\n' ' ')
-    LC_ALL=C ps -axwwo pid=,ppid=,rss=,args= 2>/dev/null | LC_ALL=C awk -v app="$APP" -v self="$$" -v ids="$ids" '
+    [ "$every" = "$WATCH" ] && watching=true || watching=false
+    LC_ALL=C ps -axwwo pid=,ppid=,rss=,args= 2>/dev/null | LC_ALL=C awk -v app="$APP" -v self="$$" -v ids="$ids" -v watching="$watching" '
         function mb(kb) { return int(kb / 1024 + 0.5) }
         # By hand: awks differ on backslashes in what `gsub` puts in.
         function quoted(text,    out, i, letter) {
@@ -44,7 +47,9 @@ look() {
             at = index($0, " --headless --cwd ")
             if (!at) next
             folder = substr($0, at + 18)
-            if (end = index(folder, " --")) folder = substr(folder, 1, end - 1)
+            # What the `chat` provider always gives after the folder, whose
+            # name may hold a ` --` of its own.
+            if (match(folder, / --(choose|load|mcp-server) /)) folder = substr(folder, 1, RSTART - 1)
             cwd[pid] = folder
             order[++chats] = pid
         }
@@ -71,13 +76,14 @@ look() {
                 total += mb(memory[pid])
                 out = out (i > 1 ? "," : "") sprintf("{\"cwd\":%s,\"memory\":%d,\"processes\":%d}", quoted(cwd[pid]), mb(memory[pid]), processes[pid])
             }
-            printf "%d %d {\"available\":true,\"total\":%d,\"app\":%d,\"helpers\":%d,\"helper_count\":%d,\"chats\":[%s]}\n", total, chats, total, own, helpers, processes[app] - 1, out
+            printf "%d %d {\"available\":true,\"watching\":%s,\"total\":%d,\"app\":%d,\"helpers\":%d,\"helper_count\":%d,\"chats\":[%s]}\n", total, chats, watching, total, own, helpers, processes[app] - 1, out
         }'
 }
 
 every=$REST
 last=
 last_total=0
+last_every=
 last_chats=0
 publish() {
     local total chats json moved
@@ -89,12 +95,12 @@ EOF
         json='{"available":false,"reason":"The running programs cannot be listed here","chats":[]}'
     fi
     [ "$json" = "$last" ] && return
-    if [ "$every" = "$REST" ] && [ "$last_total" -gt 0 ] && [ "$chats" = "$last_chats" ]; then
+    if [ "$every" = "$REST" ] && [ "$every" = "$last_every" ] && [ "$last_total" -gt 0 ] && [ "$chats" = "$last_chats" ]; then
         moved=$((total - last_total))
         [ $((${moved#-} * 50)) -lt "$last_total" ] && return
     fi
     printf '%s\n' "$json"
-    last=$json last_total=$total last_chats=$chats
+    last=$json last_every=$every last_total=$total last_chats=$chats
 }
 
 while true; do

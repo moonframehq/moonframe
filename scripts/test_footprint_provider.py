@@ -45,22 +45,23 @@ class FootprintProviderTest(unittest.TestCase):
             (900010, app, 5 * MB, "/usr/bin/sheprd-acp --headless --cwd /home/a\\work b/\"w\" --choose claude"),
             (900011, 900010, 200 * MB, "claude -p"),
             (900012, 900011, 50 * MB, "node server.js --headless --cwd /elsewhere"),
-            (900020, 1, 6 * MB, "/usr/bin/sheprd-acp --headless --cwd /w/2"),
+            (900020, 1, 6 * MB, "/usr/bin/sheprd-acp --headless --cwd /w/2 -- old --mcp-server {} --load abc claude"),
             # Another app's chat, and a number since given to another program.
             (900030, 1, 900 * MB, "/usr/bin/sheprd-acp --headless --cwd /w/3 --choose claude"),
             (900040, 1, 900 * MB, "/usr/bin/firefox"),
         ], pids=(900010, 900020, 900040, 900050))
         self.assertEqual(published, [{
-            "available": True, "total": 585, "app": 300, "helpers": 24, "helper_count": 2,
+            "available": True, "watching": False, "total": 585, "app": 300, "helpers": 24, "helper_count": 2,
             "chats": [
                 {"cwd": '/home/a\\work b/"w"', "memory": 255, "processes": 3},
-                {"cwd": "/w/2", "memory": 6, "processes": 1},
+                {"cwd": "/w/2 -- old", "memory": 6, "processes": 1},
             ],
         }])
 
     def test_leaves_itself_out(self):
         published = self.run_provider(messages=("watch", "rest"))
         self.assertTrue(published[0]["available"])
+        self.assertEqual([one["watching"] for one in published], [False, True, False])
         self.assertGreater(published[0]["app"], 0)
         for one in published:
             self.assertEqual((one["helper_count"], one["helpers"], one["chats"]), (0, 0, []))

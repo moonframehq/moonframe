@@ -11,6 +11,8 @@ export type Chat = {
 export type Published = {
 	available: boolean,
 	reason: string?,
+	-- Whether it looks often (see `Message`).
+	watching: boolean?,
 	-- The sum of the others.
 	total: number?,
 	-- The app's own process.
@@ -21,5 +23,7 @@ export type Published = {
 	chats: { Chat },
 }
 
--- "watch" looks often, while the figures are read; "rest" seldom.
+-- "watch" looks often, while the figures are read; "rest" seldom. All
+-- windows share it: one that still shows the figures says "watch" again once
+-- `watching` is false.
 export type Message = "watch" | "rest"

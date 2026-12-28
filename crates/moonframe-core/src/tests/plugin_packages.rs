@@ -398,6 +398,14 @@ fn memory_usage_shows_the_total_and_what_it_is_made_of() {
          | Untitled chat | 900 MB | Trip to Lisbon | 200 MB | Ready for a new chat | 60 MB \
          | Finding ideas for Home | 40 MB"
     );
+    // Another window said "rest": this one, still open, asks again.
+    let resting = json!({
+        "available": true, "watching": false, "total": 300, "app": 300, "helpers": 0,
+        "helper_count": 0, "chats": [],
+    });
+    host(&mut ws, "footprint", resting.clone());
+    assert_eq!(looks(&mut ws), [data(json!("watch"))]);
+
     // Two in one project: neither takes the other's name.
     host(
         &mut ws,
@@ -419,6 +427,8 @@ fn memory_usage_shows_the_total_and_what_it_is_made_of() {
     );
     tell(&mut ws, "memory-usage", "memory-usage", json!("close"));
     assert_eq!(looks(&mut ws), [data(json!("rest"))]);
+    host(&mut ws, "footprint", resting);
+    assert_eq!(looks(&mut ws), [], "closed, it asks for nothing");
 
     host(
         &mut ws,
