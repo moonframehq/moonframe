@@ -537,10 +537,16 @@ fn a_service_with_an_app_of_the_users_own_is_added_then_signed_in_to() {
     assert!(ws.take_outbox().is_empty(), "there is no client ID yet");
     let typed = Data::map([("msg", "client".into()), ("value", " my-app ".into())]);
     ws.send(&form, &form, typed);
-    ws.send(&form, &form, "connect".into());
-    let out = ws.take_outbox();
     let add = Data::map([("service", "x".into()), ("client_id", "my-app".into())]);
-    assert_eq!(out.first().unwrap().2.get("add"), Some(&add));
+    // Enter in the field, then the button once that one failed.
+    let enter = Data::map([("msg", "connect".into()), ("value", " my-app ".into())]);
+    for press in [enter, "connect".into()] {
+        ws.send(&form, &form, press);
+        let out = ws.take_outbox();
+        assert_eq!(out.first().unwrap().2.get("add"), Some(&add));
+        let failed = Data::map([("reply", "connect".into()), ("ok", false.into())]);
+        ws.send("provider:mcp", PAGE, failed);
+    }
     let added = Data::map([
         ("reply", "connect".into()),
         ("ok", true.into()),

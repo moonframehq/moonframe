@@ -40,7 +40,8 @@ return component {
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
-		if msg == "connect" then
+		-- The button sends the word, Enter in the field a message of that name.
+		if msg == "connect" or (type(msg) == "table" and msg.msg == "connect") then
 			local client = trimmed(state.client)
 			if client == "" or props.busy then
 				return nil, nil
