@@ -599,20 +599,8 @@ impl PluginsWindow {
                     })
             })
             .when(!asks.is_empty(), |card| {
-                card.child(
-                    div()
-                        .id("plugins-asks")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .rounded(theme.radius)
-                        .bg(theme.muted)
-                        .text_sm()
-                        .children(asks.iter().map(|line| div().child(line.clone()))),
-                )
+                let rows = asks::rows(asks, theme);
+                card.child(asks::boxed(rows, &self.asks_scroll, theme))
             })
             .child(
                 div()

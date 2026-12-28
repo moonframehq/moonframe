@@ -113,16 +113,37 @@ impl Session {
         while !call.is_finished() {
             assert!(Instant::now() < deadline, "no answer");
             cx.run_until_parked();
-            if cx.has_pending_prompt() {
+            if self.asks(cx) {
                 asked = true;
                 if let Some(meanwhile) = self.meanwhile.take() {
                     meanwhile();
                 }
-                cx.simulate_prompt_answer(press);
+                self.press(cx, press);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         (call.join().unwrap(), asked)
+    }
+
+    /// Whether the app's own dialog is up, over what mods draw.
+    fn asks(&self, cx: &mut TestAppContext) -> bool {
+        assert!(!cx.has_pending_prompt(), "a system dialog");
+        let window = cx.windows()[0];
+        window
+            .update(cx, |_, window, _| window.has_active_prompt())
+            .unwrap()
+    }
+
+    /// Clicks the dialog's button that says `press`.
+    fn press(&self, cx: &mut TestAppContext, press: &str) {
+        let id = match press {
+            "Yes" => "agent-asks-yes",
+            _ => "agent-asks-no",
+        };
+        let mut cx = VisualTestContext::from_window(cx.windows()[0], cx);
+        cx.run_until_parked();
+        let at = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(at, gpui_kit::Modifiers::default());
     }
 
     fn run(&self, cx: &mut TestAppContext, command: &str, press: &str) -> (Value, bool) {
@@ -407,4 +428,55 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
         assert!(error.contains("providers/mine") && !asked, "{told}");
     }
     assert!(session.runs(cx));
+}
+
+/// The user may be typing as the question comes up: Enter alone agrees to
+/// nothing, and what is behind it hears no key.
+#[gpui_kit::test]
+fn typing_as_a_question_comes_up_never_says_yes(cx: &mut TestAppContext) {
+    let session = start(ALLOWS, cx);
+    let manifest = "[plugin]\npermissions = ['chats.start', 'chats.keep']\n";
+    fs::write(
+        session._dirs[2].path().join("threads/moonframe.toml"),
+        manifest,
+    )
+    .unwrap();
+    session.run(cx, "turn_off", "Yes");
+    for (keys, on) in [("enter enter x escape", false), ("tab tab enter", true)] {
+        let windows = session.windows.clone();
+        let args = json!({ "mod": "app:plugins", "command": "turn_on", "value": "threads" });
+        let line = json!({ "tool": "run", "args": args }).to_string();
+        let call = {
+            let line = line.clone();
+            move || answer_to(&windows, "plugins-test".to_owned(), &line)
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let told = 'asked: loop {
+            let call = std::thread::spawn(call.clone());
+            while !call.is_finished() {
+                assert!(Instant::now() < deadline, "no answer");
+                cx.run_until_parked();
+                if session.asks(cx) {
+                    let window = cx.windows()[0];
+                    // What a key says is drawn before the next is heard.
+                    for key in keys.split(' ') {
+                        assert!(session.asks(cx), "{key} came too late");
+                        cx.simulate_keystrokes(window, key);
+                        cx.run_until_parked();
+                    }
+                    while !call.is_finished() {
+                        assert!(Instant::now() < deadline, "{keys} gave no answer");
+                        cx.run_until_parked();
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    break 'asked call.join().unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // Another test has the one question, or was just told no.
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(told["text"].is_string(), on, "{keys}: {told}");
+        assert_eq!(session.runs(cx), on, "{keys}");
+    }
 }

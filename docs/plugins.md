@@ -190,6 +190,10 @@ said in them, unless you allow it as you install it:
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 
+The question lists each with an icon, a short name and these words, whether you
+install the plugin or an agent in a chat asks to turn it on. Enter alone never
+agrees to an agent's: click, or pick a button with Tab first.
+
 An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
 `~/.config/moonframe` (`profiles/simple` for Simple). It counts at once.

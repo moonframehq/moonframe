@@ -7,9 +7,7 @@
 //! main thread.
 
 use {
-    super::{
-        App, Contents, DRAWN, List, beside, contents::Asking, printable, source::package_name,
-    },
+    super::{App, List, beside, contents::Asking, printable, source::package_name},
     moonframe_core::Miniature,
     serde::{Deserialize, Deserializer},
     std::{
@@ -21,6 +19,7 @@ use {
 };
 
 // keep-sorted start
+mod ask;
 mod bundled;
 mod icon;
 mod loaded;
@@ -32,6 +31,7 @@ mod rules;
 
 pub(crate) use on::{layers, named, turn};
 pub use {
+    ask::Ask,
     bundled::bundled,
     icon::OwnIcon,
     loaded::{Loaded, Print, Source, Stamp},
@@ -39,7 +39,7 @@ pub use {
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
 };
-pub(super) use {bundled::refresh, on::id as shipped_id};
+pub(super) use {ask::asks, bundled::refresh, on::id as shipped_id};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";
@@ -365,7 +365,7 @@ pub fn install_with(
     own: &Path,
     shipped: &[PathBuf],
     listing: &Listing,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
     if let Some(folder) = &listing.bundled {
@@ -383,7 +383,7 @@ pub fn install_address_with(
     own: &Path,
     shipped: &[PathBuf],
     address: &str,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
     install_from(own, shipped, address, true, ask, meets)
@@ -394,7 +394,7 @@ fn install_from(
     shipped: &[PathBuf],
     source: &str,
     always: bool,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
@@ -420,48 +420,6 @@ fn install_from(
 
 /// The problem [`install`] gives when `ask` answered no.
 pub const DECLINED: &str = "declined";
-
-/// What `contents` asks to do, a line each, safe to show.
-pub(super) fn asks(contents: &Contents, writers: &[String]) -> Vec<String> {
-    let (runs, replaces) = contents.privileged(writers);
-    // In words of their own, first: they are what most plugins that ask for
-    // anything ask for.
-    let permissions = contents.parts().flat_map(|(from, part)| {
-        part.permissions.iter().map(move |(_, what)| match from {
-            Some(from) => format!("{}: {what}", printable(from)),
-            None => what.clone(),
-        })
-    });
-    let capabilities = contents.parts().flat_map(|(_, part)| {
-        part.asks.iter().flat_map(|(provider, asks)| {
-            asks.iter()
-                .map(move |(_, what)| format!("{}: {}", printable(provider), printable(what)))
-        })
-    });
-    permissions
-        .chain(runs)
-        .chain(replaces.into_iter().map(|name| {
-            if let Some(name) = name.strip_prefix(DRAWN) {
-                return format!(
-                    "components/{name}: takes the place of a component the app draws, and can do \
-                     all the app itself can, such as use the accounts you signed in to"
-                );
-            }
-            if name.starts_with("components/") {
-                let what = match name.as_str() {
-                    "components/feed-reader" => "follow feeds for you, at any web address",
-                    _ => "know where you are",
-                };
-                return format!("{name}: takes the place of a component the app trusts to {what}");
-            }
-            format!(
-                "{name}: takes the place of a mod the app trusts to start agents, save files, \
-                 commit and push, read sign-ins, or know where you are"
-            )
-        }))
-        .chain(capabilities)
-        .collect()
-}
 
 /// Uninstalls the package `id` from `own`; a linked folder stays as it is.
 pub fn remove(own: &Path, id: &str) -> Result<(), String> {
@@ -494,7 +452,7 @@ pub(super) fn install(
     own: &Path,
     shipped: &[PathBuf],
     listing: &Listing,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
 ) -> Result<(), String> {
     install_with(own, shipped, listing, ask, &ANY)
 }
@@ -505,7 +463,7 @@ pub(super) fn install_address(
     own: &Path,
     shipped: &[PathBuf],
     address: &str,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
 ) -> Result<(), String> {
     install_address_with(own, shipped, address, ask, &ANY)
 }
