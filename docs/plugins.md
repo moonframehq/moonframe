@@ -27,7 +27,8 @@ app you are in.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the
-  app always asks first.
+  app always asks first. The address of a
+  [plugin repository](#plugin-repositories) adds all it lists.
 - The app changes as soon as a plugin does; nothing restarts.
 - A newer version shows what is new and an **Update** button. See
   [Newer versions](#newer-versions).
@@ -61,10 +62,102 @@ the reviewed list. A run from source looks only when you open **Plugins…**.
   not put in place by itself again.
 - One added from Git is never looked at by itself. Use **Check for Update** in
   its **…** menu. Nobody reviewed the new version either, so the app always asks.
+- One from a [plugin repository](#plugin-repositories) is updated by
+  `moonframe mod update`, not from here.
 - A linked folder is yours, and always current.
 
 A plugin installed by a Moonframe without this counts as changed until its first
 **Update**: the app can't tell whether it was.
+
+## Plugin repositories
+
+A plugin repository is one git repository, public or private, that holds
+several plugins: a team's own, say. Add it with **Add from Git…** and its
+plugins are listed under its name, each to install on its own. Adding it runs
+nothing.
+
+- For a private one, git on your computer must be able to fetch it. With SSH
+  keys, use its SSH address, `git@github.com:acme/plugins.git`.
+- Nobody reviewed these plugins, so installing one always asks, listing what it
+  reaches outside the app.
+- The list is fetched again as you open Plugins, if it is over ten minutes old,
+  or with **Check for New Plugins** in the repository's **…** menu.
+- **Remove Repository…** leaves the plugins you installed, which then get no
+  updates.
+- `moonframe mod update` puts newer versions in place, only of the plugins
+  whose own folder changed, and leaves one whose installed files you or an agent
+  changed. To update from the window, remove the plugin and install it again.
+
+Each app keeps its own list. From a terminal, for Simple:
+
+```sh
+moonframe --profile simple mod install acme/plugins     # adds the repository
+moonframe --profile simple mod install clock            # installs one of its plugins
+moonframe --profile simple mod repositories             # what is added, and what each lists
+moonframe --profile simple mod repositories remove github.com/acme/plugins
+```
+
+### Making one
+
+Put each plugin in a folder of its own, up to four deep, with a `moonframe.toml`
+that has a `[plugin]`, and push. That is all: the app finds them. The root itself
+must not be a plugin, and as only its own folder is installed, a plugin can't use
+files outside it, such as a shared crate.
+
+For a large repository, add `moonframe-plugins.json` at the root, an index as
+a package manager's: the app reads it in place of looking through the folders.
+It also names the repository, says which apps it is for, and carries icons drawn
+from the plugins' views. With it, only the plugins it lists are shown:
+
+```
+moonframe-plugins.json
+clock/moonframe.toml
+clock/mods/clock/main.luau
+tools/tally/main.luau
+```
+
+```json
+{
+  "name": "Acme",
+  "apps": ["simple"],
+  "plugins": [
+    { "folder": "clock", "title": "Clock", "description": "The time in the status bar" },
+    { "folder": "tools/tally", "access": "Runs a small shell script as you" }
+  ]
+}
+```
+
+| Field | Holds |
+|---|---|
+| `name` | what the repository is called in the app, up to 40 characters; its address says it if left out |
+| `apps` | the apps its plugins are for, such as `simple`; every app if left out |
+| `plugins` | the plugins, each with the fields below |
+| `folder` | where the plugin is, the only field it needs. The folder's own name is the plugin's: `a-z`, `0-9`, `-` and `_`, and no two alike |
+| `title`, `description`, `access`, `icon`, `miniature` | as in [the reviewed list](#getting-yours-listed) |
+| `apps` in a plugin | the apps for that one, in place of the repository's |
+
+Rather than write it by hand, run this in the repository. It finds the plugins
+and takes `title`, `description` and `access` from the `[plugin]` of each one's
+`moonframe.toml`, and its icon from its files or its view. What you wrote for
+the other fields stays:
+
+```sh
+moonframe --profile simple mod index
+moonframe --profile simple mod index --check   # for CI: fails if it is out of date
+```
+
+Commit the file and push. An entry that can't be read is left
+out of the list, not the others.
+
+### Why it is fast
+
+The app clones the repository one commit deep and without its files. To show the
+plugins it reads the index alone, or without one, each plugin's `moonframe.toml`
+and icon, fetched together. A plugin's other files come as you install it. The size of the repository and its history don't matter, as
+long as its host supports partial clones, as GitHub and GitLab do; from another
+it fetches the files of the last commit. The clone and the list are kept in
+`~/.cache/moonframe/plugin-repositories`, so the list shows at once, also
+offline.
 
 ## Asking an agent
 

@@ -159,7 +159,9 @@ impl PluginsWindow {
         // The others say by themselves when there is one. One added by its
         // address follows that, also where the list has it.
         let by_address = self.updates.versions.by_address.contains(&plugin.id);
-        let fetches = !plugin.link && (by_address || self.listing(plugin).is_none());
+        let fetches = !plugin.link
+            && crate::packages::repositories::repository_of(&plugin.id).is_none()
+            && (by_address || self.listing(plugin).is_none());
         let item =
             move |selector: &'static str,
                   label: String,

@@ -14,7 +14,7 @@ use {
         super::{
             App, Contents, DIR, Entry, List, consent,
             git::{checkout, git, head},
-            manifest, replaced,
+            manifest, replaced, repositories,
             source::package_name,
             writers_over,
         },
@@ -102,6 +102,10 @@ pub fn versions(own: &Path, listings: &[Listing]) -> Result<Versions, String> {
         let version = version_of(&folder);
         if let Some(version) = &version {
             found.here.insert(id.clone(), version.clone());
+        }
+        // Those of a plugin repository have an updater of their own.
+        if repositories::holds(id) {
+            continue;
         }
         if !entry.bundled && !follows_list(entry, record.of(id)) {
             found.by_address.insert(id.clone());
@@ -280,6 +284,10 @@ pub fn update_address(
         let change = Change::of(own, shipped, &list, id)?;
         if change.entry.bundled {
             return Err("it comes with the app".to_owned());
+        }
+        // Its address is that of all the plugins there.
+        if repositories::holds(id) {
+            return Err("`moonframe mod update` updates it, with its repository".to_owned());
         }
         let incoming = Incoming::new(own)?;
         let entry = &change.entry;

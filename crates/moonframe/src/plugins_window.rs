@@ -35,6 +35,7 @@ use {
 // keep-sorted start
 pub(crate) mod asks;
 mod page;
+mod repositories;
 mod rivals;
 mod source;
 mod space;
@@ -75,6 +76,10 @@ enum Question {
         title: String,
         link: bool,
     },
+    RemoveRepository {
+        id: String,
+        name: String,
+    },
 }
 
 /// A plugin being changed.
@@ -101,6 +106,8 @@ pub(crate) struct PluginsWindow {
     own: Option<PathBuf>,
     /// Optional plugins shipped with this app, read from disk.
     bundled: Vec<Listing>,
+    /// The repositories of plugins the user added.
+    repositories: repositories::Repositories,
     listed: Listed,
     installed: Vec<Plugin>,
     /// Whether that was read once. Nothing changes before: a read started
@@ -239,6 +246,7 @@ impl PluginsWindow {
             folders,
             list,
             bundled: Vec::new(),
+            repositories: repositories::Repositories::default(),
             listed: Listed::Loading,
             installed: Vec::new(),
             read: false,
@@ -272,6 +280,7 @@ impl PluginsWindow {
             }),
         );
         this.read_bundled(cx);
+        this.read_repositories(cx);
         this.load(cx);
         this.read_installed(cx);
         this
@@ -378,7 +387,8 @@ impl PluginsWindow {
     fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
         let title = listing.title.clone();
         let folders = self.folders.clone();
-        self.change(listing.id(), title, None, cx, move |own, asked| {
+        let unreviewed = listing.unreviewed().map(str::to_owned);
+        self.change(listing.id(), title, unreviewed, cx, move |own, asked| {
             let may = |asks| wait_for_answer(asked, asks);
             rivals::settle_first(own, &folders, asked, |meets| {
                 plugins::install_with(own, &folders.shipped(), &listing, &may, meets)
@@ -397,7 +407,8 @@ impl PluginsWindow {
         cx.notify();
     }
 
-    /// Installs from the repository typed, or says why it is not one.
+    /// Installs from the repository typed, or adds it if it lists plugins, or
+    /// says why it is not one.
     fn add(&mut self, cx: &mut Context<Self>) {
         let address = self.address.read(cx).value().trim().to_owned();
         let id = match crate::packages::source_id(&address) {
@@ -411,6 +422,9 @@ impl PluginsWindow {
         let name = id.rsplit('/').next().unwrap_or(&id).to_owned();
         let folders = self.folders.clone();
         self.change(id, name, Some(address.clone()), cx, move |own, asked| {
+            if repositories::add(own, &folders, &address)? {
+                return Ok(());
+            }
             let may = |asks| wait_for_answer(asked, asks);
             rivals::settle_first(own, &folders, asked, |meets| {
                 plugins::install_address_with(own, &folders.shipped(), &address, &may, meets)
@@ -514,6 +528,7 @@ impl PluginsWindow {
                     this.read_installed(cx);
                 }
                 this.question = None;
+                this.read_repositories(cx);
                 if let Ok(installed) = installed {
                     this.show_installed(installed, cx);
                 }
@@ -542,6 +557,9 @@ impl PluginsWindow {
             },
             Some(Question::Add) if yes => self.add(cx),
             Some(Question::Remove { id, title, .. }) if yes => self.remove(id, title, cx),
+            Some(Question::RemoveRepository { id, name }) if yes => {
+                self.remove_repository(id, name, cx);
+            },
             _ => {},
         }
         cx.notify();
@@ -596,6 +614,9 @@ impl PluginsWindow {
             .iter()
             .find(|listing| listing.id().eq_ignore_ascii_case(id))
         {
+            return Some(listing);
+        }
+        if let Some(listing) = self.repositories.listing(id) {
             return Some(listing);
         }
         let Listed::Ready(listed) = &self.listed else {

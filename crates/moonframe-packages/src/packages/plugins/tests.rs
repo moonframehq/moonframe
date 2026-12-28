@@ -265,7 +265,7 @@ fn what_the_app_requires_stays() {
     write(&app, "kit/mods/kit/main.luau", MOD);
     let extra = dir.path().join("extra");
     write(&extra, "mods/extra/main.luau", MOD);
-    let yes = |_: &crate::packages::Contents| Ok(());
+    let yes = |_: &Contents| Ok(());
     link(&own, app.to_str().unwrap(), &yes).unwrap();
     link_shipped(&own, app.join("kit").to_str().unwrap(), &yes).unwrap();
     link(&own, extra.to_str().unwrap(), &yes).unwrap();
