@@ -305,7 +305,7 @@ impl Env {
             })
             .find(|name| self.vars.iter().all(|var| var.name != *name))
             .ok_or("no name is free")?;
-        let before = self.vars.clone();
+        let (before, unsaved) = (self.vars.clone(), self.unsaved.clone());
         let dir = self.keys.as_ref().ok_or("this app keeps no files")?;
         let (path, public) = ssh::generate(dir)?;
         let added = path
@@ -317,9 +317,23 @@ impl Env {
                     let hosts = Vec::new();
                     var.ssh = Some(SshKey { public, hosts });
                 }
-                self.commit(before).map(|()| id)
+                self.commit(before.clone()).map(|()| id)
             });
+        // One the next launch would not know must never reach a host: the
+        // user would have put it there for nothing.
+        let added = match (added, self.unsaved.take()) {
+            (Ok(_), Some(error)) => {
+                self.vars = before;
+                share(self.owner, &self.vars);
+                Err(format!(
+                    "no key was made, as the app can't save it: {error}. Tell the user, and ask again once that is mended"
+                ))
+            },
+            (added, _) => added,
+        };
+        // As it was before: that is still what is not saved.
         if added.is_err() {
+            self.unsaved = unsaved;
             ssh::remove(&path);
         }
         added

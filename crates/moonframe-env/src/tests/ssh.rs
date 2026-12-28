@@ -1,9 +1,21 @@
 //! The SSH keys made for agents. They run the system's `ssh-keygen`.
 use {
-    crate::{Scope, SshKey, Var, agents::Asked, closest, provider::Env, ssh},
-    secrecy::ExposeSecret as _,
+    crate::{
+        Scope, SshKey, Var,
+        agents::Asked,
+        closest,
+        provider::{Env, Keep},
+        ssh,
+    },
+    secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
-    std::path::{Path, PathBuf},
+    std::{
+        path::{Path, PathBuf},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+    },
 };
 
 /// A provider whose keys go to a folder of the test's own.
@@ -14,10 +26,14 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        Self::kept(name, None)
+    }
+
+    fn kept(name: &str, keep: Option<Box<dyn Keep>>) -> Self {
         let root =
             std::env::temp_dir().join(format!("moonframe-ssh-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let mut env = Env::new(None);
+        let mut env = Env::new(keep);
         env.keys = Some(root.join("ssh"));
         Self { env, root }
     }
@@ -153,4 +169,34 @@ fn a_change_keeps_the_key_and_a_variable_of_its_name_stays_the_users() {
 fn the_tool_names_what_its_list_holds() {
     let bare = moonframe_providers::mcp::bare_lists(&crate::agents::tools());
     assert!(bare.is_empty(), "{bare:?}");
+}
+
+/// A keyring that refuses what it is given while it is set.
+struct Refuses(Arc<AtomicBool>);
+
+impl Keep for Refuses {
+    fn load(&self) -> Result<Option<SecretString>, String> {
+        Ok(None)
+    }
+
+    fn save(&self, _: &SecretString) -> Result<(), String> {
+        if self.0.load(Ordering::Relaxed) {
+            return Err("the keyring refused".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_key_that_cannot_be_saved_is_never_told_of_nor_left_behind() {
+    let refuses = Arc::new(AtomicBool::new(true));
+    let mut own = Fixture::kept("unsaved", Some(Box::new(Refuses(Arc::clone(&refuses)))));
+    let refused = own.ask("claude", &["web1"]).unwrap_err();
+    assert!(refused.contains("the keyring refused") && !refused.contains("ssh-ed25519"));
+    assert_eq!((own.env.vars.len(), own.files()), (0, 0));
+    // Nothing is left to save.
+    assert!(own.env.snapshot().get("unsaved").is_none());
+    refuses.store(false, Ordering::Relaxed);
+    assert!(own.ask("claude", &["web1"]).is_ok());
+    assert_eq!((own.env.vars.len(), own.files()), (1, 2));
 }
