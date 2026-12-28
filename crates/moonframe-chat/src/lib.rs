@@ -882,15 +882,18 @@ impl Chats {
         let fresh = lock(&self.state)
             .chat(id)
             .filter(|chat| chat.fresh && chat.host.is_none())
-            .map(|chat| (PathBuf::from(&chat.cwd), chat.agent.clone()));
-        let Some((cwd, agent)) = fresh else {
+            .map(|chat| {
+                let tool = chat.may_have(moonframe_env::SERVER);
+                (PathBuf::from(&chat.cwd), chat.agent.clone(), tool)
+            });
+        let Some((cwd, agent, tool)) = fresh else {
             return context;
         };
         let told = [
             context,
             moonframe_providers::mcp::words(),
             // The SSH key made for agents, or how to get one.
-            moonframe_env::words(&cwd, &agent),
+            moonframe_env::words(&cwd, &agent, tool),
         ];
         let told: Vec<String> = told.into_iter().flatten().collect();
         (!told.is_empty()).then(|| told.join("\n\n"))

@@ -13,9 +13,12 @@ pub mod stdio;
 
 use {
     serde_json::Value,
-    std::sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
+    std::{
+        path::Path,
+        sync::{
+            Mutex,
+            atomic::{AtomicU64, Ordering},
+        },
     },
 };
 
@@ -148,9 +151,9 @@ pub fn pick(window: &str, picks: &Picks) -> Result<(), String> {
 /// The servers for a chat by `agent`, and those for its own `window`, whose
 /// name `{window}` in the arguments of the others becomes. The
 /// caller names the window from what it started, never from what one asked.
-pub fn for_window(window: Option<&str>, agent: &str, numbered: bool) -> Vec<Value> {
+pub fn for_window(window: Option<&str>, agent: &str, cwd: &Path, numbered: bool) -> Vec<Value> {
     let mut result = offered();
-    fill(&mut result, "", agent, window.unwrap_or_default());
+    fill(&mut result, ("", agent), window.unwrap_or_default(), cwd);
     let windowed = WINDOWED.lock().ok().and_then(|slot| *slot);
     if let (Some(window), Some(list)) = (window, windowed) {
         // One that knows whose it is stands in for the one that does not.
@@ -177,7 +180,7 @@ pub fn for_owner(owner: &str, run: &str, agent: &str) -> Vec<Value> {
 
 /// Offers what `servers` lists, asked again as each session starts (so a
 /// setting changed since is followed), to every session from now on;
-/// `{run}` and `{agent}` in their `args` are filled in per session.
+/// `{run}`, `{agent}` and `{cwd}` in their `args` are filled in per session.
 pub fn offer(servers: fn() -> Vec<Value>) {
     if let Ok(mut offered) = OFFERED.lock() {
         *offered = Some(servers);
@@ -189,7 +192,8 @@ pub fn offer(servers: fn() -> Vec<Value>) {
 /// work it does. `run` is empty for a session the app keeps no run of.
 pub fn servers(run: &str, agent: &str) -> Vec<Value> {
     let mut servers = offered();
-    fill(&mut servers, run, agent, "");
+    // Its folder is the one it starts the server in.
+    fill(&mut servers, (run, agent), "", Path::new("."));
     servers
 }
 
@@ -226,7 +230,8 @@ pub fn bare_lists(schema: &Value) -> Vec<String> {
     found
 }
 
-fn fill(servers: &mut [Value], run: &str, agent: &str, window: &str) {
+fn fill(servers: &mut [Value], (run, agent): (&str, &str), window: &str, cwd: &Path) {
+    let cwd = cwd.to_string_lossy();
     for server in servers {
         if let Some(Value::Array(args)) = server.get_mut("args") {
             for arg in args {
@@ -234,7 +239,8 @@ fn fill(servers: &mut [Value], run: &str, agent: &str, window: &str) {
                     *text = text
                         .replace("{run}", run)
                         .replace("{agent}", agent)
-                        .replace("{window}", window);
+                        .replace("{window}", window)
+                        .replace("{cwd}", &cwd);
                 }
             }
         }
@@ -255,18 +261,18 @@ mod tests {
     fn run_and_agent_are_filled_in_each_server_s_arguments() {
         let mut servers = vec![
             json!({"name": "a", "command": "/bin/a", "args": ["--run", "{run}", "--agent", "{agent}"], "env": []}),
-            json!({"name": "b", "command": "/bin/b", "args": ["x{agent}y"], "env": []}),
+            json!({"name": "b", "command": "/bin/b", "args": ["x{agent}y", "{cwd}"], "env": []}),
         ];
-        fill(&mut servers, "r1", "codex", "");
+        fill(&mut servers, ("r1", "codex"), "", Path::new("/code"));
         assert_eq!(
             servers[0]["args"],
             json!(["--run", "r1", "--agent", "codex"])
         );
-        assert_eq!(servers[1]["args"], json!(["xcodexy"]));
+        assert_eq!(servers[1]["args"], json!(["xcodexy", "/code"]));
         // A session with no run gets an empty one.
         let mut servers =
             vec![json!({"name": "a", "command": "/bin/a", "args": ["{run}"], "env": []})];
-        fill(&mut servers, "", "claude", "window-1");
+        fill(&mut servers, ("", "claude"), "window-1", Path::new("."));
         assert_eq!(servers[0]["args"], json!([""]));
     }
 }

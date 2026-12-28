@@ -130,6 +130,20 @@ impl Env {
         self.next = kept["next"].as_u64().unwrap_or(1).max(highest + 1);
     }
 
+    /// Takes what another run of the app kept since: two profiles may share
+    /// one record, and a change made to an older one would drop the other's,
+    /// a key with it. Not while a change here is not saved.
+    fn refresh(&mut self) {
+        if self.unsaved.is_some() || self.unread.is_some() {
+            return;
+        }
+        let before = self.record();
+        self.load();
+        if self.record() != before {
+            share(self.owner, &self.vars);
+        }
+    }
+
     /// Shares the change for launches, and keeps it.
     fn changed(&mut self) {
         share(self.owner, &self.vars);
@@ -196,6 +210,7 @@ impl Env {
             self.retry();
             return None;
         }
+        self.refresh();
         // What was kept can't be read: a change now would be lost, or
         // would write over it once it can.
         if let Some(unread) = &self.unread {
@@ -216,6 +231,12 @@ impl Env {
                 Ok(id) => json!({ "saved": id }),
                 Err(error) => json!({ "error": error }),
             });
+        }
+        if message["host"].is_object() {
+            return self
+                .settle(&message["host"])
+                .err()
+                .map(|error| json!({ "error": error }));
         }
         if let Some(id) = message["delete"].as_u64() {
             let at = self.vars.iter().position(|var| var.id == id)?;
@@ -248,6 +269,7 @@ impl Env {
     /// What an agent is told of the key made for agents ([`agents`]), made
     /// now if there is none.
     pub(crate) fn key_for(&mut self, asked: &Asked) -> Result<String, String> {
+        self.refresh();
         if let Some(unread) = &self.unread {
             return Err(format!(
                 "the app can't read what it keeps: {unread}. Ask the user to unlock the keyring, then press Try again in Settings, Environment"
@@ -264,7 +286,7 @@ impl Env {
             },
             None => self.make_key()?,
         };
-        self.note(id, worked)?;
+        let noted = self.note(id, worked)?;
         let var = self.vars.iter().find(|var| var.id == id);
         let key = var.and_then(|var| Some((var, var.ssh.as_ref()?)));
         let (var, key) = key.ok_or("the key is gone")?;
@@ -275,11 +297,18 @@ impl Env {
                 var.name
             ));
         }
-        Ok(ssh::told(path, key))
+        let mut told = ssh::told(path, key);
+        if noted {
+            told.push_str(
+                "\n\nNoted. The user confirms it in Settings, Environment before later chats are told.",
+            );
+        }
+        Ok(told)
     }
 
-    /// Notes that the key `id` works on `hosts`.
-    fn note(&mut self, id: u64, hosts: Vec<String>) -> Result<(), String> {
+    /// Notes that an agent says the key `id` works on `hosts`: whether one is
+    /// new.
+    fn note(&mut self, id: u64, hosts: Vec<String>) -> Result<bool, String> {
         let before = self.vars.clone();
         let Some(key) = self
             .vars
@@ -287,11 +316,24 @@ impl Env {
             .find(|var| var.id == id)
             .and_then(|var| var.ssh.as_mut())
         else {
-            return Ok(());
+            return Ok(false);
         };
-        if !key.add(hosts)? {
-            return Ok(());
+        if !key.note(hosts)? {
+            return Ok(false);
         }
+        self.commit(before).map(|()| true)
+    }
+
+    /// Takes what the user says of a host an agent noted.
+    fn settle(&mut self, asked: &Value) -> Result<(), String> {
+        let before = self.vars.clone();
+        let id = asked["id"].as_u64();
+        let key = self.vars.iter_mut().find(|var| Some(var.id) == id);
+        let key = key
+            .and_then(|var| var.ssh.as_mut())
+            .ok_or("the key is gone")?;
+        let host = asked["name"].as_str().unwrap_or_default();
+        key.settle(host, asked["keep"] == true)?;
         self.commit(before)
     }
 
@@ -314,8 +356,11 @@ impl Env {
             .and_then(|value| self.add(name, value, false, Scope::Everywhere))
             .and_then(|id| {
                 if let Some(var) = self.vars.last_mut() {
-                    let hosts = Vec::new();
-                    var.ssh = Some(SshKey { public, hosts });
+                    var.ssh = Some(SshKey {
+                        public,
+                        hosts: Vec::new(),
+                        waiting: Vec::new(),
+                    });
                 }
                 self.commit(before.clone()).map(|()| id)
             });
@@ -380,7 +425,7 @@ impl Env {
                 // Its value stays the file that was made for it.
                 if let Some(ssh) = &mut var.ssh {
                     if !asked["hosts"].is_null() {
-                        ssh.hosts = ssh::hosts(&asked["hosts"])?;
+                        ssh.set(ssh::hosts(&asked["hosts"])?);
                     }
                     var.name = name;
                     var.scope = scope;

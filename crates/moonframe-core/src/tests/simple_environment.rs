@@ -234,16 +234,34 @@ fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
             Data::map([
                 ("public", public.into()),
                 ("hosts", hosts(&["me@web1", "db"])),
+                ("waiting", hosts(&["evil"])),
                 ("path", "/keys/agent".into()),
             ]),
         ),
     ]);
     ws.set_host("env", Data::map([("vars", Data::List(vec![made]))]));
     let shown = lines(&ws);
-    assert!(shown.contains("me@web1, db") && !shown.contains("/keys/agent"));
+    assert!(shown.contains("1 host to confirm") && !shown.contains("/keys/agent"));
     tell(&mut ws, Data::map([("edit", Data::Integer(9))]));
     let shown = lines(&ws);
     assert!(shown.contains(public) && shown.contains("Copy public key"));
+    assert!(shown.contains("evil") && shown.contains("Confirm"));
+    // Hosts not touched are not sent: an agent may have noted one since.
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    assert!(sent[0].get("save").unwrap().get("hosts").is_none());
+    let settle = |keep: bool| {
+        Data::map([
+            ("settle", "evil".into()),
+            ("id", Data::Integer(9)),
+            ("keep", keep.into()),
+        ])
+    };
+    tell(&mut ws, settle(false));
+    let sent = asked(&mut ws);
+    let host = sent[0].get("host").unwrap();
+    assert_eq!(host.get("name"), Some(&"evil".into()));
+    assert_eq!(host.get("keep"), Some(&false.into()));
     tell(&mut ws, field("hosts", "me@web1, db  db2"));
     tell(&mut ws, "save".into());
     let sent = asked(&mut ws);

@@ -25,7 +25,9 @@ type Draft = {
 	agents: { [string]: boolean },
 	-- The SSH key made for agents: it has hosts, and no value to type.
 	ssh: boolean,
-	hosts: string,
+	-- Its hosts as the user typed them; nil until they do, and then not sent:
+	-- they may have changed since the editor opened.
+	hosts: string?,
 }
 
 type State = {
@@ -93,7 +95,6 @@ local function draft_of(var: any?): Draft
 		folder = scope.folder or "",
 		agents = agents,
 		ssh = var ~= nil and var.ssh ~= nil,
-		hosts = if var and var.ssh then table.concat(var.ssh.hosts or {}, ", ") else "",
 	}
 end
 
@@ -149,6 +150,32 @@ local function key_steps(ssh: any): any
 	}
 end
 
+-- The hosts agents say they reached, which other chats are told of only once
+-- the user confirms them.
+local function hosts_waiting(id: number, hosts: { string }): any
+	local rows: { any } = {}
+	for _, host in hosts do
+		table.insert(
+			rows,
+			ui.row {
+				key = `waiting-{host}`,
+				class = "env-key",
+				gap = "small",
+				align = "center",
+				ui.row { grow = true, ui.text { host, truncate = true, class = "env-mono", size = "small" } },
+				ui.button { "Dismiss", small = true, variant = "ghost", msg = { settle = host, id = id, keep = false } },
+				ui.button { "Confirm", small = true, variant = "outline", msg = { settle = host, id = id, keep = true } },
+			}
+		)
+	end
+	return ui.column {
+		key = "waiting",
+		gap = "small",
+		ui.text { "An agent says it logged in here with this key. Confirm only a host of yours: later chats are then told they can use it.", size = "small", tone = "warning", wrap = true },
+		table.unpack(rows),
+	}
+end
+
 local function editor(state: State, props: Props): any
 	local draft = state.draft :: Draft
 	local kept = draft.kept_secret
@@ -170,11 +197,12 @@ local function editor(state: State, props: Props): any
 		class = "env-editor",
 		gap = "small",
 		made and key_steps(made),
+		made and #(made.waiting or {}) > 0 and hosts_waiting(var.id, made.waiting),
 		ui.row {
 			gap = "small",
 			align = "center",
 			ui.input { id = "env-name", value = draft.name, placeholder = "NAME", mono = true, width = 220, change = { field = "name" } },
-			draft.ssh and ui.input { id = "env-hosts", value = draft.hosts, placeholder = "Hosts it works on: deploy@web1, db", mono = true, grow = true, change = { field = "hosts" }, submit = "save" },
+			draft.ssh and ui.input { id = "env-hosts", value = draft.hosts or table.concat((made and made.hosts) or {}, ", "), placeholder = "Hosts it works on: deploy@web1, db", mono = true, grow = true, change = { field = "hosts" }, submit = "save" },
 			not draft.ssh and ui.input {
 				id = if draft.secret then "env-secret" else "env-value",
 				value = typed.value,
@@ -253,7 +281,11 @@ end
 local function row(state: State, var: any): any
 	local shown = var.shown
 	if var.ssh then
-		shown = if #var.ssh.hosts > 0 then table.concat(var.ssh.hosts, ", ") else "Not on a host yet"
+		local waiting = #(var.ssh.waiting or {})
+		shown = if waiting > 0
+			then (if waiting == 1 then "1 host to confirm" else `{waiting} hosts to confirm`)
+			elseif #var.ssh.hosts > 0 then table.concat(var.ssh.hosts, ", ")
+			else "Not on a host yet"
 	end
 	return ui.row {
 		key = `var-{var.id}`,
@@ -363,7 +395,7 @@ return component {
 			vars = {
 				{ id = 1, name = "GITHUB_TOKEN", secret = true, shown = "••••••••Q7aF", scope = { kind = "everywhere" } },
 				{ id = 2, name = "OPENAI_API_KEY", secret = true, shown = "••••••••x2Lm", scope = { kind = "agents", agents = { "codex" } } },
-				{ id = 4, name = "AGENT_SSH_KEY", secret = false, shown = "/home/me/.local/state/simple/agent_ed25519", scope = { kind = "agents", agents = { "claude" } }, ssh = { public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample agents-of-me@laptop", hosts = { "deploy@web1", "db" }, path = "/home/me/.local/state/simple/agent_ed25519" } },
+				{ id = 4, name = "AGENT_SSH_KEY", secret = false, shown = "/home/me/.local/state/simple/agent_ed25519", scope = { kind = "agents", agents = { "claude" } }, ssh = { public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample agents-of-me@laptop", hosts = { "deploy@web1", "db" }, waiting = {}, path = "/home/me/.local/state/simple/agent_ed25519" } },
 				{ id = 3, name = "RUST_LOG", secret = false, shown = "moonframe=debug", scope = { kind = "folder", folder = "~/code/moonframe" } },
 			},
 		},
@@ -399,7 +431,7 @@ return component {
 					draft.hosts = msg.value
 				end
 				state.busy, state.problem = true, nil
-				local key = { id = draft.id, name = draft.name, hosts = hosts_of(draft.hosts), scope = scope_of(draft) }
+				local key = { id = draft.id, name = draft.name, hosts = if draft.hosts then hosts_of(draft.hosts) else nil, scope = scope_of(draft) }
 				return state, { { to = PROVIDER, msg = { save = key } } }
 			end
 			if type(msg) == "table" and msg.value ~= nil then
@@ -428,6 +460,14 @@ return component {
 			state.told = told(msg)
 		elseif msg.asks then
 			state.asks, state.problem, state.waiting = msg.asks, nil, nil
+		elseif msg.settle then
+			local draft = state.draft
+			if msg.keep and draft and draft.hosts then
+				-- What they typed is sent whole: it keeps this one too.
+				draft.hosts = `{draft.hosts}, {msg.settle}`
+			end
+			state.problem = nil
+			return state, { { to = PROVIDER, msg = { host = { id = msg.id, name = msg.settle, keep = msg.keep } } } }
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.delete then

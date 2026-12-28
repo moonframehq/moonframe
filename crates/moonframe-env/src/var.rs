@@ -327,6 +327,13 @@ pub(crate) fn masked(value: &str) -> String {
 }
 
 impl Var {
+    /// Whether programs get the same of it as of `other`.
+    pub(crate) fn gives(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.scope == other.scope
+            && self.value.expose_secret() == other.value.expose_secret()
+    }
+
     pub(crate) fn to_kept(&self) -> Value {
         let mut kept = json!({
             "id": self.id,

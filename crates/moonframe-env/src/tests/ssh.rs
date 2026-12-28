@@ -1,18 +1,20 @@
 //! The SSH keys made for agents. They run the system's `ssh-keygen`.
 use {
     crate::{
-        Scope, SshKey, Var,
-        agents::Asked,
+        SERVER, Scope, Shared, SshKey, Var,
+        agents::{self, Asked, Listens},
         closest,
         provider::{Env, Keep},
-        ssh,
+        ssh, words_of,
     },
+    moonframe_core::Data,
+    moonframe_providers::Handle,
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
     std::{
         path::{Path, PathBuf},
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         },
     },
@@ -97,11 +99,40 @@ fn the_first_to_ask_has_a_key_made_and_later_ones_are_told_of_it() {
 }
 
 #[test]
-fn hosts_that_worked_are_noted_once_and_only_as_hosts() {
+fn a_host_an_agent_notes_waits_for_the_user_and_is_told_to_no_one() {
     let mut own = Fixture::new("hosts");
-    own.ask("claude", &["me@web1"]).unwrap();
-    let told = own.ask("claude", &["me@web1", "db", "::1"]).unwrap();
-    assert!(told.contains("me@web1, db, ::1"));
+    let told = own.ask("claude", &["me@web1", "evil"]).unwrap();
+    assert!(told.contains("Noted."));
+    let later = own.ask("codex", &["me@web1"]).unwrap();
+    assert!(!later.contains("Noted.") && !later.contains("evil") && !later.contains("me@web1"));
+    let var = own.env.vars[0].clone();
+    assert_eq!(key(&var).waiting, ["me@web1", "evil"]);
+    assert!(key(&var).hosts.is_empty());
+    assert_eq!(Var::from_kept(&var.to_kept()).unwrap().ssh, var.ssh);
+    let words = |own: &Fixture| words_of(&own.env.vars, &std::env::temp_dir(), "codex", true);
+    assert!(!words(&own).unwrap().contains("me@web1"));
+
+    let settle = |own: &mut Fixture, name: &str, keep: bool| {
+        own.env
+            .manage(&json!({ "host": { "id": var.id, "name": name, "keep": keep } }))
+    };
+    assert_eq!(settle(&mut own, "me@web1", true), None);
+    assert_eq!(settle(&mut own, "evil", false), None);
+    assert!(settle(&mut own, "never-noted", true).is_some());
+    assert_eq!(key(&own.env.vars[0]).hosts, ["me@web1"]);
+    assert!(key(&own.env.vars[0]).waiting.is_empty());
+    assert!(words(&own).unwrap().contains("Known to work on: me@web1."));
+    // One known already has nothing to confirm; one the user types neither.
+    assert!(!own.ask("claude", &["me@web1"]).unwrap().contains("Noted."));
+    own.ask("claude", &["db"]).unwrap();
+    own.save(json!({ "id": var.id, "name": var.name, "scope": {}, "hosts": ["db"] }));
+    assert_eq!(key(&own.env.vars[0]).hosts, ["db"]);
+    assert!(key(&own.env.vars[0]).waiting.is_empty());
+}
+
+#[test]
+fn only_a_list_of_hosts_is_taken() {
+    let mut own = Fixture::new("list");
     for host in [
         "-oProxyCommand=evil",
         "me@-x",
@@ -112,7 +143,14 @@ fn hosts_that_worked_are_noted_once_and_only_as_hosts() {
     ] {
         assert!(own.ask("claude", &[host]).is_err(), "{host}");
     }
-    assert_eq!(key(&own.env.vars[0]).hosts, ["me@web1", "db", "::1"]);
+    for list in [json!("web1"), json!([42]), json!({ "a": 1 }), json!([null])] {
+        assert!(ssh::hosts(&list).is_err(), "{list}");
+    }
+    assert_eq!(ssh::hosts(&Value::Null).unwrap(), Vec::<String>::new());
+    assert_eq!(ssh::hosts(&json!(["a", " a ", "::1"])).unwrap(), [
+        "a", "::1"
+    ]);
+    assert!(own.env.vars.is_empty());
 }
 
 #[test]
@@ -125,12 +163,15 @@ fn a_key_the_user_gave_to_some_is_not_told_to_others_nor_made_twice() {
     assert!(own.ask("codex", &[]).is_ok());
     let refused = own.ask("claude", &["web1"]).unwrap_err();
     assert!(refused.contains("not for you"), "{refused}");
-    assert!(key(&own.env.vars[0]).hosts.is_empty());
+    assert!(key(&own.env.vars[0]).waiting.is_empty());
     assert_eq!(own.env.vars.len(), 1);
 
     let told = |vars: &[Var], agent: &str| {
         let same = |path: &Path| Some(path.to_owned());
-        ssh::words(&ssh::keys(&closest(vars, None, Some(agent), None, &same)))
+        ssh::words(
+            &ssh::keys(&closest(vars, None, Some(agent), None, &same)),
+            true,
+        )
     };
     let path = own.env.vars[0].value.expose_secret().to_owned();
     assert!(told(&own.env.vars, "codex").unwrap().contains(&path));
@@ -167,7 +208,7 @@ fn a_change_keeps_the_key_and_a_variable_of_its_name_stays_the_users() {
 
 #[test]
 fn the_tool_names_what_its_list_holds() {
-    let bare = moonframe_providers::mcp::bare_lists(&crate::agents::tools());
+    let bare = moonframe_providers::mcp::bare_lists(&agents::tools());
     assert!(bare.is_empty(), "{bare:?}");
 }
 
@@ -199,4 +240,126 @@ fn a_key_that_cannot_be_saved_is_never_told_of_nor_left_behind() {
     refuses.store(false, Ordering::Relaxed);
     assert!(own.ask("claude", &["web1"]).is_ok());
     assert_eq!((own.env.vars.len(), own.files()), (1, 2));
+}
+
+/// One record, as two profiles of an app share.
+#[derive(Clone, Default)]
+struct Record(Arc<Mutex<Option<String>>>);
+
+impl Keep for Record {
+    fn load(&self) -> Result<Option<SecretString>, String> {
+        Ok(self.0.lock().unwrap().clone().map(SecretString::from))
+    }
+
+    fn save(&self, record: &SecretString) -> Result<(), String> {
+        *self.0.lock().unwrap() = Some(record.expose_secret().to_owned());
+        Ok(())
+    }
+}
+
+#[test]
+fn two_profiles_that_share_a_record_share_its_key() {
+    let record = Record::default();
+    let mut one = Fixture::kept("one", Some(Box::new(record.clone())));
+    let mut two = Fixture::kept("two", Some(Box::new(record.clone())));
+    one.env.load();
+    two.env.load();
+    let told = one.ask("claude", &[]).unwrap();
+    assert_eq!(two.ask("claude", &[]).unwrap(), told);
+    assert_eq!(two.files(), 0);
+    // Nor does a variable set in one drop what the other made since.
+    let mut three = Fixture::kept("three", Some(Box::new(record.clone())));
+    three.env.load();
+    one.save(json!({ "name": "ONE", "value": "1", "scope": {} }));
+    three.save(json!({ "name": "THREE", "value": "3", "scope": {} }));
+    two.env.manage(&json!({ "delete": 999 }));
+    let names: Vec<&str> = two.env.vars.iter().map(|var| var.name.as_str()).collect();
+    assert_eq!(names, ["AGENT_SSH_KEY", "ONE", "THREE"]);
+}
+
+#[test]
+fn each_app_answers_its_own_agents() {
+    let provider = Path::new("/app/providers/env");
+    let at = |files: Option<&str>| agents::address(provider, files.map(Path::new));
+    assert_eq!(at(Some("/a")), at(Some("/a")));
+    assert_ne!(at(Some("/a")), at(Some("/b")));
+    assert_ne!(at(Some("/a")), at(None));
+}
+
+#[test]
+fn a_noted_host_leaves_a_chat_started_ahead_good() {
+    let mut own = Fixture::new("ahead");
+    let mut shared = Shared {
+        vars: Arc::from(Vec::new()),
+        generation: 0,
+        owner: 0,
+        pending: true,
+    };
+    // The first read counts, even of none.
+    shared.share(1, &[]);
+    assert_eq!(shared.generation, 1);
+    own.ask("claude", &[]).unwrap();
+    shared.share(1, &own.env.vars);
+    assert_eq!(shared.generation, 2);
+    own.ask("claude", &["web1"]).unwrap();
+    shared.share(1, &own.env.vars);
+    assert_eq!(shared.generation, 2);
+    assert_eq!(key(&shared.vars[0]).waiting, ["web1"]);
+    own.save(json!({ "id": own.env.vars[0].id, "name": "OTHER", "scope": {} }));
+    shared.share(1, &own.env.vars);
+    assert_eq!(shared.generation, 3);
+}
+
+#[test]
+fn a_new_chat_hears_of_the_tool_only_where_it_may_have_it() {
+    let mut own = Fixture::new("words");
+    let words = |own: &Fixture, asks| words_of(&own.env.vars, &std::env::temp_dir(), "codex", asks);
+    assert!(words(&own, true).unwrap().contains(SERVER));
+    assert_eq!(words(&own, false), None);
+    own.ask("claude", &[]).unwrap();
+    assert!(words(&own, true).unwrap().contains(SERVER));
+    let told = words(&own, false).unwrap();
+    assert!(told.contains("agent_ed25519") && !told.contains("ssh_key`"));
+    // Nothing of a key given only to others.
+    let scope = json!({ "kind": "agents", "agents": ["claude"] });
+    own.save(json!({ "id": own.env.vars[0].id, "name": "AGENT_SSH_KEY", "scope": scope }));
+    assert_eq!(words(&own, true), None);
+}
+
+/// From the server an agent starts, over the socket, to the provider.
+#[cfg(unix)]
+#[test]
+fn an_agent_is_answered_through_its_server() {
+    let mut own = Fixture::new("server");
+    std::fs::create_dir_all(&own.root).unwrap();
+    let host = Handle::new("env", &own.root, Data::Nil, Arc::new(|_| {}));
+    let listens = Listens::start(&host).unwrap();
+    let socket = agents::address(&own.root, None);
+    let cwd = own.root.clone();
+    let agent = std::thread::spawn(move || {
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "ssh_key", "arguments": { "hosts": ["web1"] } } });
+        let mut output = Vec::new();
+        agents::serve(
+            &socket,
+            ("codex", &cwd),
+            format!("{call}\n").as_bytes(),
+            &mut output,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    });
+    let ask = listens
+        .asks
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(
+        (ask.asked.agent.as_str(), &ask.asked.cwd),
+        ("codex", &own.root)
+    );
+    ask.tell.send(own.env.key_for(&ask.asked)).unwrap();
+    let told = agent.join().unwrap();
+    assert!(
+        told.contains("ssh-ed25519") && told.contains("Noted."),
+        "{told}"
+    );
 }

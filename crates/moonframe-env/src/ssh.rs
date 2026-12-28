@@ -29,46 +29,81 @@ const MAX_HOST: usize = 255;
 pub struct SshKey {
     /// The line for a host's `authorized_keys`.
     pub public: String,
-    /// Where it works, each as `ssh` takes it: agents note them, and the
-    /// user may change them.
+    /// Where the user says it works, each as `ssh` takes it: chats given the
+    /// key are told of these.
     pub hosts: Vec<String>,
+    /// Where an agent says it works, until the user confirms or dismisses
+    /// it: no other chat hears of one, as an agent may have been tricked.
+    pub waiting: Vec<String>,
 }
 
 impl SshKey {
-    /// Adds the `hosts` it does not name yet: whether there was one.
+    /// Keeps the `hosts` an agent names that it does not know yet, for the
+    /// user to confirm: whether there was one.
     #[cfg(feature = "provider")]
-    pub(crate) fn add(&mut self, hosts: Vec<String>) -> Result<bool, String> {
-        let before = self.hosts.len();
+    pub(crate) fn note(&mut self, hosts: Vec<String>) -> Result<bool, String> {
+        let before = self.waiting.len();
         for host in hosts {
-            if !self.hosts.contains(&host) {
-                self.hosts.push(host);
+            if !self.hosts.contains(&host) && !self.waiting.contains(&host) {
+                self.waiting.push(host);
             }
         }
-        if self.hosts.len() > MAX_HOSTS {
-            self.hosts.truncate(before);
-            return Err(format!("a key names at most {MAX_HOSTS} hosts"));
+        if self.waiting.len() > MAX_HOSTS {
+            self.waiting.truncate(before);
+            return Err(format!(
+                "{MAX_HOSTS} hosts wait for the user already, in Settings, Environment"
+            ));
         }
-        Ok(self.hosts.len() > before)
+        Ok(self.waiting.len() > before)
+    }
+
+    /// What the user says of `host`, which waits: `keep` it, or not.
+    #[cfg(feature = "provider")]
+    pub(crate) fn settle(&mut self, host: &str, keep: bool) -> Result<(), String> {
+        let at = self.waiting.iter().position(|one| one == host);
+        let at = at.ok_or_else(|| format!("{host} no longer waits"))?;
+        if keep && self.hosts.len() >= MAX_HOSTS {
+            return Err(too_many());
+        }
+        let host = self.waiting.remove(at);
+        if keep && !self.hosts.contains(&host) {
+            self.hosts.push(host);
+        }
+        Ok(())
+    }
+
+    /// Takes the `hosts` the user typed; one of them no longer waits.
+    #[cfg(feature = "provider")]
+    pub(crate) fn set(&mut self, hosts: Vec<String>) {
+        self.waiting.retain(|host| !hosts.contains(host));
+        self.hosts = hosts;
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        json!({ "public": self.public, "hosts": self.hosts })
+        json!({ "public": self.public, "hosts": self.hosts, "waiting": self.waiting })
     }
 
     pub(crate) fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
             public: value["public"].as_str()?.to_owned(),
             hosts: hosts(&value["hosts"]).unwrap_or_default(),
+            waiting: hosts(&value["waiting"]).unwrap_or_default(),
         })
     }
 }
 
 /// The hosts of a list, each once. They are written into commands and told
-/// to agents, so only what a login and a host are made of is taken.
+/// to agents, so only what a login and a host are made of is taken. None are
+/// in a null.
 pub(crate) fn hosts(list: &Value) -> Result<Vec<String>, String> {
+    let wrong = || "`hosts` is a list of names, each as host or user@host".to_owned();
+    let list = match list {
+        Value::Null => return Ok(Vec::new()),
+        list => list.as_array().ok_or_else(wrong)?,
+    };
     let mut hosts: Vec<String> = Vec::new();
-    for host in list.as_array().into_iter().flatten() {
-        let host = host.as_str().unwrap_or_default().trim();
+    for host in list {
+        let host = host.as_str().ok_or_else(wrong)?.trim();
         if host.is_empty() || hosts.iter().any(|one| one == host) {
             continue;
         }
@@ -76,9 +111,13 @@ pub(crate) fn hosts(list: &Value) -> Result<Vec<String>, String> {
         hosts.push(host.to_owned());
     }
     if hosts.len() > MAX_HOSTS {
-        return Err(format!("a key names at most {MAX_HOSTS} hosts"));
+        return Err(too_many());
     }
     Ok(hosts)
+}
+
+fn too_many() -> String {
+    format!("a key names at most {MAX_HOSTS} hosts")
 }
 
 fn check_host(host: &str) -> Result<(), String> {
@@ -111,13 +150,13 @@ const CARE: &str = "Never print, copy or send the private key, and do not use th
 
 /// What a new chat is told while there is no key.
 pub(crate) const NONE_YET: &str = "# SSH to the user's hosts\n\
-     When a task needs one of the user's hosts, call the `ssh_key` tool (moonframe-ssh): the app \
-     makes an SSH key for agents, and says how to use it. Do not make one yourself, nor use the \
+     When a task needs one of the user's hosts, call the `ssh_key` tool (moonframe-ssh), if \
+     you have it: the app makes an SSH key for agents, and says how to use it. Do not make one yourself, nor use the \
      user's own keys unless they ask you to.";
 
 /// What an agent given `vars` is told of the keys among them; none without
-/// one whose file is there.
-pub(crate) fn words(vars: &[(&str, &Path, &SshKey)]) -> Option<String> {
+/// one whose file is there. `asks` says it has the `ssh_key` tool.
+pub(crate) fn words(vars: &[(&str, &Path, &SshKey)], asks: bool) -> Option<String> {
     let told: Vec<String> = vars
         .iter()
         .filter(|(_, path, _)| path.is_file())
@@ -132,12 +171,17 @@ pub(crate) fn words(vars: &[(&str, &Path, &SshKey)]) -> Option<String> {
     if told.is_empty() {
         return None;
     }
+    let tool = if asks {
+        " The `ssh_key` tool (moonframe-ssh), if you have it, gives its public half for the user \
+         to add to a host that refuses it; call it with `hosts` once a login to another one works."
+    } else {
+        ""
+    };
     Some(format!(
         "# SSH to the user's hosts\n\
          When a task needs one of them, use the SSH key the app made for agents:\n\
          {}\n\
-         {CONNECT} {CARE} The `ssh_key` tool (moonframe-ssh) gives its public half for the user to \
-         add to a host that refuses it; call it with `hosts` once a login to another one works.",
+         {CONNECT} {CARE}{tool}",
         told.join("\n")
     ))
 }

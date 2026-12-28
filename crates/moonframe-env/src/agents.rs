@@ -1,12 +1,13 @@
 //! `moonframe mcp ssh`: the one tool agents have here, `ssh_key`, which tells
 //! them of the SSH key made for them, makes it when there is none, and notes
-//! the hosts it works on. They change nothing else: a variable says what
+//! the hosts it works on, for the user to confirm. They change nothing else: a variable says what
 //! other programs do, so all others stay the user's to set.
 //!
 //! It asks the app over a socket only the user can open, and is answered on
 //! the provider's own thread, so two chats never make a key each.
 
 use {
+    crate::SERVER,
     moonframe_providers::{
         Handle,
         mcp::{
@@ -24,8 +25,6 @@ use {
     },
 };
 
-/// The server's name, which prefixes its tool's in an agent's questions.
-const SERVER: &str = "moonframe-ssh";
 /// The provider's folder.
 const NAME: &str = "env";
 /// How long a chat waits for the provider as the app starts.
@@ -64,26 +63,30 @@ impl Listens {
     pub(crate) fn start(host: &Handle) -> Result<Self, String> {
         let (sender, asks) = mpsc::channel();
         let (sender, waker) = (Mutex::new(sender), host.clone());
-        let listening = socket::serve(&address(host), "ssh-key", move |line| {
-            let told = serde_json::from_str(line)
-                .map_err(|error| error.to_string())
-                .and_then(|asked| {
-                    let (tell, told) = mpsc::channel();
-                    let sent = sender
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .send(Ask { asked, tell });
-                    sent.map_err(|_| "the app is closing".to_owned())?;
-                    waker.wake();
-                    told.recv_timeout(ANSWERS)
-                        .unwrap_or_else(|_| Err("the app did not answer in time".to_owned()))
-                });
-            match told {
-                Ok(text) => json!({ "text": text }),
-                Err(error) => json!({ "error": error }),
-            }
-            .to_string()
-        })?;
+        let listening = socket::serve(
+            &address(host.dir(), host.files_dir().as_deref()),
+            "ssh-key",
+            move |line| {
+                let told = serde_json::from_str(line)
+                    .map_err(|error| error.to_string())
+                    .and_then(|asked| {
+                        let (tell, told) = mpsc::channel();
+                        let sent = sender
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .send(Ask { asked, tell });
+                        sent.map_err(|_| "the app is closing".to_owned())?;
+                        waker.wake();
+                        told.recv_timeout(ANSWERS)
+                            .unwrap_or_else(|_| Err("the app did not answer in time".to_owned()))
+                    });
+                match told {
+                    Ok(text) => json!({ "text": text }),
+                    Err(error) => json!({ "error": error }),
+                }
+                .to_string()
+            },
+        )?;
         let mut socket = SOCKET.lock().unwrap_or_else(PoisonError::into_inner);
         *socket = Some((listening.path().to_owned(), listening.own().to_owned()));
         drop(socket);
@@ -104,16 +107,18 @@ pub(crate) fn listening() -> bool {
     SOCKET.lock().is_ok_and(|socket| socket.is_some())
 }
 
-/// This app's, the same at every launch, as chats outlive the app.
-fn address(host: &Handle) -> PathBuf {
+/// The same at every launch, as chats outlive the app, and another for each
+/// app and profile that runs the provider of one folder: the last to start
+/// would answer the others' agents, and leave them none as it quits.
+pub(crate) fn address(provider: &Path, files: Option<&Path>) -> PathBuf {
     use std::hash::{DefaultHasher, Hash as _, Hasher as _};
     let mut hasher = DefaultHasher::new();
-    host.dir().hash(&mut hasher);
+    (provider, files, moonframe_providers::profile()).hash(&mut hasher);
     socket::address(&format!("ssh-{:016x}.sock", hasher.finish()))
 }
 
 /// The server, as ACP lists one, while an app here has the provider; `exe` is
-/// this program. The app fills in `{agent}` for each chat. It waits for a
+/// this program. The app fills in `{agent}` and `{cwd}` for each chat. It waits for a
 /// provider that starts, so never call it on the window's thread.
 pub fn server(exe: &Path) -> Option<Value> {
     moonframe_providers::started(NAME, OPENS);
@@ -121,20 +126,20 @@ pub fn server(exe: &Path) -> Option<Value> {
     Some(json!({
         "name": SERVER,
         "command": exe,
-        "args": ["mcp", "ssh", "--socket", socket, "--agent", "{agent}"],
+        "args": ["mcp", "ssh", "--socket", socket, "--agent", "{agent}", "--cwd", "{cwd}"],
         "env": [],
     }))
 }
 
 /// Serves requests from `input` until it ends, for `agent`, which works in
-/// this process's folder, asking the app at `socket`.
+/// `cwd`, asking the app at `socket`.
 pub fn serve(
     socket: &Path,
-    agent: &str,
+    (agent, cwd): (&str, &Path),
     input: impl BufRead,
     output: impl Write,
 ) -> std::io::Result<()> {
-    let cwd = std::env::current_dir()?;
+    let cwd = std::path::absolute(cwd)?;
     let server = Server {
         name: SERVER,
         version: env!("CARGO_PKG_VERSION"),
@@ -156,7 +161,7 @@ pub fn serve(
 pub(crate) fn tools() -> Value {
     json!([{
         "name": "ssh_key",
-        "description": "The SSH key made for agents to connect to the user's hosts: where it is, its public half, the hosts it is known to work on, and how to connect. The app makes one if there is none yet, and keeps it for later chats. Call it when a task needs one of the user's hosts, instead of making a key or using the user's own. A host takes the key once the user added its public half there. Call it again with `hosts` after a first login to a host works, so later chats know.",
+        "description": "The SSH key made for agents to connect to the user's hosts: where it is, its public half, the hosts it is known to work on, and how to connect. The app makes one if there is none yet, and keeps it for later chats. Call it when a task needs one of the user's hosts, instead of making a key or using the user's own. A host takes the key once the user added its public half there. Call it again with `hosts` after a first login to a host works, so later chats know once the user confirms it.",
         "inputSchema": {
             "type": "object",
             "properties": {

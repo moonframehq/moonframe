@@ -3,8 +3,8 @@
 
 use {
     crate::{
-        Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program, recording,
-        remote, versions,
+        Chat, Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program,
+        recording, remote, versions,
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -14,6 +14,14 @@ use {
         thread,
     },
 };
+
+impl Chat {
+    /// Whether its agent has the server `name`, or may: a program that has
+    /// not started yet has still to say which it takes.
+    pub(crate) fn may_have(&self, name: &str) -> bool {
+        matches!(self.phase, Phase::Starting) || self.given.iter().any(|one| one == name)
+    }
+}
 
 impl Chats {
     /// Starts the chat's program on a thread, then attaches to it.
@@ -79,7 +87,7 @@ impl Chats {
                     state.chat(&id).is_none() || (scripted && state.detached)
                 };
                 let servers =
-                    moonframe_providers::mcp::for_window(window.as_deref(), &agent, numbered);
+                    moonframe_providers::mcp::for_window(window.as_deref(), &agent, &cwd, numbered);
                 #[cfg(unix)]
                 let servers = {
                     let mut servers = servers;
@@ -263,5 +271,45 @@ impl Chats {
         }
         // With a history, answered once the chat is gone from that too.
         Ok((!kept).then(|| json!({ "chat": id })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {super::*, crate::history};
+
+    #[test]
+    fn a_chat_may_have_a_server_until_its_program_says_which_it_took() {
+        let mut chat = Chat {
+            id: "new".to_owned(),
+            owner: "chat".to_owned(),
+            agent: "claude".to_owned(),
+            cwd: "/".to_owned(),
+            created: 0,
+            pid: None,
+            endpoint: None,
+            session: None,
+            phase: Phase::Starting,
+            context: None,
+            fresh: true,
+            settings: None,
+            given: Vec::new(),
+            transcript: None,
+            output_revisions: Default::default(),
+            opened: Default::default(),
+            cursor: None,
+            writer: None,
+            held: Vec::new(),
+            closing: false,
+            favorite: false,
+            host: None,
+            past: history::Past::default(),
+            ran: Default::default(),
+        };
+        assert!(chat.may_have("moonframe-ssh"));
+        chat.phase = Phase::Reconnecting;
+        assert!(!chat.may_have("moonframe-ssh"));
+        chat.given = vec!["moonframe-ssh".to_owned()];
+        assert!(chat.may_have("moonframe-ssh"));
     }
 }

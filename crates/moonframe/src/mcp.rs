@@ -14,7 +14,7 @@
 //!   moonframe mcp memories --socket PATH --agent NAME --window NAME
 //!   moonframe mcp msgvault --socket PATH --window NAME
 //!   moonframe mcp plugin --mod NAME --socket PATH [--window NAME --pass-file FILE]
-//!   moonframe mcp ssh --socket PATH --agent NAME
+//!   moonframe mcp ssh --socket PATH --agent NAME --cwd FOLDER
 //!   moonframe mcp scheduler <serve|init|mcp|admin> DIR ...
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
@@ -215,12 +215,17 @@ fn boards(words: &[&str]) -> ExitCode {
 /// Runs the server of the SSH key made for agents, for the chat of one.
 #[cfg(feature = "env")]
 fn ssh(words: &[&str]) -> ExitCode {
-    let ["--socket", socket, "--agent", agent] = words else {
-        eprintln!("moonframe mcp ssh: takes `--socket PATH --agent NAME`");
+    let ["--socket", socket, "--agent", agent, "--cwd", cwd] = words else {
+        eprintln!("moonframe mcp ssh: takes `--socket PATH --agent NAME --cwd FOLDER`");
         return ExitCode::from(2);
     };
     let (input, output) = (std::io::stdin(), std::io::stdout());
-    match moonframe_env::serve(socket.as_ref(), agent, input.lock(), output.lock()) {
+    match moonframe_env::serve(
+        socket.as_ref(),
+        (agent, cwd.as_ref()),
+        input.lock(),
+        output.lock(),
+    ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("moonframe mcp ssh: {e}");
