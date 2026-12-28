@@ -1,6 +1,7 @@
 //! The Plugins window, driven by clicks: what it lists, and that turning a
 //! plugin off or removing it lays the app over again.
 
+mod repositories;
 mod rivals;
 mod unasked;
 

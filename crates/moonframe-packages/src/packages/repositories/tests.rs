@@ -1,0 +1,363 @@
+use {
+    super::{
+        super::{
+            plugins::{DECLINED, install_with, installed as plugins_in},
+            tests::{repo, run_git, write},
+        },
+        *,
+    },
+    serde_json::json,
+    std::cell::Cell,
+};
+
+const MOD: &str = "return mod { view = function() return ui.text 'hi' end }";
+const LIST: &str = r#"{
+    "name": "Acme",
+    "apps": ["simple"],
+    "plugins": [
+        { "folder": "plugins/clock", "title": "The Clock", "description": "The time" },
+        { "folder": "tally", "access": "Runs a script", "apps": ["simple", "moonframe"] },
+        { "folder": "other", "apps": ["elsewhere"] },
+        { "folder": "../out" },
+        { "folder": "tally/.git" },
+        { "folder": "/etc" },
+        { "folder": "a/tally" },
+        { "folder": "Upper" },
+        { "folder": "hidden", "title": "Fli\u202Epped" },
+        { "from": "a later Moonframe" }
+    ]
+}"#;
+
+struct Place {
+    _dir: tempfile::TempDir,
+    own: PathBuf,
+    cache: PathBuf,
+    repo: PathBuf,
+}
+
+impl Place {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = repo(dir.path(), "plugins", &[
+            (INDEX, LIST),
+            ("plugins/clock/mods/clock/main.luau", MOD),
+            ("tally/main.luau", MOD),
+            ("tally/README.md", "Counts"),
+            ("private-notes.txt", "of nobody's business"),
+        ]);
+        // As the hosts of git repositories do.
+        run_git(&repo, &["config", "uploadpack.allowFilter", "true"]);
+        run_git(&repo, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+        Self {
+            own: dir.path().join("own"),
+            cache: dir.path().join("cache"),
+            repo,
+            _dir: dir,
+        }
+    }
+
+    /// Over a transport, as a plain path is copied whole.
+    fn url(&self) -> String {
+        format!("file://{}", self.repo.display())
+    }
+
+    fn add(&self) -> Repository {
+        add(&self.own, &self.cache, &self.url(), Some("simple"))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn change(&self, file: &str, text: &str) {
+        write(&self.repo, file, text);
+        run_git(&self.repo, &["add", "-A"]);
+        run_git(&self.repo, &["commit", "--quiet", "-m", "Next"]);
+    }
+
+    fn install(&self, listing: &Listing, yes: bool) -> Result<(), String> {
+        let meets = Meets {
+            on: &[],
+            ask: &|_| true,
+        };
+        install_with(&self.own, &[], listing, &|_| yes, &meets)
+    }
+
+    fn update(&self) -> Vec<Result<Updated, String>> {
+        let done = update(&self.own, &self.cache, None, &|_| Ok(())).unwrap();
+        done.into_iter().map(|(_, updated)| updated).collect()
+    }
+}
+
+/// How many of `clone`'s files are there, without fetching the others.
+fn files_in(clone: &Path) -> usize {
+    let listed = super::super::git::git(clone, &[
+        "cat-file",
+        "--batch-all-objects",
+        "--batch-check=%(objecttype)",
+    ]);
+    listed
+        .unwrap()
+        .lines()
+        .filter(|kind| *kind == "blob")
+        .count()
+}
+
+#[test]
+fn one_repository_lists_its_plugins_and_fetches_only_the_one_installed() {
+    let place = Place::new();
+    let added_now = place.add();
+    assert_eq!(added_now.name, "Acme");
+    assert!(!added_now.stale);
+    let titles: Vec<&str> = (added_now.plugins.iter())
+        .map(|one| one.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Tally", "The Clock"]);
+    let [tally, clock] = &added_now.plugins[..] else {
+        panic!("two plugins");
+    };
+    assert_eq!(tally.id(), format!("repository/{}/tally", added_now.id));
+    assert_eq!((clock.from(), clock.repository()), (&*added_now.id, None));
+    let clone = clock.origin.as_ref().unwrap().clone.clone();
+    assert_eq!(files_in(&clone), 1, "the list alone");
+
+    // Nobody reviewed it: always asked, though it only draws.
+    assert_eq!(place.install(clock, false), Err(DECLINED.to_owned()));
+    assert_eq!(plugins_in(&place.own).unwrap(), []);
+    place.install(clock, true).unwrap();
+    assert!(place.install(clock, true).is_err(), "twice");
+    let found = plugins_in(&place.own).unwrap();
+    assert_eq!((found.len(), &found[0].id), (1, &clock.id()));
+    assert_eq!(found[0].mods, ["clock"]);
+    assert_eq!(found[0].problem, None);
+    assert!(!found[0].folder.join("private-notes.txt").exists());
+
+    // One with its mod at its root is that mod.
+    place.install(tally, true).unwrap();
+    assert_eq!(plugins_in(&place.own).unwrap()[1].mods, ["tally"]);
+
+    // Taking the repository away leaves what was installed.
+    remove(&place.own, &added_now.id).unwrap();
+    assert!(remove(&place.own, &added_now.id).is_err());
+    assert_eq!(added(&place.own, &place.cache, None).unwrap(), []);
+    assert_eq!(plugins_in(&place.own).unwrap().len(), 2);
+    assert!(place.update().iter().all(Result::is_err));
+}
+
+#[test]
+fn what_was_fetched_shows_without_the_network() {
+    let place = Place::new();
+    let before = place.add();
+    let away = place.repo.with_file_name("away");
+    fs::rename(&place.repo, &away).unwrap();
+    let read = || added(&place.own, &place.cache, Some("simple")).unwrap();
+    assert_eq!(read(), std::slice::from_ref(&before));
+    assert!(refresh(&place.own, &place.cache, &before.id, None).is_err());
+    assert_eq!(
+        read(),
+        std::slice::from_ref(&before),
+        "a failure takes nothing away"
+    );
+    assert_eq!(
+        added(&place.own, &place.cache, None).unwrap()[0]
+            .plugins
+            .len(),
+        3
+    );
+
+    // The cache may be emptied at any time.
+    fs::remove_dir_all(&place.cache).unwrap();
+    let empty = read().remove(0);
+    assert!(empty.stale && empty.plugins.is_empty());
+    fs::rename(&away, &place.repo).unwrap();
+    let again = refresh(&place.own, &place.cache, &before.id, Some("simple")).unwrap();
+    assert_eq!(again, before);
+}
+
+#[test]
+fn a_list_that_breaks_leaves_the_one_before() {
+    let place = Place::new();
+    let before = place.add();
+    place.change(INDEX, "{ not json");
+    let again = refresh(&place.own, &place.cache, &before.id, None);
+    assert!(again.unwrap_err().contains(INDEX));
+    let kept = added(&place.own, &place.cache, Some("simple")).unwrap();
+    assert_eq!(kept[0].plugins, before.plugins);
+}
+
+#[test]
+fn an_update_replaces_only_the_plugins_that_changed() {
+    let place = Place::new();
+    let listed = place.add();
+    for plugin in &listed.plugins {
+        place.install(plugin, true).unwrap();
+    }
+    // Something else in the repository changed.
+    place.change("README.md", "Plugins");
+    assert!(matches!(place.update()[..], [
+        Ok(Updated::Current(_)),
+        Ok(Updated::Current(_))
+    ]));
+
+    let newer = MOD.replace("hi", "newer");
+    place.change("plugins/clock/mods/clock/main.luau", &newer);
+    let main = || {
+        let plugin = plugins_in(&place.own).unwrap().remove(0);
+        fs::read_to_string(plugin.folder.join("mods/clock/main.luau")).unwrap()
+    };
+    // Refused, it stays as it was, and is asked about again.
+    let asked = Cell::new(0);
+    let no = |_: &Contents| {
+        asked.set(asked.get() + 1);
+        Err("declined".to_owned())
+    };
+    for _ in 0..2 {
+        update(&place.own, &place.cache, None, &no).unwrap();
+    }
+    assert_eq!((asked.get(), main()), (2, MOD.to_owned()));
+    assert!(matches!(place.update()[..], [
+        Ok(Updated::Moved { .. }),
+        Ok(Updated::Current(_))
+    ]));
+    assert_eq!(main(), newer);
+    assert!(matches!(place.update()[0], Ok(Updated::Current(_))));
+}
+
+#[test]
+fn a_repository_without_a_list_is_not_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, cache) = (dir.path().join("own"), dir.path().join("cache"));
+    let one = repo(dir.path(), "one", &[("main.luau", MOD)]);
+    let address = one.to_str().unwrap();
+    assert_eq!(add(&own, &cache, address, None), Ok(None));
+    assert!(
+        add(
+            &own,
+            &cache,
+            dir.path().join("none").to_str().unwrap(),
+            None
+        )
+        .is_err()
+    );
+    assert_eq!(added(&own, &cache, None).unwrap(), []);
+    // Nor is anything of either left.
+    assert_eq!(fs::read_dir(cache.join(DIR)).unwrap().count(), 0);
+}
+
+#[test]
+fn a_repository_without_a_list_is_searched_by_its_folders() {
+    let place = Place::new();
+    run_git(&place.repo, &["rm", "--quiet", INDEX]);
+    let icon = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'/>";
+    for (file, text) in [
+        ("plugins/clock/icon.svg", icon),
+        (
+            "plugins/clock/moonframe.toml",
+            "[plugin]\ntitle = \"Clock\"\n",
+        ),
+        // Inside a plugin, not one of its own.
+        ("plugins/clock/tests/sample/moonframe.toml", "[plugin]\n"),
+        ("whole/moonframe.toml", "[app]\nname = \"whole\"\n"),
+        // An app's icon, which can be large, is never fetched.
+        ("whole/icon.svg", "<svg/>"),
+        ("broken/moonframe.toml", "[plugin"),
+        ("broken/main.luau", MOD),
+    ] {
+        write(&place.repo, file, text);
+    }
+    // `tally` has no manifest, so it may be anything.
+    place.change("private-notes.txt", "of nobody's business, still");
+    let found = place.add();
+    assert_eq!(found.name, "plugins");
+    let [clock] = &found.plugins[..] else {
+        panic!("one plugin: {:?}", found.plugins);
+    };
+    assert_eq!((&*clock.title, clock.icon.is_some()), ("Clock", true));
+    // Three manifests and one icon, none of the code.
+    let clone = &clock.origin.as_ref().unwrap().clone;
+    assert_eq!(files_in(clone), 4);
+    place.install(clock, true).unwrap();
+    assert_eq!(plugins_in(&place.own).unwrap()[0].mods, ["clock"]);
+
+    // A list that comes later is used instead.
+    place.change(INDEX, LIST);
+    let listed = refresh(&place.own, &place.cache, &found.id, Some("simple")).unwrap();
+    assert_eq!((&*listed.name, listed.plugins.len()), ("Acme", 2));
+}
+
+#[test]
+fn a_plugin_is_found_by_its_name_or_its_id() {
+    let place = Place::new();
+    let id = place.add().id;
+    let named = |query: &str| {
+        let found = find(&place.own, &place.cache, query).unwrap();
+        found.map(|listing| listing.title)
+    };
+    let clock = Some("The Clock".to_owned());
+    assert_eq!(named("clock"), clock);
+    assert_eq!(named(&format!("{id}/clock")), clock);
+    assert_eq!(named(&format!("repository/{id}/clock")), clock);
+    assert_eq!(named(&id), None);
+}
+
+#[test]
+fn a_link_out_of_a_plugin_is_refused() {
+    let place = Place::new();
+    let listed = place.add();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../../private-notes.txt", place.repo.join("tally/notes"))
+            .unwrap();
+        place.change("tally/README.md", "Counts more");
+        let again = refresh(&place.own, &place.cache, &listed.id, Some("simple")).unwrap();
+        let refused = place.install(&again.plugins[0], true).unwrap_err();
+        assert!(refused.contains("a link"), "{refused}");
+        assert_eq!(plugins_in(&place.own).unwrap(), []);
+    }
+}
+
+#[test]
+fn the_list_is_written_from_what_the_plugins_say() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "plugins/clock/mods/clock/main.luau", MOD);
+    write(
+        root,
+        "plugins/clock/moonframe.toml",
+        "[plugin]\ntitle = \"Clock\"\ndescription = \"The time\"\n",
+    );
+    write(root, "word-count/main.luau", MOD);
+    write(root, "whole/moonframe.toml", "[app]\nname = \"whole\"\n");
+    write(root, "docs/notes.md", "Not a plugin");
+    let mark = json!({ "mark": [{ "dot": { "ink": "accent" } }] });
+    let draw = |_: &Path| Some(mark.clone());
+    let made = make_index(root, &draw).unwrap();
+    let read: serde_json::Value = serde_json::from_str(&made).unwrap();
+    assert_eq!(
+        read,
+        json!({ "plugins": [
+            { "folder": "plugins/clock", "title": "Clock", "description": "The time",
+              "miniature": mark },
+            { "folder": "word-count", "title": "Word Count", "miniature": mark },
+        ] })
+    );
+
+    // What was written by hand stays, and it settles.
+    let by_hand = made
+        .replacen(
+            '{',
+            "{ \"name\": \"Mine\", \"apps\": [\"simple\"], \"later\": 1,",
+            1,
+        )
+        .replace("\"Word Count\"", "\"Words\", \"description\": \"Counts\"");
+    write(root, INDEX, &by_hand);
+    let again = make_index(root, &|_| None).unwrap();
+    let read: serde_json::Value = serde_json::from_str(&again).unwrap();
+    assert_eq!((&read["name"], &read["later"]), (&json!("Mine"), &json!(1)));
+    assert_eq!(read["plugins"][1]["title"], "Words");
+    assert_eq!(read["plugins"][1]["description"], "Counts");
+    assert_eq!(read["plugins"][1]["miniature"], mark);
+    write(root, INDEX, &again);
+    assert_eq!(make_index(root, &|_| None).unwrap(), again);
+
+    assert!(make_index(&root.join("word-count"), &draw).is_err());
+    assert!(make_index(&root.join("docs"), &draw).is_err());
+}

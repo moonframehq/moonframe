@@ -2,30 +2,65 @@
 
 use {
     super::printable,
-    std::{path::Path, process::Command},
+    std::{
+        ffi::OsStr,
+        io::{self, Seek as _, Write as _},
+        path::Path,
+        process::{Command, Output},
+    },
 };
 
 /// Runs git in `dir`, never asking for a password: a private repository
 /// needs credentials git already has.
 pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
+    git_with(dir, &[], args)
+}
+
+/// [`git`], with `set` in its environment.
+pub(super) fn git_with(
+    dir: &Path,
+    set: &[(&str, &OsStr)],
+    args: &[&str],
+) -> Result<String, String> {
+    let output = command(dir, args)
+        .envs(set.iter().copied())
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
+    answer(args, &output)
+}
+
+/// [`git`], given `input` to read.
+pub(super) fn git_fed(dir: &Path, args: &[&str], input: &str) -> Result<String, String> {
+    let failed = |error: io::Error| format!("cannot run git: {error}");
+    // From a file, as a pipe could fill while git waits to answer.
+    let mut file = tempfile::tempfile().map_err(failed)?;
+    file.write_all(input.as_bytes()).map_err(failed)?;
+    file.rewind().map_err(failed)?;
+    let output = command(dir, args).stdin(file).output().map_err(failed)?;
+    answer(args, &output)
+}
+
+fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0");
+    command
+}
+
+fn answer(args: &[&str], output: &Output) -> Result<String, String> {
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        // How a missing or private repository answers over HTTPS.
-        let hint = if stderr.contains("terminal prompts disabled") {
-            "\n(no such public repository: check the name, or use an SSH URL for a private one)"
-        } else {
-            ""
-        };
-        Err(format!("git {}: {}{hint}", args[0], stderr.trim()))
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // How a missing or private repository answers over HTTPS.
+    let hint = if stderr.contains("terminal prompts disabled") {
+        "\n(no such public repository: check the name, or use an SSH URL for a private one)"
+    } else {
+        ""
+    };
+    Err(format!("git {}: {}{hint}", args[0], stderr.trim()))
 }
 
 /// Checks out what `reference` names, preferring the remote's branch of

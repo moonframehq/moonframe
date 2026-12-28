@@ -2,7 +2,7 @@
 //! from a terminal.
 
 use {
-    super::{Contents, Updated},
+    super::{Contents, Updated, repositories},
     std::{
         io::{self, BufRead as _, IsTerminal as _, Write as _},
         path::{Path, PathBuf},
@@ -18,7 +18,13 @@ Usage: moonframe mod <COMMAND>
 Commands:
   install <SOURCE>[@REF]  clone a package and enable it. SOURCE is
                           github.com/owner/repo, owner/repo (on GitHub), any
-                          git URL, or a folder; REF a branch, tag, or commit
+                          git URL, or a folder; REF a branch, tag, or commit.
+                          A plugin repository, which holds several, each in a
+                          folder with a moonframe.toml, is added instead:
+                          install its plugins by name
+  repositories            the plugin repositories added, and what they list
+  repositories remove <ID>
+                          forget one; its plugins installed stay
   list                    the installed packages, and what each holds
   update [NAME]           fetch the latest of each package, or of NAME
   remove <NAME>           uninstall a package
@@ -27,6 +33,9 @@ Commands:
   link <DIR>              use a folder in place as a package, to develop it
   new <DIR>               start a package to publish: a git repository with
                           one mod
+  index [DIR] [--check]   write moonframe-plugins.json, which has a large
+                          plugin repository load faster, for the plugins in
+                          DIR; --check only says if it is current
   icon <DIR>              print the icon the Plugins window shows for the
                           plugin in DIR, for its entry in the reviewed list
 
@@ -101,20 +110,18 @@ pub fn run(
             println!("{USAGE}");
             Ok(())
         },
-        ["install", source] => {
-            println!("Cloning {source}…");
-            super::install(user, source, &approve_mod).map(|(id, contents)| {
-                println!("Installed {id}: {contents}");
-                println!("It is enabled; an open window shows it now.");
+        ["install", source] => repositories::cli::install(user, source, &approve_mod).map(|id| {
+            if let Some(id) = id {
                 warn_of_rivals(user, on, &id);
-            })
-        },
+            }
+        }),
         ["link", folder] => super::link(user, folder, &approve_mod).map(|(id, contents)| {
             println!("Linked {id}: {contents}");
             println!("Edits to {folder} show in an open window as you save.");
             warn_of_rivals(user, on, &id);
         }),
         ["list"] => list(user, on),
+        ["repositories", rest @ ..] => repositories::cli::run(user, rest),
         ["update"] => update(user, None, bundled, &approve_any),
         ["update", name] if shipped_on(name).is_some() => {
             println!("{name} comes with the app, and is updated with it.");
@@ -224,6 +231,7 @@ fn list(user: &Path, on: &[PathBuf]) -> Result<(), String> {
         println!("No packages; `moonframe mod install github.com/owner/repo` adds one.");
         return Ok(());
     }
+    let versions = repositories::versions(user);
     for package in installed {
         let mut notes = Vec::new();
         if !package.enabled {
@@ -235,7 +243,8 @@ fn list(user: &Path, on: &[PathBuf]) -> Result<(), String> {
         if let Some(reference) = package.reference {
             notes.push(format!("@{reference}"));
         }
-        if let Some(commit) = package.commit {
+        let version = versions.get(&package.id).cloned();
+        if let Some(commit) = package.commit.or(version) {
             notes.push(commit);
         }
         println!("{} ({})", package.id, notes.join(", "));
@@ -254,7 +263,16 @@ pub fn update(
     approve: super::Approve,
 ) -> Result<(), String> {
     let mut failed = 0;
-    for (id, updated) in super::update(user, name, bundled, approve)? {
+    let id = name
+        .map(|name| super::List::read(user)?.find(name))
+        .transpose()?;
+    let mut done = match &id {
+        Some(id) if repositories::holds(id) => Vec::new(),
+        _ => super::update(user, name, bundled, approve)?,
+    };
+    let cache = crate::paths::cache();
+    done.extend(repositories::update(user, &cache, id.as_deref(), approve)?);
+    for (id, updated) in done {
         match updated {
             Ok(Updated::Current(commit)) => println!("{id}: up to date at {commit}"),
             Ok(Updated::Moved { from, to }) => println!("{id}: {from} → {to}"),

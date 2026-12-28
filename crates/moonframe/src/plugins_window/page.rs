@@ -324,7 +324,7 @@ impl PluginsWindow {
         let listing = self.listing(plugin);
         let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
         let from = match listing {
-            Some(listing) => listing.repository().unwrap_or("Built in").to_owned(),
+            Some(listing) => listing.from().to_owned(),
             None => plugin.id.clone(),
         };
         let access = listing.and_then(|listing| listing.access.clone());

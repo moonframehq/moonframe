@@ -51,6 +51,8 @@ pub(super) struct Pictures {
     pub(super) own: Named,
     /// Shipped with the app's bundled plugins.
     pub(super) bundled: Named,
+    /// Published by the plugin repositories the user added.
+    pub(super) repositories: Named,
     /// Published with the reviewed list.
     pub(super) listed: Named,
     /// Of the ones with neither, as the app draws them now, or did last.
@@ -80,9 +82,15 @@ pub(super) fn listed(listed: &[Listing]) -> Named {
 impl Pictures {
     fn get(&self, id: &str) -> Option<&Picture> {
         let id = id.to_lowercase();
-        [&self.own, &self.bundled, &self.listed, &self.drawn]
-            .into_iter()
-            .find_map(|named| named.get(&id))
+        [
+            &self.own,
+            &self.bundled,
+            &self.repositories,
+            &self.listed,
+            &self.drawn,
+        ]
+        .into_iter()
+        .find_map(|named| named.get(&id))
     }
 }
 
@@ -101,6 +109,7 @@ impl PluginsWindow {
             let id = plugin.id.to_lowercase();
             let brought = self.pictures.own.contains_key(&id)
                 || self.pictures.bundled.contains_key(&id)
+                || self.pictures.repositories.contains_key(&id)
                 || self.pictures.listed.contains_key(&id);
             if brought || plugin.mods.is_empty() {
                 continue;
