@@ -25,6 +25,7 @@ mod cairn;
 mod cells;
 mod chat_activity;
 mod chat_composer;
+mod chat_drops;
 mod chat_earlier;
 mod chat_embeds;
 mod chat_machine;

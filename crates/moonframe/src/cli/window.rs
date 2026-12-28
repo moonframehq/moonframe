@@ -171,8 +171,7 @@ pub(super) fn provider_options(asked: &ProviderOptions, folders: &Folders) -> Pr
         options.capability_choices = moonframe_providers::CapabilityChoices::in_folder(&own)
             .with_packages(packages::package_folders(&own));
         // Providers' `storage`, and `secrets` where there is no keyring.
-        options.data_dir =
-            Some(paths::state(folders.profile.as_deref()).with_file_name("provider-data"));
+        options.data_dir = Some(paths::provider_data(folders.profile.as_deref()));
     }
     options
 }
