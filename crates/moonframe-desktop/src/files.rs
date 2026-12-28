@@ -208,9 +208,16 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(mode))
     }
 
+    /// A new folder only this user can change, whatever their umask.
+    fn private_dir() -> io::Result<tempfile::TempDir> {
+        let dir = tempfile::tempdir()?;
+        set(dir.path(), 0o700)?;
+        Ok(dir)
+    }
+
     #[test]
     fn a_private_folder_is_made_for_this_user_only() -> Test {
-        let root = tempfile::tempdir()?;
+        let root = private_dir()?;
         let made = private_folder(&root.path().join("above/data"))?;
         assert_eq!(fs::metadata(&made)?.permissions().mode() & 0o777, 0o700);
         assert_eq!(private_folder(&made)?, made);
@@ -219,7 +226,7 @@ mod tests {
 
     #[test]
     fn a_link_or_a_folder_others_can_change_is_never_private() -> Test {
-        let root = tempfile::tempdir()?;
+        let root = private_dir()?;
         let (link, open) = (root.path().join("link"), root.path().join("open"));
         fs::create_dir(&open)?;
         symlink(&open, &link)?;

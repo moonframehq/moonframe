@@ -40,11 +40,13 @@ fn script(place: &Place, command: &str, limit: u64) -> String {
     // in a process group of its own, so that all it starts ends with it:
     // `setsid` where there is one, else the shell's job control. What it
     // prints goes through `tail`, which keeps the end of it and no more.
+    // `cat` is what reads the named pipe: the `tail` of Rust's coreutils opens
+    // its input again, and would wait for ever once the command is done.
     format!(
         "{lines}cd \"$dir\" || exit 1
 tmp=$(mktemp -d) || exit 1
 mkfifo \"$tmp/pipe\" || exit 1
-tail -c {MAX_OUTPUT} <\"$tmp/pipe\" >\"$tmp/out\" &
+cat <\"$tmp/pipe\" | tail -c {MAX_OUTPUT} >\"$tmp/out\" &
 keep=$!
 own=
 if command -v setsid >/dev/null 2>&1; then own=setsid; else set -m; fi

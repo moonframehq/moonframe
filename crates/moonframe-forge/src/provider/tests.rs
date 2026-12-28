@@ -231,7 +231,7 @@ fn with_store(dir: &std::path::Path) -> (Forge, Arc<Saved>) {
 #[test]
 fn a_sign_out_during_the_check_is_not_undone() {
     let (host, _) = handle();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let (mut forge, saved) = with_store(dir.path());
     let waiting = Asker {
         action: "token",
@@ -264,7 +264,7 @@ fn a_sign_out_during_the_check_is_not_undone() {
 fn a_finished_check_saves_the_sign_in() {
     use crate::credentials::Remembered;
     let (host, _) = handle();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let (mut forge, saved) = with_store(dir.path());
     let waiting = Asker {
         action: "token",
@@ -456,7 +456,7 @@ fn an_obsolete_cli_probe_cannot_replace_the_current_one() {
 #[test]
 fn a_saved_cli_choice_retries_after_startup_read_failure() {
     let (host, _) = handle();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let (mut forge, saved) = with_store(dir.path());
     saved
         .save(
