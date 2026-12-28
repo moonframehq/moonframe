@@ -22,6 +22,8 @@ type Props = {
 	state: { app: string?, seen: { [string]: boolean } },
 	-- What the status line is given, when one shows.
 	status: any,
+	-- The command palette, while it shows.
+	palette: any,
 	-- The app's window, for what it grows to as the bar first shows.
 	window: any,
 	-- `app.chat.saved` and `app.mods`, for components/app-go: not all of `app`,
@@ -45,6 +47,7 @@ return component {
 		["framed"] = "an app is in the bar, and the window has room for it",
 		["chats"] = "the chats' splits",
 		["apps"] = "what `simple-apps` returned",
+		["palette"] = "the command palette, over all of it",
 		["window"] = "`app.window`",
 		["saved"] = "`app.chat.saved`, for opening a saved UI when a window asks",
 		["mods"] = "`app.mods`, the same",
@@ -68,16 +71,18 @@ return component {
 					class = if framed then "simple-card" else nil,
 					grow = true,
 					gap = "none",
-					-- The chats stay as they are under an app.
+					-- The chats stay as they are under an app, and each shows at once:
+					-- a pane slides otherwise.
 					ui.hsplit {
 						id = "activity",
-						ui.pane { visible = open == nil, gap = "none", props.chats },
+						ui.pane { class = "activity-pane", visible = open == nil, gap = "none", props.chats },
 						-- Not lazy: the shell rekeys app-chat as each app shows, before it draws one.
-						ui.pane { visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
+						ui.pane { class = "activity-pane", visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
 					},
 				},
 			},
 			framed and props.status and status_line(props.status),
+			props.palette,
 			-- What a window, the back button or a link asks to open.
 			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.

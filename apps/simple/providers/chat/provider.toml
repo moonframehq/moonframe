@@ -6,6 +6,9 @@ kind     = "native"
 [settings]
 # Only this guarded mod can review schedules or enable the local service.
 scheduler = "schedules"
+# Offer to install the scheduler on the user's other computers. Off until
+# schedules can be made there: today it would run with nothing to do.
+scheduler_elsewhere = false
 # The agent a new chat starts with, or while it is not installed here, the
 # first that is; the line under the box offers the others.
 agent = "claude"
@@ -31,6 +34,8 @@ runs = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]
+# Let a local chat propose helpers for its own window. The shell handles approval.
+helpers = true
 # Settings' pages may say how long chats are kept, hide the examples, and set
 # how a new chat opens from other apps (the menu bar, a shortcut), and nothing
 # else. They are `guarded` too.

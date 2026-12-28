@@ -1,0 +1,6 @@
+# The memory this app uses, shared as `app.footprint`: the app itself, its
+# helpers, and each chat's agent. A process provider: a sandboxed one cannot
+# list processes. It runs `ps` with your access and reads the process ids the
+# `chat` provider saved, and changes nothing. Needs bash.
+command = ["bash", "footprint.sh"]
+kind    = "process"

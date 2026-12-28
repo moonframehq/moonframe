@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest something new, or a better way to do something
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: app
+    attributes:
+      label: What is it for?
+      options:
+        - Simple
+        - Moonframe, the starter app
+        - Writing mods, plugins or apps (Luau, components, providers)
+        - Another app made with Moonframe
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: What is hard or missing today, and how you get by for now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: A sketch, a screenshot or an example from another app is welcome.
+    validations:
+      required: true

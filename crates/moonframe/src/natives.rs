@@ -17,6 +17,7 @@ use {
 pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
+        ("about", about),
         ("accounts", accounts),
         ("acp", acp),
         ("agent_skill", agent_skill),
@@ -62,6 +63,7 @@ pub(crate) fn natives() -> Natives {
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
+        ("voice", voice),
         ("words", words),
         // keep-sorted end
     ];
@@ -124,6 +126,10 @@ fn boards() -> Box<dyn Native> {
 #[cfg(not(feature = "boards"))]
 fn boards() -> Box<dyn Native> {
     Box::new(LeftOut)
+}
+
+fn about() -> Box<dyn Native> {
+    moonframe_providers::about::native(&crate::identity().version, env!("CARGO_PKG_VERSION"))
 }
 
 #[cfg(feature = "calendars")]
@@ -372,6 +378,16 @@ fn usage() -> Box<dyn Native> {
     moonframe_usage::native()
 }
 
+#[cfg(feature = "voice")]
+fn voice() -> Box<dyn Native> {
+    moonframe_speech::talk()
+}
+
+#[cfg(not(feature = "voice"))]
+fn voice() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "words")]
 fn words() -> Box<dyn Native> {
     moonframe_speech::words()
@@ -574,6 +590,7 @@ fn words() -> Box<dyn Native> {
         feature = "torrent",
         feature = "tracks",
         feature = "usage",
+        feature = "voice",
         feature = "words"
     ),
     allow(dead_code)
@@ -625,6 +642,7 @@ mod tests {
     fn every_built_in_native_is_registered() {
         let natives = natives();
         for name in [
+            "about",
             "accounts",
             "acp",
             "agent_skill",
@@ -659,6 +677,7 @@ mod tests {
             "terminals",
             "torrent",
             "usage",
+            "voice",
             "words",
         ] {
             assert!(natives.contains_key(name), "{name}");
