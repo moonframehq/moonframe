@@ -92,6 +92,8 @@ impl ConnectionsPage {
         let open = |button: Button| {
             button
                 .small()
+                .h(px(28.))
+                .px(px(10.))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(AddAsked::Open)))
         };
         div()
