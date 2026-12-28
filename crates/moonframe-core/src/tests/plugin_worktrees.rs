@@ -338,3 +338,45 @@ fn only_a_window_s_own_folder_gives_a_chat_its_number() {
         assert_eq!(number, Some(&Data::Integer(window)), "{cwd}");
     }
 }
+
+#[test]
+fn a_mod_can_neither_answer_the_question_nor_vouch_for_a_folder() {
+    let (_user, mut ws) = launch();
+    click(&mut ws, json!({ "add": APP }));
+    let before = state(&ws, SHELL, "adding").expect("the question");
+    let Some(Data::Integer(n)) = before.get("n").cloned() else {
+        panic!("{before:?}");
+    };
+    let question = format!("shell/new-worktree#new-worktree-{n}");
+    for (to, msg) in [
+        (&*question, json!({ "msg": "create", "value": "junk" })),
+        (
+            SHELL,
+            json!({ "add_worktree": "junk", "repo": APP, "id": "x" }),
+        ),
+        (SHELL, json!({ "worktree": "/etc" })),
+    ] {
+        ws.send(PLUGIN, to, data(msg));
+        let problems = ws.problems();
+        let mut told = problems.iter().filter(|(from, _)| *from == PLUGIN);
+        assert!(
+            told.any(|(_, error)| error.to_string().contains("is guarded")),
+            "{to}: {problems:?}"
+        );
+        assert!(sent(&mut ws, "projects").is_empty(), "{to}");
+    }
+    assert_eq!(state(&ws, SHELL, "adding"), Some(before));
+    assert_eq!(state(&ws, SHELL, "folder"), None);
+}
+
+#[test]
+fn an_agent_being_installed_does_not_end_the_wait_for_the_worktree() {
+    let (_user, mut ws) = launch();
+    let service = json!({
+        "available": true, "default": "claude", "agents": ["claude"], "cwd": "/mods", "chats": [],
+        "setup": { "looked": true, "install": { "agent": "codex", "status": "running" } },
+    });
+    host(&mut ws, "chat", service);
+    click(&mut ws, json!({ "new_in": "/etc" }));
+    assert_eq!(start(&mut ws), None);
+}

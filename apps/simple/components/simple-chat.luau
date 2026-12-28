@@ -660,7 +660,11 @@ return component {
 		local setup = if props.chat then nil else setup_of(service, props.room)
 		if tree then
 			title = if props.launcher then "" else `What should change in {tree.name}?`
-			setup = setup or tree.setup
+			-- An agent's card may show, but one there already waits for the
+			-- worktree too.
+			if tree.setup then
+				setup = { card = (setup or tree.setup).card, waits = (setup and setup.waits) or tree.setup.waits }
+			end
 		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
@@ -696,7 +700,7 @@ return component {
 			card = card_of(app, props.chat, window),
 			setup = setup,
 			above = above(props, service),
-			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = elsewhere(service, props.chat) },
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or elsewhere(service, props.chat) },
 			voice = app.voice and voice_mode { id = mic, chat = props.chat, window = (app.window or {}).id, mac = (app.window or {}).platform == "macos" },
 			no_agents = true,
 			suggestions = if tree then {} else fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
