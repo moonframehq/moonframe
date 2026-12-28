@@ -178,7 +178,7 @@ mod tests {
         for file in files {
             std::fs::write(folder.join(file), "").unwrap();
         }
-        let within = format!("{}/", folder.display());
+        let within = folder.join("").display().to_string();
         arguments(&folder)
             .map(|words| words.iter().map(|word| word.replace(&within, "")).collect())
             .map_err(|problem| problem.replace(&folder.display().to_string(), "it"))
