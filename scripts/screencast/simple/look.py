@@ -9,13 +9,30 @@ BLUE, CREAM = "#15527b", "#f6e7c8"
 STRIPES = [CREAM, "#f2b33d", "#e8642c", "#c63d26"]
 HEAVY, BOLD, MEDIUM = 0.5, 0.36, 0.23
 
-# The scenes' names, in their order.
-SCENES = [scene["name"] for scene in json.loads((HERE / "features/simple-tour.json").read_text())["segments"]]
+# Recording steps and the spoken cues that belong to each one.
+STEPS = json.loads((HERE / "features/simple-tour.json").read_text())["segments"]
+SCENES = [step["name"] for step in STEPS]
+
+
+def readings():
+    blocks = (HERE / "features/simple-tour.md").read_text().split("\n## ")[1:]
+    for step, block in zip(STEPS, blocks, strict=True):
+        name, first, *rest = block.strip().splitlines()
+        if name != step["name"] or not first.startswith("en: "):
+            raise ValueError(f"Expected the English lines for {step['name']}")
+        lines = [(step.get("voice_delay", 0), first.removeprefix("en: "))]
+        for line in rest:
+            delay, words = line.split("s: ", 1)
+            lines.append((float(delay), words))
+        yield name, lines
+
+
+LINES = dict(readings())
 
 
 def number(scene):
-    """Which scene of the film it is, from 1."""
-    return SCENES.index(scene) + 1
+    """The scene's first subtitle, from 1."""
+    return 1 + sum(len(LINES[name]) for name in SCENES[:SCENES.index(scene)])
 
 
 @cache

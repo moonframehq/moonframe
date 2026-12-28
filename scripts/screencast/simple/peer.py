@@ -249,30 +249,46 @@ def together_in_it(name, color, cursor, steps, done):
     mod = re.search(r'"id":"([\w-]+)"[^{}]*"title":"Ship 2.0"', app.call("look")).group(1) + "#shown"
     while f"# {mod}\n" not in app.call("look"):  # until the user opens it
         time.sleep(0.15)
-    time.sleep(1.1)
     app.call("appear", name=name, color=color, cursor=cursor)
-    for title, button, action in steps:
+    # Wait before each action. The delay is relative to this agent's previous
+    # result, so a slow test never holds up a review or a note.
+    for delay, title, button, action in steps:
+        if cancelled.wait(delay):
+            return
         ref = button_of(app.call("look", mod=mod), title, button)
         app.call("act", mod=mod, ref=ref, **action)
-        time.sleep(0.9)
     say(done)
 
 
 def ship_code():
-    together_in_it("Code", "violet", "arrow", [(title, "Approve", {"action": "click"})
-                   for title in ("Login fix", "Offline sync", "Photo upload")], "All three fixes are approved.")
+    reviews = [(1.83, "Login fix"), (0.24, "Offline sync"), (1.41, "Photo upload")]
+    together_in_it("Code", "violet", "arrow",
+                   [(delay, title, "Approve", {"action": "click"}) for delay, title in reviews],
+                   "All three fixes are approved.")
 
 
 def ship_tests():
-    together_in_it("Tests", "blue", "dot", [(title, title, {"action": "click"}) for title in (
-        "Upgrade from 1.9", "Work with no network", "Send 200 photos", "Start on an old Mac")],
-        "All four tests pass, and they're ticked in Ship 2.0.")
+    tests = [
+        (0.42, "Upgrade from 1.9"),
+        (0.64, "Work with no network"),
+        (1.60, "Send 200 photos"),
+        (2.62, "Start on an old Mac"),
+    ]
+    together_in_it("Tests", "blue", "dot",
+                   [(delay, title, title, {"action": "click"}) for delay, title in tests],
+                   "All four tests pass, and they're ticked in Ship 2.0.")
 
 
 def ship_notes():
-    together_in_it("Docs", "amber", "pen", [(title, "Nothing yet", {"action": "fill", "value": value}) for title, value in (
-        ("New", "Work offline, and sync when you're back."), ("Better", "Photos upload three times faster."),
-        ("Fixed", "You stay signed in after an update."))], "The release notes are written, in Ship 2.0.")
+    notes = [
+        (0.94, "New", "Work offline, and sync when you're back."),
+        (1.48, "Better", "Photos upload three times faster."),
+        (2.25, "Fixed", "You stay signed in after an update."),
+    ]
+    together_in_it("Docs", "amber", "pen",
+                   [(delay, title, "Nothing yet", {"action": "fill", "value": value})
+                    for delay, title, value in notes],
+                   "The release notes are written, in Ship 2.0.")
 
 
 def button_of(seen, title, button):

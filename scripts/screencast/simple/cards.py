@@ -4,12 +4,12 @@ import subprocess
 import look
 
 CARDS = {
-    "parts": ("Ship 2.0", "Three agents share one release window", [
+    "release": ("Ship 2.0", "Three agents share one release window", [
         ("Code", "Review the fixes", "Login, sync and photos"),
         ("Tests", "Check the build", "Upgrades and offline use"),
         ("Docs", "Write release notes", "What changed for users"),
     ], "You decide when to ship.", False),
-    "local": ("A local model", "One way to run a coding model on your Mac", [
+    "local": ("A local model", "Run a model on your Mac with OpenCode or Pi", [
         ("Simple", "Choose OpenCode", "Start a chat"),
         ("OpenCode", "Select the model", "Ollama on localhost"),
         ("Ollama", "Run Qwen Coder", "Weights from Hugging Face"),
@@ -45,4 +45,26 @@ def draw(name, work):
     label(footer, 38, 120, 893, look.CREAM)
     path = work / f"{name}.png"
     subprocess.run([*args, f"PNG32:{path}"], check=True)
+    return path
+
+
+def shortcut(work, frame):
+    """Point to the actual pinned icon while the sidebar close-up holds still."""
+    label = look.text("Factory", 54, work / "factory-label.png", look.BOLD, color=look.CREAM)
+    path = work / "factory.png"
+    subprocess.run(["magick", frame, "-fill", "none",
+                    "-stroke", look.STRIPES[1], "-strokewidth", "4",
+                    "-draw", "circle 623,408 668,408 line 668,408 764,408",
+                    label, "-geometry", "+790+375", "-composite", f"PNG32:{path}"], check=True)
+    return path
+
+
+def assignment(work, index, task):
+    """Identify each chat in the empty space between its message and its input."""
+    label = look.text(f"Chat {index}", 40, work / f"chat-{index}.png", look.BOLD, color=look.STRIPES[1])
+    job = look.text(task, 68, work / f"job-{index}.png", look.BOLD, color=look.CREAM)
+    path = work / f"assignment-{index}.png"
+    subprocess.run(["magick", "-size", "1920x1080", "xc:none", "-gravity", "North",
+                    label, "-geometry", "+0+412", "-composite",
+                    job, "-geometry", "+0+472", "-composite", f"PNG32:{path}"], check=True)
     return path

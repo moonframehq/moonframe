@@ -6,7 +6,7 @@ each take is the same and needs no model; say so where the film is published.
 
 | File | What it is |
 | --- | --- |
-| `features/simple-tour.md` | The narration, a sentence or two per scene, under the scene's name. Edit the words here. |
+| `features/simple-tour.md` | The narration for each scene and the times of its follow-up lines. |
 | `features/simple-tour.json` | What happens in each scene, by the same names in the same order, and how long it lasts (`hold`). |
 | `cold.py`, `features/cold.txt` | The first seconds, before the opening: three agents at work in one window, and what is said. |
 | `features/closing.txt` | What is said over the closing screen. |
@@ -18,7 +18,9 @@ each take is the same and needs no model; say so where the film is published.
 | `look.py`, `type.swift` | The film's colors, and its heavy titles, which `magick` can't draw. |
 | `windows.py` | Photographs the opening grid's windows that are not in the film. |
 | `together.py`, `features/together.txt` | Films the six desktops that play side by side, and what is said over them. |
-| `breaks.py` | Overlays the titles as each chapter starts speaking and inserts the six desktops. |
+| `narrate.py` | Places each voice clip and its subtitle relative to the start of the recorded scene. |
+| `screens.py` | Adds the opening and closing screens and zooms in on the pinned factory. |
+| `breaks.py` | Adds chapter breaks and inserts the six desktops and diagrams. |
 | `cards.py` | Draws the release roles, local model setup and plugin architecture. |
 | `logs.py` | Writes the made-up Claude Code and Codex sessions the map of agents and Agent Talk show. |
 | `said.py` | What those agents say to each other. |
@@ -54,12 +56,26 @@ It needs the `feature-screencast` skill, `ffmpeg`, `magick`, Swift (Xcode's tool
 4. `scripts/screencast/simple/make.sh SKILL_DIR NAME`
 
 Changed only the words? `make.sh SKILL_DIR NAME --skip-record` voices the last
-take again, in a few minutes. A sentence must end a second before its scene
-does; it says which one is too long.
+take again. Record again if the scene order or actions change.
+
+Start each scene with an `en:` line. Set `voice_delay` in the JSON to wait
+for a result before that line starts. Add lines such as `+8.8s: Here's the slider.`
+to describe a result after the request. Times are seconds from the start
+of the scene, measured before adding chapter breaks. Check each result in
+the footage just before the corresponding line. `narrate.py` requires at
+least a quarter second between readings and checks that the last one fits.
+
+Chapter titles last 5.6 seconds. The background softens for a 2.75 second
+pause, then the demo resumes under the title. The factory close-up follows
+the pinned icon into a new chat. After shipping, the viewer sees the same
+factory reopen with the fixes approved and dark mode in progress. Follow
+Mika from that card to the team view. The release and agent map have
+navigation marks without interrupting the demonstration.
 
 ## What the diagrams show
 
 The local model card illustrates a setup outside the recording guest. See
+[Pi local models](https://docs.earendil.com/pi/latest/models),
 [OpenCode and Ollama](https://opencode.ai/docs/providers/#ollama),
 [GGUF models in Ollama](https://huggingface.co/docs/hub/ollama) and
 [Qwen Coder](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF).
@@ -120,10 +136,14 @@ A [plugin](../../../docs/plugins.md) can also consist of just Luau.
   activity bar, and a plugin's button in the header move what comes after them, so rehearse every scene after the first
   one moved. The cover's time in `make.sh` is a moment of the finished film.
 - Three chats work in the Ship 2.0 window at once (`together_in_it` in `peer.py`).
-  The release diagram covers the three prompts. Each cursor belongs to a chat,
+  The release diagram comes before the first request. Show each chat and
+  its prompt as it starts. Each cursor belongs to a chat,
   so the film never claims one chat can launch three independent cursors.
   They wait for each other and for the window to be open, as an agent's pointer
-  shows only in a window that is drawn. Their looks and clicks are the app's own.
+  shows only in a window that is drawn. Each step starts with the seconds
+  to wait after that chat's previous action, or after the window opens for
+  its first step. Check both the cold open and the release scene after a
+  timing change. The last test should finish before “Everything's ready.”
 - Close Finder's windows in the guest once by hand, then wait half a minute: it
   reopens those it last saved.
 - A locked virtual Mac films its lock screen. Its display must stay awake:

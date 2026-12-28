@@ -85,7 +85,9 @@ def over(scene):
     """When a scene is about to end."""
     # These windows finish loading just before the next line.
     before = 0.35 if scene in {"rent", "page", "news"} else BEFORE
-    return starts[look.number(scene)] - before
+    if scene == "keep":
+        return starts[look.number(scene) - 1] + 1.7
+    return starts[look.number(scene) - 1 + len(look.LINES[scene])] - before
 
 
 def tile(scene, cell):
@@ -119,9 +121,7 @@ def card():
     path = work / "card.png"
     magick("-size", "1920x1080", "xc:none", "(", icon, "-resize", "132x132", ")",
            "-gravity", "center", "-geometry", "+0-87", "-composite",
-           look.text("Simple", 68, work / "name.png"), "-geometry", "+0+30", "-composite",
-           look.text("Scripted agents · Sample data", 25, work / "demo.png", look.MEDIUM),
-           "-geometry", "+0-171", "-composite", f"PNG32:{path}")
+           look.text("Simple", 68, work / "name.png"), "-geometry", "+0+30", "-composite", f"PNG32:{path}")
     return path
 
 
@@ -228,13 +228,28 @@ closing = screen("closing", end - 0.1, extra + CROSS, [
     (pills.film(more, opens - more + 1, heard, work), more),
     *ending.layers(opens, work)])
 
+# Follow the real factory icon as the next chat opens. Zoom the short
+# excerpt separately so the rest of the movie stays at its native size.
+pin_at = starts[look.number("keep") - 1] + 3.1
+pin_end = starts[look.number("release") - 1] - 0.35
+span = pin_end - pin_at
+ramp = f"min(1,max(0,min(t,{span:.3f}-t)/1.05))"
+zoom = f"(1+0.61*(1-cos(PI*{ramp})))"
+pin = work / "pin.mp4"
+ffmpeg("-ss", f"{pin_at:.3f}", "-t", f"{span:.3f}", "-i", film, "-an", "-vf",
+       f"fps=60,setpts=PTS-STARTPTS,scale=w='2*trunc(960*{zoom})':h='2*trunc(540*{zoom})':eval=frame,"
+       f"crop=1920:1080:(iw-1920)*0.09:(ih-1080)*0.06,{SAME}",
+       "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", pin)
+
 delay = round((end + STARTS) * 1000)
-ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex", f"""
+ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-i", pin, "-filter_complex", f"""
     [0:v]trim=start={demo - CROSS:.3f},setpts=PTS-STARTPTS,{SAME}[film];
     [1:v]fade=in:d=0.4,{SAME}[opening];
     [2:v]{SAME}[closing];
     [opening][film]xfade=transition=fade:duration={CROSS}:offset={demo - CROSS:.3f},{SAME}[begun];
-    [begun][closing]xfade=transition=fade:duration={CROSS}:offset={end - CROSS:.3f},
+    [4:v]{SAME},setpts=PTS+{pin_at:.3f}/TB[factory];
+    [begun][factory]overlay=eof_action=pass,{SAME}[pinned];
+    [pinned][closing]xfade=transition=fade:duration={CROSS}:offset={end - CROSS:.3f},
         fade=out:st={end + extra - FADES - 0.05:.3f}:d={FADES}[v];
     [3:a]loudnorm=I=-16:TP=-1.5,aresample=48000,adelay={delay}|{delay}[last];
     [0:a]aresample=48000,apad=pad_dur={extra:.3f}[talk];
@@ -246,7 +261,7 @@ ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex",
 # The closing is one continuous reading. Split the subtitles at the pauses
 # in Eric's recording so a player doesn't put the whole paragraph on screen.
 sentences = re.split(r"(?<=\.) +", text)
-pauses = [3.2, 9.2, 12.2, 15.1, 17.7, 26.7]
+pauses = [3.3, 9.1, 12.1, 15.0, 17.7, 26.7, 31.0]
 if len(sentences) != len(pauses) + 1 or pauses[-1] >= length(voice):
     sys.exit("Check the closing subtitle times against the new reading")
 cues = [lines]

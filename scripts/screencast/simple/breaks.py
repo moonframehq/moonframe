@@ -3,7 +3,7 @@
 
   breaks.py SKILL_DIR IN.mp4 OUT.mp4
 
-Titles overlay the opening words of each chapter. The six desktops (together.py) are one of the
+Titles get a short pause before the opening words of each chapter. The six desktops (together.py) are one of the
 chapters. The subtitles beside IN are moved along, and written beside OUT,
 which also has its chapters marked for players that list them.
 """
@@ -22,8 +22,7 @@ VOICE = "elevenlabs:eric"
 # What comes before a scene, by its name: titles, and the six desktops.
 SIX = object()
 BREAKS = {
-    "factory": ["Make an app"],
-    "mission": ["See your agents"],
+    "factory": ["Agent-controlled UI"],
     "rent": ["Change the UI"],
     "trip": [SIX, "Plan a trip"],
     "order": ["Bakery orders"],
@@ -32,8 +31,9 @@ BREAKS = {
     "connections": ["Connections"],
     "news": ["Every day"],
 }
-SHOWN = 2.3  # a title, with its fades
-FADE = 0.4
+PAUSE = 2.75  # hold the picture before the chapter's first words
+SHOWN = 5.6  # a title, with its fades
+FADE = 0.85
 RISES = 36  # how far a title comes from, in pixels
 EARLY = 0.15
 AFTER = 1.0  # what a subtitle lasts after its voice
@@ -100,9 +100,9 @@ with tempfile.TemporaryDirectory() as folder:
     for scene, items in sorted((look.number(name), items) for name, items in BREAKS.items()):
         said = times[scene - 2][1] - AFTER  # by the scene before
         cut = max(times[scene - 1][0] - EARLY, said + 0.1)
+        times[scene - 2][1] = min(times[scene - 2][1], cut)
         back = work / f"{scene}.png"
-        if SIX in items:
-            blurred(film, cut, back)
+        blurred(film, cut, back)
         at = cut + moved  # where this break is in the finished film
         begun = at
         for item in items:
@@ -120,63 +120,83 @@ with tempfile.TemporaryDirectory() as folder:
                 below = f"o{number}"
                 begun += lasts
             else:
-                lasts = SHOWN
                 words = title(item, work, work / f"{scene}-title.png")
                 marks.append((begun, item))
-                # The title comes after the shade, rising into its place.
-                for layer, late in ((dark, 0.0), (words, 0.12)):
+                # Defocus before the pause, then reveal the moving demo under the title.
+                for layer, late, until in ((back, -FADE, PAUSE + FADE), (dark, 0.0, SHOWN), (words, 0.12, SHOWN)):
                     number = len(inputs) // 2
                     inputs += ["-i", layer]
                     since = begun + late
-                    rises = f"y='{RISES}*pow(1-min(1,max(0,(t-{since:.3f})/0.6)),3)'" if layer is words else "y=0"
-                    steps.append(f"[{number}:v]loop=loop=-1:size=1,setpts=N/60/TB,fps=60,trim=duration={lasts - late:.3f},format=rgba,"
-                                 f"fade=in:d={FADE}:alpha=1,fade=out:st={lasts - late - FADE:.3f}:d={FADE}:alpha=1,"
+                    rises = f"y='{RISES}*pow(1-min(1,max(0,(t-{since:.3f})/1.05)),3)'" if layer is words else "y=0"
+                    steps.append(f"[{number}:v]loop=loop=-1:size=1,setpts=N/60/TB,fps=60,trim=duration={until - late:.3f},format=rgba,"
+                                 f"fade=in:d={FADE}:alpha=1,fade=out:st={until - late - FADE:.3f}:d={FADE}:alpha=1,"
                                  f"setpts=PTS-STARTPTS+{since:.3f}/TB[c{number}];"
                                  f"[{below}][c{number}]overlay=x=0:{rises}:eof_action=pass[o{number}];")
                     below = f"o{number}"
-        if SIX not in items:
-            continue
+                begun += PAUSE
         held = round((begun - at) * 60) / 60  # whole pictures, or the sound drifts
         parts.append((before, cut, held))
         before, moved = cut, moved + held
         shifts.append((scene, moved))
     parts.append((before, together.length(film), 0.0))
 
-    # Cover the release setup and the two explanatory scenes. Use the
-    # same offsets as the subtitles, including the six-desktop interlude.
+    # Follow the narration's offsets, including the six-desktop interlude.
+    def onset(name):
+        scene = look.number(name)
+        return times[scene - 1][0] + max((by for n, by in shifts if n <= scene), default=0)
+
+    # Hold the enlarged factory icon until the release diagram covers it.
+    frame = work / "pinned.png"
+    ffmpeg("-ss", f"{times[look.number('keep') - 1][0] + 4.23:.3f}", "-i", film, "-frames:v", "1", frame)
+    focus = onset("keep") + 4.05
+    overlays = [(cards.shortcut(work, frame), focus, onset("release") + 0.25 - focus)]
+    # Label the three real chats. Keep both the typing and submitted prompt visible.
+    jobs = [("Run the tests", -0.25, 3.65), ("Write the release notes", 3.95, 4.45),
+            ("Review the fixes", 8.95, 5.15)]
+    for index, (task, offset, span) in enumerate(jobs, 1):
+        overlays.append((cards.assignment(work, index, task), onset("parts") + offset, span))
     for name in cards.CARDS:
         scene = look.number(name)
         shift = max((by for n, by in shifts if n <= scene), default=0)
-        # The role diagram spans the switch into the shared window.
-        start = times[scene - 1][0] + shift - (2.3 if name == "parts" else 0.3)
-        duration = times[scene][0] + shift - start
+        start = times[scene - 1][0] + shift
+        image = cards.draw(name, work)
+        # Keep the assignment diagram entirely ahead of the first prompt.
+        start -= 0.35
+        following = scene - 1 + len(look.LINES[name])
+        duration = times[following][0] + shift - start - (1.95 if name == "release" else EARLY)
+        overlays.append((image, start, duration))
+    for image, start, duration in overlays:
         number = len(inputs) // 2
-        inputs += ["-i", cards.draw(name, work)]
+        inputs += ["-i", image]
         steps.append(f"[{number}:v]loop=loop=-1:size=1,setpts=N/60/TB,fps=60,trim=duration={duration:.3f},"
                      f"format=rgba,fade=in:d=0.25:alpha=1,fade=out:st={duration - 0.25:.3f}:d=0.25:alpha=1,"
                      f"setpts=PTS-STARTPTS+{start:.3f}/TB[c{number}];"
                      f"[{below}][c{number}]overlay=eof_action=pass[o{number}];")
         below = f"o{number}"
 
-    # Only the six desktops add time to the recording.
+    # Leave gaps in video timestamps and repeat the last frame in each gap.
+    # Keep the audio cuts on the same frames and fill each gap with silence.
     same = "fps=60,format=yuv420p,setsar=1"
-    graph = [f"[0:v]{same},split={len(parts)}" + "".join(f"[v{i}]" for i in range(len(parts))) + ";",
+    gaps = "".join(f"+{round(held * 60)}*gte(N,{round(cut * 60)})" for _, cut, held in parts if held)
+    graph = [f"[0:v]{same},settb=1/60,setpts='N{gaps}',fps=60[base];",
              f"[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit={len(parts)}"
              + "".join(f"[a{i}]" for i in range(len(parts))) + ";"]
     for i, (start, end, held) in enumerate(parts):
         start, end = round(start * 60) / 60, round(end * 60) / 60
-        graph.append(f"[v{i}]trim=start={start:.5f}:end={end:.5f},setpts=PTS-STARTPTS,"
-                     f"tpad=stop_mode=clone:stop_duration={held:.5f}[p{i}];"
-                     f"[a{i}]atrim=start={start:.5f}:end={end:.5f},asetpts=PTS-STARTPTS,"
+        graph.append(f"[a{i}]atrim=start={start:.5f}:end={end:.5f},asetpts=PTS-STARTPTS,"
                      f"apad=pad_dur={held:.5f}[s{i}];")
-    graph.append("".join(f"[p{i}][s{i}]" for i in range(len(parts)))
-                 + f"concat=n={len(parts)}:v=1:a=1[base][talk];")
+    graph.append("".join(f"[s{i}]" for i in range(len(parts)))
+                 + f"concat=n={len(parts)}:v=0:a=1[talk];")
     graph += steps
     late = round(spoken * 1000)
     graph.append(f"[1:a]loudnorm=I=-16:TP=-1.5,aresample=48000,aformat=channel_layouts=stereo,adelay={late}:all=1[said];"
                  f"[talk][said]amix=inputs=2:normalize=0:duration=first[a];[{below}]{same}[v]")
 
     total = together.length(film) + moved
+    # Keep navigation points for the release and the map without interrupting the story.
+    for name, title_text in (("release", "Ship 2.0"), ("agents-map", "All your agents")):
+        marks.append((onset(name), title_text))
+    marks.sort()
     listed = work / "chapters.txt"
     listed.write_text(";FFMETADATA1\n" + "".join(
         f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(at * 1000)}\nEND={round(until * 1000)}\ntitle={name}\n"
