@@ -321,6 +321,7 @@ local function open(state: State, chat: any, wake: boolean): { any }
 		table.insert(state.chats, chat)
 	end
 	fresh(state)
+	popups.opened(state, `window-{chat.window}`)
 	state.current = chat.n
 	state.history = false
 	-- It shows in the room Earlier Chats made, or makes some.

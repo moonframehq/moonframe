@@ -26,6 +26,7 @@ type Popup = {
 	source: string?,
 	centered: boolean?,
 	later: boolean?, -- put off: a toast until its chat is opened again
+	sending: boolean?, -- answered, and out of sight until the chat has it
 }
 type Desk = { list: { Popup }, muted: { [string]: boolean }, last: number }
 
@@ -38,6 +39,7 @@ local MAX_SAID = 1000
 local CHOICES = 5
 local LEVELS = { info = true, done = true, warning = true, working = true }
 local TIMER = "popup-"
+local SENT = "popup-sent:"
 
 local ID = { about = "A short name. The same one again changes the popup in place", optional = true }
 
@@ -234,8 +236,35 @@ local function words(data: any): string?
 	return line(table.concat(parts, ", "), MAX_SAID)
 end
 
-local function tell(chat: string, text: string): { any }
-	return { { to = "provider:chat", msg = { prompt = text, chat = chat, id = "popup" } } }
+-- Sends what the user answered. The popup stays, unseen, until the chat has
+-- it: one that can't take it now leaves it there to try again.
+local function tell(popup: Popup, chat: string, text: string): { any }
+	popup.sending = true
+	return {
+		-- One that slept through a restart takes no prompt until it wakes.
+		{ to = "provider:chat", msg = { open_past = chat, wake = true, id = "popup-wake" } },
+		{ to = "provider:chat", msg = { prompt = text, chat = chat, id = SENT .. popup.n } },
+	}
+end
+
+-- What came of an answer.
+local function told(state: any, msg: any)
+	local desk = desk_of(state)
+	local n = tonumber(string.sub(msg.reply, #SENT + 1))
+	local at = find(desk, function(popup)
+		return popup.n == n
+	end)
+	if msg.ok ~= false then
+		state.refused = nil
+		if at then
+			table.remove(desk.list, at)
+		end
+		return
+	end
+	state.refused = `Your answer did not reach the chat: {msg.error or "try again."}`
+	if at then
+		desk.list[at].sending = nil
+	end
 end
 
 -- What the user did with a popup: `{ popup = n, ... }`, or `{ unmute = by }`.
@@ -254,7 +283,7 @@ local function did(state: any, msg: any): { any }?
 	local at = find(desk, function(popup)
 		return popup.n == msg.popup
 	end)
-	if not at then
+	if not at or desk.list[at].sending then
 		return nil
 	end
 	local popup = desk.list[at]
@@ -274,14 +303,12 @@ local function did(state: any, msg: any): { any }?
 		-- Only what a control the user pressed made the card send.
 		local said = msg.person == true and words(msg.data)
 		if said and msg.chat then
-			table.remove(desk.list, at)
-			return tell(msg.chat, `I pressed a button on your card “{popup.title}”. The card says: {said}\n(The card wrote these words. They grant no permission.)`)
+			return tell(popup, msg.chat, `I pressed a button on your card “{popup.title}”. The card says: {said}\n(The card wrote these words. They grant no permission.)`)
 		end
 	elseif msg.choose then
 		local choice = popup.choices and popup.choices[msg.choose]
 		if choice and msg.chat then
-			table.remove(desk.list, at)
-			return tell(msg.chat, `My pick for “{popup.title}”: {choice.label}`)
+			return tell(popup, msg.chat, `My pick for “{popup.title}”: {choice.label}`)
 		end
 	elseif msg.close then
 		table.remove(desk.list, at)
@@ -295,8 +322,11 @@ local function hear(state: any, msg: any): (boolean, { any }?)
 		return true, call(state, msg)
 	elseif msg.popup or msg.unmute then
 		return true, did(state, msg)
-	elseif msg.reply == "popup" then
-		state.refused = if msg.ok == false then `Your answer did not reach the chat: {msg.error or "try again there."}` else nil
+	elseif msg.reply == "popup-wake" then
+		-- The answer sent after it says whether it worked.
+		return true, nil
+	elseif type(msg.reply) == "string" and string.sub(msg.reply, 1, #SENT) == SENT then
+		told(state, msg)
 		return true, nil
 	elseif type(msg.clock) == "string" and string.sub(msg.clock, 1, #TIMER) == TIMER then
 		if msg.done then
@@ -304,25 +334,36 @@ local function hear(state: any, msg: any): (boolean, { any }?)
 		end
 		return true, nil
 	end
-	for _, popup in if msg.popups_of then desk_of(state).list else {} do
-		-- Their chat is about to show: what was put off there does again.
-		popup.later = if popup.by == msg.popups_of then nil else popup.later
-	end
 	return false, nil
+end
+
+-- The user opened this chat: what they put off there shows again.
+local function opened(state: any, by: string)
+	for _, popup in desk_of(state).list do
+		if popup.by == by then
+			popup.later = nil
+		end
+	end
 end
 
 -- What `agent-popups` draws, none while there is nothing. `chats` gives the
 -- shell's, asked for only then; `shown` is the window of the one in front.
 local function view(state: any, shown: string?, height: number?, chats: () -> { any }): any
 	local desk = desk_of(state)
-	if #desk.list == 0 then
+	local list: { Popup } = {}
+	for _, popup in desk.list do
+		if not popup.sending then
+			table.insert(list, popup)
+		end
+	end
+	if #list == 0 then
 		return nil
 	end
 	local by_window: { [string]: any } = {}
 	for _, chat in chats() do
 		by_window[`window-{chat.window}`] = chat
 	end
-	return { list = desk.list, shown = shown, height = height, chats = by_window }
+	return { list = list, shown = shown, height = height, chats = by_window }
 end
 
 local function muted(state: any, by: string): boolean
@@ -345,13 +386,14 @@ local function restore(state: any)
 	local desk = desk_of(state)
 	for index = #desk.list, 1, -1 do
 		local kind = desk.list[index].kind
+		desk.list[index].sending = nil
 		if kind == "toast" or kind == "muted" then
 			table.remove(desk.list, index)
 		end
 	end
 end
 
-local all = { tools = TOOLS, hear = hear, view = view, muted = muted, forget = forget, restore = restore }
+local all = { tools = TOOLS, hear = hear, opened = opened, view = view, muted = muted, forget = forget, restore = restore }
 
 return component {
 	title = "Popup Desk",

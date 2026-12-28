@@ -73,6 +73,12 @@ fn question(ws: &mut Workspace, by: &str) {
     assert!(told.contains("next message"), "{told}");
 }
 
+/// Whether a popup is drawn: `shown` has the shell's state in it too, as a
+/// component's props.
+fn draws_any(ws: &Workspace) -> bool {
+    shown(ws).contains("From “")
+}
+
 fn shown(ws: &Workspace) -> String {
     format!("{:?}", ws.slot(SHELL).unwrap().view().unwrap())
 }
@@ -84,13 +90,29 @@ fn did(ws: &mut Workspace, popup: i64, more: &[(&str, Data)]) {
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
+/// What came of the answer to `popup`.
+fn heard(ws: &mut Workspace, popup: i64, error: Option<&str>) {
+    let reply = format!("popup-sent:{popup}");
+    let mut msg = vec![
+        ("reply", Data::from(reply.as_str())),
+        ("action", "prompt".into()),
+        ("ok", error.is_none().into()),
+    ];
+    msg.extend(error.map(|error| ("error", error.into())));
+    ws.send(SHELL, SHELL, Data::map(msg));
+}
+
 /// The prompts sent since, each with its chat.
 fn prompts(ws: &mut Workspace) -> Vec<(String, String)> {
+    prompts_in(&ws.take_outbox())
+}
+
+fn prompts_in(out: &[(String, String, Data)]) -> Vec<(String, String)> {
     let text = |msg: &Data, key: &str| match msg.get(key) {
         Some(Data::String(text)) => Some(text.clone()),
         _ => None,
     };
-    (ws.take_outbox().iter())
+    (out.iter())
         .filter(|(provider, ..)| provider == "chat")
         .filter_map(|(_, _, msg)| Some((text(msg, "chat")?, text(msg, "prompt")?)))
         .collect()
@@ -131,14 +153,21 @@ fn a_pick_goes_to_the_chat_that_asked_once() {
     question(&mut ws, "window-2");
     let pick = [("choose", Data::Integer(2)), ("chat", "b".into())];
     did(&mut ws, 1, &pick);
-    let sent = prompts(&mut ws);
+    let wakes = Data::map([
+        ("open_past", "b".into()),
+        ("wake", true.into()),
+        ("id", "popup-wake".into()),
+    ]);
+    let out = ws.take_outbox();
+    assert_eq!(out.first().map(|(_, _, msg)| msg), Some(&wakes));
+    let sent = prompts_in(&out);
     assert_eq!(sent, [(
         "b".to_owned(),
         "My pick for “Which hotel?”: Ribeira".to_owned()
     )]);
     did(&mut ws, 1, &pick);
     assert!(prompts(&mut ws).is_empty());
-    assert!(!shown(&ws).contains("Which hotel?"));
+    assert!(!draws_any(&ws));
 }
 
 #[test]
@@ -233,4 +262,59 @@ fn what_cannot_be_shown_is_refused_and_one_chat_shows_only_a_few() {
         panic!("no list");
     };
     assert!(list.len() < 12, "{}", list.len());
+}
+
+#[test]
+fn an_answer_that_did_not_arrive_can_be_given_again() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    question(&mut ws, "window-2");
+    let pick = [("choose", Data::Integer(1)), ("chat", "b".into())];
+    did(&mut ws, 1, &pick);
+    assert!(!draws_any(&ws), "it is on its way");
+    heard(&mut ws, 1, Some("the chat is not running"));
+    let again = shown(&ws);
+    assert!(draws_any(&ws), "{again}");
+    assert!(again.contains("the chat is not running"), "{again}");
+    ws.take_outbox();
+    did(&mut ws, 1, &pick);
+    assert_eq!(prompts(&mut ws).len(), 1);
+    heard(&mut ws, 1, None);
+    let after = shown(&ws);
+    assert!(!after.contains("Which hotel?") && !after.contains("not running"));
+    assert!(!draws_any(&ws));
+}
+
+#[test]
+fn a_toast_leads_to_the_details_its_buttons_leave_out() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    question(&mut ws, "window-2");
+    let detailed = shown(&ws);
+    assert!(detailed.contains("Casa") && detailed.contains("\"Open\""));
+    let plain = [
+        ("title", Data::from("Which?")),
+        ("choices", "Tram\nWalk".into()),
+        ("id", "hotel".into()),
+    ];
+    call(&mut ws, "window-2", "show_question", &plain).unwrap();
+    let plain = shown(&ws);
+    assert!(plain.contains("Tram") && !plain.contains("\"Open\""));
+}
+
+#[test]
+fn a_question_put_off_opens_again_with_its_chat() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    question(&mut ws, "window-1");
+    did(&mut ws, 1, &[("later", true.into())]);
+    let open = |id: &str, window: i64| {
+        let chat = Data::map([("chat", id.into()), ("window", Data::Integer(window))]);
+        Data::map([("open", chat)])
+    };
+    // Any way there, not only the toast's own button.
+    ws.send(SHELL, SHELL, open("b", 2));
+    assert!(!shown(&ws).contains("Answer in chat"));
+    ws.send(SHELL, SHELL, open("a", 1));
+    assert!(shown(&ws).contains("Answer in chat"));
 }

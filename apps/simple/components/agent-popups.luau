@@ -63,11 +63,13 @@ local function actions(popup: any, chat: Chat?, here: boolean): { Element }
 	elseif not chat then
 		return out
 	end
-	local length = 0
+	local length, detailed = 0, false
 	for _, choice in popup.choices or {} do
 		length += utf8.len(choice.label) or 0
+		detailed = detailed or choice.text ~= nil or choice.note ~= nil
 	end
-	if popup.choices and #popup.choices <= INLINE and length <= INLINE_TEXT then
+	local inline = popup.choices and #popup.choices <= INLINE and length <= INLINE_TEXT
+	if inline then
 		for index, choice in popup.choices do
 			table.insert(out, ui.button {
 				choice.label,
@@ -78,10 +80,10 @@ local function actions(popup: any, chat: Chat?, here: boolean): { Element }
 				msg = { popup = popup.n, choose = index, chat = chat.id },
 			})
 		end
-		return out
 	end
-	if not here or popup.kind ~= "toast" then
-		table.insert(out, ui.button { "Open", small = true, variant = "outline", to = "shell", msg = { open = { chat = chat.id, window = chat.window, title = chat.title }, popups_of = popup.by } })
+	-- The whole question has what the buttons leave out, such as a price.
+	if if inline then detailed else not here or popup.kind ~= "toast" then
+		table.insert(out, ui.button { "Open", small = true, variant = "outline", to = "shell", msg = { open = { chat = chat.id, window = chat.window, title = chat.title } } })
 	end
 	return out
 end
