@@ -80,8 +80,8 @@ local function standing(line: Line, chat: any)
 	end
 end
 
--- Favorites first, then the newest, and the one shown even when it is older.
-local function listed(service: any, shown: string?): ({ any }, boolean)
+-- Every chat of Simple's: favorites first, then the newest.
+local function sorted(service: any): { any }
 	local all: { any } = {}
 	for at, chat in service.chats or {} do
 		if window_of(chat) then
@@ -97,12 +97,40 @@ local function listed(service: any, shown: string?): ({ any }, boolean)
 		return a.at < b.at
 	end)
 	local out: { any } = {}
-	for place, each in all do
-		if place <= MOST or each.chat.id == shown then
-			table.insert(out, each.chat)
+	for _, each in all do
+		table.insert(out, each.chat)
+	end
+	return out
+end
+
+-- The first ones, and the one shown even when it is older.
+local function listed(all: { any }, shown: string?): { any }
+	local out: { any } = {}
+	for place, chat in all do
+		if place <= MOST or chat.id == shown then
+			table.insert(out, chat)
 		end
 	end
-	return out, #all > #out
+	return out
+end
+
+local function title_of(state: State, chat: any): string
+	return (chat.view and chat.view.title) or state.titles[chat.id] or "New chat"
+end
+
+-- The open pull requests of all of them, each once.
+local function pulls_of(state: State, all: { any }): { Line }
+	local pulls: { Line }, seen: { [string]: boolean } = {}, {}
+	for _, chat in all do
+		for _, pull in (chat.view and chat.view.pull_requests) or {} do
+			if not pull.url or seen[pull.url] or pull.state == "Merged" or pull.state == "Closed" then
+				continue
+			end
+			seen[pull.url] = true
+			table.insert(pulls, { key = key_of("pull", `{pull.repo}-{pull.number}`), height = ROW, icon = "git-pull-request", title = title_of(state, chat), word = `#{pull.number}`, msg = { link = pull.url } })
+		end
+	end
+	return pulls
 end
 
 local function lines_of(state: State, app: any, props: any): { Line }
@@ -125,7 +153,8 @@ local function lines_of(state: State, app: any, props: any): { Line }
 	end
 
 	local icons = icons_of(app)
-	local chats, more = listed(app.chat or {}, props.chat)
+	local all = sorted(app.chat or {})
+	local chats = listed(all, props.chat)
 	table.insert(lines, {
 		key = "chats",
 		height = HEADING,
@@ -133,25 +162,13 @@ local function lines_of(state: State, app: any, props: any): { Line }
 		section = "chats",
 		button = { icon = "search", tooltip = "Earlier Chats", msg = { ask = { earlier = true } } },
 	})
-	local pulls: { Line }, seen: { [string]: boolean } = {}, {}
-	for _, chat in chats do
+	for _, chat in if state.folded.chats then {} else chats do
 		local window = window_of(chat)
-		local view = chat.view or {}
-		local title = view.title or state.titles[chat.id] or "New chat"
-		for _, pull in view.pull_requests or {} do
-			if pull.url and not seen[pull.url] and pull.state ~= "Merged" and pull.state ~= "Closed" then
-				seen[pull.url] = true
-				table.insert(pulls, { key = key_of("pull", `{pull.repo}-{pull.number}`), height = ROW, icon = "git-pull-request", title = title, word = `#{pull.number}`, msg = { link = pull.url } })
-			end
-		end
-		if state.folded.chats then
-			continue
-		end
 		local line: Line = {
 			key = key_of("chat", chat.id),
 			height = ROW,
 			icon = icons[`mod:window-{window}`] or "message-square",
-			title = title,
+			title = title_of(state, chat),
 			msg = { ask = { chat = chat.id, window = window, title = state.titles[chat.id] } },
 			selected = props.app == nil and props.chat == chat.id,
 		}
@@ -160,10 +177,11 @@ local function lines_of(state: State, app: any, props: any): { Line }
 	end
 	if not state.folded.chats and app.chat and #chats == 0 then
 		table.insert(lines, { key = "none", height = ROW, title = "None yet", quiet = true })
-	elseif not state.folded.chats and more then
+	elseif not state.folded.chats and #all > #chats then
 		table.insert(lines, { key = "more", height = ROW, icon = "history", title = "All Chats…", quiet = true, msg = { ask = { earlier = true } } })
 	end
 
+	local pulls = pulls_of(state, all)
 	if #pulls > 0 then
 		table.insert(lines, { key = "pulls", height = HEADING, title = "Pull Requests", section = "pulls" })
 		for _, pull in if state.folded.pulls then {} else pulls do

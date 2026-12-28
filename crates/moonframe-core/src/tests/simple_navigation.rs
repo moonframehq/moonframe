@@ -217,3 +217,43 @@ fn settings_offers_what_there_is() {
     ws.send("settings-interface", "settings-interface", pick);
     assert!(format!("{:?}", ws.take_outbox()).contains("interface"));
 }
+
+#[test]
+fn a_plugin_s_words_reach_an_agent_cut_between_letters() {
+    let (dir, mut ws) = simple(&[]);
+    // Two bytes a letter, from an odd place: a cut by bytes would halve one.
+    let source = format!(
+        "return mod {{ region = 'navigation',
+            tab = {{ title = 'Lista', props = {{ about = '{}' }} }},
+            view = function() return ui.text 'here' end }}",
+        "é".repeat(300)
+    );
+    write(&dir.path().join("user"), "mods/lista/main.luau", &source);
+    ws.reload();
+    let service = Data::map([
+        ("available", true.into()),
+        ("default", "claude".into()),
+        ("agents", Data::List(vec!["claude".into()])),
+        ("cwd", "/mods".into()),
+        ("chats", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", service);
+    ws.take_outbox();
+    let talk = "shell/agent-chat#talk-1";
+    let send = Data::map([("msg", "send".into()), ("value", "A desk".into())]);
+    ws.send(talk, talk, send);
+    fine(&ws);
+    let start = ws.take_outbox().into_iter().find_map(|(to, _, msg)| {
+        (to == "chat" && msg.get("start").is_some()).then(|| msg.get("context").cloned())
+    });
+    let Some(Some(Data::String(brief))) = start else {
+        panic!("no brief: {start:?}")
+    };
+    let line = brief.lines().find(|line| line.contains("= \"lista\""));
+    let words = line.expect("the plugin's line").split(": ").last().unwrap();
+    assert!(
+        words.starts_with("Lista. é") && words.ends_with('é'),
+        "{words}"
+    );
+    assert_eq!(words.chars().count(), 160);
+}

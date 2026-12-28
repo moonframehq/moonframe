@@ -109,11 +109,15 @@ fn only_open_pull_requests_show_each_once() {
 
 #[test]
 fn an_old_chat_is_listed_while_it_shows() {
-    let chats: Vec<Value> = (1..=40).map(|number| chat(number, "idle")).collect();
+    let mut chats: Vec<Value> = (1..=40).map(|number| chat(number, "idle")).collect();
+    chats[0]["view"]["pull_requests"] =
+        json!([{ "url": "https://github.com/o/r/pull/7", "repo": "o/r", "number": 7 }]);
     let (_dir, mut ws) = with(&chats);
     let listed = |ws: &Workspace, title: &str| lines(ws).iter().any(|line| line == title);
     assert!(listed(&ws, "Chat 40") && listed(&ws, "All Chats…"));
     assert!(!listed(&ws, "Chat 1"));
+    // Its pull request is there all the same.
+    assert!(listed(&ws, "Chat 1 #7"));
     click(&mut ws, json!({ "ask": { "chat": "c1", "window": 1 } }));
     assert!(listed(&ws, "Chat 1"));
 }

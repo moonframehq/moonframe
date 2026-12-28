@@ -365,7 +365,9 @@ local function navigations(app: any): string
 	for _, style in (simple_navigation { app = app } :: any).styles do
 		if style.id ~= "icons" and style.id ~= "none" and not string.match(style.id, "^window%-") then
 			-- Their words are a package's: a line of them, and no more.
-			local about = string.sub(string.gsub(`{style.title}. {style.about or ""}`, "%c", " "), 1, 160)
+			local about = string.gsub(`{style.title}. {style.about or ""}`, "%c", " ")
+			local cut = utf8.offset(about, 161)
+			about = if cut then string.sub(about, 1, cut - 1) else about
 			out ..= `\n- \`navigation = "{style.id}"\`: {about}`
 		end
 	end
