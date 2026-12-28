@@ -32,11 +32,13 @@ use {
     std::path::PathBuf,
 };
 
+// keep-sorted start
 mod page;
 mod rivals;
 mod space;
 mod tile;
 mod view;
+// keep-sorted end
 
 /// The reviewed list, as far as it has arrived.
 enum Listed {
