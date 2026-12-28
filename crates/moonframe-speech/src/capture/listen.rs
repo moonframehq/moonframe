@@ -212,7 +212,7 @@ where
                 }
             },
             move |error: cpal::Error| {
-                if error.kind() != ErrorKind::Xrun {
+                if !passing(error.kind()) {
                     let mut slot = failure.lock().unwrap_or_else(PoisonError::into_inner);
                     slot.get_or_insert(error);
                 }
@@ -220,6 +220,15 @@ where
             None,
         )
         .map_err(|error| CaptureError::Device(format!("Could not open the microphone: {error}")))
+}
+
+/// Whether a stream goes on after an error of this kind: a glitch, another
+/// device it already moved to, or no real-time priority.
+pub(crate) fn passing(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied | ErrorKind::Xrun
+    )
 }
 
 fn downmix<T>(data: &[T], channels: usize) -> Vec<f32>
@@ -296,7 +305,7 @@ fn run(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::Gate,
+        super::{ErrorKind, Gate, passing},
         std::{
             sync::{
                 Arc,
@@ -307,6 +316,20 @@ mod tests {
             time::Duration,
         },
     };
+
+    #[test]
+    fn only_a_stream_that_ended_is_a_failure() {
+        for kind in [
+            ErrorKind::DeviceChanged,
+            ErrorKind::RealtimeDenied,
+            ErrorKind::Xrun,
+        ] {
+            assert!(passing(kind), "{kind:?}");
+        }
+        for kind in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated] {
+            assert!(!passing(kind), "{kind:?}");
+        }
+    }
 
     #[test]
     fn closing_waits_for_a_delivery_and_lets_none_after() {
