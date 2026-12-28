@@ -51,7 +51,7 @@ type State = {
 	opened: string?,
 	seed: string?,
 	home: boolean?, -- the dashboard, or the saved UI picked as Home
-	plain: boolean?, note: any, notes: number?, front: any, -- components/plugin-show
+	plain: boolean?, note: any, notes: number?, front: any, fronted: number?, fronts: number?, -- components/plugin-show
 	start: string, -- `last`, `new`, `home` or a saved UI's id
 	home_choice: number?, -- the last launch choice requested
 	-- The version the window of the chat `n` went back to, and from which.
@@ -650,6 +650,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 			return state, { { to = "app:grow", msg = { width = msg.width, height = CHAT.height } } }
 		end
 	elseif msg.subagents then
+		shows.yield(state)
 		state.agents = { n = (if state.agents then state.agents.n else 0) + 1, chat = msg.subagents, pick = msg.pick, job = msg.job }
 		local shown = current(state)
 		local sends: { any } = {}

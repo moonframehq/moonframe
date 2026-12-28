@@ -19,13 +19,17 @@ type Shell = {
 	panel: number,
 }
 
--- What of the shell's state says where the user is.
+-- What of the shell's state says which chat, app or page the user is in.
 local PLACE = { "app", "from", "home", "plain", "history", "shelf", "current", "copy", "example", "opened", "seed" }
+-- And what shows beside it. `fronted` is which request brought a tab forward.
+local BESIDE = { "sidebar", "panel", "front", "fronted" }
 
 local function place(state: any): any
 	local now = {}
-	for _, key in PLACE do
-		now[key] = state[key]
+	for _, keys in { PLACE, BESIDE } do
+		for _, key in keys do
+			now[key] = state[key]
+		end
 	end
 	return now
 end
@@ -37,6 +41,16 @@ local function same(one: any, other: any): boolean
 		end
 	end
 	return true
+end
+
+-- The same place, with the same beside it.
+local function unmoved(one: any, other: any): boolean
+	for _, key in { "sidebar", "panel", "fronted" } do
+		if (one[key] or false) ~= (other[key] or false) then
+			return false
+		end
+	end
+	return same(one, other)
 end
 
 -- Leaves Home, an app or Earlier Chats for the chat, or a new one.
@@ -65,7 +79,8 @@ local function go(state: any, ask: any, shell: Shell): (string?, { any })
 	elseif region == "right" then
 		to_chat(state, shell)
 		state.panel = true
-		state.front = { n = (if state.front then state.front.n else 0) + 1, mod = ask.mod, at = state.current }
+		state.fronts = (state.fronts or 0) + 1
+		state.front, state.fronted = { n = state.fronts, mod = ask.mod, at = state.current }, state.fronts
 		return "Opened the panel", { grow(chat, 48 + (if state.sidebar then shell.sidebar else 0) + shell.panel) }
 	elseif region == "sidebar" then
 		to_chat(state, shell)
@@ -104,13 +119,22 @@ local function show(state: any, ask: any, shell: Shell): { any }
 		-- Clear of the message box, where a chat shows.
 		place = if ask.region == "home" or ask.region == "activity" then "bottom-end" else "top",
 		at = now,
-		back = if same(before, now) then nil else before,
+		back = if unmoved(before, now) then nil else before,
+		to_chat = before.current ~= nil and not same(before, now),
 	}
 	return sends
 end
 
 -- Back to where the user was.
 local function back(state: any, was: any, shell: Shell): { any }
+	-- Only what is beside the chat changed: it stays as it is.
+	local stayed = same(was, state)
+	for _, key in BESIDE do
+		state[key] = was[key]
+	end
+	if stayed then
+		return {}
+	end
 	shell.fresh(state)
 	local sends: { any } = {}
 	for _, chat in state.chats do
@@ -146,12 +170,17 @@ end
 
 -- Once the user is elsewhere the note is about nothing.
 local function tidy(state: any)
-	if state.note and not same(state.note.at, state) then
+	if state.note and not unmoved(state.note.at, state) then
 		state.note = nil
 	end
 end
 
-local all = { show = show, heard = heard, tidy = tidy }
+-- Another tab of the panel was asked for since: it is the one in front.
+local function yield(state: any)
+	state.front, state.fronted = nil, nil
+end
+
+local all = { show = show, heard = heard, tidy = tidy, yield = yield }
 
 return component {
 	title = "Plugin Show",

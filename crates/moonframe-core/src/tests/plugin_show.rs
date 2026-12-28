@@ -203,6 +203,51 @@ fn an_app_and_a_panel_and_a_header_open_too() {
 }
 
 #[test]
+fn a_panel_opened_beside_the_chat_has_a_way_back() {
+    for (region, side) in [("right", "panel"), ("sidebar", "sidebar")] {
+        let (_dir, desk, mut ws) = simple(region);
+        let shows = |ws: &Workspace| ws.shown().contains("desk");
+        send(&mut ws, json!({ side: false }));
+        assert!(!shows(&ws), "{region}");
+        turn_on(&mut ws, &desk);
+        assert!(shows(&ws), "{region}");
+        // They are in their chat still.
+        assert!(note(&ws).ends_with("Here it is. | Back"), "{}", note(&ws));
+        ws.take_outbox();
+        send(&mut ws, json!({ "shown_note": "back" }));
+        assert!(!shows(&ws), "{region}");
+        assert_eq!(current(&ws), Some("a".into()));
+
+        // Closed by the user, there is nothing left to say.
+        turn_on(&mut ws, &desk);
+        send(&mut ws, json!({ side: false }));
+        assert_eq!(note(&ws), "", "{region}");
+    }
+}
+
+#[test]
+fn a_later_request_for_another_tab_wins() {
+    let (_dir, desk, mut ws) = simple("right");
+    let chat = json!({
+        "id": "a", "owner": SHELL, "cwd": "/mods/window-1", "status": "live",
+        "view": { "status": "idle", "title": "Turn on Desk", "subagents": [] },
+    });
+    host(
+        &mut ws,
+        "chat",
+        json!({ "available": true, "chats": [chat] }),
+    );
+    let ask = |ws: &mut Workspace| send(ws, json!({ "subagents": "a", "window": 1 }));
+    for _ in 0..2 {
+        turn_on(&mut ws, &desk);
+        assert!(ws.shown().contains("desk"));
+        ask(&mut ws);
+        assert!(!ws.shown().contains("desk"), "the sub-agents are in front");
+        assert_eq!(note(&ws), "");
+    }
+}
+
+#[test]
 fn only_turning_it_on_or_the_users_click_moves_them() {
     let (_dir, _desk, mut ws) = simple("home");
     let go = |fields: Value| data(json!({ "go": fields }));

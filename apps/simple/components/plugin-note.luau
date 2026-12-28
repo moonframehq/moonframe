@@ -5,7 +5,7 @@
 local simple_once = use "simple-once"
 local toasts = use "toasts"
 
-type Note = { n: number, title: string, said: boolean, opened: string?, text: string?, place: string?, header: string?, back: { current: number? }? }
+type Note = { n: number, title: string, said: boolean, opened: string?, text: string?, place: string?, header: string?, back: any, to_chat: boolean? }
 
 type Props = { note: Note }
 
@@ -39,7 +39,7 @@ return component {
 						title = note.title,
 						body = note.text,
 						full = true,
-						action = if note.back then { label = if note.back.current then "Back to chat" else "Back", msg = { shown_note = "back" } } else nil,
+						action = if note.back then { label = if note.to_chat then "Back to chat" else "Back", msg = { shown_note = "back" } } else nil,
 					},
 				},
 			},
