@@ -432,7 +432,7 @@ pub struct Chats {
     scheduler: Option<scheduler::Bridge>,
     state: Shared,
     starters: Mods,
-    /// Mods that may only change what [`KEEPS`] names (`keepers`).
+    /// Mods that may only change what [`keep::SETTINGS`] names (`keepers`).
     keepers: Mods,
     /// Components that may only read the history (`components`).
     components: Components,
@@ -711,17 +711,6 @@ impl Drop for Chats {
     }
 }
 
-/// What a page of settings may change, without driving chats.
-const KEEPS: &[&str] = &[
-    // keep-sorted start
-    "hide_examples",
-    "interface",
-    "keep_chats",
-    "menu_bar",
-    "new_chat_keys",
-    // keep-sorted end
-];
-
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
 impl Chats {
@@ -740,7 +729,7 @@ impl Chats {
         };
         // Focus too: the chats shown are shared whole, so a mod that could
         // show one could read any chat.
-        let keeps = KEEPS.contains(&action) && self.keepers.allows(from);
+        let keeps = keep::SETTINGS.contains(&action) && self.keepers.allows(from);
         // One message asks for one thing: another action would have come first.
         let reads = history::READS.contains(&action) && self.components.allows(from);
         if !keeps && !reads && !self.starters.allows(from) {
