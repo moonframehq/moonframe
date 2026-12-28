@@ -42,7 +42,7 @@ class FootprintProviderTest(unittest.TestCase):
             (900001, app, 10 * MB, "bash machines.sh"),
             (900002, 900001, 14 * MB, "sheprd machine list"),
             # Started by this run of the app, and by one before it.
-            (900010, app, 5 * MB, "/usr/bin/sheprd-acp --headless --cwd /home/a b/\"w\" --choose claude"),
+            (900010, app, 5 * MB, "/usr/bin/sheprd-acp --headless --cwd /home/a\\work b/\"w\" --choose claude"),
             (900011, 900010, 200 * MB, "claude -p"),
             (900012, 900011, 50 * MB, "node server.js --headless --cwd /elsewhere"),
             (900020, 1, 6 * MB, "/usr/bin/sheprd-acp --headless --cwd /w/2"),
@@ -53,7 +53,7 @@ class FootprintProviderTest(unittest.TestCase):
         self.assertEqual(published, [{
             "available": True, "total": 585, "app": 300, "helpers": 24, "helper_count": 2,
             "chats": [
-                {"cwd": '/home/a b/"w"', "memory": 255, "processes": 3},
+                {"cwd": '/home/a\\work b/"w"', "memory": 255, "processes": 3},
                 {"cwd": "/w/2", "memory": 6, "processes": 1},
             ],
         }])

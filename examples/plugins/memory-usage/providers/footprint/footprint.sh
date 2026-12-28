@@ -23,11 +23,14 @@ look() {
     ids=$(grep -o '"pid":[0-9][0-9]*' "$SAVED" 2>/dev/null | tr -dc '0-9\n' | tr '\n' ' ')
     LC_ALL=C ps -axwwo pid=,ppid=,rss=,args= 2>/dev/null | LC_ALL=C awk -v app="$APP" -v self="$$" -v ids="$ids" '
         function mb(kb) { return int(kb / 1024 + 0.5) }
-        function quoted(text) {
-            gsub(/\\/, "\\\\", text)
-            gsub(/"/, "\\\"", text)
+        # By hand: awks differ on backslashes in what `gsub` puts in.
+        function quoted(text,    out, i, letter) {
             gsub(/[\001-\037]/, " ", text)
-            return "\"" text "\""
+            for (i = 1; i <= length(text); i++) {
+                letter = substr(text, i, 1)
+                out = out (letter == "\\" || letter == "\"" ? "\\" : "") letter
+            }
+            return "\"" out "\""
         }
         BEGIN {
             count = split(ids, list, " ")
