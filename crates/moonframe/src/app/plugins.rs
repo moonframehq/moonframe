@@ -6,6 +6,10 @@ use {
     moonframe_providers::Discovery,
 };
 
+mod welcome;
+
+pub(crate) use welcome::welcome;
+
 /// The window that holds the plugins: their own, or the app's Settings.
 #[cfg(not(feature = "connections"))]
 pub(super) type Opened = WindowHandle<component::Root>;
