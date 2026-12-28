@@ -504,3 +504,59 @@ fn hosts_changed_on_both_sides_are_joined_and_a_deleted_key_stays_so() {
     assert_eq!(key(&merged[0]).waiting, ["db"]);
     assert!(merge(&base, ours, Vec::new()).is_empty());
 }
+
+#[test]
+fn a_host_noted_late_never_widens_a_key_limited_meanwhile() {
+    let (record, stuck) = (Record::default(), Arc::new(AtomicBool::new(false)));
+    let keep = Stuck(record.clone(), Arc::clone(&stuck));
+    let mut late = Fixture::kept("late-host", Some(Box::new(keep)));
+    let mut other = Fixture::kept("limits", Some(Box::new(record)));
+    late.ask("claude", &[]).unwrap();
+    stuck.store(true, Ordering::Relaxed);
+    late.ask("claude", &["web1"]).unwrap();
+    assert!(late.env.snapshot()["unsaved"].is_string());
+
+    other.env.load();
+    let (id, name) = (other.env.vars[0].id, other.env.vars[0].name.clone());
+    let codex = json!({ "kind": "agents", "agents": ["codex"] });
+    other.save(json!({ "id": id, "name": name, "scope": codex }));
+
+    stuck.store(false, Ordering::Relaxed);
+    late.env.manage(&json!({ "retry": true }));
+    other.env.load();
+    let [var] = &other.env.vars[..] else {
+        panic!("one key");
+    };
+    assert_eq!(var.scope, Scope::Agents(vec!["codex".to_owned()]));
+    assert_eq!(key(var).waiting, ["web1"]);
+    assert!(late.ask("claude", &[]).is_err());
+}
+
+#[test]
+fn only_what_was_changed_here_is_put_over_the_others_change() {
+    let var = |value: &str, secret: bool, scope: Scope| Var {
+        id: 1,
+        name: "TOKEN".to_owned(),
+        value: SecretString::from(value),
+        secret,
+        scope,
+        ssh: None,
+    };
+    let folder = || Scope::Folder("~/code".to_owned());
+    let joined = |ours: Var, theirs: Var| {
+        let base = [var("old", true, Scope::Everywhere)];
+        let merged = merge(&base, vec![ours], vec![theirs]).remove(0);
+        let value = merged.value.expose_secret().to_owned();
+        (value, merged.secret, merged.scope)
+    };
+    let theirs = || var("new", true, Scope::Everywhere);
+    assert_eq!(
+        joined(var("old", true, folder()), theirs()),
+        ("new".to_owned(), true, folder())
+    );
+    // Made plain here: the secret typed there is not what is shown.
+    assert_eq!(
+        joined(var("old", false, Scope::Everywhere), theirs()),
+        ("old".to_owned(), false, Scope::Everywhere)
+    );
+}

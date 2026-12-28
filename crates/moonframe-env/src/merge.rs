@@ -1,6 +1,6 @@
 //! Joins changes not saved yet with what another profile saved meanwhile.
 
-use crate::Var;
+use {crate::Var, secrecy::ExposeSecret as _};
 
 /// `theirs`, the record as it is now, with what `ours` changed since `base`,
 /// the record both began from.
@@ -19,14 +19,8 @@ pub(crate) fn merge(base: &[Var], ours: Vec<Var>, theirs: Vec<Var>) -> Vec<Var> 
         if at.is_none() && was.is_some() && var.ssh.is_some() {
             continue;
         }
-        // Hosts are noted, confirmed and dismissed one at a time: each side's
-        // changes are kept.
-        if let (Some(at), Some(was), Some(ssh)) = (at, was, &mut var.ssh)
-            && let (Some(was), Some(theirs)) = (&was.ssh, &merged[at].ssh)
-        {
-            ssh.hosts = names(&was.hosts, &ssh.hosts, &theirs.hosts);
-            ssh.waiting = names(&was.waiting, &ssh.waiting, &theirs.waiting);
-            ssh.waiting.retain(|host| !ssh.hosts.contains(host));
+        if let (Some(at), Some(was)) = (at, was) {
+            join(was, &mut var, &merged[at]);
         }
         let clash = merged.iter().position(|other| {
             other.id != var.id && other.name == var.name && other.scope == var.scope
@@ -49,6 +43,32 @@ pub(crate) fn merge(base: &[Var], ours: Vec<Var>, theirs: Vec<Var>) -> Vec<Var> 
         }
     }
     merged
+}
+
+/// Leaves in `ours` only what it changed since `was`, the rest as `theirs`
+/// has it: a scope narrowed there is not widened by a host noted here.
+fn join(was: &Var, ours: &mut Var, theirs: &Var) {
+    if ours.name == was.name {
+        ours.name.clone_from(&theirs.name);
+    }
+    if ours.scope == was.scope {
+        ours.scope = theirs.scope.clone();
+    }
+    // A value goes with being plain here: one typed there since may be a
+    // secret, and every mod reads a plain one.
+    let same_value = ours.value.expose_secret() == was.value.expose_secret();
+    if same_value && ours.secret == was.secret {
+        ours.value = theirs.value.clone();
+    }
+    if ours.secret == was.secret {
+        ours.secret = theirs.secret;
+    }
+    // Hosts are noted, confirmed and dismissed one at a time.
+    if let (Some(was), Some(ours), Some(theirs)) = (&was.ssh, &mut ours.ssh, &theirs.ssh) {
+        ours.hosts = names(&was.hosts, &ours.hosts, &theirs.hosts);
+        ours.waiting = names(&was.waiting, &ours.waiting, &theirs.waiting);
+        ours.waiting.retain(|host| !ours.hosts.contains(host));
+    }
 }
 
 /// `theirs` without the names `ours` removed since `base`, then those it added.
