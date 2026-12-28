@@ -77,12 +77,23 @@ document.querySelectorAll("[data-mode]").forEach((button) => {
 const cards = [...root.children];
 const strip = document.getElementById("strip");
 let shown = 0;
+// Scrolls the strip alone: `scrollIntoView` would move the page too, and
+// lose the place being compared in a tall mockup.
+function reveal(thumb) {
+  const box = strip.getBoundingClientRect();
+  const at = thumb.getBoundingClientRect();
+  const past = (start, end, from, to) => Math.min(0, start - from) || Math.max(0, end - to);
+  strip.scrollBy(
+    past(at.left, at.right, box.left, box.right),
+    past(at.top, at.bottom, box.top, box.bottom),
+  );
+}
 function show(index) {
   shown = (index + cards.length) % cards.length;
   cards.forEach((card, at) => card.toggleAttribute("data-shown", at === shown));
   [...strip.children].forEach((thumb, at) =>
     thumb.setAttribute("aria-pressed", String(at === shown)));
-  strip.children[shown].scrollIntoView({ block: "nearest", inline: "nearest" });
+  reveal(strip.children[shown]);
 }
 MOCKUP.variants.forEach((variant, index) => {
   const thumb = document.createElement("button");
