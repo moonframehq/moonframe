@@ -1,6 +1,7 @@
 use {
     super::*,
     crate::packages::{
+        link,
         plugins::{ANY, bundled, install, install_from, installed, remove},
         tests::{repo, run_git, write},
     },
@@ -148,15 +149,8 @@ fn a_version_is_asked_about_with_what_is_linked_inside_it() {
     let id = "bundled/notes";
     write(&shelf, "notes/more/mods/more/main.luau", MOD);
     install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
-    let mut list = List::read(&own).unwrap();
-    list.package.insert("local/more".to_owned(), Entry {
-        url: own.join(DIR).join(id).join("more").display().to_string(),
-        reference: None,
-        link: true,
-        bundled: false,
-        enabled: true,
-    });
-    list.write(&own).unwrap();
+    let more = own.join(DIR).join(id).join("more");
+    link(&own, more.to_str().unwrap(), &|_| Ok(())).unwrap();
 
     write(
         &shelf,
