@@ -7,6 +7,7 @@
 -- back button or a `simple://` link (all through the shell's `{ go = ... }`):
 --   { app = "<id>" }   an app of the bar: an `id` of `simple-apps`' `all`
 --   { saved = "<id>" } a saved UI, beside a new chat as a click opens it
+--   { chats = true }   the chats, from the app shown
 --   { back = true }    what showed before the last of those, if still there
 -- and answers the shell with what it already does for a click, `{ activity }`
 -- or `{ open_ui }`, with `from`, the way back. An id that is not there is
@@ -17,7 +18,7 @@
 
 local simple_once = use "simple-once"
 
-type Target = { app: string?, saved: string?, back: boolean? }
+type Target = { app: string?, saved: string?, back: boolean?, chats: boolean? }
 
 type Props = {
 	id: string?,
@@ -68,7 +69,7 @@ return component {
 	category = "Simple",
 	icon = "arrow-left-right",
 	description = "Opens an app of the activity bar or a saved UI when a window or a link asks, and goes back.",
-	when = "Simple's shell only: it hears `{ app }`, `{ saved }` or `{ back = true }` from the shell.",
+	when = "Simple's shell only: it hears `{ app }`, `{ saved }`, `{ chats = true }` or `{ back = true }` from the shell.",
 	props = {
 		["apps"] = "what `simple-apps` returned",
 		["saved"] = "`app.chat.saved`, the saved UIs",
@@ -93,6 +94,9 @@ return component {
 		end
 		state.waiting = nil
 		local target: Target = msg
+		if target.chats == true then
+			return state, { { to = "parent", msg = { activity = false } } }
+		end
 		local from = here(props)
 		if target.app ~= nil and target.app == props.state.app then
 			-- Already there: the way back stays where it was.

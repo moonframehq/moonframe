@@ -371,6 +371,23 @@ fn main() -> BenchResult {
         },
     )?;
 
+    publications(
+        "Chat List, a new entry in one of 50 chats",
+        true,
+        "chat-list",
+        "chat",
+        &[],
+        |i| {
+            let chats: Vec<Value> = (0..50)
+                .map(|n| {
+                    json!({ "id": format!("c{n}"), "owner": "shell", "status": "live", "cwd": format!("/mods/window-{n}"),
+                        "view": { "title": format!("Chat {n}"), "status": "working", "newest": format!("{}", i * usize::from(n == 0)) } })
+                })
+                .collect();
+            json!({ "available": true, "chats": chats, "interface": { "navigation": "chat-list" } })
+        },
+    )?;
+
     let mut dates: Vec<(&str, Value)> = Vec::new();
     for i in 0..50 {
         dates.push((

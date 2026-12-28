@@ -10,6 +10,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Focus Timer](focus-timer) | Starter, Simple | Time to focus, then a break, in the status line. |
 | [Agent Talk](agent-talk) | Simple | What your agents and their sub-agents say to each other, with the last 24 hours to play again, as an app in the activity bar. |
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
+| [Chat List](chat-list) | Simple | Your apps and chats by name on the left, in place of the activity bar. |
 | [Commonplace](commonplace) | Simple | Your notes, journal and wiki from your Commonplace vault, as an app in the activity bar. |
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
 | [Crew](crew) | Simple | Chats you keep to look after one thing each, as faces on Home that say who needs you. |

@@ -341,7 +341,10 @@ impl Hub {
         links::deliver(cx);
         take_panes(&folders, cx);
         #[cfg(feature = "updates")]
-        updates::check_hourly(&folders, cx);
+        {
+            updates::check_hourly(&folders, cx);
+            plugins::updates::keep(&folders, cx);
+        }
         hub
     }
 

@@ -141,7 +141,7 @@ fn cli_read_errors_are_retryable_and_can_recover() {
 
 #[test]
 fn a_transient_renewal_failure_preserves_the_saved_pair() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let saved = Saved::new(Kind::GitLab, dir.path().to_owned(), true);
     let held = oauth("access-token", "refresh-token");
     saved.save("gitlab.com", &held).unwrap();
@@ -171,7 +171,7 @@ fn oauth(token: &str, refresh: &str) -> Credential {
 
 #[test]
 fn apps_sharing_a_sign_in_renew_it_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let first = Saved::new(Kind::GitLab, dir.path().to_owned(), true);
     let second = Saved::new(Kind::GitLab, dir.path().to_owned(), true);
     let held = oauth("access-one", "refresh-one");
@@ -235,7 +235,7 @@ fn an_unsaved_renewal_is_still_ours_next_time() {
 
 #[test]
 fn an_expired_newer_pair_is_renewed_under_the_same_lock() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let saved = Saved::new(Kind::GitLab, dir.path().to_owned(), true);
     let stale = oauth("access-one", "refresh-one");
     let mut newer = oauth("access-two", "refresh-two");
@@ -260,7 +260,7 @@ fn an_expired_newer_pair_is_renewed_under_the_same_lock() {
 
 #[test]
 fn unreadable_storage_preserves_multiple_unsaved_rotations() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let saved = Saved::new(Kind::GitLab, dir.path().to_owned(), true);
     let held = oauth("access-one", "refresh-one");
     saved.save("gitlab.com", &held).unwrap();
@@ -295,7 +295,7 @@ fn unreadable_storage_preserves_multiple_unsaved_rotations() {
 
 #[test]
 fn a_rotation_is_saved_if_storage_recovers_during_the_request() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::tests::private_dir();
     let saved = Saved::new(Kind::GitLab, dir.path().to_owned(), true);
     let held = oauth("access-one", "refresh-one");
     saved.save("gitlab.com", &held).unwrap();

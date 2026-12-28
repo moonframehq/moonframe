@@ -7,6 +7,17 @@ use {
     std::sync::{Arc, Mutex},
 };
 
+/// A new folder only this user can change, whatever their umask: sign-ins are
+/// not kept in one that lets the group write.
+#[cfg(unix)]
+pub(crate) fn private_dir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let mode = std::fs::Permissions::from_mode(0o700);
+    std::fs::set_permissions(dir.path(), mode).unwrap();
+    dir
+}
+
 fn target(branches: &[&str]) -> Target {
     Target {
         host: "github.com".into(),
