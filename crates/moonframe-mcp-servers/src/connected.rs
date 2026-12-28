@@ -65,6 +65,23 @@ impl Service for Servers {
         self.host.wake();
         done
     }
+
+    fn importable(&self) -> bool {
+        let Ok(found) = herdr_mcp::gateway::sourced_candidates() else {
+            return false;
+        };
+        // Without those added already.
+        let view = view::view(
+            Some(&self.config),
+            self.sheprd.is_some(),
+            None,
+            Some(&found),
+            None,
+        );
+        view["imports"]
+            .as_array()
+            .is_some_and(|imports| !imports.is_empty())
+    }
 }
 
 /// A row of `app.mcp.servers` as a connection.
