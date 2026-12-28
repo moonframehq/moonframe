@@ -560,3 +560,53 @@ fn only_what_was_changed_here_is_put_over_the_others_change() {
         ("old".to_owned(), false, Scope::Everywhere)
     );
 }
+
+#[test]
+fn a_name_taken_on_both_sides_loses_neither_value() {
+    let var = |id: u64, name: &str, value: &str| Var {
+        id,
+        name: name.to_owned(),
+        value: SecretString::from(value),
+        secret: true,
+        scope: Scope::Everywhere,
+        ssh: None,
+    };
+    let named = |vars: &[Var]| -> Vec<(String, String)> {
+        let pair = |var: &Var| (var.name.clone(), var.value.expose_secret().to_owned());
+        vars.iter().map(pair).collect()
+    };
+    let pair = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    // Each renamed one of its own to the same name.
+    let base = [var(1, "A", "a"), var(2, "B", "b")];
+    let ours = vec![var(1, "SHARED", "a"), var(2, "B", "b")];
+    let theirs = vec![var(1, "A", "a"), var(2, "SHARED", "b")];
+    let merged = merge(&base, ours, theirs);
+    assert_eq!(named(&merged), [pair("SHARED_2", "a"), pair("SHARED", "b")]);
+    // Each added one of that name; the same one twice is one.
+    let theirs = || vec![var(3, "NEW", "x")];
+    let merged = merge(&[], vec![var(4, "NEW", "y")], theirs());
+    assert_eq!(named(&merged), [pair("NEW", "x"), pair("NEW_2", "y")]);
+    assert_eq!(merge(&[], vec![var(4, "NEW", "x")], theirs()).len(), 1);
+    // The longest name still leaves room.
+    let long = "N".repeat(128);
+    let merged = merge(&[], vec![var(4, &long, "y")], vec![var(3, &long, "x")]);
+    assert!(merged[1].name.len() <= 128 && merged[1].name != long);
+}
+
+#[test]
+fn joined_hosts_past_the_most_one_may_add_are_read_back() {
+    let names = |count: usize| -> Vec<String> { (0..count).map(|at| format!("h{at}")).collect() };
+    let mut key = SshKey {
+        public: "ssh-ed25519 A".to_owned(),
+        hosts: names(51),
+        waiting: names(52),
+    };
+    assert_eq!(SshKey::from_json(&key.to_json()), Some(key.clone()));
+    assert!(!key.note(vec!["h1".to_owned()]).unwrap());
+    assert!(key.note(vec!["new".to_owned()]).is_err());
+    assert_eq!(key.waiting.len(), 52);
+    // One that is no host is left out, and takes no other with it.
+    let mut kept = key.to_json();
+    kept["hosts"] = json!(["web1", "-oProxyCommand=x"]);
+    assert_eq!(SshKey::from_json(&kept).unwrap().hosts, ["web1"]);
+}

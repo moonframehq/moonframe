@@ -1,6 +1,9 @@
 //! Joins changes not saved yet with what another profile saved meanwhile.
 
-use {crate::Var, secrecy::ExposeSecret as _};
+use {
+    crate::{Var, var::MAX_NAME},
+    secrecy::ExposeSecret as _,
+};
 
 /// `theirs`, the record as it is now, with what `ours` changed since `base`,
 /// the record both began from.
@@ -22,15 +25,15 @@ pub(crate) fn merge(base: &[Var], ours: Vec<Var>, theirs: Vec<Var>) -> Vec<Var> 
         if let (Some(at), Some(was)) = (at, was) {
             join(was, &mut var, &merged[at]);
         }
-        let clash = merged.iter().position(|other| {
-            other.id != var.id && other.name == var.name && other.scope == var.scope
-        });
+        let clash = merged.iter().find(|other| taken(other, &var, &var.name));
         if let Some(clash) = clash {
-            // A key an agent may have had put on hosts is never dropped.
-            if merged[clash].ssh.is_some() {
+            // The same one added on both sides.
+            if was.is_none() && same_value(clash, &var) && clash.secret == var.secret {
                 continue;
             }
-            merged.remove(clash);
+            // Each passed as free where it was named: both are kept, and the
+            // user sees them.
+            var.name = free_name(&merged, &var);
         }
         match was.and_then(|_| find(&merged, var.id)) {
             Some(at) => merged[at] = var,
@@ -45,6 +48,29 @@ pub(crate) fn merge(base: &[Var], ours: Vec<Var>, theirs: Vec<Var>) -> Vec<Var> 
     merged
 }
 
+/// Whether `other` is another than `var` and has `name` where `var` is given.
+fn taken(other: &Var, var: &Var, name: &str) -> bool {
+    other.id != var.id && other.name == name && other.scope == var.scope
+}
+
+/// The first of `NAME_2`, `NAME_3`… no other has where `var` is given.
+fn free_name(vars: &[Var], var: &Var) -> String {
+    // Room for the number: a name has a longest length.
+    let stem: String = var.name.chars().take(MAX_NAME - 8).collect();
+    let mut count = 2_u32;
+    loop {
+        let name = format!("{stem}_{count}");
+        if !vars.iter().any(|other| taken(other, var, &name)) {
+            return name;
+        }
+        count += 1;
+    }
+}
+
+fn same_value(one: &Var, other: &Var) -> bool {
+    one.value.expose_secret() == other.value.expose_secret()
+}
+
 /// Leaves in `ours` only what it changed since `was`, the rest as `theirs`
 /// has it: a scope narrowed there is not widened by a host noted here.
 fn join(was: &Var, ours: &mut Var, theirs: &Var) {
@@ -56,8 +82,7 @@ fn join(was: &Var, ours: &mut Var, theirs: &Var) {
     }
     // A value goes with being plain here: one typed there since may be a
     // secret, and every mod reads a plain one.
-    let same_value = ours.value.expose_secret() == was.value.expose_secret();
-    if same_value && ours.secret == was.secret {
+    if same_value(ours, was) && ours.secret == was.secret {
         ours.value = theirs.value.clone();
     }
     if ours.secret == was.secret {

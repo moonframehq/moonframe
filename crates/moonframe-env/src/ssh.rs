@@ -48,7 +48,7 @@ impl SshKey {
                 self.waiting.push(host);
             }
         }
-        if self.waiting.len() > MAX_HOSTS {
+        if self.waiting.len() > before.max(MAX_HOSTS) {
             self.waiting.truncate(before);
             return Err(format!(
                 "{MAX_HOSTS} hosts wait for the user already, in Settings, Environment"
@@ -86,8 +86,8 @@ impl SshKey {
     pub(crate) fn from_json(value: &Value) -> Option<Self> {
         Some(Self {
             public: value["public"].as_str()?.to_owned(),
-            hosts: hosts(&value["hosts"]).unwrap_or_default(),
-            waiting: hosts(&value["waiting"]).unwrap_or_default(),
+            hosts: kept(&value["hosts"]),
+            waiting: kept(&value["waiting"]),
         })
     }
 }
@@ -114,6 +114,17 @@ pub(crate) fn hosts(list: &Value) -> Result<Vec<String>, String> {
         return Err(too_many());
     }
     Ok(hosts)
+}
+
+/// The hosts of a list the record kept, without any that is none. However
+/// many: two profiles' joined may pass the most one may add.
+fn kept(list: &Value) -> Vec<String> {
+    let hosts = list.as_array().into_iter().flatten();
+    hosts
+        .filter_map(Value::as_str)
+        .filter(|host| check_host(host).is_ok())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn too_many() -> String {

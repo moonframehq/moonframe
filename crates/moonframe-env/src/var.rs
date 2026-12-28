@@ -10,7 +10,7 @@ use {
 };
 
 /// Longest name.
-const MAX_NAME: usize = 128;
+pub(crate) const MAX_NAME: usize = 128;
 /// Longest value: a record holds them all, and a keyring keeps 64 KiB.
 pub(crate) const MAX_VALUE: usize = 8 * 1024;
 /// Most variables kept.
