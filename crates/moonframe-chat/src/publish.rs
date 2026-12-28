@@ -19,6 +19,7 @@ impl Chats {
             return;
         }
         let now = now_ms();
+        let helpers = state.share_helpers();
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
@@ -46,6 +47,9 @@ impl Chats {
         #[cfg(unix)]
         if self.scheduler.is_some() {
             published["scheduler"] = state.scheduler.badge.clone();
+        }
+        if !helpers.is_empty() {
+            published["helpers"] = json!(helpers);
         }
         if !self.list_only.is_empty() {
             published["list_only_mods"] = json!(self.list_only);

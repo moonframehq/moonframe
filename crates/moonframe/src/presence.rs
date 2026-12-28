@@ -11,7 +11,7 @@
 // keep-sorted start
 mod held;
 mod layer;
-mod looks;
+pub(crate) mod looks;
 // keep-sorted end
 
 pub(crate) use {
@@ -564,5 +564,52 @@ impl crate::app::MoonframeApp {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {
+        crate::presence::{Presence, looks},
+        moonframe_core::ViewAct,
+        std::collections::BTreeSet,
+    };
+
+    #[test]
+    fn helpers_keep_independent_live_targets_in_one_window() {
+        let presence = Presence::default();
+        let mut replies = Vec::new();
+        let mut colors = BTreeSet::new();
+        for (slot, name) in ["Reviewer", "Tester", "Writer"].iter().enumerate() {
+            let who = format!("helper:{slot}:{name}:team");
+            let appearance = looks::of(&who);
+            assert_eq!(appearance.name, *name);
+            assert!(colors.insert(appearance.color));
+            replies.push(
+                presence
+                    .go(
+                        &who,
+                        "window-3#shown",
+                        (&format!("e{slot}"), &ViewAct::Click),
+                        BTreeSet::new(),
+                    )
+                    .unwrap(),
+            );
+        }
+        let agents = presence.agents.borrow();
+        assert_eq!(agents.len(), replies.len());
+        for (slot, agent) in agents.iter().enumerate() {
+            let target = agent.target.as_ref().unwrap();
+            assert_eq!(target.reference, format!("e{slot}"));
+            target.tell.send(slot == 1).unwrap();
+        }
+        assert_eq!(
+            replies
+                .into_iter()
+                .map(|r| r.recv().unwrap())
+                .collect::<Vec<_>>(),
+            [false, true, false]
+        );
     }
 }

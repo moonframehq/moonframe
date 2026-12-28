@@ -287,6 +287,20 @@ whose agent is signed out offers the same sign-in over its message box.
   three"), you see it: its own pointer goes to each thing, which scrolls into
   view, before it clicks. Your mouse stays yours. Click there yourself and it
   waits; a pill at the foot of the window has Pause and Stop.
+- Ask for several helpers in a local chat with a window. Review the tasks
+  above the message box and expand each name to see its controls. **Start
+  helpers** starts them together. Up to five can work at once. Each sees the
+  window and its task, has its own pointer, and can click or fill only its
+  assigned controls, once each. Controls that ask stay yours. A helper has
+  no shell, other tools, parent transcript or way to start another helper.
+  These are window actions. A test checkbox alone cannot prove a test ran.
+  Helpers use a signed-in Claude Code with `--safe-mode` and Haiku, even when
+  the parent uses another model.
+  Expand a name for its activity, result and a field to redirect work still
+  underway. **Stop** cancels its remaining actions. **Remember these controls**
+  lets later batches in this chat reuse the same or fewer controls and helpers.
+  Stopping a helper, dismissing the card or closing Simple clears that choice.
+  Reports live on the card for this session until dismissed or replaced.
 - Ask for an office for what you run and the window has pages: what waits on
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
