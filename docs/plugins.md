@@ -14,7 +14,8 @@ app you are in.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
   removed. Neither can a plugin that comes with the app turned on, such as
-  [Memories](../examples/plugins/memories) in Simple: turn it off instead.
+  [Memories](../examples/plugins/memories) and
+  [Report Issue](../examples/plugins/report-issue) in Simple: turn it off instead.
   Each says what it is made of, how big its own files are, and how much data its
   providers and web pages keep. `built-in Rust` is a provider the app already
   has, and `program` a command it runs or a program it connects to; neither the app's own code nor what a

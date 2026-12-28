@@ -513,6 +513,11 @@ its own with `region`:
   reaches, and before it loads a change to any that reaches outside the app.
   The agent edits the plugin's own files, so its mode says whether each edit
   asks.
+- **Report issue**, at the right of the line under the chat, opens Moonframe's bug
+  report form on GitHub with your versions, system, agent and last error filled
+  in. A panel shows all of it first, and nothing is posted until you submit it
+  there. It can't read your chats. It is the plugin
+  [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
 - `Plugins…` in the app menu installs them. To try one you write:
