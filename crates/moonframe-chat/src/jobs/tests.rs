@@ -364,3 +364,23 @@ fn a_plan_is_read_or_refused() {
         assert!(read(wrong.clone()).is_err(), "{wrong}");
     }
 }
+
+#[test]
+fn what_a_job_carries_can_be_told() {
+    let nested = |depth: usize| (0..depth).fold(json!(1), |inner, _| json!([inner]));
+    let mut accepted = 0;
+    for data in (0..40).map(nested).chain([json!(vec![1; 7_000])]) {
+        let message = json!({ "schedule": "a", "every": 60, "data": data });
+        let Ok(plan) = plan::read(&message, "UTC") else {
+            continue;
+        };
+        accepted += 1;
+        let run = json!({
+            "name": "a", "run": "r", "due": 1, "attempt": 5, "late": 90, "data": plan["data"],
+        });
+        from_json(&plan::telling("packages/github.com/ada/weather", &run)).unwrap();
+    }
+    assert!(accepted > 8, "{accepted}");
+    let deep = json!({ "schedule": "a", "every": 60, "data": nested(15) });
+    assert!(plan::read(&deep, "UTC").unwrap_err().contains("data"));
+}

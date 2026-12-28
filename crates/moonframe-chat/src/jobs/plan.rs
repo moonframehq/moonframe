@@ -2,6 +2,7 @@
 
 use {
     chrono::{DateTime, SecondsFormat},
+    moonframe_providers::from_json,
     serde_json::{Value, json},
 };
 
@@ -23,9 +24,18 @@ pub(super) fn read(message: &Value, zone: &str) -> Result<Value, String> {
     if data.to_string().len() > MAX_DATA {
         return Err(format!("`data` takes more than {} KB", MAX_DATA / 1024));
     }
+    // The very message a run comes in, which has limits of its own: how deep
+    // `data` is, and how much is in it.
+    let run = json!({ "name": name, "run": "", "due": 1, "attempt": 1, "late": 1, "data": data });
+    from_json(&telling("", &run)).map_err(|error| format!("`data`: {error}"))?;
     Ok(json!({
         "name": name, "trigger": trigger(message, zone)?, "missed": missed, "data": data,
     }))
+}
+
+/// The message that tells the mods of `plugin` of a run.
+pub(super) fn telling(plugin: &str, run: &Value) -> Value {
+    json!({ "plugin": plugin, "msg": { "job": run } })
 }
 
 pub(super) fn name(value: &Value) -> Result<&str, String> {

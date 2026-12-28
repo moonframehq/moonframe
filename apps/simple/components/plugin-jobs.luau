@@ -79,6 +79,16 @@ local function key(job: Job): string
 	return `{job.plugin}/{job.mod}/{job.name}`
 end
 
+-- A job for one time is `done` as its run begins: while that run is under way
+-- or to be tried again, there is something to pause.
+local function live(job: Job): boolean
+	if job.state == "active" then
+		return true
+	end
+	local last = job.runs[1]
+	return last ~= nil and (last.state == "running" or last.state == "waiting")
+end
+
 local function standing(job: Job): string
 	if job.stopped then
 		return "Stopped · its plugin is off, or may not have jobs"
@@ -119,7 +129,7 @@ local function detail(job: Job, sure: boolean): Element
 		note(`Sends the plugin {called(job)} a message. It starts no agent.`),
 		note(`Installed at {job.plugin}`),
 		ui.row {
-			job.state == "active" and not job.paused and ui.button { "Pause", small = true, variant = "outline", msg = { pause = named } },
+			live(job) and not job.paused and ui.button { "Pause", small = true, variant = "outline", msg = { pause = named } },
 			job.paused and ui.button { "Resume", small = true, variant = "outline", msg = { resume = named } },
 			if sure
 				then ui.button { "Delete this job", small = true, variant = "danger", msg = { delete = named } }
@@ -132,7 +142,7 @@ local function detail(job: Job, sure: boolean): Element
 end
 
 local function row(job: Job, open: boolean): Element
-	local active = job.state == "active" and not job.paused and not job.stopped
+	local active = live(job) and not job.paused and not job.stopped
 	return ui.row {
 		class = "plugin-job",
 		shrink = false,

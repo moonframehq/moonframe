@@ -385,8 +385,7 @@ impl Jobs {
             let name = text(&run, "name").to_owned();
             let asked = (self.known.asked).get(&(plugin.to_owned(), module.to_owned(), name));
             let (window, to) = asked.map_or((first, module), |(window, to)| (*window, to.as_str()));
-            let told = json!({ "plugin": plugin, "msg": { "job": run } });
-            crate::send_to(host, window, to, &told);
+            crate::send_to(host, window, to, &plan::telling(plugin, &run));
         }
         if !runs.is_empty() {
             self.show(host);

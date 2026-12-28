@@ -64,6 +64,39 @@ fn a_review_names_the_package_whose_events_it_lets_be_read() {
     }
 }
 
+/// A job for one time is over in the service's eyes as its run begins.
+#[test]
+fn a_one_time_job_can_be_paused_while_its_run_is_not_over() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let part = jobs_part(&mut ws).unwrap();
+    ws.send(
+        &part,
+        &part,
+        data(json!({ "open": "weather/weather/once" })),
+    );
+    let mut shown = |state: &str, paused: bool| {
+        let job = json!({
+            "plugin": "weather", "mod": "weather", "name": "once", "state": "done",
+            "paused": paused, "stopped": false, "trigger": { "kind": "at" },
+            "runs": [{ "due": 1, "state": state, "attempt": 1 }],
+        });
+        let news = data(json!({ "plugin_jobs": { "jobs": [job] } }));
+        ws.send("provider:jobs", &part, news);
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        let view = format!("{:?}", ws.slot(&part).unwrap().view().unwrap());
+        let has = |label: &str| view.contains(&format!("\"{label}\""));
+        (has("Pause"), has("Resume"))
+    };
+    for state in ["running", "waiting"] {
+        assert_eq!(shown(state, false), (true, false), "{state}");
+        assert_eq!(shown(state, true), (false, true), "{state}");
+    }
+    for state in ["done", "failed"] {
+        assert_eq!(shown(state, false), (false, false), "{state}");
+    }
+}
+
 /// 200 jobs, the most there can be, as the provider tells the page.
 fn plugin_jobs(round: usize) -> Data {
     let jobs: Vec<_> = (0..200)

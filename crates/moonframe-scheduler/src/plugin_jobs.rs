@@ -31,7 +31,7 @@ const MAX_ALL: i64 = 1000;
 pub(super) const MAX_LIVE: i64 = 200;
 /// Runs handed out at once, which with their data fit one answer.
 const MAX_TAKEN: usize = 32;
-const RUNS_KEPT: i64 = 20;
+pub(super) const RUNS_KEPT: i64 = 20;
 /// Those over fill what the live ones leave. All of it fits one message to a
 /// mod, which has 10,000 values, and one answer, which has 1 MiB.
 const RUNS_LISTED: i64 = 3;
@@ -423,7 +423,14 @@ impl Store<'_> {
              VALUES(?,?,'running',?,1,?,?)",
             params![id(), job.seq, due, self.now + RUN_SECONDS, self.now],
         )?;
-        Ok(Some(self.db.last_insert_rowid()))
+        let run = self.db.last_insert_rowid();
+        // Here, as every run passes, however those before it ended.
+        self.db.execute(
+            "DELETE FROM plugin_runs WHERE job=?1 AND at IS NULL AND seq NOT IN
+             (SELECT seq FROM plugin_runs WHERE job=?1 ORDER BY seq DESC LIMIT ?2)",
+            params![job.seq, RUNS_KEPT],
+        )?;
+        Ok(Some(run))
     }
 
     /// What the plugin is told of a run.
@@ -482,17 +489,14 @@ impl Store<'_> {
         let found = self
             .db
             .query_row(
-                "SELECT r.seq,r.job,r.state,r.attempt FROM plugin_runs r
+                "SELECT r.seq,r.state,r.attempt FROM plugin_runs r
                  JOIN plugin_jobs j ON j.seq=r.job
                  WHERE j.scope=? AND j.plugin=? AND j.mod=? AND r.run=? AND j.withheld IS NULL",
                 params![self.scope, by.plugin, by.module, text(a, "run")],
-                |r| {
-                    let state: String = r.get(2)?;
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, state, r.get(3)?))
-                },
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get(2)?)),
             )
             .optional()?;
-        let (seq, job, state, attempt) = found.context("not_found")?;
+        let (seq, state, attempt) = found.context("not_found")?;
         let state = PluginRunState::parse(&state).context("invalid")?;
         let open = matches!(state, PluginRunState::Running | PluginRunState::Waiting);
         if a["ok"] == true && open {
@@ -504,11 +508,6 @@ impl Store<'_> {
         if a["ok"] != true && state == PluginRunState::Running {
             self.failed(seq, attempt, text(a, "error"))?;
         }
-        self.db.execute(
-            "DELETE FROM plugin_runs WHERE job=?1 AND at IS NULL AND seq NOT IN
-             (SELECT seq FROM plugin_runs WHERE job=?1 ORDER BY seq DESC LIMIT ?2)",
-            params![job, RUNS_KEPT],
-        )?;
         Ok(json!({}))
     }
 

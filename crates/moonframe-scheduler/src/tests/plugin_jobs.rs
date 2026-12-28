@@ -1,7 +1,7 @@
 //! Jobs of plugins: their times, their runs, and whose they are.
 use {
     super::*,
-    crate::plugin_jobs::{MAX_LIVE, RETRY_AFTER, RUN_SECONDS},
+    crate::plugin_jobs::{MAX_LIVE, RETRY_AFTER, RUN_SECONDS, RUNS_KEPT},
 };
 
 fn every(name: &str, seconds: i64) -> V {
@@ -176,6 +176,32 @@ fn quitting_during_each_attempt_gives_a_run_no_more_of_them() -> Result<()> {
     assert_eq!(last["state"], "failed");
     assert!(text(last, "error").contains("quit"), "{last}");
     assert_eq!(jobs["wake"], NOW + 2 * 86400);
+    Ok(())
+}
+
+#[test]
+fn runs_that_never_end_are_not_kept_forever() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 60))?;
+    let kept = || {
+        db.query_row("SELECT count(*) FROM plugin_runs", [], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
+    let mut now = NOW + 60;
+    // No answer ever comes: each run is given up after its last attempt.
+    for _ in 0..RUNS_KEPT + 5 {
+        for attempt in 1..=RETRY_AFTER.len() + 1 {
+            assert_eq!(taken(&db, now)?[0]["attempt"], attempt);
+            now += RUN_SECONDS;
+            if let Some(after) = RETRY_AFTER.get(attempt - 1) {
+                assert!(taken(&db, now)?.is_empty());
+                now += after;
+            }
+        }
+        assert!(kept()? <= RUNS_KEPT);
+    }
+    assert_eq!(kept()?, RUNS_KEPT);
     Ok(())
 }
 
