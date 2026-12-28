@@ -729,6 +729,67 @@ fn pictures_cost() {
     }
 }
 
+/// What thirty saved UIs with pictures cost: opening them, a key of their
+/// search, and a chat's update while they show:
+/// `cargo test --release -p moonframe-core saved_uis_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn saved_uis_cost() {
+    use std::time::{Duration, Instant};
+    let user = folder();
+    write(user.path(), "mods/window-1/main.luau", MONTH);
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    settle(&mut ws);
+    let sketch = ws.window_sketch("window-1", Some("shown")).unwrap();
+    let list = (0..30).map(|id| {
+        map([
+            ("id", format!("saved-{id}").into()),
+            ("name", format!("Month {id}").into()),
+            ("from", "Make it a calendar".into()),
+            ("sketch", sketch.clone()),
+        ])
+    });
+    let answer = map([
+        ("action", "list_ui".into()),
+        ("ok", true.into()),
+        ("list", Data::List(list.collect())),
+    ]);
+    let (mut opens, mut keys, mut updates) = (Vec::new(), Vec::new(), Vec::new());
+    for run in 0..60 {
+        let started = Instant::now();
+        ws.send(SHELL, SHELL, "show-saved".into());
+        ws.send(SAVED, SAVED, answer.clone());
+        opens.push(started.elapsed());
+        let typed = if run % 2 == 0 {
+            "m"
+        } else {
+            "month 1"
+        };
+        let query = map([("msg", "query".into()), ("value", typed.into())]);
+        let started = Instant::now();
+        ws.send(SAVED, SAVED, query);
+        keys.push(started.elapsed());
+        let status = if run % 2 == 0 {
+            "working"
+        } else {
+            "idle"
+        };
+        let started = Instant::now();
+        publish(&mut ws, "v2", status);
+        updates.push(started.elapsed());
+        assert!(text(&ws, SAVED).contains("Month 1"));
+        ws.send(SHELL, SHELL, "history".into());
+        settle(&mut ws);
+    }
+    for (what, mut times) in [("open", opens), ("a key", keys), ("an update", updates)] {
+        times.sort();
+        let at = |part: usize| -> Duration { times[times.len() * part / 100] };
+        // The best says the most on a busy computer.
+        println!("{what}: best {:?} p50 {:?} p95 {:?}", at(0), at(50), at(95));
+    }
+}
+
 /// An agent wrote it, as it does a chat's window: it gets the list of chats,
 /// and nothing said in them.
 #[test]
