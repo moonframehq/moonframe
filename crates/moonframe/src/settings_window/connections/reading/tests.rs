@@ -230,3 +230,27 @@ fn a_connection_shows_before_what_it_takes_is_measured(cx: &mut TestAppContext) 
         assert_eq!(page.disk_words(), "Not known");
     });
 }
+
+#[gpui_kit::test]
+fn add_is_not_drawn_again_for_sizes_it_does_not_show(cx: &mut TestAppContext) {
+    let connections = Connections::default();
+    let mail = Gated::new(&["mail"]);
+    let _added = connections.add("mail", mail.clone());
+    let waits = held(&mail.archive);
+    let page = page(cx, &connections);
+    page.update(cx, ConnectionsPage::enter_add);
+    until(cx, "the mail", |cx| {
+        page.read_with(cx, |page, _| {
+            page.shown().is_some() && page.reading.is_empty()
+        })
+    });
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = drawn.clone();
+    let _heard = cx.update(|cx| cx.observe(&page, move |_, _| counted.set(counted.get() + 1)));
+    drop(waits);
+    until(cx, "what it takes", |cx| {
+        page.read_with(cx, |page, _| page.disk_words() == "4.2 GB")
+    });
+    cx.run_until_parked();
+    assert_eq!(drawn.get(), 0);
+}

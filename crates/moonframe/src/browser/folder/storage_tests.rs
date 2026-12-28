@@ -274,3 +274,25 @@ fn reopen_reuses_closing_worker_without_racing_its_final_save() {
     assert!(handle.reopen().is_none());
     assert_eq!(load(&file).get("v").map(String::as_str), Some("after"));
 }
+
+#[test]
+fn what_the_pages_of_a_mod_keep_is_found_whatever_its_instance_is_called() {
+    let dir = tempfile::tempdir().unwrap();
+    let long = format!("notes#{}", "a".repeat(200));
+    let owners = ["notes", "notes#one", &long, "notes-2", "other#notes#"];
+    for owner in owners {
+        save(&storage_file(dir.path(), owner, "board"), &Stored::new()).unwrap();
+    }
+    let folder = |owner: &str| {
+        let file = storage_file(dir.path(), owner, "board");
+        file.parent().unwrap().to_owned()
+    };
+    let mut found = folders_of(dir.path(), "notes");
+    let mut expected = owners[..3]
+        .iter()
+        .map(|owner| folder(owner))
+        .collect::<Vec<_>>();
+    found.sort();
+    expected.sort();
+    assert_eq!(found, expected);
+}

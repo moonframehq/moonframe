@@ -113,28 +113,37 @@ pub(crate) trait Archive: Send + Sync {
 }
 
 /// msgvault's own folder (`MSGVAULT_HOME`, else `~/.msgvault`), and the one
-/// its `config.toml` there may name for the mail.
+/// its `config.toml` there may name for the mail, which msgvault reads from
+/// the folder it is run in, as this app is, where it is a relative path.
 fn folders_in(home: PathBuf, user: Option<&Path>) -> Vec<PathBuf> {
     let config = std::fs::read_to_string(home.join("config.toml")).unwrap_or_default();
     let config = config.parse::<toml::Table>().unwrap_or_default();
     let named = (config.get("data"))
         .and_then(|data| data.get("data_dir")?.as_str())
-        .filter(|named| !named.is_empty());
+        .filter(|named| !named.trim().is_empty());
     let Some(named) = named else {
         return vec![home];
     };
-    let data = match (named.strip_prefix("~/"), user) {
-        (Some(rest), Some(user)) => user.join(rest),
-        _ => home.join(named),
-    };
-    // One in the other counts once.
-    if data.starts_with(&home) {
+    let data = expanded(Path::new(named), user);
+    // One in the other counts once, unless a link leads out of it: those are
+    // not followed.
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let (real_home, real_data) = (real(&home), real(&data));
+    if real_data.starts_with(&real_home) {
         return vec![home];
     }
-    if home.starts_with(&data) {
+    if real_home.starts_with(&real_data) {
         return vec![data];
     }
     vec![home, data]
+}
+
+/// `path` with a leading `~` as the user's folder.
+fn expanded(path: &Path, user: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix("~"), user) {
+        (Ok(rest), Some(user)) => user.join(rest),
+        _ => path.to_owned(),
+    }
 }
 
 /// The `msgvault` the user installed.
@@ -212,7 +221,7 @@ impl Archive for Installed {
         let user = std::env::home_dir();
         let home = std::env::var_os("MSGVAULT_HOME")
             .filter(|home| !home.is_empty())
-            .map(PathBuf::from)
+            .map(|home| expanded(Path::new(&home), user.as_deref()))
             .or_else(|| Some(user.as_ref()?.join(".msgvault")));
         home.map(|home| folders_in(home, user.as_deref()))
             .unwrap_or_default()
@@ -328,8 +337,22 @@ mod tests {
         let says = |text: &str| std::fs::write(home.join("config.toml"), text).unwrap();
         says("[data]\ndata_dir = \"~/mail\"");
         assert_eq!(folders(), [home.clone(), user.join("mail")]);
-        says("[data]\ndata_dir = \"inside\"");
+        says("[data]\ndata_dir = \"~\"");
+        assert_eq!(folders(), [home.clone(), user.to_owned()]);
+        says("[data]\ndata_dir = \"mail\"");
+        assert_eq!(folders(), [home.clone(), PathBuf::from("mail")]);
+
+        // One inside is counted with it, but not where a link leads out.
+        let data = home.join("data");
+        let inside = format!("[data]\ndata_dir = {data:?}");
+        says(&inside);
+        std::fs::create_dir(&data).unwrap();
         assert_eq!(folders(), std::slice::from_ref(&home));
+        std::fs::remove_dir(&data).unwrap();
+        let disk = dir.path().join("disk");
+        std::fs::create_dir(&disk).unwrap();
+        std::os::unix::fs::symlink(&disk, &data).unwrap();
+        assert_eq!(folders(), [home.clone(), data.clone()]);
         says("not a table");
         assert_eq!(folders(), std::slice::from_ref(&home));
     }

@@ -114,8 +114,15 @@ impl ConnectionsPage {
     /// The list or Add takes the window: what failed before is over, and what
     /// each connection is may have changed.
     pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
+        self.disk.hidden = false;
         self.problem = None;
         self.read(cx);
+    }
+
+    /// [`Self::enter`], for Add.
+    pub(super) fn enter_add(&mut self, cx: &mut Context<Self>) {
+        self.enter(cx);
+        self.disk.hidden = true;
     }
 
     /// Runs `work` on a thread of its own: it may wait for minutes on the

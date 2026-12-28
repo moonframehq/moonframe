@@ -9,6 +9,8 @@ pub(super) struct Disk {
     taken: HashMap<Key, Option<u64>>,
     /// The services being measured, and whether to measure each again after.
     measuring: HashMap<String, bool>,
+    /// Add has the window, which shows none of it.
+    pub(super) hidden: bool,
 }
 
 impl ConnectionsPage {
@@ -39,11 +41,11 @@ impl ConnectionsPage {
             },
             move |this, measured, cx| {
                 let again = this.disk.measuring.remove(&service).unwrap_or_default();
-                let mut changed = false;
+                let before = this.disk_words();
                 for (key, taken) in measured.into_iter().flatten() {
-                    changed |= this.disk.taken.insert(key, taken) != Some(taken);
+                    this.disk.taken.insert(key, taken);
                 }
-                if changed {
+                if !this.disk.hidden && this.disk_words() != before {
                     cx.notify();
                 }
                 if again {
