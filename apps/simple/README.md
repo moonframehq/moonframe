@@ -633,6 +633,9 @@ or `earlier = true` (Earlier Chats), and on `simple/go`, `{ app = <id> }` or
 `{ chats = true }`, from an app back to the chats. The top bar, its buttons and
 Settings stay Simple's, so there is always a way out.
 
+[Chat List](../../examples/plugins/chat-list) is one, to turn on in **Plugins…** or
+to start your own from.
+
 ## Keys
 
 | Keys | |

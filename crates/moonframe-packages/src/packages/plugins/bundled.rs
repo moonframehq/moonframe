@@ -686,6 +686,7 @@ access = "Web requests to Open-Meteo"
         assert_eq!(names, [
             "Agent Talk",
             "Caffeine",
+            "Chat List",
             "Checklist",
             "Commonplace",
             "Countdown",

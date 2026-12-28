@@ -102,6 +102,7 @@ mod overlays;
 mod packages;
 mod paint;
 mod persist_idle;
+mod plugin_chat_list;
 mod plugin_crew;
 mod plugin_packages;
 mod pointer;
