@@ -198,8 +198,9 @@ pub(super) fn perform(binary: &Path, target: &Target, act: &Act) -> Result<(), F
         args.push("--stdin".to_owned());
         let text: String = text.chars().take(MOST_TYPED).collect();
         match run_within(binary, &args, Some(text), DEADLINE) {
-            // It refused the option before typing anything.
-            Err(Failed::Usage(_)) => *without_stdin() = version,
+            // It typed nothing. No other failure puts the text on a command
+            // line: a Sheprd that reads stdin may refuse the host, say.
+            Err(Failed::NoStdin(_)) => *without_stdin() = version,
             done => return done,
         }
     }
@@ -271,9 +272,9 @@ pub(super) enum Failed {
     /// Sheprd had too many requests waiting and never took this one in:
     /// the same command can run again without doing it twice.
     Busy(String),
+    /// Sheprd is from before `machine type --stdin`, and did nothing.
+    NoStdin(String),
     Other(String),
-    /// Sheprd does not know the command line, and did nothing.
-    Usage(String),
     // keep-sorted end
 }
 
@@ -285,15 +286,18 @@ impl From<String> for Failed {
 
 impl From<Failed> for String {
     fn from(failed: Failed) -> Self {
-        let (Failed::Busy(reason) | Failed::Other(reason) | Failed::Usage(reason)) = failed;
+        let (Failed::Busy(reason) | Failed::NoStdin(reason) | Failed::Other(reason)) = failed;
         reason
     }
 }
 
 /// How `sheprd` exits when it is [`Failed::Busy`].
 const BUSY: i32 = 6;
-/// How it exits when it is [`Failed::Usage`].
+/// How it exits when it does not take the command line.
 const USAGE: i32 = 2;
+/// What it then says when it is [`Failed::NoStdin`], in every language: one
+/// that knows `--stdin` never asks for TEXT beside it.
+const WANTS_TEXT: &str = "machine requires TEXT";
 
 /// Runs `sheprd` with `args`, stopping it after [`DEADLINE`]; on failure,
 /// the last line it wrote to stderr.
@@ -377,9 +381,16 @@ fn run_within(
         .unwrap_or_else(|| format!("sheprd failed ({status})"));
     Err(match status.code() {
         Some(BUSY) => Failed::Busy(reason),
-        Some(USAGE) => Failed::Usage(reason),
+        Some(USAGE) if says(&stderr, WANTS_TEXT) => Failed::NoStdin(reason),
         _ => Failed::Other(reason),
     })
+}
+
+/// Whether one of the lines is `line`.
+fn says(bytes: &[u8], line: &str) -> bool {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .any(|said| said.trim() == line)
 }
 
 /// The last line with something on it.
@@ -455,7 +466,7 @@ mod tests {
 
         // An older one is asked once, then given the text as it takes it.
         std::fs::remove_file(dir.path().join("args")).unwrap();
-        let old = "echo \"$*\" >> args; case \"$*\" in *--stdin) exit 2;; esac";
+        let old = "echo \"$*\" >> args; case \"$*\" in *--stdin) echo machine requires TEXT >&2; echo Usage >&2; exit 2;; esac";
         let binary = fake(dir.path(), old);
         for word in ["one", "two"] {
             let typed = perform(&binary, &here(), &Act::Type(word.to_owned()));
@@ -466,13 +477,20 @@ mod tests {
             "machine type default --stdin\nmachine type default one\nmachine type default two\n"
         );
 
-        // Busy is no reason to show the text: the caller tries again.
-        std::fs::remove_file(dir.path().join("args")).unwrap();
-        thread::sleep(Duration::from_millis(20));
-        let binary = fake(dir.path(), "echo \"$*\" >> args; exit 6");
-        let busy = perform(&binary, &here(), &text);
-        assert!(matches!(busy, Err(Failed::Busy(_))), "{busy:?}");
-        assert_eq!(said("args"), "machine type default --stdin\n");
+        // Nothing else that fails is a reason to show the text, the first
+        // time or the next: a busy Sheprd, nor one refusing something else.
+        for (code, why) in [(6, "busy"), (2, "machine --host is not valid")] {
+            std::fs::remove_file(dir.path().join("args")).unwrap();
+            thread::sleep(Duration::from_millis(20));
+            let script = format!("echo \"$*\" >> args; echo {why} >&2; exit {code}");
+            let binary = fake(dir.path(), &script);
+            for _ in 0..2 {
+                let failed = perform(&binary, &here(), &text).unwrap_err();
+                assert_eq!(matches!(failed, Failed::Busy(_)), code == 6);
+                assert_eq!(String::from(failed), why);
+            }
+            assert_eq!(said("args"), "machine type default --stdin\n".repeat(2));
+        }
     }
 
     #[cfg(unix)]
