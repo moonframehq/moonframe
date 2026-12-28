@@ -233,12 +233,14 @@ fn a_build_with_no_keychain_says_where_secrets_are() {
 
 #[test]
 fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
+    // The largest the provider gives: Luau must neither round nor refuse it.
+    const ID: i64 = (1 << 53) - 1;
     let (_dir, mut ws) = page();
     assert!(!lines(&ws).contains("SSH"));
     let public = "ssh-ed25519 AAAA agents-of-me";
     let hosts = |names: &[&str]| Data::List(names.iter().map(|name| (*name).into()).collect());
     let made = Data::map([
-        ("id", Data::Integer(9)),
+        ("id", Data::Integer(ID)),
         ("name", "AGENT_SSH_KEY".into()),
         ("secret", false.into()),
         ("shown", "/keys/agent".into()),
@@ -256,7 +258,7 @@ fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
     ws.set_host("env", Data::map([("vars", Data::List(vec![made]))]));
     let shown = lines(&ws);
     assert!(shown.contains("1 host to confirm") && !shown.contains("/keys/agent"));
-    tell(&mut ws, Data::map([("edit", Data::Integer(9))]));
+    tell(&mut ws, Data::map([("edit", Data::Integer(ID))]));
     let shown = lines(&ws);
     assert!(shown.contains(public) && shown.contains("Copy public key"));
     assert!(shown.contains("deploy@web1.example") && shown.contains("Confirm"));
@@ -267,7 +269,7 @@ fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
     let settle = |keep: bool| {
         Data::map([
             ("settle", "deploy@web1.example".into()),
-            ("id", Data::Integer(9)),
+            ("id", Data::Integer(ID)),
             ("keep", keep.into()),
         ])
     };
@@ -280,7 +282,7 @@ fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
     tell(&mut ws, "save".into());
     let sent = asked(&mut ws);
     let save = sent[0].get("save").unwrap();
-    assert_eq!(save.get("id"), Some(&Data::Integer(9)));
+    assert_eq!(save.get("id"), Some(&Data::Integer(ID)));
     assert_eq!(save.get("hosts"), Some(&hosts(&["me@web1", "db", "db2"])));
     assert!(save.get("value").is_none());
     // Cleared, they are still sent; an empty table is a map to the provider.

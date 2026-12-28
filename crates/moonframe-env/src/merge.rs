@@ -37,12 +37,7 @@ pub(crate) fn merge(base: &[Var], ours: Vec<Var>, theirs: Vec<Var>) -> Vec<Var> 
         }
         match was.and_then(|_| find(&merged, var.id)) {
             Some(at) => merged[at] = var,
-            None => {
-                if find(&merged, var.id).is_some() {
-                    var.id = merged.iter().map(|var| var.id).max().unwrap_or(0) + 1;
-                }
-                merged.push(var);
-            },
+            None => merged.push(var),
         }
     }
     merged

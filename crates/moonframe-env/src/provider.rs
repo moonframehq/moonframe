@@ -23,7 +23,7 @@ use {
         fs::{self, File},
         path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::Duration,
     },
 };
 
@@ -132,7 +132,6 @@ pub(crate) struct Env {
     pub(crate) vars: Vec<Var>,
     /// The variables as last read or saved: what differs is not saved yet.
     base: Vec<Var>,
-    next: u64,
     /// Why the record could not be read; it is then never written over.
     unread: Option<String>,
     /// Why the last change is not saved: the next launch would not know it.
@@ -153,7 +152,6 @@ impl Env {
             opens: Vec::new(),
             vars: Vec::new(),
             base: Vec::new(),
-            next: 1,
             unread: None,
             unsaved: None,
             editors: Mods::default(),
@@ -189,12 +187,6 @@ impl Env {
             .collect();
         let base = std::mem::replace(&mut self.base, theirs.clone());
         self.vars = merge(&base, std::mem::take(&mut self.vars), theirs);
-        let highest = self.vars.iter().map(|var| var.id).max().unwrap_or(0);
-        self.next = kept["next"]
-            .as_u64()
-            .unwrap_or(1)
-            .max(highest + 1)
-            .max(self.next);
     }
 
     /// Waits for the turn to change the record, until the file is dropped:
@@ -255,7 +247,7 @@ impl Env {
 
     fn record(&self) -> String {
         let vars: Vec<Value> = self.vars.iter().map(Var::to_kept).collect();
-        json!({ "vars": vars, "next": self.next }).to_string()
+        json!({ "vars": vars }).to_string()
     }
 
     /// Takes a change made since `before` when the store can keep it all;
@@ -700,13 +692,7 @@ impl Env {
         if self.vars.len() >= MAX_VARS {
             return Err(format!("at most {MAX_VARS} variables are kept"));
         }
-        // By the time too, so that two profiles that could not save give two
-        // variables no one id: the page changes and deletes by it.
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_millis());
-        let id = self.next.max(u64::try_from(now).unwrap_or(0));
-        self.next = id + 1;
+        let id = new_id()?;
         self.vars.push(Var {
             id,
             name,
@@ -782,6 +768,15 @@ impl Env {
         }
         json!({ "imported": imported, "errors": errors })
     }
+}
+
+/// An id no other variable has, in this profile or one that shares the record
+/// and could not save yet: the page changes and deletes by it, so it is never
+/// given again nor changed. A Luau number holds up to 53 bits exactly.
+fn new_id() -> Result<u64, String> {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).map_err(|error| format!("no randomness: {error}"))?;
+    Ok(u64::from_le_bytes(bytes) >> 11)
 }
 
 /// `answer` with the `request` of the message it is for: the page may have

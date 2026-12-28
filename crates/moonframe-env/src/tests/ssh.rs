@@ -722,3 +722,25 @@ fn joined_hosts_past_the_most_one_may_add_are_read_back() {
     kept["hosts"] = json!(["web1", "-oProxyCommand=x"]);
     assert_eq!(SshKey::from_json(&kept).unwrap().hosts, ["web1"]);
 }
+
+#[test]
+fn a_variable_keeps_its_id_as_another_profiles_changes_come_in() {
+    let (record, stuck) = (Record::default(), Arc::new(AtomicBool::new(true)));
+    let keep = Stuck(record.clone(), Arc::clone(&stuck));
+    let mut late = Fixture::kept("late-id", Some(Box::new(keep)));
+    let mut other = Fixture::kept("other-id", Some(Box::new(record)));
+    let plain = |name: &str| json!({ "name": name, "value": "1", "scope": {} });
+    let own = late.save(plain("OWN"))["saved"].clone();
+    let theirs = other.save(plain("THEIRS"))["saved"].clone();
+    assert_ne!(own, theirs);
+    // A Luau number holds either as it is.
+    for id in [&own, &theirs] {
+        assert!(id.as_u64().unwrap() < 1 << 53);
+    }
+    stuck.store(false, Ordering::Relaxed);
+    // Asked with the id the page was given before the two were joined.
+    late.env.manage(&json!({ "delete": own }));
+    other.env.load();
+    let names: Vec<&str> = other.env.vars.iter().map(|var| var.name.as_str()).collect();
+    assert_eq!(names, ["THEIRS"]);
+}
