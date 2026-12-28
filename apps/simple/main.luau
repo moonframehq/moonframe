@@ -53,8 +53,6 @@ type State = {
 	home_choice: number?, -- the last launch choice requested
 	-- The version the window of the chat `n` went back to, and from which.
 	back: { title: string, version: string, replaced: string, n: number }?,
-	-- Earlier Chats shows the saved UIs.
-	shelf: boolean,
 	-- The last `n` given out.
 	last: number,
 	-- Started chats, newest first.
@@ -254,7 +252,6 @@ end
 local function open_history(state: State, place: string?): { any }
 	state.app = nil
 	state.history = true
-	state.shelf = false
 	state.place = place
 	return { { to = "app:grow", msg = LIST } }
 end
@@ -458,12 +455,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 		return state, open_history(state)
 	elseif msg == "examples" then
-		if state.history and not state.shelf then
+		if state.history then
 			return state, { { to = "chat-history#list", msg = { go = "examples" } } }
 		end
 		return state, open_history(state, "examples")
 	elseif msg == "find" then
-		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = "find" } } else nil
+		return state, if state.history then { { to = "chat-history#list", msg = "find" } } else nil
 	elseif msg == "learn-myself" then
 		return state, { { to = "learn-chats#learn", msg = "open" } }
 	elseif msg == "learn" or msg == "learn-pause" or msg == "learn-stop" then
@@ -481,11 +478,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg == "alone" then
 		state.alone = not state.alone
 	elseif msg == "show-chats" then
-		return state, if state.history and not state.shelf then nil else open_history(state)
+		return state, if state.history then { { to = "chat-history#list", msg = msg } } else open_history(state)
 	elseif msg == "show-saved" then
-		local sends = open_history(state)
-		state.shelf = true
-		return state, sends
+		return state, if state.history then { { to = "chat-history#list", msg = { go = "saved" } } } else open_history(state, "saved")
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone, state.history = msg == "hide-window", false
 	elseif msg == "show-accounts" then
@@ -542,12 +537,12 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "simple-accounts#accounts", msg = msg } }
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^history:") then
 		-- One that comes after the list closed is for nobody.
-		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = msg } } else nil
+		return state, if state.history then { { to = "chat-history#list", msg = msg } } else nil
 	elseif msg.forget_all or type(msg.reply) == "string" and string.match(msg.reply, "^forgot:") then
 		local function one(id: string, window: number?): { any }
 			return (select(2, forget(state, id, window)))
 		end
-		return state, if msg.forget_all then many.start(msg.forget_all, one) else many.heard(msg, one, if state.history and not state.shelf then "chat-history#list" else nil)
+		return state, if msg.forget_all then many.start(msg.forget_all, one) else many.heard(msg, one, if state.history then "chat-history#list" else nil)
 	elseif msg.reply == "home:recent" then
 		return state, if state.home and not state.history and not state.app then { { to = "simple-home#home", msg = msg } } else nil
 	elseif msg.reply == "favorites" then
@@ -587,8 +582,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = PLACES, msg = { place = msg.value, at = string.sub(msg.msg, 7), quiet = true } } }
 	elseif type(msg.msg) == "string" and string.match(msg.msg, "^%l+%-%l+$") then
 		return run(state, msg.msg, msg.value or "")
-	elseif msg.past then
-		state.shelf = msg.past == "saved"
 	elseif msg.open_ui then
 		return state, open_saved(state, msg.open_ui, msg.from)
 	elseif msg.start_with or msg.save_home or msg.home_snapshot or msg.action == "save_ui" or msg.action == "delete_ui" then
@@ -762,7 +755,6 @@ return mod<<State>> {
 		end
 		state.history = state.history == true
 		state.start = state.start or "last"
-		state.shelf = state.shelf == true
 		-- The files that come back start the shell over: not only a launch does.
 		state.back = if restored then nil else state.back
 		if restored and state.start ~= "last" then
@@ -924,7 +916,6 @@ return mod<<State>> {
 				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
 				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, kept = (apps.all[`window-{chat.window}`] or {}).kept } else nil,
 				listed = state.history,
-				shelf = state.shelf,
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
 				topics = state.chats,
 				panel = if has_panel then { open = panel, width = with_panel, lit = agent_tabs } else nil,

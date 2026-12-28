@@ -9,7 +9,7 @@ use {
 
 const BOOKMARK: &str = "shell/ui-bookmark#versions-1";
 const HOME: &str = "shell/simple-home#home";
-const SAVED: &str = "shell/saved-uis#saved";
+const SAVED: &str = "shell/chat-history#list/saved-uis#saved";
 
 const TICKS: &str = r#"return mod {
   tab = { title = "List", icon = "list", props = { chat = "left" } },
