@@ -8,7 +8,7 @@
 use {
     super::APP,
     crate::{
-        Data, Display, Error, SHELL, WindowPlace,
+        Data, Display, Error, SHELL, ScreenCorner, WindowPlace,
         node::Instance,
         window::{MOD_WINDOW_HEIGHT, MOD_WINDOW_WIDTH},
     },
@@ -113,6 +113,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
             "open"
                 | "send"
                 | "close"
+                | "desktop"
                 | "display"
                 | "fullscreen"
                 | "on_top"
@@ -125,7 +126,7 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
         )
     }) {
         return Err(fail(&format!(
-            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, on_top, private, size, state, title, closed and close, or an id with open or close"
+            "unknown key `{key}`; it takes open, send, display, fullscreen, panel, desktop, on_top, private, size, state, title, closed and close, or an id with open or close"
         )));
     }
     let size = match fields.get("size") {
@@ -159,12 +160,26 @@ pub(super) fn window(msg: &Data) -> Result<WindowRequest, Error> {
             "a panel opens at the pointer, on its screen: not with `display` or `fullscreen`",
         ));
     }
-    let place = (display.is_some() || fullscreen.is_some() || panel || on_top || private)
+    let desktop = desktop(fields.get("desktop")).ok_or_else(|| {
+        fail("`desktop` is true, false or the corner it opens at, such as \"top-right\"")
+    })?;
+    if desktop.is_some() && (panel || on_top || fullscreen == Some(true)) {
+        return Err(fail(
+            "a window on the desktop is under every other: not with `panel`, `on_top` or `fullscreen`",
+        ));
+    }
+    let place = (display.is_some()
+        || fullscreen.is_some()
+        || panel
+        || desktop.is_some()
+        || on_top
+        || private)
         .then_some(WindowPlace {
             display,
             fullscreen: fullscreen.unwrap_or(false),
-            corner: None,
+            corner: desktop,
             panel,
+            desktop: desktop.is_some(),
             on_top,
             private,
         });
@@ -278,6 +293,20 @@ fn window_size(value: &Data) -> Option<(f32, f32)> {
         .then_some((width, height))
 }
 
+/// Where a window on the desktop opens: `Some(None)` when it is not one,
+/// `None` for what `desktop` does not take. At the bottom right when it does
+/// not say: the Finder's icons start at the top right.
+fn desktop(asked: Option<&Data>) -> Option<Option<ScreenCorner>> {
+    match asked {
+        None | Some(Data::Nil | Data::Bool(false)) => Some(None),
+        Some(Data::Bool(true)) => Some(Some(ScreenCorner::BottomRight)),
+        Some(Data::String(corner)) => ScreenCorner::parse(corner).map(Some),
+        Some(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod desktop_tests;
 #[cfg(test)]
 mod on_top_tests;
 #[cfg(test)]

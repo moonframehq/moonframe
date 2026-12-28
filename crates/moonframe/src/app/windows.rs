@@ -159,6 +159,7 @@ impl MoonframeApp {
         {
             sizing.place = moonframe_core::WindowPlace {
                 panel: sizing.place.panel,
+                desktop: sizing.place.desktop,
                 on_top: sizing.place.on_top,
                 private: sizing.place.private,
                 ..moonframe_core::WindowPlace::default()
@@ -178,6 +179,8 @@ impl MoonframeApp {
                 .filter(|handle| is_open(*handle, cx));
             match open {
                 Some(_) if crate::background() => {},
+                // It is there already, under what the user works in.
+                Some(_) if sizing.place.desktop => {},
                 Some(handle) => {
                     // One that leaves the keyboard where it is still comes
                     // forward: the window that had it then comes back over.
@@ -254,10 +257,10 @@ impl MoonframeApp {
         if place.is_some_and(|place| place.special())
             && (matches!(request, WindowRequest::Scratch(_)) || !self.workspace.own_module(from))
         {
-            let what = if place.is_some_and(|place| place.panel) {
-                "panels"
-            } else {
-                "windows on top or private"
+            let what = match place {
+                Some(place) if place.panel => "panels",
+                Some(place) if place.desktop => "windows on the desktop",
+                _ => "windows on top or private",
             };
             self.workspace.refuse(
                 from,
@@ -375,6 +378,7 @@ impl MoonframeApp {
         .in_window(window.window_handle().window_id());
         let content = painter.window(name, cx);
         let frame = painter.finish();
+        let layered = frame.layered;
         let (pages, retry) = self.browsers.pages();
         self.browsers.schedule_retry(retry, window, cx);
         #[cfg(feature = "terminal")]
@@ -385,11 +389,17 @@ impl MoonframeApp {
         } else {
             self.inspector_catcher(id, cx).into_iter().collect()
         };
+        let problems = self.problems_layer(cx);
+        // On the desktop, clicks beside what a mod draws are the desktop's,
+        // but not while a menu waits for one or the host draws over it.
+        if layered || inspected || !problems.is_empty() {
+            crate::render::solid::fill(window);
+        }
         let content = div()
             .relative()
             .size_full()
             .child(content)
-            .children(self.problems_layer(cx))
+            .children(problems)
             .children(inspector)
             .into_any_element();
         (content, animating, pages)

@@ -17,6 +17,7 @@ use {
         actions::{Dismiss, MenuKey, MenuSend},
         app::{MoonframeApp, window_state_under},
         window_bar::{self, WindowBar},
+        window_flags::OnDesktop,
     },
     gpui_kit::{
         component::{ActiveTheme as _, Root},
@@ -57,10 +58,12 @@ pub(crate) struct ModWindow {
     keyed: bool,
     /// Escape closes it.
     dismissed: bool,
-    /// Whether a `material` shows behind its layout, so it paints no
-    /// background of its own; and that material, light or dark as the app.
+    /// Whether a `material` or the desktop shows behind its layout, so it
+    /// paints no background of its own; and that material, light or dark as the app.
     material: bool,
     backdrop: Option<crate::window_material::Backdrop>,
+    /// On the desktop: what lets clicks beside its layout through.
+    on_desktop: Option<Rc<OnDesktop>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -129,13 +132,15 @@ impl ModWindow {
             },
         };
         let panel = sizing.place.panel;
-        let (on_top, private) = (sizing.place.on_top, sizing.place.private);
-        let material = crate::window_material::drawn(sizing.material);
+        let place = sizing.place;
+        let desktop = crate::window_flags::on_desktop(&place);
+        // On the desktop it paints no background of its own either.
+        let material = desktop || crate::window_material::drawn(sizing.material);
         let dark = app.read(cx).dark();
         let title = SharedString::from(title);
         let bar = barred.then(|| title.clone());
         let options = WindowOptions {
-            focus: !crate::background() && pane.is_none_or(|(pane, _)| pane.focus),
+            focus: !crate::background() && !desktop && pane.is_none_or(|(pane, _)| pane.focus),
             display_id,
             window_bounds: Some(if sizing.place.fullscreen {
                 WindowBounds::Fullscreen(bounds)
@@ -143,7 +148,7 @@ impl ModWindow {
                 WindowBounds::Windowed(bounds)
             }),
             window_min_size: Some(size(px(smallest.0), px(smallest.1))),
-            titlebar: Some(TitlebarOptions {
+            titlebar: (!desktop).then(|| TitlebarOptions {
                 title: Some(title.clone()),
                 appears_transparent: hidden,
                 traffic_light_position: sizing
@@ -154,7 +159,8 @@ impl ModWindow {
             window_decorations: hidden.then_some(WindowDecorations::Client),
             app_owns_titlebar_drag: hidden,
             app_id: Some(crate::app_id()),
-            kind: if panel {
+            // A panel is clicked without bringing the app's other windows forward.
+            kind: if panel || desktop {
                 WindowKind::PopUp
             } else {
                 WindowKind::Normal
@@ -174,7 +180,7 @@ impl ModWindow {
         crate::opening::window(
             options,
             move |window, cx| {
-                crate::window_flags::apply(window, on_top, private);
+                crate::window_flags::apply(window, &place);
                 let view = cx.new(|cx: &mut Context<Self>| {
                     let focus = cx.focus_handle();
                     focus.focus(window, cx);
@@ -226,7 +232,8 @@ impl ModWindow {
                         zoomed: crate::zoom::scale(),
                         panel,
                         keyed: window.is_window_active(),
-                        dismissed: pane.is_none(),
+                        dismissed: pane.is_none() && !desktop,
+                        on_desktop: desktop.then(|| Rc::new(OnDesktop::new(window))),
                         material,
                         backdrop: (sizing.material).filter(|_| material).and_then(|material| {
                             crate::window_material::Backdrop::attach(window, material, dark)
@@ -380,13 +387,19 @@ impl Render for ModWindow {
             .child(crate::browser::presenter(pages))
             .child(crate::video::sweep())
             .child(crate::machine::sweep())
+            .children(self.on_desktop.clone().map(|on_desktop| {
+                // Painted once everything is laid out.
+                canvas(|_, _, _| {}, move |_, (), _, _| on_desktop.drawn()).absolute()
+            }))
     }
 }
 
 /// Whether the host draws its bar over a mod's window: as the app's other
 /// windows, unless the mod's `window` says who draws the title bar.
 pub(crate) fn is_barred(sizing: &ModWindowSize, app: &Entity<MoonframeApp>, cx: &App) -> bool {
-    sizing.titlebar.is_none() && app.read(cx).bars_windows()
+    !crate::window_flags::on_desktop(&sizing.place)
+        && sizing.titlebar.is_none()
+        && app.read(cx).bars_windows()
 }
 
 /// The screen a window asks for, if it is there: one that went away leaves
