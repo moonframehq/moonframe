@@ -9247,6 +9247,7 @@ dependencies = [
 name = "moonframe-diskmap"
 version = "1.11.0"
 dependencies = [
+ "chrono",
  "disktree-core",
  "disktree-scanner",
  "moonframe-core",

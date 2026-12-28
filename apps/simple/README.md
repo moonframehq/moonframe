@@ -259,6 +259,14 @@ whose agent is signed out offers the same sign-in over its message box.
   file you pick, open it in its own app. It is live, and changes no file. What is
   in your folders is for you alone: the agent and the windows it writes can't
   see it (`providers/folders`), unless you let the agent look for itself.
+- Ask "what's taking the most space on this computer?" and the window is a map
+  of your disk (`disk-window`): a box for each folder and file, as large as the
+  room it takes, in the color of the folder it is in, under a bar of the whole
+  disk. Click a box, then again to go into it, or switch to a list.
+  What could be freed, such as build output and caches, is pointed out; nothing
+  is deleted. It is Cabinet's Storage Map, measured by Tobi Lütke's
+  [disktree](https://github.com/tobi/disktree), and as with your folders, the
+  agent and the windows it writes can't see it (`providers/diskmap`).
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
   (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
