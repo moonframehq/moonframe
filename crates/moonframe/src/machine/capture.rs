@@ -1,6 +1,7 @@
 //! One worker per machine shown: a thread that takes screenshots with
 //! `sheprd machine screenshot` while some `ui.machine` shows it, decodes
-//! each off the main thread, and keeps only the newest as the frame. It
+//! each off the main thread to the largest size it is drawn at, and keeps
+//! only the newest as the frame. It
 //! wakes the main thread only for a frame that differs from the last, or a
 //! change of state. It ends once no element has shown the machine for
 //! [`GRACE`], or once none has painted it for about as long, which it
@@ -12,9 +13,12 @@ use {
     super::{
         Event,
         command::{self, Target},
+        decode::decode,
+        geometry::{Drawn, largest},
     },
     futures::channel::mpsc::UnboundedSender,
     gpui_kit::RenderImage,
+    moonframe_core::Machine,
     std::{
         collections::HashMap,
         hash::{Hash as _, Hasher as _},
@@ -49,6 +53,15 @@ const MOST_SHOWN: usize = 8;
 /// again, so failing machines don't keep pushing each other out.
 const REST: Duration = Duration::from_secs(30);
 
+/// How the elements in sight show a machine.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Shown {
+    /// The most frames a second any asks for.
+    pub(crate) fps: f32,
+    /// The boxes they draw it in: a frame is decoded for the largest.
+    pub(crate) boxes: Vec<Drawn>,
+}
+
 /// How the stream of a machine is doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -81,10 +94,12 @@ impl Snapshot {
 struct Inner {
     frame: Option<Arc<RenderImage>>,
     size: (u32, u32),
+    /// What the frame was shrunk to, for the boxes showing it then.
+    fitted: (u32, u32),
     hash: Option<u64>,
     status: Status,
-    /// Some element shows it, at most this often a second.
-    shown: Option<f32>,
+    /// How the elements showing it do; `None` when none does.
+    shown: Option<Shown>,
     /// When the last element showing it went.
     hidden_since: Option<Instant>,
     /// When an element showing it last painted.
@@ -116,6 +131,7 @@ impl Inner {
         Self {
             frame: None,
             size: (0, 0),
+            fitted: (0, 0),
             hash: None,
             status: Status::Connecting,
             shown: None,
@@ -132,7 +148,7 @@ impl Inner {
         if self.evicted {
             return Next::Stop;
         }
-        let Some(fps) = self.shown else {
+        let Some(shown) = &self.shown else {
             let left = self.hidden_since.map_or(Duration::ZERO, |since| {
                 GRACE.saturating_sub(now.saturating_duration_since(since))
             });
@@ -154,10 +170,20 @@ impl Inner {
             }
         };
         if now >= due {
-            Next::Capture(fps)
+            Next::Capture(shown.fps)
         } else {
             Next::Wait(due.min(changes).saturating_duration_since(now))
         }
+    }
+
+    /// Whether a box showing its frame needs more pixels than it has: the
+    /// guest's screen may not change for long, so growing asks for one.
+    fn too_small(&self) -> bool {
+        let (Status::Live, Some(shown)) = (&self.status, &self.shown) else {
+            return false;
+        };
+        let wanted = largest(&shown.boxes, self.size);
+        wanted.0 > self.fitted.0 || wanted.1 > self.fitted.1
     }
 
     /// Lets go of what it showed: its worker ended.
@@ -166,6 +192,7 @@ impl Inner {
         self.evicted = false;
         self.frame = None;
         self.size = (0, 0);
+        self.fitted = (0, 0);
         self.hash = None;
         self.status = Status::Connecting;
     }
@@ -190,15 +217,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// `target` is shown at `fps` (the most any element showing it asks for),
-/// painted just now, or no longer shown (`None`). Starts its worker if
+/// `target` is `shown` so, painted just now, or no longer (`None`). Starts its worker if
 /// none runs. What to draw of it.
-pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<Event>) -> Snapshot {
+pub(crate) fn show(
+    target: &Target,
+    shown: Option<Shown>,
+    events: &UnboundedSender<Event>,
+) -> Snapshot {
     let mut machines = lock(&MACHINES);
     let idle = machines
         .get(target)
         .is_none_or(|shared| !lock(&shared.inner).running);
-    if fps.is_some() && idle {
+    if shown.is_some() && idle {
         let mut resting = lock(&RESTING);
         if let Err(reason) = make_room(&machines, &mut resting, target, Instant::now(), events) {
             return Snapshot {
@@ -208,7 +238,7 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
             };
         }
     }
-    let shared = match (machines.get(target), fps) {
+    let shared = match (machines.get(target), &shown) {
         (Some(shared), _) => shared.clone(),
         (None, None) => return Snapshot::connecting(),
         (None, Some(_)) => {
@@ -221,7 +251,7 @@ pub(crate) fn show(target: &Target, fps: Option<f32>, events: &UnboundedSender<E
             shared
         },
     };
-    shared.show(fps, events);
+    shared.show(shown, events);
     drop(machines);
     shared.snapshot()
 }
@@ -299,16 +329,15 @@ impl Shared {
     }
 
     /// See [`show`]; called with [`MACHINES`] held.
-    fn show(self: &Arc<Self>, fps: Option<f32>, events: &UnboundedSender<Event>) {
+    fn show(self: &Arc<Self>, shown: Option<Shown>, events: &UnboundedSender<Event>) {
         let mut inner = lock(&self.inner);
-        let was = inner.shown;
-        inner.shown = fps;
-        let Some(_) = fps else {
+        let was = std::mem::replace(&mut inner.shown, shown);
+        if inner.shown.is_none() {
             if was.is_some() {
                 inner.hidden_since = Some(Instant::now());
             }
             return;
-        };
+        }
         inner.hidden_since = None;
         inner.painted = Instant::now();
         inner.asked = None;
@@ -334,8 +363,11 @@ impl Shared {
         let folder = scratch();
         let mut failures = 0u32;
         let mut due = Instant::now();
-        while let Some(fps) = self.wait_shown(due, events) {
+        // While a box it is drawn in grows, no sooner than the top rate.
+        let mut soonest = due;
+        while let Some(fps) = self.wait_shown(due, soonest, events) {
             let started = Instant::now();
+            soonest = started + Duration::from_secs_f32(1. / Machine::MOST_FPS);
             let taken = match &folder {
                 Ok(folder) => {
                     let path = folder.path().join("screen.png");
@@ -374,11 +406,22 @@ impl Shared {
 
     /// The rate it is shown at once its next screenshot is `due`; `None`
     /// once it is no longer shown, its frame let go and its entry gone.
-    fn wait_shown(&self, due: Instant, events: &UnboundedSender<Event>) -> Option<f32> {
+    /// A frame too small for a box that grew is due at `soonest`.
+    fn wait_shown(
+        &self,
+        due: Instant,
+        soonest: Instant,
+        events: &UnboundedSender<Event>,
+    ) -> Option<f32> {
         loop {
             {
                 let mut inner = lock(&self.inner);
                 loop {
+                    let due = if inner.too_small() {
+                        due.min(soonest)
+                    } else {
+                        due
+                    };
                     match inner.next(Instant::now(), due) {
                         Next::Capture(fps) => return Some(fps),
                         Next::Ask => {
@@ -427,14 +470,22 @@ impl Shared {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hasher);
         let hash = hasher.finish();
-        if lock(&self.inner).hash == Some(hash) {
-            return self.set_status(Status::Live);
-        }
-        match decode(bytes) {
-            Ok((frame, size)) => {
+        let boxes = {
+            let inner = lock(&self.inner);
+            let boxes = inner.shown.as_ref().map(|shown| shown.boxes.clone());
+            let boxes = boxes.unwrap_or_default();
+            if inner.hash == Some(hash) && inner.fitted == largest(&boxes, inner.size) {
+                drop(inner);
+                return self.set_status(Status::Live);
+            }
+            boxes
+        };
+        match decode(bytes, |guest| largest(&boxes, guest)) {
+            Ok(decoded) => {
                 let mut inner = lock(&self.inner);
-                inner.frame = Some(frame);
-                inner.size = size;
+                inner.frame = Some(decoded.frame);
+                inner.size = decoded.guest;
+                inner.fitted = largest(&boxes, decoded.guest);
                 inner.hash = Some(hash);
                 inner.status = Status::Live;
                 true
@@ -487,25 +538,10 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// A PNG as GPUI draws pictures: BGRA.
-fn decode(bytes: &[u8]) -> Result<(Arc<RenderImage>, (u32, u32)), String> {
-    let mut pixels = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-        .map_err(|error| format!("unreadable screenshot: {error}"))?
-        .into_rgba8();
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    let size = pixels.dimensions();
-    Ok((
-        Arc::new(RenderImage::new([image::Frame::new(pixels)])),
-        size,
-    ))
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
-    use super::*;
+    use {super::*, moonframe_core::MachineFit};
 
     fn png() -> Vec<u8> {
         let mut png = Vec::new();
@@ -514,6 +550,16 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         png
+    }
+
+    fn at_fps(fps: f32) -> Shown {
+        Shown {
+            fps,
+            boxes: vec![Drawn {
+                fit: MachineFit::Contain,
+                size: (3., 2.),
+            }],
+        }
     }
 
     /// An instant `ago` before now.
@@ -525,7 +571,7 @@ mod tests {
     fn a_shown_machine_is_captured_when_due_and_waits_until_then() {
         let now = Instant::now();
         let mut inner = Inner::new(now);
-        inner.shown = Some(2.);
+        inner.shown = Some(at_fps(2.));
         assert_eq!(inner.next(now, now), Next::Capture(2.));
         let due = now + Duration::from_millis(100);
         assert_eq!(inner.next(now, due), Next::Wait(Duration::from_millis(100)));
@@ -538,7 +584,7 @@ mod tests {
     fn an_unpainted_machine_asks_once_then_stops_without_another_frame() {
         let now = Instant::now();
         let mut inner = Inner::new(now);
-        inner.shown = Some(1.);
+        inner.shown = Some(at_fps(1.));
         let later = now + QUIET;
         assert_eq!(inner.next(later, later), Next::Ask);
         inner.asked = Some(later);
@@ -553,7 +599,7 @@ mod tests {
     fn a_paint_answers_the_ask() {
         let now = Instant::now();
         let mut inner = Inner::new(now);
-        inner.shown = Some(1.);
+        inner.shown = Some(at_fps(1.));
         let later = now + QUIET;
         inner.asked = Some(later);
         // `show` as the element paints again.
@@ -579,9 +625,10 @@ mod tests {
             host: None,
         };
         let mut inner = Inner::new(Instant::now());
-        let (frame, size) = decode(&png()).unwrap();
+        let decoded = decode(&png(), |guest| guest).unwrap();
+        let frame = decoded.frame;
         inner.frame = Some(frame.clone());
-        inner.size = size;
+        inner.size = decoded.guest;
         inner.status = Status::Live;
         inner.running = true;
         inner.hidden_since = Some(before(GRACE * 2));
@@ -608,7 +655,7 @@ mod tests {
             host: None,
         };
         let mut inner = Inner::new(Instant::now());
-        inner.shown = Some(1.);
+        inner.shown = Some(at_fps(1.));
         inner.running = true;
         let shared = Arc::new(Shared {
             target: target.clone(),
@@ -629,7 +676,7 @@ mod tests {
         };
         let shown = |name: &str, status: Status| {
             let mut inner = Inner::new(Instant::now());
-            inner.shown = Some(1.);
+            inner.shown = Some(at_fps(1.));
             inner.running = true;
             inner.status = status;
             let shared = Arc::new(Shared {
@@ -700,10 +747,54 @@ mod tests {
     }
 
     #[test]
-    fn a_png_decodes_to_bgra() {
-        let (frame, size) = decode(&png()).unwrap();
-        assert_eq!(size, (3, 2));
-        assert_eq!(&frame.as_bytes(0).unwrap()[..4], &[30, 20, 10, 255]);
-        assert!(decode(b"not a png").is_err());
+    fn a_frame_is_decoded_for_its_largest_box_and_again_as_that_changes() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(400, 200)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        let shown = |widths: &[f32]| Shown {
+            fps: 1.,
+            boxes: widths
+                .iter()
+                .map(|width| Drawn {
+                    fit: MachineFit::Contain,
+                    size: (*width, 200.),
+                })
+                .collect(),
+        };
+        let shared = Shared {
+            target: Target {
+                name: "capture-size-test".to_owned(),
+                host: None,
+            },
+            inner: Mutex::new(Inner::new(Instant::now())),
+            shown: Condvar::new(),
+        };
+        let show = |widths: &[f32]| lock(&shared.inner).shown = Some(shown(widths));
+        let width = || shared.snapshot().frame.unwrap().size(0).width.0;
+        show(&[40., 100.]);
+        assert!(shared.arrived(&bytes));
+        assert_eq!(width(), 100);
+        // Input still maps to the guest's own pixels.
+        assert_eq!(shared.snapshot().size, (400, 200));
+        assert!(!shared.arrived(&bytes));
+        // A box that grew needs a frame now; the same screenshot gives it.
+        show(&[40., 300.]);
+        assert!(lock(&shared.inner).too_small());
+        assert!(shared.arrived(&bytes));
+        assert_eq!(width(), 300);
+        assert!(!lock(&shared.inner).too_small());
+        // The large one went: the thumbnail asks for no frame of its own,
+        // and the next is small again.
+        show(&[40.]);
+        assert!(!lock(&shared.inner).too_small());
+        assert!(shared.arrived(&bytes));
+        assert_eq!(width(), 40);
+        // No box asks for more than the guest has.
+        show(&[4000.]);
+        assert!(shared.arrived(&bytes));
+        assert_eq!(width(), 400);
+        assert!(!lock(&shared.inner).too_small());
     }
 }
