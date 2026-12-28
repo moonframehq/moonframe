@@ -23,6 +23,12 @@ impl Chat {
     }
 }
 
+/// `cwd` when no link is in it, for a chat of the history: its agent ran
+/// before, and may have put a link to another folder in its place.
+fn unlinked(cwd: &Path) -> Option<PathBuf> {
+    cwd.canonicalize().ok().filter(|real| real == cwd)
+}
+
 impl Chats {
     /// Starts the chat's program on a thread, then attaches to it.
     pub(crate) fn launch(
@@ -226,6 +232,12 @@ impl Chats {
             self.launch_there(host, id, session);
             return Ok(Some(json!({ "chat": id })));
         }
+        let folder = unlinked(&cwd);
+        if let Some(chat) = lock(&self.state).chat_mut(id)
+            && chat.folder.is_none()
+        {
+            chat.folder = folder;
+        }
         self.launch(host, id, &agent, &cwd, session, false);
         Ok(Some(json!({ "chat": id })))
     }
@@ -275,6 +287,7 @@ impl Chats {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use {super::*, crate::history};
 
@@ -285,6 +298,7 @@ mod tests {
             owner: "chat".to_owned(),
             agent: "claude".to_owned(),
             cwd: "/".to_owned(),
+            folder: None,
             created: 0,
             pid: None,
             endpoint: None,
@@ -311,5 +325,17 @@ mod tests {
         assert!(!chat.may_have("moonframe-ssh"));
         chat.given = vec!["moonframe-ssh".to_owned()];
         assert!(chat.may_have("moonframe-ssh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_that_ran_before_is_in_no_folder_a_link_leads_to() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("work")).unwrap();
+        assert_eq!(unlinked(&root.join("work")), Some(root.join("work")));
+        std::os::unix::fs::symlink(root.join("work"), root.join("other")).unwrap();
+        assert_eq!(unlinked(&root.join("other")), None);
+        assert_eq!(unlinked(&root.join("none")), None);
     }
 }

@@ -23,6 +23,7 @@ impl Chats {
             .map(|chat| {
                 json!({
                     "id": chat.id, "owner": chat.owner, "agent": chat.agent, "cwd": chat.cwd,
+                    "folder": chat.folder.as_ref().and_then(|folder| folder.to_str()),
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "favorite": chat.favorite,
@@ -123,6 +124,7 @@ impl Chats {
                 endpoint,
                 host: there,
                 session: text("session"),
+                folder: text("folder").map(Into::into),
                 phase: if running {
                     Phase::Reconnecting
                 } else if ended {

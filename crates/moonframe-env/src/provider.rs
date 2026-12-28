@@ -13,7 +13,7 @@ use {
         share,
         signer::Open,
         ssh,
-        var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv, is_risky},
+        var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv, is_risky, real_folder},
     },
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, to_json},
@@ -277,6 +277,9 @@ impl Env {
         }
         if self.keep.as_ref().is_some_and(|keep| keep.in_file()) {
             shown["in_file"] = json!(true);
+        } else if cfg!(target_os = "linux") {
+            // Its Secret Service answers any program of the user's session.
+            shown["open_keyring"] = json!(true);
         }
         shown
     }
@@ -376,9 +379,12 @@ impl Env {
             ));
         }
         let worked = ssh::hosts(hosts)?;
-        let given = given_to(&self.vars, Some(&chat.cwd), Some(&chat.agent), |vars| {
-            vars.iter().find(|var| var.ssh.is_some()).map(|var| var.id)
-        });
+        let given = given_to(
+            &self.vars,
+            chat.folder.as_deref(),
+            Some(&chat.agent),
+            |vars| vars.iter().find(|var| var.ssh.is_some()).map(|var| var.id),
+        );
         let id = match given {
             Some(id) => id,
             None if self.vars.iter().any(|var| var.ssh.is_some()) => {
@@ -455,11 +461,16 @@ impl Env {
         if let Some(unread) = &self.unread {
             return Err(unread.clone());
         }
-        let given = given_to(&self.vars, Some(&chat.cwd), Some(&chat.agent), |vars| {
-            vars.iter()
-                .filter_map(|var| var.ssh.as_ref())
-                .any(|key| key.public == public)
-        });
+        let given = given_to(
+            &self.vars,
+            chat.folder.as_deref(),
+            Some(&chat.agent),
+            |vars| {
+                vars.iter()
+                    .filter_map(|var| var.ssh.as_ref())
+                    .any(|key| key.public == public)
+            },
+        );
         if !given {
             return Err("the key is no longer this chat's".to_owned());
         }
@@ -550,6 +561,7 @@ impl Env {
                         public,
                         hosts: Vec::new(),
                         waiting: Vec::new(),
+                        within: None,
                     });
                 }
                 self.commit(before.clone()).map(|()| id)
@@ -655,9 +667,18 @@ impl Env {
                     .ok_or_else(|| "that variable is gone".to_owned())?;
                 // Its value stays the file that was made for it.
                 if let Some(ssh) = &mut var.ssh {
+                    let within = match &scope {
+                        // Not looked up again as its hosts, say, change.
+                        Scope::Folder(_) if scope == var.scope && ssh.within.is_some() => {
+                            ssh.within.clone()
+                        },
+                        Scope::Folder(folder) => Some(real_folder(folder)?),
+                        _ => None,
+                    };
                     if !asked["hosts"].is_null() {
                         ssh.set(ssh::hosts(&asked["hosts"])?);
                     }
+                    ssh.within = within;
                     var.name = name;
                     var.scope = scope;
                     return Ok(id);

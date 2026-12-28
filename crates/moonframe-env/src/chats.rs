@@ -12,7 +12,10 @@ pub struct Chat {
     /// Its program, which started the agent and all it runs.
     pub pid: u32,
     pub agent: String,
-    pub cwd: PathBuf,
+    /// The folder it works in as it was before its agent first ran, with no
+    /// link left in it: the agent may have put another in its place since.
+    /// None when that is not known; it then gets no folder's key.
+    pub folder: Option<PathBuf>,
 }
 
 type Chats = Box<dyn Fn() -> Vec<Chat> + Send>;

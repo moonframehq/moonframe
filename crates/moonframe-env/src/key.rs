@@ -1,6 +1,6 @@
 //! The private half of the SSH key made for agents. It is made here, kept in
 //! the system's keyring and nowhere else, and only ever signs: it is written
-//! to no file, given to no program, and in memory only while it is used.
+//! to no file by the app, which gives it to no program, and in memory only while it is used.
 
 use {
     crate::wire::{Reader, string},

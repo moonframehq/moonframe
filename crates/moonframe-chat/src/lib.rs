@@ -205,6 +205,8 @@ pub(crate) struct Chat {
     pub(crate) agent: String,
     /// A path on `host`, when that is set: never to be read here.
     pub(crate) cwd: String,
+    /// `cwd` as it was before its agent first ran, with no link left in it.
+    pub(crate) folder: Option<PathBuf>,
     /// The computer its agent runs on, when that is another (see `remote`).
     pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
@@ -248,6 +250,7 @@ impl Chat {
             owner,
             agent,
             cwd,
+            folder: None,
             host: None,
             created: now_ms(),
             pid: None,

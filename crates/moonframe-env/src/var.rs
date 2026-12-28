@@ -246,6 +246,19 @@ impl Scope {
     }
 }
 
+/// The folder the user wrote, as it is now, with no link left in it.
+pub(crate) fn real_folder(folder: &str) -> Result<String, String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let real = expand(folder, home.as_deref())
+        .and_then(|folder| folder.canonicalize().ok())
+        .filter(|folder| folder.is_dir())
+        .ok_or_else(|| format!("{folder} is no folder here: pick one that exists"))?;
+    let real = real
+        .to_str()
+        .ok_or("the folder has a name that is not text")?;
+    Ok(real.to_owned())
+}
+
 /// `~/code` under `home`; `None` without a home to put it under.
 fn expand(folder: &str, home: Option<&Path>) -> Option<PathBuf> {
     if folder == "~" {

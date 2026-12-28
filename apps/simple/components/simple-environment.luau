@@ -164,7 +164,8 @@ local function hosts_waiting(id: number, hosts: { string }): any
 				class = "env-key",
 				gap = "small",
 				align = "center",
-				ui.row { grow = true, ui.text { host, truncate = true, class = "env-mono", size = "small" } },
+				-- Whole: what is cut off may be whose host it is.
+				ui.column { grow = true, ui.text { host, wrap = true, class = "env-mono", size = "small" } },
 				ui.button { "Dismiss", small = true, variant = "ghost", msg = { settle = host, id = id, keep = false } },
 				ui.button { "Confirm", small = true, variant = "outline", msg = { settle = host, id = id, keep = true } },
 			}
@@ -232,7 +233,7 @@ local function editor(state: State, props: Props): any
 		draft.kind == "folder" and ui.input { id = "env-folder", value = draft.folder, placeholder = "~/code/project", mono = true, change = { field = "folder" } },
 		draft.kind == "agents" and chips { chips = agents, selected = selected, event = "agent" },
 		ui.text {
-			if draft.ssh then "The private half stays in the system's keyring. Simple logs in with it only for chats it is given to, once one asks, until 10 minutes pass unused. On the hosts, give it a user that can do only what agents should."
+			if draft.ssh then `Simple keeps the private half in the system's keyring, and logs in with it only for chats it is given to, once one asks, until 10 minutes pass unused. {if props.env.open_keyring then "On Linux any program you run, agents too, can read the keyring while it is unlocked: limiting who gets the key holds back Simple, not a program that copies it. " else ""}On the hosts, give it a user that can do only what agents should.`
 			elseif draft.kind == "agents" then "Only those agents' chats get it. Terminals never do."
 			elseif draft.kind == "folder" then "Terminals and agents started in that folder or under it get it."
 			else "Every terminal and agent Simple starts gets it, and anything they run can read it.",

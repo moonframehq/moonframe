@@ -49,8 +49,9 @@
 //! dismisses it.
 //!
 //! `app.env = { vars = { { id, name, secret, shown, scope, refused?,
-//! ssh? = { public, hosts, waiting, path } } },
-//! unsaved?, unread?, in_file? }`: `in_file` where the build has no keyring,
+//! ssh? = { public, hosts, waiting, within?, path } } },
+//! unsaved?, unread?, in_file?, open_keyring? }`: `open_keyring` where any
+//! program of the user's can read the keyring, as on Linux; `in_file` where the build has no keyring,
 //! as a macOS development build: the secrets are in a private file, and no SSH
 //! key is made.
 
@@ -197,7 +198,8 @@ pub fn generation() -> u64 {
 /// Never reads the keyring, but resolves folders on disk and may wait for
 /// the provider's first read ([`expect`]): call it off the window's thread.
 pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, String)> {
-    given_to(&read_vars(), cwd, agent, |vars| {
+    let cwd = cwd.and_then(real);
+    given_to(&read_vars(), cwd.as_deref(), agent, |vars| {
         vars.iter().map(|var| pair(var)).collect()
     })
 }
@@ -207,16 +209,15 @@ pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, Strin
 /// `tool` says the chat may have been given [`SERVER`], without which it is
 /// told of no key. Waits as [`for_launch`] does.
 pub fn words(cwd: &Path, agent: &str, tool: bool) -> Option<String> {
-    words_of(&read_vars(), cwd, agent, tool && agents_ask())
+    let cwd = real(cwd);
+    words_of(&read_vars(), cwd.as_deref(), agent, tool && agents_ask())
 }
 
-fn words_of(vars: &[Var], cwd: &Path, agent: &str, asks: bool) -> Option<String> {
+fn words_of(vars: &[Var], cwd: Option<&Path>, agent: &str, asks: bool) -> Option<String> {
     if !asks {
         return None;
     }
-    let told = given_to(vars, Some(cwd), Some(agent), |vars| {
-        ssh::words(&ssh::keys(vars))
-    });
+    let told = given_to(vars, cwd, Some(agent), |vars| ssh::words(&ssh::keys(vars)));
     let made = vars.iter().any(|var| var.ssh.is_some());
     told.or_else(|| (!made).then(|| ssh::NONE_YET.to_owned()))
 }
@@ -241,8 +242,13 @@ fn read_vars() -> Arc<[Var]> {
     Arc::clone(&shared.vars)
 }
 
-/// `read` of those of `vars` that `agent` gets in `cwd`. Resolves folders on
-/// disk.
+/// Where `path` leads now; none when nowhere, so it gets no folder's variables.
+fn real(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// `read` of those of `vars` that `agent` gets in `cwd`, a [`real`] folder.
+/// Resolves the variables' folders on disk, but never an SSH key's.
 fn given_to<T: Default>(
     vars: &[Var],
     cwd: Option<&Path>,
@@ -252,17 +258,8 @@ fn given_to<T: Default>(
     if vars.is_empty() {
         return T::default();
     }
-    let resolve = |path: &Path| std::fs::canonicalize(path).ok();
-    // A folder that can't be resolved gets no folder's variables.
-    let cwd = cwd.and_then(resolve);
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    read(&closest(
-        vars,
-        cwd.as_deref(),
-        agent,
-        home.as_deref(),
-        &resolve,
-    ))
+    read(&closest(vars, cwd, agent, home.as_deref(), &real))
 }
 
 fn pair(var: &Var) -> (String, String) {
@@ -282,7 +279,11 @@ fn closest<'a>(
         if var::check_name(&var.name).is_err() {
             continue;
         }
-        let Some(fit) = var.scope.fit(cwd, agent, home, resolve) else {
+        let fit = match &var.ssh {
+            Some(ssh) => ssh.fit(&var.scope, cwd, agent),
+            None => var.scope.fit(cwd, agent, home, resolve),
+        };
+        let Some(fit) = fit else {
             continue;
         };
         let closer = best

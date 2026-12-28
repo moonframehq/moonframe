@@ -218,7 +218,7 @@ fn a_chat_is_let_in_and_logs_in() {
     offer_chats(Vec::new);
     assert!(ask().contains("only a chat this app started"));
     let running = Chat {
-        cwd: own.root.clone(),
+        folder: Some(own.root.clone()),
         ..chat("codex")
     };
     let runs = running.clone();
@@ -343,4 +343,64 @@ impl Drop for Sshd {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// An agent runs as it asks, and may move folders and put links in their
+/// place: neither its chat's nor the key's is looked up again.
+#[test]
+fn a_folder_swapped_as_the_agent_runs_gives_no_key() {
+    use std::{fs, os::unix::fs::symlink};
+    let mut own = Fixture::new("swapped");
+    fs::create_dir_all(&own.root).unwrap();
+    let root = own.root.canonicalize().unwrap();
+    let (work, other) = (root.join("work"), root.join("other"));
+    fs::create_dir_all(work.join("app")).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let within = |folder: &Path| Chat {
+        folder: folder.canonicalize().ok(),
+        ..chat("claude")
+    };
+    let (inside, outside) = (within(&work.join("app")), within(&other));
+    let ask = |own: &mut Fixture, chat: &Chat| {
+        own.env
+            .key_for(chat, &json!([]), |_, _| Ok("/run/key.sock".into()))
+    };
+    ask(&mut own, &inside).unwrap();
+    let public = key(&own.env.vars[0]).public.clone();
+    let id = own.env.vars[0].id;
+    let limit = |own: &mut Fixture, folder: &Path, hosts: &[&str]| {
+        let scope = json!({ "kind": "folder", "folder": folder });
+        own.save(json!({ "id": id, "name": "AGENT_SSH_KEY", "scope": scope, "hosts": hosts }))
+    };
+    assert!(limit(&mut own, &work, &[])["saved"].is_u64());
+    let check = |own: &mut Fixture| {
+        assert!(ask(own, &inside).is_ok());
+        assert!(own.env.sign(&inside, &public, b"x").is_ok());
+        assert!(ask(own, &outside).unwrap_err().contains("not for you"));
+        assert!(own.env.sign(&outside, &public, b"x").is_err());
+    };
+    check(&mut own);
+    // Its own folder now leads to the key's.
+    fs::rename(&other, root.join("away")).unwrap();
+    symlink(&work, &other).unwrap();
+    check(&mut own);
+    // The key's now leads to its own, also once the user saves its hosts.
+    fs::remove_file(&other).unwrap();
+    fs::rename(root.join("away"), &other).unwrap();
+    fs::rename(&work, root.join("away")).unwrap();
+    symlink(&other, &work).unwrap();
+    check(&mut own);
+    assert!(limit(&mut own, &work, &["web1"])["saved"].is_u64());
+    check(&mut own);
+    // A chat whose folder is not known gets no folder's key.
+    let unknown = Chat {
+        folder: None,
+        ..chat("claude")
+    };
+    assert!(ask(&mut own, &unknown).is_err());
+    // Nor is the key limited to a folder that is not there.
+    let answer = limit(&mut own, &root.join("none"), &["db"]);
+    assert!(answer["error"].as_str().unwrap().contains("no folder here"));
+    assert_eq!(key(&own.env.vars[0]).hosts, ["web1"]);
+    check(&mut own);
 }

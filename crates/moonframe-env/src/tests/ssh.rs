@@ -71,7 +71,7 @@ pub(super) fn chat(agent: &str) -> Chat {
     Chat {
         pid: std::process::id(),
         agent: agent.to_owned(),
-        cwd: std::env::temp_dir(),
+        folder: std::env::temp_dir().canonicalize().ok(),
     }
 }
 
@@ -145,7 +145,7 @@ fn a_host_an_agent_notes_waits_for_the_user_and_is_told_to_no_one() {
     assert_eq!(key(&var).waiting, ["me@web1", "evil"]);
     assert!(key(&var).hosts.is_empty());
     assert_eq!(Var::from_kept(&var.to_kept()).unwrap().ssh, var.ssh);
-    let words = |own: &Fixture| words_of(&own.env.vars, &std::env::temp_dir(), "codex", true);
+    let words = |own: &Fixture| words_of(&own.env.vars, Some(&std::env::temp_dir()), "codex", true);
     assert!(!words(&own).unwrap().contains("me@web1"));
 
     let settle = |own: &mut Fixture, name: &str, keep: bool| {
@@ -487,7 +487,8 @@ fn a_noted_host_leaves_a_chat_started_ahead_good() {
 #[test]
 fn a_new_chat_hears_of_the_tool_only_where_it_may_have_it() {
     let mut own = Fixture::new("words");
-    let words = |own: &Fixture, asks| words_of(&own.env.vars, &std::env::temp_dir(), "codex", asks);
+    let words =
+        |own: &Fixture, asks| words_of(&own.env.vars, Some(&std::env::temp_dir()), "codex", asks);
     assert!(words(&own, true).unwrap().contains(SERVER));
     assert_eq!(words(&own, false), None);
     own.ask("claude", &[]).unwrap();
@@ -589,6 +590,7 @@ fn hosts_changed_on_both_sides_are_joined_and_a_deleted_key_stays_so() {
                 public: "ssh-ed25519 A".to_owned(),
                 hosts: own(hosts),
                 waiting: own(waiting),
+                within: None,
             }),
         }
     };
@@ -712,6 +714,7 @@ fn joined_hosts_past_the_most_one_may_add_are_read_back() {
         public: "ssh-ed25519 A".to_owned(),
         hosts: names(51),
         waiting: names(52),
+        within: None,
     };
     assert_eq!(SshKey::from_json(&key.to_json()), Some(key.clone()));
     assert!(!key.note(vec!["h1".to_owned()]).unwrap());

@@ -48,7 +48,7 @@ fn running(state: &State) -> Vec<moonframe_env::Chat> {
             Some(moonframe_env::Chat {
                 pid: chat.pid?,
                 agent: chat.agent.clone(),
-                cwd: chat.cwd.clone().into(),
+                folder: chat.folder.clone(),
             })
         })
         .collect()

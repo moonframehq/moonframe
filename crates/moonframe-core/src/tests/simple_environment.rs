@@ -255,12 +255,17 @@ fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
             ]),
         ),
     ]);
-    ws.set_host("env", Data::map([("vars", Data::List(vec![made]))]));
+    let env = [
+        ("vars", Data::List(vec![made])),
+        ("open_keyring", true.into()),
+    ];
+    ws.set_host("env", Data::map(env));
     let shown = lines(&ws);
     assert!(shown.contains("1 host to confirm") && !shown.contains("/keys/agent"));
     tell(&mut ws, Data::map([("edit", Data::Integer(ID))]));
     let shown = lines(&ws);
     assert!(shown.contains(public) && shown.contains("Copy public key"));
+    assert!(shown.contains("can read the keyring while it is unlocked"));
     assert!(shown.contains("deploy@web1.example") && shown.contains("Confirm"));
     // Hosts not touched are not sent: an agent may have noted one since.
     tell(&mut ws, "save".into());

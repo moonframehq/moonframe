@@ -72,8 +72,13 @@ fn join(was: &Var, ours: &mut Var, theirs: &Var) {
     if ours.name == was.name {
         ours.name.clone_from(&theirs.name);
     }
-    if ours.scope == was.scope {
+    // A key's folder goes with the scope that names it.
+    let within = |var: &Var| var.ssh.as_ref().and_then(|ssh| ssh.within.clone());
+    if ours.scope == was.scope && within(ours) == within(was) {
         ours.scope = theirs.scope.clone();
+        if let Some(ssh) = &mut ours.ssh {
+            ssh.within = within(theirs);
+        }
     }
     // A value and whether it is secret go together: every mod reads a plain
     // one, so only who typed it may have made it so.

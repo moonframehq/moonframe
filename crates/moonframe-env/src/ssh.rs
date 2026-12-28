@@ -6,18 +6,18 @@
 //!
 //! The private half is in the system's keyring, never in a file nor in this
 //! record ([`key`](crate::key)). The app logs in with it for a chat that
-//! asked, for a while ([`signer`](crate::signer)).
+//! asked, for a while ([`signer`](crate::signer)). That limits what the app
+//! signs, not who may read the keyring: on Linux any program of the user's
+//! session can while it is unlocked, and the page says so.
 
 use {
-    crate::Var,
+    crate::{Scope, Var},
     serde_json::{Value, json},
+    std::path::Path,
 };
 
 #[cfg(feature = "provider")]
-use std::{
-    io::Write as _,
-    path::{Path, PathBuf},
-};
+use std::{io::Write as _, path::PathBuf};
 
 /// Most hosts a key names.
 const MAX_HOSTS: usize = 50;
@@ -34,9 +34,29 @@ pub struct SshKey {
     /// Where an agent says it works, until the user confirms or dismisses
     /// it: no other chat hears of one, as an agent may have been tricked.
     pub waiting: Vec<String>,
+    /// The folder it is limited to, if it is, as it was when the user chose
+    /// it, with no link left in it. An agent asks for the key as it runs, so
+    /// a folder it moved or linked since must not count.
+    pub within: Option<String>,
 }
 
 impl SshKey {
+    /// [`Scope::fit`] for a key, whose folder is never looked up again; nor
+    /// is `folder`, the asking chat's.
+    pub(crate) fn fit(
+        &self,
+        scope: &Scope,
+        folder: Option<&Path>,
+        agent: Option<&str>,
+    ) -> Option<usize> {
+        if !matches!(scope, Scope::Folder(_)) {
+            return scope.fit(None, agent, None, &|_| None);
+        }
+        let within = Path::new(self.within.as_deref()?);
+        let fits = folder?.starts_with(within);
+        fits.then(|| 1 + within.components().count())
+    }
+
     /// Keeps the `hosts` an agent names that it does not know yet, for the
     /// user to confirm: whether there was one.
     #[cfg(feature = "provider")]
@@ -79,7 +99,7 @@ impl SshKey {
     }
 
     pub(crate) fn to_json(&self) -> Value {
-        json!({ "public": self.public, "hosts": self.hosts, "waiting": self.waiting })
+        json!({ "public": self.public, "hosts": self.hosts, "waiting": self.waiting, "within": self.within })
     }
 
     pub(crate) fn from_json(value: &Value) -> Option<Self> {
@@ -87,6 +107,7 @@ impl SshKey {
             public: value["public"].as_str()?.to_owned(),
             hosts: kept(&value["hosts"]),
             waiting: kept(&value["waiting"]),
+            within: value["within"].as_str().map(str::to_owned),
         })
     }
 }
