@@ -156,6 +156,18 @@ fn back_returns_to_the_same_place_of_earlier_chats() {
 }
 
 #[test]
+fn one_beside_every_chat_or_in_the_status_line_moves_nobody() {
+    for region in ["chat", "status"] {
+        let (_dir, desk, mut ws) = simple(region);
+        send(&mut ws, json!("home"));
+        turn_on(&mut ws, &desk);
+        assert_eq!(note(&ws), "Desk is on | Here it is.", "{region}");
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        assert_eq!(state.get("home"), Some(&true.into()), "{region}");
+    }
+}
+
+#[test]
 fn it_shows_over_a_home_of_the_users_own() {
     let (dir, desk, mut ws) = simple("home");
     let user = dir.path().join("user");

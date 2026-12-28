@@ -89,10 +89,9 @@ local function go(state: any, ask: any, shell: Shell): (string?, { any })
 	elseif region == "header" then
 		state.app = nil
 		return "Opened from the header", {}
-	elseif region == "chat" then
-		to_chat(state, shell)
 	end
-	-- The status line is there already, once the window is no launcher.
+	-- What shows with every chat, or in the status line, takes the user nowhere:
+	-- it is there once the window is no launcher.
 	return nil, { grow(chat) }
 end
 
