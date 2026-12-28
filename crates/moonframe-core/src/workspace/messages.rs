@@ -553,7 +553,10 @@ impl Workspace {
         }
         let deliveries = self.deliveries(name, &value);
         if kept {
-            if let Some(persist) = &self.persist {
+            let module = self.slot(from).and_then(|slot| slot.module.as_ref());
+            if let Some(persist) = &self.persist
+                && module.is_none_or(Module::is_saved)
+            {
                 persist.save_topic(name, &value);
             }
             self.topics.insert(name.to_owned(), value);

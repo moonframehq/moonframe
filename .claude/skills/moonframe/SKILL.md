@@ -1438,10 +1438,10 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   `init`. Keys held here, by another mod or under another spelling
   (`secondary` is `cmd` on macOS), are the sender's error. Views read how
   each stands in `app.hotkeys`: `{ ["ctrl-alt-l"] = "claimed" | "taken" |
-  "unsupported" }`, `"taken"` when another app holds them for itself alone
+  "unsupported" | "asked" }`, `"taken"` when another app holds them for itself alone
   (say so in the menu: `"Capture (shortcut taken)"`; claiming again tries
   again), `"unsupported"` on a Wayland desktop, which lets no app hold keys
-  (macOS, Windows and X11 do). Apps that share their keys, and
+  (macOS, Windows and X11 do), `"asked"` until Windows or X11 answers. Apps that share their keys, and
   system shortcuts (Spotlight's ⌘Space), may win without saying so: pick
   keys with ctrl and alt.
 
@@ -2029,7 +2029,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws; `"package"` lets the mods of its own package), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws; `"package"` lets the mods of its own package), `saved` (`false` keeps its state and topics off the disk), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {

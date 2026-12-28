@@ -175,6 +175,15 @@ return mod {
 [Memories](../examples/plugins/memories) is one. To replace it, turn it off and
 install yours: while it is on, no plugin takes the place of its mod.
 
+## What an app keeps to itself
+
+A provider whose data has `private = true` at its top, such as one that shares
+the clipboard, is kept from installed plugins whole, and no permission changes
+it. A plugin gets `app.<name>` as `{ private = true }`, hears nothing on
+`provider/<name>`, and can't read what the app draws of it. In such an app no
+plugin reads conversations either, `chats.read` or not. The app's own mods and
+yours, in `~/.config/moonframe`, see it all.
+
 ## Your chats
 
 In an app with chats, such as Simple, a plugin sees the list of them: titles,

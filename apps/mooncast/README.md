@@ -20,7 +20,8 @@ MOONCAST_KEYS=ctrl-alt-space cargo run --release -p mooncast
 
 Type `clipboard` for what you copied. Text is kept in memory until Mooncast
 quits, and text that apps mark as private, as password managers do, is
-skipped.
+skipped. Neither it nor what a tool answered is written to disk. The words you
+opened an app for are, as are the agent's last finished answers.
 
 Type `login` for **Open Mooncast at Login**, off until you turn it on, and
 `quit` to quit. Login adds a launch agent on macOS, an autostart entry on Linux
@@ -120,8 +121,9 @@ The mod subscribes to `launcher/query` and answers on
 Return on a row with `copy` copies that text. On one without, the mod gets
 `{ run = id }`.
 
-**Not safe for strangers' plugins yet.** A plugin's mod can read `app.index`,
-which includes the text you copied, and `app.tools`, with the answers of MCP
-tools. Simple hides chats from plugins that were
-not allowed to read them; the clipboard needs the same before anyone installs
-a plugin they did not write.
+A plugin hears what is typed in the search bar, which is what it answers, and
+nothing else of yours. `app.index` (with what you copied), `app.tools` (with
+what MCP tools answered) and `app.acp` (with what the agent said) are private:
+Moonframe gives an installed plugin only `{ private = true }` for them, no topic,
+and no way to read them off the launcher's own view. It can't type in the
+launcher or press Return either. No permission changes that.

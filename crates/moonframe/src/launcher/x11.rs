@@ -5,10 +5,19 @@
 //! others and out of the taskbar, rather than one that goes round the window
 //! manager: that one never has the keyboard under XWayland. The window
 //! manager gives the keyboard back once it hides.
+//!
+//! Showing it asks the X server where the pointer and the screens are, so a
+//! thread does it all, in the order asked: the app's own never waits for the
+//! server.
 
 use {
+    futures::channel::oneshot,
     gpui_kit::{Pixels, Size, Window},
     raw_window_handle::RawWindowHandle,
+    std::{
+        sync::mpsc::{Receiver, Sender, channel},
+        thread,
+    },
     x11rb::{
         connection::Connection as _,
         properties::{WmSizeHints, WmSizeHintsSpecification},
@@ -43,7 +52,20 @@ x11rb::atom_manager! {
     }
 }
 
+enum Ask {
+    Show,
+    Hide,
+    Focused(oneshot::Sender<bool>),
+}
+
+/// The window, by the thread that shows and hides it.
 pub(super) struct Shown {
+    window: u32,
+    asks: Sender<Ask>,
+}
+
+/// The same, on that thread.
+struct Mapped {
     x11: RustConnection,
     root: u32,
     window: u32,
@@ -69,39 +91,85 @@ impl Shown {
 
     pub(super) fn new(window: &Window, _: Size<Pixels>) -> Result<Self, String> {
         let window = id(window).ok_or("the main window has no X11 window")?;
-        let open = || -> Result<Self, Box<dyn std::error::Error>> {
-            let (x11, screen) = x11rb::connect(None)?;
-            let root = x11.setup().roots.get(screen).ok_or("no screen")?.root;
-            let atoms = Atoms::new(&x11)?.reply()?;
-            Ok(Self {
-                x11,
-                root,
-                window,
-                atoms,
+        let (asks, asked) = channel();
+        thread::Builder::new()
+            .name("launcher".to_owned())
+            .spawn(move || match Mapped::open(window) {
+                Ok(mapped) => mapped.work(&asked),
+                Err(error) => tracing::warn!("launcher: cannot reach the X server: {error}"),
             })
-        };
-        let shown = open().map_err(|error| format!("cannot reach the X server: {error}"))?;
+            .map_err(|error| error.to_string())?;
         // GPUI puts every X11 window on screen as it opens, asked to or not.
+        let shown = Self { window, asks };
         shown.hide()?;
         Ok(shown)
     }
 
     /// Whether it has the keyboard: the X server's word, as GPUI also hears
     /// of the moment a shortcut takes it away.
-    pub(super) fn focused(&self) -> bool {
-        let focus = self.x11.get_input_focus().ok();
-        focus
-            .and_then(|asked| asked.reply().ok())
-            .is_some_and(|focus| focus.focus == self.window)
+    pub(super) fn focused(&self) -> impl Future<Output = bool> + use<> {
+        let (answer, answered) = oneshot::channel();
+        let asked = self.ask(Ask::Focused(answer));
+        async move { asked.is_ok() && answered.await.unwrap_or(false) }
     }
+
+    fn ask(&self, ask: Ask) -> Result<(), String> {
+        self.asks
+            .send(ask)
+            .map_err(|_| "the X server is gone".to_owned())
+    }
+
+    pub(super) fn show(&self) -> Result<(), String> {
+        self.ask(Ask::Show)
+    }
+
+    pub(super) fn hide(&self) -> Result<(), String> {
+        self.ask(Ask::Hide)
+    }
+
+    /// An unmapped window keeps no picture, so no old one can flash.
+    pub(super) fn settle(&self) {}
 
     pub(super) fn is(&self, window: &Window) -> bool {
         id(window) == Some(self.window)
     }
+}
 
-    pub(super) fn show(&self) -> Result<(), String> {
-        self.map()
-            .map_err(|error| format!("cannot show the window: {error}"))
+impl Mapped {
+    fn open(window: u32) -> Result<Self, Box<dyn std::error::Error>> {
+        let (x11, screen) = x11rb::connect(None)?;
+        let root = x11.setup().roots.get(screen).ok_or("no screen")?.root;
+        let atoms = Atoms::new(&x11)?.reply()?;
+        Ok(Self {
+            x11,
+            root,
+            window,
+            atoms,
+        })
+    }
+
+    /// Does what is asked, until the app quits.
+    fn work(&self, asked: &Receiver<Ask>) {
+        for ask in asked {
+            let (what, done) = match ask {
+                Ask::Show => ("show", self.map()),
+                Ask::Hide => ("hide", self.unmap()),
+                Ask::Focused(answer) => {
+                    let _ = answer.send(self.focused());
+                    continue;
+                },
+            };
+            if let Err(error) = done {
+                tracing::warn!("launcher: cannot {what} the window: {error}");
+            }
+        }
+    }
+
+    fn focused(&self) -> bool {
+        let focus = self.x11.get_input_focus().ok();
+        focus
+            .and_then(|asked| asked.reply().ok())
+            .is_some_and(|focus| focus.focus == self.window)
     }
 
     fn map(&self) -> Result<(), Box<dyn std::error::Error>> {
@@ -161,25 +229,19 @@ impl Shown {
         Ok(())
     }
 
-    pub(super) fn hide(&self) -> Result<(), String> {
-        let unmap = || -> Result<(), Box<dyn std::error::Error>> {
-            self.x11.unmap_window(self.window)?;
-            // Also told so, for a window manager that missed the first.
-            self.tell_manager(UnmapNotifyEvent {
-                response_type: UNMAP_NOTIFY_EVENT,
-                sequence: 0,
-                event: self.root,
-                window: self.window,
-                from_configure: false,
-            })?;
-            self.x11.flush()?;
-            Ok(())
-        };
-        unmap().map_err(|error| format!("cannot hide the window: {error}"))
+    fn unmap(&self) -> Result<(), Box<dyn std::error::Error>> {
+        self.x11.unmap_window(self.window)?;
+        // Also told so, for a window manager that missed the first.
+        self.tell_manager(UnmapNotifyEvent {
+            response_type: UNMAP_NOTIFY_EVENT,
+            sequence: 0,
+            event: self.root,
+            window: self.window,
+            from_configure: false,
+        })?;
+        self.x11.flush()?;
+        Ok(())
     }
-
-    /// An unmapped window keeps no picture, so no old one can flash.
-    pub(super) fn settle(&self) {}
 
     fn tell_manager(
         &self,

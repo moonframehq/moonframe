@@ -10,7 +10,8 @@
 //!
 //! `app.tools` is `{ state, error?, tools, call? }`: `state` is `"off"`,
 //! `"starting"`, `"ready"` or `"failed"`; `call` is `{ name, state, text }`,
-//! `"running"`, `"done"` or `"failed"`.
+//! `"running"`, `"done"` or `"failed"`. All of it is private: Moonframe keeps
+//! it from plugins.
 
 // keep-sorted start
 mod client;
@@ -27,8 +28,13 @@ use {
     },
 };
 
-/// Where Sheprd installs its command on a Mac, from `/` or the user's folder.
-const SHEPRD: &str = "Applications/Sheprd.app/Contents/MacOS/sheprd";
+/// Where Sheprd's command may be: an installed app's on a Mac, else in `PATH`.
+/// The agent looks there too (`app/providers/acp/provider.toml`).
+const SHEPRD: [&str; 3] = [
+    "/Applications/Sheprd.app/Contents/MacOS/sheprd",
+    "~/Applications/Sheprd.app/Contents/MacOS/sheprd",
+    "sheprd",
+];
 /// How long a tool may take.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// How long after a failure the launcher coming up tries again.
@@ -272,6 +278,8 @@ impl Tools {
             json!({ "name": call.name, "state": state, "text": call.text })
         });
         host.publish_json(&json!({
+            // Holds what the tools answered: no plugin gets any of this.
+            "private": true,
             "state": state,
             "error": self.error,
             "tools": tool::shown(&self.listed),
@@ -289,19 +297,12 @@ fn command(settings: &Value) -> Option<(PathBuf, Vec<String>)> {
         let mut words = words.iter().filter_map(Value::as_str).map(str::to_owned);
         return Some((PathBuf::from(words.next()?), words.collect()));
     }
-    let program = if cfg!(target_os = "macos") {
-        [Some(PathBuf::from("/")), std::env::home_dir()]
-            .into_iter()
-            .flatten()
-            .map(|root| root.join(SHEPRD))
-            .find(|program| program.is_file())
-    } else {
-        on_path("sheprd")
-    }?;
+    let program = moonframe::first_program(SHEPRD)?;
     Some((program, GATEWAY.map(str::to_owned).to_vec()))
 }
 
 /// The program `name` in one of the folders of `PATH`.
+#[cfg(target_os = "linux")]
 pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::split_paths(&std::env::var_os("PATH")?)
@@ -351,8 +352,13 @@ mod tests {
     /// A formatter once sorted the agent's words, and it lost every tool.
     #[test]
     fn the_agent_starts_the_same_gateway() {
-        let provider = include_str!("../app/providers/acp/provider.toml");
-        assert!(provider.contains(&format!("{GATEWAY:?}")));
+        // However it is laid out over lines.
+        let plain = |text: &str| text.split_whitespace().collect::<String>();
+        let provider = plain(include_str!("../app/providers/acp/provider.toml"));
+        let provider = provider.replace(",]", "]");
+        for list in [format!("{GATEWAY:?}"), format!("{SHEPRD:?}")] {
+            assert!(provider.contains(&plain(&list)), "{list}");
+        }
     }
 
     #[test]

@@ -132,6 +132,9 @@ pub struct Acp {
     within: Vec<(String, Vec<String>)>,
     /// What each mod's sessions open with (`[settings] session`).
     sessions: session::Sessions,
+    /// Kept from plugins (`[settings] private`), as an app whose agent
+    /// answers what is the user's own asks.
+    private: bool,
     /// The agent a start without `agent` gets (`[settings] agent`).
     default_agent: String,
     /// Where agents work.
@@ -173,6 +176,7 @@ impl Native for Acp {
             .collect();
         self.within = within::settings(&settings);
         self.sessions = session::Sessions::from_settings(&settings);
+        self.private = settings.get("private") == Some(&json!(true));
         self.default_agent = settings
             .get("agent")
             .and_then(Value::as_str)
@@ -603,7 +607,7 @@ impl Acp {
         let now = now();
         let meta = self
             .sessions
-            .of(moonframe_providers::owner(from), agent.name);
+            .of(moonframe_providers::owner(from), agent.name, &self.path);
         let id = (!is_tailor)
             .then(|| self.warm_id(agent, &cwd, meta.as_ref()))
             .flatten()
@@ -860,6 +864,9 @@ impl Acp {
             "pid": std::process::id(),
             "running": running,
         });
+        if self.private {
+            value["private"] = json!(true);
+        }
         let room = fit::PUBLISH_LIMIT.saturating_sub(fit::values(&value));
         if let Value::Object(fields) = &mut value {
             fields.insert("runs".to_owned(), fit::runs(runs, room));

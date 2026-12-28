@@ -85,6 +85,11 @@ impl Board {
         }
         // SAFETY: as in `copy`.
         let text = board.stringForType(unsafe { NSPasteboardTypeString })?;
+        // Another app copied meanwhile: the text may be its, and what marks it
+        // private unseen. The next call reads that one whole.
+        if board.changeCount() != count {
+            return None;
+        }
         let from = NSWorkspace::sharedWorkspace()
             .frontmostApplication()
             .and_then(|app| app.localizedName())

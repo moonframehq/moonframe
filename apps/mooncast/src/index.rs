@@ -7,6 +7,8 @@
 //! - `{ copy = "text" }` or `{ copy_clip = id }` puts text on the clipboard
 //! - `{ login = true }` or `false`: opens Mooncast at login, or not
 //! - `{ shown = true }`: the launcher came up; looks at what runs now
+//!
+//! All of it is private: Moonframe keeps it from plugins.
 
 use {
     crate::{
@@ -159,6 +161,8 @@ impl Index {
     fn share(&mut self, host: &Handle) {
         let rows = |found: Vec<&Application>| Apps::rows(&found, &self.running);
         let shared = json!({
+            // Holds what was copied: no plugin gets any of this.
+            "private": true,
             "query": self.query,
             "rows": rows(self.apps.find(&self.query)),
             "top": rows(self.apps.top()),

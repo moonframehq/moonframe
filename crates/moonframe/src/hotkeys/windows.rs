@@ -60,6 +60,11 @@ impl Drop for Registered {
     }
 }
 
+/// Every desktop of Windows' lets an app hold keys.
+pub(super) fn possible() -> bool {
+    true
+}
+
 /// Registers `chord` as `keys`: `None` when another app has it.
 pub(super) fn register(keys: &str, chord: &Chord) -> Result<Option<Registered>, String> {
     let (code, shifted) =

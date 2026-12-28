@@ -21,6 +21,8 @@ type Row = {
 	copy: string?,
 	mode: string?,
 	from: string?,
+	-- The row's own id, as its plugin gave it.
+	run: any?,
 	tool: string?,
 	-- Turns opening at login on or off.
 	login: boolean?,
@@ -38,6 +40,8 @@ type State = {
 	-- Return was pressed before the results for `text` came.
 	waiting: boolean?,
 	run: string?,
+	-- Why the last question's agent did not start.
+	trouble: string?,
 	asked: number,
 	-- What `provider/tools` last said, and the MCP tool being filled in: its
 	-- name, and what was typed for each of its fields so far.
@@ -130,7 +134,7 @@ local function results(state: State): { Row }
 				if at <= 3 and type(row) == "table" and type(row.title) == "string" then
 					table.insert(rows, {
 						id = `{name}:{row.id or at}`, title = row.title, detail = row.detail,
-						glyph = row.icon or "puzzle", copy = row.copy, from = name,
+						glyph = row.icon or "puzzle", copy = row.copy, from = name, run = row.id or at,
 					})
 				end
 			end
@@ -142,12 +146,14 @@ local function results(state: State): { Row }
 	for _, row in tools(state) do
 		table.insert(rows, row)
 	end
-	for _, row in commands(state) do
-		table.insert(rows, row)
+	-- The commands always have their place: nothing else opens the
+	-- clipboard, quits or asks the agent.
+	local last = commands(state)
+	while #rows > ROWS - #last do
+		table.remove(rows)
 	end
-	while #rows > ROWS do
-		-- Never the last, which asks the agent.
-		table.remove(rows, (#rows - 1))
+	for _, row in last do
+		table.insert(rows, row)
 	end
 	return rows
 end
@@ -172,7 +178,7 @@ local function enter(state: State, mode: string): { any }
 end
 
 local function ask(state: State, words: string): { any }
-	state.mode, state.text, state.run = "agent", "", nil
+	state.mode, state.text, state.run, state.trouble = "agent", "", nil, nil
 	state.asked += 1
 	return { {
 		to = "provider:acp",
@@ -199,7 +205,7 @@ local function run(state: State, row: Row): { any }
 	elseif row.copy then
 		return { HIDE, { to = INDEX, msg = { copy = row.copy } } }
 	elseif row.from then
-		return { HIDE, { to = row.from, msg = { run = row.id } } }
+		return { HIDE, { to = row.from, msg = { run = row.run } } }
 	end
 	return {}
 end
@@ -229,18 +235,25 @@ local function fill(state: State): { any }
 	return {}
 end
 
-local function pressed(state: State): { any }
+-- Return, or a click (`clicked`), which is on a row of those on screen,
+-- whatever was typed since.
+local function pressed(state: State, clicked: boolean?): { any }
 	if state.mode == "tool" then
 		return fill(state)
 	end
 	if state.mode == "agent" then
 		return if state.text ~= "" then ask(state, state.text) else {}
 	elseif state.mode == "clips" then
+		if state.index.clip_query ~= state.text and not clicked then
+			-- Those on screen are for what was typed before.
+			state.waiting = true
+			return {}
+		end
 		local clip = (state.index.clips or {})[state.picked]
 		return if clip then { HIDE, { to = INDEX, msg = { copy_clip = clip.id } } } else {}
 	elseif state.text == "" then
 		return {}
-	elseif state.index.query ~= state.text then
+	elseif state.index.query ~= state.text and not clicked then
 		-- The rows on screen are for what was typed before.
 		state.waiting = true
 		return {}
@@ -352,7 +365,9 @@ local function answer(state: State, app: any)
 			shown = each
 		end
 	end
-	if not shown then
+	if not shown and state.trouble then
+		return ui.row { class = "cast-answer", ui.text { state.trouble, tone = "danger" } }
+	elseif not shown then
 		return state.asked > 0 and state.run == nil and ui.row { class = "cast-answer", ui.text { "Starting…", tone = "muted" } } or nil
 	end
 	local parts = { ui.text { shown.text, size = "small", tone = "muted" } }
@@ -444,6 +459,8 @@ return mod<<State>> {
 	about = { version = "0.1", description = "A launcher on Moonframe." },
 	-- No plugin may type here or press Return: it runs tools and opens apps for the user.
 	guarded = true,
+	-- It holds what was copied, typed and answered, and starts anew each time.
+	saved = false,
 	subscribe = { "provider/index", "provider/tools", "launcher/rows/*", "app/window" },
 
 	init = function(previous, _, restored)
@@ -460,7 +477,8 @@ return mod<<State>> {
 		if msg.topic == "provider/index" then
 			state.index = msg.value
 			state.picked = math.clamp(state.picked, 1, math.max(1, count(state)))
-			if state.waiting and state.index.query == state.text then
+			local shown = if state.mode == "clips" then state.index.clip_query else state.index.query
+			if state.waiting and shown == state.text then
 				state.waiting = nil
 				return state, pressed(state)
 			end
@@ -516,7 +534,7 @@ return mod<<State>> {
 			return state, { HIDE }
 		elseif msg.pick then
 			state.picked = msg.pick
-			return state, pressed(state)
+			return state, pressed(state, true)
 		elseif msg.top then
 			local app = (state.index.top or {})[msg.top]
 			if app then
@@ -524,6 +542,7 @@ return mod<<State>> {
 			end
 		elseif msg.reply and msg.action == "start" and msg.reply == `ask-{state.asked}` then
 			state.run = msg.run
+			state.trouble = if msg.ok then nil else msg.error or "The agent did not start."
 		end
 		return state
 	end,

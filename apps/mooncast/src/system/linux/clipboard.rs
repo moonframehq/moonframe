@@ -4,7 +4,7 @@
 
 use {
     std::{
-        cell::RefCell,
+        cell::{Cell, RefCell},
         thread,
         time::{Duration, Instant},
     },
@@ -13,7 +13,7 @@ use {
         protocol::{
             Event,
             xfixes::{ConnectionExt as _, SelectionEventMask},
-            xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, WindowClass},
+            xproto::{AtomEnum, ConnectionExt as _, CreateWindowAux, Timestamp, WindowClass},
         },
         rust_connection::RustConnection,
     },
@@ -23,6 +23,9 @@ type Failure = Box<dyn std::error::Error>;
 
 /// How long the app that copied may take to hand it over.
 const PATIENCE: Duration = Duration::from_millis(300);
+/// How many copies in a row, each made while the last was read, are read
+/// before the rest is left.
+const TRIES: usize = 5;
 /// Text kept at most, in the X server's units of four bytes.
 const LONGEST: u32 = 256 * 1024 / 4;
 /// What password managers mark a password with.
@@ -84,6 +87,8 @@ struct Listener {
     root: u32,
     window: u32,
     atoms: Atoms,
+    /// When something was copied that is still to be read.
+    copied: Cell<Option<Timestamp>>,
 }
 
 impl Listener {
@@ -119,18 +124,38 @@ impl Listener {
             root,
             window,
             atoms,
+            copied: Cell::new(None),
         })
     }
 
     fn read(&self) -> Result<Option<(String, Option<String>)>, Failure> {
-        let mut changed = false;
         while let Some(event) = self.x11.poll_for_event()? {
-            changed |= matches!(event, Event::XfixesSelectionNotify(_));
+            self.note(&event);
         }
-        if !changed {
-            return Ok(None);
+        // One copied while another was read is read in its turn, not taken
+        // for the first: it may be private.
+        for _ in 0..TRIES {
+            let Some(copied) = self.copied.take() else {
+                return Ok(None);
+            };
+            let found = self.read_from(copied)?;
+            if self.copied.get().is_none() {
+                return Ok(found);
+            }
         }
-        let Some(kinds) = self.ask(self.atoms.TARGETS)? else {
+        Ok(None)
+    }
+
+    /// Notes when `event` says that something was copied.
+    fn note(&self, event: &Event) {
+        if let Event::XfixesSelectionNotify(change) = event {
+            self.copied.set(Some(change.timestamp));
+        }
+    }
+
+    /// What was copied at `copied`.
+    fn read_from(&self, copied: Timestamp) -> Result<Option<(String, Option<String>)>, Failure> {
+        let Some(kinds) = self.ask(self.atoms.TARGETS, copied)? else {
             return Ok(None);
         };
         let private = self
@@ -148,7 +173,7 @@ impl Listener {
         if (private != 0 && kinds.contains(&private)) || !kinds.contains(&self.atoms.UTF8_STRING) {
             return Ok(None);
         }
-        let Some(text) = self.ask(self.atoms.UTF8_STRING)? else {
+        let Some(text) = self.ask(self.atoms.UTF8_STRING, copied)? else {
             return Ok(None);
         };
         let from = self.in_front().ok().flatten();
@@ -156,26 +181,37 @@ impl Listener {
     }
 
     /// The clipboard as `kind`: `None` when the app that copied does not
-    /// answer, or has too much and would hand it over in pieces.
-    fn ask(&self, kind: u32) -> Result<Option<Vec<u8>>, Failure> {
+    /// answer, has too much and would hand it over in pieces, or is no longer
+    /// the one that copied last. The server tells of a change before the app
+    /// that made it can answer, so an answer with none before it is from the
+    /// app that was asked.
+    fn ask(&self, kind: u32, copied: Timestamp) -> Result<Option<Vec<u8>>, Failure> {
         self.x11.convert_selection(
             self.window,
             self.atoms.CLIPBOARD,
             kind,
             self.atoms.MOONCAST,
-            x11rb::CURRENT_TIME,
+            copied,
         )?;
         self.x11.flush()?;
         let asked = Instant::now();
         loop {
             match self.x11.poll_for_event()? {
-                Some(Event::SelectionNotify(answer)) if answer.target == kind => {
+                // One to an earlier question, come late, has its time.
+                Some(Event::SelectionNotify(answer))
+                    if answer.target == kind && answer.time == copied =>
+                {
                     if answer.property == x11rb::NONE {
                         return Ok(None);
                     }
                     break;
                 },
-                Some(_) => {},
+                Some(event) => {
+                    self.note(&event);
+                    if self.copied.get().is_some() {
+                        return Ok(None);
+                    }
+                },
                 None if asked.elapsed() > PATIENCE => return Ok(None),
                 None => thread::sleep(Duration::from_millis(1)),
             }
@@ -226,3 +262,7 @@ impl Listener {
         Ok(name.map(|name| String::from_utf8_lossy(name).into_owned()))
     }
 }
+
+#[cfg(test)]
+#[path = "clipboard_tests.rs"]
+mod tests;

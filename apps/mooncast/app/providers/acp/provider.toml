@@ -4,8 +4,10 @@ interval = 0.1
 kind     = "native"
 
 [settings]
-agent    = "claude"
-allow    = { feedback = "app", shell = "ask" }
+agent = "claude"
+allow = { feedback = "app", shell = "ask" }
+# Its answers may hold anything of yours: no plugin gets them.
+private  = true
 starters = ["feedback", "shell"]
 
 # Small and quick: a fast model that answers without thinking first, and none
@@ -22,7 +24,12 @@ strictMcpConfig = true
 thinking        = { type = "disabled" }
 
 # The MCP servers set up in Sheprd, the ones the launcher's own tools are from.
+# Of the commands, the first that is there; without any, the agent has none.
 [settings.session.shell.claude.claudeCode.options.mcpServers.sheprd]
-args    = ["mcp", "gateway"]
-command = "/Applications/Sheprd.app/Contents/MacOS/sheprd"
-type    = "stdio"
+args = ["mcp", "gateway"]
+command = [
+  "/Applications/Sheprd.app/Contents/MacOS/sheprd",
+  "~/Applications/Sheprd.app/Contents/MacOS/sheprd",
+  "sheprd",
+]
+type = "stdio"

@@ -90,9 +90,9 @@ impl Shown {
         handle(window) == Some(self.window)
     }
 
-    pub(super) fn focused(&self) -> bool {
+    pub(super) fn focused(&self) -> impl Future<Output = bool> + use<> {
         // SAFETY: see above.
-        unsafe { GetForegroundWindow() == self.window }
+        std::future::ready(unsafe { GetForegroundWindow() == self.window })
     }
 
     pub(super) fn show(&self) -> Result<(), String> {

@@ -189,6 +189,9 @@ pub use moonframe_connections as connections;
 pub use moonframe_providers::AsyncHostCapability;
 #[cfg(feature = "desktop")]
 pub use moonframe_providers::desktop::{DesktopBinding, DesktopCapabilities};
+/// The first of some places a program may be that has it, for a native
+/// provider that starts one: whole paths, ones from `~/`, and names.
+pub use moonframe_providers::program::first_installed as first_program;
 #[cfg(feature = "tokio")]
 pub use moonframe_providers::{AsyncNative, on_runtime, runtime, tokio};
 /// What an app needs to answer dictation itself ([`Moonframe::speech_engine`]).

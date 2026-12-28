@@ -53,14 +53,19 @@ pub(crate) fn start(keys: &str, cx: &mut App) {
     }
     ON.set(true);
     hotkeys::serve(cx);
-    let held = Chord::parse(keys).and_then(|chord| hotkeys::hold(keys, &chord, toggle));
-    match held {
-        Ok(true) => {},
-        Ok(false) => tracing::warn!(
+    let held = Chord::parse(keys).and_then(|chord| hotkeys::hold(keys, &chord, toggle, stands));
+    if let Err(problem) = held {
+        tracing::warn!("launcher: cannot hold {keys}: {problem}");
+    }
+}
+
+/// Says so when the system did not give it the shortcut.
+fn stands(keys: &str, state: hotkeys::State) {
+    if state != hotkeys::State::Claimed {
+        tracing::warn!(
             "launcher: {keys} cannot be held here, or another app has it; \
              starting the app again shows the launcher"
-        ),
-        Err(problem) => tracing::warn!("launcher: cannot hold {keys}: {problem}"),
+        );
     }
 }
 
@@ -103,7 +108,10 @@ pub(super) fn focus_lost(cx: &App) {
     cx.spawn(async move |cx| {
         let wait = LOST.max(GIVEN.saturating_sub(shown.elapsed()));
         cx.background_executor().timer(wait).await;
-        let focused = WINDOW.with_borrow(|held| held.as_ref().is_some_and(|held| held.focused()));
+        let Some(focused) = WINDOW.with_borrow(|held| held.as_ref().map(Shown::focused)) else {
+            return;
+        };
+        let focused = focused.await;
         // Hidden meanwhile, or shown anew: nothing to do with this.
         if UP.get() == Some(shown) && !focused {
             hide();

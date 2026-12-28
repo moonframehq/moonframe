@@ -130,7 +130,12 @@ impl Apps {
             .map(|app| (app.found.id.clone(), app))
             .collect();
         let mut changed = Vec::new();
+        let mut seen = HashSet::new();
         for found in found {
+            // Reached from two folders, by a link in one: still one app.
+            if !seen.insert(found.id.clone()) {
+                continue;
+            }
             match before.remove(&found.id) {
                 Some(app) if app.found == found => self.all.push(app),
                 _ => {
@@ -325,6 +330,11 @@ mod tests {
         }
         assert_eq!(names(&apps.find("not")), ["Notion", "Notes", "Keynote"]);
         assert_eq!(apps.top().len(), 3);
+    }
+
+    #[test]
+    fn an_app_found_in_two_folders_is_one() {
+        assert_eq!(apps(&["Notes", "Notes"]).all.len(), 1);
     }
 
     #[test]

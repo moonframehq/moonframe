@@ -142,7 +142,7 @@ impl Acp {
         let cwd = self.cwd.clone();
         let meta = self
             .sessions
-            .of(moonframe_providers::owner(from), agent.name);
+            .of(moonframe_providers::owner(from), agent.name, &self.path);
         {
             let mut state = lock(&self.state);
             let warm = state.warm.as_ref();

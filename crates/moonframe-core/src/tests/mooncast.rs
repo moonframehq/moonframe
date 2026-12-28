@@ -1,0 +1,207 @@
+//! The launcher's shell (`apps/mooncast`), with the data its providers share.
+use {
+    super::*,
+    crate::{AppLayer, Roots, TextOf},
+};
+
+const SECRET: &str = "swordfish";
+
+/// Offers a row without `copy`, and shows what it gets of the clipboard.
+const PLUGIN: &str = "return mod {
+    subscribe = { 'launcher/query', 'provider/*' },
+    init = function() return { ran = 'nothing', heard = '' } end,
+    update = function(state, msg)
+        if msg.topic == 'launcher/query' then
+            local query = msg.value.text
+            local rows = {}
+            for at = 1, 3 do rows[at] = { id = `row-{at}`, title = `Row {at}` } end
+            return state, { { to = 'topic:launcher/rows/offers', msg = { query = query, rows = rows } } }
+        elseif msg.topic then
+            state.heard ..= msg.topic
+        elseif msg.run then
+            state.ran = msg.run
+        end
+    end,
+    view = function(state, app)
+        return ui.text(`ran {state.ran}, heard {state.heard}, {app.index and app.index.clips}`)
+    end,
+}";
+
+fn map<const N: usize>(fields: [(&str, Data); N]) -> Data {
+    Data::map(fields)
+}
+
+/// `app.index`, searched for `query`, its clipboard for `clip_query`.
+fn index(query: &str, clip_query: &str, clips: &[(i64, &str)]) -> Data {
+    let apps = (0..7).map(|at| {
+        map([
+            ("id", format!("/A/{at}.app").as_str().into()),
+            ("title", format!("App {at}").as_str().into()),
+        ])
+    });
+    let clips = clips.iter().map(|(id, text)| {
+        map([
+            ("id", Data::Integer(*id)),
+            ("title", (*text).into()),
+            ("text", (*text).into()),
+            ("ago", "now".into()),
+            ("characters", Data::Integer(9)),
+        ])
+    });
+    map([
+        ("private", true.into()),
+        ("query", query.into()),
+        ("clip_query", clip_query.into()),
+        ("rows", Data::List(apps.collect())),
+        ("top", Data::List(Vec::new())),
+        ("clips", Data::List(clips.collect())),
+    ])
+}
+
+struct Launcher {
+    ws: Workspace,
+    memory: Memory,
+    _dir: tempfile::TempDir,
+}
+
+impl Launcher {
+    fn open() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = dir.path().join("offers");
+        write(&plugin, "mods/offers/main.luau", PLUGIN);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let app = AppLayer {
+            path: root.join("apps/mooncast/app"),
+            keep: Vec::new(),
+        };
+        let user = dir.path().join("user");
+        let roots = Roots::profile(root.join("app"), [plugin], Some(app), None, user);
+        let memory = Memory::default();
+        let mut ws = Workspace::open_with(roots, false, Some(Box::new(memory.clone())));
+        ws.set_host(
+            "window",
+            map([("platform", "macos".into()), ("active", true.into())]),
+        );
+        ws.set_host("index", index("", "", &[(1, SECRET)]));
+        ws.take_outbox();
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        Self {
+            ws,
+            memory,
+            _dir: dir,
+        }
+    }
+
+    fn send(&mut self, msg: Data) {
+        self.ws.send(SHELL, SHELL, msg);
+    }
+
+    fn typed(&mut self, text: &str) {
+        self.send(map([("msg", "typed".into()), ("value", text.into())]));
+    }
+
+    fn press(&mut self, key: &str) {
+        self.send(map([("msg", key.into())]));
+    }
+
+    /// What was sent to the providers since the last look.
+    fn sent(&mut self) -> String {
+        format!("{:?}", self.ws.take_outbox())
+    }
+
+    fn drawn(&self, name: &str) -> String {
+        self.ws.drawn_text(&TextOf::Mod(name.to_owned())).unwrap()
+    }
+
+    fn in_clips(&mut self) {
+        self.typed("clipboard");
+        self.ws
+            .set_host("index", index("clipboard", "", &[(1, SECRET)]));
+        // The plugin's three rows, and the apps', come first.
+        for _ in 0..6 {
+            self.press("down");
+        }
+        self.press("enter");
+        assert!(
+            self.drawn(SHELL).contains("Kept in memory"),
+            "{}",
+            self.drawn(SHELL)
+        );
+        self.sent();
+    }
+}
+
+#[test]
+fn return_waits_for_the_clips_of_what_is_typed() {
+    let mut launcher = Launcher::open();
+    launcher.in_clips();
+    launcher.typed("other");
+    launcher.press("enter");
+    let sent = launcher.sent();
+    assert!(!sent.contains("copy_clip"), "{sent}");
+    launcher
+        .ws
+        .set_host("index", index("clipboard", "other", &[(2, "the other")]));
+    let sent = launcher.sent();
+    assert!(
+        sent.contains("copy_clip") && sent.contains("Integer(2)"),
+        "{sent}"
+    );
+}
+
+#[test]
+fn the_commands_keep_their_place() {
+    let mut launcher = Launcher::open();
+    launcher.typed("clipboard");
+    launcher
+        .ws
+        .set_host("index", index("clipboard", "", &[(1, SECRET)]));
+    let drawn = launcher.drawn(SHELL);
+    for row in ["Row 3", "App 0", "Clipboard History", "Ask “clipboard”"] {
+        assert!(drawn.contains(row), "{row}: {drawn}");
+    }
+}
+
+#[test]
+fn a_plugin_is_told_the_id_it_gave_and_nothing_private() {
+    let mut launcher = Launcher::open();
+    launcher.typed("sum");
+    launcher
+        .ws
+        .set_host("index", index("sum", "", &[(1, SECRET)]));
+    launcher.press("down");
+    launcher.press("enter");
+    assert_eq!(
+        launcher.drawn("offers"),
+        "ran row-2, heard provider/window, nil"
+    );
+    let shell = TextOf::Mod(SHELL.to_owned());
+    assert_eq!(launcher.ws.drawn_text_for("offers", &shell).unwrap(), "");
+}
+
+#[test]
+fn an_agent_that_does_not_start_says_why() {
+    let mut launcher = Launcher::open();
+    launcher.typed("why?");
+    launcher.press("tab");
+    assert!(launcher.drawn(SHELL).contains("Starting…"));
+    launcher.send(map([
+        ("reply", "ask-1".into()),
+        ("action", "start".into()),
+        ("ok", false.into()),
+        ("error", "Claude Code is not installed".into()),
+    ]));
+    let drawn = launcher.drawn(SHELL);
+    assert!(drawn.contains("Claude Code is not installed"), "{drawn}");
+    assert!(!drawn.contains("Starting…"), "{drawn}");
+}
+
+#[test]
+fn what_was_copied_never_reaches_the_disk() {
+    let mut launcher = Launcher::open();
+    launcher.in_clips();
+    assert!(launcher.drawn(SHELL).contains(SECRET));
+    launcher.ws.flush();
+    let kept = format!("{:?}", launcher.memory.0.borrow().0);
+    assert!(!kept.contains(SECRET), "{kept}");
+}

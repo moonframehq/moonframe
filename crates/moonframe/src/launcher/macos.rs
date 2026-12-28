@@ -56,11 +56,16 @@ pub(crate) fn is(window: &Window) -> bool {
 pub(crate) fn start(keys: &str, cx: &mut App) {
     ON.set(true);
     cx.set_activation_policy(ActivationPolicy::Accessory);
-    let held = Chord::parse(keys).and_then(|chord| hotkeys::hold(keys, &chord, toggle));
-    match held {
-        Ok(true) => {},
-        Ok(false) => tracing::warn!("launcher: another app holds {keys}"),
-        Err(problem) => tracing::warn!("launcher: cannot hold {keys}: {problem}"),
+    let held = Chord::parse(keys).and_then(|chord| hotkeys::hold(keys, &chord, toggle, stands));
+    if let Err(problem) = held {
+        tracing::warn!("launcher: cannot hold {keys}: {problem}");
+    }
+}
+
+/// Says so when the system did not give it the shortcut.
+fn stands(keys: &str, state: hotkeys::State) {
+    if state != hotkeys::State::Claimed {
+        tracing::warn!("launcher: another app holds {keys}");
     }
 }
 

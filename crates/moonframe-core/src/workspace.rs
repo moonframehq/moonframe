@@ -351,8 +351,8 @@ pub struct Slot {
     module: Option<Module>,
     /// The file it was last loaded from.
     source: Option<PathBuf>,
-    /// Whether `source` may read the user's chats, once asked.
-    limited: std::cell::OnceCell<bool>,
+    /// What `source` may not read, once asked.
+    limited: std::cell::OnceCell<limited::Withheld>,
     view: Option<Node>,
     /// The mod's own `styles`, which apply only to what it draws, over
     /// `scoped`.
