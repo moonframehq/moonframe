@@ -258,18 +258,21 @@ fn a_conversation_in_another_window_leaves_this_ones_mic_as_it_was() {
     let mut now = json(&voice());
     now["state"] = "listening".into();
     now["owner"] = MIC.into();
-    let mut orb = |window: u64| {
+    let mut lit = |window: u64| {
         now["window"] = window.into();
         ws.set_host("voice", data(&now));
         fine(&ws);
         let mic = format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
         let chat = format!("{:?}", ws.slot(TALK).unwrap().view().unwrap());
-        let (orb, told) = (mic.contains("voice-orb"), chat.contains("Listening. Talk"));
-        assert_eq!(orb, told);
-        orb
+        let (on, told) = (
+            mic.contains("voice-mic-icon"),
+            chat.contains("Listening. Talk"),
+        );
+        assert_eq!(on, told);
+        on
     };
-    assert!(!orb(2));
-    assert!(orb(1));
+    assert!(!lit(2));
+    assert!(lit(1));
 }
 
 #[test]

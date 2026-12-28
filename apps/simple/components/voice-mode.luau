@@ -1,8 +1,9 @@
 -- The mic beside Send in a chat's message box, with the Voice plugin on: a tap
 -- and the user talks with the agent. What they say is sent as a message, and
--- the answer is read to them. While it is on, the mic is an orb that shows who
--- talks. The first tap asks what hears and reads: open models on this
--- computer, once downloaded, or the Mac's own; Settings has the services.
+-- the answer is read to them. While it is on, the mic is lit in a color that
+-- shows who talks, and a tap ends it. The first tap asks what hears and reads:
+-- open models on this computer, once downloaded, or the Mac's own; Settings has
+-- the services.
 --
 -- The `voice` provider listens and reads (examples/plugins/voice). No plugin
 -- may send in a chat, so this button is the shell's own.
@@ -131,21 +132,28 @@ local function panel(voice: any, state: State, mac: boolean): any
 	}
 end
 
-local function orb(voice: any): any
-	local look = LOOKS[voice.state] or LOOKS.listening
-	-- The orb swells with whoever talks.
-	local side = if look.look == "muted" then 12 else 12 + math.floor(10 * math.clamp(voice.level or 0, 0, 1))
+local function lit(voice: any): any
+	local look = (LOOKS[voice.state] or LOOKS.listening).look
+	-- The light behind the mic swells with whoever talks.
+	local side = 20 + math.floor(6 * math.clamp(voice.level or 0, 0, 1))
 	return ui.row {
-		class = "voice-orb",
-		state = look.look,
 		width = 26,
 		height = 26,
 		shrink = false,
 		align = "center",
 		justify = "center",
 		msg = if voice.state == "speaking" then "hush" else "end",
-		tooltip = look.tip,
-		ui.row { class = "voice-orb-heart", state = look.look, width = side, height = side, shrink = false },
+		tooltip = (LOOKS[voice.state] or LOOKS.listening).tip,
+		ui.row {
+			class = "voice-mic",
+			state = look,
+			width = side,
+			height = side,
+			shrink = false,
+			align = "center",
+			justify = "center",
+			ui.icon { class = "voice-mic-icon", state = look, name = if look == "muted" then "mic-off" else "mic", size = "small" },
+		},
 	}
 end
 
@@ -153,7 +161,7 @@ return component {
 	title = "Voice Mode",
 	category = "Simple",
 	icon = "mic",
-	description = "The mic beside Send: talk with the chat and hear its agent answer, with an orb that shows who talks, and what to set up the first time.",
+	description = "The mic beside Send: talk with the chat and hear its agent answer, lit in a color that shows who talks, and what to set up the first time.",
 	when = "Simple's chats only: the `voice` provider listens for its `talkers`.",
 	props = {
 		["id"] = "one per chat drawn",
@@ -164,18 +172,19 @@ return component {
 		["open"] = "the setup panel is open, for a preview",
 	},
 	styles = {
-		[".voice-orb"] = { radius = 13, background = "accent/18", transition = "fast ease-out" },
-		[".voice-orb:starting"] = { background = "muted-foreground/15" },
-		[".voice-orb:hearing"] = { background = "success/25" },
-		[".voice-orb:working"] = { background = "warning/22" },
-		[".voice-orb:speaking"] = { background = "#8b5cf640" },
-		[".voice-orb:muted"] = { background = "danger/15" },
-		[".voice-orb-heart"] = { radius = 11, background = "accent" },
-		[".voice-orb-heart:starting"] = { background = "muted-foreground" },
-		[".voice-orb-heart:hearing"] = { background = "success" },
-		[".voice-orb-heart:working"] = { background = "warning" },
-		[".voice-orb-heart:speaking"] = { background = "#8b5cf6" },
-		[".voice-orb-heart:muted"] = { background = "danger" },
+		[".voice-mic"] = { radius = 13, transition = "fast ease-out" },
+		[".voice-mic:listening"] = { background = "accent/18" },
+		[".voice-mic:starting"] = { background = "muted-foreground/15" },
+		[".voice-mic:hearing"] = { background = "danger" },
+		[".voice-mic:working"] = { background = "warning/22" },
+		[".voice-mic:speaking"] = { background = "#8b5cf640" },
+		[".voice-mic:muted"] = { background = "muted-foreground/15" },
+		[".voice-mic-icon:listening"] = { color = "accent" },
+		[".voice-mic-icon:starting"] = { color = "muted-foreground" },
+		[".voice-mic-icon:hearing"] = { color = "#ffffff" },
+		[".voice-mic-icon:working"] = { color = "warning" },
+		[".voice-mic-icon:speaking"] = { color = "#8b5cf6" },
+		[".voice-mic-icon:muted"] = { color = "muted-foreground" },
 		[".voice-panel"] = { padding = 2 },
 		[".voice-choice"] = { background = "secondary/60", radius = 8, padding = 10 },
 	},
@@ -220,8 +229,6 @@ return component {
 			return state, { tell { hush = true } }
 		elseif type(msg) ~= "table" then
 			return nil, nil
-		elseif msg.mute ~= nil then
-			return state, { tell { mute = msg.mute } }
 		elseif msg.say then
 			return state, { tell { say = msg.say, text = msg.text, done = msg.done } }
 		elseif msg.reply ~= "voice" then
@@ -252,19 +259,10 @@ return component {
 			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
 		if mine(voice, props.id, props.window) then
-			local muted = voice.muted == true
 			return ui.row {
-				gap = "small",
 				align = "center",
 				shrink = false,
-				ui.button {
-					icon = if muted then "mic-off" else "mic",
-					small = true,
-					variant = "ghost",
-					tooltip = if muted then "Unmute" else "Mute",
-					msg = { mute = not muted },
-				},
-				orb(voice),
+				lit(voice),
 				voice_answers { id = `answers-{props.id}-{state.talks}`, chat = props.chat },
 			}
 		end
