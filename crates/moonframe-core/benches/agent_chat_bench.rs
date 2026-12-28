@@ -3,6 +3,9 @@
 //! waiting on the user, and with a group of tool calls in each turn, two of
 //! them of the memory tools (drawn as lines while `app.memories` is there):
 //!
+//! It also times a key typed in a long draft that names its ten files many
+//! times over, and in the same draft with none attached.
+//!
 //!   cargo bench --locked -p moonframe-core --bench agent_chat_bench
 //!
 //! `MOONFRAME_CHAT_APP=DIR` loads another copy of `app`, so two versions of
@@ -192,6 +195,11 @@ return mod {{ view = function() return chat {{ id = "bench", chat = "c", {} }} e
     if views == 0 {
         return Err(format!("{label}: the chat never drew again").into());
     }
+    report(label, samples);
+    Ok(())
+}
+
+fn report(label: &str, mut samples: Vec<Duration>) {
     samples.sort_unstable();
     let at = |q: f64| samples[((samples.len() as f64 * q) as usize).min(samples.len() - 1)];
     println!(
@@ -201,6 +209,50 @@ return mod {{ view = function() return chat {{ id = "bench", chat = "c", {} }} e
         at(0.95),
         at(0.99),
     );
+}
+
+/// Times what a key typed in a draft of about 8,000 characters costs, with
+/// `files` attached and named in it over and over.
+fn bench_typing(label: &str, files: usize) -> BenchResult {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = std::env::var_os("MOONFRAME_CHAT_APP").map_or(repo.join("app"), PathBuf::from);
+    let shell = tempfile::tempdir()?;
+    std::fs::write(
+        shell.path().join("main.luau"),
+        r#"local chat = use "agent-chat"
+return mod { view = function() return chat { id = "bench", chat = "c" } end }"#,
+    )?;
+    let mut workspace = Workspace::open(Roots::new([app, shell.path().to_owned()]), false);
+    workspace.set_host("chat", service(60, false, false));
+    let chat = "shell/agent-chat#bench";
+    let paths = (0..files)
+        .map(|file| format!("/tmp/shot-{file}.png").as_str().into())
+        .collect();
+    workspace.send(
+        chat,
+        chat,
+        Data::map([("drop", true.into()), ("paths", Data::List(paths))]),
+    );
+    let line: String = (0..10)
+        .map(|file| format!("Use [shot-{file}.png] here. "))
+        .collect();
+    let draft = line.repeat(30);
+    let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
+    for step in 0..WARMUP + ITERATIONS {
+        let msg = Data::map([
+            ("msg", "draft".into()),
+            ("value", format!("{draft}{step}").as_str().into()),
+        ]);
+        let started = Instant::now();
+        workspace.send(chat, chat, msg);
+        if step >= WARMUP {
+            samples.push(started.elapsed());
+        }
+    }
+    if let Some((owner, problem)) = workspace.problems().into_iter().next() {
+        return Err(format!("{label}: {owner}: {problem}").into());
+    }
+    report(label, samples);
     Ok(())
 }
 
@@ -208,6 +260,8 @@ fn main() -> BenchResult {
     println!("=== Agent chat, {TURNS} turns, a word more each time ===");
     bench("plain", false, false, false)?;
     bench("tool calls in each turn", false, false, true)?;
+    bench_typing("a key in a long draft, no files", 0)?;
+    bench_typing("a key in a long draft, ten files named", 10)?;
     // A copy from before `compact` has only the plain one.
     if std::env::var_os("MOONFRAME_CHAT_PLAIN").is_none() {
         bench("compact", true, false, false)?;

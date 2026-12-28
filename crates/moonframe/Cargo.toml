@@ -213,7 +213,7 @@ http = ["moonframe-providers/http"]
 herdr-core = ["dep:moonframe-mux", "moonframe-mux/herdr-core"]
 # `ui.machine`: a Sheprd virtual machine's screen, live, captured with its
 # `sheprd` command while shown. Off by default; the starter turns it on.
-machine = ["dep:image"]
+machine = ["dep:image", "dep:png"]
 # `ui.map`: street maps from tile providers, fetched over HTTP. Off by
 # default, as few apps need one; the starter turns it on, and so do sealed
 # apps whose Luau uses `ui.map`.
@@ -450,6 +450,7 @@ moonframe-torrent             = { optional = true, workspace = true }
 moonframe-transcripts         = { optional = true, workspace = true }
 moonframe-usage               = { optional = true, workspace = true }
 notify.workspace              = true
+png                           = { optional = true, workspace = true }
 rust-embed.workspace          = true
 serde.workspace               = true
 serde_json.workspace          = true
