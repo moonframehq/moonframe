@@ -25,21 +25,21 @@ ROWS = [
      ("Pull requests", "git-pull-request"), ("Issues", "circle-dot")],
     [("Export to SVG", "download"), ("Shared boards", "waypoints"), ("Schedules", "clock"), ("Your location", "map-pin"),
      ("Version history", "history")],
-    [("Plugins", "plug"), ("Light and dark", "sun-moon"), ("28 themes", "palette", ORANGE), ("Memories", "brain"),
+    [("Plugins", "plug"), ("Light and dark", "sun-moon"), ("800+ themes", "palette", ORANGE), ("Memories", "brain"),
      ("Saved UIs", "bookmark"), ("Undo", "undo-2")],
     [("Live reload", "zap"), ("Inspect any element", "mouse-pointer-2", look.BLUE), ("200+ components", "layout-grid", YELLOW),
      ("Search every chat", "search")],
     [("Settings by asking", "sliders-horizontal"), ("Video editor", "film"), ("1,800+ icons", "shapes", RED),
-     ("MCP servers", "server"), ("Diagrams", "workflow")],
-    [("Map of your agents", "chart-network"), ("Share a copy", "share"), ("Pop-out windows", "app-window"),
+     ("MCP servers", "server"), ("Pins on boards", "pin")],
+    [("Map of your agents", "chart-network"), ("Plugins with tools", "wrench"), ("Pop-out windows", "app-window"),
      ("Global shortcut", "keyboard")],
-    [("Menu bar icon", "panel-top"), ("Chats from other apps", "messages-square"), ("Links to your UIs", "link"),
+    [("Chats from other apps", "messages-square"), ("Links to your UIs", "link"), ("Teach agents plugins", "graduation-cap"),
      ("Code editor", "file-code")],
     [("Native Rust", "cpu"), ("Luau", "braces"), ("Terminals", "terminal"), ("macOS and Linux", "laptop"),
      ("MIT license", "scale")],
 ]
 # The words of features/closing.txt that make a pill jump.
-NAMED = {"28 themes": "twenty-eight", "Inspect any element": "an inspector", "Memories": "memories",
+NAMED = {"800+ themes": "hundreds of themes", "Inspect any element": "an inspector", "Shared boards": "shared boards",
          "Video editor": "a video editor", "Global shortcut": "a shortcut"}
 
 

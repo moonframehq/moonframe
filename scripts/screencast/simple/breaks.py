@@ -3,8 +3,7 @@
 
   breaks.py SKILL_DIR IN.mp4 OUT.mp4
 
-The film stops at the start of a scene: its picture darkens, a title over it
-says what comes next, and it goes on. The six desktops (together.py) are one of the
+Titles overlay the opening words of each chapter. The six desktops (together.py) are one of the
 chapters. The subtitles beside IN are moved along, and written beside OUT,
 which also has its chapters marked for players that list them.
 """
@@ -14,27 +13,29 @@ import sys
 import tempfile
 from pathlib import Path
 
+import cards
 import look
 import together
 
 VOICE = "elevenlabs:eric"
 
-# What comes before a scene, by its number: titles, and the six desktops.
+# What comes before a scene, by its name: titles, and the six desktops.
 SIX = object()
 BREAKS = {
-    6: ["Plan a trip"],
-    10: ["Change the UI"],
-    16: ["Ask for anything", SIX, "Diagrams and news"],
-    19: ["Build a website"],
-    23: ["Make an app"],
-    30: ["Chats and agents"],
-    34: ["Plugins"],
-    37: ["Tools and sharing"],
+    "factory": ["Make an app"],
+    "mission": ["See your agents"],
+    "rent": ["Change the UI"],
+    "trip": [SIX, "Plan a trip"],
+    "order": ["Bakery orders"],
+    "website": ["Build a website"],
+    "crew-on": ["Plugins and tools"],
+    "connections": ["Connections"],
+    "news": ["Every day"],
 }
 SHOWN = 2.3  # a title, with its fades
 FADE = 0.4
 RISES = 36  # how far a title comes from, in pixels
-EARLY = 1.9  # a scene is seen this long before its sentence
+EARLY = 0.15
 AFTER = 1.0  # what a subtitle lasts after its voice
 
 
@@ -96,14 +97,15 @@ with tempfile.TemporaryDirectory() as folder:
     inputs, parts, steps, marks = ["-i", film, "-i", voice], [], [], [(0.0, "Simple")]
     moved, spoken, before, below = 0.0, None, 0.0, "base"
     shifts = []  # how much later the film is, from each scene on
-    for scene, items in sorted(BREAKS.items()):
+    for scene, items in sorted((look.number(name), items) for name, items in BREAKS.items()):
         said = times[scene - 2][1] - AFTER  # by the scene before
         cut = max(times[scene - 1][0] - EARLY, said + 0.1)
         back = work / f"{scene}.png"
-        blurred(film, cut, back)
+        if SIX in items:
+            blurred(film, cut, back)
         at = cut + moved  # where this break is in the finished film
         begun = at
-        for place, item in enumerate(items):
+        for item in items:
             number = len(inputs) // 2
             if item is SIX:
                 clip = work / "six.mp4"
@@ -116,9 +118,10 @@ with tempfile.TemporaryDirectory() as folder:
                              f"fade=out:st={lasts - FADE:.3f}:d={FADE}:alpha=1,setpts=PTS-STARTPTS+{begun:.3f}/TB[c{number}];"
                              f"[{below}][c{number}]overlay=eof_action=pass[o{number}];")
                 below = f"o{number}"
+                begun += lasts
             else:
                 lasts = SHOWN
-                words = title(item, work, work / f"{scene}-{place}.png")
+                words = title(item, work, work / f"{scene}-title.png")
                 marks.append((begun, item))
                 # The title comes after the shade, rising into its place.
                 for layer, late in ((dark, 0.0), (words, 0.12)):
@@ -131,15 +134,31 @@ with tempfile.TemporaryDirectory() as folder:
                                  f"setpts=PTS-STARTPTS+{since:.3f}/TB[c{number}];"
                                  f"[{below}][c{number}]overlay=x=0:{rises}:eof_action=pass[o{number}];")
                     below = f"o{number}"
-            # The next one comes in as this one leaves.
-            begun += lasts - (0 if place == len(items) - 1 else FADE)
+        if SIX not in items:
+            continue
         held = round((begun - at) * 60) / 60  # whole pictures, or the sound drifts
         parts.append((before, cut, held))
         before, moved = cut, moved + held
         shifts.append((scene, moved))
     parts.append((before, together.length(film), 0.0))
 
-    # The film, standing still at each break, in silence.
+    # Cover the release setup and the two explanatory scenes. Use the
+    # same offsets as the subtitles, including the six-desktop interlude.
+    for name in cards.CARDS:
+        scene = look.number(name)
+        shift = max((by for n, by in shifts if n <= scene), default=0)
+        # The role diagram spans the switch into the shared window.
+        start = times[scene - 1][0] + shift - (2.3 if name == "parts" else 0.3)
+        duration = times[scene][0] + shift - start
+        number = len(inputs) // 2
+        inputs += ["-i", cards.draw(name, work)]
+        steps.append(f"[{number}:v]loop=loop=-1:size=1,setpts=N/60/TB,fps=60,trim=duration={duration:.3f},"
+                     f"format=rgba,fade=in:d=0.25:alpha=1,fade=out:st={duration - 0.25:.3f}:d=0.25:alpha=1,"
+                     f"setpts=PTS-STARTPTS+{start:.3f}/TB[c{number}];"
+                     f"[{below}][c{number}]overlay=eof_action=pass[o{number}];")
+        below = f"o{number}"
+
+    # Only the six desktops add time to the recording.
     same = "fps=60,format=yuv420p,setsar=1"
     graph = [f"[0:v]{same},split={len(parts)}" + "".join(f"[v{i}]" for i in range(len(parts))) + ";",
              f"[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit={len(parts)}"

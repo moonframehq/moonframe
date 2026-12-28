@@ -28,7 +28,7 @@ TILES = {
     "Video editing": ((5, 0, 3, 2), ("video-timeline", 720), (32, 32, 1400)),
     "Color": ((3, 1, 1, 1), ("curve-editor", 360), (24, 96, 480)),
     "Scopes": ((4, 1, 1, 1), ("vectorscope", 360), (0, 24, 570)),
-    "Maps": ((0, 2, 2, 2), 7, (640, 330, 500)),
+    "Maps": ((0, 2, 2, 2), "trip", (640, 330, 500)),
     "Calendars": ((6, 2, 2, 2), ("week-calendar", 900), (24, 24, 1380)),
     "Spreadsheets": ((2, 3, 2, 1), ("spreadsheet", 600), (20, 100, 1240)),
     "Your own": ((4, 3, 2, 1), ("your-own", 600), (6, 0, 1252)),
@@ -36,7 +36,7 @@ TILES = {
     "Charts": ((2, 4, 2, 1), ("spotlight-bars", 600), (40, 108, 1190)),
     "Emoji": ((4, 4, 1, 1), ("emoji-picker", 360), (24, 190, 590)),
     "Controls": ((5, 4, 1, 1), ("slider", 360), (0, 14, 632)),
-    "Diagrams": ((6, 4, 2, 1), 17, (258, 394, 974)),
+    "Diagrams": ((6, 4, 2, 1), "order-text", (258, 394, 974)),
 }
 # What a tile turns into, in its place.
 CHANGED = {"Charts": (("charts-changed", 600), (32, 60, 1200))}
@@ -85,7 +85,7 @@ def tile(name, scene, work, changed=False):
     left, top, across = part
     back, ink, edge = ("white", "#111114", "#ffffffb0") if name == MINE else ("#1c1c20e6", "white", "#ffffff30")
     x, y, w, h = box(place)
-    picture = scene(source) if isinstance(source, int) else drawn(*source, work)
+    picture = scene(source) if isinstance(source, str) else drawn(*source, work)
     path = work / f"tile-{name.replace(' ', '-')}{'-changed' if changed else ''}.png"
     pill = 24 + int(subprocess.run(
         ["magick", "-font", FONT, "-pointsize", "16", f"label:{name}", "-format", "%w", "info:"],

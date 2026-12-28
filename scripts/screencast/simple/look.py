@@ -1,4 +1,5 @@
-"""The film's type and colors, which are those of Simple's icon."""
+"""The film's type and colors, which are those of Simple's icon, and its scenes by name."""
+import json
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -7,6 +8,14 @@ HERE = Path(__file__).parent
 BLUE, CREAM = "#15527b", "#f6e7c8"
 STRIPES = [CREAM, "#f2b33d", "#e8642c", "#c63d26"]
 HEAVY, BOLD, MEDIUM = 0.5, 0.36, 0.23
+
+# The scenes' names, in their order.
+SCENES = [scene["name"] for scene in json.loads((HERE / "features/simple-tour.json").read_text())["segments"]]
+
+
+def number(scene):
+    """Which scene of the film it is, from 1."""
+    return SCENES.index(scene) + 1
 
 
 @cache

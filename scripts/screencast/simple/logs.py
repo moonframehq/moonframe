@@ -6,6 +6,8 @@ reset.sh writes them again each time.
 """
 import datetime, json, os, pathlib, random, shutil, uuid
 
+import said
+
 HOME = pathlib.Path.home()
 MADE = HOME / "film" / "logs"
 ROOTS = [MADE / "claude" / "projects", MADE / "codex" / "sessions"]
@@ -21,8 +23,13 @@ PROJECTS = {
     "home-server": ["Move backups to the new disk", "Renew the certificate", "Watch the disk space"],
     "thesis": ["Check the references", "Redraw figure 4", "Tidy chapter two"],
 }
-HELPERS = ["Look for the slow part", "Write the tests", "Review the change", "Read the docs", "Try another way",
-           "Check it on a phone", "Compare two libraries"]
+HELPERS = list(said.HELPERS)
+
+# What they ask for again and again, for Simple to learn from (peer.py). None
+# may name a secret or a link: Simple leaves such lines out.
+WANTS = ["Keep it short, please.", "Always run the tests before you say it's done.", "We use pnpm here, never npm.",
+         "Don't add a library without asking me.", "I prefer small commits, one change each.",
+         "Please use metric units."]
 
 
 def stamp(at):
@@ -51,32 +58,84 @@ def write(path, lines, changed):
     os.utime(path, (changed.timestamp(), changed.timestamp()))
 
 
-def claude(path, cwd, title, runs):
+def talk(session, helpers):
+    """What a chat and its sub-agents say to each other, as lines of its log."""
+    chance = random.Random(session)  # of its own, so that the map stays the same
+    first = chance.randrange(len(said.MORE))
+    for at, (name, short, start, stop) in enumerate(helpers):
+        task, answer = said.HELPERS[name]
+        call = f"call-{short}"
+
+        def line(when, kind, part, **more):
+            return when, {"type": kind, "uuid": str(uuid.UUID(int=chance.getrandbits(128), version=4)),
+                          "sessionId": session, "timestamp": stamp(when), **more, "message": {
+                              "role": kind, "content": [part], **({"stop_reason": "tool_use"} if kind == "assistant" else {})}}
+
+        def use(when, called, tool, given):
+            return line(when, "assistant", {"type": "tool_use", "id": called, "name": tool, "input": given})
+
+        def result(when, called, text, about):
+            return line(when, "user", {"type": "tool_result", "tool_use_id": called, "content": text}, toolUseResult=about)
+
+        soon = datetime.timedelta(seconds=2)
+        yield use(start, call, "Agent", {"description": name, "prompt": task})
+        yield result(start + soon, call, "Started.", {"isAsync": True, "agentId": short})
+        if at < 2 and stop:
+            asked, told = said.MORE[(first + at) % len(said.MORE)]
+            when = start + (stop - start) * 0.45
+            yield use(when, call + "-more", "SendMessage", {"to": short, "message": asked})
+            yield result(when + soon, call + "-more", "Sent.", {"success": True})
+            peer = {"kind": "peer", "name": name, "body": told, "senderTaskId": short}
+            yield line(when + (stop - start) * 0.2, "user", {"type": "text", "text": told}, origin=peer)
+        if stop:
+            note = (f"<task-notification><task-id>{short}</task-id><tool-use-id>{call}</tool-use-id>"
+                    f"<status>completed</status><result>{answer}</result></task-notification>")
+            yield line(stop, "user", {"type": "text", "text": note}, origin={"kind": "task-notification"})
+
+
+def claude(path, cwd, title, runs, wants=None, helpers=()):
     lines, changed = [], NOW
-    for at, end, last in runs:
-        lines.append({"type": "user", "timestamp": stamp(at), "cwd": cwd, "message": {"role": "user", "content": title}})
+    for turn, (at, end, last) in enumerate(runs):
+        asked = said.NEXT[(turn - 1) % len(said.NEXT)] if turn else title
+        lines.append({"type": "user", "timestamp": stamp(at), "cwd": cwd, "message": {"role": "user", "content": asked}})
+        if wants and not turn:
+            lines.append({"type": "user", "timestamp": stamp(at), "cwd": cwd, "message": {"role": "user", "content": wants}})
         for step in steps(at, end):
             lines.append({"type": "assistant", "timestamp": stamp(step), "message": {"stop_reason": "tool_use", "content": []}})
-        lines.append({"type": "assistant", "timestamp": stamp(end),
-                      "message": {"stop_reason": "tool_use" if last else "end_turn", "content": []}})
+        reply = said.REPLIES.get(title) if end == runs[-1][1] else said.DONE[turn % len(said.DONE)]
+        lines.append({"type": "assistant", "timestamp": stamp(end), "message": {
+            "stop_reason": "tool_use" if last else "end_turn",
+            "content": [{"type": "text", "text": reply}] if reply and not last else []}})
         changed = end
+    if helpers:
+        lines += [line for _, line in talk(path.stem, helpers)]
+        lines.sort(key=lambda line: line["timestamp"])
+    if wants:  # a chat, not a sub-agent
+        for line in lines:
+            line["sessionId"] = path.stem
     lines.append({"type": "ai-title", "aiTitle": title})
     write(path, lines, changed)
 
 
-def codex(path, cwd, title, runs):
+def codex(path, cwd, title, runs, wants=None):
     lines, changed = [], NOW
-    for at, end, last in runs:
+    for turn, (at, end, last) in enumerate(runs):
+        asked = said.NEXT[(turn - 1) % len(said.NEXT)] if turn else title
         if not lines:
             lines.append({"timestamp": stamp(at), "type": "session_meta",
                           "payload": {"id": path.stem[-36:], "cwd": cwd, "source": "cli"}})
         lines.append({"timestamp": stamp(at), "type": "event_msg", "payload": {"type": "task_started"}})
         lines.append({"timestamp": stamp(at), "type": "response_item", "payload": {
-            "type": "message", "role": "user", "content": [{"type": "input_text", "text": title}]}})
+            "type": "message", "role": "user", "content": [{"type": "input_text", "text": asked}]}})
+        if wants and not turn:
+            lines.append({"timestamp": stamp(at), "type": "response_item", "payload": {
+                "type": "message", "role": "user", "content": [{"type": "input_text", "text": wants}]}})
         for step in steps(at, end):
             lines.append({"timestamp": stamp(step), "type": "event_msg", "payload": {"type": "token_count"}})
         lines.append({"timestamp": stamp(end), "type": "event_msg",
-                      "payload": {"type": "token_count" if last else "task_complete"}})
+                      "payload": {"type": "token_count"} if last else {
+                          "type": "task_complete", "turn_id": stamp(end),
+                          "last_agent_message": said.REPLIES[title] if end == runs[-1][1] else said.DONE[turn % len(said.DONE)]}})
         changed = end
     write(path, lines, changed)
 
@@ -98,19 +157,24 @@ def main():
             runs = [(NOW - datetime.timedelta(minutes=spent + 1), NOW - datetime.timedelta(minutes=1), True)]
         else:
             runs = list(turns(chance, begin, spent, False))
+        wants = WANTS[index % len(WANTS)]
         name = str(uuid.UUID(int=chance.getrandbits(128), version=4))
         if index % 3 == 1:
-            codex(ROOTS[1] / runs[0][0].strftime("%Y/%m/%d") / f"rollout-{name}.jsonl", str(cwd), title, runs)
+            codex(ROOTS[1] / runs[0][0].strftime("%Y/%m/%d") / f"rollout-{name}.jsonl", str(cwd), title, runs, wants)
             continue
         folder = ROOTS[0] / str(cwd).replace("/", "-")
-        claude(folder / f"{name}.jsonl", str(cwd), title, runs)
+        helpers = []
         for helper in chance.sample(HELPERS, chance.choice([1, 2, 3, 4, 5])):
             at, end, last = runs[-1]
             start = at + (end - at) * chance.uniform(0.1, 0.4)
             stop = start + (end - start) * chance.uniform(0.4, 0.95)
-            path = folder / name / "subagents" / f"agent-{chance.getrandbits(40):010x}.jsonl"
-            claude(path, str(cwd), helper, [(start, stop, last and chance.random() < 0.6)])
+            short = f"{chance.getrandbits(40):010x}"
+            path = folder / name / "subagents" / f"agent-{short}.jsonl"
+            still = last and chance.random() < 0.6
+            claude(path, str(cwd), helper, [(start, stop, still)])
+            helpers.append((helper, short, start, None if still else stop))
             path.with_suffix(".meta.json").write_text(json.dumps({"description": helper}))
+        claude(folder / f"{name}.jsonl", str(cwd), title, runs, wants, helpers)
 
 
 main()

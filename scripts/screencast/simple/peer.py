@@ -15,6 +15,7 @@ SESSION = "film"
 CWD = os.getcwd()
 inbox, answers, cancelled = queue.Queue(), queue.Queue(), threading.Event()
 calls = 0
+PROMPT = ""  # of the turn it is
 
 
 def send(message):
@@ -203,7 +204,7 @@ def text():
 def news():
     time.sleep(0.4)
     window("news", 1.3)
-    say("I opened a reader on NASA's blogs. It checks for new articles by itself.\n\n"
+    say("I opened a reader on NASA's technology news. It checks for new articles by itself.\n\n"
         "Click one to read it, or name another site to follow.")
 
 
@@ -224,6 +225,54 @@ def approve():
         app.call("act", mod=mine, ref=button_of(app.call("look", mod=mine), title, button), action="click")
         time.sleep(0.9)
     say("The login fix and the faster search are live, and Mika started on dark mode.")
+
+
+def ship():
+    time.sleep(0.5)
+    shutil.rmtree(READY, ignore_errors=True)
+    window("ship", 1.6)
+    say("Ship 2.0 is in the bar on the left: the code, the tests and the release notes.\n\n"
+        "The team can work here together. **Ship it** is yours to click.")
+
+
+# Three chats use the window at once ----------------------------------------
+READY = HERE / "ready"
+
+
+def together_in_it(name, color, cursor, steps, done):
+    """This chat's part of the release: it starts once all three were asked."""
+    READY.mkdir(exist_ok=True)
+    (READY / name).touch()
+    while len(list(READY.iterdir())) < 3 and not cancelled.is_set():
+        time.sleep(0.1)
+    app = Server("moonframe-app")
+    mod = re.search(r'"id":"([\w-]+)"[^{}]*"title":"Ship 2.0"', app.call("look")).group(1) + "#shown"
+    while f"# {mod}\n" not in app.call("look"):  # until the user opens it
+        time.sleep(0.15)
+    time.sleep(1.1)
+    app.call("appear", name=name, color=color, cursor=cursor)
+    for title, button, action in steps:
+        ref = button_of(app.call("look", mod=mod), title, button)
+        app.call("act", mod=mod, ref=ref, **action)
+        time.sleep(0.9)
+    say(done)
+
+
+def ship_code():
+    together_in_it("Code", "violet", "arrow", [(title, "Approve", {"action": "click"})
+                   for title in ("Login fix", "Offline sync", "Photo upload")], "All three fixes are approved.")
+
+
+def ship_tests():
+    together_in_it("Tests", "blue", "dot", [(title, title, {"action": "click"}) for title in (
+        "Upgrade from 1.9", "Work with no network", "Send 200 photos", "Start on an old Mac")],
+        "All four tests pass, and they're ticked in Ship 2.0.")
+
+
+def ship_notes():
+    together_in_it("Docs", "amber", "pen", [(title, "Nothing yet", {"action": "fill", "value": value}) for title, value in (
+        ("New", "Work offline, and sync when you're back."), ("Better", "Photos upload three times faster."),
+        ("Fixed", "You stay signed in after an update."))], "The release notes are written, in Ship 2.0.")
 
 
 def button_of(seen, title, button):
@@ -273,6 +322,63 @@ def home():
     time.sleep(0.5)
     window("home", 1.6)
     say("Your home has what shipped overnight and what needs you. Bookmark it to see it each time Simple opens.")
+
+
+def plugin():
+    time.sleep(0.4)
+    app = Server("moonframe-app")
+    if "is on" not in app.call("run", mod="app:plugins", command="turn_on", value="crew"):
+        raise RuntimeError("Crew is not on")
+    say("Crew is on. Open Home, and say what you want looked after.")
+
+
+# What the agent proposes for Crew: a clipboard with a face.
+REVIEWER = {
+    "name": "Reviewer", "about": "Tells you which pull requests wait for you, and why.", "color": "violet",
+    "round": [[17, 3, 14, 9, 3], [21, 1, 6, 5, 3]],
+    "pixel": ["....dddd....", "....dddd....", ".##########.", ".##########.", ".##########.", ".##e####e##.",
+              ".##e####e##.", ".##########.", ".##########.", ".##########.", ".##########.", "............"],
+    "line": [[8, 10, 40, 10, 40, 45, 8, 45, 8, 10], [18, 10, 18, 4, 30, 4, 30, 10]], "eyes": [18, 30, 23]}
+
+
+def crew():
+    time.sleep(0.5)
+    app = Server("moonframe-app")
+    shown = re.search(r"\d+:[0-9A-Za-z-]+", chat_shown(app.call("look")))
+    say("I'll keep an eye on them. First, a name and a face.\n\n")
+    app.call("run", mod="crew", command="propose_crew", value=f"{shown.group(0)} {json.dumps(REVIEWER)}")
+    say("Each morning I'll tell you which ones wait for you, and why.")
+
+
+def chat_shown(seen):
+    """The part of what the app tells that is about the chat on show."""
+    at = seen.index("shown")
+    return seen[seen.rindex("id", 0, at):]
+
+
+# What the made-up logs ask for again and again (logs.py), and what to remember.
+WANTS = [("Keep it short", "The user likes short answers.", "answers"),
+         ("Always run the tests", "The user wants the tests run before work is called done.", "code"),
+         ("never npm", "The user's projects use pnpm, never npm.", "code"),
+         ("without asking me", "The user wants to be asked before a new library is added.", "code"),
+         ("small commits", "The user prefers small commits, each with one change.", "code"),
+         ("metric units", "The user prefers metric units.", "writing")]
+
+
+def learned():
+    """Which of the numbered chats ask for each thing."""
+    chats = re.split(r"\n(?=\[\d+\])", PROMPT.split("<chats>")[-1].split("</chats>")[0].strip())
+    for words, memory, _ in WANTS:
+        found = [re.match(r"\[(\d+)\]", chat).group(1) for chat in chats if words in chat]
+        if found:
+            say(f"MEMORY: {memory} | {', '.join(found)} | lasting\n", 9)
+
+
+def together():
+    for words, memory, topic in WANTS:
+        found = re.findall(r"\[(\d+)\] " + re.escape(memory), PROMPT)
+        if found:
+            say(f"KEEP: {memory} | {', '.join(found)} | {topic} | plain | -\n", 9)
 
 
 def disk():
@@ -377,13 +483,16 @@ def page():
 
 
 # Whole phrases: the brief that goes with a chat's first prompt has many words.
-SCENES = [("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by side", homes),
+SCENES = [("lines one person typed", learned), ("numbered notes about one person", together),
+          ("Turn on Crew", plugin), ("join my crew", crew), ("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by side", homes),
           ("Why is the sky blue", sky), ("Add a budget", budget), ("Add a packing list", packing),
           ("Plan Sunday", sunday),
           ("weekend trip from San", trip), ("rent or buy a home", rent), ("text message when", text),
           ("how an order moves", order), ("website for my bakery", bakery),
           ("Hide the code", page), ("news from NASA", news), ("factory for my agents", factory),
-          ("Approve the login fix", approve), ("Show every agent at work", mission),
+          ("Approve the login fix", approve),
+          ("window to ship version 2.0", ship), ("Approve the fixes in Ship 2.0", ship_code),
+          ("Do the tests in Ship 2.0", ship_tests), ("release notes in Ship 2.0", ship_notes), ("Show every agent at work", mission),
           ("who started whom", lineage), ("Every morning at 9", every_morning), ("from my drawing", drawn),
           ("custom home screen", home), ("taking the most space", disk),
           ("drum pattern", drums), ("blueberry pancakes", recipe), ("invoice for the library", invoice),
@@ -394,8 +503,9 @@ SCENES = [("IDEA:", ideas), ("room I'd rent out", room), ("two homes side by sid
 
 
 def turn(request):
+    global PROMPT
     cancelled.clear()
-    prompt = "\n".join(b.get("text", "") for b in request["params"]["prompt"])
+    PROMPT = prompt = "\n".join(b.get("text", "") for b in request["params"]["prompt"])
     for words, scene in SCENES:
         if words in prompt:
             scene()

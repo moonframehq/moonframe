@@ -5,7 +5,7 @@ return mod {
 	agents = true,
 	view = function()
 		return feed_reader { id = "nasa", sidebar = false, follow = {
-			{ url = "https://www.nasa.gov/blogs/feed/", title = "NASA" },
+			{ url = "https://www.nasa.gov/technology/feed/", title = "NASA" },
 		} }
 	end,
 }

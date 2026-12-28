@@ -32,14 +32,14 @@ FONT = "/System/Library/Fonts/SFNS.ttf"
 # Where the window is in the film's pixels, by its size: x, y, width, height.
 WINDOW = (252, 66, 1416, 912)
 SMALL = (552, 234, 816, 576)
-# The grid, by rows: a scene of the film, as it looks when that scene ends, or
+# The grid, by rows: a scene of the film by its name, as it looks when that scene ends, or
 # a window photographed for it (windows.py). None is there twice, or is another
 # version of one that is.
-GRID = [4, 7, 10, 17, None, "recipe", "run", 25, "toast"]
+GRID = ["sky", "trip", "rent", "order-text", None, "recipe", "run", "keep", "toast"]
 # What each turns into.
-THEN = ["drums", "colors", "move", "invoice", None, 18, 21, "offers", 5]
+THEN = ["drums", "colors", "move", "invoice", None, "news", "page", "offers", "mission"]
 WINDOWS = Path("target/film/windows")
-SMALL_SCENES = {4}  # before the window grew
+SMALL_SCENES = {"sky"}  # before the window grew
 # What Simple is made with, as the second sentence names it.
 MADE_WITH = {
     "Rust": "logos/rust.png",
@@ -81,15 +81,22 @@ def stamp(at):
     return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
 
 
+def over(scene):
+    """When a scene is about to end."""
+    # These windows finish loading just before the next line.
+    before = 0.35 if scene in {"rent", "page", "news"} else BEFORE
+    return starts[look.number(scene)] - before
+
+
 def tile(scene, cell):
     """A scene's window, small and with round corners, in its cell of the grid."""
     path, shot = work / f"{scene}-{cell}.png", work / f"{scene}.png"
     x, y, w, h = SMALL if scene in SMALL_SCENES else WINDOW
-    if isinstance(scene, str):
+    if scene not in look.SCENES:
         magick(WINDOWS / f"{scene}.png", "-filter", "Lanczos", "-resize", "1920x1080!",
                "-crop", f"{w}x{h}+{x}+{y}", "+repage", shot)
     elif not shot.exists():
-        ffmpeg("-ss", f"{starts[scene] - BEFORE:.3f}", "-i", film,
+        ffmpeg("-ss", f"{over(scene):.3f}", "-i", film,
                "-vf", f"crop={w}:{h}:{x}:{y}", "-frames:v", "1", shot)
     magick("-size", "1920x1080", "xc:none",
            "(", shot, "-alpha", "set",
@@ -110,9 +117,11 @@ def tile(scene, cell):
 def card():
     """The middle of the opening's grid: the icon and the name, over the logos."""
     path = work / "card.png"
-    magick("-size", "1920x1080", "xc:none", "(", icon, "-resize", "150x150", ")",
-           "-gravity", "center", "-geometry", "+0-92", "-composite",
-           look.text("Simple", 68, work / "name.png"), "-geometry", "+0+30", "-composite", f"PNG32:{path}")
+    magick("-size", "1920x1080", "xc:none", "(", icon, "-resize", "132x132", ")",
+           "-gravity", "center", "-geometry", "+0-87", "-composite",
+           look.text("Simple", 68, work / "name.png"), "-geometry", "+0+30", "-composite",
+           look.text("Scripted agents · Sample data", 25, work / "demo.png", look.MEDIUM),
+           "-geometry", "+0-171", "-composite", f"PNG32:{path}")
     return path
 
 
@@ -193,7 +202,7 @@ extra = STARTS + length(voice) + RESTS + FADES
 def moment(scene):
     """The whole picture of the film as a scene ends."""
     path = work / f"{scene}-whole.png"
-    ffmpeg("-ss", f"{starts[scene] - BEFORE:.3f}", "-i", film, "-frames:v", "1", path)
+    ffmpeg("-ss", f"{over(scene):.3f}", "-i", film, "-frames:v", "1", path)
     return path
 
 
@@ -210,14 +219,14 @@ others = [name for name in wall.TILES if name not in named]
 step = (min(named.values()) - 1.2) / len(others)
 when = {name: 1.0 + i * step for i, name in enumerate(others)} | named
 pictures = wall.tiles(moment, work)
-more, opens = heard("There is a lot more"), heard("Simple is open source")
+more, opens = heard("You can even change"), heard("Simple and Moonframe")
 
 closing = screen("closing", end - 0.1, extra + CROSS, [
     (wall.middle(icon, ending.SITE, work), 0.6),
     *((pictures[name], at) for name, at in sorted(when.items(), key=lambda it: it[1])),
     *((wall.tile(name, moment, work, changed=True), heard("Change them")) for name in wall.CHANGED),
     (pills.film(more, opens - more + 1, heard, work), more),
-    *ending.layers(opens, heard("Simple is available") + 0.9, work)])
+    *ending.layers(opens, work)])
 
 delay = round((end + STARTS) * 1000)
 ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex", f"""
@@ -234,5 +243,14 @@ ffmpeg("-i", film, "-i", opening, "-i", closing, "-i", voice, "-filter_complex",
        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out)
 
-spoken_at = f"{stamp(end + STARTS)} --> {stamp(end + STARTS + length(voice))}"
-Path(out).with_suffix(".srt").write_text(f"{lines}\n\n{len(starts) + 1}\n{spoken_at}\n{text}\n")
+# The closing is one continuous reading. Split the subtitles at the pauses
+# in Eric's recording so a player doesn't put the whole paragraph on screen.
+sentences = re.split(r"(?<=\.) +", text)
+pauses = [3.2, 9.2, 12.2, 15.1, 17.7, 26.7]
+if len(sentences) != len(pauses) + 1 or pauses[-1] >= length(voice):
+    sys.exit("Check the closing subtitle times against the new reading")
+cues = [lines]
+for sentence, start, stop in zip(sentences, [0, *pauses], [*pauses, length(voice)], strict=True):
+    times = f"{stamp(end + STARTS + start)} --> {stamp(end + STARTS + stop)}"
+    cues.append(f"{len(starts) + len(cues)}\n{times}\n{sentence}")
+Path(out).with_suffix(".srt").write_text("\n\n".join(cues) + "\n")

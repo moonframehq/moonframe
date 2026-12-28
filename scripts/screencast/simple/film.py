@@ -20,8 +20,8 @@ sys.path.insert(0, sys.argv.pop(1) + "/scripts")
 import screencast  # noqa: E402
 
 PORT = "8765"
-# Filmed after the last scene: macOS drops up to the last 20 s of a recording.
-screencast.TAIL = 35.0
+# Filmed after the last scene: macOS can discard the last 40 s of a take.
+screencast.TAIL = 51.0
 
 
 def no_title(_text, _lang, path):
@@ -57,18 +57,20 @@ def pull(name, remote, local):
 
 
 def changed(movie, at):
-    """How long after `at` the picture first changes, looking from 2.6 s before."""
-    wide, high, fps, before = 160, 90, 30, 2.6
+    """Find the strongest transition near a click, ignoring earlier typing and cursor motion."""
+    wide, high, fps, before = 160, 90, 30, 0.6
     raw = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{at - before:.3f}", "-t", "3.6", "-i", str(movie), "-vf",
+        ["ffmpeg", "-v", "error", "-ss", f"{at - before:.3f}", "-t", "1.2", "-i", str(movie), "-vf",
          f"fps={fps},crop=iw:ih*0.92:0:ih*0.03,scale={wide}:{high},format=gray", "-f", "rawvideo", "-"],
         check=True, capture_output=True).stdout
     size = wide * high
     frames = [raw[i:i + size] for i in range(0, len(raw) - size + 1, size)]
-    for i in range(1, len(frames)):
-        if sum(abs(a - b) for a, b in zip(frames[i], frames[i - 1])) > 0.6 * size:
-            return i / fps - before
-    return None
+    changes = ((sum(abs(a - b) for a, b in zip(left, right)), i)
+               for i, (left, right) in enumerate(zip(frames, frames[1:]), 1))
+    difference, frame = max(changes, default=(0, 0))
+    if difference < 0.6 * size:
+        return None
+    return frame / fps - before
 
 
 def launch(name, *args):

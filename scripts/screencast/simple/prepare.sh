@@ -27,7 +27,7 @@ prepare.CHUNK = 6_000
 prepare.main()' "$skill/scripts/guest" --machine "$machine"
 
 mkdir "$stage/film" "$stage/serve"
-cp -R "$here/peer.py" "$here/logs.py" "$here/reset.sh" "$here/desktop.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
+cp -R "$here/peer.py" "$here/logs.py" "$here/said.py" "$here/reset.sh" "$here/desktop.sh" "$here/sheprd-acp.sh" "$here/windows" "$here/site" \
 	"$stage/film/"
 clang -O2 -arch arm64 -o "$stage/film/drag" "$here/drag.c" -framework ApplicationServices
 export COPYFILE_DISABLE=1
@@ -47,6 +47,7 @@ tar -C "$HOME" -xzf /tmp/film.tgz
 
 # Simple, with the scripted agent in place of Claude.
 pkill -x moonframe || true
+rm -rf "$HOME/Apps/Simple.app" # files an earlier build had would stay in it
 tar -C "$HOME/Apps" -xzf /tmp/app.tgz
 app=$HOME/Apps/Simple.app
 chat=$app/Contents/Resources/bundle/app/providers/chat
@@ -74,6 +75,7 @@ studio=$HOME/film/studio
 mkdir -p "$studio/Applications/Sheprd.app/Contents"
 ln -sfn "$acp" "$studio/Applications/Sheprd.app/Contents/MacOS"
 echo "PS1=\"%1~ %# \"" >"$HOME/.zshrc"
+echo "unsetopt PROMPT_SP" >>"$HOME/.zshrc" # its padding shows while a window is still opening
 
 # The Dock and the menu bar show, so it reads as the real Mac it is. Their
 # sizes place the window, and so every click in features/simple-tour.json.

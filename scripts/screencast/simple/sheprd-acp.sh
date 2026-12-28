@@ -6,7 +6,13 @@ film=$(cd "$here/../../../../film" && pwd)
 case "$1" in
 	mockup-serve) exit 0 ;;
 	mockup) exec "$here/sheprd-acp-real" --headless --name Mockup -- /usr/bin/python3 "$film/peer.py" ;;
-	agents) echo Mockup; exit 0 ;;
+	# With its modes, as peer.py has them: Simple learns from past chats only
+	# with an agent that has one that just reads.
+	agents)
+		echo '{ "agents": [{ "agent": "Mockup", "modes": { "current": "default", "available": [
+			{ "id": "default", "name": "Ask First" }, { "id": "acceptEdits", "name": "Accept Edits" },
+			{ "id": "plan", "name": "Plan" }] } }] }'
+		exit 0 ;;
 	# As Simple starts a chat on another computer: `--headless --cwd DIR ...`.
 	--headless)
 		case "$HOME" in

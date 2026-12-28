@@ -2,116 +2,143 @@
 
 The agent's replies are scripted (peer.py). The app and everything it draws are real.
 
-## 1
-en: Simple is an app for working with the AI agents you already use, and its UI adapts to what you ask.
+## intro
+en: This is Simple. You start with a chat, and the app takes shape around what you ask for.
 
-## 2
-en: It's a native app, built in Rust with Moonframe, a new library for making malleable software. GPUI draws it, and its UI is written in Luau, so an agent can change it while it runs.
+## made
+en: It's built in Rust with Moonframe. GPUI draws the window, and the interface is written in Luau. That means your agent can change it while you're using it.
 
-## 3
-en: Let me show you what Simple can do.
+## show
+en: Let's start with a question.
 
-## 4
-en: Ask a question, and it stays a plain chat.
+## sky
+en: For a simple answer, all you need is a chat.
 
-## 5
-en: Not sure where to start? Simple comes with examples you can open and play with. This one maps what Simple is built with. Click any part to see what it does, and the code behind it.
+## factory
+en: But what if you're keeping track of a whole team of agents? Let's give them a factory, so we can see what's ready to ship.
 
-## 6
-en: Ask for a weekend trip, and the agent opens a map beside the chat, with the route, the stops, and driving times.
+## approve
+en: You can click these buttons yourself, or ask the agent to do it. Watch its mouse cursor move from one approval to the next.
 
-## 7
-en: The map is interactive. Click a stop for photos and details.
+## keep
+en: I'll pin the factory here.
 
-## 8
-en: Click a suggestion, and the agent adds a budget in a new tab. Change the number of nights, and the total updates.
+## ship
+en: Now let's ship version two. We'll need a place to review fixes, check the tests and write the release notes.
 
-## 9
-en: With Auto on, the agent keeps going by itself, one suggestion after another. Here, it adds a packing list, then plans Sunday hour by hour.
+## parts
+en: Here's how we'll split the work. One agent reviews the fixes. A second checks that the app still works offline. And a third turns those changes into release notes. They all use the same window.
 
-## 10
-en: Ask whether to rent or buy a home, and the agent writes a calculator for you.
+## pointers
+en: There are those three mouse cursors again. Watch the release notes fill in while the tests get checked off. Once everything's ready, I'll click Ship it.
 
-## 11
-en: This isn't a template. The agent wrote this UI in Luau, so you can ask it to change anything. Here, add a spare room you'd rent out.
+## mission
+en: After a release, I want to know where the time and money went. Let's put the whole team on one screen.
 
-## 12
-en: You get a new control and a new line on the chart, and your other numbers stay.
+## lineage
+en: To see how they divided the work, I'll ask for a map of who started each task.
 
-## 13
-en: You can replace the whole layout, too. Ask it to compare two homes, and to hide the settings you don't use.
+## agents-map
+en: Simple keeps its own map of sessions from Claude Code, Codex and Pi. I remember working on the bakery menu. Let's search for it and pick up where I left off.
 
-## 14
-en: Every change is kept, so you can go back to an earlier version. When you like a UI, save it under a name.
+## replay
+en: Drag back through the last two days, then press play. You can even save the replay as a video for the team.
 
-## 15
-en: Then open it again beside a new chat, and keep changing it.
+## office
+en: If you'd like to try this yourself, Simple comes with examples. This one's an office for a team building a recipe app. Scrub back through the week and see how the work moved from desk to desk.
 
-## 16
-en: Ask for a diagram, and the agent draws one you can edit.
+## rent
+en: Here's where changing the interface really helps. Say you're trying to decide whether to rent or buy a home.
 
-## 17
-en: Move things yourself, and the agent works around you. It adds a step, and your change stays.
+## room
+en: The calculator is missing something. What if I rent out the spare room? Now there's a slider for the income. As I move it, the new line shows when buying starts to pay off.
 
-## 18
-en: Ask for a site's news, and the agent opens a reader that follows it.
+## homes
+en: I've narrowed it down to two places. Let's put them side by side and hide the settings I'm done with.
 
-## 19
-en: Ask for a website, and Simple switches to a coding layout. In Ask First mode, the agent needs your approval to create the project.
+## versions
+en: The first chart was easier to read. I can go back to that version, give it a name and use it again in another chat.
 
-## 20
-en: You get the files, an editor, and a terminal. There's no room left for the page, so it opens in its own window.
+## trip
+en: Let's take one of those ideas a little further. I'm driving down the coast to Big Sur. I want to see the route, how far apart the stops are, and where to pull over.
 
-## 21
-en: You don't have to look at the code. Ask the agent to hide it, and keep only the page and a terminal.
+## budget
+en: What will the weekend cost? I'll take that suggestion, then see what an extra night does to the total.
 
-## 22
-en: Choose what the agent can do without asking: approve each step, accept edits, or only plan.
+## auto
+en: I can also turn on Auto. Now the agent follows its own suggestions. While I'm looking at the budget, it makes a packing list and plans out Sunday.
 
-## 23
-en: Ask for a factory to follow your agents, from plan to ship, and it gets its own place in the activity bar.
+## order
+en: What if you're planning a business instead? Here's how an order moves through my bakery.
 
-## 24
-en: The agent can use the UI it made. Tell it what to approve, and it does the clicking, with its own pointer.
+## order-text
+en: I'll move this step myself. When I ask the agent to add a text message for pickup, it keeps my change.
 
-## 25
-en: To keep it there, right-click its icon. Then it's one click away, whichever chat you're in.
+## website
+en: Let's give the bakery a website. I'm in Ask First mode, so before the agent creates the project, I get to review the command.
 
-## 26
-en: You can see your agents any way you like. Here they are on one screen, with what each one is doing, and what it costs.
+## coding
+en: Now I've got an editor, files and a terminal. The site opens in its own window.
 
-## 27
-en: Then ask for the same agents as a map. You see who started whom, and what they tell each other.
+## page
+en: I'm interested in how the page looks. Let's put the code away and keep the terminal.
 
-## 28
-en: Turn on Schedules, and ask for the news every morning. The agent proposes a schedule, and it only runs once you approve it. This one brings you only what's new.
+## modes
+en: When I want to discuss a change before touching any files, I can switch to planning.
 
-## 29
-en: Home shows which chats need you and what you did last. You can describe a home of your own: here, what the agents shipped overnight, and what needs an answer.
+## local
+en: You can also use a local model. For example, download Qwen Coder from Hugging Face with Ollama, connect OpenCode to it, then choose OpenCode in Simple.
 
-## 30
-en: Past chats are saved with their UI. Search everything that was said, and drag the ones you use often to Favorites.
+## crew-on
+en: Once the site's live, who's going to watch the pull requests? Let's turn on a plugin called Crew. Simple asks me first.
 
-## 31
-en: You can also make folders, to keep related chats together.
+## crew
+en: I'll give that job to a member of my crew. Here on Home, I can see what the agent looks after, give it a name and come back to it whenever I need it.
 
-## 32
-en: If you have another computer, choose it under a new chat. The agent works there, and its UI shows up here.
+## architecture
+en: A plugin is a package. Luau describes what you see in Simple. For extra work, it can call a provider, like Rust code compiled to WebAssembly. Simple runs that code in a sandbox.
 
-## 33
-en: The agents map shows what Claude Code and Codex did on this computer, in any app. Click a session, and you can carry it on here.
+## plugins
+en: Here I can see which plugins are installed and how much space each one takes.
 
-## 34
-en: Plugins add features to Simple, and several come with it. This one is a timer, and it has its own settings.
+## agent-talk
+en: Let's try Agent Talk. It reads the conversations between agents and their helpers. Here I can see who asked for help, what came back, and how the conversation unfolded over the day.
 
-## 35
-en: With Draw It, you sketch the window you want: boxes, circles, and a few labels. Here, a round timer, a list of steps, and a button to start.
+## draw
+en: Sometimes it's easier to sketch a window than to describe it. I'll install Draw It. See the pencil on the left? That opens a blank canvas.
 
-## 36
-en: Then the agent gets your drawing, and builds it.
+## sketch
+en: Let's sketch a coffee timer. A circle for the clock, a box for the steps, and down here, a start button.
 
-## 37
-en: Add an MCP server, and your chats can use its tools.
+## drawn
+en: I'll send the sketch to the chat. There's the timer, laid out just as I drew it.
 
-## 38
-en: Send a copy of a chat, and someone else can open it in Simple, with its UI.
+## connections
+en: Plugins change what Simple can do. Connections give it access to other services. These faded rows are examples. Nothing's connected yet.
+
+## catalogue
+en: I can add a mail account, share my calendar, or connect a tool like Linear through an MCP server. That's how a chat can work with issues in my project.
+
+## x-mcp
+en: For a service that's missing from the list, enter its server address. Here's the one for X, formerly Twitter. To finish signing in, I'd need my own client ID.
+
+## news
+en: For a public feed, I don't need an account. Here's a reader for the latest stories from NASA.
+
+## morning
+en: Instead of checking that feed every day, I'll ask for a summary at nine each morning. I can review the schedule before I approve it. If there's nothing new, there's no message.
+
+## home
+en: While I'm at it, let's change what I see when I open Simple. I want to know what shipped overnight, and which decisions are waiting for me.
+
+## past
+en: Remember that trip to Big Sur? Search for a few words and the whole chat is there, map included. I'll pin it to Favorites.
+
+## learn
+en: Simple can look for things I keep asking for, even in chats from other apps. I choose which of those suggestions it remembers.
+
+## studio
+en: If the files I need are on another computer, I can start the chat there. Here's the disk usage on my studio Mac, right here in Simple.
+
+## share
+en: And if I send someone a copy, they get the chat and its interface together.

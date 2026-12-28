@@ -1,7 +1,6 @@
 """The film's last screen, in the colors of Simple's icon.
 
-It says two things, one after the other, over the icon's stripes: that Simple
-is open source, then where to get it, with the address in the widest stripe.
+One card for both open source projects.
 """
 import subprocess
 
@@ -27,7 +26,7 @@ def top(name, title, under, work):
                 small, "-geometry", f"+{LEFT}+390", "-composite")
 
 
-def layers(opens, available, work):
+def layers(opens, work):
     """The pictures, when each comes in, and whether it slides in."""
     code = look.text(CODE, 48, work / "code.png", look.BOLD, -0.02, look.CREAM)
     site = look.text(SITE, 88, work / "site.png", look.HEAVY, -0.03, look.BLUE)
@@ -37,10 +36,9 @@ def layers(opens, available, work):
                for i, (color, (y, high)) in enumerate(zip(look.STRIPES, STRIPES))]
     return [
         (draw(work / "blue.png", look.BLUE), opens, False),
-        (top("open", "Open source", "Read it, change it, make it yours. MIT license.", work), opens + 0.15, False),
+        (top("open", "Open source", "Simple and Moonframe are available today.", work), opens + 0.15, False),
         *stripes,
         (draw(work / "code-line.png", "none", code, "-geometry", f"+{LEFT}+940", "-composite"), opens + 1.1, False),
-        (top("available", "Available today", "On the Moonframe website.", work), available, False),
         (draw(work / "site-line.png", "none", "-gravity", "West",
-              site, "-geometry", f"+{LEFT - 4}{y + high // 2 - 540:+}", "-composite"), available + 0.4, False),
+              site, "-geometry", f"+{LEFT - 4}{y + high // 2 - 540:+}", "-composite"), opens + 0.8, False),
     ]
