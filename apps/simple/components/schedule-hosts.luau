@@ -123,7 +123,8 @@ local function installing(host: Host): Element
 		shrink = false, gap = "large",
 		heading(`Installing on {host.name}`, "It goes on in the background while Simple is open."),
 		ui.column { class = "schedule-hosts-card", shrink = false, table.unpack(steps) },
-		ui.row { shrink = false, ui.spacer(), ui.button { "Stop", variant = "outline", msg = ask("stop", host) } },
+		-- Too late once the copy is whole: it takes a moment from there.
+		at <= 3 and ui.row { shrink = false, ui.spacer(), ui.button { "Stop", variant = "outline", msg = ask("stop", host) } },
 	}
 end
 
@@ -142,6 +143,8 @@ local function row(host: Host, first: boolean, removing: boolean): Element
 	local actions: Element
 	if host.state == "looking" then
 		actions = loading { text = "Connecting…" }
+	elseif host.state == "stopping" then
+		actions = loading { text = "Stopping…" }
 	elseif host.state == "removing" then
 		actions = loading { text = "Removing…" }
 	elseif removing then

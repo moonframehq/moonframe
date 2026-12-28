@@ -112,6 +112,9 @@ enum Doing {
     Removing,
     /// The user reads what would be installed.
     Review(Found),
+    /// The user stopped an install whose copy is on its way. The computer is
+    /// not free before that has ended.
+    Stopping,
     // keep-sorted end
 }
 
@@ -271,7 +274,9 @@ impl Shared {
                 if !reviews {
                     inner.work.remove(&id);
                 }
-                if let Err(why) = result {
+                if let Err(why) = result
+                    && !stop.load(Ordering::Acquire)
+                {
                     inner.errors.insert(id, why);
                 }
             }
@@ -279,35 +284,51 @@ impl Shared {
         });
     }
 
-    /// The user stopped an install, or read enough of its review. A removal
-    /// goes on.
+    /// The user stopped an install, or read enough of its review. Until the
+    /// copy begins nothing is changed anywhere, so the computer is free at
+    /// once. A whole copy is put to use, and a removal goes on.
     fn stop(&self, id: &str) {
         {
             let mut inner = self.lock();
-            let Some(work) = inner.work.get(id) else {
+            let Some(work) = inner.work.get_mut(id) else {
                 return;
             };
-            if matches!(work.doing, Doing::Removing) {
-                return;
+            match work.doing {
+                Doing::Removing
+                | Doing::Stopping
+                | Doing::Installing {
+                    step: Step::Verify | Step::Start,
+                    ..
+                } => return,
+                Doing::Installing {
+                    step: Step::Copy, ..
+                } => {
+                    work.stop.store(true, Ordering::Release);
+                    work.doing = Doing::Stopping;
+                },
+                _ => {
+                    work.stop.store(true, Ordering::Release);
+                    inner.work.remove(id);
+                },
             }
-            work.stop.store(true, Ordering::Release);
-            inner.work.remove(id);
         }
         self.publish();
     }
 
-    /// Changes what is said of the work that `stop` ends, if it still goes on.
-    fn say(&self, id: &str, stop: &AtomicBool, change: impl FnOnce(&mut Doing)) {
+    /// Changes what is said of the work that `stop` ends, if it still goes on;
+    /// whether it does.
+    fn say(&self, id: &str, stop: &AtomicBool, change: impl FnOnce(&mut Doing)) -> bool {
         {
             let mut inner = self.lock();
             if !inner.is_doing(id, stop) {
-                return;
+                return false;
             }
             if let Some(work) = inner.work.get_mut(id) {
                 change(&mut work.doing);
             }
         }
         self.publish();
+        true
     }
 
     fn step(&self, id: &str, stop: &AtomicBool, next: Step) {
@@ -358,26 +379,31 @@ impl Shared {
         program: &Program,
     ) -> Result<(), String> {
         let total = program.bytes.len();
-        self.say(id, stop, |doing| {
+        // From here on the computer is this install's until it ends.
+        let goes_on = self.say(id, stop, |doing| {
             if let Doing::Installing { step, size, .. } = doing {
                 (*step, *size) = (Step::Copy, total);
             }
         });
+        if !goes_on {
+            return Err("stopped".to_owned());
+        }
         // Known here before anything is there, so what is left of an install
         // that was cut off can be found, and removed.
-        let kept = self.keep(id, stop, |_| {})?;
+        let kept = self.keep(id, |_| {})?;
         let fresh = kept.token.is_none();
         let script = scripts::install(&kept.key, target, total, &program.sum, fresh);
         let input = Sending {
             bytes: &program.bytes,
             sent: 0,
             told: 0,
+            stop,
             tell: |now| {
                 self.say(id, stop, |doing| {
                     if let Doing::Installing { sent, .. } = doing {
                         *sent = now;
                     }
-                })
+                });
             },
         };
         let mut heard = Heard::default();
@@ -386,16 +412,19 @@ impl Shared {
             line: Vec::new(),
             step: |next| self.step(id, stop, next),
         };
-        let result = machine.exchange(&script, input, output, limits(), stop);
+        // Stopping ends what is sent, not the script: cut short it changes
+        // nothing there, and once it has it all it must be heard to the end.
+        let never = AtomicBool::new(false);
+        let result = machine.exchange(&script, input, output, limits(), &never);
         // Said before the service starts: it is kept even if that then fails.
         if let Some(token) = heard.token.take() {
-            self.keep(id, stop, |kept| kept.token = Some(token))?;
+            self.keep(id, |kept| kept.token = Some(token))?;
         }
         result.map_err(|fault| told(&fault, machine))?;
         if !heard.done {
             return Err(format!("{} gave no answer.", machine.name));
         }
-        self.keep(id, stop, |kept| {
+        self.keep(id, |kept| {
             kept.version = Some(env!("CARGO_PKG_VERSION").to_owned());
             kept.stays = heard.stays;
         })?;
@@ -426,19 +455,10 @@ impl Shared {
         write(&self.file, &inner.kept)
     }
 
-    /// Changes, and saves, what is known to be on computer `id`. What a stopped
-    /// install learned counts as well: it is there all the same.
-    fn keep(
-        &self,
-        id: &str,
-        stop: &AtomicBool,
-        change: impl FnOnce(&mut Installed),
-    ) -> Result<Installed, String> {
+    /// Changes, and saves, what is known to be on computer `id`.
+    fn keep(&self, id: &str, change: impl FnOnce(&mut Installed)) -> Result<Installed, String> {
         let mut inner = self.lock();
         let name = inner.name(id);
-        if stop.load(Ordering::Acquire) && !inner.kept.hosts.contains_key(id) {
-            return Err("stopped".to_owned());
-        }
         let kept = inner
             .kept
             .hosts
@@ -507,6 +527,10 @@ impl Inner {
             },
             Some(Doing::Removing) => {
                 host["state"] = json!("removing");
+                None
+            },
+            Some(Doing::Stopping) => {
+                host["state"] = json!("stopping");
                 None
             },
             Some(Doing::Review(found)) => {
@@ -598,16 +622,21 @@ fn write(file: &Path, kept: &Kept) -> Result<(), String> {
     client::save(file, &text).map_err(|error| failed(error.to_string()))
 }
 
-/// The program on its way, telling now and then how much of it left.
+/// The program on its way, telling now and then how much of it left. It breaks
+/// off once stopped, unless all of it left.
 struct Sending<'a, T> {
     bytes: &'a [u8],
     sent: usize,
     told: usize,
+    stop: &'a AtomicBool,
     tell: T,
 }
 
 impl<T: FnMut(usize)> io::Read for Sending<'_, T> {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if self.sent < self.bytes.len() && self.stop.load(Ordering::Acquire) {
+            return Err(io::Error::other("stopped"));
+        }
         let read = io::Read::read(&mut &self.bytes[self.sent..], into)?;
         self.sent += read;
         let part = (self.bytes.len() / PARTS).max(1);

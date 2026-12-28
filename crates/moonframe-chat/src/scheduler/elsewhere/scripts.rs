@@ -9,7 +9,8 @@
 use {super::program::Target, sheprd_client::shell_quote};
 
 /// The base folder, the program and the service's name, and `stop`, which ends
-/// the service where it runs.
+/// the service where it runs, and the script where that fails: what still runs
+/// is neither replaced nor deleted.
 fn names(key: &str) -> String {
     format!(
         "umask 077
@@ -28,8 +29,19 @@ stop() {{
   if [ \"$system\" = Darwin ]; then
     launchctl bootout \"gui/$(id -u)/$label\" 2>/dev/null
     launchctl bootout \"user/$(id -u)/$label\" 2>/dev/null
+    tries=0
+    while launchctl print \"gui/$(id -u)/$label\" >/dev/null 2>&1 ||
+      launchctl print \"user/$(id -u)/$label\" >/dev/null 2>&1; do
+      if [ $tries -ge 50 ]; then echo 'the scheduler could not be stopped' >&2; exit 1; fi
+      tries=$((tries + 1))
+      sleep 0.2
+    done
   elif [ -f \"$units/$unit\" ]; then
     systemctl --user stop \"$unit\"
+    case \"$(systemctl --user show -p ActiveState --value \"$unit\")\" in
+      inactive|failed) ;;
+      *) echo 'the scheduler could not be stopped' >&2; exit 1 ;;
+    esac
   fi
 }}
 "

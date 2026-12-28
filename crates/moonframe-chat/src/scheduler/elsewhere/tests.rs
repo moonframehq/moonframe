@@ -28,7 +28,10 @@ impl Box {
             app: tempfile::tempdir().unwrap(),
         };
         it.program("uname", "[ \"$1\" = -s ] && echo Linux || echo x86_64");
-        it.program("systemctl", "echo \"$*\" >>\"$HOME/services\"");
+        it.program(
+            "systemctl",
+            "[ \"$2\" != show ] || { echo inactive; exit; }; echo \"$*\" >>\"$HOME/services\"",
+        );
         it.program("loginctl", "[ \"$1\" != show-user ] || echo yes");
         it
     }
@@ -242,7 +245,7 @@ fn a_service_that_does_not_start_can_be_tried_again_or_removed() {
     let there = Box::new();
     there.program(
         "systemctl",
-        "[ \"$2\" != restart ] || { echo 'no such luck' >&2; exit 1; }",
+        "[ \"$2\" != show ] || echo inactive; [ \"$2\" != restart ] || { echo 'no such luck' >&2; exit 1; }",
     );
     let shared = there.shared();
     let program = Program::new(SCHEDULER.as_bytes().to_vec());
@@ -280,6 +283,61 @@ fn a_computer_is_looked_at_before_anything_is_put_there() {
         why.starts_with("There is no scheduler for The box (FreeBSD amd64)"),
         "{why}"
     );
+}
+
+#[test]
+fn a_scheduler_that_cannot_be_stopped_is_not_forgotten() {
+    let there = Box::new();
+    let shared = there.shared();
+    let program = Program::new(SCHEDULER.as_bytes().to_vec());
+    shared.put_there(&there, &program).unwrap();
+    let base = there.base(&kept(&shared));
+    for lost in ["exit 1", "[ \"$2\" != show ] || echo active"] {
+        there.program("systemctl", lost);
+        let stop = shared.working(Doing::Removing);
+        let why = shared.remove("box", &stop).unwrap_err();
+        assert_eq!(why, "The box: the scheduler could not be stopped");
+        assert!(base.join("moonframe-schedulerd").exists());
+        assert!(read(&shared.file).hosts.contains_key("box"));
+    }
+}
+
+#[test]
+fn a_stopped_copy_keeps_the_computer_until_it_has_ended() {
+    let there = Box::new();
+    let shared = Arc::new(there.shared());
+    let copying = |step| Doing::Installing {
+        found: None,
+        step,
+        sent: 0,
+        size: 0,
+    };
+    let stop = shared.working(copying(Step::Copy));
+    shared.stop("box");
+    assert!(stop.load(Ordering::Acquire));
+    assert_eq!(shared.lock().host("box")["state"], "stopping");
+    // Another install does not begin beside it.
+    shared.begin("box".to_owned(), copying(Step::Check), |_, _, _| Ok(()));
+    assert!(shared.lock().is_doing("box", &stop));
+    // What was cut short changed nothing there.
+    let machine = shared.computers.machine("box").unwrap();
+    let program = Program::new(SCHEDULER.as_bytes().to_vec());
+    let put = shared.put("box", &stop, &machine, Target::LinuxIntel, &program);
+    assert!(put.is_err());
+    let base = there.base(&kept(&shared));
+    assert!(!base.join("moonframe-schedulerd").exists() && !base.join("state").exists());
+
+    // Stopped before the copy, it never begins one.
+    shared.lock().work.clear();
+    let stop = shared.working(copying(Step::Download));
+    shared.stop("box");
+    assert!(shared.lock().work.is_empty());
+    let put = shared.put("box", &stop, &machine, Target::LinuxIntel, &program);
+    assert_eq!(put.unwrap_err(), "stopped");
+    // And a whole copy is put to use.
+    let stop = shared.working(copying(Step::Start));
+    shared.stop("box");
+    assert!(!stop.load(Ordering::Acquire));
 }
 
 #[test]
@@ -322,7 +380,7 @@ fn a_mac_runs_it_as_a_launch_agent() {
     // `gui/` takes none: nobody is at its screen.
     there.program(
         "launchctl",
-        "echo \"$*\" >>\"$HOME/services\"\ncase $2 in gui/*) exit 1 ;; esac\n\
+        "[ \"$1\" != print ] || exit 113\necho \"$*\" >>\"$HOME/services\"\ncase $2 in gui/*) exit 1 ;; esac\n\
          [ \"$1\" != bootstrap ] || echo restart >>\"$HOME/services\"",
     );
     let shared = there.shared();
