@@ -246,7 +246,7 @@ impl Loaded {
 }
 
 /// The user's files that say what packages may do.
-const RULES: [&str; 3] = [CAPABILITIES_FILE, REPLACES_FILE, UNASKED_FILE];
+const RULES: &[&str] = &[CAPABILITIES_FILE, REPLACES_FILE, UNASKED_FILE];
 
 /// Whether the user's file `name` is one of [`RULES`].
 fn is_rules(name: &str) -> bool {
@@ -258,7 +258,7 @@ const FOLDERS: [&str; 3] = ["components", "mods", "providers"];
 
 /// What the user's folder holds that runs, or says what may.
 fn own_code(own: &Path) -> Result<Vec<String>, String> {
-    let files = ["main.luau", "style.luau"].into_iter().chain(RULES);
+    let files = ["main.luau", "style.luau"].iter().chain(RULES).copied();
     let mut names: Vec<String> = files
         .filter(|name| own.join(name).exists())
         .map(str::to_owned)
