@@ -3197,6 +3197,10 @@ export type AgentMapProps = {
 	days: number?,
 	-- One group's name: the others are faint.
 	only: string?,
+	-- A search: the sessions with each of the words in their title or project,
+	-- and those `said` names (ids the mod found by what was said in them),
+	-- stay bright and the others are faint. `AgentMapNow.found` lists them.
+	find: { words: string, said: { string }? }?,
 	-- A session's id.
 	selected: string?,
 	playing: boolean?,
@@ -3255,6 +3259,16 @@ export type AgentMapNow = {
 		children: { AgentMapRow },
 		children_count: number,
 		with: { AgentMapRow },
+	}?,
+	-- With `find`: those found by title or project, then the others `said`
+	-- names, newest first and at most 100 each, and how many there are.
+	found: {
+		titled: { AgentMapRow },
+		titled_count: number,
+		said: { AgentMapRow },
+		said_count: number,
+		-- The ids of those counted that are in neither list, which are cut short.
+		unlisted: { string },
 	}?,
 }
 

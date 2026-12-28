@@ -100,6 +100,11 @@ pub(crate) enum Event {
         token: SecretString,
         result: Result<Answer, String>,
     },
+    /// The app's Settings ask how much is kept of an account.
+    Disk {
+        id: String,
+        reply: Sender<Result<Option<u64>, String>>,
+    },
     Fetched {
         sent: Sent,
         asker: Asker,
@@ -617,6 +622,7 @@ impl Accounts {
             match event {
                 // Settings may have stopped waiting.
                 Event::Act { id, act, reply } => drop(reply.send(self.act(host, &id, act))),
+                Event::Disk { id, reply } => drop(reply.send(Ok(self.record.size(&id)))),
                 Event::Listed(reply) => drop(reply.send(self.connected())),
                 Event::Asked {
                     party,
