@@ -154,11 +154,12 @@ end
 -- the user confirms them.
 local function hosts_waiting(id: number, hosts: { string }): any
 	local rows: { any } = {}
-	for _, host in hosts do
+	for at, host in hosts do
 		table.insert(
 			rows,
 			ui.row {
-				key = `waiting-{host}`,
+				-- A host has characters a key may not.
+				key = `waiting-{at}`,
 				class = "env-key",
 				gap = "small",
 				align = "center",
