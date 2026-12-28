@@ -5,6 +5,7 @@
 // keep-sorted start
 mod agents;
 mod connected;
+mod reads;
 mod show;
 mod sign;
 mod work;
@@ -27,15 +28,17 @@ use {
     },
     moonframe_connections::{Act, Added, Connection, shared},
     moonframe_core::{Data, chat_window},
+    moonframe_http_cache::{Cache, Disk},
     moonframe_providers::{
         Handle, Mods, Native, Origin, from_json, mcp::socket::Listening, to_json,
     },
     secrecy::SecretString,
-    serde_json::{Value, json},
+    serde_json::Value,
     std::{
         collections::{BTreeMap, BTreeSet},
+        path::PathBuf,
         sync::{
-            Weak,
+            Arc, Weak,
             mpsc::{Receiver, Sender, channel},
         },
         time::{Duration, Instant},
@@ -54,7 +57,9 @@ pub(crate) const MAX_SHOWN: usize = 20_000;
 
 pub fn native() -> Box<dyn Native> {
     agents::starting(true);
-    Box::new(Accounts::new(network(), None))
+    let mut accounts = Accounts::new(network(), None);
+    accounts.answers_at = Disk::default_root();
+    Box::new(accounts)
 }
 
 /// Who hears an answer.
@@ -99,6 +104,11 @@ pub(crate) enum Event {
         attempt: u64,
         token: SecretString,
         result: Result<Answer, String>,
+    },
+    /// The app's Settings ask how much is kept of an account.
+    Disk {
+        id: String,
+        reply: Sender<Result<Option<u64>, String>>,
     },
     Fetched {
         sent: Sent,
@@ -156,6 +166,9 @@ struct Standing {
 
 pub(crate) struct Accounts {
     fetch: Fetch,
+    /// Where answers to reads are kept, once it starts; `None` keeps none.
+    pub(crate) answers_at: Option<PathBuf>,
+    answers: Option<Arc<Cache>>,
     keep: Option<Box<dyn Keep>>,
     record: Record,
     /// Why the record could not be read; it is then never written over.
@@ -201,6 +214,8 @@ impl Accounts {
         let (sender, events) = channel();
         Self {
             fetch,
+            answers_at: None,
+            answers: None,
             keep,
             record: Record::default(),
             unread: None,
@@ -308,6 +323,9 @@ impl Accounts {
     fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker, clicked: bool) {
         match self.read(party, request) {
             Err(error) => Self::answer(host, asker, Err(error)),
+            Ok((service, call, _)) if request["stored"] == true => {
+                Self::answer(host, asker, self.stored(party, service, &call));
+            },
             Ok((service, call, need)) => {
                 // Held to what it may use at all, as a reading is.
                 let need = if clicked && service.by_click {
@@ -454,6 +472,7 @@ impl Accounts {
             return;
         };
         let token = account.token.clone();
+        let reads = self.reads(service, &call, &token);
         let sent = Sent {
             party: party.to_owned(),
             service,
@@ -462,7 +481,7 @@ impl Accounts {
         };
         *self.busy.entry(party.to_owned()).or_default() += 1;
         self.spawn(host, move |fetch| {
-            let result = fetch(service, &call, &token);
+            let result = reads.make(fetch, service, &call, &token);
             Event::Fetched {
                 sent,
                 asker,
@@ -614,6 +633,7 @@ impl Accounts {
                     let standing = self.standing(service);
                     standing.epoch += 1;
                     standing.expired = true;
+                    self.forget_answers(service);
                 }
                 Err(format!(
                     "{} no longer takes the sign-in; the user has to sign in again",
@@ -623,7 +643,7 @@ impl Accounts {
             // Signed out while it was under way: nothing of it is told.
             Ok(_) if !current => Err("the user signed out".to_owned()),
             Ok(_) if taken => Err("the user took the account back".to_owned()),
-            Ok(Answer { status, body }) => Ok(json!({ "status": status, "body": body })),
+            Ok(answer) => Ok(reads::told(answer)),
             Err(error) => Err(error),
         };
         Self::answer(host, asker, result);
@@ -635,6 +655,7 @@ impl Accounts {
             match event {
                 // Settings may have stopped waiting.
                 Event::Act { id, act, reply } => drop(reply.send(self.act(host, &id, act))),
+                Event::Disk { id, reply } => drop(reply.send(Ok(self.record.size(&id)))),
                 Event::Listed(reply) => drop(reply.send(self.connected())),
                 Event::Asked {
                     party,
@@ -732,6 +753,9 @@ impl Native for Accounts {
             self.keep = Some(Box::new(Secrets(host.clone())));
         }
         self.load();
+        if let Some(at) = self.answers_at.take() {
+            self.open_answers(at);
+        }
         if self.record.secret.is_empty() {
             let mut bytes = [0; 32];
             getrandom::fill(&mut bytes).map_err(|error| format!("no randomness: {error}"))?;

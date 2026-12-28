@@ -8,6 +8,7 @@ use {
         service::{Call, Method, Service},
     },
     moonframe_core::Data,
+    moonframe_http_cache::Known,
     moonframe_providers::Handle,
     secrecy::SecretString,
 };
@@ -84,7 +85,7 @@ impl Accounts {
                 path: service.check.to_owned(),
                 body,
             };
-            let result = fetch(service, &call, &token);
+            let result = fetch(service, &call, &token, &Known::default());
             Event::Checked {
                 service,
                 attempt,
@@ -108,7 +109,9 @@ impl Accounts {
             return;
         };
         let result = match result {
-            Ok(Answer { status: 200, body }) => Ok(service.login(&body)),
+            Ok(Answer {
+                status: 200, body, ..
+            }) => Ok(service.login(&body)),
             Ok(Answer {
                 status: 401 | 403, ..
             }) => Err(format!("{} did not take that token", service.name)),
@@ -160,6 +163,9 @@ impl Accounts {
                 changes.contains(&one.ask)
             });
         }
+        if result.is_ok() {
+            self.forget_answers(service);
+        }
         let standing = self.standing(service);
         match &result {
             Ok(_) => {
@@ -195,6 +201,7 @@ impl Accounts {
             standing.epoch += 1;
             standing.expired = false;
             standing.error = None;
+            self.forget_answers(service);
             self.drop_waiting(host, "the user signed out", |one| {
                 one.service.id == service.id
             });

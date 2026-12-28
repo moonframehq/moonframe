@@ -76,7 +76,8 @@ pub(crate) struct Service {
     pub(crate) origin: &'static str,
     pub(crate) sends: Sends,
     /// The requests it takes: how, and the path, where a `*` stands for one
-    /// name between slashes ([`fits`]).
+    /// name between slashes ([`fits`]), and a `?` at the end lets a query
+    /// follow.
     paths: &'static [(Method, &'static str)],
     /// Where a token is made, and what to say on the way there.
     help: (&'static str, &'static str),
@@ -171,7 +172,26 @@ const GITHUB: Service = Service {
     origin: "https://api.github.com",
     sends: Sends::Bearer,
     paths: &[
+        // keep-sorted start
+        (Method::Get, "/issues?"),
+        (Method::Get, "/repos/*/*/actions/runs?"),
+        (Method::Get, "/repos/*/*/commits/*/check-runs?"),
+        (Method::Get, "/repos/*/*/commits/*?"),
+        (Method::Get, "/repos/*/*/commits?"),
+        (Method::Get, "/repos/*/*/issues/*/comments?"),
+        (Method::Get, "/repos/*/*/issues/*?"),
+        (Method::Get, "/repos/*/*/issues?"),
+        (Method::Get, "/repos/*/*/pulls/*/comments?"),
+        (Method::Get, "/repos/*/*/pulls/*/files?"),
+        (Method::Get, "/repos/*/*/pulls/*/reviews?"),
+        (Method::Get, "/repos/*/*/pulls/*?"),
+        (Method::Get, "/repos/*/*/pulls?"),
+        (Method::Get, "/repos/*/*/releases?"),
+        (Method::Get, "/repos/*/*?"),
+        (Method::Get, "/search/issues?"),
         (Method::Get, "/user"),
+        (Method::Get, "/user/repos?"),
+        // keep-sorted end
         (Method::Post, "/graphql"),
         (Method::Post, "/repos/*/*/issues/*/comments"),
         (Method::Post, "/repos/*/*/pulls/*/reviews"),
@@ -187,7 +207,7 @@ const GITHUB: Service = Service {
     login: |user| user["login"].as_str().map(str::to_owned),
     need: github,
     by_click: false,
-    guide: "GitHub. To read, POST /graphql with body { query, variables }: queries only, with every value in `variables`. `search(type: ISSUE, query: $q, first: 50)` finds pull requests and issues (`is:open is:pr review-requested:@me`). Ask for at most 50, and for `statusCheckRollup`, `mergeable` or `mergeStateStatus` of those found in a second request, by `nodes(ids:)`: together they time out. Each of these asks the user first: PUT /repos/OWNER/NAME/pulls/NUMBER/merge with { sha, merge_method }, where `sha` is the `headRefOid` you read, POST /repos/OWNER/NAME/pulls/NUMBER/reviews with { event, body, commit_id }, where an APPROVE needs that same `headRefOid` as `commit_id`, POST /repos/OWNER/NAME/issues/NUMBER/comments with { body }.",
+    guide: "GitHub. To read a list or one thing, prefer its REST paths by GET, with what they take after a `?`, percent-encoded: they are cheap to ask often, as GitHub sends an answer again only when it changed. /repos/OWNER/NAME/pulls?state=open&per_page=30, /repos/OWNER/NAME/pulls/NUMBER (with `head.sha`, the `headRefOid` below), its /reviews, /files and /comments, /repos/OWNER/NAME/issues, /repos/OWNER/NAME/commits/SHA/check-runs, /repos/OWNER/NAME/actions/runs, /issues (assigned to the user), /user/repos?sort=pushed. At most 30 a page, more with `page=2`: an answer over 1 MB is refused. /search/issues?q= takes 30 a minute and is sent whole each time. For several kinds of thing in one request, POST /graphql with body { query, variables }: queries only, with every value in `variables`. `search(type: ISSUE, query: $q, first: 50)` finds pull requests and issues (`is:open is:pr review-requested:@me`). Ask for at most 50, and for `statusCheckRollup`, `mergeable` or `mergeStateStatus` of those found in a second request, by `nodes(ids:)`: together they time out. Each of these asks the user first: PUT /repos/OWNER/NAME/pulls/NUMBER/merge with { sha, merge_method }, where `sha` is the `headRefOid` you read, POST /repos/OWNER/NAME/pulls/NUMBER/reviews with { event, body, commit_id }, where an APPROVE needs that same `headRefOid` as `commit_id`, POST /repos/OWNER/NAME/issues/NUMBER/comments with { body }.",
 };
 
 /// What a request to GitHub does. A GraphQL mutation names what it changes by
@@ -195,7 +215,7 @@ const GITHUB: Service = Service {
 /// the repository and the number.
 fn github(call: &Call) -> Result<Need, String> {
     let body = call.body.as_ref().unwrap_or(&Value::Null);
-    if call.path == "/user" {
+    if call.method == Method::Get {
         return Ok(Need::Read);
     }
     if call.path == "/graphql" {
@@ -236,6 +256,15 @@ fn github(call: &Call) -> Result<Need, String> {
         ("reviews", _) => format!("review pull request {on}"),
         _ => format!("comment on {on}"),
     }))
+}
+
+/// Whether `query` can go in an address as it is: anything else has to come
+/// percent-encoded.
+fn plain(query: &str) -> bool {
+    query.len() <= 1000
+        && query
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~%=&+:,@/!*".contains(&byte))
 }
 
 /// Whether `path` is one `pattern` stands for. A name holds what an owner's or
@@ -303,10 +332,17 @@ pub(crate) fn find(id: &str) -> Option<&'static Service> {
 impl Service {
     /// What `call` takes, or why it can't be made.
     pub(crate) fn need(&self, call: &Call) -> Result<Need, String> {
-        let known = self
-            .paths
-            .iter()
-            .any(|(method, path)| *method == call.method && fits(path, &call.path));
+        let (path, query) = match call.path.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (call.path.as_str(), None),
+        };
+        let known = self.paths.iter().any(|(method, known)| {
+            let (known, queried) = match known.strip_suffix('?') {
+                Some(known) => (known, true),
+                None => (*known, false),
+            };
+            *method == call.method && (queried || query.is_none()) && fits(known, path)
+        });
         if !known {
             let paths: Vec<String> = self
                 .paths
@@ -314,6 +350,9 @@ impl Service {
                 .map(|(method, path)| format!("{} {path}", method.name()))
                 .collect();
             return Err(format!("{} takes only {}", self.name, paths.join(", ")));
+        }
+        if !query.is_none_or(plain) {
+            return Err("percent-encode what comes after the `?`, and keep it short".to_owned());
         }
         (self.need)(call)
     }
