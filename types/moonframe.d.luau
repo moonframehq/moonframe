@@ -4028,8 +4028,10 @@ export type Appearance = {
 	-- "Default" is the stock look with the stylesheet's colors.
 	light_theme: string,
 	dark_theme: string,
-	-- Every theme, for a picker of the app's own: "Default" first, once for
-	-- light and once for dark, then the rest by name.
+	-- The popular themes, for a picker of the app's own: "Default" first,
+	-- once for light and once for dark, then the user's own, then the rest by
+	-- name. View > Themes has hundreds more, any of which can be set by
+	-- name; the ones picked are always listed here.
 	themes: { ThemeInfo },
 }
 
@@ -6557,6 +6559,15 @@ type UseChatControlsProps = {
 	read agent: string?,
 	read open: string?,
 	read compact: boolean?,
+}
+type UseChatCopyProps = {
+	read text: string?,
+	read key: string?,
+	read mine: boolean?,
+	read pending: boolean?,
+	read copied: boolean?,
+	read to: string?,
+	read [number]: any,
 }
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
@@ -9890,6 +9901,7 @@ type UseProps = {
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
+	["chat-copy"]: UseChatCopyProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,
