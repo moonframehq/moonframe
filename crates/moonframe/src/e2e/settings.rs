@@ -56,6 +56,28 @@ impl Service for Unread {
     }
 }
 
+/// A service with nothing added, which finds some in other apps.
+struct Fresh(Arc<AtomicBool>);
+
+impl Service for Fresh {
+    fn connections(&self) -> Result<Vec<Connection>, String> {
+        let mut mail = Connection::new("mail", "mail", "Mail");
+        if self.0.load(Ordering::Acquire) {
+            mail.state = State::Connected;
+        }
+        Ok(vec![mail])
+    }
+
+    fn act(&self, _: &str, act: Act) -> Result<(), String> {
+        self.0.store(act == Act::Connect, Ordering::Release);
+        Ok(())
+    }
+
+    fn importable(&self) -> bool {
+        true
+    }
+}
+
 impl Server {
     fn asked(&self) -> Vec<(String, Act)> {
         self.asked.lock().unwrap().clone()
@@ -190,6 +212,33 @@ fn a_service_that_cannot_be_read_is_not_shown_as_nothing_connected(cx: &mut Test
         cx.debug_bounds("service-problem").is_some()
     });
     assert!(cx.debug_bounds("connections-unread").is_some());
+    assert!(cx.debug_bounds("connections-empty").is_none());
+}
+
+#[gpui_kit::test]
+fn examples_show_until_something_is_connected(cx: &mut TestAppContext) {
+    let connections = Connections::default();
+    let _added = connections.add("fresh", Fresh(Arc::default()));
+    let (_dir, mut cx) = open(cx, connections);
+    let cx = &mut cx;
+    // Importing leads to Add as well, which has what was found.
+    click(cx, "import-connections");
+    click(cx, "add-back");
+    click(cx, "add-connection");
+    click(cx, "offered-0");
+    until(cx, "adding it", |cx| cx.debug_bounds("offered-0").is_none());
+    answered(cx);
+    click(cx, "add-back");
+    until(cx, "the list", |cx| {
+        cx.debug_bounds("connection-0").is_some()
+    });
+    assert!(cx.debug_bounds("connections-empty").is_none());
+    // And again once the last one is gone.
+    click(cx, "disconnect");
+    click(cx, "disconnect-yes");
+    until(cx, "the examples", |cx| {
+        cx.debug_bounds("connections-empty").is_some()
+    });
 }
 
 #[gpui_kit::test]
