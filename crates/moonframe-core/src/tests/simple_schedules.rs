@@ -16,7 +16,13 @@ fn simple(user: &Path) -> Workspace {
     };
     let packages = [root.join("examples/projects")];
     let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
-    Workspace::open(roots, false)
+    let mut ws = Workspace::open(roots, false);
+    // The page has no schedules on Windows, where these run too.
+    ws.set_window(crate::WindowState {
+        platform: crate::Platform::Macos,
+        ..Default::default()
+    });
+    ws
 }
 
 /// What the chat provider tells the page, with `reviews` to decide.
