@@ -38,8 +38,8 @@ const EXAMPLES: [Example; 3] = [
     Example {
         title: "Linear",
         about: "Tools for your issues and projects",
-        icon: "globe",
-        color: "#8b5cf6",
+        icon: "square-kanban",
+        color: "#5e6ad2",
         who: ("Every chat", "icons/globe.svg"),
         opacity: 0.22,
     },

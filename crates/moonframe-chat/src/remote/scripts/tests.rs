@@ -5,11 +5,11 @@ use {
 
 /// Runs `script` as the other computer would, with `home` as its home.
 fn run(home: &Path, script: &str) -> (Option<i32>, String) {
-    run_in(home, "/usr/bin:/bin", script)
+    run_with("/usr/bin:/bin", home, script)
 }
 
-/// `run`, with the programs of `path` alone.
-fn run_in(home: &Path, path: &str, script: &str) -> (Option<i32>, String) {
+/// The same, with only the programs in the folders of `path`.
+fn run_with(path: &str, home: &Path, script: &str) -> (Option<i32>, String) {
     let output = Command::new("/bin/sh")
         .args(["-c", script])
         .env_clear()
@@ -70,18 +70,18 @@ fn a_computer_without_the_program_says_so() {
         asks: true,
         tools: false,
     });
-    // One may be installed for all users of the computer the test runs on: a
-    // package's is on the usual path, which is left out, an app's is not.
-    let path = home.path().join("bin");
-    let path = path.to_str().unwrap();
+    // One may be installed for all users of the computer the test runs on.
     let installed = ["Sheprd", "Herdr"]
         .iter()
         .any(|app| Path::new(&format!("/Applications/{app}.app/Contents/MacOS")).is_dir());
     if installed {
         return;
     }
+    // Nor from a package, in `/usr/bin`: no programs at all.
+    let none = tempfile::tempdir().unwrap();
+    let path = none.path().to_str().unwrap();
     for script in [probe(), agents(), multiplex(), start] {
-        assert_eq!(run_in(home.path(), path, &script).0, Some(NO_PROGRAM));
+        assert_eq!(run_with(path, home.path(), &script).0, Some(NO_PROGRAM));
     }
     assert!(
         !home.path().join(".local").exists(),

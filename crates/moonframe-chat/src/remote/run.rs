@@ -39,9 +39,9 @@ fn script(place: &Place, command: &str, limit: u64) -> String {
     // `timeout` is not on every computer, so a watchdog of its own. It runs
     // in a process group of its own, so that all it starts ends with it:
     // `setsid` where there is one, else the shell's job control. What it
-    // prints goes through `tail`, which keeps the end of it and no more.
-    // `cat` is what reads the named pipe: the `tail` of Rust's coreutils opens
-    // its input again, and would wait for ever once the command is done.
+    // prints goes through `tail`, which keeps the end of it and no more, and
+    // `cat` before it: the `tail` of uutils (Ubuntu's) opens a named pipe
+    // again, and waits for good once the command has ended.
     format!(
         "{lines}cd \"$dir\" || exit 1
 tmp=$(mktemp -d) || exit 1

@@ -356,8 +356,8 @@ def tell():
 try:
     tell()
 except Exception as error:
-    # The last copy stays: half an answer is not kept.
+    # The last copy stays: half an answer is not kept. Left at once, as Python
+    # 3.12 and later end with a complaint about `out`, which would be the last
+    # line and so taken for the reason.
     print("its chats could not be read: " + str(error), file=sys.stderr, flush=True)
-    # At once: Python 3.14 says more of its own as it lets go of `out`, and the
-    # last line is the one shown.
     os._exit(1)
