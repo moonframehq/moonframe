@@ -81,7 +81,7 @@ pub fn summary(board: &Board, group: Group, from: i64, at: i64, only: Option<&st
     out
 }
 
-fn newest(mut rows: Vec<Row>, most: usize) -> Vec<Row> {
+pub(crate) fn newest(mut rows: Vec<Row>, most: usize) -> Vec<Row> {
     let order = |row: &Row| (row.stand.since, row.agent);
     if rows.len() > most {
         rows.select_nth_unstable_by_key(most, order);

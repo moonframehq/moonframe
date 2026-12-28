@@ -60,6 +60,8 @@ type State = {
 	-- Started chats, newest first.
 	chats: { Chat },
 	history: boolean,
+	-- How often ⌘F was pressed over an app.
+	finds: number?,
 	-- The place Earlier Chats opens on, when not the usual one.
 	place: string?,
 	-- The first favorites, offered over a new chat.
@@ -463,6 +465,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 		end
 		return state, open_history(state, "examples")
 	elseif msg == "find" then
+		if state.app then
+			-- An app is guarded, so it is told by a topic.
+			state.finds = (state.finds or 0) + 1
+			return state, { { to = "topic:simple/find", msg = { app = state.app, n = state.finds } } }
+		end
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = "find" } } else nil
 	elseif msg == "learn-myself" then
 		return state, { { to = "learn-chats#learn", msg = "open" } }

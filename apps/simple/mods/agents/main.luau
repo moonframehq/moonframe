@@ -4,21 +4,32 @@
 -- beside it, out of the few rows the map tells as its playhead moves
 -- (`AgentMapNow`).
 --
+-- A search finds sessions by title and project in the map itself, and by what
+-- was said in them through `provider:past`, as `chats-window` does; the map
+-- keeps those bright.
+--
 -- `provider:runs` reads the logs, once the map is on screen and asks (`look`).
 -- The board and the rows stay out of the state, which is saved to disk: they
 -- hold titles, and are read again anyway.
 
+local agents_found = use "agents-found"
+local chats_data = use "chats-data"
 local empty_state = use "empty-state"
 local icon_button = use "icon-button"
 local menu = use "menu"
 local progress = use "progress"
+local search_field = use "search-field"
 local segmented = use "segmented"
+
+local chats: any = chats_data {}
 
 local DAYS = 7
 -- Under these widths of the window the lists beside the map give it their room.
 local BOTH, ONE = 1080, 760
 -- How many times faster it plays: a click on the button goes to the next.
 local SPEEDS = { 1, 2, 5, 10 }
+-- The fewest letters looked for, and the most older chats listed.
+local SHORT, OLDER = 2, 100
 
 -- A video of the days shown, for as long as the note about it is there.
 type Film = {
@@ -40,6 +51,10 @@ type State = {
 	days: number,
 	only: string?,
 	selected: string?,
+	-- While it searches: the one picked shows up close, instead of the list.
+	open: boolean?,
+	-- The search field takes the keyboard as this turns true.
+	focus: boolean?,
 	playing: boolean,
 	-- One of `SPEEDS`.
 	speed: number,
@@ -58,6 +73,37 @@ type State = {
 
 local board: any = nil
 local now: AgentMapNow? = nil
+
+-- What is searched for and found. Not in the state either: it holds what was
+-- said in chats.
+type Search = {
+	words: string,
+	-- Numbers the questions, so an answer to an older one is dropped.
+	seq: number,
+	-- The sessions the words were said in, as the map calls them, and what was
+	-- said around them.
+	ids: { string },
+	said: { [string]: any },
+	-- Chats older than the days shown, once asked for.
+	older: { any }?,
+	looking: boolean,
+	looked: number,
+	total: number,
+	-- What was said in the one that is open.
+	page: any,
+	reading: boolean?,
+	problem: string?,
+}
+
+local function blank(words: string, seq: number): Search
+	return { words = words, seq = seq, ids = {}, said = {}, looking = false, looked = 0, total = 0 }
+end
+
+local search: Search = blank("", 0)
+
+local function searching(): boolean
+	return (utf8.len(search.words) or 0) >= SHORT
+end
 
 local function spent(seconds: number): string
 	if seconds < 60 then return "<1m" end
@@ -152,13 +198,241 @@ local function past(id: string): (string?, string?)
 	return string.match(id, "^past:([^:]+):(.+)$")
 end
 
+-- Looks for the words in what was said in the days shown, or in every chat.
+local function look_for(state: State, everywhere: boolean?): { any }
+	search.seq += 1
+	search.looking, search.looked, search.total, search.problem = true, 0, 0, nil
+	return { { to = "provider:past", msg = {
+		find = true, words = search.words, id = `{if everywhere then "older" else "found"}:{search.seq}`,
+		-- By the calendar, where the map goes back by the hour.
+		days = if everywhere then nil else state.days + 1,
+	} } }
+end
+
+local function stop_looking(): { any }
+	local was = search.looking
+	search.looking = false
+	return if was then { { to = "provider:past", msg = { stop = true } } } else {}
+end
+
+local function look_again(state: State, words: string): { any }
+	local before = searching()
+	local stopped = stop_looking()
+	search = blank(words, search.seq + 1)
+	state.told += 1
+	if before or searching() then
+		state.selected, state.open = nil, false
+	end
+	return if searching() then look_for(state) else stopped
+end
+
+-- Reads where the words were said in the session `id`, if that can be.
+local function read(id: string): { any }
+	search.page, search.reading = nil, false
+	local app, session = past(id)
+	if not (searching() and app) then
+		return {}
+	end
+	search.reading = true
+	return { { to = "provider:past", msg = { read = { app = app, session = session }, words = search.words, id = `read:{id}` } } }
+end
+
+-- An answer of `provider:past`; nil when it is to nothing asked here.
+local function answered(state: State, msg: any): { any }?
+	local kind, rest = string.match(msg.reply, "^(%a+):(.+)$")
+	if kind == "read" then
+		if state.open and state.selected == rest then
+			search.reading = false
+			search.page = if msg.ok then { messages = msg.messages or {} } else nil
+			state.told += 1
+		end
+		return {}
+	elseif kind ~= "found" and kind ~= "older" then
+		return nil
+	elseif tonumber(rest) ~= search.seq then
+		return {}
+	end
+	state.told += 1
+	if not msg.ok then
+		search.looking, search.problem = false, msg.error or "The search did not work."
+		return {}
+	end
+	search.looked, search.total = msg.looked or 0, msg.total or 0
+	search.looking = not msg.done
+	local ids = table.clone(search.ids)
+	for _, row in msg.rows or {} do
+		-- What was copied from another computer is another session here.
+		if row.computer then continue end
+		local id = `past:{row.app}:{row.session}`
+		if kind == "found" then
+			-- The map leaves out the start for what can't be carried on.
+			table.insert(ids, id)
+			table.insert(ids, `{row.app}:{row.session}`)
+		elseif search.older and #search.older < OLDER then
+			table.insert(search.older, { id = id, title = row.title, project = row.project, app = row.name, when = chats.when(row.at, msg.today), can = not row.gone })
+		end
+		if row.found then
+			local said = { before = row.before, found = row.found, after = row.after }
+			search.said[id], search.said[`{row.app}:{row.session}`] = said, said
+		end
+	end
+	-- Another table, so the map is told.
+	search.ids = ids
+	return if search.older and #search.older >= OLDER then stop_looking() else {}
+end
+
+-- The rows of the search as they are listed, and those not on the map.
+local function results(told: AgentMapNow): ({ any }, { any })
+	local shown: { [string]: boolean } = {}
+	local groups: { any } = {}
+	local found = told.found
+	local function group(title: string, rows: { AgentMapRow }, count: number)
+		local list: { any } = {}
+		for _, row in rows do
+			shown[row.id] = true
+			table.insert(list, {
+				id = row.id, title = row.title, project = row.project, host = row.host, color = row.color, can = past(row.id) ~= nil,
+				when = if row.working then `working for {spent(row.since)}` else `{spent(row.since)} ago`,
+			})
+		end
+		table.insert(groups, { title = title, rows = list, count = count })
+	end
+	if found then
+		group("In titles and projects", found.titled, found.titled_count)
+		group("In what was said", found.said, found.said_count)
+	end
+	local older: { any } = {}
+	for _, row in search.older or {} do
+		if not shown[row.id] then
+			table.insert(older, row)
+		end
+	end
+	table.insert(groups, { title = "Older chats", rows = older, count = #older })
+	return groups, older
+end
+
+local function step(state: State, by: number)
+	local ids: { string } = {}
+	if now then
+		for _, group in (results(now)) do
+			for _, row in group.rows do
+				table.insert(ids, row.id)
+			end
+		end
+	end
+	local at = (state.selected and table.find(ids, state.selected)) or (if by > 0 then 0 else 2)
+	state.selected, state.open = ids[math.clamp(at + by, 1, math.max(#ids, 1))], false
+end
+
+local function carry_on(id: string): { any }
+	-- The provider asks the shell, which opens it as a chat of its own.
+	local app, session = past(id)
+	return { { to = "provider:past", msg = { carry_on = { app = app, session = session } } } }
+end
+
+-- What `msg` does to the search, and what to send; nil when it is not about it.
+local function searched(state: State, msg: any): { any }?
+	if msg.query then
+		local words = msg.value or ""
+		return if words == search.words then {} else look_again(state, words)
+	elseif msg.open then
+		state.selected, state.open = msg.open, true
+		return read(msg.open)
+	elseif msg.selected and searching() then
+		-- A bubble, or one of those listed with the open one.
+		state.selected, state.open = msg.selected, true
+		return read(msg.selected)
+	elseif msg.back then
+		state.open = false
+	elseif msg.older then
+		search.older = {}
+		state.told += 1
+		return look_for(state, true)
+	elseif type(msg.reply) == "string" then
+		return answered(state, msg)
+	elseif msg.topic == "simple/find" then
+		-- ⌘F, which the shell hears.
+		state.focus = state.focus or msg.value.app == "agents"
+	elseif msg.find == "left" then
+		state.focus = false
+	elseif msg.find == "clear" then
+		if state.open and searching() then
+			state.open = false
+			return {}
+		end
+		return look_again(state, "")
+	elseif not msg.find or not searching() then
+		return if msg.find then {} else nil
+	elseif msg.find == "go" and state.selected then
+		if past(state.selected) then
+			return carry_on(state.selected)
+		end
+		state.open = true
+	else
+		step(state, if msg.find == "up" then -1 else 1)
+	end
+	return {}
+end
+
+local function found_list(state: State, told: AgentMapNow): { Element }
+	local groups = results(told)
+	local none = true
+	for _, group in groups do
+		none = none and #group.rows == 0
+	end
+	local rows: { Element } = {
+		agents_found { groups = groups, words = search.words, said = search.said, selected = state.selected, hosts = state.hosts > 1 },
+	}
+	if search.problem then
+		table.insert(rows, ui.row { class = "agents-heading", shrink = false, ui.text { search.problem, size = "small", tone = "danger", wrap = true } })
+	elseif search.looking then
+		table.insert(rows, ui.row { class = "agents-heading", shrink = false, small(if search.total > 0 then `Looking in what was said: {search.looked} of {search.total}` else "Looking in what was said…") })
+	elseif none then
+		table.insert(rows, ui.row { class = "agents-heading", shrink = false, small(if search.older then "No chat has these words." else `Nothing in {if state.days == 1 then "this day" else `these {state.days} days`}.`) })
+	end
+	if not search.older and not search.looking then
+		table.insert(rows, ui.row { class = "agents-heading", shrink = false, ui.button { "Search Older Chats", small = true, variant = "ghost", icon = "history", msg = { older = true } } })
+	end
+	return rows
+end
+
+-- What was said around the words in the open one.
+local function said_there(name: string): Element?
+	if search.page then
+		return agents_found { page = search.page, name = name }
+	end
+	return if search.reading then ui.row { class = "agents-heading", shrink = false, small "Reading the chat…" } else nil
+end
+
+-- An older chat, which the map knows nothing of.
+local function older_detail(row: any): { Element }
+	local rows: { Element } = {
+		ui.row {
+			class = "agents-heading", shrink = false, align = "center",
+			icon_button { icon = "arrow-left", size = "small", tooltip = "All results", msg = { back = true } },
+			small(row.when),
+		},
+		ui.column {
+			class = "agents-detail", shrink = false,
+			ui.text { row.title, weight = "semibold", wrap = true },
+			small(`{row.project} · {row.app}`),
+			if row.can then ui.row { ui.button { "Carry On Here", small = true, variant = "outline", icon = "message-square", tooltip = "Go on with it as a chat in Simple", msg = { carry_on = row.id } } } else small "Its folder is gone",
+		},
+	}
+	local excerpt = said_there(row.app)
+	if excerpt then
+		table.insert(rows, excerpt)
+	end
+	return rows
+end
+
 local function detail(state: State, told: any): { Element }
 	local row = told.row
 	local app = past(row.id)
 	local rows: { Element } = {
 		ui.row {
 			class = "agents-heading", shrink = false, align = "center",
-			icon_button { icon = "arrow-left", size = "small", tooltip = "All sessions", msg = { selected = false } },
+			icon_button { icon = "arrow-left", size = "small", tooltip = if searching() then "All results" else "All sessions", msg = if searching() then { back = true } else { selected = false } },
 			small(if row.working then `Working for {spent(row.since)}` else `Idle for {spent(row.since)}`, if row.working then "accent" else nil),
 		},
 		ui.column {
@@ -169,12 +443,51 @@ local function detail(state: State, told: any): { Element }
 			app and ui.row { ui.button { "Carry On Here", small = true, variant = "outline", icon = "message-square", tooltip = "Go on with it as a chat in Simple", msg = { carry_on = row.id } } },
 		},
 	}
+	local excerpt = searching() and said_there(row.app)
+	if excerpt then
+		table.insert(rows, excerpt)
+	end
 	if told.parent then
 		add(rows, "Started by", { told.parent })
 	end
 	add(rows, "Started", told.children, told.children_count)
 	add(rows, "Wrote with", told.with)
 	return rows
+end
+
+-- What is beside the map: the search, and under it what it found, one session
+-- up close, or what worked lately.
+local function beside(state: State, told: AgentMapNow): Element
+	local rows: { Element }? = nil
+	if searching() then
+		local one = told.detail
+		if state.open and one and one.row.id == state.selected then
+			rows = detail(state, one)
+		elseif state.open then
+			for _, row in search.older or {} do
+				rows = if row.id == state.selected then older_detail(row) else rows
+			end
+		end
+		rows = rows or found_list(state, told)
+	end
+	return ui.column {
+		width = 290, shrink = false, gap = "none",
+		ui.row {
+			class = "agents-search", shrink = false,
+			search_field {
+				id = "search", value = search.words, placeholder = "Search sessions", icon = true, grow = true,
+				shortcut = if search.words == "" then "secondary-f" else nil, focus = state.focus == true,
+				change = { query = true }, submit = { find = "go" }, cancel = { find = "clear" },
+				previous = { find = "up" }, next = { find = "down" }, blur = { find = "left" },
+			},
+		},
+		ui.column {
+			class = "agents-side", grow = true, scroll = true, gap = "none",
+			-- The arrows keep the one picked in sight.
+			scroll_to = if searching() and not state.open and state.selected then chats.key_of(state.selected) else nil,
+			table.unpack(rows or (if told.detail then detail(state, told.detail) else lists(told))),
+		},
+	}
 end
 
 -- The one after `speed`, and the first after the last.
@@ -287,6 +600,7 @@ return mod {
 	region = "activity",
 	tab = { title = "Agents", icon = "waypoints" },
 	guarded = true,
+	subscribe = { "simple/find" },
 	styles = {
 		[".agents-bar"] = { padding = { 8, 12 }, gap = 8, border = "bottom", border_color = "border" },
 		[".agents-clock"] = { width = 88 },
@@ -295,6 +609,7 @@ return mod {
 		[".agents-share-menu"] = { padding = 0, radius = 10 },
 		[".agents-note"] = { padding = { 8, 12 } },
 		[".agents-side"] = { padding = 8 },
+		[".agents-search"] = { padding = { 10, 12, 2, 12 } },
 		[".agents-heading"] = { padding = { 8, 8, 4, 8 }, gap = 6 },
 		[".agents-row"] = { padding = { 6, 8 }, gap = 8, radius = 8 },
 		[".agents-row:hover"] = { background = "list-hover" },
@@ -323,7 +638,7 @@ return mod {
 		if type(msg) ~= "table" then
 			return nil, nil
 		end
-		local sent = filmed(state, msg)
+		local sent = filmed(state, msg) or searched(state, msg)
 		if sent then
 			return state, sent
 		elseif msg.now then
@@ -345,6 +660,9 @@ return mod {
 			state.group, state.only = msg.group, nil
 		elseif msg.days then
 			state.days = tonumber(msg.days) or 2
+			if searching() then
+				return state, look_again(state, search.words)
+			end
 		elseif msg.only ~= nil then
 			state.only = msg.only or nil
 		elseif msg.selected ~= nil then
@@ -358,9 +676,7 @@ return mod {
 			camera.seq = ((state.camera and state.camera.seq) or 0) + 1
 			state.camera = camera
 		elseif msg.carry_on then
-			-- The provider asks the shell, which opens it as a chat of its own.
-			local app, id = past(msg.carry_on)
-			return state, { { to = "provider:past", msg = { carry_on = { app = app, session = id } } } }
+			return state, carry_on(msg.carry_on)
 		elseif msg.error then
 			state.error = msg.error
 		end
@@ -390,14 +706,12 @@ return mod {
 					not state.loaded and not state.error and ui.row { class = "agents-note", shrink = false, small "Reading what your agents did…" },
 					ui.agent_map {
 						id = "map", data = board, group = state.group, days = state.days, only = state.only,
+						find = if searching() then { words = search.words, said = search.ids } else nil,
 						selected = state.selected, playing = state.playing, speed = state.speed, camera = state.camera, stale = state.stale,
 						film = asked(state.film),
 					},
 				},
-				told and width >= ONE and ui.column {
-					class = "agents-side", width = 270, shrink = false, scroll = true, gap = "none",
-					table.unpack(if told.detail then detail(state, told.detail) else lists(told)),
-				},
+				told and (width >= ONE or state.focus or searching()) and beside(state, told),
 			},
 		}
 	end,
