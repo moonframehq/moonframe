@@ -15,7 +15,8 @@ use {
     },
 };
 
-const FILE: &str = "plugin-tools.toml";
+/// The file they are kept in.
+pub const UNASKED_FILE: &str = "plugin-tools.toml";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,7 +27,7 @@ struct Kept {
 
 /// The ids kept in `own`.
 pub(super) fn read(own: &Path) -> Result<BTreeSet<String>, String> {
-    let path = own.join(FILE);
+    let path = own.join(UNASKED_FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(BTreeSet::new()),
@@ -58,7 +59,10 @@ pub(super) fn set(own: &Path, id: &str, unasked: bool) -> Result<(), String> {
     }
     let text = toml::to_string(&Kept { unasked: kept }).map_err(|error| error.to_string())?;
     let body = format!("# Written by the Plugins window.\n\n{text}");
-    let (path, temp) = (own.join(FILE), own.join(format!(".{FILE}.tmp")));
+    let (path, temp) = (
+        own.join(UNASKED_FILE),
+        own.join(format!(".{UNASKED_FILE}.tmp")),
+    );
     fs::create_dir_all(own)
         .and_then(|()| fs::write(&temp, body))
         .and_then(|()| fs::rename(&temp, &path))
@@ -152,7 +156,7 @@ mod tests {
         packages::link(&own, brain.to_str().unwrap(), &|_| Ok(())).unwrap();
         plugins::set_unasked(&own, "local/brain", true).unwrap();
         // The file can be read, not written.
-        let temp = own.join(format!(".{FILE}.tmp"));
+        let temp = own.join(format!(".{UNASKED_FILE}.tmp"));
         fs::create_dir(&temp).unwrap();
         assert!(plugins::remove(&own, "local/brain").is_err());
         assert!(
@@ -169,7 +173,7 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_lets_nothing_through() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(FILE), "unasked = 'local/brain'").unwrap();
+        fs::write(dir.path().join(UNASKED_FILE), "unasked = 'local/brain'").unwrap();
         assert!(read_or_none(dir.path()).is_empty());
         // Nor is it written over.
         assert!(set(dir.path(), "local/brain", true).is_err());

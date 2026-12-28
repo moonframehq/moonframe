@@ -2,13 +2,13 @@
 //! do. Kept apart by package, so turning one on can be told from more.
 
 use {
-    super::super::{FILE as LIST_FILE, replaced::REPLACES_FILE},
+    super::super::{FILE as LIST_FILE, replaced::REPLACES_FILE, unasked::UNASKED_FILE},
     moonframe_providers::CAPABILITIES_FILE,
     std::{collections::BTreeMap, fs, io::ErrorKind, path::Path},
 };
 
 /// The files read.
-pub(super) const FILES: [&str; 3] = [LIST_FILE, REPLACES_FILE, CAPABILITIES_FILE];
+pub(super) const FILES: &[&str] = &[LIST_FILE, REPLACES_FILE, CAPABILITIES_FILE, UNASKED_FILE];
 
 /// Each file's lines, by the package id or place they are about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,6 +47,11 @@ impl Rules {
             },
             toml::Value::Array(all) => {
                 for value in all {
+                    // The ids of plugins.
+                    if let (UNASKED_FILE, Some(id)) = (file, value.as_str()) {
+                        add(id, &value);
+                        continue;
+                    }
                     let folder = value.get("folder").and_then(toml::Value::as_str);
                     add(folder.unwrap_or_default(), &value);
                 }
@@ -56,9 +61,13 @@ impl Rules {
     }
 
     /// Whether all that differs from `before` is about the package `id`, in
-    /// `place`.
+    /// `place`. Its tools going unasked never is: only the user says so.
     pub(super) fn only(&self, id: &str, place: &str, before: &Self) -> bool {
-        let its = |(file, about): &(&str, String)| {
+        let its = |name: &(&str, String)| {
+            let (file, about) = name;
+            if *file == UNASKED_FILE {
+                return about == id && !self.0.contains_key(name);
+            }
             if *file == LIST_FILE {
                 return about == id;
             }
@@ -94,5 +103,24 @@ mod tests {
         assert!(!only(read("", &may("packages/bundled/ab"))));
         let both = may("packages/bundled/a") + &may("/elsewhere");
         assert!(!only(read(&list("bundled/a"), &both)));
+    }
+
+    #[test]
+    fn turning_one_on_never_lets_its_tools_go_unasked() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |ids: &str| {
+            let text = format!("unasked = [{ids}]");
+            fs::write(dir.path().join(UNASKED_FILE), text).unwrap();
+            Rules::read(dir.path()).unwrap()
+        };
+        let (none, a) = (read(""), read("'local/a'"));
+        let both = read("'local/a', 'local/b'");
+        let only = |now: &Rules, before| now.only("local/a", "packages/local/a", before);
+        assert!(!only(&a, &none));
+        assert!(!only(&both, &a));
+        // It starts over once it is removed; no other does.
+        assert!(only(&none, &a));
+        assert!(!only(&none, &both));
+        assert!(only(&a, &a));
     }
 }
