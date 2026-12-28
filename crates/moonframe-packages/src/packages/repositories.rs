@@ -27,7 +27,7 @@ use {
         cell::RefCell,
         collections::BTreeMap,
         fs,
-        io::ErrorKind,
+        io::{ErrorKind, Write as _},
         path::{Path, PathBuf},
         time::{Duration, SystemTime},
     },
@@ -224,8 +224,8 @@ impl Snapshot {
 
     fn write(&self, kept: &Path) -> Result<(), String> {
         let failed = |error: std::io::Error| format!("{}: {error}", kept.display());
-        let file = tempfile::NamedTempFile::new_in(kept).map_err(failed)?;
-        fs::write(file.path(), format!("{}\n{}", self.commit, self.index)).map_err(failed)?;
+        let mut file = tempfile::NamedTempFile::new_in(kept).map_err(failed)?;
+        write!(file, "{}\n{}", self.commit, self.index).map_err(failed)?;
         file.persist(Self::path(kept))
             .map_err(|error| failed(error.error))?;
         Ok(())

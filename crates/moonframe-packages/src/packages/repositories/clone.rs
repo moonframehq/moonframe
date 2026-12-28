@@ -115,14 +115,17 @@ pub(super) fn tree_of<'a>(
 pub(super) fn checkout(clone: &Path, tree: &str, folder: &Path) -> Result<(), String> {
     let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
     fs::create_dir_all(folder).map_err(failed)?;
-    let folder = folder.canonicalize().map_err(failed)?;
+    // Whole, as git runs elsewhere; not `canonicalize`, whose `\\?\` paths on
+    // Windows git does not take.
+    let folder = std::path::absolute(folder).map_err(failed)?;
+    let dir = std::path::absolute(clone).map_err(failed)?;
     // Of its own, so two installs from one clone don't meet.
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
     let index = scratch.path().join("index");
     git_with(
         clone,
         &[
-            ("GIT_DIR", clone.as_os_str()),
+            ("GIT_DIR", dir.as_os_str()),
             ("GIT_WORK_TREE", folder.as_os_str()),
             ("GIT_INDEX_FILE", index.as_os_str()),
         ],

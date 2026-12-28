@@ -57,15 +57,15 @@ impl Place {
         }
     }
 
-    /// Over a transport, as a plain path is copied whole.
-    fn url(&self) -> String {
-        format!("file://{}", self.repo.display())
-    }
-
     fn add(&self) -> Repository {
-        add(&self.own, &self.cache, &self.url(), Some("simple"))
-            .unwrap()
-            .unwrap()
+        add(
+            &self.own,
+            &self.cache,
+            self.repo.to_str().unwrap(),
+            Some("simple"),
+        )
+        .unwrap()
+        .unwrap()
     }
 
     fn change(&self, file: &str, text: &str) {
@@ -467,20 +467,17 @@ fn a_plugin_is_found_by_its_name_or_its_id() {
     assert_eq!(named(&id), None);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_out_of_a_plugin_is_refused() {
     let place = Place::new();
     let listed = place.add();
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink("../../private-notes.txt", place.repo.join("tally/notes"))
-            .unwrap();
-        place.change("tally/README.md", "Counts more");
-        let again = refresh(&place.own, &place.cache, &listed.id, Some("simple")).unwrap();
-        let refused = place.install(&again.plugins[0], true).unwrap_err();
-        assert!(refused.contains("a link"), "{refused}");
-        assert_eq!(plugins_in(&place.own).unwrap(), []);
-    }
+    std::os::unix::fs::symlink("../../private-notes.txt", place.repo.join("tally/notes")).unwrap();
+    place.change("tally/README.md", "Counts more");
+    let again = refresh(&place.own, &place.cache, &listed.id, Some("simple")).unwrap();
+    let refused = place.install(&again.plugins[0], true).unwrap_err();
+    assert!(refused.contains("a link"), "{refused}");
+    assert_eq!(plugins_in(&place.own).unwrap(), []);
 }
 
 #[test]
