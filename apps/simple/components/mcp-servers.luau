@@ -4,9 +4,9 @@
 -- In. A new chat gets them all; what is picked before its first message goes
 -- with the chat's start, saved before the agent gets that message, and can't
 -- change until the chat is there. Adding one, and turning one off for every
--- chat, is in Settings, Connections; with none there is no plug. The `mcp` provider keeps it all in
--- Sheprd's settings; signing in is Sheprd's, which keeps the credentials
--- (crates/moonframe-mcp-servers).
+-- chat, is in Settings, Connections; with none there is no plug. The `mcp`
+-- provider keeps the list and the sign-ins, Simple's own, and opens the
+-- browser to sign in (crates/moonframe-mcp-servers).
 
 local switch = use "switch"
 
@@ -18,7 +18,7 @@ type Props = {
 	mcp: any?,
 	-- The number of the chat's window, once it started.
 	window: number?,
-	-- It runs on another computer, whose own Sheprd has its servers.
+	-- It runs on another computer, where Simple's servers are not.
 	elsewhere: boolean?,
 	-- The chat's start is on its way with what was picked, so a switch would
 	-- come too late for it and too early for the chat.
@@ -45,7 +45,7 @@ local PROVIDER = "provider:mcp"
 -- What the app's window grows to, at least, for the panel to fit.
 local ROOM = { width = 680, height = 520 }
 
--- As the panel opens: what Sheprd says of each server now, with room for the
+-- As the panel opens: how each server stands now, with room for the
 -- panel (Simple opens as a short launcher).
 local function opened(): { any }
 	return {
@@ -60,8 +60,7 @@ type Tone = "muted" | "warning"
 local STATES: { [string]: { text: string, tone: Tone } } = {
 	ready = { text = "Ready", tone = "muted" },
 	sign_in = { text = "Needs sign-in", tone = "warning" },
-	approval = { text = "Approve in Sheprd", tone = "warning" },
-	unknown = { text = "Sign-in unknown", tone = "muted" },
+	signing_in = { text = "In your browser…", tone = "muted" },
 }
 
 -- Whether this chat gets `server`.
@@ -81,13 +80,17 @@ local function gets(server: any, mcp: any, props: Props, state: State): boolean
 end
 
 local function server_row(index: number, server: any, on: boolean, state: State, starting: boolean): Element
-	local look = STATES[server.state] or STATES.unknown
+	local look = STATES[server.state] or STATES.ready
 	local detail: any
 	if not server.enabled then
 		detail = ui.text { "Off for all chats", size = "small", tone = "muted" }
 	elseif not on then
 		detail = ui.text { "Off here", size = "small", tone = "muted" }
-	elseif server.state == "sign_in" or server.state == "unknown" then
+	elseif server.state == "sign_in" and server.auth ~= "oauth" then
+		detail = ui.button { "Add key", small = true, variant = "outline", msg = "manage" }
+	elseif server.state == "signing_in" then
+		detail = ui.button { "Cancel", small = true, variant = "ghost", tooltip = "Finish signing in in your browser", msg = { cancel = server.name } }
+	elseif server.state == "sign_in" then
 		detail = ui.button { "Sign In", small = true, variant = "outline", disabled = state.busy, msg = { sign_in = server.name } }
 	elseif server.state == "ready" and server.tools then
 		detail = ui.text { `{server.tools} tools`, size = "small", tone = "muted" }
@@ -132,7 +135,6 @@ return component {
 		window = 3,
 		mcp = {
 			available = true,
-			sheprd = true,
 			active = 2,
 			chats = { ["window-3"] = { "notion" } },
 			servers = {
@@ -175,6 +177,8 @@ return component {
 			state.busy = true
 			state.problem = nil
 			return state, { { to = PROVIDER, msg = { sign_in = msg.sign_in, id = "change" } } }
+		elseif msg.cancel then
+			return state, { { to = PROVIDER, msg = { cancel = msg.cancel, id = "change" } } }
 		elseif msg.toggle then
 			if props.starting then
 				return nil, nil
@@ -223,7 +227,9 @@ return component {
 		local content: any = ui.column {}
 		if open then
 			local rows: { any } = {}
+			local problem = state.problem
 			for index, server in servers do
+				problem = problem or (server.problem and `{server.name}: {server.problem}`)
 				table.insert(rows, server_row(index, server, gets(server, mcp, props, state), state, props.starting == true))
 			end
 			content = ui.column {
@@ -238,8 +244,7 @@ return component {
 				},
 				#rows == 0 and ui.text { mcp.error or "No MCP servers yet.", size = "small", tone = "muted", wrap = true },
 				#rows > 0 and ui.column { gap = "none", scroll = true, max_height = 280, shrink = false, table.unpack(rows) },
-				not mcp.sheprd and ui.text { "Signing in to a server needs Sheprd, which keeps the sign-ins.", size = "small", tone = "muted", wrap = true },
-				state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
+				problem and ui.text { problem, size = "small", tone = "danger", wrap = true },
 				ui.divider(),
 				ui.row { ui.button { "Manage connections…", icon = "settings", small = true, variant = "ghost", msg = "manage" }, ui.spacer() },
 			}

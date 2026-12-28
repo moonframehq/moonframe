@@ -15,7 +15,7 @@ use {
     serde_json::Value,
     std::sync::{
         Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -150,7 +150,6 @@ pub fn pick(window: &str, picks: &Picks) -> Result<(), String> {
 /// caller names the window from what it started, never from what one asked.
 pub fn for_window(window: Option<&str>, agent: &str, numbered: bool) -> Vec<Value> {
     let mut result = offered();
-    fill(&mut result, "", agent, window.unwrap_or_default());
     let windowed = WINDOWED.lock().ok().and_then(|slot| *slot);
     if let (Some(window), Some(list)) = (window, windowed) {
         // One that knows whose it is stands in for the one that does not.
@@ -162,7 +161,22 @@ pub fn for_window(window: Option<&str>, agent: &str, numbered: bool) -> Vec<Valu
     if let Some(list) = chats {
         result.extend(list(window));
     }
+    fill(&mut result, "", agent, window.unwrap_or_default());
     result
+}
+
+/// The app keeps a list of the user's servers of its own.
+static OWN_SERVERS: AtomicBool = AtomicBool::new(false);
+
+/// Says that the app gives its chats the user's servers from a list of its
+/// own, so none come from Sheprd's.
+pub fn keeps_own_servers() {
+    OWN_SERVERS.store(true, Ordering::Relaxed);
+}
+
+/// See [`keeps_own_servers`].
+pub fn has_own_servers() -> bool {
+    OWN_SERVERS.load(Ordering::Relaxed)
 }
 
 /// Use the trusted owner from the provider, never a caller-supplied argument.

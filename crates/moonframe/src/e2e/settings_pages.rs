@@ -157,7 +157,7 @@ fn simples_catalogue_scrolls(cx: &mut TestAppContext) {
     settings.simulate_click(add.center(), Modifiers::default());
     settings.run_until_parked();
     let first = settings.debug_bounds("top").unwrap();
-    settings.simulate_event(gpui_kit::ScrollWheelEvent {
+    settings.simulate_event(ScrollEvent {
         position: first.center() + point(px(0.), px(200.)),
         delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
         ..Default::default()

@@ -222,7 +222,7 @@ Their plugins are under `app:plugins`: when they ask to turn one on or off, or t
 
 `look` with `mod = "{name}"` (with panes or tabs, the copy `look` names, such as `{name}#pane-page`) shows what your window says now, with what they typed and ticked, and `act` clicks and fills it as they would. Use it when what is there matters, or to try what you built. They see your pointer go to each thing first, and can pause you; `appear` picks its name, color and cursor. Put `asks = "Delete 3 photos?"` on a control that deletes, sends or spends, and the app asks them before you click it. Change what the window is made of in its file.
 
-The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `sheprd-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug under the message box if it needs one; a new chat gets it. The user turns each on or off for one chat there: one missing here may be off for this chat.
+The user's own MCP servers (Linear, Notion, a browser…), when they have any, come as the tools of `moonframe-gateway`, named `<server>__<tool>`: use them for what they are for. `look` lists them under `mcp`. To connect one they ask for, `add_mcp_server` with its preset's id or URL (the app asks them first), then tell them to sign in from the plug under the message box if it needs one; a new chat gets it. The user turns each on or off for one chat there: one missing here may be off for this chat.
 
 {accounts}# Where the user is
 {location}

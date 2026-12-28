@@ -557,3 +557,37 @@ fn a_service_with_an_app_of_the_users_own_is_added_then_signed_in_to() {
     assert_eq!(out.first().unwrap().2.get("sign_in"), Some(&"x-2".into()));
     healthy(&ws);
 }
+
+/// A server that needs a key is given it on this page, and by its name alone.
+#[test]
+fn a_server_that_was_added_is_given_its_key() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let keyed = Data::map([
+        ("name", "issues".into()),
+        ("kind", "http".into()),
+        ("target", "https://issues.test".into()),
+        ("enabled", true.into()),
+        ("state", "sign_in".into()),
+        ("auth", "bearer".into()),
+    ]);
+    let mcp = Data::map([
+        ("available", true.into()),
+        ("servers", Data::List(vec![keyed])),
+    ]);
+    ws.set_host("mcp", mcp);
+    assert!(listed(&ws).contains("Needs its key"), "{}", listed(&ws));
+    let form = format!("{PAGE}/sign-in#finish-issues");
+    ws.take_outbox();
+    let typed = Data::map([
+        ("field", "token".into()),
+        ("secret", true.into()),
+        ("value", "typed-here".into()),
+    ]);
+    ws.send(&form, &form, typed);
+    ws.send(&form, &form, Data::map([("send", true.into())]));
+    let sent: Vec<_> = ws.take_outbox();
+    let (to, _, msg) = sent.last().unwrap();
+    assert_eq!(to, "mcp");
+    let key = Data::map([("token", "typed-here".into()), ("account", "issues".into())]);
+    assert_eq!(*msg, key);
+}

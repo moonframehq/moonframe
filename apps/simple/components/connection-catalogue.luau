@@ -43,6 +43,32 @@ local function group(title: string, rows: { any }): any
 	}
 end
 
+-- What a server the user added asks of them: to finish in their browser, or
+-- its key, by the names it has.
+local function finish_form(one: any): any
+	local methods: { any } = {}
+	if one.auth == "oauth" then
+		methods = { { kind = "browser" } }
+	elseif one.auth == "header" and #(one.keys or {}) > 1 then
+		local fields: { any } = {}
+		for _, name in one.keys do
+			table.insert(fields, { id = name, label = name, secret = true })
+		end
+		methods = { { kind = "fields", fields = fields } }
+	else
+		methods = { { kind = "token", placeholder = if one.keys then one.keys[1] else "Token" } }
+	end
+	return sign_in {
+		id = `finish-{one.name}`,
+		name = one.name,
+		icon = "globe",
+		auth = { status = if one.state == "signing_in" then "pending" else "signed_out", error = one.problem },
+		methods = methods,
+		to = "provider:mcp",
+		account = one.name,
+	}
+end
+
 local function server(one: any, state: State, about: string, icon: string, msg: any): any
 	return ui.row {
 		-- A preset's name may have a space, which a key may not.
@@ -143,6 +169,25 @@ return component {
 				table.insert(found, server(one, state, `Set up in {one.source}`, "download", { import = one.name, source = one.source }))
 			end
 		end
+		-- Added, and of no use until the user types its key or signs in. One
+		-- that waits for a first browser sign-in is in the list of connections.
+		local unfinished: { any } = {}
+		for _, one in mcp.servers or {} do
+			local waits = one.state == "signing_in" or (one.state == "sign_in" and (one.auth ~= "oauth" or one.problem ~= nil))
+			if waits and matches(state, one.name, one.target) then
+				local id = `finish:{one.name}`
+				local open = state.service == id or state.service == nil
+				table.insert(unfinished, account_row {
+					name = one.name,
+					icon = "globe",
+					about = if one.auth == "oauth" then "Did not sign in" else "Needs its key",
+					auth = { status = if one.state == "signing_in" then "pending" else "signed_out" },
+					open = open,
+					msg = { service = id },
+					open and finish_form(one),
+				})
+			end
+		end
 		local services: { any } = {}
 		for _, service in accounts.services or {} do
 			if service.auth.status ~= "signed_in" and matches(state, service.name, service.about) then
@@ -219,15 +264,16 @@ return component {
 			},
 			search_field { id = "connection-search", value = state.query, placeholder = "Search apps and services", change = "query" },
 			state.problem and ui.text { state.problem, class = "catalogue-note", size = "small", tone = "danger", wrap = true },
+			group("Finish connecting", unfinished),
 			group("Set up in other apps", found),
 			group("Services", services),
-			searched and #found + #services == 0 and ui.text { "Nothing by that name. Add it by its address below.", class = "catalogue-note", tone = "muted" },
+			searched and #unfinished + #found + #services == 0 and ui.text { "Nothing by that name. Add it by its address below.", class = "catalogue-note", tone = "muted" },
 			mcp.available and ui.column {
 				gap = "small",
 				shrink = false,
 				class = "catalogue-own",
 				ui.text { "Something else", size = "small", weight = "semibold" },
-				ui.text { "Any MCP server, by its address or a command. Every chat can use it, here and in Sheprd.", size = "small", tone = "muted", wrap = true },
+				ui.text { "Any MCP server, by its address or a command. Every chat in Simple can use it.", size = "small", tone = "muted", wrap = true },
 				mcp_add { id = "own", options = true },
 			},
 			mcp.error and ui.text { mcp.error, class = "catalogue-note", size = "small", tone = "danger", wrap = true },

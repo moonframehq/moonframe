@@ -2,7 +2,28 @@
 
 Let Simple's agent use the user's own MCP servers (Linear, Notion, Playwright,
 a local command, any Streamable HTTP server with OAuth), managed from Simple
-itself, without Simple running a second MCP stack beside Sheprd's.
+itself.
+
+**Changed on 2026-12-28: Simple and Sheprd are two independent apps that share
+crates, not a list.** Simple has its own `mcp.toml`, sign-ins, keys and gateway:
+
+- `sheprd-mcp`'s `Owner` says whose list a `Config` is, so the same code keeps
+  Simple's in `<state>/mcp` with credentials of its own. The sign-in page and
+  the client a server registers say Simple.
+- `moonframe-mcp-servers` signs in itself: it opens the browser and waits on a
+  thread. The address is never published, as every mod reads `app.mcp`.
+- `moonframe mcp servers` is the gateway a chat gets, `moonframe-gateway`, and
+  `sheprd-acp --no-gateway` leaves out Sheprd's. The release `sheprd-acp.sh`
+  pins has to have that option.
+- Sheprd's servers are offered under "Set up in other apps", without their
+  sign-ins. Some services, X among them, keep one sign-in per app and user:
+  signing in here with the same client ID ends the one in Sheprd.
+
+Later, `sheprd-mcp` and `sheprd-credentials` can move to Moonkit
+(`moonkit-mcp`, `moonkit-oauth`, `moonkit-credentials` in its PLAN.md); `Owner`
+is what makes them no app's own.
+
+What follows is the first version, which shared Sheprd's list.
 
 ## What is already there
 

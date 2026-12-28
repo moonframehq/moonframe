@@ -1,0 +1,168 @@
+//! Signing in to a server in the user's browser. Each runs on a thread of its
+//! own, as it waits on the network and then on the user.
+//!
+//! Where the browser is sent is told to no one but the browser: `app.mcp` is
+//! read by every mod, and what its address holds would let one finish the
+//! sign-in with an account that is not the user's.
+
+use {
+    crate::own::told,
+    herdr_mcp::gateway::{Config, Record},
+    std::{
+        collections::BTreeMap,
+        process::{Command, Stdio},
+        sync::{
+            Arc, Mutex, MutexGuard, PoisonError,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread,
+    },
+};
+
+/// How one stands, by the server's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Failed(String),
+    Waiting,
+}
+
+type Open = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
+struct Attempt {
+    stage: Stage,
+    cancelled: Arc<AtomicBool>,
+}
+
+#[derive(Clone)]
+pub(crate) struct SignIns {
+    attempts: Arc<Mutex<BTreeMap<String, Attempt>>>,
+    /// Held by the one that listens: an app of the user's own has one fixed
+    /// address to come back to.
+    turn: Arc<Mutex<()>>,
+    open: Open,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl SignIns {
+    pub(crate) fn new(open: Open) -> Self {
+        Self {
+            attempts: Arc::default(),
+            turn: Arc::default(),
+            open,
+        }
+    }
+
+    pub(crate) fn stages(&self) -> BTreeMap<String, Stage> {
+        lock(&self.attempts)
+            .iter()
+            .map(|(name, attempt)| (name.clone(), attempt.stage.clone()))
+            .collect()
+    }
+
+    /// Ends the one for `name`, and forgets why the last did not work.
+    pub(crate) fn cancel(&self, name: &str) {
+        if let Some(attempt) = lock(&self.attempts).remove(name) {
+            attempt.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    /// Opens the browser to sign in to `record`, in place of any other that
+    /// waits. `done` is called once it is over, however it went.
+    pub(crate) fn start(
+        &self,
+        config: Config,
+        record: Record,
+        done: impl FnOnce() + Send + 'static,
+    ) -> Result<(), String> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let name = record.server.name.clone();
+        {
+            let mut attempts = lock(&self.attempts);
+            attempts.retain(|_, attempt| {
+                let waits = attempt.stage == Stage::Waiting;
+                if waits {
+                    attempt.cancelled.store(true, Ordering::Release);
+                }
+                !waits
+            });
+            attempts.insert(name.clone(), Attempt {
+                stage: Stage::Waiting,
+                cancelled: Arc::clone(&cancelled),
+            });
+        }
+        let signs = self.clone();
+        let spawned = thread::Builder::new()
+            .name("mcp-sign-in".to_owned())
+            .spawn(move || {
+                let result = signs.run(&config, &record, &cancelled);
+                signs.settle(&record.server.name, &cancelled, result);
+                done();
+            });
+        if let Err(error) = spawned {
+            self.cancel(&name);
+            return Err(format!("can't start signing in: {error}"));
+        }
+        Ok(())
+    }
+
+    fn run(&self, config: &Config, record: &Record, cancelled: &AtomicBool) -> Result<(), String> {
+        let _turn = lock(&self.turn);
+        let over = || cancelled.load(Ordering::Acquire);
+        if over() {
+            return Ok(());
+        }
+        let pending = config.start_sign_in(record).map_err(|error| told(&error))?;
+        if over() {
+            return Ok(());
+        }
+        (self.open)(pending.authorize_url())?;
+        config
+            .finish_sign_in(record, pending, over)
+            .map_err(|error| told(&error))
+    }
+
+    /// Keeps how it ended, unless another took its place.
+    fn settle(&self, name: &str, cancelled: &AtomicBool, result: Result<(), String>) {
+        let mut attempts = lock(&self.attempts);
+        if cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        match result {
+            Ok(()) => {
+                attempts.remove(name);
+            },
+            Err(why) => {
+                tracing::info!("mcp: signing in to {name}: {why}");
+                if let Some(attempt) = attempts.get_mut(name) {
+                    attempt.stage = Stage::Failed(why);
+                }
+            },
+        }
+    }
+}
+
+/// Opens `url` in the user's browser.
+pub(crate) fn browser(url: &str) -> Result<(), String> {
+    // The server said it: nothing else may be opened by it.
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err("the server gave no web page to sign in on".to_owned());
+    }
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    let status = Command::new(program)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) | Err(_) => Err("can't open your browser".to_owned()),
+    }
+}

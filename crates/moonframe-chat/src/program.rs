@@ -50,6 +50,8 @@ const AGENTS_MAX_BYTES: u64 = 4 << 20;
 /// The option that gives a chat's agent an MCP server of the app's. An
 /// older program lacks it and would refuse to start a chat given it.
 const MCP_OPTION: &str = "--mcp-server";
+/// Leaves out the servers set up in Sheprd, for an app with a list of its own.
+const NO_GATEWAY_OPTION: &str = "--no-gateway";
 
 /// The apps that bundle the program, in the order they are tried.
 const BUNDLES: &[&str] = &[
@@ -202,12 +204,20 @@ fn spawn_retrying_busy(command: &mut Command, deadline: Instant) -> io::Result<C
     }
 }
 
-/// Whether `program` takes [`MCP_OPTION`], as its help names it.
-pub(crate) fn takes_mcp_servers(program: &Path, path: &OsStr) -> bool {
-    takes_mcp_servers_within(program, path, HELP_TIMEOUT)
+/// What `program` takes, as its help names it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Takes {
+    /// [`MCP_OPTION`].
+    pub mcp_servers: bool,
+    /// [`NO_GATEWAY_OPTION`].
+    pub no_gateway: bool,
 }
 
-fn takes_mcp_servers_within(program: &Path, path: &OsStr, timeout: Duration) -> bool {
+pub(crate) fn takes(program: &Path, path: &OsStr) -> Takes {
+    takes_within(program, path, HELP_TIMEOUT)
+}
+
+fn takes_within(program: &Path, path: &OsStr, timeout: Duration) -> Takes {
     let bounds = Bounds {
         deadline: Instant::now() + timeout,
         keep: HELP_MAX_BYTES,
@@ -217,21 +227,27 @@ fn takes_mcp_servers_within(program: &Path, path: &OsStr, timeout: Duration) -> 
         Command::new(program).arg("--help").env("PATH", path),
         &bounds,
     ) {
-        Ok(output) => help_names_mcp_option(&String::from_utf8_lossy(&output)),
+        Ok(output) => {
+            let help = String::from_utf8_lossy(&output);
+            Takes {
+                mcp_servers: help_names(&help, MCP_OPTION),
+                no_gateway: help_names(&help, NO_GATEWAY_OPTION),
+            }
+        },
         Err(error) => {
             tracing::warn!(
                 "chat: {} --help: {error}; skipping {MCP_OPTION}",
                 program.display()
             );
-            false
+            Takes::default()
         },
     }
 }
 
-/// Whether help text lists [`MCP_OPTION`] as one of its options.
-pub(crate) fn help_names_mcp_option(help: &str) -> bool {
+/// Whether help text lists `option` as one of its options.
+pub(crate) fn help_names(help: &str, option: &str) -> bool {
     help.lines()
-        .any(|line| line.split_whitespace().next() == Some(MCP_OPTION))
+        .any(|line| line.split_whitespace().next() == Some(option))
 }
 
 /// What starts one chat.
@@ -252,7 +268,7 @@ pub(crate) struct Spawn<'a> {
     /// Where the program's errors go.
     pub log: Option<&'a Path>,
     /// MCP servers for the agent, each as ACP's `McpServerStdio`; given
-    /// only to a program that takes them (`takes_mcp_servers`).
+    /// only to a program that takes them (`takes`).
     pub mcp_servers: &'a [serde_json::Value],
 }
 
@@ -282,8 +298,22 @@ pub(crate) fn spawn(
         command.args(["mockup", "--headless"]).arg(path);
     } else {
         command.arg("--headless").arg("--cwd").arg(spawn.cwd);
+        let own = moonframe_providers::mcp::has_own_servers();
+        let takes = if own || !spawn.mcp_servers.is_empty() {
+            takes(spawn.program, spawn.path)
+        } else {
+            Takes::default()
+        };
+        if own && takes.no_gateway {
+            command.arg(NO_GATEWAY_OPTION);
+        } else if own {
+            tracing::warn!(
+                "chat: {} takes no {NO_GATEWAY_OPTION}; its agent also gets the MCP servers set up in Sheprd",
+                spawn.program.display()
+            );
+        }
         if !spawn.mcp_servers.is_empty() {
-            if takes_mcp_servers(spawn.program, spawn.path) {
+            if takes.mcp_servers {
                 for server in spawn.mcp_servers {
                     command.arg(MCP_OPTION).arg(server.to_string());
                     given.extend(server["name"].as_str().map(str::to_owned));
@@ -309,7 +339,10 @@ pub(crate) fn spawn(
     command
         // The user's variables for this agent and folder, first: what the
         // app sets after them is its own.
-        .envs(moonframe_env::for_launch(Some(spawn.cwd), Some(spawn.agent)))
+        .envs(moonframe_env::for_launch(
+            Some(spawn.cwd),
+            Some(spawn.agent),
+        ))
         .current_dir(spawn.cwd)
         .env("PATH", spawn.path)
         // Its own, also when the app was launched from inside another chat.

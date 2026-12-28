@@ -41,6 +41,7 @@ fn step(parent: &str, status: ToolStatus) -> EntryKind {
 
 fn activity(id: &str, state: ActivityState, finished_ms: Option<u64>) -> Activity {
     Activity {
+        hidden_steps: Vec::new(),
         call_id: id.to_owned(),
         detail: Some("Read a.rs".to_owned()),
         finished_ms,

@@ -170,6 +170,7 @@ fn agents_to_switch_to_pull_requests_and_activities() {
         .unwrap(),
     );
     chat.activities.push(Activity {
+        hidden_steps: Vec::new(),
         call_id: "a1".to_owned(),
         detail: None,
         finished_ms: None,
@@ -208,6 +209,7 @@ fn the_clock_says_how_long_the_turn_and_activities_have_run() {
     chat.status = Status::Working;
     chat.turn = Some(Turn { started_ms: 1_000 });
     chat.activities.push(Activity {
+        hidden_steps: Vec::new(),
         call_id: "a1".to_owned(),
         detail: None,
         finished_ms: None,
@@ -230,6 +232,7 @@ fn the_clock_says_how_long_the_turn_and_activities_have_run() {
 fn every_running_sub_agent_is_counted_past_those_listed() {
     let mut chat = transcript(vec![user("hi")]);
     let activity = |number: usize, kind, state| Activity {
+        hidden_steps: Vec::new(),
         call_id: format!("a{number}"),
         detail: None,
         finished_ms: None,

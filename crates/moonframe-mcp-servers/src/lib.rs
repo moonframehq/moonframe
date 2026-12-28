@@ -1,18 +1,13 @@
 //! The `mcp` native provider: the user's own MCP servers (Linear, Notion,
-//! Playwright, a command, any Streamable HTTP server), as Sheprd keeps them
-//! in its `mcp.toml`. Every chat Sheprd's `sheprd-acp` runs, an app's chats
-//! too, gets them through one gateway server, `sheprd-gateway`, so there is
-//! one list for Sheprd and every app here.
-//!
-//! What needs no credential this provider writes itself: adding a server
-//! (a preset, one found in Claude's or Codex's settings, or one by hand),
-//! turning one on or off, removing one that has no sign-in. What touches a
-//! credential (signing in or out, removing a signed-in server) it hands to
-//! Sheprd's own `sheprd mcp servers`, which keeps them in the Keychain under
-//! its name: an app here reading them would make macOS ask the user.
+//! Playwright, a command, any Streamable HTTP server), as this app keeps them
+//! in a list of its own ([`own`]). Every chat of the app gets them through
+//! one gateway server, `moonframe-gateway`, that the app itself runs
+//! (`moonframe mcp servers`). The list, sign-ins and gateway are made by the
+//! crates Sheprd's are, and share nothing with it: each app has its own.
 //!
 //! Messages (only from mods in provider.toml's `[settings] managers`), each
-//! answered `{ reply = id, action, ok, error? }` when it carries an `id`:
+//! answered `{ reply = id, action, ok, error? }` when it carries an `id`, or
+//! an `account`, which stands in for it:
 //! - `{ add = "<preset id>" }`, or `{ add = { name?, url } }`, `{ add = {
 //!   name?, command, args? } }`, or `{ add = { service, client_id } }` for a
 //!   preset with `own_app`, all answered with the `name` it got; one with a
@@ -23,25 +18,38 @@
 //! - `{ switch = "<name>", chat = "window-3", on = false }`: for that chat
 //!   alone, by the folder it works in; `{ forget = "window-3" }` drops what
 //!   was switched for it.
-//! - `{ sign_in = "<name>" }`, `{ sign_out = "<name>" }`: Sheprd's.
-//! - `{ look = true }`: everything again, with what Sheprd says of each
-//!   server's sign-in and tools, and the servers found in other agents'
-//!   settings (`imports`). A view sends it as it opens.
+//! - `{ sign_in = "<name>" }` opens the user's browser, and is answered at
+//!   once: `app.mcp` says how it goes. `{ cancel = "<name>" }` ends it, and
+//!   `{ sign_out = "<name>" }` drops the sign-in or key.
+//! - `{ account = "<name>", token = "…" }`, or `fields = { [key] = "…" }` for
+//!   one with `keys`: what the user typed. With `account`, `sign_in`, `cancel`
+//!   and `sign_out` may be `true`, as the `sign-in` component sends them.
+//! - `{ look = true }`: everything again, with the tools of each server, and
+//!   the servers found in other apps' settings (`imports`). A view sends it
+//!   as it opens.
 //! - Anything else publishes the list again.
 //!
-//! `app.mcp` is `{ available, error?, sheprd, active, servers, presets,
-//! imports?, chats }`; see [`view`].
+//! `app.mcp` is `{ available, error?, active, servers, presets, imports?,
+//! chats }`; see [`view`].
 
 mod chats;
 mod connected;
 mod edit;
+mod own;
 mod own_app;
-mod sheprd;
+mod sign_in;
+mod state;
 #[cfg(test)]
 mod tests;
 mod view;
 
+pub use own::{GATEWAY, serve, server};
+
 use {
+    crate::{
+        sign_in::SignIns,
+        state::{Known, Tools},
+    },
     herdr_mcp::gateway::{Config, Server},
     moonframe_connections::{Added, shared},
     moonframe_core::Data,
@@ -57,86 +65,90 @@ use {
 };
 
 pub fn native() -> Box<dyn Native> {
-    Box::new(Provider::new(Config::local().ok(), sheprd::find()))
+    Box::new(Provider::new(
+        own::config(),
+        SignIns::new(Arc::new(sign_in::browser)),
+    ))
 }
 
 /// What one message asks.
 const ACTIONS: &[&str] = &[
     // keep-sorted start
-    "add", "disable", "enable", "forget", "import", "remove", "sign_in", "sign_out",
-    "switch",
+    "add", "cancel", "disable", "enable", "fields", "forget", "import", "remove", "sign_in",
+    "sign_out", "switch", "token",
     // keep-sorted end
 ];
 
 struct Provider {
-    /// Sheprd's settings, or `None` where its folder is unknown.
-    config: Option<Config>,
-    /// Sheprd's command, when it is installed.
-    sheprd: Option<PathBuf>,
+    config: Config,
     managers: Mods,
     /// The folder of the chats' windows, or `None` in an app without the
     /// user's own.
     mods: Option<PathBuf>,
-    /// What Sheprd last said of each server, by name.
-    status: Option<sheprd::Status>,
-    /// What other agents' settings have, once a view looked.
+    signs: SignIns,
+    tools: Tools,
+    known: Known,
+    /// What other apps' settings have, once a view looked.
     imports: Option<Vec<(&'static str, Server)>>,
     /// In the app's connections while it runs.
     added: Option<Added>,
-    /// Settings changed the list since it was published.
+    /// The list, a sign-in or a server's tools changed since they were
+    /// published.
     changed: Arc<AtomicBool>,
 }
 
 impl Provider {
-    fn new(config: Option<Config>, sheprd: Option<PathBuf>) -> Self {
+    fn new(config: Config, signs: SignIns) -> Self {
         Self {
             config,
-            sheprd,
             managers: Mods::default(),
             mods: None,
-            status: None,
+            signs,
+            tools: Tools::default(),
+            known: Known::default(),
             imports: None,
             added: None,
             changed: Arc::default(),
         }
     }
 
+    fn servers(&self, host: &Handle) -> connected::Servers {
+        connected::Servers {
+            config: self.config.clone(),
+            signs: self.signs.clone(),
+            tools: self.tools.clone(),
+            host: host.clone(),
+            changed: Arc::clone(&self.changed),
+        }
+    }
+
     fn publish(&self, host: &Handle) {
         host.publish_json(&view::view(
-            self.config.as_ref(),
-            self.sheprd.is_some(),
-            self.status.as_ref(),
+            Some(&self.config),
+            &self.known,
             self.imports.as_deref(),
             self.mods.as_deref(),
         ));
     }
 
-    fn look(&mut self) {
-        self.refresh();
-        self.imports = herdr_mcp::gateway::sourced_candidates().ok();
-    }
-
-    /// Asks Sheprd again what it says of each server: a change to the list
-    /// (on, off, added, signed in) changes it, and a status kept from before
-    /// would show a server's old state.
+    /// Reads again what a change to the list, a sign-in or its end changes.
     fn refresh(&mut self) {
-        self.status = self.sheprd.as_ref().and_then(|program| {
-            sheprd::status(program)
-                .inspect_err(|error| tracing::debug!("mcp: sheprd status: {error}"))
-                .ok()
-        });
+        self.known = Known::read(&self.config, &self.signs, &self.tools);
     }
 
     /// Answers with the name of a server it added.
-    fn act(&mut self, action: &str, message: &Value) -> Result<Option<String>, String> {
-        let config = self
-            .config
-            .as_ref()
-            .ok_or("Sheprd's settings folder is unknown here")?;
+    fn act(
+        &mut self,
+        host: &Handle,
+        action: &str,
+        message: &Value,
+    ) -> Result<Option<String>, String> {
+        let config = &self.config;
+        // A `sign-in` says whose it is in `account`.
         let name = || {
-            message
-                .get(action)
-                .and_then(Value::as_str)
+            (message.get(action).and_then(Value::as_str))
+                .filter(|_| !matches!(action, "fields" | "token"))
+                .or_else(|| message.get("account").and_then(Value::as_str))
                 .ok_or(format!("`{action}` takes a server's name"))
         };
         let mods =
@@ -171,25 +183,28 @@ impl Provider {
                 return edit::put_new(config, found).map(Some);
             },
             "enable" | "disable" => edit::enable(config, name()?, action == "enable"),
-            "remove" => match edit::remove(config, name()?)? {
-                edit::Removed::Done => Ok(()),
-                edit::Removed::SignedIn => self.with_sheprd("remove", name()?),
+            "remove" => {
+                let name = name()?;
+                self.signs.cancel(name);
+                edit::remove(config, name)
             },
-            "sign_in" => self.with_sheprd("sign-in", name()?),
-            "sign_out" => self.with_sheprd("sign-out", name()?),
+            "sign_in" => match message.get("fields") {
+                Some(typed) => edit::keep(config, name()?, typed),
+                None => self.servers(host).sign_in(name()?),
+            },
+            "fields" | "token" => edit::keep(config, name()?, &message[action]),
+            "cancel" => {
+                self.signs.cancel(name()?);
+                Ok(())
+            },
+            "sign_out" => {
+                let name = name()?;
+                self.signs.cancel(name);
+                edit::sign_out(config, name)
+            },
             _ => Err(format!("unknown action `{action}`")),
         };
         done.map(|()| None)
-    }
-
-    /// Hands `operation` on server `name` to Sheprd, which shows it in its
-    /// Settings > MCP and keeps the credentials.
-    fn with_sheprd(&mut self, operation: &str, name: &str) -> Result<(), String> {
-        let program = self
-            .sheprd
-            .as_ref()
-            .ok_or("Sheprd keeps MCP sign-ins: install it, then try again")?;
-        sheprd::review(program, operation, name)
     }
 }
 
@@ -197,9 +212,12 @@ impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");
         self.mods = chats::mods();
-        if let (Some(config), Some(mods)) = (self.config.clone(), self.mods.clone()) {
+        own::opened(&self.config);
+        moonframe_providers::mcp::keeps_own_servers();
+        if let Some(mods) = self.mods.clone() {
             // The `chat` provider's, as it starts one: saved before it answers,
             // so no prompt reaches an agent that has a server switched off.
+            let config = self.config.clone();
             let (host, changed) = (host.clone(), Arc::clone(&self.changed));
             moonframe_providers::mcp::offer_pick(Box::new(move |chat, picks| {
                 chats::begin(&config, &mods, chat, picks)?;
@@ -208,15 +226,8 @@ impl Native for Provider {
                 Ok(())
             }));
         }
-        if let Some(config) = self.config.clone() {
-            let servers = connected::Servers {
-                config,
-                sheprd: self.sheprd.clone(),
-                host: host.clone(),
-                changed: Arc::clone(&self.changed),
-            };
-            self.added = Some(shared().add(connected::SERVICE, servers));
-        }
+        self.added = Some(shared().add(connected::SERVICE, self.servers(host)));
+        self.refresh();
         self.publish(host);
         Ok(())
     }
@@ -225,20 +236,25 @@ impl Native for Provider {
         false
     }
 
-    /// Woken by Settings, once it changed the list.
+    /// Woken by Settings, once it changed the list, and by a sign-in's end.
     fn tick(&mut self, host: &Handle) {
         if self.changed.swap(false, Ordering::AcqRel) {
             self.refresh();
             self.publish(host);
+            shared().changed();
+            // A chat started ahead was offered what was on before.
+            moonframe_providers::mcp::changed();
         }
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
         if message.get("look").is_some() {
-            // Reading other agents' settings is for the managers to ask.
+            // Reading other apps' settings is for the managers to ask.
             if self.managers.allows(from) {
-                self.look();
+                self.refresh();
+                self.imports = Some(own::found());
+                self.servers(host).count_tools();
             }
             self.publish(host);
             return;
@@ -252,11 +268,12 @@ impl Native for Provider {
             return;
         };
         let result = if self.managers.allows(from) {
-            let result = self.act(action, &message);
-            // One chat's switch changes nothing Sheprd says of a server.
+            let result = self.act(host, action, &message);
+            // One chat's switch changes nothing else of a server.
             if !matches!(action, "forget" | "switch") {
                 self.refresh();
                 shared().changed();
+                moonframe_providers::mcp::changed();
             }
             result
         } else {
@@ -268,7 +285,8 @@ impl Native for Provider {
             tracing::info!("mcp: {action} from {from}: {error}");
         }
         self.publish(host);
-        if let Some(id) = message.get("id").filter(|id| !id.is_null()) {
+        let id = message.get("id").filter(|id| !id.is_null());
+        if let Some(id) = id.or_else(|| message.get("account")) {
             let mut answer = json!({ "reply": id, "action": action, "ok": result.is_ok() });
             match result {
                 Ok(Some(name)) => answer["name"] = name.into(),

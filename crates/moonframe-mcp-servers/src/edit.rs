@@ -1,19 +1,12 @@
-//! Changes to Sheprd's `mcp.toml` that need no credential, each under its
-//! lock, as Sheprd's own Settings > MCP makes them.
+//! Changes to the app's list, each under its lock, and the keys the user
+//! gives for a server.
 
 use {
-    crate::own_app,
-    herdr_mcp::gateway::{Auth, Config, PRESETS, Record, Server, valid_name},
+    crate::{own::told, own_app},
+    herdr_mcp::gateway::{Auth, Config, Keys, PRESETS, Record, Server, valid_name},
+    secrecy::SecretString,
     serde_json::Value,
 };
-
-/// What removing a server came to.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Removed {
-    Done,
-    /// It has a sign-in: only Sheprd may drop its credentials.
-    SignedIn,
-}
 
 /// `add`: a preset's id, `{ service, client_id }` for one that needs an app of
 /// the user's own, or `{ name?, url }` / `{ name?, command, args? }`. Answers
@@ -56,8 +49,7 @@ fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
         (Some(url), None) => {
             server.url = Some(url.to_owned());
             server.auth = match text("auth") {
-                // Most remote servers sign in with OAuth, and Sheprd asks for
-                // a token instead where one says so.
+                // Most remote servers sign in with OAuth.
                 None | Some("oauth") => Auth::Oauth,
                 Some("none") => Auth::None,
                 Some("bearer") => Auth::Bearer,
@@ -170,37 +162,86 @@ pub(crate) fn put_new(config: &Config, mut server: Server) -> Result<String, Str
             settings.put(None, Record::new(server))?;
             Ok(name)
         })
-        .map_err(|error| error.to_string())
+        .map_err(|error| told(&error))
 }
 
 pub(crate) fn enable(config: &Config, name: &str, on: bool) -> Result<(), String> {
     config
         .edit(|settings| {
             let old = settings.find(name)?.clone();
-            if !settings.trusted(&old) {
-                // Sheprd's own review approves what it has not seen.
-                return Err(herdr_mcp::gateway::Error::Changed);
-            }
             let mut next = old.clone();
             next.server.enabled = on;
             settings.put(Some(&old), next)
         })
-        .map_err(|error| error.to_string())
+        .map_err(|error| told(&error))
 }
 
-/// Removes `name` when it keeps no credential; one that does is left for
-/// Sheprd, as removing it drops them.
-pub(crate) fn remove(config: &Config, name: &str) -> Result<Removed, String> {
+/// Removes `name`, with its sign-in.
+pub(crate) fn remove(config: &Config, name: &str) -> Result<(), String> {
     config
         .edit(|settings| {
             let old = settings.find(name)?.clone();
-            if old.server.requires_secret() || old.shared {
-                return Ok(Removed::SignedIn);
-            }
             let mut next = old.clone();
             next.deleted = true;
-            settings.put(Some(&old), next)?;
-            Ok(Removed::Done)
+            settings.put(Some(&old), next)
         })
-        .map_err(|error| error.to_string())
+        .map_err(|error| told(&error))
+}
+
+pub(crate) fn find(config: &Config, name: &str) -> Result<Record, String> {
+    let settings = config.read().map_err(|error| told(&error))?;
+    settings
+        .find(name)
+        .cloned()
+        .map_err(|_| format!("no server `{name}`"))
+}
+
+/// The names of the keys a server takes besides a bearer token: headers, then
+/// parts of its address.
+pub(crate) fn keys(server: &Server) -> Vec<&str> {
+    (server.secret_headers())
+        .chain(server.params.iter().map(String::as_str))
+        .collect()
+}
+
+/// Keeps what the user typed for `name`: a token, or a value for each of
+/// [`keys`] by its name.
+pub(crate) fn keep(config: &Config, name: &str, typed: &Value) -> Result<(), String> {
+    let record = find(config, name)?;
+    let server = &record.server;
+    let secret = |value: &Value| {
+        let text = value.as_str().map(str::trim).unwrap_or_default();
+        (!text.is_empty())
+            .then(|| SecretString::from(text.to_owned()))
+            .ok_or("Type the key first.".to_owned())
+    };
+    let saved = match server.auth {
+        Auth::Bearer => config.save_secret(&record, secret(typed)?),
+        Auth::Header => {
+            // A server with one key may be given it as a token.
+            let only = keys(server).len() == 1;
+            let value = |name: &str| match typed {
+                Value::String(_) if only => secret(typed),
+                typed => secret(&typed[name]),
+            };
+            let read = |names: &mut dyn Iterator<Item = &str>| {
+                names
+                    .map(|name| Ok((name.to_owned(), value(name)?)))
+                    .collect::<Result<_, String>>()
+            };
+            config.save_keys(&record, Keys {
+                headers: read(&mut server.secret_headers())?,
+                params: read(&mut server.params.iter().map(String::as_str))?,
+            })
+        },
+        _ => return Err(format!("`{name}` takes no key")),
+    };
+    saved.map_err(|error| told(&error))
+}
+
+/// Drops the sign-in or key of `name`.
+pub(crate) fn sign_out(config: &Config, name: &str) -> Result<(), String> {
+    config
+        .forget(&find(config, name)?)
+        .map_err(|error| told(&error))
 }

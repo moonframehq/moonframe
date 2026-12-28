@@ -221,11 +221,14 @@ whose agent is signed out offers the same sign-in over its message box.
   servers this chat gets and lists them, with a switch for each: it is for this
   chat alone, at once, also before its first message. A new chat gets them all.
   Settings, Connections adds and removes them, and turns one off for every chat:
-  Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
-  Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
-  `sheprd-acp`), so a server added here is in Sheprd too, and back.
-  Signing in is Sheprd's: it keeps the credentials, which an app here never
-  reads (`providers/mcp`). Ask the agent to "connect Linear" and the app
+  Linear, Notion, X, Playwright, a URL or a command, or one found in
+  Claude's, Codex's or Sheprd's settings. The list is Simple's own, and so are
+  the sign-ins: your browser signs in and comes back to Simple, or you type a
+  key in Settings, and Simple gives the servers to its chats itself
+  (`providers/mcp`). Sheprd has a list like it for its own chats; neither uses
+  the other's. A server found there is copied without its sign-in, so you
+  sign in again. With an older `sheprd-acp`, one without `--no-gateway`, a chat
+  also gets the servers set up in Sheprd. Ask the agent to "connect Linear" and the app
   asks you first. A chat started before a server was added may need
   starting again to see it.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
