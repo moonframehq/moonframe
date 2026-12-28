@@ -331,9 +331,11 @@ commonplace-plugin-check:
 test-t3:
     python3 -I scripts/test_t3_provider.py
 
-# The machines process provider, against a fake sheprd.
+# The plugins' process providers: machines against a fake sheprd, footprint
+# against a fake ps and the real one.
 test-machines:
     python3 -I scripts/test_machines_provider.py
+    python3 -I scripts/test_footprint_provider.py
 
 # Type-check the app's Luau against types/moonframe.d.luau in strict mode;
 # an app with its own typed providers, against those types too.

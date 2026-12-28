@@ -1,0 +1,5 @@
+[plugin]
+access      = "Runs `ps`, and reads which processes your chats run in, to add up their memory"
+description = "How much memory Simple and each chat's agent use, in the line under the chat"
+miniature   = '{"mark":[{"icon":{"name":"memory-stick","ink":"muted-foreground"}},{"bar":{"width":0.3,"ink":"muted-foreground/40"}}]}'
+title       = "Memory Usage"

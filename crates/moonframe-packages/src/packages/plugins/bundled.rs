@@ -9,7 +9,7 @@ use {
             Approve, Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced,
             writers_over,
         },
-        DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
+        Ask, DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
         loaded::{Print, print},
     },
     moonframe_core::Miniature,
@@ -94,7 +94,7 @@ pub(super) fn install(
     shipped: &[PathBuf],
     name: &str,
     source: &Path,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
@@ -367,7 +367,7 @@ fn copy_plugin(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn title_case(name: &str) -> String {
+pub(in super::super) fn title_case(name: &str) -> String {
     name.split(['-', '_'])
         .filter(|part| !part.is_empty())
         .map(|part| {
@@ -467,7 +467,7 @@ access = "Web requests to Open-Meteo"
         // Prebuilt Wasm plugin asks only for its capabilities, not Cargo.
         let asked = RefCell::new(Vec::new());
         let declined = plugins::install(&own, &[], &listings[1], &|asks| {
-            *asked.borrow_mut() = asks;
+            *asked.borrow_mut() = asks.iter().map(ToString::to_string).collect();
             false
         });
         assert_eq!(declined, Err(DECLINED.to_owned()));
@@ -695,7 +695,9 @@ access = "Web requests to Open-Meteo"
             "Crew",
             "Draw It",
             "Focus Timer",
+            "Linear",
             "Memories",
+            "Memory Usage",
             "Notes",
             "Report Issue",
             "Simple Threads",

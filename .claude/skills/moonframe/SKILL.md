@@ -1681,6 +1681,13 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:show`, `msg` `{ text?, mod?, reply? }`: the app goes to where the mod is
+  (or `mod`, another of its package), by its `region`, with a note that says
+  `text` (one line, 160 characters). Only a mod of an installed package may, in
+  the `update` set off by the topic `app/turned-on`, which its mods hear as the
+  user turns it on, or by the user's click in it. The shell hears `app/show`
+  with `{ mod, region, title, text?, turned_on, by }` (docs/plugins.md,
+  "Showing itself").
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for
@@ -4138,7 +4145,13 @@ moonframe mod install github.com/owner/repo   # or owner/repo, a git URL, a fold
 moonframe mod list | update [NAME] | remove NAME | enable NAME | disable NAME
 moonframe mod new ~/code/my-mod                # a git repo with one mod and a README
 moonframe mod link ~/code/my-mod               # use a folder in place, to develop it live
+moonframe mod index                            # in a repository of several plugins: write its list
 ```
+
+A **plugin repository** holds several, each in a folder of its own with a
+`moonframe.toml`; `moonframe-plugins.json` at its root, optional, lists them so
+a large one loads faster. `mod install` adds it, and then
+installs its plugins by name; `docs/plugins.md` has the format.
 
 Installs clone into `~/.config/moonframe/packages/<host>/<owner>/<repo>`
 and are listed in `~/.config/moonframe/packages.toml`; an open window

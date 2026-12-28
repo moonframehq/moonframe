@@ -294,7 +294,12 @@ impl PluginsWindow {
         rows
     }
 
-    fn available_row(&self, index: usize, listing: &Listing, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn available_row(
+        &self,
+        index: usize,
+        listing: &Listing,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let id = listing.id();
         let install = listing.clone();
         let controls = if self.is_busy(&id) {
@@ -309,10 +314,15 @@ impl PluginsWindow {
                 .on_click(cx.listener(move |this, _, _, cx| this.install(install.clone(), cx)))
                 .into_any_element()
         };
+        // The heading over one of a repository says where it is from.
+        let from = match listing.unreviewed() {
+            Some(_) => None,
+            None => Self::source("plugin-from", index, &id, false, cx),
+        };
         Self::row(
             self.tile(&id, cx),
             &listing.title,
-            (Self::source("plugin-from", index, &id, false, cx).into_iter())
+            from.into_iter()
                 .chain(Self::access("plugin-access", index, listing, cx))
                 .collect(),
             std::iter::once(Self::note(listing.description.clone(), cx))
@@ -360,6 +370,7 @@ impl PluginsWindow {
             .busy
             .as_ref()
             .filter(|busy| !self.is_installed(&busy.id) && self.listing_of(&busy.id).is_none())
+            .filter(|busy| !self.repositories.has(&busy.id))
         {
             rows.push(Self::row(
                 self.tile(&busy.id, cx),
@@ -552,8 +563,9 @@ impl PluginsWindow {
             },
             Question::Add => (
                 "Add a plugin from Git".to_owned(),
-                "A GitHub owner/repo, or the address of any git repository. End it with @ and a \
-                 branch, tag or commit to pick a version."
+                "A GitHub owner/repo, or the address of any git repository, private ones too: a \
+                 plugin, or a repository that lists several. End it with @ and a branch, tag or \
+                 commit to pick a version."
                     .to_owned(),
                 &[][..],
                 "Continue",
@@ -565,6 +577,12 @@ impl PluginsWindow {
                 } else {
                     "Its files are deleted, with any changes made to them.".to_owned()
                 },
+                &[][..],
+                "Remove",
+            ),
+            Question::RemoveRepository { name, .. } => (
+                format!("Remove the repository {name}?"),
+                "Its plugins are no longer listed. Those you installed stay.".to_owned(),
                 &[][..],
                 "Remove",
             ),
@@ -612,20 +630,8 @@ impl PluginsWindow {
                     })
             })
             .when(!asks.is_empty(), |card| {
-                card.child(
-                    div()
-                        .id("plugins-asks")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .rounded(theme.radius)
-                        .bg(theme.muted)
-                        .text_sm()
-                        .children(asks.iter().map(|line| div().child(line.clone()))),
-                )
+                let rows = asks::rows(asks, theme);
+                card.child(asks::boxed(rows, &self.asks_scroll, theme))
             })
             .child(
                 div()
@@ -679,7 +685,7 @@ impl PluginsWindow {
 }
 
 /// Whether any of `texts` holds `query`, already in lowercase.
-fn matches(query: &str, texts: &[&str]) -> bool {
+pub(super) fn matches(query: &str, texts: &[&str]) -> bool {
     texts.iter().any(|text| text.to_lowercase().contains(query))
 }
 
@@ -715,6 +721,7 @@ impl Render for PluginsWindow {
         let mut rows = Vec::new();
         if !paged {
             rows.extend(self.installed(&query, cx));
+            rows.extend(self.repository_rows(&query, cx));
             rows.extend(self.available(&query, cx));
         }
         if rows.is_empty() && !paged {

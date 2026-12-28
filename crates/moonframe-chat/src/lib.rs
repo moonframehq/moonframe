@@ -135,6 +135,7 @@ pub mod copy;
 mod earlier;
 mod examples;
 mod export;
+pub mod helpers;
 mod history;
 mod hold;
 mod keep;
@@ -163,6 +164,7 @@ mod subagents;
 mod versions;
 mod wake;
 mod warm;
+mod words;
 // keep-sorted end
 
 pub use copies::{Fill, set_copy_fill};
@@ -282,6 +284,7 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    teams: helpers::Teams,
     #[cfg(unix)]
     scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
@@ -422,6 +425,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
     state: Shared,
@@ -467,6 +471,7 @@ impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         caller::offer(&self.state);
         caller::offer_running(&self.state);
+        self.bridge.bind(host, &self.state);
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keepers = Mods::from_settings(host.settings(), "keepers");
@@ -614,6 +619,12 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        if let Some(control) = message.get("helper") {
+            if self.starters.allows(from) && owner(from) == "shell" {
+                self.control_helper(host, control);
+            }
+            return;
+        }
         #[cfg(unix)]
         if message.get("scheduler").is_some() {
             if scheduler::is_page(from)
@@ -660,6 +671,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.teams.stop();
         state.hang_up();
         let recordings: Vec<Chat> = state
             .chats
@@ -877,38 +889,6 @@ impl Chats {
             send_command(&mut state, from, id, command, (reply.clone(), action))?;
         }
         Ok(None)
-    }
-
-    /// `context`, after the words the app has for new chats while `id` is one.
-    fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
-        // They are of the app's own tools, which an agent elsewhere has not.
-        let fresh = lock(&self.state)
-            .chat(id)
-            .filter(|chat| chat.fresh && chat.host.is_none())
-            .map(|chat| {
-                let tool = chat.may_have(moonframe_env::SERVER);
-                (PathBuf::from(&chat.cwd), chat.agent.clone(), tool)
-            });
-        let Some((cwd, agent, tool)) = fresh else {
-            return context;
-        };
-        let told = [
-            context,
-            moonframe_providers::mcp::words(),
-            // The SSH key made for agents, or how to get one.
-            moonframe_env::words(&cwd, &agent, tool),
-        ];
-        let told: Vec<String> = told.into_iter().flatten().collect();
-        (!told.is_empty()).then(|| told.join("\n\n"))
-    }
-
-    /// The context `start` gave chat `id`, while its first prompt is unsent.
-    fn start_context(&self, owner: &str, id: &str) -> Option<String> {
-        let state = lock(&self.state);
-        state
-            .chat(id)
-            .filter(|chat| chat.owner == owner)
-            .and_then(|chat| chat.context.clone())
     }
 }
 

@@ -130,7 +130,7 @@ fn a_plugin_that_reaches_further_installs_only_once_allowed() {
         source,
         false,
         &|asks| {
-            *asked.borrow_mut() = asks;
+            *asked.borrow_mut() = asks.iter().map(ToString::to_string).collect();
             false
         },
         &ANY,
@@ -177,7 +177,7 @@ fn a_plugin_that_takes_a_bundled_app_s_trusted_mod_asks() {
         repo.to_str().unwrap(),
         false,
         &|asks| {
-            *asked.borrow_mut() = asks;
+            *asked.borrow_mut() = asks.iter().map(ToString::to_string).collect();
             false
         },
         &ANY,

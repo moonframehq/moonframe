@@ -28,16 +28,18 @@ use {
         prelude::FluentBuilder as _,
         *,
     },
-    plugins::{Listing, Plugin, Rival},
+    plugins::{Ask, Listing, Plugin, Rival},
     std::path::PathBuf,
 };
 
 // keep-sorted start
+pub(crate) mod asks;
 mod page;
+mod repositories;
 mod rivals;
 mod source;
 mod space;
-mod tile;
+pub(crate) mod tile;
 mod view;
 // keep-sorted end
 
@@ -56,7 +58,7 @@ enum Question {
         title: String,
         /// Where it comes from, if it is not from the reviewed list.
         unreviewed: Option<String>,
-        asks: Vec<String>,
+        asks: Vec<Ask>,
         answer: std::sync::mpsc::Sender<bool>,
     },
     /// The address of a repository to install from, being typed.
@@ -73,6 +75,10 @@ enum Question {
         title: String,
         link: bool,
     },
+    RemoveRepository {
+        id: String,
+        name: String,
+    },
 }
 
 /// A plugin being changed.
@@ -83,7 +89,7 @@ struct Busy {
 
 /// What a plugin's change asks from its thread.
 enum Asked {
-    Install(Vec<String>, std::sync::mpsc::Sender<bool>),
+    Install(Vec<Ask>, std::sync::mpsc::Sender<bool>),
     Rivals(Vec<Rival>, std::sync::mpsc::Sender<rivals::Choice>),
 }
 /// What is installed, and the pictures it brings.
@@ -97,6 +103,8 @@ pub(crate) struct PluginsWindow {
     own: Option<PathBuf>,
     /// Optional plugins shipped with this app, read from disk.
     bundled: Vec<Listing>,
+    /// The repositories of plugins the user added.
+    repositories: repositories::Repositories,
     listed: Listed,
     installed: Vec<Plugin>,
     /// Whether that was read once. Nothing changes before: a read started
@@ -115,6 +123,8 @@ pub(crate) struct PluginsWindow {
     /// The plugin being changed: one at a time.
     busy: Option<Busy>,
     question: Option<Question>,
+    /// How far what a question lists is scrolled.
+    asks_scroll: ScrollHandle,
     /// Why the last change failed.
     problem: Option<String>,
     search: Entity<InputState>,
@@ -232,6 +242,7 @@ impl PluginsWindow {
             folders,
             list,
             bundled: Vec::new(),
+            repositories: repositories::Repositories::default(),
             listed: Listed::Loading,
             installed: Vec::new(),
             read: false,
@@ -242,6 +253,7 @@ impl PluginsWindow {
             behind: false,
             busy: None,
             question: None,
+            asks_scroll: ScrollHandle::new(),
             problem: None,
             search,
             address,
@@ -264,6 +276,7 @@ impl PluginsWindow {
             }),
         );
         this.read_bundled(cx);
+        this.read_repositories(cx);
         this.load(cx);
         this.read_installed(cx);
         this
@@ -367,7 +380,8 @@ impl PluginsWindow {
     fn install(&mut self, listing: Listing, cx: &mut Context<Self>) {
         let title = listing.title.clone();
         let folders = self.folders.clone();
-        self.change(listing.id(), title, None, cx, move |own, asked| {
+        let unreviewed = listing.unreviewed().map(str::to_owned);
+        self.change(listing.id(), title, unreviewed, cx, move |own, asked| {
             let may = |asks| wait_for_answer(asked, asks);
             rivals::settle_first(own, &folders, asked, |meets| {
                 plugins::install_with(own, &folders.shipped(), &listing, &may, meets)
@@ -386,7 +400,8 @@ impl PluginsWindow {
         cx.notify();
     }
 
-    /// Installs from the repository typed, or says why it is not one.
+    /// Installs from the repository typed, or adds it if it lists plugins, or
+    /// says why it is not one.
     fn add(&mut self, cx: &mut Context<Self>) {
         let address = self.address.read(cx).value().trim().to_owned();
         let id = match crate::packages::source_id(&address) {
@@ -400,6 +415,9 @@ impl PluginsWindow {
         let name = id.rsplit('/').next().unwrap_or(&id).to_owned();
         let folders = self.folders.clone();
         self.change(id, name, Some(address.clone()), cx, move |own, asked| {
+            if repositories::add(own, &folders, &address)? {
+                return Ok(());
+            }
             let may = |asks| wait_for_answer(asked, asks);
             rivals::settle_first(own, &folders, asked, |meets| {
                 plugins::install_address_with(own, &folders.shipped(), &address, &may, meets)
@@ -442,6 +460,7 @@ impl PluginsWindow {
             return;
         };
         self.reads += 1;
+        let turns_on = (!self.is_on(&id)).then(|| id.clone());
         self.busy = Some(Busy {
             id,
             title: title.clone(),
@@ -466,6 +485,7 @@ impl PluginsWindow {
             while let Some(asked) = asked.next().await {
                 let (title, unreviewed) = (title.clone(), unreviewed.clone());
                 let _ = this.update(cx, |this, cx| {
+                    this.asks_scroll = ScrollHandle::new();
                     this.question = Some(match asked {
                         Asked::Install(asks, answer) => Question::Install {
                             title,
@@ -488,6 +508,15 @@ impl PluginsWindow {
             });
             if done.is_ok() {
                 crate::app::plugins::packages_changed(folders, cx).await;
+                // One installed or turned on may show the user where it is.
+                let on = |plugin: &&Plugin| {
+                    let id = turns_on.as_ref();
+                    plugin.enabled && id.is_some_and(|id| plugin.id.eq_ignore_ascii_case(id))
+                };
+                let plugins = installed.as_ref().ok().map(|(plugins, _)| plugins);
+                if let Some(plugin) = plugins.and_then(|plugins| plugins.iter().find(on)) {
+                    cx.update(|cx| crate::app::plugins::welcome(&plugin.folder, cx));
+                }
             }
             let _ = this.update(cx, |this, cx| {
                 // With the change done, so no row can be clicked as it was.
@@ -496,6 +525,7 @@ impl PluginsWindow {
                     this.read_installed(cx);
                 }
                 this.question = None;
+                this.read_repositories(cx);
                 if let Ok(installed) = installed {
                     this.show_installed(installed, cx);
                 }
@@ -524,6 +554,9 @@ impl PluginsWindow {
             },
             Some(Question::Add) if yes => self.add(cx),
             Some(Question::Remove { id, title, .. }) if yes => self.remove(id, title, cx),
+            Some(Question::RemoveRepository { id, name }) if yes => {
+                self.remove_repository(id, name, cx);
+            },
             _ => {},
         }
         cx.notify();
@@ -559,6 +592,10 @@ impl PluginsWindow {
             .any(|plugin| plugin.id.eq_ignore_ascii_case(id))
     }
 
+    fn is_on(&self, id: &str) -> bool {
+        (self.installed.iter()).any(|plugin| plugin.enabled && plugin.id.eq_ignore_ascii_case(id))
+    }
+
     fn can_change(&self) -> bool {
         self.read && self.busy.is_none() && self.own.is_some()
     }
@@ -580,6 +617,9 @@ impl PluginsWindow {
         {
             return Some(listing);
         }
+        if let Some(listing) = self.repositories.listing(id) {
+            return Some(listing);
+        }
         let Listed::Ready(listed) = &self.listed else {
             return None;
         };
@@ -597,7 +637,7 @@ fn read_installed(own: &std::path::Path, on: &[PathBuf]) -> Result<Read, String>
 
 /// Shows what a plugin asks and waits, on its install's thread, for the
 /// user's answer; no, once the window is gone.
-fn wait_for_answer(asked: &mpsc::UnboundedSender<Asked>, asks: Vec<String>) -> bool {
+fn wait_for_answer(asked: &mpsc::UnboundedSender<Asked>, asks: Vec<Ask>) -> bool {
     let (answer, answered) = std::sync::mpsc::channel();
     asked.unbounded_send(Asked::Install(asks, answer)).is_ok() && answered.recv().unwrap_or(false)
 }
