@@ -43,8 +43,15 @@ const KEY: &str = if cfg!(target_os = "macos") {
     "ctrl-k"
 };
 
+/// Only the window in front hears where the keyboard goes.
+fn activate(window: &mut Window<'_>) {
+    window.cx.update(|window, _| window.activate_window());
+    window.settle();
+}
+
 /// Opens it with its key, from the message box.
 fn opened(window: &mut Window<'_>) {
+    activate(window);
     window.click("box");
     window.keys(KEY);
     let problems = window.cx.read_entity(&window.app, |app, _| {
@@ -122,4 +129,36 @@ fn faded(window: &mut Window<'_>) {
         std::thread::sleep(std::time::Duration::from_millis(16));
         window.settle();
     }
+}
+
+/// A field that is clicked, not one that takes the keyboard as it appears,
+/// gives it back too: to the last one used, not an older one.
+#[gpui_kit::test]
+fn a_clicked_field_gives_the_keyboard_back_to_the_last_one(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r##"
+return mod {
+	init = function() return { log = "", more = true } end,
+	update = function(state, msg)
+		if msg.msg == "shut" then state.more = false end
+		logged(state, `{msg.msg}:{msg.value}`)
+	end,
+	view = function(state)
+		return shell(state, ui.column {
+			ui.row { class = "one", ui.input { id = "one", grow = true, value = "", change = { msg = "one" } } },
+			ui.row { class = "two", ui.input { id = "two", grow = true, value = "", change = { msg = "two" } } },
+			state.more and ui.row { class = "gone", ui.input { id = "gone", grow = true, value = "", keys = { escape = "shut" } } },
+		})
+	end,
+}
+"##,
+    );
+    activate(&mut window);
+    for field in ["one", "two", "gone"] {
+        window.click(field);
+    }
+    window.keys("escape");
+    window.typed("x");
+    assert_eq!(window.log(), "|shut:|two:x");
 }

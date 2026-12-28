@@ -12,7 +12,7 @@ use {
 /// What a field keeps for it.
 #[derive(Default)]
 pub(super) struct Handback {
-    /// The field that had the keyboard as this one took it.
+    /// The field that had the keyboard as this one got it.
     before: Option<String>,
     watched: Option<EntityId>,
     gone: Option<Subscription>,
@@ -51,20 +51,31 @@ impl Handback {
 }
 
 impl Inputs {
-    /// The field at `key` is about to take the keyboard.
-    pub(super) fn taking(&self, key: &str, window: &Window, cx: &App) {
+    /// The field at `key` got the keyboard, however it did: as it appeared,
+    /// or by a click, Tab or `app:edit`.
+    pub(super) fn gained(&self, key: &str, window: &Window) {
         let mut registry = self.0.borrow_mut();
-        let before = registry
-            .fields
-            .iter()
-            .find(|(_, field)| {
-                field.mounted.upgrade().is_some()
-                    && field.editor.focus_handle(cx).is_focused(window)
-            })
-            .map(|(before, _)| before.clone())
-            .filter(|before| before != key);
+        let here = window.window_handle().window_id();
+        let before = registry.holders.insert(here, key.to_owned());
+        // The window coming back to the front says it again.
+        if before.as_deref() == Some(key) {
+            return;
+        }
         if let Some(field) = registry.fields.get_mut(key) {
             field.handback.before = before;
+        }
+    }
+
+    /// The field at `key` lost it. Another that took it hears of it after,
+    /// and still finds here whose it was.
+    pub(super) fn lost(&self, key: &str, window: &Window, cx: &App) {
+        if self.any_focused(window, cx) {
+            return;
+        }
+        let here = window.window_handle().window_id();
+        let holders = &mut self.0.borrow_mut().holders;
+        if holders.get(&here).is_some_and(|holder| holder == key) {
+            holders.remove(&here);
         }
     }
 

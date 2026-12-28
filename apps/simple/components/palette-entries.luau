@@ -80,18 +80,30 @@ local function chats_of(app: any, rows: { any }?, shown: string?): { Entry }
 			pick = { msg = { open = { chat = id, cwd = cwd, title = title } } },
 		})
 	end
-	-- One too new to be in the rows leads them.
+	-- One too new to be in the rows leads them; one too old for them, which
+	-- is loaded all the same, comes last. Windows are numbered as they are made.
 	local known: { [string]: boolean } = {}
+	local newest = 0
 	for _, row in rows or {} do
 		known[row.chat] = true
+		newest = math.max(newest, look.window_number(row.cwd) or 0)
 	end
+	local older: { any } = {}
 	for _, chat in (app.chat and app.chat.chats) or {} do
-		if chat.owner == "shell" and not known[chat.id] and look.window_number(chat.cwd) then
+		local number = look.window_number(chat.cwd)
+		if chat.owner ~= "shell" or known[chat.id] or not number then
+			continue
+		elseif number > newest then
 			add(chat.id, chat.cwd, "New chat", nil)
+		else
+			table.insert(older, chat)
 		end
 	end
 	for _, row in rows or {} do
 		add(row.chat, row.cwd, row.title, row)
+	end
+	for _, chat in older do
+		add(chat.id, chat.cwd, "New chat", nil)
 	end
 	return out
 end

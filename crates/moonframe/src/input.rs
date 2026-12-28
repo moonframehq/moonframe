@@ -301,6 +301,8 @@ struct Registry {
     /// only when it changes, so the main window's frames say nothing of
     /// whether a field in it was drawn all along.
     frames: HashMap<WindowId, u64>,
+    /// The field with the keyboard in each window, else none.
+    holders: HashMap<WindowId, String>,
 }
 
 /// The fields of the app, shared with the elements that draw them (which
@@ -319,6 +321,7 @@ impl Inputs {
     pub(crate) fn windows_closed(&self, open: &[WindowId]) {
         let mut registry = self.0.borrow_mut();
         registry.frames.retain(|id, _| open.contains(id));
+        registry.holders.retain(|id, _| open.contains(id));
         for field in registry.fields.values_mut() {
             field.seen.retain(|id, _| open.contains(id));
         }
@@ -464,7 +467,8 @@ impl Inputs {
         field.focus = input.focus;
         drop(guard);
         if take_focus {
-            self.taking(key, window, cx);
+            // A field made in this frame hears of no focus.
+            self.gained(key, window);
             editor.focus(window, cx);
         }
         // A drag of the scrollbar draws the app again, and nothing else.
@@ -726,6 +730,7 @@ impl MoonframeApp {
             },
             InputEvent::PressEnter { .. } => None,
             InputEvent::Focus => {
+                self.inputs.gained(key, window);
                 // As in a browser, the whole address, to type over.
                 if wiring.browser.is_some()
                     && let Some(editor) = self.inputs.editor(Some(key), window, cx)
@@ -736,6 +741,7 @@ impl MoonframeApp {
                 None
             },
             InputEvent::Blur => {
+                self.inputs.lost(key, window, cx);
                 cx.notify();
                 wiring.blur.as_ref()
             },

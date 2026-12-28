@@ -225,6 +225,78 @@ fn older_chats_come_from_the_provider_once_each() {
     assert_eq!(current(&ws).as_deref(), Some("z"));
 }
 
+/// One made since the page was read leads it; one too old for the page, but
+/// still loaded, does not push the recent ones out.
+#[test]
+fn a_loaded_chat_the_page_lacks_goes_by_its_age() {
+    let (_dir, mut ws) = with_chats(vec![
+        chat("old", 1, "Old and running", None),
+        chat("new", 9, "Just made", None),
+    ]);
+    tell(&mut ws, "palette".into());
+    let rows = (2..=7).map(|n: i64| {
+        Data::map([
+            ("chat", format!("r{n}").as_str().into()),
+            ("cwd", format!("/mods/window-{n}").as_str().into()),
+            ("title", format!("Recent {n}").as_str().into()),
+        ])
+    });
+    tell(
+        &mut ws,
+        Data::map([
+            ("reply", "palette:chats".into()),
+            ("ok", true.into()),
+            ("rows", Data::List(rows.collect())),
+        ]),
+    );
+    let (words, _) = drawn(&ws);
+    let at = |text: &str| words.iter().position(|word| word == text);
+    assert!(at("Just made") < at("Recent 2"), "{words:?}");
+    assert!(at("Just made").is_some(), "{words:?}");
+    assert_eq!(at("Old and running"), None, "{words:?}");
+    typed(&mut ws, "old and");
+    assert_eq!(drawn(&ws).0[0], "Old and running");
+}
+
+/// Earlier Chats opened on a search shows nothing of the one before.
+#[test]
+fn a_new_search_starts_with_no_earlier_results() {
+    let (_dir, mut ws) = with_chats(three());
+    let search = |ws: &mut Workspace, words: &str| {
+        tell(ws, "palette".into());
+        typed(ws, words);
+        ws.take_outbox();
+        say(ws, Data::map([("pick", "words:search".into())]));
+        asked_of_chat(ws, "search").remove(0)
+    };
+    let list = |ws: &Workspace| format!("{:?}", ws.slot("shell/chat-history#list").unwrap().view());
+    let asked = search(&mut ws, "boiler");
+    let hit = Data::map([
+        ("chat", "z".into()),
+        ("cwd", "/mods/window-9".into()),
+        ("title", "Boiler service".into()),
+        ("found", "boiler".into()),
+        ("day", "2026-12-20".into()),
+        ("time", "20 Dec".into()),
+    ]);
+    ws.send(
+        "provider:chat",
+        SHELL,
+        Data::map([
+            ("reply", asked.get("id").unwrap().clone()),
+            ("ok", true.into()),
+            ("seq", asked.get("seq").unwrap().clone()),
+            ("hits", Data::List(vec![hit])),
+            ("more", false.into()),
+        ]),
+    );
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(list(&ws).contains("\"1 chat\""));
+    tell(&mut ws, "new".into());
+    search(&mut ws, "kitchen");
+    assert!(!list(&ws).contains("\"1 chat\""));
+}
+
 #[test]
 fn a_waiting_chat_is_answered_in_place_and_return_only_opens_it() {
     let waits = |id, title: &str| chat("c", 3, "Birthday dinner", Some(request(id, title, None)));
