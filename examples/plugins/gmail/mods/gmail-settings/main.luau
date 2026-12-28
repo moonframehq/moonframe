@@ -35,6 +35,13 @@ return mod {
 				ui.text { "This build has no Gmail in it. Build the app with its `gmail` feature.", wrap = true },
 			}
 		end
+		-- Another open copy of the app has the account, or its files fail.
+		if gmail.without then
+			return ui.column {
+				class = "gmail-settings",
+				ui.text { `{gmail.without}.`, wrap = true },
+			}
+		end
 		local signed_in = gmail.auth.status == "signed_in"
 		return ui.column {
 			class = "gmail-settings",

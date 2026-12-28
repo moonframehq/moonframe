@@ -25,6 +25,9 @@ in October?". The app asks you once before its agents read any mail.
 - Settings, Connections shows how many messages are here and the room they
   take. There you can stop the agents from reading, or disconnect. Disconnecting
   or signing out deletes the password and the copy.
+- Each app and profile that links the plugin has its own sign-in, copy and
+  permission. With an app open twice, the copy that started first has the
+  account, and the other says so until that one quits.
 - What an agent reads goes to the model it runs on.
 - A message made to trick an agent could have it put what it read in a window
   that loads a web page, and so send that to a stranger. The app says so when it

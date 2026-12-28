@@ -130,6 +130,7 @@ impl Gmail {
     }
 
     fn pass(&self, state: &Inner) -> Result<Pass, String> {
+        state.owned()?;
         let sign_in = state.record.sign_in.as_ref().ok_or(SIGNED_OUT)?;
         Ok(Pass {
             email: sign_in.email.clone(),
@@ -141,7 +142,7 @@ impl Gmail {
     /// taken it back, or signed out, meanwhile.
     pub fn still(&self, pass: &Pass) -> Result<(), String> {
         let state = self.lock();
-        (state.record.allowed && self.epoch() == pass.epoch)
+        (state.record.allowed && self.epoch() == pass.epoch && !self.is_over())
             .then_some(())
             .ok_or_else(|| OFF.to_owned())
     }

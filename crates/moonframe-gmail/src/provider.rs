@@ -23,7 +23,7 @@ use {
         path::{Path, PathBuf},
         sync::{
             Arc, Mutex,
-            atomic::{AtomicUsize, Ordering},
+            atomic::{AtomicU64, AtomicUsize, Ordering},
         },
     },
 };
@@ -40,9 +40,11 @@ const ROWS_MOST: usize = 50;
 /// Most searches and messages read at once, for all agents.
 const AT_ONCE: usize = 8;
 
-/// Where agents' tools ask, and the socket behind it, while the provider
-/// listens.
-static SOCKET: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+/// Where agents' tools ask, while an app here has the provider, and which of
+/// its starts that is. The copy of the app that has the account answers, so
+/// this one may not be the one that listens.
+static SOCKET: Mutex<Option<(PathBuf, u64)>> = Mutex::new(None);
+static STARTS: AtomicU64 = AtomicU64::new(0);
 
 pub fn native() -> Box<dyn Native> {
     Box::new(Provider::default())
@@ -72,16 +74,16 @@ struct Provider {
     managers: Mods,
     /// In the app's connections while it runs.
     added: Option<Added>,
-    listening: Option<Listening>,
+    start: u64,
 }
 
 impl Drop for Provider {
     fn drop(&mut self) {
-        if let Some(listening) = &self.listening
-            && let Ok(mut socket) = SOCKET.lock()
+        // A reload starts the next before this one goes.
+        if let Ok(mut socket) = SOCKET.lock()
             && socket
                 .as_ref()
-                .is_some_and(|(_, own)| own == listening.own())
+                .is_some_and(|(_, start)| *start == self.start)
         {
             *socket = None;
         }
@@ -116,23 +118,31 @@ impl Native for Provider {
         let gmail = Arc::new(Gmail::new(
             host.clone(),
             Server::gmail(),
-            Box::new(Secrets(host.clone())),
+            Box::new(Secrets::new(host.clone(), &root)),
             root,
             App {
                 ask: Box::new(|settled| shared().ask_unless(&question(), settled)),
                 withdraw: Box::new(|| shared().withdraw()),
                 changed: Box::new(|| shared().changed()),
+                serve: {
+                    let address = address.clone();
+                    Box::new(move |gmail| {
+                        listen(&address, Arc::clone(gmail))
+                            .inspect_err(|error| {
+                                tracing::warn!("agents cannot search Gmail: {error}");
+                            })
+                            .ok()
+                    })
+                },
             },
         ));
         self.added = Some(shared().add(SERVICE, Account(Arc::clone(&gmail))));
-        match listen(&address, Arc::clone(&gmail)) {
-            Ok(listening) => {
-                if let Ok(mut socket) = SOCKET.lock() {
-                    *socket = Some((listening.path().to_owned(), listening.own().to_owned()));
-                }
-                self.listening = Some(listening);
-            },
-            Err(error) => tracing::warn!("agents cannot search Gmail: {error}"),
+        self.start = STARTS.fetch_add(1, Ordering::SeqCst) + 1;
+        // Agents ask over a Unix socket so far.
+        if cfg!(unix)
+            && let Ok(mut socket) = SOCKET.lock()
+        {
+            *socket = Some((address, self.start));
         }
         gmail.start();
         self.gmail = Some(gmail);
@@ -183,6 +193,9 @@ impl Service for Account {
     fn connections(&self) -> Result<Vec<Connection>, String> {
         let expired = self.0.expired();
         let state = self.0.lock();
+        if let Some(why) = state.without() {
+            return Err(why.to_owned());
+        }
         let Some(sign_in) = &state.record.sign_in else {
             return Ok(Vec::new());
         };

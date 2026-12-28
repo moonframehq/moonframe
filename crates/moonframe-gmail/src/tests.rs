@@ -241,7 +241,7 @@ struct App1 {
 
 fn app(maild: &Maild, root: &Path, kept: Memory) -> App1 {
     let app = app_at(server(maild), root, kept);
-    app.gmail.start();
+    app.start();
     app
 }
 
@@ -279,6 +279,7 @@ fn app_at(server: Server, root: &Path, kept: Memory) -> App1 {
             }),
             withdraw: Box::new(|| {}),
             changed: Box::new(|| {}),
+            serve: Box::new(|_| None),
         },
     ));
     App1 {
@@ -305,6 +306,11 @@ fn until(what: &str, done: impl Fn() -> bool) {
 }
 
 impl App1 {
+    fn start(&self) {
+        self.gmail.start();
+        until("it is read", || self.gmail.lock().owned().is_ok());
+    }
+
     fn sign_in(&self, password: &str) -> Value {
         self.events.lock().unwrap().clear();
         let asker = Asker {
@@ -421,7 +427,7 @@ fn signing_out_ends_a_sign_in_that_is_still_tried() {
         |folder| folder.name == "INBOX",
     );
     let app = app_at(server, folder.path(), Memory::default());
-    app.gmail.start();
+    app.start();
     app.sign_in(PASSWORD);
     app.in_step();
 
@@ -467,7 +473,7 @@ fn a_yes_to_an_old_question_does_not_undo_a_later_no() {
         ..Record::default()
     };
     signed_in.save(&kept).unwrap();
-    let app = app_at(server(&maild), folder.path(), kept);
+    let app = app(&maild, folder.path(), kept);
     let question = AtomicBool::new(false);
     assert_eq!(app.gmail.answered(&question, Ok(true)), Ok(true));
     assert!(app.gmail.lock().record.allowed);
@@ -494,7 +500,7 @@ fn mail_of_nobody_is_deleted_at_launch() {
 }
 
 #[test]
-fn a_choice_before_the_record_is_read_keeps_the_sign_in() {
+fn nothing_is_changed_before_the_record_is_read() {
     let maild = maild(1);
     let folder = tempfile::tempdir().unwrap();
     let kept = Memory::default();
@@ -505,9 +511,77 @@ fn a_choice_before_the_record_is_read_keeps_the_sign_in() {
     };
     signed_in.save(&kept).unwrap();
     let app = app_at(server(&maild), folder.path(), kept.clone());
-    app.gmail.allow(false).unwrap();
+    assert!(app.gmail.allow(false).is_err());
+    assert!(app.gmail.sign_out().is_err());
     let kept = Record::load(&kept).unwrap();
-    assert!(kept.sign_in.is_some() && !kept.allowed && kept.off);
+    assert!(kept.sign_in.is_some() && kept.allowed && !kept.off);
+}
+
+#[test]
+fn one_copy_of_the_app_has_the_account() {
+    let maild = maild(5);
+    let folder = tempfile::tempdir().unwrap();
+    let kept = Memory::default();
+    let signed_in = Record {
+        sign_in: Some(sign_in(PASSWORD)),
+        allowed: true,
+        off: false,
+    };
+    signed_in.save(&kept).unwrap();
+    let first = app(&maild, folder.path(), kept.clone());
+    first.in_step();
+    assert!(first.search("the").is_ok());
+
+    let second = app_at(server(&maild), folder.path(), kept.clone());
+    second.gmail.start();
+    until("it waits", || second.gmail.lock().without().is_some());
+    let settings = Connected(Arc::clone(&second.gmail));
+    let refused = settings.connections().unwrap_err();
+    assert!(refused.contains("another open copy"), "{refused}");
+    assert!(second.search("the").unwrap_err().contains("another"));
+    assert!(second.gmail.allow(true).is_err() && second.gmail.sign_out().is_err());
+    assert_eq!(second.sign_in(PASSWORD)["ok"], false);
+
+    // What is taken back in the one that has it is so for the next.
+    first.gmail.allow(false).unwrap();
+    assert!(first.search("the").is_err());
+    drop(first);
+    until("it has it", || second.gmail.lock().owned().is_ok());
+    assert!(
+        second
+            .search("the")
+            .unwrap_err()
+            .contains("turned this off")
+    );
+    assert!(second.gmail.lock().without().is_none());
+}
+
+#[test]
+fn a_copy_that_ended_tells_and_changes_nothing() {
+    let maild = maild(5);
+    let folder = tempfile::tempdir().unwrap();
+    let kept = Memory::default();
+    let signed_in = Record {
+        sign_in: Some(sign_in(PASSWORD)),
+        allowed: true,
+        off: false,
+    };
+    signed_in.save(&kept).unwrap();
+    let app = app(&maild, folder.path(), kept.clone());
+    app.in_step();
+    app.gmail.quit();
+    assert!(app.search("the").is_err());
+    until("it let go", || app.gmail.lock().owned().is_err());
+    assert!(app.gmail.sign_out().is_err());
+    assert!(Record::load(&kept).unwrap().sign_in.is_some());
+}
+
+#[test]
+fn each_app_and_profile_has_a_record_of_its_own() {
+    let name = |root: &str| crate::kept::name(Path::new(root));
+    assert_eq!(name("/state/a/gmail-x"), name("/state/a/gmail-x"));
+    assert_ne!(name("/state/a/gmail-x"), name("/state/a/gmail-y"));
+    assert_ne!(name("/state/a/gmail-x"), name("/state/b/gmail-x"));
 }
 
 #[cfg(unix)]

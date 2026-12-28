@@ -1,7 +1,7 @@
 # A read-only copy of the user's Gmail, which their agents may search once
-# they allow it. `app.gmail = { auth }` says who is signed in, as the
-# `sign-in` component takes it, and nothing of the mail: every mod reads
-# `app`. The app password is in the Keychain. A native provider: Rust built
+# they allow it. `app.gmail = { auth, without }` says who is signed in, as the
+# `sign-in` component takes it, or why this copy of the app goes without the
+# account, and nothing of the mail: every mod reads `app`. The app password is in the Keychain. A native provider: Rust built
 # into the app (crates/moonframe-gmail, the `gmail` feature, off by default).
 capabilities = ["secrets"]
 interval     = 60.0

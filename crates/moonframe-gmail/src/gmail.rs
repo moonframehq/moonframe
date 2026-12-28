@@ -9,7 +9,7 @@ use {
     },
     chrono::{DateTime, Local},
     moonframe_core::Data,
-    moonframe_providers::{Handle, Origin},
+    moonframe_providers::{Handle, Origin, mcp::socket::Listening},
     moonmail_network::{SecretString, validate_address},
     serde_json::{Value, json},
     std::{
@@ -29,14 +29,14 @@ const EVERY: Duration = Duration::from_secs(5 * 60);
 /// The first and the longest wait after a failure.
 const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MOST: Duration = Duration::from_secs(30 * 60);
-/// How often another copy of the app that keeps the mail is looked for.
-const BUSY: Duration = Duration::from_secs(15);
-/// The same, to delete the mail.
-const AGAIN: Duration = Duration::from_secs(1);
+/// Another copy of the app has the account.
+const ELSEWHERE: &str = "Gmail is in use by another open copy of this app, which started first: use it there, or quit that one";
+const NOT_YET: &str = "Gmail is still starting: try again in a moment";
 const CANCELLED: &str = "the sign-in was cancelled";
 
 type Ask = Box<dyn Fn(&Arc<AtomicBool>) -> Result<bool, String> + Send + Sync>;
 type Tell = Box<dyn Fn() + Send + Sync>;
+type Serve = Box<dyn Fn(&Arc<Gmail>) -> Option<Listening> + Send + Sync>;
 
 /// What the app does for it.
 pub(crate) struct App {
@@ -45,6 +45,8 @@ pub(crate) struct App {
     pub withdraw: Tell,
     /// What Settings shows is not what it was.
     pub changed: Tell,
+    /// Answers agents, for as long as this copy of the app has the account.
+    pub serve: Serve,
 }
 
 /// Who waits for a sign-in.
@@ -57,8 +59,11 @@ pub(crate) struct Asker {
 pub(crate) struct Inner {
     pub record: Record,
     pub asking: Asking,
-    /// Whether the record was read, or why it could not be.
+    /// Whether the record was read, or why it could not be. None unless this
+    /// copy of the app has the account: nothing is read or changed then.
     loaded: Option<Result<(), String>>,
+    /// Why this copy does not have it.
+    without: Option<String>,
     trying: Option<(u64, Asker)>,
     /// Why the last sign-in did not work.
     sign_in_error: Option<String>,
@@ -77,7 +82,22 @@ impl Inner {
     /// Why the record could not be read, when it could not: what is changed
     /// would be saved over it.
     pub fn readable(&self) -> Result<(), String> {
-        self.loaded.clone().unwrap_or(Ok(()))
+        self.loaded
+            .clone()
+            .unwrap_or_else(|| Err(self.without.clone().unwrap_or_else(|| NOT_YET.to_owned())))
+    }
+
+    /// Whether this copy of the app has the account, or why not.
+    pub fn owned(&self) -> Result<(), String> {
+        if self.loaded.is_some() {
+            return Ok(());
+        }
+        self.readable()
+    }
+
+    /// Why this copy does not have it, once that is known.
+    pub fn without(&self) -> Option<&str> {
+        self.without.as_deref()
     }
 }
 
@@ -96,7 +116,7 @@ pub(crate) struct Gmail {
     server: Server,
     keep: Box<dyn Keep>,
     pub mirror: Mirror,
-    /// Held while mail is downloaded, by one process.
+    /// Held by the copy of the app that has the account, until it ends.
     lock_file: PathBuf,
     pub app: App,
     state: Mutex<Inner>,
@@ -164,9 +184,9 @@ impl Gmail {
         then: impl FnOnce(&mut Inner),
     ) -> Result<(), String> {
         let _one = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
-        self.load();
         let record = {
             let mut state = self.lock();
+            state.owned()?;
             let mut record = state.record.clone();
             change(&mut state, &mut record)?;
             record
@@ -178,11 +198,8 @@ impl Gmail {
         Ok(())
     }
 
-    /// Reads the record, once. `changes` is held.
+    /// Reads the record, which no other copy of the app changes from here on.
     fn load(&self) {
-        if self.lock().loaded.is_some() {
-            return;
-        }
         let loaded = Record::load(&*self.keep);
         let mut state = self.lock();
         state.loaded = Some(loaded.map(|record| {
@@ -224,7 +241,10 @@ impl Gmail {
     fn publish(&self) {
         {
             let mut state = self.lock();
-            let told = json!({ "auth": Self::auth(&state) });
+            let mut told = json!({ "auth": Self::auth(&state) });
+            if let Some(why) = &state.without {
+                told["without"] = json!(why);
+            }
             if state.published.as_ref() != Some(&told) {
                 self.host.publish_json(&told);
                 state.published = Some(told);
@@ -262,9 +282,14 @@ impl Gmail {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut state = self.lock();
-            if state.trying.is_some() {
+            let free = state.owned().and_then(|()| {
+                if state.trying.is_some() {
+                    return Err("a sign-in is already under way".to_owned());
+                }
+                Ok(())
+            });
+            if let Err(error) = free {
                 drop(state);
-                let error = "a sign-in is already under way".to_owned();
                 self.reply(&asker, "sign_in", &Err(error));
                 return;
             }
@@ -382,18 +407,62 @@ impl Gmail {
         spawn("gmail", move || gmail.run());
     }
 
-    fn run(&self) {
-        {
-            let _one = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
-            self.load();
+    /// One copy of the app has the account at a time, from here to its end:
+    /// what the user takes back in it holds for all agents, and no other
+    /// goes by a record read before.
+    fn run(self: &Arc<Self>) {
+        let owner = match self.own() {
+            Ok(owner) => owner,
+            Err(error) => {
+                tracing::warn!("gmail: {error}");
+                self.lock().without = Some(format!("The mail kept here can't be used: {error}"));
+                return self.publish();
+            },
+        };
+        if self.quit.load(Ordering::SeqCst) {
+            return;
         }
+        self.load();
         self.publish();
+        let serving = (self.app.serve)(self);
         while let Some(task) = self.next() {
             match task {
                 Task::Forget => self.forget(),
                 Task::Sync(epoch, sign_in) => self.pass_over(epoch, &sign_in),
             }
         }
+        drop(serving);
+        // After a change still being saved, and before the next owner reads.
+        let _one = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+        {
+            let mut state = self.lock();
+            state.loaded = None;
+            state.record = Record::default();
+        }
+        drop(owner);
+    }
+
+    /// Waits until no other has the account, for as long as what it returns
+    /// is kept. The system wakes it, and lets go for a process that ended.
+    fn own(&self) -> std::io::Result<File> {
+        if let Some(folder) = self.lock_file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&self.lock_file)?;
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) => {},
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        self.lock().without = Some(ELSEWHERE.to_owned());
+        self.publish();
+        file.lock()?;
+        self.lock().without = None;
+        Ok(file)
     }
 
     /// Waits for something to do; nothing once the provider is gone.
@@ -430,18 +499,7 @@ impl Gmail {
     }
 
     fn forget(&self) {
-        // Not under a download that has yet to see that it is cancelled.
-        let done = match self.hold() {
-            Ok(Some(_held)) => self.mirror.delete(),
-            Ok(None) => {
-                let state = self.lock();
-                if !self.quit.load(Ordering::SeqCst) {
-                    drop(self.wake.wait_timeout(state, AGAIN));
-                }
-                return;
-            },
-            Err(error) => Err(Error::Io(error)),
-        };
+        let done = self.mirror.delete();
         let mut state = self.lock();
         // Tried again at the next launch, which finds the folder.
         state.forget = false;
@@ -457,17 +515,6 @@ impl Gmail {
 
     fn pass_over(&self, epoch: u64, sign_in: &SignIn) {
         let cancelled = || self.quit.load(Ordering::SeqCst) || self.epoch() != epoch;
-        // A Mac asleep, another launch or a reload: each finds it as it was.
-        let _held = match self.hold() {
-            Ok(Some(held)) => held,
-            Ok(None) => {
-                let mut state = self.lock();
-                state.mail.total = self.mirror.total().unwrap_or(0);
-                state.due = Some(Instant::now() + BUSY);
-                return;
-            },
-            Err(error) => return self.failed(epoch, &Error::Io(error)),
-        };
         let started = Instant::now();
         let at = |change: &dyn Fn(&mut Mail)| {
             let mut state = self.lock();
@@ -550,22 +597,9 @@ impl Gmail {
         self.publish();
     }
 
-    /// The file that says this process downloads, or nothing while another
-    /// does. It is let go as it is dropped.
-    fn hold(&self) -> std::io::Result<Option<File>> {
-        if let Some(folder) = self.lock_file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&self.lock_file)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error),
-        }
+    /// Whether this copy of the app is through with the account.
+    pub fn is_over(&self) -> bool {
+        self.quit.load(Ordering::SeqCst)
     }
 
     /// Whether the user has to sign in again.

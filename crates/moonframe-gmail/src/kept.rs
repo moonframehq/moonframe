@@ -6,9 +6,9 @@ use {
     moonframe_providers::Handle,
     moonmail_network::{ExposeSecret as _, LoginSecret, SecretString},
     serde_json::{Value, json},
+    sha2::{Digest as _, Sha256},
+    std::{fmt::Write as _, path::Path},
 };
-
-const NAME: &str = "gmail";
 
 #[derive(Clone, Debug)]
 pub(crate) struct SignIn {
@@ -41,20 +41,44 @@ pub(crate) trait Keep: Send + Sync {
 }
 
 /// The provider's own secrets.
-pub(crate) struct Secrets(pub Handle);
+pub(crate) struct Secrets {
+    host: Handle,
+    name: String,
+}
+
+impl Secrets {
+    /// The record of the mail in `root`. The app keeps one entry for a
+    /// provider's folder, which several apps and profiles may link: each has
+    /// a record of its own there, as it has a folder for the mail.
+    pub fn new(host: Handle, root: &Path) -> Self {
+        Self {
+            host,
+            name: name(root),
+        }
+    }
+}
+
+pub(crate) fn name(root: &Path) -> String {
+    let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    let mut name = "gmail-".to_owned();
+    for byte in digest.iter().take(16) {
+        let _ = write!(name, "{byte:02x}");
+    }
+    name
+}
 
 impl Keep for Secrets {
     fn load(&self) -> Result<Option<SecretString>, String> {
-        let args = json!({ "name": NAME }).to_string();
-        let answer = self.0.host_call("secrets", "get", &args)?;
+        let args = json!({ "name": self.name }).to_string();
+        let answer = self.host.host_call("secrets", "get", &args)?;
         let answer: Value =
             serde_json::from_str(&answer).map_err(|_| "secrets: no answer".to_owned())?;
         Ok(answer["value"].as_str().map(SecretString::from))
     }
 
     fn save(&self, record: &SecretString) -> Result<(), String> {
-        let args = json!({ "name": NAME, "value": record.expose_secret() });
-        self.0
+        let args = json!({ "name": self.name, "value": record.expose_secret() });
+        self.host
             .host_call("secrets", "set", &args.to_string())
             .map(drop)
     }
