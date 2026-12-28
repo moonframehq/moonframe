@@ -4,12 +4,15 @@
 //! or Enter picks it for that appearance and saves it. Leaving the list or
 //! closing the window goes back to the picked theme. When the appearance
 //! changes, the list does.
+//!
+//! The popular themes come first, then hundreds more, so only the rows in
+//! view are built.
 
 use {
     crate::{
         actions::Dismiss,
         app::MoonframeApp,
-        themes::{self, Scheme},
+        themes::{self, Scheme, Section},
         window_bar::{self, WindowBar},
     },
     gpui_kit::{
@@ -20,11 +23,18 @@ use {
         prelude::FluentBuilder as _,
         *,
     },
+    std::ops::Range,
 };
 
 const WIDTH: f32 = 460.;
 const HEIGHT: f32 = 640.;
 const ROW_HEIGHT: f32 = 40.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Row {
+    Heading(&'static str),
+    Theme(&'static str),
+}
 
 pub(crate) struct ThemePicker {
     app: Entity<MoonframeApp>,
@@ -32,11 +42,14 @@ pub(crate) struct ThemePicker {
     /// Whether it lists the themes for dark windows or for light ones.
     dark: bool,
     /// Available names can change even when the window's appearance is fixed.
-    catalog: Vec<&'static str>,
-    /// The names matching the search, in catalog order.
-    shown: Vec<&'static str>,
+    catalog: Vec<Section>,
+    /// What `rows` was searched for.
+    query: SharedString,
+    /// The themes matching the search under their headings, as drawn.
+    rows: Vec<Row>,
+    /// The selected theme's place in `rows`.
     selected: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -89,16 +102,18 @@ impl ThemePicker {
         ];
         let current = app.read(cx).theme_name();
         let dark = app.read(cx).dark();
-        let shown: Vec<&'static str> = themes::names_for(dark).collect();
-        let selected = shown.iter().position(|name| *name == current).unwrap_or(0);
-        let scroll = ScrollHandle::new();
-        scroll.scroll_to_item(selected);
+        let catalog = themes::sections(dark);
+        let rows = matching(&catalog, "");
+        let selected = place(&rows, Some(current));
+        let scroll = UniformListScrollHandle::new();
+        scroll.scroll_to_item(selected, ScrollStrategy::Center);
         Self {
             app,
             search,
             dark,
-            catalog: shown.clone(),
-            shown,
+            catalog,
+            query: SharedString::default(),
+            rows,
             selected,
             scroll,
             focus: cx.focus_handle(),
@@ -106,28 +121,47 @@ impl ThemePicker {
         }
     }
 
+    /// Lists what the search matches, from the top. Enter reports a change
+    /// too, with the text as it was: the list then stays where it is.
     fn filter(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value().trim().to_lowercase();
-        self.shown = self
-            .catalog
-            .iter()
-            .copied()
-            .filter(|name| name.to_lowercase().contains(&query))
-            .collect();
-        self.selected = 0;
-        self.scroll.scroll_to_item(0);
+        let query = self.search.read(cx).value();
+        if query == self.query {
+            return;
+        }
+        self.query = query;
+        self.rows = matching(&self.catalog, &self.query);
+        self.selected = place(&self.rows, None);
+        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 
-    /// Moves the selection by `step` rows, wrapping, and shows that theme.
+    /// The theme at `index`, unless that is a heading.
+    fn theme_at(&self, index: usize) -> Option<&'static str> {
+        match self.rows.get(index)? {
+            Row::Theme(name) => Some(name),
+            Row::Heading(_) => None,
+        }
+    }
+
+    /// Moves the selection by `step` themes, wrapping, and shows that theme.
     fn step(&mut self, step: isize, cx: &mut Context<Self>) {
-        let count = self.shown.len();
-        if count == 0 {
+        let themes: Vec<usize> = (0..self.rows.len())
+            .filter(|index| self.theme_at(*index).is_some())
+            .collect();
+        if themes.is_empty() {
             return;
         }
-        self.selected = (self.selected as isize + step).rem_euclid(count as isize) as usize;
-        self.scroll.scroll_to_item(self.selected);
-        self.preview(Some(self.shown[self.selected]), cx);
+        let at = themes.partition_point(|index| *index < self.selected);
+        let to = (at as isize + step).rem_euclid(themes.len() as isize) as usize;
+        self.selected = themes[to];
+        // The first theme's heading comes into view with it.
+        let reveal = if to == 0 {
+            0
+        } else {
+            self.selected
+        };
+        self.scroll.scroll_to_item(reveal, ScrollStrategy::Nearest);
+        self.preview(self.theme_at(self.selected), cx);
     }
 
     fn preview(&mut self, name: Option<&'static str>, cx: &mut Context<Self>) {
@@ -141,12 +175,21 @@ impl ThemePicker {
     }
 
     fn pick_selected(&mut self, cx: &mut Context<Self>) {
-        if let Some(name) = self.shown.get(self.selected).copied() {
+        if let Some(name) = self.theme_at(self.selected) {
             self.pick(name, cx);
         }
     }
 
-    fn row(
+    fn row(&self, index: usize, current: &str, cx: &Context<Self>) -> AnyElement {
+        match self.rows[index] {
+            Row::Heading(title) => heading(title, cx).into_any_element(),
+            Row::Theme(name) => self
+                .theme_row(index, name, name == current, cx)
+                .into_any_element(),
+        }
+    }
+
+    fn theme_row(
         &self,
         index: usize,
         name: &'static str,
@@ -156,9 +199,10 @@ impl ThemePicker {
         let theme = cx.theme();
         div()
             .id(index)
+            .debug_selector(|| format!("theme {name}"))
+            .w_full()
             .h(px(ROW_HEIGHT))
             .px_3()
-            .mx_2()
             .flex()
             .items_center()
             .gap_3()
@@ -184,6 +228,52 @@ impl ThemePicker {
             }))
             .on_click(cx.listener(move |this, _, _, cx| this.pick(name, cx)))
     }
+}
+
+/// The themes of `catalog` whose name has `query` in it, under the headings
+/// of the sections that have any.
+fn matching(catalog: &[Section], query: &str) -> Vec<Row> {
+    let query = query.trim().to_lowercase();
+    let mut rows = Vec::new();
+    for section in catalog {
+        let mut names = section
+            .names
+            .iter()
+            .filter(|name| name.to_lowercase().contains(&query))
+            .peekable();
+        if names.peek().is_none() {
+            continue;
+        }
+        if !section.title.is_empty() {
+            rows.push(Row::Heading(section.title));
+        }
+        rows.extend(names.map(|name| Row::Theme(name)));
+    }
+    rows
+}
+
+/// Where the theme `name` is in `rows`, else the first theme.
+fn place(rows: &[Row], name: Option<&str>) -> usize {
+    let named = |row: &Row| matches!(row, Row::Theme(theme) if Some(*theme) == name);
+    let theme = |row: &Row| matches!(row, Row::Theme(_));
+    rows.iter()
+        .position(named)
+        .or_else(|| rows.iter().position(theme))
+        .unwrap_or(0)
+}
+
+/// As tall as a theme's row: the list takes every row to be one height.
+fn heading(title: &'static str, cx: &App) -> Div {
+    div()
+        .h(px(ROW_HEIGHT))
+        .px_3()
+        .pb_1()
+        .flex()
+        .items_end()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().muted_foreground)
+        .child(title)
 }
 
 /// A theme in miniature: its text on its background, and its colors.
@@ -237,27 +327,31 @@ fn swatch(scheme: Option<&Scheme>) -> Div {
 
 impl Render for ThemePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Omarchy may enter or leave this catalog even in a fixed appearance.
+        // Omarchy's theme and the user's own may enter or leave this catalog
+        // even in a fixed appearance.
         let dark = self.app.read(cx).dark();
-        let catalog: Vec<_> = themes::names_for(dark).collect();
+        let catalog = themes::sections(dark);
         if dark != self.dark || catalog != self.catalog {
+            let selected = self.theme_at(self.selected);
             self.dark = dark;
             self.catalog = catalog;
-            self.filter(cx);
+            self.rows = matching(&self.catalog, &self.query);
+            self.selected = place(&self.rows, selected);
+            self.scroll
+                .scroll_to_item(self.selected, ScrollStrategy::Nearest);
         }
         let current = self.app.read(cx).theme_name();
-        let total = self.catalog.len();
+        let total: usize = (self.catalog.iter())
+            .map(|section| section.names.len())
+            .sum();
+        let shown = (self.rows.iter())
+            .filter(|row| matches!(row, Row::Theme(_)))
+            .count();
         let kind = if dark {
             "dark"
         } else {
             "light"
         };
-        let rows: Vec<_> = self
-            .shown
-            .iter()
-            .enumerate()
-            .map(|(index, &name)| self.row(index, name, name == current, cx))
-            .collect();
         let barred = window_bar::shown(self.app.read(cx).bars_windows(), window);
         let theme = cx.theme();
         div()
@@ -297,8 +391,7 @@ impl Render for ThemePicker {
                             .text_sm()
                             .text_color(theme.muted_foreground)
                             .child(format!(
-                                "{} of {total} {kind} themes, for the {kind} appearance",
-                                self.shown.len()
+                                "{shown} of {total} {kind} themes, for the {kind} appearance"
                             )),
                     ),
             )
@@ -307,17 +400,28 @@ impl Render for ThemePicker {
                     .id("themes")
                     .flex_1()
                     .min_h_0()
-                    .py_2()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+                    .px_2()
                     // Leaving the list shows the picked theme again.
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if !*hovered {
                             this.preview(None, cx);
                         }
                     }))
-                    .children(rows)
-                    .when(self.shown.is_empty(), |list| {
+                    .when(!self.rows.is_empty(), |list| {
+                        list.child(
+                            uniform_list(
+                                "theme-rows",
+                                self.rows.len(),
+                                cx.processor(move |this, range: Range<usize>, _, cx| {
+                                    range.map(|index| this.row(index, current, cx)).collect()
+                                }),
+                            )
+                            .track_scroll(&self.scroll)
+                            .py_2()
+                            .size_full(),
+                        )
+                    })
+                    .when(self.rows.is_empty(), |list| {
                         list.child(
                             div()
                                 .p_4()
@@ -337,5 +441,47 @@ impl Render for ThemePicker {
                     .text_color(theme.muted_foreground)
                     .child("Point or ↑↓ to preview · Click or Enter to apply · Esc to close"),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `*`: GPUI's `test` would stand in for Rust's.
+    use super::{Row, Section, matching, place};
+
+    fn catalog() -> Vec<Section> {
+        [
+            ("", vec!["Default"]),
+            ("Popular", vec!["Gruvbox Dark", "Nord"]),
+            ("More", vec!["Nordfox", "Zenburn"]),
+        ]
+        .map(|(title, names)| Section { title, names })
+        .into()
+    }
+
+    #[test]
+    fn a_search_keeps_the_headings_that_have_matches() {
+        use Row::{Heading, Theme};
+        assert_eq!(matching(&catalog(), " NORD "), [
+            Heading("Popular"),
+            Theme("Nord"),
+            Heading("More"),
+            Theme("Nordfox"),
+        ]);
+        assert_eq!(matching(&catalog(), "zen"), [
+            Heading("More"),
+            Theme("Zenburn")
+        ]);
+        assert!(matching(&catalog(), "nope").is_empty());
+    }
+
+    #[test]
+    fn a_theme_is_selected_never_a_heading() {
+        let rows = matching(&catalog(), "");
+        assert_eq!(rows[place(&rows, Some("Nordfox"))], Row::Theme("Nordfox"));
+        assert_eq!(place(&rows, None), 0);
+        let found = matching(&catalog(), "nord");
+        assert_eq!(found[place(&found, Some("Gone"))], Row::Theme("Nord"));
+        assert_eq!(place(&[], None), 0);
     }
 }
