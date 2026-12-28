@@ -477,6 +477,7 @@ mod tests {
         assert!(!tools.needs_tick() && tools.error.is_none());
     }
 
+    #[cfg(unix)]
     fn size(value: &Value) -> usize {
         1 + match value {
             Value::Array(all) => all.iter().map(size).sum(),
