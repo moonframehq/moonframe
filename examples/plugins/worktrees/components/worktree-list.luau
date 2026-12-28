@@ -15,7 +15,8 @@ export type Tree = {
 	deleted: number?,
 	subject: string?,
 	time: number?,
-	-- Its chats, newest first, and how the one that matters most stands.
+	-- Its chats, the one that matters most first and then the newest, and how
+	-- that first one stands: a row names it, and opens it.
 	chats: { Talk },
 	status: string,
 	word: string?,
@@ -135,7 +136,8 @@ return component {
 			end
 			local view: any = chat.view or {}
 			local status, word = standing(chat)
-			table.insert(tree.chats, {
+			local first = #tree.chats == 0 or RANK[status] < RANK[tree.status]
+			table.insert(tree.chats, if first then 1 else #tree.chats + 1, {
 				id = chat.id,
 				title = view.title or titles[chat.id] or "New chat",
 				-- Its agent works in the worktree, and has no window of its own.
@@ -144,7 +146,7 @@ return component {
 				word = word,
 				pulls = view.pull_requests or {},
 			})
-			if #tree.chats == 1 or RANK[status] < RANK[tree.status] then
+			if first then
 				tree.status, tree.word = status, word
 			end
 		end

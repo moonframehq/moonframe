@@ -27,8 +27,9 @@ type State = {
 	look: Look,
 	folded: { [string]: boolean },
 	shell: Shell,
-	-- The worktree whose menu is open.
+	-- The worktree whose menu is open, and its repository.
 	menu: string?,
+	root: string?,
 	-- What is searched for, while the field shows.
 	query: string?,
 }
@@ -173,7 +174,7 @@ end
 
 -- The menu of a row, built only while it is open.
 local function menu_items(tree: any): { any }
-	local items: { any } = { { id = "new", label = "New Chat Here", icon = "square-pen" } }
+	local items: { any } = { { id = "new", label = "New Chat Here", icon = "square-pen" }, { id = "worktree", label = "New Worktree…", icon = "git-branch" } }
 	if #tree.chats > 0 then
 		table.insert(items, "separator")
 	end
@@ -246,12 +247,14 @@ local function draw_row(state: State, tree: any, alone: boolean, age: number?): 
 					change(state, tree),
 				},
 			},
-		ui.row { class = "worktree-actions", float = { top = 4, right = 4 }, chat and icon_button { icon = "square-pen", size = "small", tooltip = "New chat here", msg = { new_in = tree.path } } },
+		ui.row { class = "worktree-actions", float = { top = 4, right = 4 }, chat and icon_button { icon = "square-pen", size = "small", tooltip = "New chat here", msg = { new_in = tree.path } },
+			-- No heading of its repository's has one.
+			alone and icon_button { icon = "plus", size = "small", tooltip = "New worktree", msg = { add = tree.root } } },
 	}
 	local open = state.menu == tree.path
 	return context_menu {
 		open = open,
-		context = { menu = tree.path },
+		context = { menu = tree.path, root = tree.root },
 		dismiss = { menu = false },
 		event = "act",
 		width = 240,
@@ -337,10 +340,13 @@ return mod<<State>> {
 		elseif msg.add then
 			return state, ask(state, { worktree = msg.add })
 		elseif msg.menu ~= nil then
-			state.menu = msg.menu or nil
+			state.menu, state.root = msg.menu or nil, msg.root
 		elseif msg.act and state.menu then
 			local path = state.menu
 			state.menu = nil
+			if msg.act == "worktree" then
+				return state, ask(state, { worktree = state.root })
+			end
 			return state, ask(state, if msg.act == "new" then { new = true, folder = path } else { chat = msg.act, window = 0, title = state.shell.titles[msg.act] })
 		elseif msg.group then
 			state.group = if msg.group == "status" then "status" else "repository"

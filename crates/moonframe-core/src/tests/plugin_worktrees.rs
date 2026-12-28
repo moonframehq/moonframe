@@ -292,3 +292,49 @@ fn the_page_picks_the_marks_and_the_sidebar_keeps_only_those_it_draws() {
         assert_eq!(look(&ws, key), on.into());
     }
 }
+
+#[test]
+fn a_row_opens_the_chat_that_asks_before_a_newer_one() {
+    let (_user, mut ws) = launch();
+    chats(
+        &mut ws,
+        json!([
+            chat("new", LOGIN, "idle", ""),
+            chat("old", LOGIN, "working", "permission"),
+        ]),
+    );
+    assert!(has(&ws, "Title of old") && has(&ws, "Permission"));
+    assert!(!has(&ws, "Title of new"));
+}
+
+#[test]
+fn a_repository_with_one_checkout_gets_its_first_worktree() {
+    const OTHER: &str = "/code/other";
+    let (_user, mut ws) = launch();
+    click(&mut ws, json!({ "menu": OTHER, "root": OTHER }));
+    click(&mut ws, json!({ "act": "worktree" }));
+    let adding = state(&ws, SHELL, "adding").expect("it asks for the branch");
+    assert_eq!(adding.get("repo"), Some(&OTHER.into()));
+}
+
+#[test]
+fn only_a_window_s_own_folder_gives_a_chat_its_number() {
+    let there = "~/.local/state/moonframe/chats/00000000000000000000000000000000/window-4";
+    for (cwd, window) in [
+        ("/config/mods/window-4", 4),
+        (there, 4),
+        ("/trees/window-4", 0),
+    ] {
+        let (_user, mut ws) = launch();
+        let started = json!({ "started": 1, "chat": "z", "cwd": cwd, "prompt": "Hi" });
+        ws.send(SHELL, SHELL, data(started));
+        let Some(Data::List(listed)) = state(&ws, SHELL, "chats") else {
+            panic!("no chats");
+        };
+        let chat = listed
+            .iter()
+            .find(|chat| chat.get("chat") == Some(&"z".into()));
+        let number = chat.and_then(|chat| chat.get("window"));
+        assert_eq!(number, Some(&Data::Integer(window)), "{cwd}");
+    }
+}
