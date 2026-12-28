@@ -15,6 +15,7 @@ impl Chats {
             self.save(&state);
             state.keep_records();
         }
+        state.dirty |= state.teams.apply_stops();
         if !std::mem::take(&mut state.dirty) {
             return;
         }

@@ -61,6 +61,8 @@ struct Agent {
     who: String,
     /// The mod whose view it works in.
     of: String,
+    /// Helpers have a one-shot cancellation instead of a resumable hold.
+    on_stop: Option<Box<dyn FnOnce()>>,
     /// The element it goes to next, until a frame has said where that is.
     target: Option<Target>,
     /// Where its pointer is, or is going.
@@ -246,6 +248,13 @@ impl Presence {
         }
     }
 
+    #[cfg(feature = "chat")]
+    pub(crate) fn on_stop(&self, who: &str, stop: impl FnOnce() + 'static) {
+        if let Some(agent) = self.agents.borrow_mut().iter_mut().find(|a| a.who == who) {
+            agent.on_stop = Some(Box::new(stop));
+        }
+    }
+
     fn has(&self, who: &str) -> bool {
         self.agents.borrow().iter().any(|agent| agent.who == who)
     }
@@ -337,6 +346,7 @@ impl Agent {
         Self {
             who: who.to_owned(),
             of: of.to_owned(),
+            on_stop: None,
             target: None,
             glide: None,
             outlined: None,
@@ -475,12 +485,22 @@ impl crate::app::MoonframeApp {
 
     /// Lets an agent go on, or not, as the pill says.
     fn hold_agent(&mut self, who: &str, hold: Option<Hold>, cx: &mut Context<Self>) {
-        held::set(who, hold);
-        for agent in self.presence.agents.borrow_mut().iter_mut() {
-            if agent.who == who {
-                agent.seen = Instant::now();
+        let mut agents = self.presence.agents.borrow_mut();
+        if let Some(index) = agents.iter().position(|agent| agent.who == who) {
+            if hold == Some(Hold::Stopped)
+                && let Some(stop) = agents[index].on_stop.take()
+            {
+                stop();
+                agents.remove(index);
+                // Release a paused call only after its action ticket is invalid.
+                held::set(who, None);
+                cx.notify();
+                return;
             }
+            agents[index].seen = Instant::now();
         }
+        drop(agents);
+        held::set(who, hold);
         let after = if hold == Some(Hold::Paused) {
             FORGETS
         } else {

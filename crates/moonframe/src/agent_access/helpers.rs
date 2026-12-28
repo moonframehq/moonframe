@@ -319,6 +319,8 @@ impl Job {
             act.clone(),
         );
         let node = grant.node.clone();
+        let stop = worker.pointer_stop();
+        let ticket = worker.ticket.clone();
         let ((plan, seen), _) =
             self.windows
                 .on(Which::At(self.chosen), WAIT, move |app, _, cx| {
@@ -328,7 +330,12 @@ impl Job {
                     {
                         return Err("The approved control changed".into());
                     }
-                    app.agent_goes(&id, &target, &reference, &action, cx)
+                    if !ticket.valid(version) {
+                        return Err("Stopped or redirected".into());
+                    }
+                    let going = app.agent_goes(&id, &target, &reference, &action, cx)?;
+                    app.presence.on_stop(&id, stop);
+                    Ok(going)
                 })?;
         let original = grant.node.clone();
         let agreed = agreed(&self.windows, self.chosen, who, &plan, None, seen);

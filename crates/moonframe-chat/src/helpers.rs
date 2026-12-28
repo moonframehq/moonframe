@@ -8,7 +8,7 @@ use {
         path::Path,
         sync::{
             Arc, Mutex, PoisonError, Weak,
-            atomic::{AtomicU64, Ordering},
+            atomic::{AtomicBool, AtomicU64, Ordering},
         },
         thread,
     },
@@ -59,19 +59,33 @@ struct Row {
 }
 
 #[derive(Clone, Default)]
-pub struct Ticket(Arc<AtomicU64>);
+pub struct Ticket(Arc<TicketState>);
+
+#[derive(Default)]
+struct TicketState {
+    version: AtomicU64,
+    cancelled: AtomicBool,
+}
 
 impl Ticket {
     pub fn valid(&self, version: u64) -> bool {
-        version != STOP && self.0.load(Ordering::Acquire) == version
+        version != STOP && self.0.version.load(Ordering::Acquire) == version && !self.cancelled()
     }
 
     fn stop(&self) {
-        self.0.store(STOP, Ordering::Release);
+        self.0.version.store(STOP, Ordering::Release);
+    }
+
+    fn cancel(&self) {
+        self.0.cancelled.store(true, Ordering::Release);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0.cancelled.load(Ordering::Acquire)
     }
 
     fn active(&self) -> bool {
-        self.0.load(Ordering::Acquire) != STOP
+        self.0.version.load(Ordering::Acquire) != STOP && !self.cancelled()
     }
 }
 
@@ -82,6 +96,17 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// A native pointer can outlive the final action. Revoke its exact ticket
+    /// immediately, without waiting on the chat lock on the window thread.
+    pub fn pointer_stop(&self) -> impl FnOnce() + Send + 'static {
+        let ticket = self.ticket.clone();
+        let host = self.link.host.clone();
+        move || {
+            ticket.cancel();
+            host.wake();
+        }
+    }
+
     pub fn instructions(&self) -> Result<(u64, String), String> {
         let shared = self.link.state.upgrade().ok_or("Chat closed")?;
         let state = lock(&shared);
@@ -91,7 +116,7 @@ impl Worker {
             .find(|r| r.info["id"] == self.id && r.ticket.active())
             .ok_or("Stopped")?;
         Ok((
-            row.ticket.0.load(Ordering::Acquire),
+            row.ticket.0.version.load(Ordering::Acquire),
             row.info["guidance"].as_str().unwrap_or_default().to_owned(),
         ))
     }
@@ -205,6 +230,7 @@ impl Bridge {
         let shared = link.state.upgrade().ok_or("Chat closed")?;
         let mut state = lock(&shared);
         let chat = state.parent(window)?;
+        state.dirty |= state.teams.apply_stops();
         let proposing = !tasks.is_empty();
         let mut result = state.teams.offer(&chat, target, tasks)?;
         if !proposing {
@@ -308,6 +334,25 @@ impl Teams {
         }
     }
 
+    /// Called on the provider thread after a pointer wakes it, or before a
+    /// proposal reads the reports. Preserve reports that already finished.
+    pub(crate) fn apply_stops(&mut self) -> bool {
+        let mut changed = false;
+        for batch in &mut self.batches {
+            for row in &mut batch.rows {
+                if !row.ticket.cancelled() {
+                    continue;
+                }
+                changed |= std::mem::take(&mut batch.remember);
+                if row.info["status"] == "Working" {
+                    row.info["status"] = json!("Stopped");
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     fn offer(&mut self, chat: &str, target: String, tasks: Vec<Task>) -> Result<String, String> {
         let previous = self.batches.iter().find(|b| b.chat == chat);
         if tasks.is_empty() {
@@ -325,6 +370,8 @@ impl Teams {
             .collect();
         let remember = previous.is_some_and(|b| {
             b.remember
+                // A stop can arrive after apply_stops, even during a report.
+                && !b.rows.iter().any(|row| row.ticket.cancelled())
                 && b.target == target
                 && tasks.len() <= b.rows.len()
                 && grants.iter().all(|g| b.grants.contains(g))
@@ -397,9 +444,8 @@ impl Teams {
             .find(|r| r.info["id"] == msg["id"] && r.ticket.active())
         {
             if msg["action"] == "stop" {
-                batch.remember = false;
-                row.ticket.stop();
-                row.info["status"] = json!("Stopped");
+                row.ticket.cancel();
+                self.apply_stops();
             } else if msg["action"] == "steer"
                 && let Some(note) = msg["text"]
                     .as_str()
@@ -407,7 +453,7 @@ impl Teams {
                     .filter(|s| !s.is_empty() && s.len() <= 1000)
             {
                 row.info["guidance"] = json!(note);
-                row.ticket.0.fetch_add(1, Ordering::AcqRel);
+                row.ticket.0.version.fetch_add(1, Ordering::AcqRel);
             }
         }
         vec![]
@@ -453,6 +499,37 @@ mod tests {
             actions: vec![],
             run: Box::new(|_| Ok("Read".into())),
         }
+    }
+
+    #[test]
+    #[ignore = "timing"]
+    fn publish_with_three_helpers() {
+        let chats = provider();
+        let dir = tempfile::tempdir().unwrap();
+        let (host, seen) = host("{}", dir.path());
+        let mut state = lock(&chats.state);
+        let tasks = ["A", "B", "C"].map(task);
+        state
+            .teams
+            .offer("c1", "window-1".into(), tasks.into())
+            .unwrap();
+        let _jobs = state
+            .teams
+            .control(&json!({"chat":"c1","batch":"c1-1","action":"start"}));
+        drop(state);
+        let mut samples = Vec::new();
+        for _ in 0..1000 {
+            lock(&chats.state).dirty = true;
+            let start = std::time::Instant::now();
+            chats.publish(&host);
+            samples.push(start.elapsed().as_nanos());
+            seen.lock().unwrap().clear();
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "Chat publish, three helpers: median {} ns, p95 {} ns",
+            samples[500], samples[949]
+        );
     }
 
     #[test]
@@ -557,6 +634,65 @@ mod tests {
         assert!(running.iter().all(|(_, t)| !t.active()));
         for send in release {
             send.send(()).unwrap();
+        }
+    }
+
+    #[test]
+    fn pointer_stop_cancels_the_ticket_and_revokes_reuse_even_after_the_report() {
+        for finished in [false, true] {
+            let chats = provider();
+            let dir = tempfile::tempdir().unwrap();
+            let (host, _) = host(r#"{"helpers":true}"#, dir.path());
+            chats.bridge.bind(&host, &chats.state);
+            let mut state = lock(&chats.state);
+            state.chats[0].cwd = "/mods/window-1".into();
+            let tasks = || vec![task("Review"), task("Tests")];
+            state.teams.offer("c1", "window-1".into(), tasks()).unwrap();
+            let jobs = state.teams.control(&json!({
+                "chat":"c1","batch":"c1-1","action":"start","remember":true
+            }));
+            assert!(state.teams.batches[0].remember);
+            let worker = Worker {
+                id: jobs[0].0.clone(),
+                ticket: jobs[0].1.clone(),
+                link: Link {
+                    state: std::sync::Arc::downgrade(&chats.state),
+                    host: host.clone(),
+                },
+            };
+            drop(state);
+            let stop = worker.pointer_stop();
+            if finished {
+                worker.update("Done", "Reviewed", true);
+            }
+            // Native Stop must work while another thread holds the chat lock.
+            let state = lock(&chats.state);
+            stop();
+            assert!(!worker.ticket.valid(0));
+            assert!(jobs[1].1.valid(0));
+            drop(state);
+            worker.update("Failed", "Late error", true);
+            let snapshot = chats
+                .bridge
+                .propose("window-1", "window-1".into(), vec![])
+                .unwrap();
+            let snapshot: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+            assert_eq!(snapshot["remember"], false);
+            assert_eq!(
+                snapshot["rows"][0]["status"],
+                if finished {
+                    "Done"
+                } else {
+                    "Stopped"
+                }
+            );
+            assert_eq!(snapshot["rows"][1]["status"], "Working");
+            jobs[1].1.stop();
+            chats
+                .bridge
+                .propose("window-1", "window-1".into(), tasks())
+                .unwrap();
+            assert!(lock(&chats.state).teams.batches[0].pending);
         }
     }
 
