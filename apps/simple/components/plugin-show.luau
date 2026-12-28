@@ -20,7 +20,7 @@ type Shell = {
 }
 
 -- What of the shell's state says which chat, app or page the user is in.
-local PLACE = { "app", "from", "home", "plain", "history", "shelf", "current", "copy", "example", "opened", "seed" }
+local PLACE = { "app", "from", "home", "plain", "history", "place", "current", "copy", "example", "opened", "seed" }
 -- And what shows beside it. `fronted` is which request brought a tab forward.
 local BESIDE = { "sidebar", "panel", "front", "fronted" }
 

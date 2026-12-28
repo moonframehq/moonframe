@@ -1,6 +1,7 @@
 //! A frame of Simple's status line, drawn again whole each time: three plain
 //! widgets, and the Usage plugin with four services in a wide, a usual and a
-//! narrow window. Run in release:
+//! narrow window; and Report Issue, on from the start, beside the window with
+//! no line, which is what Simple drew before it. Run in release:
 //!
 //!   cargo test --release -p moonframe --lib e2e::status_line_bench -- --ignored --nocapture
 
@@ -72,20 +73,82 @@ fn usage() -> Data {
     ])
 }
 
+/// A plugin of `examples/plugins`: its files, what is published for it, and
+/// what it is told before the first frame.
+struct Plugin {
+    name: &'static str,
+    files: &'static [&'static str],
+    published: Vec<(&'static str, Data)>,
+    told: Vec<Data>,
+}
+
+fn usage_plugin() -> Plugin {
+    Plugin {
+        name: "usage",
+        files: &["mods/usage/main.luau", "components/usage-chip.luau"],
+        published: vec![("usage", usage())],
+        told: Vec::new(),
+    }
+}
+
+/// Report Issue, after a crash, with its panel closed or open and written in.
+fn report_plugin(open: bool) -> Plugin {
+    let words = "Something went wrong. ".repeat(200);
+    let told = [
+        Data::from("toggle"),
+        Data::map([("msg", Data::from("type")), ("value", Data::from(words))]),
+    ];
+    Plugin {
+        name: "report-issue",
+        files: &["mods/report-issue/main.luau"],
+        published: vec![(
+            "crash",
+            Data::map([("message", Data::from("it broke ".repeat(200)))]),
+        )],
+        told: if open {
+            told.to_vec()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+/// A line with Report Issue alone at its right, or no line.
+fn report(line: bool) -> String {
+    let line = if line {
+        "status_line { id = 'status', height = 28, left = {}, right = { 'report-issue' } }"
+    } else {
+        "nil"
+    };
+    format!(
+        "local status_line = use 'status-line'
+        return mod {{ init = function() return {{ log = '' }} end,
+            view = function(state) return shell(state, ui.row {{ width = 748, ui.column {{ grow = true,
+                ui.row {{ height = 300 }}, {line} }} }}) end }}"
+    )
+}
+
 /// The median and 95th percentile frame of `main`.
-fn frames(cx: &mut TestAppContext, main: &str) -> (Duration, Duration) {
+fn frames(cx: &mut TestAppContext, main: &str, plugin: Plugin) -> (Duration, Duration) {
     let mut window = open_simple_with(cx, main);
     let to = window._folder.path().to_owned();
-    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/usage");
-    std::fs::create_dir_all(to.join("mods/usage")).unwrap();
-    for file in ["mods/usage/main.luau", "components/usage-chip.luau"] {
-        std::fs::copy(plugin.join(file), to.join(file)).unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/plugins")
+        .join(plugin.name);
+    std::fs::create_dir_all(to.join("mods").join(plugin.name)).unwrap();
+    for file in plugin.files {
+        std::fs::copy(from.join(file), to.join(file)).unwrap();
     }
     let app = window.app.clone();
     window.cx.update(|_, cx| {
         app.update(cx, |app, cx| {
             app.workspace.reload();
-            app.workspace.set_host("usage", usage());
+            for (key, value) in plugin.published {
+                app.workspace.set_host(key, value);
+            }
+            for message in plugin.told {
+                app.workspace.send(plugin.name, plugin.name, message);
+            }
             let problems = app.workspace.problems();
             assert!(problems.is_empty(), "{problems:?}");
             cx.notify();
@@ -119,7 +182,15 @@ fn frames_of_the_status_line(cx: &mut TestAppContext) {
         ("Usage, 420 wide", shell(420, "'usage'")),
         ("Usage in a row region, 748 wide", region(748)),
     ] {
-        let (median, p95) = frames(cx, &main);
+        let (median, p95) = frames(cx, &main, usage_plugin());
+        println!("{name}: median frame {median:?}, p95 {p95:?}");
+    }
+    for (name, line, open) in [
+        ("no line, as before Report Issue", false, false),
+        ("Report Issue closed", true, false),
+        ("Report Issue open, with long words", true, true),
+    ] {
+        let (median, p95) = frames(cx, &report(line), report_plugin(open));
         println!("{name}: median frame {median:?}, p95 {p95:?}");
     }
 }

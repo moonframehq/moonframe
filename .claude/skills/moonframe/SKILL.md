@@ -3323,6 +3323,11 @@ left, ends }` each minute (each second of the last one), then `{ clock =
 "<id>", done = true }`; `{ stop = "<id>" }` answers `{ clock, stopped = true,
 left }`. To go on after a restart, send `{ start = "<id>", ends }` from `init`.
 
+**The app and the computer.** `about` is native too, for a bug report:
+`app.about = { app, moonframe, system? }`, the app's version, that of the
+Moonframe it is built on, and "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM". It is
+read once, as a mod first reads it. `examples/plugins/report-issue` uses it.
+
 **Built-in providers.** `git` is native (Rust in the app); `system` is
 wasm; the rest are process providers in bash (3.2 or later), macOS and
 Linux; on Windows they need a bash such as Git Bash, and `agents` does

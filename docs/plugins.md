@@ -8,13 +8,15 @@ app you are in.
 ## Using them
 
 - **Available** lists what you can install. A grey label says what a plugin
-  reaches outside the app; one without it runs only inside the app. Its
-  author's name opens its repository. One that comes with the app also says
+  reaches outside the app; one without it runs only inside the app. Beside
+  each name is the repository it comes from, which a click opens, or `core` for
+  one that comes with the app. A `core` one also says
   what it is made of, such as Luau and Wasm, and how big it is.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
   removed. Neither can a plugin that comes with the app turned on, such as
-  [Memories](../examples/plugins/memories) in Simple: turn it off instead.
+  [Memories](../examples/plugins/memories) and
+  [Report Issue](../examples/plugins/report-issue) in Simple: turn it off instead.
   Each says what it is made of, how big its own files are, and how much data its
   providers and web pages keep. `built-in Rust` is a provider the app already
   has, and `program` a command it runs or a program it connects to; neither the app's own code nor what a
@@ -425,6 +427,35 @@ A plugin can bring a web app, such as an editor, and show it with `ui.web_view`
 has no network, and knows only what its mod tells it, so it needs no
 permission. [Excalidraw](../examples/plugins/excalidraw) is one, and the
 moonframe skill's "A page of your own" has how the two talk.
+
+## Testing it
+
+Put tests in `tests/`, Luau files that each return a table of functions by what
+they check:
+
+```luau
+return {
+	["a click counts"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.send("counter", "add")
+		test.has(app.text "counter", "1 click")
+	end,
+}
+```
+
+```sh
+moonframe mod test <folder>
+```
+
+runs them with no window. `test.open` names the app: `moonframe` is the starter,
+and any other is one you have installed. It opens as it first does, with nothing
+of yours in it, the plugin has the permissions it declares, and no provider runs: `app.host` says what one publishes,
+`app.answer` what it replies, and `app.sent` reads what your mods sent it.
+`PluginTest` in [`types/moonframe.d.luau`](../types/moonframe.d.luau) lists it all.
+
+For a plugin in this repository, `just test-plugins <name>` also checks its types.
+One with a `tests/` folder that no Rust code reads has only those run in CI, not
+Moonframe's whole suite.
 
 ## Getting yours listed
 

@@ -139,6 +139,23 @@ fn the_note_goes_once_dismissed_or_left() {
 }
 
 #[test]
+fn back_returns_to_the_same_place_of_earlier_chats() {
+    let (_dir, desk, mut ws) = simple("home");
+    let place = |ws: &Workspace| {
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        let of = |key: &str| state.get(key).cloned().filter(|value| *value != Data::Nil);
+        (of("history"), of("place"))
+    };
+    send(&mut ws, json!("show-saved"));
+    let saved = (Some(true.into()), Some("saved".into()));
+    assert_eq!(place(&ws), saved);
+    turn_on(&mut ws, &desk);
+    assert_eq!(place(&ws).0, Some(false.into()));
+    send(&mut ws, json!({ "shown_note": "back" }));
+    assert_eq!(place(&ws), saved);
+}
+
+#[test]
 fn it_shows_over_a_home_of_the_users_own() {
     let (dir, desk, mut ws) = simple("home");
     let user = dir.path().join("user");

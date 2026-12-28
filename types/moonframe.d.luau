@@ -4814,6 +4814,7 @@ export type App = {
 	-- Each provider with a types.luau beside its provider.toml (`system`,
 	-- `agents`, ...), nil until it first publishes.
 	-- generated: provider fields (just provider-types) start
+	about: ProviderAboutPublished?,
 	agents: ProviderAgentsPublished?,
 	audio: ProviderAudioPublished?,
 	clock: ProviderClockPublished?,
@@ -5310,6 +5311,15 @@ export type Send = {
 }
 
 -- generated: provider types (just provider-types) start
+type ProviderAboutPublished = {
+	-- The app's own version, "1.11.0".
+	app: string,
+	-- That of the Moonframe it is built on.
+	moonframe: string,
+	-- "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM"; nil in a build without the
+	-- `system` capability.
+	system: string?,
+}
 type ProviderAgentsAgent = {
 	pid: number,
 	ppid: number,
@@ -10267,6 +10277,43 @@ end
 -- same but is too complex for the solver at every call.
 declare function use<K>(name: K & ("" | string)): (props: UseOf<K>) -> Element
 -- generated: component props end
+
+-- What each test in a plugin's `tests/*.luau` is given (docs/plugins.md): the
+-- file returns a table of `function(test: PluginTest)`, by what they check.
+export type PluginTest = {
+	-- An app as it first opens, with the plugin in it: `"moonframe"`, the
+	-- starter, or another by its name, such as `"simple"`. Nothing it had
+	-- before is there, and no provider runs.
+	open: (app: string) -> PluginTestApp,
+	-- A JSON file in the plugin's folder, such as a provider's published.json.
+	json: (path: string) -> any,
+	-- Fail unless both are the same, tables by what they hold.
+	equal: (got: any, want: any) -> (),
+	-- Fail unless `text` has `part` in it, as written; `lacks` if it has.
+	has: (text: string, part: string) -> (),
+	lacks: (text: string, part: string) -> (),
+}
+export type PluginTestApp = {
+	-- What the provider `name` publishes: `app.<name>` in views.
+	host: (name: string, value: any) -> (),
+	-- What pressing a control of the mod sends it; with `from`, a message from
+	-- that mod instead.
+	send: (to: string, msg: any, from: string?) -> (),
+	-- What the provider `name` answers the mod `to`.
+	answer: (name: string, msg: any, to: string) -> (),
+	-- What the app's shell says on a topic, such as `simple/chats`.
+	topic: (name: string, value: any) -> (),
+	-- The texts and buttons a mod shows, in order, parted by ` | `. A
+	-- component that keeps state of its own is left out.
+	text: (mod: string) -> string,
+	state: (mod: string) -> any,
+	-- What mods sent the provider since the last look.
+	sent: (provider: string) -> { any },
+	-- What mods asked of the app since the last look: `{ to = "app:notify",
+	-- title, body }`, `{ to = "app:awake", hold, display }`, and anything
+	-- else as text in `shown`.
+	asked: () -> { any },
+}
 
 -- Prints to the terminal that runs the app.
 declare function log(...: any): ()
