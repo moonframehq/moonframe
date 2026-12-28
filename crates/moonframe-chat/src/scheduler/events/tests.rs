@@ -55,15 +55,19 @@ fn rig(watched: &'static [&'static str]) -> Rig {
     }
 }
 
+fn event(stream: &str, seq: i64) -> Published {
+    Published {
+        stream: stream.into(),
+        seq,
+        by: "weather".into(),
+        at: 1_800_000_000,
+        data: json!({"n":seq}),
+    }
+}
+
 impl Rig {
     fn event(&self, stream: &str, seq: i64) {
-        let event = Published {
-            stream: stream.into(),
-            seq,
-            by: "weather".into(),
-            at: 1_800_000_000,
-            data: json!({"n":seq}),
-        };
+        let event = event(stream, seq);
         held(&self.store.0).push(event.clone());
         self.publish.send(event).unwrap();
     }
@@ -138,7 +142,8 @@ fn data_too_large_for_a_check_is_left_out_and_said_so() {
 fn another_plugin_under_the_same_name_is_said_before_its_events() {
     let rig = rig(&["weather/reading"]);
     *held(&rig.store.1) = "packages/a".into();
-    rig.event("weather/reading", 1);
+    // Not published as well: heard after `sync`, it would be told again.
+    held(&rig.store.0).push(event("weather/reading", 1));
     rig.streams.sync().unwrap();
     assert_eq!(rig.next().1["packages"]["weather/reading"], "packages/a");
     assert_eq!(rig.next().1["seq"], 1);

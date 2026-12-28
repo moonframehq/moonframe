@@ -2,11 +2,16 @@
 //! names the streams there are, and hands over the newest event of those a
 //! schedule watches. A version counts events, so the difference between two
 //! checks is how many came.
-use super::{store::fields, *};
+use {
+    super::{store::fields, *},
+    std::collections::{BTreeMap, BTreeSet},
+};
 
 const PREFIX: &str = "event:";
-/// What the catalog allows in one page.
+/// What the catalog allows in one page, and those of one plugin among them: it
+/// can't push out the streams of others.
 const MAX_STREAMS: usize = 1000;
+const MAX_THEIRS: usize = 64;
 
 /// The stream a source stands for, `<plugin>/<name>`.
 pub(super) fn stream(source: &str) -> Option<&str> {
@@ -109,10 +114,28 @@ impl Store<'_> {
         streams.retain(|s| valid(s));
         streams.sort_unstable();
         streams.dedup();
+        let of = |stream: &str| a["packages"][stream].as_str().unwrap_or_default();
+        let watched: BTreeSet<String> = (self.watched()?.iter())
+            .filter_map(|source| stream(source).map(str::to_owned))
+            .collect();
+        // Those a schedule watches come first: they are kept whatever comes.
+        streams.sort_by_key(|stream| !watched.contains(stream));
+        let mut theirs: BTreeMap<String, usize> = BTreeMap::new();
+        streams.retain(|stream| {
+            let package = of(stream);
+            if package.is_empty() {
+                return true;
+            }
+            let count = theirs.entry(package.to_owned()).or_default();
+            *count += 1;
+            *count <= MAX_THEIRS || watched.contains(stream)
+        });
         streams.truncate(MAX_STREAMS);
+        streams.sort_unstable();
         let mut packages = json!({});
         for stream in &streams {
-            if let Some(package) = a["packages"][stream].as_str().filter(|p| !p.is_empty()) {
+            let package = of(stream);
+            if !package.is_empty() {
                 packages[stream] = json!(package);
             }
         }
@@ -131,15 +154,20 @@ impl Store<'_> {
                 self.withdraw(&source)?;
             }
         }
-        let mut watched = self.sources(
+        let mut watched = self.watched()?;
+        watched.retain(listed);
+        let watched: Vec<_> = watched.iter().filter_map(|s| stream(s)).collect();
+        Ok(json!({"watched":watched}))
+    }
+
+    /// The streams an active schedule or an open review watches, as sources.
+    fn watched(&self) -> Result<Vec<String>> {
+        self.sources(
             "SELECT DISTINCT json_extract(body,'$.plan.action.input.source') AS source FROM records
              WHERE scope=? AND source LIKE 'event:%'
                AND ((kind='job' AND json_extract(body,'$.state')='active')
                  OR (kind='review' AND json_extract(body,'$.status')='pending'))",
-        )?;
-        watched.retain(listed);
-        let watched: Vec<_> = watched.iter().filter_map(|s| stream(s)).collect();
-        Ok(json!({"watched":watched}))
+        )
     }
 
     fn sources(&self, query: &str) -> Result<Vec<String>> {

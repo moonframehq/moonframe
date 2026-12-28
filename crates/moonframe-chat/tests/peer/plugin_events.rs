@@ -29,7 +29,10 @@ impl Weather {
 
     /// Publishes, and waits until it is on disk.
     fn says(&mut self, seq: i64, data: &str) {
-        let message = json!({ "publish": "reading", "data": { "text": data } });
+        let message = json!({
+            "by": { "mod": "weather" },
+            "msg": { "publish": "reading", "data": { "text": data } },
+        });
         let message = from_json(&message).unwrap();
         self.events.receive(&self.host, "weather", message);
         let deadline = Instant::now() + Duration::from_secs(30);

@@ -162,13 +162,20 @@ impl Native for Jobs {
 }
 
 impl Jobs {
-    /// What the app itself says: who may have jobs, and that a window went.
+    /// What the app itself says: who may have jobs, and that a window went, or
+    /// a mod told something.
     fn hear_app(&mut self, host: &Handle, message: &Value) {
         let window = host.origin();
         if message["closed"] == true {
             self.known.windows.remove(&window);
             self.known.asked.retain(|_, (from, _)| *from != window);
             self.known.watchers.retain(|(from, _)| *from != window);
+            return;
+        }
+        // The page was left: nothing shows the jobs there.
+        if let Some(gone) = message["gone"].as_str() {
+            let left = (window, gone.to_owned());
+            self.known.watchers.retain(|watcher| *watcher != left);
             return;
         }
         let Some(plugins) = message["plugins"].as_array() else {
@@ -320,20 +327,24 @@ impl Jobs {
             self.show(host);
             return;
         }
-        for action in ["pause", "resume", "delete"] {
+        for action in ["pause", "resume", "delete", "allow"] {
             let Some(mut args) = message.get(action).cloned().filter(Value::is_object) else {
                 continue;
             };
             args["action"] = json!(action);
-            if let Err(problem) = self.ask("jobs_control", &args) {
-                tracing::warn!("jobs: cannot {action}: {problem}");
-            }
-            self.show(host);
+            let refused = self.ask("jobs_control", &args).err();
+            let refused = refused.map(|problem| plan::refusal(&problem, action));
+            self.show_with(host, refused);
         }
     }
 
     /// Tells the page that shows them every job, while it is there.
     fn show(&mut self, host: &Handle) {
+        self.show_with(host, None);
+    }
+
+    /// As [`Self::show`], with why what the user asked there was refused.
+    fn show_with(&mut self, host: &Handle, refused: Option<String>) {
         if self.known.watchers.is_empty() {
             return;
         }
@@ -342,7 +353,7 @@ impl Jobs {
             json!({ "jobs": [] })
         } else {
             match self.ask("jobs_list", &json!({})) {
-                Ok(reply) => json!({ "jobs": reply["jobs"] }),
+                Ok(reply) => json!({ "jobs": reply["jobs"], "error": refused }),
                 Err(problem) => json!({ "jobs": [], "error": problem }),
             }
         };

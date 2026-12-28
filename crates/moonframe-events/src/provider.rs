@@ -4,7 +4,6 @@ use {
     crate::{
         engine::{Engine, Live, Out},
         file,
-        packages::Packages,
         store::Store,
     },
     moonframe_core::Data,
@@ -22,7 +21,7 @@ use {
 };
 
 pub fn native() -> Box<dyn Native> {
-    Box::new(Events::new(file(), Packages::of_this_app))
+    Box::new(Events::new(file()))
 }
 
 /// The followers running as a provider stopped, by its file: the app replaces
@@ -30,23 +29,22 @@ pub fn native() -> Box<dyn Native> {
 static LEFT: Mutex<Vec<(PathBuf, Vec<Live>)>> = Mutex::new(Vec::new());
 
 enum Job {
-    Heard(String, Origin, Value),
+    /// From whom, of which package, in which window, and what.
+    Heard(String, Option<String>, Origin, Value),
     Quit,
 }
 
 struct Events {
     file: PathBuf,
-    packages: fn() -> Packages,
     jobs: Option<mpsc::Sender<Job>>,
     thread: Option<JoinHandle<()>>,
     problem: Option<String>,
 }
 
 impl Events {
-    fn new(file: PathBuf, packages: fn() -> Packages) -> Self {
+    fn new(file: PathBuf) -> Self {
         Self {
             file,
-            packages,
             jobs: None,
             thread: None,
             problem: None,
@@ -55,7 +53,7 @@ impl Events {
 
     fn serve(&mut self, host: &Handle) -> Result<(), String> {
         let store = Store::open(&self.file, now())?;
-        let engine = Engine::new(store, (self.packages)(), take(&self.file));
+        let engine = Engine::new(store, take(&self.file));
         let (jobs, inbox) = mpsc::channel();
         let (host, file) = (host.clone(), self.file.clone());
         let thread = thread::Builder::new()
@@ -99,9 +97,16 @@ impl Native for Events {
     fn tick(&mut self, _host: &Handle) {}
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        let message = to_json(&message);
+        let mut message = to_json(&message);
+        // The app says whose mod asks, with what it asks.
+        let package = message["by"]["package"].as_str().map(str::to_owned);
+        let message = if from.is_empty() {
+            message
+        } else {
+            message.get_mut("msg").map(Value::take).unwrap_or_default()
+        };
         if let Some(jobs) = &self.jobs {
-            let _ = jobs.send(Job::Heard(from.to_owned(), host.origin(), message));
+            let _ = jobs.send(Job::Heard(from.to_owned(), package, host.origin(), message));
             return;
         }
         if from.is_empty() {
@@ -140,8 +145,10 @@ fn run(host: &Handle, mut engine: Engine, inbox: &mpsc::Receiver<Job>, file: Pat
             None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match job {
-            Ok(Job::Heard(from, origin, message)) => {
-                if let Some(answer) = engine.heard(&from, origin, &message, now()) {
+            Ok(Job::Heard(from, package, origin, message)) => {
+                if let Some(answer) =
+                    engine.heard(&from, package.as_deref(), origin, &message, now())
+                {
                     tell(host, answer);
                 }
             },

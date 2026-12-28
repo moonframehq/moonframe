@@ -103,6 +103,7 @@ mod packages;
 mod paint;
 mod persist_idle;
 mod plugin_crew;
+mod plugin_events;
 mod plugin_jobs;
 mod plugin_packages;
 mod pointer;

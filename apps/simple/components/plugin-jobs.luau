@@ -1,5 +1,5 @@
 -- The jobs plugins asked for, in Schedules: what each does when, how its last
--- runs went, and pausing or deleting it. `provider:jobs` tells only this page,
+-- runs went, and pausing or deleting it, or allowing a deleted one again. `provider:jobs` tells only this page,
 -- which is the shell's own and `guarded`.
 
 type Run = { due: number, state: string, attempt: number, error: string? }
@@ -25,6 +25,8 @@ type State = {
 	sure: string?,
 	-- Shows more than `FIRST` of them.
 	all: boolean?,
+	-- Shows those the user deleted.
+	deleted: boolean?,
 }
 
 -- Rows drawn until the user asks for all: 200, the most there can be, take a
@@ -105,6 +107,23 @@ local function standing(job: Job): string
 		return `Next · {stamp(job.next)}`
 	end
 	return "Done"
+end
+
+-- One the user deleted: its plugin may not bring it back, only they may.
+local function deleted(job: Job): Element
+	return ui.row {
+		class = "plugin-job",
+		shrink = false,
+		align = "center",
+		ui.icon { name = "trash-2", tone = "muted" },
+		ui.column {
+			grow = true,
+			gap = "small",
+			ui.text { `{called(job)} · {job.name}`, truncate = true, tone = "muted" },
+			note("Deleted · the plugin can't bring it back"),
+		},
+		ui.button { "Allow again", small = true, variant = "outline", msg = { allow = { plugin = job.plugin, mod = job.mod, name = job.name } } },
+	}
 end
 
 local OUTCOMES: { [string]: string } = {
@@ -192,9 +211,11 @@ return component {
 			state.sure = nil
 		elseif msg.all then
 			state.all = true
+		elseif msg.deleted then
+			state.deleted = not state.deleted
 		elseif msg.sure then
 			state.sure = msg.sure
-		elseif msg.pause or msg.resume or msg.delete then
+		elseif msg.pause or msg.resume or msg.delete or msg.allow then
 			state.sure = nil
 			return state, { { to = "provider:jobs", msg = msg } }
 		end
@@ -206,15 +227,29 @@ return component {
 			return ui.row {}
 		end
 		local rows: { Element } = {}
-		for n, job in state.jobs do
+		local kept: { Job }, gone: { Job } = {}, {}
+		for _, job in state.jobs do
+			table.insert(if job.state == "deleted" then gone else kept, job)
+		end
+		for n, job in kept do
 			if n > FIRST and not state.all then
-				table.insert(rows, ui.button { `Show all {#state.jobs} jobs`, variant = "ghost", msg = { all = true } })
+				table.insert(rows, ui.button { `Show all {#kept} jobs`, variant = "ghost", msg = { all = true } })
 				break
 			end
 			local open = state.open == key(job)
 			table.insert(rows, row(job, open))
 			if open then
 				table.insert(rows, detail(job, state.sure == key(job)))
+			end
+		end
+		if #gone > 0 then
+			local label = `{#gone} deleted {if #gone == 1 then "job" else "jobs"}`
+			table.insert(rows, ui.row {
+				shrink = false,
+				ui.button { if state.deleted then `Hide {label}` else `Show {label}`, small = true, variant = "ghost", msg = { deleted = true } },
+			})
+			for _, job in if state.deleted then gone else {} do
+				table.insert(rows, deleted(job))
 			end
 		end
 		return ui.column {

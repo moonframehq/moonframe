@@ -1,7 +1,7 @@
 //! Jobs of plugins: their times, their runs, and whose they are.
 use {
     super::*,
-    crate::plugin_jobs::{MAX_LIVE, RETRY_AFTER, RUN_SECONDS, RUNS_KEPT},
+    crate::plugin_jobs::{MAX_LIVE, MAX_ROWS, MAX_THEIRS, RETRY_AFTER, RUN_SECONDS, RUNS_KEPT},
 };
 
 fn every(name: &str, seconds: i64) -> V {
@@ -219,7 +219,8 @@ fn every_job_that_may_run_is_shown_to_the_user() -> Result<()> {
     let db = memory()?;
     let job = |n: i64| {
         let mut job = every(&format!("job-{n}"), 60);
-        job["mod"] = json!(format!("mod-{}", n / 32));
+        job["plugin"] = json!(format!("plugin-{}", n / MAX_THEIRS));
+        job["mod"] = json!(format!("mod-{}", n % 2));
         let days = json!(["mon", "tue", "wed", "thu", "fri", "sat"]);
         job["trigger"] = json!({"kind":"calendar","time":"09:00","zone":"UTC","days":days});
         job
@@ -235,13 +236,13 @@ fn every_job_that_may_run_is_shown_to_the_user() -> Result<()> {
         ask(&db, NOW, "jobs_schedule", &job(n))?;
     }
     let refused = |n| code(ask(&db, NOW, "jobs_schedule", &job(n)));
-    assert_eq!(refused(MAX_LIVE - 1), "rate_limited");
+    assert_eq!(refused(MAX_LIVE - 1), "full");
     // Asked for at another time, it is still the same one.
     let mut later = once.clone();
     later["trigger"]["at"] = json!(timestamp(NOW + 50 * 86400));
     assert_eq!(code(ask(&db, NOW, "jobs_schedule", &later)), "");
     ask(&db, NOW, "jobs_control", &control("delete", "once"))?;
-    ask(&db, NOW, "jobs_cancel", &once)?;
+    ask(&db, NOW, "jobs_control", &control("allow", "once"))?;
     ask(&db, NOW, "jobs_schedule", &once)?;
     let run = taken(&db, NOW)?.remove(0);
     let named = |jobs: &V, name: &str| {
@@ -362,15 +363,123 @@ fn what_the_user_paused_or_deleted_stays_so() -> Result<()> {
     assert!(taken(&db, NOW + 601)?.is_empty());
     assert_eq!(taken(&db, NOW + 660)?.len(), 1);
 
+    // Neither another time, nor other data, nor taking it back undoes it.
     ask(&db, NOW, "jobs_control", &control("delete", "sync"))?;
-    assert_eq!(
-        code(ask(&db, NOW, "jobs_schedule", &every("sync", 60))),
-        "denied"
-    );
-    assert!(ask(&db, NOW, "jobs_list", &json!({}))?["jobs"][0].is_null());
-    // The plugin's own button turned it off and on.
-    ask(&db, NOW, "jobs_cancel", &every("sync", 60))?;
-    ask(&db, NOW, "jobs_schedule", &every("sync", 60))?;
+    let mut other = every("sync", 60);
+    other["data"] = json!("other");
+    for again in [&every("sync", 60), &every("sync", 90), &other] {
+        assert_eq!(ask(&db, NOW, "jobs_cancel", again)?["changed"], false);
+        assert_eq!(code(ask(&db, NOW, "jobs_schedule", again)), "denied");
+    }
+    assert!(taken(&db, NOW + 600)?.is_empty());
+    let listed = |db| ask(db, NOW, "jobs_list", &json!({}));
+    assert_eq!(listed(&db)?["jobs"][0]["state"], "deleted");
+    for action in ["pause", "resume"] {
+        let refused = ask(&db, NOW, "jobs_control", &control(action, "sync"));
+        assert_eq!(code(refused), "invalid");
+    }
+    // The user allows it again: it goes on by itself.
+    ask(&db, NOW, "jobs_control", &control("allow", "sync"))?;
+    assert_eq!(taken(&db, NOW + 60)?.len(), 1);
+    ask(&db, NOW + 60, "jobs_schedule", &other)?;
+
+    // One whose time has passed may be asked for anew.
+    let mut once = every("once", 60);
+    once["trigger"] = json!({"kind":"at","at":timestamp(NOW + 10)});
+    ask(&db, NOW, "jobs_schedule", &once)?;
+    ask(&db, NOW, "jobs_control", &control("delete", "once"))?;
+    ask(&db, NOW + 600, "jobs_control", &control("allow", "once"))?;
+    once["trigger"]["at"] = json!(timestamp(NOW + 700));
+    ask(&db, NOW + 600, "jobs_schedule", &once)?;
+    Ok(())
+}
+
+/// A plugin brings as many mods as it likes: what it has is bounded together.
+#[test]
+fn one_plugin_leaves_room_for_the_others() -> Result<()> {
+    let db = memory()?;
+    let job = |plugin: &str, n: i64| {
+        let mut job = every(&format!("job-{n}"), 60);
+        job["plugin"] = json!(plugin);
+        job["mod"] = json!(format!("mod-{}", n / 32));
+        job
+    };
+    let ask_for = |now, job: &V| code(ask(&db, now, "jobs_schedule", job));
+    for n in 0..MAX_THEIRS {
+        assert_eq!(ask_for(NOW, &job("greedy", n)), "");
+    }
+    assert_eq!(ask_for(NOW, &job("greedy", MAX_THEIRS)), "rate_limited");
+    assert_eq!(ask_for(NOW, &every("sync", 60)), "");
+
+    // Full, with some of them off: theirs make room, but what the user paused.
+    let plugins: Vec<_> = (0..MAX_LIVE / MAX_THEIRS)
+        .map(|n| format!("plugin-{n}"))
+        .collect();
+    let mut asked = MAX_THEIRS + 1;
+    for plugin in &plugins {
+        for n in 0..MAX_THEIRS {
+            if asked < MAX_LIVE {
+                assert_eq!(ask_for(NOW, &job(plugin, n)), "");
+                asked += 1;
+            }
+        }
+    }
+    let late = every("late", 60);
+    assert_eq!(ask_for(NOW, &late), "full");
+    let mut paused = job("greedy", 0);
+    paused["action"] = json!("pause");
+    ask(&db, NOW, "jobs_control", &paused)?;
+    let mut on: Vec<&str> = plugins.iter().map(String::as_str).collect();
+    on.push("weather");
+    allow(&db, NOW, &on)?;
+    assert_eq!(ask_for(NOW, &late), "");
+    let jobs = ask(&db, NOW, "jobs_list", &json!({}))?["jobs"].take();
+    let jobs = jobs.as_array().context("no jobs")?;
+    assert_eq!(jobs.len(), MAX_LIVE as usize);
+    let greedy =
+        |name: &str| (jobs.iter()).any(|job| job["plugin"] == "greedy" && job["name"] == name);
+    assert_eq!((greedy("job-0"), greedy("job-1")), (true, false));
+    Ok(())
+}
+
+#[test]
+fn jobs_that_are_over_make_room_and_deleted_ones_stay_the_plugin_s_own() -> Result<()> {
+    let db = memory()?;
+    let once = |n: i64| {
+        let mut job = every(&format!("once-{n}"), 60);
+        job["trigger"] = json!({"kind":"at","at":timestamp(NOW)});
+        job
+    };
+    let rows = || {
+        db.query_row("SELECT count(*) FROM plugin_jobs", [], |r| {
+            r.get::<_, i64>(0)
+        })
+    };
+    let run = |n: i64| -> Result<()> {
+        ask(&db, NOW, "jobs_schedule", &once(n))?;
+        for run in taken(&db, NOW)? {
+            ask(&db, NOW, "jobs_end", &end(&run, true))?;
+        }
+        Ok(())
+    };
+    for n in 0..MAX_ROWS + 20 {
+        run(n)?;
+    }
+    assert_eq!(rows()?, MAX_ROWS);
+    // All deleted by the user: they are remembered, and only its own.
+    for n in 20..MAX_ROWS + 20 {
+        ask(
+            &db,
+            NOW,
+            "jobs_control",
+            &control("delete", &format!("once-{n}")),
+        )?;
+    }
+    assert_eq!(code(run(0)), "rate_limited");
+    assert_eq!(code(run(30)), "denied");
+    let mut other = every("sync", 60);
+    other["plugin"] = json!("notes");
+    ask(&db, NOW, "jobs_schedule", &other)?;
     Ok(())
 }
 

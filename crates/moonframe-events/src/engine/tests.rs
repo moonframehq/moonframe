@@ -2,7 +2,10 @@
 
 use {
     super::*,
-    crate::store::{MAX_ATTEMPTS, MAX_FOLLOWS},
+    crate::{
+        packages::Packages,
+        store::{MAX_ATTEMPTS, MAX_FOLLOWS},
+    },
     std::path::Path,
 };
 
@@ -13,17 +16,24 @@ fn window(id: u64) -> Origin {
 }
 
 fn engine(folder: &Path) -> Engine {
-    engine_with(folder, Packages::new(None))
-}
-
-fn engine_with(folder: &Path, packages: Packages) -> Engine {
     let store = Store::open(&folder.join("events.sqlite"), NOW).unwrap();
-    Engine::new(store, packages, Vec::new())
+    Engine::new(store, Vec::new())
 }
 
 /// What `from` is answered, in window 1.
 fn ask(engine: &mut Engine, from: &str, message: Value, now: i64) -> Value {
-    let out = engine.heard(from, window(1), &message, now);
+    ask_as(engine, from, None, message, now)
+}
+
+/// As [`ask`], when the app says `from` is of `package`.
+fn ask_as(
+    engine: &mut Engine,
+    from: &str,
+    package: Option<&str>,
+    message: Value,
+    now: i64,
+) -> Value {
+    let out = engine.heard(from, package, window(1), &message, now);
     out.map_or(Value::Null, |out| {
         assert_eq!(out.to, from);
         out.message
@@ -303,7 +313,7 @@ fn one_window_is_told_and_another_takes_over() {
     let follow = json!({ "follow": "weather/reading" });
     let closed = json!({ "closed": true });
     for id in [1, 2] {
-        engine.heard("dash", window(id), &follow, NOW);
+        engine.heard("dash", None, window(id), &follow, NOW);
     }
     ask(&mut engine, "weather", json!({ "publish": "reading" }), NOW);
     let to = |engine: &mut Engine, now| -> Vec<(Origin, i64)> {
@@ -320,12 +330,12 @@ fn one_window_is_told_and_another_takes_over() {
     // It does not answer there: the other one is asked.
     assert_eq!(to(&mut engine, NOW + 30), [(window(2), 2)]);
     // That one closes with it: at once, and it was no attempt.
-    engine.heard("", window(2), &closed, NOW + 31);
+    engine.heard("", None, window(2), &closed, NOW + 31);
     assert_eq!(to(&mut engine, NOW + 31), [(window(1), 2)]);
     // With no window left nothing is told, and nothing counts.
-    engine.heard("", window(1), &closed, NOW + 32);
+    engine.heard("", None, window(1), &closed, NOW + 32);
     assert_eq!(engine.due(NOW + 9999), (Vec::new(), None));
-    engine.heard("dash", window(3), &follow, NOW + 9999);
+    engine.heard("dash", None, window(3), &follow, NOW + 9999);
     assert_eq!(to(&mut engine, NOW + 9999), [(window(3), 2)]);
 }
 
@@ -344,7 +354,7 @@ fn a_mod_turned_off_uses_up_no_attempts() {
     // Only the app says so.
     let gone = json!({ "gone": "dash" });
     assert_eq!(ask(&mut engine, "evil", gone.clone(), NOW)["ok"], false);
-    engine.heard("", window(1), &gone, NOW);
+    engine.heard("", None, window(1), &gone, NOW);
     assert_eq!(engine.due(NOW + 9999), (Vec::new(), None));
     ask(
         &mut engine,
@@ -422,35 +432,27 @@ fn a_mod_publishes_so_much_at_once() {
     assert_eq!(ask(&mut engine, "weather", publish, NOW + 1)["ok"], false);
 }
 
-/// Writes the mod `weather` in `folder`.
-fn put(folder: &Path) {
-    let folder = folder.join("mods/weather");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("main.luau"), "").unwrap();
-}
-
-/// Installs the plugin `id`, which brings the mod `weather`, alone.
+/// Turns the plugin `id` on, alone.
 fn install(own: &Path, id: &str) {
-    put(&own.join("packages").join(id));
+    std::fs::create_dir_all(own.join("packages").join(id)).unwrap();
     let list = format!("[package.\"{id}\"]\nurl = \"https://{id}\"\n");
     std::fs::write(own.join("packages.toml"), list).unwrap();
 }
 
 #[test]
 fn a_plugin_that_takes_the_name_of_a_removed_one_starts_anew() {
+    const ANA: &str = "packages/github.com/ana/weather";
+    const BOLETTE: &str = "packages/github.com/bolette/weather";
     let folder = tempfile::tempdir().unwrap();
     let own = folder.path().join("own");
-    install(&own, "github.com/ana/weather");
-    let mut engine = engine_with(folder.path(), Packages::new(Some(own.clone())));
+    let mut engine = engine(folder.path());
     let publish = json!({ "publish": "reading", "key": "mon", "data": "ana", "id": 1 });
-    assert_eq!(ask(&mut engine, "weather", publish.clone(), NOW)["seq"], 1);
-    assert_eq!(
-        ask(&mut engine, "weather", publish.clone(), NOW)["again"],
-        true
-    );
+    let say =
+        |engine: &mut Engine, package| ask_as(engine, "weather", package, publish.clone(), NOW);
+    assert_eq!(say(&mut engine, Some(ANA))["seq"], 1);
+    assert_eq!(say(&mut engine, Some(ANA))["again"], true);
     // While the app runs: no restart is needed.
-    install(&own, "github.com/bolette/weather");
-    let answer = ask(&mut engine, "weather", publish.clone(), NOW);
+    let answer = say(&mut engine, Some(BOLETTE));
     assert_eq!(
         (&answer["seq"], &answer["again"]),
         (&json!(2), &Value::Null)
@@ -460,32 +462,21 @@ fn a_plugin_that_takes_the_name_of_a_removed_one_starts_anew() {
         crate::present(&engine.store, &mut Packages::new(Some(own.clone()))).unwrap()
     };
     let from = |package: &str| BTreeMap::from([("weather/reading".into(), package.into())]);
-    assert_eq!(
-        offered(&engine),
-        from("packages/github.com/bolette/weather")
-    );
+    install(&own, "github.com/bolette/weather");
+    assert_eq!(offered(&engine), from(BOLETTE));
     std::fs::write(own.join("packages.toml"), "").unwrap();
     assert!(offered(&engine).is_empty());
     install(&own, "github.com/bolette/weather");
     assert!(!offered(&engine).is_empty());
     // The user's own copy of a mod goes on where the plugin was.
-    put(&own);
-    assert_eq!(ask(&mut engine, "weather", publish, NOW)["again"], true);
+    assert_eq!(say(&mut engine, None)["again"], true);
     // What is there is still the plugin's, until that copy adds to it.
-    assert_eq!(
-        offered(&engine),
-        from("packages/github.com/bolette/weather")
-    );
+    assert_eq!(offered(&engine), from(BOLETTE));
     let more = json!({ "publish": "reading", "data": "mine" });
     ask(&mut engine, "weather", more.clone(), NOW);
     assert_eq!(offered(&engine), from(""));
-    std::fs::remove_dir_all(own.join("mods")).unwrap();
-    assert_eq!(offered(&engine), from(""));
-    ask(&mut engine, "weather", more, NOW);
-    assert_eq!(
-        offered(&engine),
-        from("packages/github.com/bolette/weather")
-    );
+    ask_as(&mut engine, "weather", Some(BOLETTE), more, NOW);
+    assert_eq!(offered(&engine), from(BOLETTE));
 }
 
 /// A follower is told more than the data: what is on disk has to fit with it.
@@ -526,46 +517,4 @@ fn what_is_published_can_be_told() {
         now += 1;
     }
     assert!(heard > 0);
-}
-
-/// A package that is one mod is named after its folder, as the app does it.
-#[test]
-fn a_package_of_one_mod_is_known_by_the_mod_s_name() {
-    let folder = tempfile::tempdir().unwrap();
-    let own = folder.path().join("own");
-    let id = "github.com/ana/My.Weather";
-    let package = own.join("packages").join(id);
-    std::fs::create_dir_all(&package).unwrap();
-    std::fs::write(package.join("main.luau"), "").unwrap();
-    let list = format!("[package.\"{id}\"]\nurl = \"https://{id}\"\n");
-    std::fs::write(own.join("packages.toml"), list).unwrap();
-    let mut packages = Packages::new(Some(own));
-    assert!(packages.changed());
-    assert_eq!(packages.of("my-weather"), Some(format!("packages/{id}")));
-    // The app runs nothing else of it: what is in `mods` is no mod.
-    put(&package);
-    assert_eq!(packages.of("weather"), None);
-}
-
-/// Linked packages may be in one another, and the user's folder in one.
-#[test]
-fn a_mod_is_of_the_deepest_package_that_holds_it() {
-    let folder = tempfile::tempdir().unwrap();
-    let outer = folder.path().join("a-root");
-    let inner = outer.join("b-weather");
-    let own = outer.join("own");
-    put(&outer);
-    put(&inner);
-    std::fs::create_dir_all(&own).unwrap();
-    // What `moonframe mod link` writes, the parent first.
-    let entry =
-        |id: &str, path: &Path| format!("[package.\"{id}\"]\nurl = {path:?}\nlink = true\n");
-    let list = entry("a-root", &outer) + &entry("b-weather", &inner);
-    std::fs::write(own.join("packages.toml"), list).unwrap();
-    let mut packages = Packages::new(Some(own.clone()));
-    assert!(packages.changed());
-    let inner = inner.to_string_lossy().into_owned();
-    assert_eq!(packages.of("weather"), Some(inner));
-    put(&own);
-    assert_eq!(packages.of("weather"), None);
 }

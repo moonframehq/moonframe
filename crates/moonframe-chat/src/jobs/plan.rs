@@ -117,10 +117,13 @@ fn days(value: &Value) -> Result<Value, String> {
 pub(super) fn refusal(problem: &str, action: &str) -> String {
     let code = problem.strip_prefix("Scheduler: ").unwrap_or(problem);
     let why = match (action, code) {
-        ("schedule", "denied") => "the user deleted this job: `cancel` it first to ask again",
+        ("schedule", "denied") => {
+            "the user deleted this job: only they can allow it again, in Schedules"
+        },
+        ("schedule" | "allow", "full") => "all plugins together have as many jobs as there can be",
         ("schedule", "expired") => "`at` has passed",
         ("schedule", "invalid") => "no such time: look at `zone`",
-        ("schedule", "rate limited") => "a mod has 32 jobs at most",
+        ("schedule" | "allow", "rate limited") => "a mod has 32 jobs at most, and a plugin 50",
         ("done" | "failed", "not found") => "no such run",
         _ => return problem.to_owned(),
     };

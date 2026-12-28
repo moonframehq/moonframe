@@ -5,7 +5,9 @@
 //! has one owner, the mod its name starts with, and keeps its events: a
 //! follower that was closed, or failed, hears each of them later.
 //!
-//! Messages, from any mod:
+//! Messages, from any mod, which the app passes on as `{ by = { mod, package? },
+//! msg }`: it says whose they are, and refuses to publish what a component of
+//! another package sends.
 //! - `{ publish = "reading", data, key? }`: adds an event to
 //!   `<its mod>/reading`. A `key` the stream knows adds nothing.
 //! - `{ follow = "weather/reading", from? = "now" | "start" }`: from `init`, at
@@ -86,8 +88,9 @@ pub fn latest(stream: &str) -> Result<Option<Event>, String> {
 }
 
 /// The streams there are, each with the package that published its newest
-/// event, empty for a mod of the app's or the user's own. Those of a plugin that was removed or
-/// turned off are kept, for when it is back, and not among them.
+/// event, empty for a mod of the app's or the user's own. Those of a plugin
+/// that was removed or turned off are kept, for when it is back, and not among
+/// them.
 pub fn streams() -> Result<BTreeMap<String, String>, String> {
     match store::Store::peek(&file())? {
         Some(store) => present(&store, &mut packages::Packages::of_this_app()),

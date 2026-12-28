@@ -412,7 +412,9 @@ end,
 
 - **Only the owner publishes.** The first part of a stream's name is the mod that
   published it, which the app sees to. A copy of a mod (`ui.mount` with an `id`)
-  can't, as any mod may mount one.
+  can't, as any mod may mount one. A component your mod draws can, if it is your
+  package's own or the app's. One of another package that has the same name is
+  refused, so give your components names nobody else will pick.
 - **Any mod may follow any stream.** Never publish a secret, or what the user would
   not have every plugin read. Say in your README what your events hold.
 - `event` is `{ stream, seq, by, at, data, attempt, missed?, aside? }`: `by` the mod
@@ -519,13 +521,14 @@ end,
 - Each message is answered `{ jobs = "schedule", id?, ok, error? }`, `id` the one
   you gave. Work without jobs too: the user may not allow them.
 - A mod sees and changes only its own jobs, 32 at most, with 15 KB of `data` each.
+  All the mods of a plugin have 50 at most, and all plugins together 200.
   Set `guarded = true`, so no other mod can have yours ask.
 - A window an agent wrote can't have jobs, nor use your mod to get one.
 
 In Simple the user sees every plugin's jobs in **Schedules**, and can pause or
-delete them. A paused job stays paused, and a deleted one is refused, until your
-plugin changes it or sends `cancel` first. Turning the plugin off, removing it,
-or taking the permission back stops its jobs.
+delete them. A paused job stays paused until they resume it. A deleted one is
+refused, whatever you change about it, until they press **Allow again** there.
+Turning the plugin off, removing it, or taking the permission back stops its jobs.
 
 Jobs need macOS or Linux. They start no agent and run no command, and take
 nothing from the wakes a chat's schedules may use ([the scheduler](scheduler.md)).

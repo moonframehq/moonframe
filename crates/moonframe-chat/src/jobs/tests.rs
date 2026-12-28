@@ -329,6 +329,18 @@ fn only_the_page_that_shows_jobs_manages_them() {
     app.asked();
     app.hears(page, &own(&delete));
     assert_eq!(app.asked(), ["jobs_control", "jobs_list"]);
+    let allow = json!({ "allow": delete["delete"] });
+    app.hears(page, &own(&allow));
+    assert_eq!(app.asked(), ["jobs_control", "jobs_list"]);
+
+    // The page was left: nothing is read or drawn for it anymore.
+    app.told();
+    app.hears("", &json!({ "gone": "someone-else" }));
+    app.plugin(daily());
+    assert_eq!(app.asked(), ["jobs_schedule", "jobs_list"]);
+    app.hears("", &json!({ "gone": page }));
+    app.plugin(daily());
+    assert_eq!(app.asked(), ["jobs_schedule"]);
 }
 
 #[test]

@@ -205,3 +205,33 @@ fn an_approved_schedule_reads_no_other_plugin_s_events() -> Result<()> {
     assert_eq!(at(&db, NOW).rows("inbox")?.len(), 1);
     Ok(())
 }
+
+/// Named to come first, a plugin's many streams leave those of others.
+#[test]
+fn one_plugin_s_streams_do_not_push_out_the_others() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    let s = at(&db, NOW);
+    let mut packages = serde_json::Map::new();
+    packages.insert("weather/reading".into(), json!("packages/weather"));
+    let greedy = |n: usize| format!("aaa-{}/s{n:04}", n / 32);
+    for n in 0..1100 {
+        packages.insert(greedy(n), json!("packages/greedy"));
+    }
+    let tell = |packages: &serde_json::Map<String, V>| {
+        let streams: Vec<_> = packages.keys().collect();
+        s.admin("streams", &json!({"streams":streams,"packages":packages}))
+    };
+    tell(&packages)?;
+    assert!(s.has_stream("weather/reading")?);
+    assert!(s.has_stream(&greedy(0))? && !s.has_stream(&greedy(1000))?);
+    // One a schedule watches stays, however many of its plugin come before it.
+    packages.insert("weather/a".into(), json!("packages/weather"));
+    event(&s, 1, NOW)?;
+    approve(&s, "schedule_propose", &plan("changed"))?;
+    for n in 0..100 {
+        packages.insert(format!("weather/b{n:03}"), json!("packages/weather"));
+    }
+    assert_eq!(tell(&packages)?["watched"], json!(["weather/reading"]));
+    assert!(s.has_stream("weather/reading")?);
+    Ok(())
+}

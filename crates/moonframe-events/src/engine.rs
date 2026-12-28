@@ -4,13 +4,12 @@
 use {
     crate::{
         Event, announce,
-        packages::Packages,
         store::{Next, Publisher, Store},
     },
     moonframe_core::chat_window,
     moonframe_providers::{Origin, from_json, owner},
     serde_json::{Value, json},
-    std::collections::{BTreeMap, BTreeSet},
+    std::collections::BTreeMap,
 };
 
 /// Bytes of an event's data, as JSON.
@@ -52,23 +51,21 @@ struct Allowance {
 
 pub(crate) struct Engine {
     store: Store,
-    packages: Packages,
-    /// The mods whose package is known to be the one noted.
-    settled: BTreeSet<String>,
+    /// The package noted of each mod, as far as this engine noted it.
+    settled: BTreeMap<String, String>,
     live: Vec<Live>,
     rates: BTreeMap<String, Allowance>,
 }
 
 impl Engine {
     /// `live` are the followers an engine before this one left running.
-    pub(crate) fn new(store: Store, packages: Packages, mut live: Vec<Live>) -> Self {
+    pub(crate) fn new(store: Store, mut live: Vec<Live>) -> Self {
         for one in &mut live {
             one.look = Some(0);
         }
         Self {
             store,
-            packages,
-            settled: BTreeSet::new(),
+            settled: BTreeMap::new(),
             live,
             rates: BTreeMap::new(),
         }
@@ -79,10 +76,12 @@ impl Engine {
     }
 
     /// Does what the mod `from` asks, or notes what the app says (`from` is
-    /// empty); the answer, if there is one.
+    /// empty); the answer, if there is one. `package` is the one the mod is
+    /// of, as the app says: none for one of its own or the user's.
     pub(crate) fn heard(
         &mut self,
         from: &str,
+        package: Option<&str>,
         origin: Origin,
         message: &Value,
         now: i64,
@@ -95,8 +94,8 @@ impl Engine {
             .into_iter()
             .find(|action| !message[*action].is_null());
         let done = match action {
-            Some("publish") => self.publish(from, message, now),
-            Some("follow") => self.follow(from, origin, message, now),
+            Some("publish") => self.publish(from, package, message, now),
+            Some("follow") => self.follow(from, package, origin, message, now),
             Some("ack") => self.ack(from, message, now),
             Some("unfollow") => self.unfollow(from, message),
             _ => Err("the events take `publish`, `follow`, `ack` or `unfollow`".to_owned()),
@@ -143,7 +142,13 @@ impl Engine {
         });
     }
 
-    fn publish(&mut self, from: &str, message: &Value, now: i64) -> Result<Value, String> {
+    fn publish(
+        &mut self,
+        from: &str,
+        package: Option<&str>,
+        message: &Value,
+        now: i64,
+    ) -> Result<Value, String> {
         let owner = publisher(from)?;
         let name = message["publish"].as_str().unwrap_or_default();
         if !plain(name, MAX_NAME) {
@@ -177,10 +182,10 @@ impl Engine {
         };
         from_json(&telling(&event, 1, 1, 1)).map_err(|error| error.to_string())?;
         self.allow(owner, now)?;
-        let package = self.settle(owner)?.unwrap_or_default();
+        self.settle(owner, package)?;
         let by = Publisher {
             owner,
-            package: &package,
+            package: package.unwrap_or_default(),
         };
         let published = (self.store).publish(by, &event.stream, &text, key, now)?;
         if !published.again {
@@ -200,6 +205,7 @@ impl Engine {
     fn follow(
         &mut self,
         from: &str,
+        package: Option<&str>,
         origin: Origin,
         message: &Value,
         now: i64,
@@ -212,7 +218,7 @@ impl Engine {
             _ => return Err("`from` is \"now\" or \"start\"".to_owned()),
         };
         let owner = module(from);
-        self.settle(owner)?;
+        self.settle(owner, package)?;
         let at = (self.live.iter()).position(|one| one.follower == from && one.stream == stream);
         let place = (self.store).follow(from, owner, stream, start, at.is_none(), now)?;
         let at = at.unwrap_or_else(|| {
@@ -279,23 +285,22 @@ impl Engine {
         Ok(())
     }
 
-    /// Sees that what is kept under the name `owner` is of the package it
-    /// comes from now, and gives that package: none for a mod of the app's or
-    /// the user's own.
-    fn settle(&mut self, owner: &str) -> Result<Option<String>, String> {
-        if self.packages.changed() {
-            self.settled.clear();
+    /// Sees that what is kept under the name `owner` is of `package`. A mod of
+    /// the app's or the user's own goes on where the one before it was.
+    fn settle(&mut self, owner: &str, package: Option<&str>) -> Result<(), String> {
+        let Some(package) = package else {
+            return Ok(());
+        };
+        if self
+            .settled
+            .get(owner)
+            .is_some_and(|known| known == package)
+        {
+            return Ok(());
         }
-        // The user may put a mod of their own in its place at any time.
-        let package = self.packages.of(owner);
-        if self.settled.contains(owner) {
-            return Ok(package);
-        }
-        if let Some(package) = &package {
-            self.store.settle(owner, package)?;
-            self.settled.insert(owner.to_owned());
-        }
-        Ok(package)
+        self.store.settle(owner, package)?;
+        self.settled.insert(owner.to_owned(), package.to_owned());
+        Ok(())
     }
 
     /// What the followers are to be told at `now`, and when to look again.

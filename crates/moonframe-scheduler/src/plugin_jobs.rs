@@ -23,11 +23,14 @@ const ATTEMPTS: usize = RETRY_AFTER.len() + 1;
 const MAX_NAME: usize = 64;
 const MAX_DATA: usize = 16 * 1024;
 const MAX_ERROR: usize = 300;
-/// Jobs a mod may have, and rows kept of it, with those that are over.
+/// Jobs a mod may have.
 const MAX_JOBS: i64 = 32;
-const MAX_ROWS: i64 = 200;
-/// Rows kept in all, and jobs that may still run: the user sees each of them.
-const MAX_ALL: i64 = 1000;
+/// Those of a plugin that may still run, whatever mods it brings, and rows kept
+/// of it, with those that are over or deleted. One plugin can't use up the
+/// room of the others.
+pub(super) const MAX_THEIRS: i64 = 50;
+pub(super) const MAX_ROWS: i64 = 250;
+/// Jobs that may still run, of all plugins: the user sees each of them.
 pub(super) const MAX_LIVE: i64 = 200;
 /// Runs handed out at once, which with their data fit one answer.
 const MAX_TAKEN: usize = 32;
@@ -170,16 +173,20 @@ impl Store<'_> {
     }
 
     /// Drops the jobs `which` names, with their runs.
-    fn forget(&self, which: &str, params: impl rusqlite::Params + Copy) -> Result<()> {
-        let jobs = format!("SELECT seq FROM plugin_jobs WHERE {which}");
-        self.db.execute(
-            &format!("DELETE FROM plugin_runs WHERE job IN ({jobs})"),
-            params,
-        )?;
-        self.db.execute(
-            &format!("DELETE FROM plugin_jobs WHERE seq IN ({jobs})"),
-            params,
-        )?;
+    fn forget(&self, which: &str, params: impl rusqlite::Params) -> Result<()> {
+        let mut q = self
+            .db
+            .prepare_cached(&format!("SELECT seq FROM plugin_jobs j WHERE {which}"))?;
+        // Read first: which are live depends on the runs.
+        let jobs = q
+            .query_map(params, |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        for job in jobs {
+            self.db
+                .execute("DELETE FROM plugin_runs WHERE job=?", [job])?;
+            self.db
+                .execute("DELETE FROM plugin_jobs WHERE seq=?", [job])?;
+        }
         Ok(())
     }
 
@@ -223,9 +230,8 @@ impl Store<'_> {
         let trigger = clock::trigger(&plan)?;
         ensure!(trigger != Trigger::Manual, "invalid");
         let (mut job, changed) = match self.job_of(&by, name)? {
-            Some(old) if old.plan == plan && old.state == PluginJobState::Deleted => {
-                bail!("denied")
-            },
+            // Until the user allows it again, whatever it is now.
+            Some(old) if old.state == PluginJobState::Deleted => bail!("denied"),
             Some(old) if old.plan == plan && old.state != PluginJobState::Canceled => (old, false),
             // Only what it carries changed: the times stay.
             Some(old)
@@ -279,9 +285,10 @@ impl Store<'_> {
         Ok(self.db.last_insert_rowid())
     }
 
-    /// Refuses one more job than a mod may have, and drops its oldest that
-    /// are over once it has many. `again` is the one asked for anew, if it is
-    /// known: it counts as the one it becomes.
+    /// Refuses one more job than a mod, its plugin or all of them may have
+    /// (`full` for the last), and drops those over that are in its way.
+    /// `again` is the one asked for anew, if it is known: it counts as the one
+    /// it becomes.
     fn make_room(&self, by: &Owner<'_>, again: Option<i64>) -> Result<()> {
         let count = |which: &str, params: &[&dyn rusqlite::ToSql]| -> Result<i64> {
             let sql = format!(
@@ -289,20 +296,41 @@ impl Store<'_> {
             );
             Ok(self.db.query_row(&sql, params, |r| r.get(0))?)
         };
-        const OWN: &str = "AND plugin=?3 AND mod=?4";
+        let all: &[&dyn rusqlite::ToSql] = &[&self.scope, &again];
+        let theirs: &[&dyn rusqlite::ToSql] = &[&self.scope, &again, &by.plugin];
         let own: &[&dyn rusqlite::ToSql] = &[&self.scope, &again, &by.plugin, &by.module];
-        let active = count(&format!("{OWN} AND state='active'"), own)?;
+        let active = count("AND plugin=?3 AND mod=?4 AND state='active'", own)?;
         ensure!(active < MAX_JOBS, "rate_limited");
-        ensure!(count("", &[&self.scope, &again])? < MAX_ALL, "rate_limited");
-        let live = count(&format!("AND {LIVE}"), &[&self.scope, &again])?;
-        ensure!(live < MAX_LIVE, "rate_limited");
-        let over = count(OWN, own)? - MAX_ROWS;
+        let live = count(&format!("AND plugin=?3 AND {LIVE}"), theirs)?;
+        ensure!(live < MAX_THEIRS, "rate_limited");
+
+        let rows = || count("AND plugin=?3", theirs);
+        let over = rows()? - MAX_ROWS;
         if over >= 0 {
+            // Not what the user deleted: that it may not come back is kept.
             self.forget(
-                "seq IN (SELECT seq FROM plugin_jobs WHERE scope=?1 AND plugin=?2 AND mod=?3
-                 AND state!='active' AND seq IS NOT ?5 ORDER BY updated,seq LIMIT ?4)",
-                params![self.scope, by.plugin, by.module, over + 1, again],
+                &format!(
+                    "scope=?1 AND seq IS NOT ?2 AND plugin=?3 AND state!='deleted' AND NOT {LIVE}
+                     ORDER BY updated,seq LIMIT ?4"
+                ),
+                params![self.scope, again, by.plugin, over + 1],
             )?;
+            ensure!(rows()? < MAX_ROWS, "rate_limited");
+        }
+
+        let live = || count(&format!("AND {LIVE}"), all);
+        let over = live()? - MAX_LIVE;
+        if over >= 0 {
+            // A plugin that is off or gone asks again as it is back. What the
+            // user paused stays, as that would be lost.
+            self.forget(
+                &format!(
+                    "scope=?1 AND seq IS NOT ?2 AND withheld IS NOT NULL AND paused=0 AND {LIVE}
+                     ORDER BY withheld,seq LIMIT ?3"
+                ),
+                params![self.scope, again, over + 1],
+            )?;
+            ensure!(live()? < MAX_LIVE, "full");
         }
         Ok(())
     }
@@ -312,6 +340,10 @@ impl Store<'_> {
         let Some(mut job) = self.job_of(&by, name)? else {
             return Ok(json!({"changed":false}));
         };
+        // The user's word stays, and there is nothing else to take back.
+        if job.state == PluginJobState::Deleted {
+            return Ok(json!({"changed":false}));
+        }
         if !job.paused {
             self.forget("seq=?1", [job.seq])?;
             return Ok(json!({"changed":true}));
@@ -515,6 +547,8 @@ impl Store<'_> {
     fn control(&self, a: &V) -> Result<V> {
         let (by, name) = (owner(a)?, name(a)?);
         let mut job = self.job_of(&by, name)?.context("not_found")?;
+        let deleted = job.state == PluginJobState::Deleted;
+        ensure!(deleted == (text(a, "action") == "allow"), "invalid");
         match text(a, "action") {
             "pause" => job.paused = true,
             "resume" => {
@@ -534,6 +568,17 @@ impl Store<'_> {
                 job.paused = false;
                 job.next = None;
             },
+            // Goes on with a job they deleted. One whose only time has passed is
+            // forgotten, so that the plugin may ask for another.
+            "allow" => {
+                let Ok(next) = first(&clock::trigger(&job.plan)?, self.now) else {
+                    self.forget("seq=?1", [job.seq])?;
+                    return Ok(json!({}));
+                };
+                self.make_room(&by, Some(job.seq))?;
+                job.state = PluginJobState::Active;
+                job.next = Some(next);
+            },
             _ => bail!("invalid"),
         }
         self.save_plugin_job(&job)?;
@@ -541,13 +586,14 @@ impl Store<'_> {
     }
 
     /// The jobs the user sees, without what they carry: every one that may
-    /// still run, and the newest of those over.
+    /// still run, those they deleted, to allow again, and the newest of those
+    /// over.
     fn listed(&self) -> Result<V> {
         let mut q = self.db.prepare_cached(&format!(
             "SELECT * FROM (
                SELECT seq,plugin,mod,name,plan,state,paused,next,withheld FROM plugin_jobs j
-               WHERE scope=? AND state IN ('active','done')
-               ORDER BY {LIVE} DESC,updated DESC,seq LIMIT ?)
+               WHERE scope=? AND state IN ('active','done','deleted')
+               ORDER BY {LIVE} DESC,state='deleted' DESC,updated DESC,seq LIMIT ?)
              ORDER BY plugin,mod,name"
         ))?;
         let rows = q

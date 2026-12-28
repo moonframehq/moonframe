@@ -7,6 +7,8 @@ use {
 };
 
 const PAGE: &str = "schedules";
+/// The page as the window shows it: the mod itself is never on screen.
+const SHOWN: &str = "schedules#shown";
 
 fn simple(user: &Path) -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -103,6 +105,50 @@ fn a_one_time_job_can_be_paused_while_its_run_is_not_over() {
     }
 }
 
+/// Those who never open Schedules, or left it, are not drawn the jobs.
+#[test]
+fn only_the_page_on_screen_asks_for_the_jobs() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let asked = |ws: &mut Workspace| ws.take_outbox().iter().any(|(to, ..)| to == "jobs");
+    assert!(!asked(&mut ws));
+    ws.send("provider:chat", PAGE, schedules(json!([])));
+    assert!(!asked(&mut ws));
+    let part = jobs_part(&mut ws).unwrap();
+    ws.send(SHELL, SHELL, data(json!({ "activity": false })));
+    assert!(ws.slot(&part).is_none(), "{part} is still there");
+}
+
+#[test]
+fn a_job_the_user_deleted_is_kept_apart_to_allow_again() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let part = jobs_part(&mut ws).unwrap();
+    let job = |name: &str, state: &str| {
+        json!({
+            "plugin": "packages/weather", "mod": "weather", "name": name, "state": state,
+            "paused": false, "stopped": false, "trigger": { "kind": "every", "seconds": 60 },
+            "runs": [],
+        })
+    };
+    let jobs = json!([job("sync", "active"), job("nag", "deleted")]);
+    let news = data(json!({ "plugin_jobs": { "jobs": jobs } }));
+    ws.send("provider:jobs", &part, news);
+    let shown = |ws: &Workspace| format!("{:?}", ws.slot(&part).unwrap().view().unwrap());
+    let first = shown(&ws);
+    assert!(first.contains("Show 1 deleted job") && !first.contains("weather · nag"));
+    ws.send(&part, &part, data(json!({ "deleted": true })));
+    let all = shown(&ws);
+    assert!(all.contains("weather · nag") && all.contains("Allow again"));
+    ws.take_outbox();
+    let named = json!({ "plugin": "packages/weather", "mod": "weather", "name": "nag" });
+    ws.send(&part, &part, data(json!({ "allow": named })));
+    let sent = plugin_packages::sent(&mut ws, "jobs");
+    let asked = data(json!({ "app": true, "msg": { "allow": named } }));
+    assert_eq!(sent, [asked]);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
 /// 200 jobs, the most there can be, as the provider tells the page.
 fn plugin_jobs(round: usize) -> Data {
     let jobs: Vec<_> = (0..200)
@@ -119,8 +165,11 @@ fn plugin_jobs(round: usize) -> Data {
     data(json!({ "plugin_jobs": { "jobs": jobs } }))
 }
 
-/// The page's part that shows them, which asks as it is first drawn.
+/// Opens the page; its part that shows them asks as it is first drawn.
 fn jobs_part(ws: &mut Workspace) -> Option<String> {
+    ws.take_outbox();
+    ws.send(SHELL, SHELL, data(json!({ "activity": PAGE })));
+    assert!(ws.slot(SHOWN).is_some(), "the page is not open");
     let asked = ws.take_outbox().into_iter().find(|(to, ..)| to == "jobs");
     asked.map(|(_, part, _)| part)
 }
@@ -129,8 +178,8 @@ fn jobs_part(ws: &mut Workspace) -> Option<String> {
 fn every_plugin_job_can_be_reached() {
     let user = tempfile::tempdir().unwrap();
     let mut ws = simple(user.path());
-    ws.send("provider:chat", PAGE, schedules(json!([])));
     let part = jobs_part(&mut ws).unwrap();
+    ws.send("provider:chat", SHOWN, schedules(json!([])));
     ws.send("provider:jobs", &part, plugin_jobs(0));
     let shown = |ws: &Workspace| format!("{:?}", ws.slot(&part).unwrap().view().unwrap());
     let first = shown(&ws);
@@ -194,7 +243,6 @@ fn schedules_cost() {
     time("a change to 200 plugin jobs", &mut |round| {
         ws.send("provider:jobs", &part, told[round].clone());
     });
-    page("the page with a review, over 200 plugin jobs", &mut ws);
     ws.send(&part, &part, data(json!({ "all": true })));
     time("a change to 200 plugin jobs, all shown", &mut |round| {
         ws.send("provider:jobs", &part, std::mem::take(&mut told[round]));

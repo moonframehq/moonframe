@@ -25,7 +25,7 @@ impl Rig {
             let _ = sender.lock().unwrap().send(event);
         });
         let host = Handle::new("events", folder, Data::Nil, said);
-        let mut events = Events::new(folder.join("events.sqlite"), || Packages::new(None));
+        let mut events = Events::new(folder.join("events.sqlite"));
         events.start(&host).unwrap();
         Self {
             events,
@@ -35,6 +35,7 @@ impl Rig {
     }
 
     fn say(&mut self, from: &str, message: Value) {
+        let message = json!({ "by": { "mod": from }, "msg": message });
         let message = from_json(&message).unwrap();
         self.events.receive(&self.host, from, message);
     }

@@ -23,8 +23,11 @@ fn module(from: &str) -> &str {
 
 impl Workspace {
     /// `msg` from the module `from` as `provider` gets it, or the answer that
-    /// refuses it. Every provider but this one gets it as it is.
+    /// refuses it. Every provider but this one and the events gets it as it is.
     pub(super) fn checked(&self, provider: &str, from: &str, msg: Data) -> Result<Data, Data> {
+        if provider == publishers::EVENTS {
+            return self.publisher_checked(from, msg);
+        }
         if provider != JOBS {
             return Ok(msg);
         }

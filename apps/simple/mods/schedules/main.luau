@@ -314,7 +314,7 @@ return mod {
 		return state
 	end,
 
-	view = function(state: any, app: any)
+	view = function(state: any, app: any, props: any?)
 		local data = state.data
 		local rows: { Element } = {}
 		for _, hold in data.holds or {} do
@@ -369,8 +369,9 @@ return mod {
 			data.enabled and state.edit and editor(state),
 			empty and first(),
 			#rows > 0 and ui.column { shrink = false, gap = "normal", table.unpack(rows) },
-			-- Whether or not schedules for chats are on.
-			supported and use "plugin-jobs" { id = "plugin-jobs" },
+			-- Whether or not schedules for chats are on. Not in the mod itself,
+			-- which is never on screen: each change would draw it for no one.
+			supported and props and props.shown and use "plugin-jobs" { id = "plugin-jobs" },
 		}
 	end,
 }

@@ -43,7 +43,8 @@ impl Native for Tells {
     fn tick(&mut self, _: &Handle) {}
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        let followed = message == Data::from("follow");
+        // The app says whose mod asks.
+        let followed = message.get("msg") == Some(&Data::from("follow"));
         (self.0.lock().unwrap()).push((from.to_owned(), to_json(&message)));
         if followed {
             host.send(from, "event".into());

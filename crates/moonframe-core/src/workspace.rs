@@ -31,6 +31,7 @@ mod luau_mount;
 mod messages;
 pub mod personal;
 mod preview;
+mod publishers;
 mod render;
 mod scope;
 mod sent_state;

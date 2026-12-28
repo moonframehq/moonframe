@@ -540,6 +540,13 @@ impl Roots {
         self.layer_of(source)?.as_job_plugin()
     }
 
+    /// The plugin `source` is in, by [`Self::package_id`]: none for the app's
+    /// or the user's own.
+    pub(crate) fn plugin_of(&self, source: &Path) -> Option<String> {
+        let plugin = self.layer_of(source)?.as_plugin()?;
+        Some(self.package_id(plugin.folder))
+    }
+
     /// The packages that may have jobs now, by [`Self::package_id`].
     pub(crate) fn job_plugins(&self) -> impl Iterator<Item = String> {
         let plugins = self.layers.iter().filter_map(Layer::as_job_plugin);

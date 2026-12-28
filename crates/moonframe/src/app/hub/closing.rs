@@ -12,21 +12,24 @@ use {
 /// mods in it that follow events, and those that are told of their jobs.
 const TOLD: &[&str] = &["chat", "events", "files", "folders", "jobs"];
 
-/// The provider that keeps what a mod did not hear, to tell it later.
-const KEEPS: &str = "events";
+/// The providers that go on telling a mod: one keeps what it did not hear, for
+/// later, the other stops showing it the jobs.
+const KEEP: &[&str] = &["events", "jobs"];
 
-/// Tells [`KEEPS`] `{ gone = "<mod>" }`, from no mod, when what it sent `to` had
+/// Tells one of [`KEEP`] `{ gone = "<mod>" }`, from no mod, when what it sent `to` had
 /// no one to hear it in this window: a plugin turned off, or a copy of a mod
 /// that is no longer drawn.
 pub(super) fn unheard(app: &MoonframeApp, from: &str, to: &str, cx: &mut Context<MoonframeApp>) {
-    if from.strip_prefix(PROVIDER) != Some(KEEPS)
-        || app.workspace.slot(to).and_then(Slot::meta).is_some()
-    {
+    let provider = from.strip_prefix(PROVIDER);
+    let Some(provider) = provider.filter(|provider| KEEP.contains(provider)) else {
+        return;
+    };
+    if app.workspace.slot(to).and_then(Slot::meta).is_some() {
         return;
     }
     let gone = Data::map([("gone", Data::from(to))]);
     app.hub.update(cx, |hub, _| {
-        let _ = hub.providers.send_for(KEEPS, "", app.id, gone);
+        let _ = hub.providers.send_for(provider, "", app.id, gone);
     });
 }
 

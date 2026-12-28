@@ -106,10 +106,11 @@ As built:
 - The service sets no timer for jobs: it works out what is due when the app asks,
   and says when to ask next. The first job starts it, with schedules for chats on
   or off.
-- At most 200 jobs may still run, of all plugins together, so the user sees each.
+- At most 200 jobs may still run, of all plugins together, so the user sees each,
+  and 50 of one plugin.
 - A provider the app starts anew goes on with what the last one was told.
-- A job the user paused stays paused. One they deleted is refused until the
-  plugin changes it or cancels it first.
+- A job the user paused stays paused. One they deleted is refused, whatever the
+  plugin changes, until they allow it again in Schedules.
 
 ## 3. Events that wake chats
 

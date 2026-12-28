@@ -136,7 +136,7 @@ words! {
         Active = "active",
         /// The plugin took it back while it was paused, which is remembered.
         Canceled = "canceled",
-        /// The user deleted it: asked for again unchanged, it stays gone.
+        /// The user deleted it: it stays gone until they allow it again.
         Deleted = "deleted",
         /// It had one time, which came.
         Done = "done",
