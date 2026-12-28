@@ -40,8 +40,8 @@ return component {
 			if msg.ok and msg.saved == state.start then
 				state.start = "home"
 			end
-			if state.history and state.shelf then
-				return { { to = "saved-uis#saved", msg = msg } }
+			if state.history then
+				return { { to = "chat-history#list", msg = msg } }
 			end
 			state.refused = if msg.ok then nil else msg.error
 			return {}
