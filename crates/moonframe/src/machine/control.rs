@@ -162,7 +162,7 @@ fn performed(target: &Target, act: &Act, taken: u64, perform: Perform) -> bool {
             Err(Failed::Busy(_)) if started.elapsed() < BUSY_FOR => thread::sleep(BUSY_WAIT),
             Err(Failed::Busy(reason)) => {
                 tracing::warn!("ui.machine `{}`: input dropped: {reason}", target.name);
-                cancel(target);
+                give_up(target, taken);
                 return false;
             },
             Err(Failed::Other(reason)) => {
@@ -171,6 +171,17 @@ fn performed(target: &Target, act: &Act, taken: u64, perform: Perform) -> bool {
             },
             Ok(()) => return true,
         }
+    }
+}
+
+/// Drops what is queued behind a command given up on, unless control was
+/// let go since `taken`: what is queued then came after, and is to run.
+fn give_up(target: &Target, taken: u64) {
+    if let Some(queue) = queues().get_mut(target)
+        && queue.cancels == taken
+    {
+        queue.acts.clear();
+        queue.cancels += 1;
     }
 }
 
@@ -301,6 +312,28 @@ mod tests {
         let after = Act::Key("after".into());
         enqueue(&target, after.clone(), IDLE, busy);
         assert!(settle(&target.name, tried.len() + 1).contains(&after));
+    }
+
+    #[test]
+    fn giving_up_spares_what_came_after_control_was_taken_again() {
+        let target = machine("control-give-up-test");
+        let new = Act::Key("new".into());
+        let queued = || queues().get(&target).map(|queue| queue.acts.len());
+        // No thread runs it: the queue is as one busy with a command has it.
+        queues().insert(target.clone(), Queue {
+            acts: VecDeque::from([Act::Key("old".into())]),
+            cancels: 0,
+            wake: Arc::default(),
+        });
+        // Let go, then taken again and used, while a command of before runs.
+        cancel(&target);
+        enqueue(&target, new, IDLE, record);
+        give_up(&target, 0);
+        assert_eq!(queued(), Some(1));
+        // The same command given up on with control held all along.
+        give_up(&target, 1);
+        assert_eq!(queued(), Some(0));
+        queues().remove(&target);
     }
 
     #[test]
