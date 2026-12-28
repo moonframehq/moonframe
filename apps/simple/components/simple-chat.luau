@@ -11,6 +11,7 @@ local mcp_servers = use "mcp-servers"
 local progress_board = use "progress-board"
 local skill_offer = use "skill-offer"
 local subagents_pill = use "subagents-pill"
+local voice_mode = use "voice-mode"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 
@@ -382,6 +383,38 @@ local STARTERS = {
 	{ label = "Compare two options", prompt = "Help me compare two options side by side. Ask me what they are." },
 }
 
+-- What the agent of a chat talked with aloud is told.
+local ALOUD = [==[The user is talking with you by voice. What they say is written down by a speech recognizer, so read past a misheard word, and what you write is read to them as you write it. Answer as you would speak: a few short sentences in {language}, in plain words, with no Markdown, list, code, link or emoji. What is better seen than heard (code, figures, a table, a plan) goes in the window; say in a sentence that it is there. Before work that takes more than a moment, say first, in one sentence, what you are going to do.]==]
+
+-- The message box's grey text meanwhile.
+local HEARD: { [string]: string } = {
+	starting = "Getting ready…",
+	listening = "Listening. Talk, or type",
+	hearing = "Listening…",
+	transcribing = "Writing down what you said…",
+	speaking = "Answering. Click the mic to stop",
+	muted = "Muted. Type, or click the mic to end",
+}
+
+-- The note above while `id`'s mic button (voice-mode) in `window` is on.
+local function aloud(voice: any, id: string, window: number?): string?
+	local owner = voice and voice.state ~= "off" and voice.owner
+	local tail = `voice-mode#{id}`
+	if type(owner) ~= "string" or string.sub(owner, -#tail) ~= tail or (voice.window ~= nil and voice.window ~= window) then
+		return nil
+	end
+	local language = "English"
+	for _, known in voice.languages or {} do
+		language = if known.id == voice.language then known.name else language
+	end
+	return (string.gsub(ALOUD, "{language}", language))
+end
+
+-- `notes` one under the other, or nil with none.
+local function together(notes: { string }): string?
+	return if #notes > 0 then table.concat(notes, "\n\n") else nil
+end
+
 -- Whether there is one: not the chat that finds ideas (components/simple-ideas),
 -- which works in no window's folder and is no one's.
 local function has_own(service: any): boolean
@@ -607,6 +640,18 @@ return component {
 			-- the app's windows may have deleted this one.
 			title = if service and not props.loading then "This chat was deleted" else ""
 		end
+		local mic = `voice-{props.seat}`
+		local spoken = aloud(app.voice, mic, (app.window or {}).id)
+		local notes: { string } = {}
+		local blank = props.blank and not elsewhere(service, props.chat)
+		if blank then
+			table.insert(notes, BLANK)
+		elseif props.inside then
+			table.insert(notes, inside(props.inside))
+		end
+		if spoken then
+			table.insert(notes, spoken)
+		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
 		return agent_chat {
 			id = `talk-{props.seat}`,
@@ -620,17 +665,17 @@ return component {
 			-- under another name could get the rights a provider grants it.
 			cwd = `user:mods/{window}`,
 			title = title,
-			placeholder = if props.launcher then "What's the idea?" else "Ask anything, or change this window",
+			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
-			brief = brief(app, window, props.locates, props.seed) .. if props.inside and not props.chat then `\n\n{inside(props.inside)}` else "",
+			brief = brief(app, window, props.locates, props.seed) .. if #notes > 0 and not (blank or props.chat) then `\n\n{together(notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank,
 			remote_brief = REMOTE,
-			context = if props.blank and not elsewhere(service, props.chat) then BLANK elseif props.inside and props.chat then inside(props.inside) else nil,
+			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
@@ -643,6 +688,7 @@ return component {
 			setup = setup,
 			above = above(props, service),
 			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = elsewhere(service, props.chat) },
+			voice = app.voice and voice_mode { id = mic, chat = props.chat, window = (app.window or {}).id, mac = (app.window or {}).platform == "macos" },
 			no_agents = true,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}

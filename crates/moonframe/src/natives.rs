@@ -64,6 +64,7 @@ pub(crate) fn natives() -> Natives {
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
+        ("voice", voice),
         ("words", words),
         // keep-sorted end
     ];
@@ -195,6 +196,17 @@ fn location() -> Box<dyn Native> {
 #[cfg(not(feature = "location"))]
 fn location() -> Box<dyn Native> {
     Box::new(LeftOut)
+}
+
+/// The files the provider `name`, built into the app, keeps for the user in
+/// a place of its own.
+pub(crate) fn kept_files(name: &str) -> Vec<std::path::PathBuf> {
+    #[cfg(feature = "memories")]
+    if name == "memories" {
+        return moonframe_packages::space::database(&moonframe_memories::file()).into();
+    }
+    let _ = name;
+    Vec::new()
 }
 
 #[cfg(feature = "memories")]
@@ -381,6 +393,16 @@ fn torrent() -> Box<dyn Native> {
 #[cfg(feature = "usage")]
 fn usage() -> Box<dyn Native> {
     moonframe_usage::native()
+}
+
+#[cfg(feature = "voice")]
+fn voice() -> Box<dyn Native> {
+    moonframe_speech::talk()
+}
+
+#[cfg(not(feature = "voice"))]
+fn voice() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "words")]
@@ -586,6 +608,7 @@ fn words() -> Box<dyn Native> {
         feature = "torrent",
         feature = "tracks",
         feature = "usage",
+        feature = "voice",
         feature = "words"
     ),
     allow(dead_code)
@@ -673,6 +696,7 @@ mod tests {
             "terminals",
             "torrent",
             "usage",
+            "voice",
             "words",
         ] {
             assert!(natives.contains_key(name), "{name}");

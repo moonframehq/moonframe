@@ -310,6 +310,12 @@ pub fn state(profile: Option<&str>) -> PathBuf {
     state_dir().join(file)
 }
 
+/// Where a profile's providers keep their `storage`, and `secrets` where the
+/// system has no keyring for them.
+pub fn provider_data(profile: Option<&str>) -> PathBuf {
+    state(profile).with_file_name("provider-data")
+}
+
 /// The per-app state directory (`$XDG_STATE_HOME/<name>`).
 pub fn state_dir() -> PathBuf {
     xdg("XDG_STATE_HOME", ".local/state").unwrap_or_else(|| private().join("state"))

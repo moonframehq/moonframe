@@ -13,6 +13,7 @@
 
 // keep-sorted start
 pub mod board;
+pub mod find;
 pub mod layout;
 pub mod summary;
 pub mod talk;
