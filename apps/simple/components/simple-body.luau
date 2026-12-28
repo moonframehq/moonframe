@@ -93,6 +93,7 @@ return component {
 				copies = service and service.copies,
 				shown = if chat then chat.chat elseif copy then copy.id else nil,
 				start = state.place,
+				words = state.words,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}

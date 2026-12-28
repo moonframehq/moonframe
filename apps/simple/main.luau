@@ -15,6 +15,7 @@ local chat_lookup = use "chat-lookup"
 local forget_chats = use "forget-chats"
 local home_requests = use "home-requests"
 local icon_button = use "icon-button"
+local palette_asks = use "palette-asks"
 local app_bar = use "app-bar"
 local new_worktree = use "new-worktree"
 local simple_apps = use "simple-apps"
@@ -23,13 +24,17 @@ local simple_commands = use "simple-commands"
 local simple_frame = use "simple-frame"
 local simple_body = use "simple-body"
 local simple_helpers = use "simple-helpers"
+local simple_palette = use "simple-palette"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
 local status_line = use "status-line"
+local tree_asks = use "tree-asks"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
+local palette: any = palette_asks { data = true }
+local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
 local entry, kind_of, records, title_of = look.entry, look.kind_of, look.records, look.title_of
 
@@ -69,6 +74,8 @@ type State = {
 	finds: number?,
 	-- The place Earlier Chats opens on, when not the usual one.
 	place: string?,
+	words: string?, -- what it opens on a search for
+	palette: boolean?, picks: { [string]: number }?, -- the command palette shows, and what was chosen in it
 	-- The first favorites, offered over a new chat.
 	favorites: { any },
 	-- What a new chat is to be asked as it first shows.
@@ -262,7 +269,7 @@ local function open_history(state: State, place: string?): { any }
 	state.app = nil
 	state.history = true
 	state.shelf = false
-	state.place = place
+	state.place, state.words = place, nil
 	return { { to = "app:grow", msg = LIST } }
 end
 
@@ -404,13 +411,8 @@ local function asked(state: State, ask: any): { any }?
 		return nil
 	end
 	state.heard = ask.n
-	if ask.new then
-		fresh(state)
-		state.history = false
-		state.folder = if type(ask.folder) == "string" then { path = ask.folder } else nil
-		return if state.folder then { { to = "app:grow", msg = CHAT } } else nil
-	elseif type(ask.worktree) == "string" then
-		state.adding = { repo = ask.worktree, n = ask.n }
+	if ask.new or type(ask.worktree) == "string" then
+		return trees.ask(state, ask, { fresh = fresh, size = CHAT })
 	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
 		return open(state, { window = ask.window, chat = ask.chat, title = if type(ask.title) == "string" then ask.title else nil }, false)
 	end
@@ -611,18 +613,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, open_saved(state, msg.open_ui, msg.from)
 	elseif msg.start_with or msg.save_home or msg.home_snapshot or msg.action == "save_ui" or msg.action == "delete_ui" then
 		return state, home_requests { state = state, msg = msg } :: any
-	elseif msg.add_worktree then
-		return state, { { to = "provider:projects", msg = { worktree = msg.add_worktree, repo = msg.repo, id = msg.id } } }
-	elseif msg.worktree ~= nil then
-		-- The one just added, for a new chat, or false as the question closes.
-		state.adding = nil
-		if msg.worktree then
-			fresh(state)
-			state.history, state.roomy, state.folder = false, true, { path = msg.worktree, sure = true }
-			return state, { { to = "app:grow", msg = CHAT } }
-		end
-	elseif msg.no_folder then
-		state.folder = nil
+	elseif trees.hears(msg) then
+		return state, trees.hear(state, msg, { fresh = fresh, size = CHAT })
 	elseif msg.seed ~= nil then
 		-- A chat already begun keeps its own window: this is for a new one.
 		fresh(state)
@@ -801,7 +793,7 @@ return mod<<State>> {
 			state.history = false
 			state.home = state.start ~= "new"
 		end
-		state.place = nil
+		state.place, state.palette = nil, nil
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
 		state.favorites = state.favorites or {}
@@ -854,7 +846,7 @@ return mod<<State>> {
 			end
 			state.active, state.viewing = active, nil
 		else
-			local _, sends = step(state, msg)
+			local _, sends = palette.hear(state, msg, { step = step, back = give_back, history = open_history, room = CHAT })
 			out = sends or {}
 			table.insert(out, shared(state))
 		end
@@ -989,6 +981,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
+			palette = state.palette and simple_palette { id = "palette", app = app, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
 			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,

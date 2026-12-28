@@ -102,7 +102,7 @@ whose agent is signed out offers the same sign-in over its message box.
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
-- Click the house in the top bar or choose **View → Home** for chats that
+- Click the house in the top bar or pick **Home** in the command palette (Cmd-K) for chats that
   need a reply, work in progress (how long each has run, and with how many
   sub-agents) and recent conversations. **When Simple
   opens** lets you start here, resume where you left off (the default), open
@@ -493,6 +493,11 @@ its own with `region`:
   reaches, and before it loads a change to any that reaches outside the app.
   The agent edits the plugin's own files, so its mode says whether each edit
   asks.
+- **Report issue**, at the right of the line under the chat, opens Moonframe's bug
+  report form on GitHub with your versions, system, agent and last error filled
+  in. A panel shows all of it first, and nothing is posted until you submit it
+  there. It can't read your chats. It is the plugin
+  [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
 - `Plugins…` in the app menu installs them. To try one you write:
@@ -602,6 +607,7 @@ or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three
 
 | Keys | |
 | --- | --- |
+| Cmd-K | Command palette: chats, apps, actions and settings by name |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |

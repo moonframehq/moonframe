@@ -87,6 +87,11 @@ fn time(
     if !workspace.problems().is_empty() {
         return Err(format!("{label}: {:?}", workspace.problems()).into());
     }
+    say(label, samples);
+    Ok(())
+}
+
+fn say(label: &str, mut samples: Vec<Duration>) {
     samples.sort_unstable();
     let at = |q: usize| -> Duration { samples[(samples.len() * q / 100).min(samples.len() - 1)] };
     println!(
@@ -95,7 +100,6 @@ fn time(
         at(95),
         at(99)
     );
-    Ok(())
 }
 
 /// Messages of `from` to the plugin itself.
@@ -258,9 +262,84 @@ fn worktrees() -> BenchResult {
     Ok(())
 }
 
+/// Report Issue, on in Simple from the start: one of 50 chats going on
+/// without it, with its panel closed and open, then a key typed in the panel.
+fn report_issue() -> BenchResult {
+    const REPORT: &str = "report-issue";
+    let topic = json!({ "topic": "simple/chats", "value": { "current": "c1" } });
+    let chats = |i: usize| {
+        let chats: Vec<Value> = (0..50)
+            .map(|n| {
+                json!({ "id": format!("c{n}"), "agent": "claude", "status": "live",
+                    "view": { "title": format!("Chat {n}"), "status": "working", "newest": format!("{}", i * usize::from(n == 0)) } })
+            })
+            .collect();
+        data(&json!({ "available": true, "chats": chats }))
+    };
+    let shown = |open_panel: bool| -> BenchResult<Workspace> {
+        let mut workspace = open(true, Some(REPORT))?;
+        workspace.set_host("chat", chats(0));
+        workspace.set_host(
+            "crash",
+            data(&json!({ "message": "it broke ".repeat(200) })),
+        );
+        workspace.send("topic", REPORT, data(&topic));
+        if open_panel {
+            workspace.send(REPORT, REPORT, Data::from("toggle"));
+        }
+        Ok(workspace)
+    };
+    // Taking turns, so what else the machine does slows all three alike.
+    let mut cases = [
+        ("without", open(true, None)?, Vec::new(), 0),
+        ("with it closed", shown(false)?, Vec::new(), 0),
+        ("with it open", shown(true)?, Vec::new(), 0),
+    ];
+    for i in 0..WARMUP + ITERATIONS {
+        for (_, workspace, samples, views) in &mut cases {
+            let value = chats(i);
+            let started = Instant::now();
+            let drawn = workspace.set_host("chat", value);
+            let took = started.elapsed();
+            workspace.take_outbox();
+            if i >= WARMUP {
+                samples.push(took);
+                *views += drawn;
+            }
+        }
+    }
+    let views = [cases[0].3, cases[1].3, cases[2].3];
+    if views[1] != views[0] || views[2] <= views[0] {
+        return Err(format!("Report Issue: views run without, closed and open: {views:?}").into());
+    }
+    for (label, workspace, samples, _) in cases {
+        if !workspace.problems().is_empty() {
+            return Err(format!("{label}: {:?}", workspace.problems()).into());
+        }
+        say(
+            &format!("Report Issue, one of 50 chats going on, {label}"),
+            samples,
+        );
+    }
+    let mut workspace = shown(true)?;
+    let text = "Something went wrong. ".repeat(200);
+    time(
+        "Report Issue, a key in 4 KB of words",
+        &mut workspace,
+        |workspace, i| {
+            workspace.send(
+                REPORT,
+                REPORT,
+                data(&json!({ "msg": "type", "value": format!("{text}{i}") })),
+            );
+        },
+    )
+}
+
 fn main() -> BenchResult {
     worktrees()?;
     strokes()?;
+    report_issue()?;
 
     let chat = json!({ "topic": "simple/chats", "value": { "current": "c1" } });
 

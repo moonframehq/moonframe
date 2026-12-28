@@ -102,7 +102,7 @@ pub(crate) struct PluginsWindow {
     /// before a change must not show after it.
     read: bool,
     pictures: tile::Pictures,
-    /// How much disk space each takes.
+    /// What each is made of, and how much it takes.
     spaces: space::Spaces,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
@@ -281,13 +281,15 @@ impl PluginsWindow {
         let bundled = cx.background_executor().spawn(async move {
             let bundled = plugins::bundled(&folders.bundled_plugins());
             let pictures = tile::listed(&bundled);
-            (bundled, pictures)
+            let made = space::shipped(&bundled);
+            (bundled, pictures, made)
         });
         cx.spawn(async move |this, cx| {
-            let (bundled, pictures) = bundled.await;
+            let (bundled, pictures, made) = bundled.await;
             let _ = this.update(cx, |this, cx| {
                 this.pictures.bundled = pictures;
                 this.bundled = bundled;
+                this.spaces.shipped = made;
                 this.draw_pictures(cx);
                 cx.notify();
             });
