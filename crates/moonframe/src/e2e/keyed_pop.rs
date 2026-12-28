@@ -46,7 +46,9 @@ fn a_child_that_pops_has_its_size_from_the_start(cx: &mut TestAppContext) {
     // Barely under way: little room yet, and the button whole over it.
     let next = window.bounds("next").left();
     assert!(next > start && next < start + px(10.), "{next} {start}");
-    assert_eq!(window.bounds("button").size.width, px(40.));
+    // Each edge is on the screen's half pixels, wherever the move is by now.
+    let width = window.bounds("button").size.width;
+    assert!((width - px(40.)).abs() <= px(0.5), "{width}");
     let middle = window.bounds("button").center().x;
     let room = (start + next) / 2.;
     assert!((middle - room).abs() < px(1.), "{middle} {room}");

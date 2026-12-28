@@ -113,11 +113,8 @@ impl Native for Tools {
             self.connect(host);
         } else if let Some(name) = message["call"].as_str() {
             self.run(name, message["typed"].as_object());
-        } else if message["cancel"].is_boolean()
-            && let Some(call) = self.call.take()
-            && let Some((id, _)) = call.request
-        {
-            self.forget(id);
+        } else if message["cancel"].is_boolean() {
+            self.cancel();
         }
         self.share(host);
     }
@@ -257,9 +254,7 @@ impl Tools {
 
     fn run(&mut self, name: &str, typed: Option<&Map<String, Value>>) {
         // One at a time: the last one's answer is dropped.
-        if let Some((id, _)) = self.call.take().and_then(|call| call.request) {
-            self.forget(id);
-        }
+        self.cancel();
         let failed = |text: String| Call {
             name: name.to_owned(),
             request: None,
@@ -284,6 +279,14 @@ impl Tools {
             },
             Err(error) => failed(error),
         });
+    }
+
+    /// Drops the call, telling the server if it still runs.
+    fn cancel(&mut self) {
+        if let Some((id, _)) = self.call.take().and_then(|call| call.request) {
+            self.forget(id);
+            self.waited();
+        }
     }
 
     fn forget(&self, id: u64) {
@@ -424,6 +427,24 @@ mod tests {
         tools.hear(&json!({ "id": 2, "result": { "tools": [{ "name": "a__b" }] } }));
         assert_eq!(tools.listed.len(), 1);
         assert!(!tools.needs_tick() && tools.error.is_none());
+    }
+
+    /// The server may only get to the list once the call is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_call_gives_the_list_its_time_again() {
+        let mut tools = connected();
+        let long_ago = Instant::now().checked_sub(CONNECT * 2).unwrap();
+        tools.waiting = Some(long_ago);
+        tools.call = Some(Call {
+            name: "a__b".to_owned(),
+            request: Some((3, long_ago)),
+            failed: false,
+            text: String::new(),
+        });
+        tools.cancel();
+        assert!(!tools.calling());
+        assert!(tools.waiting.unwrap().elapsed() < CONNECT);
     }
 
     #[cfg(unix)]

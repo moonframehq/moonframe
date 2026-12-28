@@ -315,6 +315,20 @@ fn a_picked_row_stays_picked_as_others_come() {
     assert!(sent.contains("ask-1"), "{sent}");
 }
 
+/// Three rows of a plugin's and seven apps match as well.
+#[test]
+fn a_tool_that_matches_always_shows() {
+    let mut launcher = Launcher::open();
+    launcher.typed("find");
+    launcher.ws.set_host("index", index("find", "", &[]));
+    launcher.ws.set_host("tools", tools(true, None, None));
+    let drawn = launcher.drawn(SHELL);
+    for row in ["Row 3", "App 2", "Find", "Ask “find”"] {
+        assert!(drawn.contains(row), "{row}: {drawn}");
+    }
+    assert!(!drawn.contains("App 3"), "{drawn}");
+}
+
 #[test]
 fn what_went_wrong_with_the_tools_is_said() {
     let mut launcher = Launcher::open();

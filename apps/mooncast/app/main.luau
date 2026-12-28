@@ -64,6 +64,7 @@ local MODES = {
 	tool = { hint = "", icon = "wrench", width = 720 },
 }
 local ROWS = 8
+local KEPT = 2
 local ROW = 40
 local INSTRUCTIONS = "You answer inside a small launcher window. Reply in a few short sentences of Markdown, the answer first. Use a tool only when the question cannot be answered without one."
 
@@ -120,11 +121,8 @@ local function picked_tool(state: State): any
 	return nil
 end
 
--- The rows for what is typed: plugins' answers, apps, MCP tools, then commands.
-local function results(state: State): { Row }
-	if state.text == "" then
-		return {}
-	end
+-- The rows plugins answered to what is typed.
+local function offered(state: State): { Row }
 	local rows: { Row } = {}
 	local names = {}
 	for name in state.offered do
@@ -144,17 +142,33 @@ local function results(state: State): { Row }
 			end
 		end
 	end
+	return rows
+end
+
+-- The rows for what is typed: plugins' answers, apps, MCP tools, then
+-- commands. The commands always have their place, as nothing else opens the
+-- clipboard, quits or asks the agent; and no kind crowds another out: each
+-- leaves the ones after it their first `KEPT`.
+local function results(state: State): { Row }
+	if state.text == "" then
+		return {}
+	end
+	local apps: { Row } = {}
 	for _, app in state.index.rows or {} do
-		table.insert(rows, { id = app.id, title = app.title, icon = app.icon, detail = app.detail, running = app.running, open = app.id })
+		table.insert(apps, { id = app.id, title = app.title, icon = app.icon, detail = app.detail, running = app.running, open = app.id })
 	end
-	for _, row in tools(state) do
-		table.insert(rows, row)
-	end
-	-- The commands always have their place: nothing else opens the
-	-- clipboard, quits or asks the agent.
-	local last = commands(state)
-	while #rows > ROWS - #last do
-		table.remove(rows)
+	local kinds, last = { offered(state), apps, tools(state) }, commands(state)
+	local rows: { Row } = {}
+	for at, kind in kinds do
+		local room = ROWS - #last - #rows
+		for after = at + 1, #kinds do
+			room -= math.min(KEPT, #kinds[after])
+		end
+		for place, row in kind do
+			if place <= room then
+				table.insert(rows, row)
+			end
+		end
 	end
 	for _, row in last do
 		table.insert(rows, row)
