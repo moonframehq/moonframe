@@ -38,6 +38,13 @@ local function reads(action: any): string
 	return `Read source · {action.input.source}`
 end
 
+-- Whose events a review lets the schedule read: another plugin may take the
+-- name of the one that published them before.
+local function publisher(r: any): Element?
+	if r.operation == "pause" or r.operation == "delete" or not stream(r.plan.action) then return nil end
+	return note(if r.package then `Installed at {r.package}` else "Not from an installed plugin: a part of the app, or a mod of your own")
+end
+
 local function plan(p: any, heading: boolean?): Element
 	local a, d = p.action, p.delivery
 	local events = stream(a) ~= nil
@@ -79,6 +86,7 @@ local function review(r: any, shell: any): Element
 			ui.spacer(), note(`Until {stamp(r.expires_at)}`),
 		},
 		plan(r.plan, true),
+		publisher(r) or false,
 		chat and note(`Conversation · {name or chat}`),
 		pin and pin.agent and note(`{pin.agent} · {pin.model ~= "" and pin.model or "default model"} · {pin.mode ~= "" and pin.mode or "ask"}`),
 		chat and note(`Chat ID · {chat}`),

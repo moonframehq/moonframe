@@ -202,7 +202,7 @@ fn every_job_that_may_run_is_shown_to_the_user() -> Result<()> {
     let mut once = every("once", 60);
     once["trigger"] = json!({"kind":"at","at":timestamp(NOW)});
     ask(&db, NOW, "jobs_schedule", &once)?;
-    let run = taken(&db, NOW)?.remove(0);
+    assert_eq!(taken(&db, NOW)?.len(), 1);
     let shown = |now| -> Result<V> { Ok(ask(&db, now, "jobs_list", &json!({}))?["jobs"].take()) };
     // Its run is not: it is shown, and counts.
     for n in 0..MAX_LIVE - 1 {
@@ -210,6 +210,14 @@ fn every_job_that_may_run_is_shown_to_the_user() -> Result<()> {
     }
     let refused = |n| code(ask(&db, NOW, "jobs_schedule", &job(n)));
     assert_eq!(refused(MAX_LIVE - 1), "rate_limited");
+    // Asked for at another time, it is still the same one.
+    let mut later = once.clone();
+    later["trigger"]["at"] = json!(timestamp(NOW + 50 * 86400));
+    assert_eq!(code(ask(&db, NOW, "jobs_schedule", &later)), "");
+    ask(&db, NOW, "jobs_control", &control("delete", "once"))?;
+    ask(&db, NOW, "jobs_cancel", &once)?;
+    ask(&db, NOW, "jobs_schedule", &once)?;
+    let run = taken(&db, NOW)?.remove(0);
     let named = |jobs: &V, name: &str| {
         (jobs.as_array().into_iter().flatten()).any(|job| job["name"] == name)
     };

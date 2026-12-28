@@ -186,6 +186,18 @@ fn an_approved_schedule_reads_no_other_plugin_s_events() -> Result<()> {
     let why = text(&runs["items"][0]["run"], "summary");
     assert!(why.contains("another plugin"), "{why}");
 
+    // To approve this one, the user is told that it is another.
+    let edit = |revision: &V| {
+        let mut args = plan("changed");
+        args["replace"] = json!({"job_id":job["job_id"],"if_revision":revision});
+        args
+    };
+    let review = s.call("grant", "", "schedule_propose", &edit(&job["revision"]))?;
+    let warned = review["warnings"].to_string();
+    assert!(warned.contains("another plugin"), "{warned}");
+    let kept = s.get("review", text(&review, "review_id"))?;
+    assert_eq!(kept["package"], "packages/bob/weather");
+
     // The one approved is back.
     of(&s, "packages/ada/weather")?;
     event(&s, 3, NOW + 61)?;

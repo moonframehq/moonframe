@@ -542,4 +542,7 @@ fn a_package_of_one_mod_is_known_by_the_mod_s_name() {
     let mut packages = Packages::new(Some(own));
     assert!(packages.changed());
     assert_eq!(packages.of("my-weather"), Some(format!("packages/{id}")));
+    // The app runs nothing else of it: what is in `mods` is no mod.
+    put(&package);
+    assert_eq!(packages.of("weather"), None);
 }

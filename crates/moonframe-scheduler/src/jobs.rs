@@ -135,6 +135,7 @@ impl Store<'_> {
         let key = id();
         let mut r = json!({"review_id":key,"status":V::from(ReviewStatus::Pending),"operation":V::from(operation),"expires_at":timestamp(self.now+600),
                          "permissions":[],"warnings":[],"similar":[],"next_times":[]});
+        let mut approved = None;
         if operation != Operation::Create {
             let j = self.get("job", text(target, "job_id"))?;
             ensure!(
@@ -155,6 +156,7 @@ impl Store<'_> {
             if p.is_null() {
                 p = j["plan"].clone()
             }
+            approved = Some(j);
         }
         if !matches!(operation, Operation::Delete | Operation::Pause) {
             self.validate_plan(&mut p, current)?;
@@ -173,6 +175,14 @@ impl Store<'_> {
             let source = text(&p["action"]["input"], "source");
             let package = self.package(source)?;
             permissions.push(plugin_events::permission(source, &package));
+            if let Some(approved) = approved
+                && approved["plan"]["action"] == p["action"]
+                && approved["package"] != package
+            {
+                r["warnings"] = json!([
+                    "These events come from another plugin than the one you approved before."
+                ]);
+            }
             if package.is_string() {
                 r["package"] = package;
             }
@@ -190,7 +200,8 @@ impl Store<'_> {
             .map(|j| j["job_id"].clone())
             .collect();
         if !similar.is_empty() {
-            r["warnings"] = json!(["An active job already uses this action."])
+            let warnings = r["warnings"].as_array_mut().context("invalid")?;
+            warnings.push(json!("An active job already uses this action."))
         }
         r["similar"] = json!(similar);
         if p["delivery"]["kind"] == "wake_conversation" {

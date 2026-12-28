@@ -23,7 +23,13 @@ type State = {
 	open: string?,
 	-- The one whose Delete was clicked.
 	sure: string?,
+	-- Shows more than `FIRST` of them.
+	all: boolean?,
 }
+
+-- Rows drawn until the user asks for all: 200, the most there can be, take a
+-- frame's time (`schedules_cost`).
+local FIRST = 40
 
 local function note(text: string, tone: any?): Element
 	return ui.text { text, size = "small", tone = tone or "muted", wrap = true }
@@ -174,6 +180,8 @@ return component {
 		elseif msg.open then
 			state.open = if state.open == msg.open then nil else msg.open
 			state.sure = nil
+		elseif msg.all then
+			state.all = true
 		elseif msg.sure then
 			state.sure = msg.sure
 		elseif msg.pause or msg.resume or msg.delete then
@@ -188,7 +196,11 @@ return component {
 			return ui.row {}
 		end
 		local rows: { Element } = {}
-		for _, job in state.jobs do
+		for n, job in state.jobs do
+			if n > FIRST and not state.all then
+				table.insert(rows, ui.button { `Show all {#state.jobs} jobs`, variant = "ghost", msg = { all = true } })
+				break
+			end
 			local open = state.open == key(job)
 			table.insert(rows, row(job, open))
 			if open then

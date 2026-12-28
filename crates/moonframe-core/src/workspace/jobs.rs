@@ -53,12 +53,17 @@ impl Workspace {
     /// What the provider tells `to`, and who hears it. A run is for a plugin: a
     /// mod that took the place of its mod, or shows it, is told nothing. One
     /// asked for by a copy that is no longer drawn goes to the mod itself.
-    pub(super) fn told_of_job(&self, from: &str, to: &str, msg: Data) -> Option<(String, Data)> {
+    pub(super) fn told_of_job<'a>(
+        &self,
+        from: &str,
+        to: &'a str,
+        msg: Data,
+    ) -> Option<(&'a str, Data)> {
         if from.strip_prefix(PROVIDER) != Some(JOBS) {
-            return Some((to.to_owned(), msg));
+            return Some((to, msg));
         }
         let Some(plugin) = msg.get("plugin").and_then(Data::as_str) else {
-            return Some((to.to_owned(), msg));
+            return Some((to, msg));
         };
         let own = |to: &&str| matches!(self.job_sender(to), Ok(Some(is)) if is == plugin);
         let to = [to, module(to)].into_iter().find(own);
@@ -66,7 +71,7 @@ impl Workspace {
             tracing::warn!("a job of {plugin} has no mod of that plugin to go to");
             return None;
         };
-        Some((to.to_owned(), msg.get("msg").cloned().unwrap_or_default()))
+        Some((to, msg.get("msg").cloned().unwrap_or_default()))
     }
 
     /// The package of the plugin `from` is of, or none for the app's own. All it

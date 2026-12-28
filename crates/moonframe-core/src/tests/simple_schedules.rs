@@ -1,0 +1,163 @@
+//! Simple's Schedules page: whose events a review lets a schedule read, and
+//! what the page and a provider's message cost.
+use {
+    super::{plugin_packages::data, *},
+    crate::{AppLayer, Roots, SHELL},
+    serde_json::{Value, json},
+};
+
+const PAGE: &str = "schedules";
+
+fn simple(user: &Path) -> Workspace {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("apps/simple"),
+        keep: Vec::new(),
+    };
+    let packages = [root.join("examples/projects")];
+    let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
+    Workspace::open(roots, false)
+}
+
+/// What the chat provider tells the page, with `reviews` to decide.
+fn schedules(reviews: Value) -> Data {
+    data(json!({ "schedules": {
+        "enabled": true, "connected": true, "zone": "UTC", "jobs": [], "inbox": [],
+        "reviews": reviews,
+    } }))
+}
+
+fn review(operation: &str, source: &str, package: Option<&str>) -> Value {
+    json!({
+        "review_id": "r", "operation": operation, "package": package,
+        "expires_at": "2027-01-15T08:00:00Z", "next_times": [], "warnings": [],
+        "plan": {
+            "title": "Readings", "trigger": { "kind": "every", "seconds": 60 },
+            "action": { "id": "source.latest", "version": 1, "input": { "source": source } },
+            "delivery": { "kind": "notify", "when": "changed" },
+        },
+    })
+}
+
+#[test]
+fn a_review_names_the_package_whose_events_it_lets_be_read() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let mut shown = |review: Value| {
+        ws.send("provider:chat", PAGE, schedules(json!([review])));
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+        format!("{:?}", ws.slot(PAGE).unwrap().view().unwrap())
+    };
+    let ada = "packages/github.com/ada/weather";
+    let events = "event:weather/reading";
+    for operation in ["create", "edit", "resume", "run_now"] {
+        let card = shown(review(operation, events, Some(ada)));
+        assert!(card.contains(&format!("Installed at {ada}")), "{operation}");
+    }
+    assert!(shown(review("create", events, None)).contains("Not from an installed plugin"));
+    // Nothing is let in by these.
+    for card in [
+        shown(review("delete", events, Some(ada))),
+        shown(review("create", "simple-feeds", None)),
+    ] {
+        assert!(!card.contains("nstalled"));
+    }
+}
+
+/// 200 jobs, the most there can be, as the provider tells the page.
+fn plugin_jobs(round: usize) -> Data {
+    let jobs: Vec<_> = (0..200)
+        .map(|n| {
+            let run = json!({ "due": 1, "state": "done", "attempt": 1 });
+            json!({
+                "plugin": format!("packages/github.com/ada/p{}", n / 32), "mod": "weather",
+                "name": format!("job-{n}"), "state": "active", "paused": false,
+                "stopped": false, "next": 1_800_000_000 + round,
+                "trigger": { "kind": "every", "seconds": 60 }, "runs": [run, run, run],
+            })
+        })
+        .collect();
+    data(json!({ "plugin_jobs": { "jobs": jobs } }))
+}
+
+/// The page's part that shows them, which asks as it is first drawn.
+fn jobs_part(ws: &mut Workspace) -> Option<String> {
+    let asked = ws.take_outbox().into_iter().find(|(to, ..)| to == "jobs");
+    asked.map(|(_, part, _)| part)
+}
+
+#[test]
+fn every_plugin_job_can_be_reached() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    ws.send("provider:chat", PAGE, schedules(json!([])));
+    let part = jobs_part(&mut ws).unwrap();
+    ws.send("provider:jobs", &part, plugin_jobs(0));
+    let shown = |ws: &Workspace| format!("{:?}", ws.slot(&part).unwrap().view().unwrap());
+    let first = shown(&ws);
+    assert!(first.contains("p0 · job-0") && first.contains("Show all 200 jobs"));
+    assert!(!first.contains("job-199"));
+    ws.send(&part, &part, data(json!({ "all": true })));
+    let all = shown(&ws);
+    assert!(all.contains("p6 · job-199") && !all.contains("Show all"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+/// Run on a build before a change and one after, back to back:
+/// `cargo test --release -p moonframe-core schedules_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn schedules_cost() {
+    const ROUNDS: usize = 2000;
+    let time = |what: &str, act: &mut dyn FnMut(usize)| {
+        let mut took: Vec<_> = (0..ROUNDS + 200)
+            .map(|round| {
+                let started = std::time::Instant::now();
+                act(round);
+                started.elapsed()
+            })
+            .skip(200)
+            .collect();
+        took.sort();
+        println!(
+            "{what}: p50 {:?}, p95 {:?}",
+            took[ROUNDS / 2],
+            took[ROUNDS * 95 / 100]
+        );
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = "return mod {
+        update = function(state, msg) return { n = msg } end,
+        view = function(state) return ui.text(tostring(state and state.n)) end,
+    }";
+    write(dir.path(), "main.luau", source);
+    let mut ws = Workspace::open(dir.path(), false);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    time("a provider's message to a small mod", &mut |round| {
+        ws.send("provider:clock", SHELL, Data::Integer(round as i64));
+    });
+
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let page = |what: &str, ws: &mut Workspace| {
+        time(what, &mut |round| {
+            let card = review("create", &format!("event:weather/r{round}"), None);
+            ws.send("provider:chat", PAGE, schedules(json!([card])));
+        });
+    };
+    page("the page with a review", &mut ws);
+    let Some(part) = jobs_part(&mut ws) else {
+        println!("no plugin jobs in this build");
+        return;
+    };
+    // Made ahead: only the app's part is timed.
+    let mut told: Vec<_> = (0..ROUNDS + 200).map(plugin_jobs).collect();
+    time("a change to 200 plugin jobs", &mut |round| {
+        ws.send("provider:jobs", &part, told[round].clone());
+    });
+    page("the page with a review, over 200 plugin jobs", &mut ws);
+    ws.send(&part, &part, data(json!({ "all": true })));
+    time("a change to 200 plugin jobs, all shown", &mut |round| {
+        ws.send("provider:jobs", &part, std::mem::take(&mut told[round]));
+    });
+}

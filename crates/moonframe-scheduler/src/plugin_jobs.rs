@@ -238,7 +238,7 @@ impl Store<'_> {
                 let next = Some(first(&trigger, self.now)?);
                 let over = !matches!(&old, Some(old) if old.state == PluginJobState::Active);
                 if over {
-                    self.make_room(&by)?;
+                    self.make_room(&by, old.as_ref().map(|old| old.seq))?;
                 }
                 let (seq, paused) = match old {
                     Some(old) => (old.seq, old.paused),
@@ -280,25 +280,28 @@ impl Store<'_> {
     }
 
     /// Refuses one more job than a mod may have, and drops its oldest that
-    /// are over once it has many.
-    fn make_room(&self, by: &Owner<'_>) -> Result<()> {
+    /// are over once it has many. `again` is the one asked for anew, if it is
+    /// known: it counts as the one it becomes.
+    fn make_room(&self, by: &Owner<'_>, again: Option<i64>) -> Result<()> {
         let count = |which: &str, params: &[&dyn rusqlite::ToSql]| -> Result<i64> {
-            let sql = format!("SELECT count(*) FROM plugin_jobs j WHERE scope=?1 {which}");
+            let sql = format!(
+                "SELECT count(*) FROM plugin_jobs j WHERE scope=?1 AND seq IS NOT ?2 {which}"
+            );
             Ok(self.db.query_row(&sql, params, |r| r.get(0))?)
         };
-        const OWN: &str = "AND plugin=?2 AND mod=?3";
-        let own: &[&dyn rusqlite::ToSql] = &[&self.scope, &by.plugin, &by.module];
+        const OWN: &str = "AND plugin=?3 AND mod=?4";
+        let own: &[&dyn rusqlite::ToSql] = &[&self.scope, &again, &by.plugin, &by.module];
         let active = count(&format!("{OWN} AND state='active'"), own)?;
         ensure!(active < MAX_JOBS, "rate_limited");
-        ensure!(count("", &[&self.scope])? < MAX_ALL, "rate_limited");
-        let live = count(&format!("AND {LIVE}"), &[&self.scope])?;
+        ensure!(count("", &[&self.scope, &again])? < MAX_ALL, "rate_limited");
+        let live = count(&format!("AND {LIVE}"), &[&self.scope, &again])?;
         ensure!(live < MAX_LIVE, "rate_limited");
         let over = count(OWN, own)? - MAX_ROWS;
         if over >= 0 {
             self.forget(
                 "seq IN (SELECT seq FROM plugin_jobs WHERE scope=?1 AND plugin=?2 AND mod=?3
-                 AND state!='active' ORDER BY updated,seq LIMIT ?4)",
-                params![self.scope, by.plugin, by.module, over + 1],
+                 AND state!='active' AND seq IS NOT ?5 ORDER BY updated,seq LIMIT ?4)",
+                params![self.scope, by.plugin, by.module, over + 1, again],
             )?;
         }
         Ok(())
