@@ -10,7 +10,7 @@ mod turn;
 // keep-sorted end
 
 use {
-    crate::{Chats, Shared, lock, send},
+    crate::{Chats, Shared, lock, send, warm::Warm},
     anyhow::{Context, Result, bail, ensure},
     client::{Home, McpRole, Rpc, read, save},
     moonframe_providers::Handle,
@@ -205,15 +205,29 @@ impl Worker {
             return;
         };
         let tx = self.tx.clone();
+        let end = move |warm: Warm| {
+            let id = warm.chat.id.clone();
+            warm.end();
+            let _ = tx.send(Event::Forget(id));
+        };
+        // Handed over only once the thread runs: one that cannot start leaves
+        // it here to end.
+        let (hand, given) = mpsc::channel::<Warm>();
         let ending = thread::Builder::new()
             .name("schedule-warm-end".into())
-            .spawn(move || {
-                let id = warm.chat.id.clone();
-                warm.end();
-                let _ = tx.send(Event::Forget(id));
+            .spawn({
+                let end = end.clone();
+                move || {
+                    if let Ok(warm) = given.recv() {
+                        end(warm);
+                    }
+                }
             });
         if let Err(e) = ending {
-            tracing::warn!("scheduler: cannot end the chat started ahead: {e}")
+            tracing::warn!("scheduler: no thread to end the chat started ahead: {e}");
+        }
+        if let Err(mpsc::SendError(warm)) = hand.send(warm) {
+            end(warm);
         }
     }
 

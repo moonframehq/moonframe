@@ -104,8 +104,9 @@ fn worker(s: State) -> (tempfile::TempDir, Worker) {
 #[test]
 fn enabling_does_not_wait_for_the_chat_started_ahead() {
     let (release, held) = mpsc::channel::<()>();
+    // Bounded, so that waiting for it fails the test and does not hang it.
     let starting = thread::spawn(move || {
-        let _ = held.recv();
+        let _ = held.recv_timeout(Duration::from_secs(5));
     });
     let mut state = conversation();
     let chat = Chat::starting(
@@ -114,7 +115,7 @@ fn enabling_does_not_wait_for_the_chat_started_ahead() {
         "claude".into(),
         "/work".into(),
     );
-    state.warm = Some(crate::warm::Warm::on_its_way(chat, starting));
+    state.warm = Some(Warm::on_its_way(chat, starting));
     let (_folder, mut worker) = worker(state);
     let (tx, rx) = mpsc::channel();
     worker.tx = tx;
@@ -124,6 +125,7 @@ fn enabling_does_not_wait_for_the_chat_started_ahead() {
     assert!(lock(&worker.shared).warm.is_none());
     assert!(rx.try_recv().is_err());
 
+    // Fails too if it was waited for: the starting thread is gone by then.
     release.send(()).unwrap();
     let event = rx.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(matches!(event, Event::Forget(id) if id == "2-1"));
