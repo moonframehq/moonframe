@@ -129,6 +129,7 @@ mod tab_actions;
 mod terminal_links;
 mod text_sizes;
 mod text_sizes_bench;
+mod theme_picker;
 #[cfg(all(unix, feature = "alacritty"))]
 mod typed_command;
 mod view_access;

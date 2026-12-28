@@ -19,6 +19,15 @@ pub(super) struct Look {
 }
 
 impl Look {
+    /// The first window's, before anything is drawn. The user's own themes
+    /// are read here, as a saved one is needed for the first frame; later
+    /// windows take the look of those open, and `read_own_themes` reads the
+    /// files again off the main thread.
+    pub(super) fn at_launch(folders: &Folders, omarchy: bool) -> Self {
+        themes::own::load(&folders.settings());
+        Self::saved(folders, omarchy)
+    }
+
     /// As `folders`' settings keep it; `omarchy` says whether Omarchy's
     /// theme is watched.
     pub(super) fn saved(folders: &Folders, omarchy: bool) -> Self {
