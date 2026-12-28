@@ -41,6 +41,7 @@ pub use {
     manifest::{App, valid_name, valid_scheme},
     replaced::REPLACES_FILE,
     source::beside,
+    unasked::UNASKED_FILE,
 };
 pub(crate) use {
     create::create,
