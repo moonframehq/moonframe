@@ -21,6 +21,7 @@ plugins = [
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/machines",
   "../../examples/plugins/memories",
+  "../../examples/plugins/memory-usage",
   "../../examples/plugins/notes",
   "../../examples/plugins/report-issue",
   "../../examples/plugins/usage",
@@ -30,8 +31,14 @@ plugins = [
   # keep-sorted end
 ]
 # Of those, on until the user turns them off.
-plugins_on = ["memories", "report-issue"]
-requires   = ["../../examples/projects"]
+plugins_on = [
+  # keep-sorted start
+  "memories",
+  "memory-usage",
+  "report-issue",
+  # keep-sorted end
+]
+requires = ["../../examples/projects"]
 # Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
 # saved UI: components/simple-links. They never start an agent.
 schemes = ["simple"]

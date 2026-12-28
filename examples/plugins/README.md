@@ -15,6 +15,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Crew](crew) | Simple | Chats you keep to look after one thing each, as faces on Home that say who needs you. |
 | [Draw It](draw-it) | Simple | Draw a window, and the chat's agent builds it, as an app in the activity bar. |
 | [Memories](memories) | Simple | What you and your agents asked to remember, behind a brain in the header. On from the start. |
+| [Memory Usage](memory-usage) | Simple | How much memory Simple and each chat's agent use, in the line under the chat. On from the start. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
@@ -26,8 +27,8 @@ package of its own: one mod, and a provider where it needs one.
 | [VMs](machines) | Simple | Your Sheprd virtual machines, each live, as an app in the activity bar. |
 | [Threads](../simple-threads) | Simple | Your chats in a sidebar, by what they need from you. |
 
-These plugins ship inside Moonframe and Simple, off by default (but Memories and
-Report Issue, which are on until you turn them off): open
+These plugins ship inside Moonframe and Simple, off by default (but those the table
+says are on from the start, until you turn them off): open
 **Plugins…** (or **Settings… → Plugins** in Simple) to install and turn them on.
 [Excalidraw](excalidraw) is the exception: at 4 MB it ships in neither, so link
 it from a checkout as below.
