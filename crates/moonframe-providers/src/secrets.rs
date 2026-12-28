@@ -10,6 +10,9 @@
 //! - `delete { name }` answers `{ deleted }`.
 //! - `names` answers `{ names }`.
 //!
+//! A change reads the whole entry and writes it back, under a lock: several
+//! apps and profiles may have the same provider's folder, and so its entry.
+//!
 //! A provider keeps up to 64 KiB of secrets in all. Nothing here is logged,
 //! and errors never carry a value.
 
@@ -20,6 +23,7 @@ use {
     serde_json::{Map, Value, json},
     std::{
         ffi::CString,
+        fs::File,
         path::{Path, PathBuf},
     },
 };
@@ -95,6 +99,45 @@ impl Secrets {
         let name = CString::new(format!("{}.json", self.slot))
             .map_err(|_| "secrets: a provider's name cannot name a file".to_owned())?;
         Ok((dir, name))
+    }
+
+    /// Keeps every other run from changing the entry, until it is dropped.
+    /// Without one the change is made all the same, as before there was one.
+    fn alone(&self) -> Option<File> {
+        if self.memory.is_some() {
+            return None;
+        }
+        let locked = self.lock_file().and_then(|path| {
+            let file = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)?;
+            file.lock()?;
+            Ok(file)
+        });
+        locked
+            .inspect_err(|error| tracing::warn!("secrets: not locked: {error}"))
+            .ok()
+    }
+
+    /// Beside the private file; for a keyring, which all the user's apps
+    /// share, in the folder those have in common.
+    fn lock_file(&self) -> std::io::Result<PathBuf> {
+        let name = format!("{}.lock", self.slot);
+        if matches!(self.store, Store::File)
+            && let Some(dir) = &self.dir
+        {
+            private_dir(dir)?;
+            return Ok(dir.join(name));
+        }
+        let path = crate::mcp::socket::address(&format!("secrets-{name}"));
+        if let Some(folder) = path.parent() {
+            private_dir(folder)?;
+        }
+        #[cfg(unix)]
+        crate::mcp::socket::private(&path)?;
+        Ok(path)
     }
 
     /// Every secret it keeps, by name.
@@ -186,6 +229,7 @@ impl Secrets {
                 let Set { name, value } =
                     serde_json::from_value(parse(text)?).map_err(|error| error.to_string())?;
                 named(&name)?;
+                let _alone = self.alone();
                 let mut secrets = self.read()?;
                 secrets.insert(name, Value::String(value));
                 self.write(&secrets)?;
@@ -195,6 +239,7 @@ impl Secrets {
                 let Name { name } =
                     serde_json::from_value(parse(text)?).map_err(|error| error.to_string())?;
                 named(&name)?;
+                let _alone = self.alone();
                 let mut secrets = self.read()?;
                 let deleted = secrets.remove(&name).is_some();
                 if deleted {
@@ -283,6 +328,37 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn two_apps_changes_to_one_entry_are_both_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("secrets");
+        let app = |name: &'static str| {
+            let mut secrets = Secrets::with_store(Store::File, "p-1", Some(folder.clone()));
+            std::thread::spawn(move || {
+                for value in 0..50 {
+                    let value = value.to_string();
+                    call(&mut secrets, "set", json!({ "name": name, "value": value }));
+                    // Never what it was before, put back by the other.
+                    let kept = call(&mut secrets, "get", json!({ "name": name }));
+                    assert_eq!(kept, json!({ "value": value }));
+                }
+            })
+        };
+        let (one, other) = (app("one"), app("other"));
+        one.join().unwrap();
+        other.join().unwrap();
+    }
+
+    #[test]
+    fn a_keyrings_lock_is_the_users_and_not_one_apps() {
+        let at = |dir: &str| {
+            Secrets::with_store(Store::Keyring, "p-1", Some(dir.into()))
+                .lock_file()
+                .unwrap()
+        };
+        assert_eq!(at("/one/secrets"), at("/other/secrets"));
     }
 
     #[test]

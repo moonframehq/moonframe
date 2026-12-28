@@ -542,6 +542,14 @@ fn one_copy_of_the_app_has_the_account() {
     assert!(second.gmail.allow(true).is_err() && second.gmail.sign_out().is_err());
     assert_eq!(second.sign_in(PASSWORD)["ok"], false);
 
+    // One that ends while it waits leaves nothing behind: its thread had the
+    // other count.
+    let third = app_at(server(&maild), folder.path(), kept.clone());
+    third.gmail.start();
+    until("it waits", || third.gmail.lock().without().is_some());
+    third.gmail.quit();
+    until("it ended", || Arc::strong_count(&third.gmail) == 1);
+
     // What is taken back in the one that has it is so for the next.
     first.gmail.allow(false).unwrap();
     assert!(first.search("the").is_err());

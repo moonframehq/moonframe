@@ -29,6 +29,10 @@ const EVERY: Duration = Duration::from_secs(5 * 60);
 /// The first and the longest wait after a failure.
 const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MOST: Duration = Duration::from_secs(30 * 60);
+/// How soon, and at the longest how often, it is looked whether another copy
+/// of the app let go of the account. Only while one has it.
+const LOOK: Duration = Duration::from_millis(100);
+const LOOK_MOST: Duration = Duration::from_secs(5);
 /// Another copy of the app has the account.
 const ELSEWHERE: &str = "Gmail is in use by another open copy of this app, which started first: use it there, or quit that one";
 const NOT_YET: &str = "Gmail is still starting: try again in a moment";
@@ -412,16 +416,14 @@ impl Gmail {
     /// goes by a record read before.
     fn run(self: &Arc<Self>) {
         let owner = match self.own() {
-            Ok(owner) => owner,
+            Ok(Some(owner)) => owner,
+            Ok(None) => return,
             Err(error) => {
                 tracing::warn!("gmail: {error}");
                 self.lock().without = Some(format!("The mail kept here can't be used: {error}"));
                 return self.publish();
             },
         };
-        if self.quit.load(Ordering::SeqCst) {
-            return;
-        }
         self.load();
         self.publish();
         let serving = (self.app.serve)(self);
@@ -442,9 +444,11 @@ impl Gmail {
         drop(owner);
     }
 
-    /// Waits until no other has the account, for as long as what it returns
-    /// is kept. The system wakes it, and lets go for a process that ended.
-    fn own(&self) -> std::io::Result<File> {
+    /// Waits until no other has the account, and has it for as long as what
+    /// it returns is kept; nothing once the provider is gone. The system lets
+    /// go for a process that ended. It could wake this one too, but a thread
+    /// that waits for that can't be told to end.
+    fn own(&self) -> std::io::Result<Option<File>> {
         if let Some(folder) = self.lock_file.parent() {
             fs::create_dir_all(folder)?;
         }
@@ -453,16 +457,27 @@ impl Gmail {
             .truncate(false)
             .write(true)
             .open(&self.lock_file)?;
-        match file.try_lock() {
-            Ok(()) => return Ok(file),
-            Err(TryLockError::WouldBlock) => {},
-            Err(TryLockError::Error(error)) => return Err(error),
+        let mut look = LOOK;
+        loop {
+            match file.try_lock() {
+                Ok(()) => {
+                    self.lock().without = None;
+                    return Ok(Some(file));
+                },
+                Err(TryLockError::WouldBlock) => {},
+                Err(TryLockError::Error(error)) => return Err(error),
+            }
+            if look == LOOK {
+                self.lock().without = Some(ELSEWHERE.to_owned());
+                self.publish();
+            }
+            let state = self.lock();
+            if self.is_over() {
+                return Ok(None);
+            }
+            drop(self.wake.wait_timeout(state, look));
+            look = (look * 2).min(LOOK_MOST);
         }
-        self.lock().without = Some(ELSEWHERE.to_owned());
-        self.publish();
-        file.lock()?;
-        self.lock().without = None;
-        Ok(file)
     }
 
     /// Waits for something to do; nothing once the provider is gone.
