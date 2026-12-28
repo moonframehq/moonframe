@@ -167,6 +167,10 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
+- With the [Voice plugin](../../examples/plugins/voice) on, the mic beside Send lets you
+  talk with the chat and hear its agent answer: with open models on your
+  computer, once downloaded, or the Mac's own, no key needed, or a service you
+  pick behind its gear in Settings, Plugins (`components/voice-mode.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -382,6 +386,11 @@ can ask Claude.
   build of your own, a private file) and makes the
   requests itself, only to that service's own addresses
   (`crates/moonframe-accounts`). Agents and windows never see a token.
+- What it reads from GitHub's REST API is kept in `~/.cache/moonframe/http`,
+  in files only you can open (they are not encrypted), so a window can show
+  the last answer at once. GitHub is still asked each time, and sends an
+  answer again only when it changed, which costs none of its hourly limit
+  otherwise. Signing out deletes them.
 - The first time a chat wants an account, the app asks you. A yes covers that
   chat, its agent and its window, until you take it back or delete the chat.
   An answer still on its way then is not handed over.

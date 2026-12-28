@@ -249,7 +249,7 @@ fn control(frame: Stateful<Div>, key: &str, focus: &FocusHandle) -> Stateful<Div
             }
         })
         .on_scroll(move |event: &ScrollEvent, _, cx| {
-            let delta = event.delta.pixel_delta(px(machine::NOTCH));
+            let delta = event.delta.pixel_delta(px(machine::LINE));
             if machine::wheel(&wheel, event.position, delta) {
                 cx.stop_propagation();
             }

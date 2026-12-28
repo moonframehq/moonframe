@@ -13,6 +13,11 @@ mod remote;
 // keep-sorted end
 
 pub use host::{HostEngine, SpeechEngine};
+#[cfg(feature = "talk")]
+pub(crate) use {
+    command::resolve,
+    remote::{key, variable},
+};
 
 use {
     crate::words::Word,
@@ -53,6 +58,12 @@ impl Cancel {
     /// The take was thrown away: stop waiting, the answer is not read.
     pub fn is_set(&self) -> bool {
         self.0.stopped.load(Ordering::SeqCst)
+    }
+
+    /// What says so, for an engine that looks at it itself.
+    #[cfg(feature = "talk")]
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0.stopped
     }
 
     /// Register before making a request, including when cancellation won
