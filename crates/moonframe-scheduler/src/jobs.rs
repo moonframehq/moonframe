@@ -24,6 +24,14 @@ fn due(job: &V) -> Option<i64> {
         .min()
 }
 
+/// A review as an agent gets it: its `package` is for the service alone.
+pub(super) fn shown(mut review: V) -> V {
+    if let Some(review) = review.as_object_mut() {
+        review.remove("package");
+    }
+    review
+}
+
 pub(super) fn summary(job: &V) -> V {
     let mut s = fields(job, "job_id revision state");
     s["title"] = job["plan"]["title"].clone();
@@ -162,10 +170,12 @@ impl Store<'_> {
         }
         let mut permissions = vec![format!("Deliver via {}", text(&p["delivery"], "kind"))];
         if p["action"]["id"] == "source.latest" {
-            permissions.push(plugin_events::permission(text(
-                &p["action"]["input"],
-                "source",
-            )))
+            let source = text(&p["action"]["input"], "source");
+            let package = self.package(source)?;
+            permissions.push(plugin_events::permission(source, &package));
+            if package.is_string() {
+                r["package"] = package;
+            }
         }
         r["permissions"] = json!(permissions);
         let similar: Vec<_> = self
@@ -236,6 +246,13 @@ impl Store<'_> {
             && self.validate_plan(&mut plan, "").is_err()
         {
             return Ok(ReviewStatus::Stale);
+        }
+        if !matches!(op, Operation::Pause | Operation::Delete | Operation::RunNow) {
+            let source = text(&plan["action"]["input"], "source");
+            if self.package(source)? != r["package"] {
+                return Ok(ReviewStatus::Stale);
+            }
+            job["package"] = r["package"].clone();
         }
         if op == Operation::RunNow {
             r["run_id"] = json!(self.execute(&mut job, self.now)?);
@@ -330,6 +347,9 @@ impl Store<'_> {
             return Ok((RunState::Unchanged, action["input"].clone()));
         }
         let key = text(&action["input"], "source");
+        if let Some(why) = self.taken_over(job, key)? {
+            return Ok((RunState::Failed, json!({"error":why})));
+        }
         let Some(mut source) = self.find("source", key)? else {
             return Ok((RunState::Failed, json!({"error":self.unavailable(key)?})));
         };

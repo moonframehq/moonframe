@@ -452,13 +452,58 @@ fn a_plugin_that_takes_the_name_of_a_removed_one_starts_anew() {
     let offered = |engine: &Engine| {
         crate::present(&engine.store, &mut Packages::new(Some(own.clone()))).unwrap()
     };
-    assert_eq!(offered(&engine), ["weather/reading"]);
+    let from = |package: &str| BTreeMap::from([("weather/reading".into(), package.into())]);
+    assert_eq!(
+        offered(&engine),
+        from("packages/github.com/bolette/weather")
+    );
     std::fs::write(own.join("packages.toml"), "").unwrap();
     assert!(offered(&engine).is_empty());
     install(&own, "github.com/bolette/weather");
-    assert_eq!(offered(&engine), ["weather/reading"]);
+    assert!(!offered(&engine).is_empty());
     // The user's own copy of a mod goes on where the plugin was.
     std::fs::create_dir_all(own.join("mods/weather")).unwrap();
     engine.settled.clear();
     assert_eq!(ask(&mut engine, "weather", publish, NOW)["again"], true);
+    assert_eq!(offered(&engine), from(""));
+}
+
+/// A follower is told more than the data: what is on disk has to fit with it.
+#[test]
+fn what_is_published_can_be_told() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut engine = engine(folder.path());
+    ask(
+        &mut engine,
+        "dash",
+        json!({ "follow": "weather/reading" }),
+        NOW,
+    );
+    let publish = |engine: &mut Engine, many: usize| {
+        let data = vec![1; many];
+        let message = json!({ "publish": "reading", "data": data, "id": 1 });
+        ask(engine, "weather", message, NOW)["ok"] == true
+    };
+    let most = moonframe_providers::MAX_ENTRIES;
+    let fits = (most - 40..most).rfind(|many| publish(&mut engine, *many));
+    assert!(fits.is_some_and(|fits| fits < most - 9), "{fits:?}");
+    let mut now = NOW;
+    let mut heard = 0;
+    loop {
+        let (news, _) = engine.due(now);
+        let Some(out) = news.into_iter().next() else {
+            break;
+        };
+        from_json(&out.message).unwrap();
+        heard += 1;
+        let seq = &out.message["event"]["seq"];
+        ask(
+            &mut engine,
+            "dash",
+            json!({ "ack": "weather/reading", "seq": seq }),
+            now,
+        );
+        now += 1;
+    }
+    assert!(heard > 0);
 }

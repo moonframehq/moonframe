@@ -110,7 +110,10 @@ impl Workspace {
     /// Delivers `msg` to the module `to`, then whatever it sends on, and
     /// draws every module again.
     pub fn send(&mut self, from: &str, to: &str, msg: Data) {
-        self.dispatch_message(from, to, msg, None);
+        let Some((to, msg)) = self.told_of_job(from, to, msg) else {
+            return;
+        };
+        self.dispatch_message(from, &to, msg, None);
     }
 
     fn dispatch_message(&mut self, from: &str, to: &str, msg: Data, actor: Option<Actor<'_>>) {

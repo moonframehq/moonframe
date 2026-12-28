@@ -66,13 +66,19 @@ impl Packages {
         Some(short(own, folder))
     }
 
-    /// Whether the mod `name`, which came from `package`, is still there: that
-    /// package is on, as of the last look, or the user has a mod of that name.
-    pub(crate) fn has(&self, name: &str, package: &str) -> bool {
+    /// Where the mod `name`, which came from `package`, comes from now: there
+    /// while that package is on, as of the last look, or from nowhere when the
+    /// user has a mod of that name in its place. `None` if it is gone.
+    pub(crate) fn now(&self, name: &str, package: &str) -> Option<String> {
         let Some(own) = self.own.as_deref() else {
-            return true;
+            return Some(package.to_owned());
         };
-        brings(own, name) || (self.folders.iter()).any(|folder| short(own, folder) == package)
+        if brings(own, name) {
+            return Some(String::new());
+        }
+        (self.folders.iter())
+            .any(|folder| short(own, folder) == package)
+            .then(|| package.to_owned())
     }
 }
 

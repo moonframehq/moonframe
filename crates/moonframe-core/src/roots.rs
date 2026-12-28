@@ -519,12 +519,22 @@ impl Roots {
         self.layer_of(source)?.as_job_plugin()
     }
 
-    /// The names of the packages that may have jobs now.
-    pub(crate) fn job_plugins(&self) -> impl Iterator<Item = &str> {
+    /// The packages that may have jobs now, by [`Self::package_id`].
+    pub(crate) fn job_plugins(&self) -> impl Iterator<Item = String> {
         let plugins = self.layers.iter().filter_map(Layer::as_job_plugin);
         plugins
             .filter(|plugin| plugin.grants.jobs)
-            .map(|plugin| plugin.name)
+            .map(|plugin| self.package_id(plugin.folder))
+    }
+
+    /// What tells the package at `folder` from every other: where it is in the
+    /// user's folder (`packages/github.com/<owner>/<repo>`), else the whole
+    /// path. Two plugins may have one name.
+    pub(crate) fn package_id(&self, folder: &Path) -> String {
+        let own = self.layers.iter().filter(|layer| layer.user);
+        let inside = own.filter_map(|layer| folder.strip_prefix(&layer.path).ok());
+        let short = inside.min_by_key(|path| path.components().count());
+        short.unwrap_or(folder).to_string_lossy().into_owned()
     }
 
     /// Every folder, lowest first.

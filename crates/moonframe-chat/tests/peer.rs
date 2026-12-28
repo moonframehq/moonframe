@@ -42,6 +42,7 @@ mod tools;
 
 const FOLDER: &str = "MOONFRAME_PEER_TEST";
 /// Set for the test of a chat on another computer.
+#[cfg(unix)]
 const THERE: &str = "MOONFRAME_PEER_THERE";
 /// Set for the test of a plugin's events.
 #[cfg(all(unix, feature = "events"))]

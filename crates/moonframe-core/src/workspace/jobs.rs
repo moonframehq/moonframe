@@ -2,7 +2,11 @@
 //! leave and no review of its own, so the provider is told who asks by the
 //! app, which knows, and never takes a message's word for it: each arrives as
 //! `{ by = { plugin, mod }, msg }`, or `{ app = true, msg }` from the app's
-//! own mods. Checked at every message, against what the user allows now.
+//! own mods. Checked at every message, against what the user allows now. The
+//! `plugin` is its package, as another plugin may have its name.
+//!
+//! A run comes back as `{ plugin, msg }`, and is told only to a mod that is
+//! still that plugin's.
 
 use super::*;
 
@@ -11,6 +15,11 @@ const JOBS: &str = "jobs";
 /// How far up an instance's owners is looked.
 const MAX_OWNERS: usize = 64;
 const ONLY_PLUGINS: &str = "only an installed plugin has jobs, asked for by its own mods";
+
+/// The mod `from` is, is a copy of, or is drawn by.
+fn module(from: &str) -> &str {
+    from.split(['/', '#']).next().unwrap_or(from)
+}
 
 impl Workspace {
     /// `msg` from the module `from` as `provider` gets it, or the answer that
@@ -21,8 +30,7 @@ impl Workspace {
         }
         match self.job_sender(from) {
             Ok(Some(plugin)) => {
-                let name = from.split(['/', '#']).next().unwrap_or(from);
-                let by = Data::map([("plugin", plugin.into()), ("mod", name.into())]);
+                let by = Data::map([("plugin", plugin.into()), ("mod", module(from).into())]);
                 Ok(Data::map([("by", by), ("msg", msg)]))
             },
             Ok(None) => Ok(Data::map([("app", Data::Bool(true)), ("msg", msg)])),
@@ -42,11 +50,30 @@ impl Workspace {
         }
     }
 
-    /// The name of the plugin `from` is of, or none for the app's own. All it
+    /// What the provider tells `to`, and who hears it. A run is for a plugin: a
+    /// mod that took the place of its mod, or shows it, is told nothing. One
+    /// asked for by a copy that is no longer drawn goes to the mod itself.
+    pub(super) fn told_of_job(&self, from: &str, to: &str, msg: Data) -> Option<(String, Data)> {
+        if from.strip_prefix(PROVIDER) != Some(JOBS) {
+            return Some((to.to_owned(), msg));
+        }
+        let Some(plugin) = msg.get("plugin").and_then(Data::as_str) else {
+            return Some((to.to_owned(), msg));
+        };
+        let own = |to: &&str| matches!(self.job_sender(to), Ok(Some(is)) if is == plugin);
+        let to = [to, module(to)].into_iter().find(own);
+        let Some(to) = to else {
+            tracing::warn!("a job of {plugin} has no mod of that plugin to go to");
+            return None;
+        };
+        Some((to.to_owned(), msg.get("msg").cloned().unwrap_or_default()))
+    }
+
+    /// The package of the plugin `from` is of, or none for the app's own. All it
     /// is drawn by has to be the app's or that plugin's: a window an agent
     /// wrote may show a plugin's mod, or a component of the app's, and
     /// borrows the leave of neither.
-    fn job_sender(&self, from: &str) -> Result<Option<&str>, String> {
+    fn job_sender(&self, from: &str) -> Result<Option<String>, String> {
         let mut asker = None;
         let mut at = from;
         for _ in 0..MAX_OWNERS {
@@ -68,7 +95,7 @@ impl Workspace {
             }
             match self.instances.get(at) {
                 Some(mounted) => at = &mounted.owner,
-                None => return Ok(first.map(|plugin| plugin.name)),
+                None => return Ok(first.map(|plugin| self.roots.package_id(plugin.folder))),
             }
         }
         Err("it is drawn too deep".to_owned())

@@ -144,3 +144,47 @@ fn an_empty_stream_can_be_watched_before_its_first_event() -> Result<()> {
     assert_eq!(at(&db, NOW).rows("inbox")?[0]["result"]["new_events"], 1);
     Ok(())
 }
+
+#[test]
+fn an_approved_schedule_reads_no_other_plugin_s_events() -> Result<()> {
+    let mut db = store::open(Path::new(":memory:"))?;
+    let of = |s: &Store<'_>, package: &str| {
+        let packages = json!({"weather/reading":package});
+        s.admin(
+            "streams",
+            &json!({"streams":["weather/reading"],"packages":packages}),
+        )
+    };
+    let s = at(&db, NOW);
+    of(&s, "packages/ada/weather")?;
+    event(&s, 1, NOW)?;
+    let review = s.call("grant", "", "schedule_propose", &plan("changed"))?;
+    let asked = review["permissions"].to_string();
+    assert!(asked.contains("(packages/ada/weather)"), "{asked}");
+    // The schema of an agent's answers has no such field.
+    let id = json!({"review_id":review["review_id"]});
+    let read = s.call("grant", "", "schedule_review", &id)?;
+    assert!(review["package"].is_null() && read["package"].is_null());
+    let job = s.decide(text(&review, "review_id"), true)?;
+    // Proposed for one, and another is there as the user approves.
+    let late = s.call("grant", "", "schedule_propose", &plan("changed"))?;
+
+    of(&s, "packages/bob/weather")?;
+    event(&s, 2, NOW + 1)?;
+    assert_eq!(s.decide(text(&late, "review_id"), true)?["status"], "stale");
+    store::advance(&mut db, NOW + 60)?;
+    let s = at(&db, NOW + 60);
+    assert_eq!(state(&db, NOW)?, "failed");
+    assert!(s.rows("inbox")?.is_empty());
+    let input = json!({"job_id":job["job_id"]});
+    let runs = s.call("grant", "", "schedule_runs", &input)?;
+    let why = text(&runs["items"][0]["run"], "summary");
+    assert!(why.contains("another plugin"), "{why}");
+
+    // The one approved is back.
+    of(&s, "packages/ada/weather")?;
+    event(&s, 3, NOW + 61)?;
+    store::advance(&mut db, NOW + 120)?;
+    assert_eq!(at(&db, NOW).rows("inbox")?.len(), 1);
+    Ok(())
+}

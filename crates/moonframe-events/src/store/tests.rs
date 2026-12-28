@@ -308,3 +308,21 @@ fn reading_makes_no_file() {
         data: serde_json::json!({ "high": 21 }),
     });
 }
+
+/// Several apps may start at once on a store that is not there yet.
+#[test]
+fn a_new_store_opens_from_many_places_at_once() {
+    for _ in 0..40 {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("events.sqlite");
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    Store::open(&path, NOW).unwrap();
+                });
+            }
+        });
+    }
+}

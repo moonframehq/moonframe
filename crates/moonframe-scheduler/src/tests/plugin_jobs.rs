@@ -1,7 +1,7 @@
 //! Jobs of plugins: their times, their runs, and whose they are.
 use {
     super::*,
-    crate::plugin_jobs::{RETRY_AFTER, RUN_SECONDS},
+    crate::plugin_jobs::{MAX_LIVE, RETRY_AFTER, RUN_SECONDS},
 };
 
 fn every(name: &str, seconds: i64) -> V {
@@ -157,6 +157,87 @@ fn a_run_the_app_was_closed_on_comes_again_at_the_next_launch() -> Result<()> {
     // Said twice, as when the first answer was lost.
     ask(&db, NOW + 3612, "jobs_end", &end(&again, true))?;
     assert!(taken(&db, NOW + 3700)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn quitting_during_each_attempt_gives_a_run_no_more_of_them() -> Result<()> {
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 86400))?;
+    let mut now = NOW + 86400;
+    for attempt in 1..=RETRY_AFTER.len() + 1 {
+        assert_eq!(taken(&db, now)?[0]["attempt"], attempt);
+        now += 10;
+        allow(&db, now, &["weather"])?;
+    }
+    assert!(taken(&db, now)?.is_empty());
+    let jobs = ask(&db, now, "jobs_list", &json!({}))?;
+    let last = &jobs["jobs"][0]["runs"][0];
+    assert_eq!(last["state"], "failed");
+    assert!(text(last, "error").contains("quit"), "{last}");
+    assert_eq!(jobs["wake"], NOW + 2 * 86400);
+    Ok(())
+}
+
+/// As a message's are counted (`moonframe_providers::from_json`).
+fn values(v: &V) -> usize {
+    1 + match v {
+        V::Array(items) => items.iter().map(values).sum(),
+        V::Object(fields) => fields.values().map(values).sum(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn every_job_that_may_run_is_shown_to_the_user() -> Result<()> {
+    let db = memory()?;
+    let job = |n: i64| {
+        let mut job = every(&format!("job-{n}"), 60);
+        job["mod"] = json!(format!("mod-{}", n / 32));
+        let days = json!(["mon", "tue", "wed", "thu", "fri", "sat"]);
+        job["trigger"] = json!({"kind":"calendar","time":"09:00","zone":"UTC","days":days});
+        job
+    };
+    // Over already, and older: it makes room.
+    let mut once = every("once", 60);
+    once["trigger"] = json!({"kind":"at","at":timestamp(NOW)});
+    ask(&db, NOW, "jobs_schedule", &once)?;
+    let run = taken(&db, NOW)?.remove(0);
+    let shown = |now| -> Result<V> { Ok(ask(&db, now, "jobs_list", &json!({}))?["jobs"].take()) };
+    // Its run is not: it is shown, and counts.
+    for n in 0..MAX_LIVE - 1 {
+        ask(&db, NOW, "jobs_schedule", &job(n))?;
+    }
+    let refused = |n| code(ask(&db, NOW, "jobs_schedule", &job(n)));
+    assert_eq!(refused(MAX_LIVE - 1), "rate_limited");
+    let named = |jobs: &V, name: &str| {
+        (jobs.as_array().into_iter().flatten()).any(|job| job["name"] == name)
+    };
+    assert!(named(&shown(NOW)?, "once"));
+    ask(&db, NOW, "jobs_end", &end(&run, true))?;
+    assert_eq!(refused(MAX_LIVE - 1), "");
+    // Three runs of each, all given up.
+    for day in 1..=16 {
+        let now = NOW + day * 86400;
+        loop {
+            let runs = taken(&db, now)?;
+            if runs.is_empty() {
+                break;
+            }
+            for run in &runs {
+                let mut end = end(run, false);
+                end["error"] = json!("\u{1}é\"".repeat(200));
+                ask(&db, now, "jobs_end", &end)?;
+            }
+        }
+    }
+    let jobs = shown(NOW + 17 * 86400)?;
+    assert_eq!(jobs.as_array().map(Vec::len), Some(MAX_LIVE as usize));
+    for n in 0..MAX_LIVE {
+        assert!(named(&jobs, &format!("job-{n}")), "job-{n} is not shown");
+    }
+    assert!(values(&jobs) < 9_900, "{} values", values(&jobs));
+    assert!(jobs.to_string().len() < 1_000_000);
     Ok(())
 }
 

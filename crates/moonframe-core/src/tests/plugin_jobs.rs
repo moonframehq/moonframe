@@ -84,6 +84,33 @@ impl Parts {
         format!("{:?}", told.get("error").unwrap())
     }
 
+    /// What tells the plugin in the folder `name` from others.
+    fn package(&self, name: &str) -> String {
+        self.dir.path().join(name).to_string_lossy().into_owned()
+    }
+
+    fn asked(&self, plugin: &str) -> Data {
+        asked(&self.package(plugin), plugin)
+    }
+
+    fn roster(&self, plugins: &[&str]) -> Data {
+        let packages: Vec<_> = plugins.iter().map(|name| self.package(name)).collect();
+        roster(&packages)
+    }
+
+    /// The run `n` of the plugin in the folder `plugin`, as the provider sends
+    /// it to `to`.
+    fn run(&mut self, plugin: &str, to: &str, n: i64) {
+        let msg = json!({ "plugin": self.package(plugin), "msg": { "job": n } });
+        self.ws.send("provider:jobs", to, data(msg));
+    }
+
+    /// The last run `mod` heard of.
+    fn ran(&self, module: &str) -> Option<i64> {
+        let state = self.ws.slot(module)?.state()?.unwrap();
+        state.get("told")?.get("job")?.as_i64()
+    }
+
     fn allow(&mut self, plugin: &str, grants: Grants) {
         let folder = self.dir.path().join(plugin);
         let roots = self.ws.roots().clone().granting(&folder, grants);
@@ -91,33 +118,33 @@ impl Parts {
     }
 }
 
-fn asked(plugin: &str) -> Data {
+fn asked(package: &str, module: &str) -> Data {
     data(json!({
-        "by": { "plugin": plugin, "mod": plugin },
+        "by": { "plugin": package, "mod": module },
         "msg": { "schedule": "sync", "every": 3600, "id": 4 },
     }))
 }
 
-fn roster(names: &[&str]) -> Data {
-    data(json!({ "plugins": names }))
+fn roster(packages: &[String]) -> Data {
+    data(json!({ "plugins": packages }))
 }
 
 #[test]
 fn a_plugin_allowed_jobs_is_named_by_the_app() {
     let mut app = Parts::open(JOBS, JOBS, &[]);
-    assert_eq!(sent(&mut app.ws, "jobs"), [roster(&["one", "two"])]);
-    assert_eq!(app.ask("one"), [asked("one")]);
-    assert_eq!(app.ask("two"), [asked("two")]);
+    assert_eq!(sent(&mut app.ws, "jobs"), [app.roster(&["one", "two"])]);
+    assert_eq!(app.ask("one"), [app.asked("one")]);
+    assert_eq!(app.ask("two"), [app.asked("two")]);
 }
 
 #[test]
 fn one_not_allowed_or_no_longer_is_refused_at_each_message() {
     let mut app = Parts::open(JOBS, Grants::default(), &[]);
-    assert_eq!(sent(&mut app.ws, "jobs"), [roster(&["one"])]);
+    assert_eq!(sent(&mut app.ws, "jobs"), [app.roster(&["one"])]);
     assert!(app.refused("two").contains("did not allow"));
 
     app.allow("one", Grants::default());
-    assert_eq!(sent(&mut app.ws, "jobs"), [roster(&[])]);
+    assert_eq!(sent(&mut app.ws, "jobs"), [app.roster(&[])]);
     assert!(app.refused("one").contains("did not allow"));
     // Allowed other things, it still has none.
     app.allow("one", Grants {
@@ -127,8 +154,8 @@ fn one_not_allowed_or_no_longer_is_refused_at_each_message() {
     assert!(app.refused("one").contains("did not allow"));
 
     app.allow("one", JOBS);
-    assert_eq!(sent(&mut app.ws, "jobs"), [roster(&["one"])]);
-    assert_eq!(app.ask("one"), [asked("one")]);
+    assert_eq!(sent(&mut app.ws, "jobs"), [app.roster(&["one"])]);
+    assert_eq!(app.ask("one"), [app.asked("one")]);
 }
 
 /// A message would start the provider for nothing.
@@ -148,7 +175,7 @@ fn a_package_of_the_app_has_none_unasked() {
     let folder = app.dir.path().join("one");
     let roots = app.ws.roots().clone().trusting(&folder);
     app.ws.set_roots(roots);
-    assert_eq!(sent(&mut app.ws, "jobs"), [roster(&["two"])]);
+    assert_eq!(sent(&mut app.ws, "jobs"), [app.roster(&["two"])]);
     assert!(app.refused("one").contains("did not allow"));
 }
 
@@ -163,7 +190,7 @@ fn a_plugin_that_is_removed_leaves_the_roster() {
         Some(path.join("user")),
     );
     app.ws.set_roots(without.granting(&path.join("two"), JOBS));
-    assert_eq!(sent(&mut app.ws, "jobs"), [roster(&["two"])]);
+    assert_eq!(sent(&mut app.ws, "jobs"), [app.roster(&["two"])]);
 }
 
 /// What an agent writes goes to the user's folder. It is no plugin, and what
@@ -176,7 +203,7 @@ fn what_an_agent_wrote_has_no_jobs() {
     ]);
     assert!(app.refused("window-1").contains("only an installed plugin"));
     assert!(app.refused("two").contains("only an installed plugin"));
-    assert_eq!(app.ask("one"), [asked("one")]);
+    assert_eq!(app.ask("one"), [app.asked("one")]);
 }
 
 /// Nor does a plugin's mod it shows, which it could have act for it.
@@ -197,7 +224,7 @@ fn a_plugin_s_mod_the_app_shows_has_them() {
     let shell = ASKS.replace("ui.text 'here'", "ui.mount { 'one', id = 'g' }");
     write(app.dir.path(), "app/main.luau", &shell);
     app.ws.reload();
-    assert_eq!(app.ask("one#g"), [asked("one")]);
+    assert_eq!(app.ask("one#g"), [app.asked("one")]);
 }
 
 /// The app's own mods are told apart: the page that shows jobs is one.
@@ -207,6 +234,69 @@ fn the_app_s_own_mods_are_passed_on_as_such() {
     let msg = json!({ "schedule": "sync", "every": 3600, "id": 4 });
     let passed = data(json!({ "app": true, "msg": msg }));
     assert_eq!(app.ask(SHELL), [passed]);
+}
+
+/// Two plugins of one name are told apart by where they are, and what is in the
+/// user's folder by where it is there.
+#[test]
+fn a_plugin_is_its_package_not_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let own = path.join("user");
+    let ada = own.join("packages/github.com/ada/sync");
+    let bob = own.join("packages/github.com/bob/sync");
+    write(
+        path,
+        "app/providers/jobs/provider.toml",
+        "kind = \"native\"\n",
+    );
+    write(path, "app/main.luau", ASKS);
+    for folder in [&ada, &bob] {
+        write(folder, "mods/sync/main.luau", ASKS);
+    }
+    for (folder, id) in [
+        (&ada, "packages/github.com/ada/sync"),
+        (&bob, "packages/github.com/bob/sync"),
+    ] {
+        let roots = Roots::with_packages(path.join("app"), [folder.clone()], Some(own.clone()));
+        let mut ws = Workspace::open(roots.granting(folder, JOBS), false);
+        assert_eq!(sent(&mut ws, "jobs"), [roster(&[id.to_owned()])]);
+        ws.send("sync", "sync", "ask".into());
+        assert_eq!(sent(&mut ws, "jobs"), [asked(id, "sync")]);
+    }
+}
+
+#[test]
+fn a_run_goes_to_its_plugin_s_mod_or_the_copy_that_asked() {
+    let mut app = Parts::open(JOBS, JOBS, &[]);
+    let shell = ASKS.replace("ui.text 'here'", "ui.mount { 'one', id = 'g' }");
+    write(app.dir.path(), "app/main.luau", &shell);
+    app.ws.reload();
+    app.run("one", "one#g", 1);
+    assert_eq!((app.ran("one#g"), app.ran("one")), (Some(1), None));
+    // That copy is no longer drawn: the mod itself does it.
+    write(app.dir.path(), "app/main.luau", ASKS);
+    app.ws.reload();
+    app.run("one", "one#g", 2);
+    assert_eq!(app.ran("one"), Some(2));
+    // Another plugin's is not told, whatever its mod is called.
+    app.run("two", "one", 3);
+    assert_eq!(app.ran("one"), Some(2));
+    // Nor is one that may have no jobs now (the app loads again, so it forgot).
+    app.allow("one", Grants::default());
+    app.run("one", "one", 4);
+    assert_eq!(app.ran("one"), None);
+}
+
+/// An agent may write the user's folder: a mod there gets no run of the plugin
+/// it takes the place of, nor what the run carries.
+#[test]
+fn a_run_is_not_told_to_a_mod_in_the_plugin_s_place() {
+    let mut app = Parts::open(JOBS, JOBS, &[("mods/two/main.luau", ASKS)]);
+    app.run("two", "two", 1);
+    assert_eq!(app.ran("two"), None);
+    app.run("one", "one", 2);
+    assert_eq!(app.ran("one"), Some(2));
 }
 
 /// Morning Brief (`examples/plugins/morning-brief`) in Simple: a run is told
@@ -224,12 +314,16 @@ fn morning_brief_ends_each_run_it_is_told() {
     let mine = user.path().to_owned();
     let roots = Roots::profile(root.join("app"), packages, Some(app), None, mine);
     let mut ws = Workspace::open(roots.granting(&plugin, JOBS), false);
-    let by = json!({ "plugin": "morning-brief", "mod": "morning-brief" });
+    let package = plugin.to_string_lossy().into_owned();
+    let by = json!({ "plugin": package, "mod": "morning-brief" });
     let asked = |msg| data(json!({ "by": by, "msg": msg }));
     let at_nine = asked(json!({ "schedule": "brief", "daily": "09:00" }));
     // Who may comes first: asked for before that, a job would be refused.
     let first = sent(&mut ws, "jobs");
-    assert_eq!(first[..2], [roster(&["morning-brief"]), at_nine]);
+    assert_eq!(first[..2], [
+        roster(std::slice::from_ref(&package)),
+        at_nine
+    ]);
 
     // At launch the run comes first: it waits for the chats.
     let run = json!({ "job": { "name": "brief", "run": "r1", "due": 1, "attempt": 1 } });

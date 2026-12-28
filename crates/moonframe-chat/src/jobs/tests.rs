@@ -51,6 +51,7 @@ impl Service for Fake {
 }
 
 struct App {
+    folder: tempfile::TempDir,
     jobs: Jobs,
     host: Handle,
     script: Arc<Mutex<Script>>,
@@ -72,12 +73,16 @@ impl App {
                 }
             })
         };
-        let settings = from_json(&json!({ "managers": ["schedules"] })).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = folder.path().join("a.json");
+        let settings = json!({ "managers": ["schedules"], "store": store });
+        let settings = from_json(&settings).unwrap();
         let host = Handle::new("jobs", Path::new("."), settings, events);
         let mut jobs = Jobs::default();
         jobs.service = Some(Box::new(Fake(Arc::clone(&script))));
         jobs.start(&host).unwrap();
         let mut app = Self {
+            folder,
             jobs,
             host,
             script,
@@ -85,6 +90,15 @@ impl App {
         };
         app.hears("", &json!({ "plugins": allowed }));
         app
+    }
+
+    /// Stops the provider, and starts another in its place.
+    fn again(&mut self) {
+        assert!(self.folder.path().exists());
+        self.jobs = Jobs::default();
+        self.jobs.service = Some(Box::new(Fake(Arc::clone(&self.script))));
+        self.jobs.start(&self.host).unwrap();
+        self.told();
     }
 
     fn hears(&mut self, from: &str, message: &Value) {
@@ -163,38 +177,96 @@ fn only_what_the_app_vouches_for_is_heard() {
     assert!(app.asked().is_empty());
 }
 
-#[test]
-fn a_run_reaches_one_window() {
-    let mut app = App::open(&["brief"]);
-    let (one, two) = (Origin::from(Some(1)), Origin::from(Some(2)));
-    let owner = || ("brief".to_owned(), "brief".to_owned());
-    app.jobs.windows = [one, two].into();
-    app.script.lock().unwrap().used = true;
-    let given = |app: &mut App| {
-        app.script.lock().unwrap().wake = json!(1);
-        app.script.lock().unwrap().runs = json!([{
-            "plugin": "brief", "mod": "brief", "name": "morning", "run": "r",
+/// What the app is told as the run of `job` comes due.
+fn given(app: &mut App, job: &str) -> (Option<u64>, String, Value) {
+    {
+        let mut script = app.script.lock().unwrap();
+        (script.used, script.wake) = (true, json!(1));
+        script.runs = json!([{
+            "plugin": "brief", "mod": "brief", "name": job, "run": "r",
             "due": 1, "attempt": 1, "late": null, "data": null,
         }]);
-        // Whatever is asked, the service says a run is due.
-        app.hears(
-            "schedules",
-            &json!({ "app": true, "msg": { "show": true } }),
-        );
-        let told = app.told().into_iter();
-        let runs: Vec<_> = told.filter(|(_, _, msg)| !msg["job"].is_null()).collect();
-        assert_eq!(runs.len(), 1);
-        runs.into_iter().next().unwrap()
+    }
+    // Whatever is asked, the service says a run is due.
+    app.hears(
+        "schedules",
+        &json!({ "app": true, "msg": { "show": true } }),
+    );
+    let told = app.told().into_iter();
+    let mut runs: Vec<_> = told.filter(|(.., msg)| !msg["msg"].is_null()).collect();
+    assert_eq!(runs.len(), 1);
+    runs.pop().unwrap()
+}
+
+#[test]
+fn a_run_reaches_the_copy_and_window_that_asked() {
+    let mut app = App::open(&["brief"]);
+    let (one, two) = (Origin::from(Some(1)), Origin::from(Some(2)));
+    app.jobs.known.windows = [one, two].into();
+    // Without what there is none of, and with whose it is, for the app.
+    let run = |name| {
+        let job = json!({ "name": name, "run": "r", "due": 1, "attempt": 1 });
+        json!({ "plugin": "brief", "msg": { "job": job } })
     };
-    // Where it asked, and without what there is none of.
-    app.jobs.asked.insert(owner(), two);
-    let run = json!({ "name": "morning", "run": "r", "due": 1, "attempt": 1 });
-    let told = (Some(2), "brief".to_owned(), json!({ "job": run }));
-    assert_eq!(given(&mut app), told);
-    // With that window gone, the other gets it.
-    app.jobs.windows = [one].into();
-    app.jobs.asked.remove(&owner());
-    assert_eq!(given(&mut app).0, Some(1));
+    assert_eq!(
+        given(&mut app, "morning"),
+        (Some(1), "brief".to_owned(), run("morning"))
+    );
+
+    // Two copies ask for one each; a component of the mod asks as the mod.
+    for (window, from, name) in [
+        (two, "brief#left", "morning"),
+        (one, "brief#right", "noon"),
+        (two, "brief/button#b", "night"),
+    ] {
+        let place = (window, moonframe_providers::owner(from).to_owned());
+        let by = json!({ "plugin": "brief", "mod": "brief" });
+        let msg = json!({ "schedule": name, "every": 60 });
+        app.jobs.act(place, "schedule", &by, &msg).unwrap();
+    }
+    for (name, window, to) in [
+        ("morning", 2, "brief#left"),
+        ("noon", 1, "brief#right"),
+        ("night", 2, "brief"),
+    ] {
+        let told = (Some(window), to.to_owned(), run(name));
+        assert_eq!(given(&mut app, name), told);
+    }
+    // With that window gone, the mod itself gets it in the other.
+    app.jobs.known.windows.remove(&two);
+    app.jobs.known.asked.retain(|_, (window, _)| *window != two);
+    assert_eq!(given(&mut app, "morning").1, "brief");
+    assert_eq!(given(&mut app, "morning").0, Some(1));
+}
+
+/// The app starts a provider anew when its folder changes or the user asks,
+/// and says nothing again.
+#[test]
+fn a_provider_started_anew_goes_on_where_the_last_one_was() {
+    let mut app = App::open(&["brief"]);
+    app.script.lock().unwrap().wake = json!(i64::MAX);
+    app.hears(
+        "brief#copy",
+        &json!({ "by": { "plugin": "brief", "mod": "brief" }, "msg": daily() }),
+    );
+    app.asked();
+    app.again();
+    assert!(app.jobs.needs_tick(), "the next run is forgotten");
+    // Neither the page nor a plugin has it withhold the jobs, or do what is
+    // being done again.
+    let page = json!({ "app": true, "msg": { "show": true } });
+    app.hears("schedules", &page);
+    assert_eq!(app.asked(), ["jobs_list"]);
+    app.told();
+    let by = json!({ "plugin": "brief", "mod": "brief" });
+    app.hears("brief", &json!({ "by": by, "msg": { "cancel": "other" } }));
+    assert_eq!(app.told()[0].2["ok"], true);
+    assert_eq!(given(&mut app, "morning").1, "brief#copy");
+
+    // With no window left the app may be over: the next one says all of it.
+    app.hears("", &json!({ "closed": true }));
+    app.again();
+    assert!(app.jobs.known.allowed.is_empty());
 }
 
 #[test]

@@ -10,6 +10,7 @@ use {
     std::{
         collections::{BTreeMap, BTreeSet},
         path::PathBuf,
+        sync::{Mutex, PoisonError},
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     },
 };
@@ -47,21 +48,47 @@ impl Service for Home {
 pub(super) struct Jobs {
     pub(super) service: Option<Box<dyn Service>>,
     managers: Mods,
-    /// The plugins that may have jobs, as the app last said.
-    allowed: BTreeSet<String>,
-    /// The service knows [`Self::allowed`].
+    /// Where the chats are kept, which tells one app's jobs from another's.
+    store: Option<PathBuf>,
+    pub(super) known: Known,
+}
+
+/// What the app and its mods said, which they do not say again when the app
+/// starts the provider anew.
+#[derive(Default)]
+pub(super) struct Known {
+    /// The packages of the plugins that may have jobs, as the app last said.
+    pub(super) allowed: BTreeSet<String>,
+    /// The service knows `allowed`.
     told: bool,
     /// It knows the app started, so that what ran before does not.
     opened: bool,
     /// The app's windows. Each runs every mod, and a run is for one.
     pub(super) windows: BTreeSet<Origin>,
-    /// Where each mod, by its plugin, last asked something from.
-    pub(super) asked: BTreeMap<(String, String), Origin>,
+    /// Where each job, by its plugin and mod, was last asked for.
+    pub(super) asked: BTreeMap<(String, String, String), Place>,
     watchers: Vec<(Origin, String)>,
     /// When the service has something to do, in unix seconds.
     wake: Option<i64>,
     /// It failed: not asked before then, unless a mod wants something.
     hold: Option<(Instant, Duration)>,
+}
+
+/// A window, and the mod in it: itself, or a copy of it (`brief#shown`).
+type Place = (Origin, String);
+
+/// What the providers that stopped knew, while a window was open.
+static LEFT: Mutex<BTreeMap<PathBuf, Known>> = Mutex::new(BTreeMap::new());
+
+impl Drop for Jobs {
+    fn drop(&mut self) {
+        let known = std::mem::take(&mut self.known);
+        let Some(store) = self.store.take().filter(|_| !known.windows.is_empty()) else {
+            return;
+        };
+        let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
+        left.insert(store, known);
+    }
 }
 
 fn now() -> i64 {
@@ -91,9 +118,14 @@ impl Native for Jobs {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.managers = Mods::from_settings(host.settings(), "managers");
+        self.store = store(&settings);
         if self.service.is_none() {
-            let home = store(&settings).and_then(|store| Home::new(&store));
+            let home = self.store.as_deref().and_then(Home::new);
             self.service = home.map(|home| Box::new(home) as _);
+        }
+        if let Some(store) = &self.store {
+            let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
+            self.known = left.remove(store).unwrap_or_default();
         }
         // Nothing of the jobs, as every mod reads `app`.
         host.publish_json(&json!({ "available": self.service.is_some() }));
@@ -101,14 +133,14 @@ impl Native for Jobs {
     }
 
     fn needs_tick(&self) -> bool {
-        self.wake.is_some() && !self.windows.is_empty()
+        self.known.wake.is_some() && !self.known.windows.is_empty()
     }
 
     fn next_tick(&self) -> Option<Duration> {
-        if let Some((until, _)) = self.hold {
+        if let Some((until, _)) = self.known.hold {
             return Some(until.saturating_duration_since(Instant::now()));
         }
-        let left = u64::try_from(self.wake? - now()).unwrap_or(0);
+        let left = u64::try_from(self.known.wake? - now()).unwrap_or(0);
         Some(Duration::from_secs(left).min(LONGEST))
     }
 
@@ -134,22 +166,22 @@ impl Jobs {
     fn hear_app(&mut self, host: &Handle, message: &Value) {
         let window = host.origin();
         if message["closed"] == true {
-            self.windows.remove(&window);
-            self.asked.retain(|_, from| *from != window);
-            self.watchers.retain(|(from, _)| *from != window);
+            self.known.windows.remove(&window);
+            self.known.asked.retain(|_, (from, _)| *from != window);
+            self.known.watchers.retain(|(from, _)| *from != window);
             return;
         }
         let Some(plugins) = message["plugins"].as_array() else {
             return;
         };
-        self.windows.insert(window);
+        self.known.windows.insert(window);
         let names = plugins.iter().filter_map(Value::as_str);
         let allowed: BTreeSet<String> = names.map(str::to_owned).collect();
-        if self.told && allowed == self.allowed {
+        if self.known.told && allowed == self.known.allowed {
             return;
         }
-        self.allowed = allowed;
-        self.told = false;
+        self.known.allowed = allowed;
+        self.known.told = false;
         if !self.service.as_ref().is_some_and(|service| service.used()) {
             return;
         }
@@ -161,14 +193,14 @@ impl Jobs {
 
     /// Tells the service who may have jobs, before anything else it is asked.
     fn tell(&mut self) -> Result<(), String> {
-        if self.told {
+        if self.known.told {
             return Ok(());
         }
-        let args = json!({ "plugins": self.allowed, "reopen": !self.opened });
+        let args = json!({ "plugins": self.known.allowed, "reopen": !self.known.opened });
         let service = self.service.as_mut().ok_or("there is no service")?;
         let reply = service.ask("jobs_roster", &args)?;
-        (self.told, self.opened) = (true, true);
-        self.wake = reply["wake"].as_i64();
+        (self.known.told, self.known.opened) = (true, true);
+        self.known.wake = reply["wake"].as_i64();
         Ok(())
     }
 
@@ -176,25 +208,25 @@ impl Jobs {
         self.tell()?;
         let service = self.service.as_mut().ok_or("there is no service")?;
         let reply = service.ask(operation, args)?;
-        self.wake = reply["wake"].as_i64();
-        self.hold = None;
+        self.known.wake = reply["wake"].as_i64();
+        self.known.hold = None;
         Ok(reply)
     }
 
     fn failed(&mut self, problem: &str) {
         tracing::warn!("jobs: {problem}");
-        let wait = self.hold.map_or(AGAIN, |(_, wait)| wait * 2);
+        let wait = self.known.hold.map_or(AGAIN, |(_, wait)| wait * 2);
         let wait = wait.min(AGAIN_MOST);
-        self.hold = Some((Instant::now() + wait, wait));
+        self.known.hold = Some((Instant::now() + wait, wait));
         // Whatever there is to do, it is asked then.
-        self.wake.get_or_insert_with(now);
+        self.known.wake.get_or_insert_with(now);
     }
 
     fn hear_plugin(&mut self, host: &Handle, from: &str, by: &Value, message: &Value) {
         let actions = ["schedule", "cancel", "done", "failed"];
         let action = actions.into_iter().find(|key| !message[key].is_null());
         let result = match action {
-            Some(action) => self.act(host.origin(), action, by, message),
+            Some(action) => self.act((host.origin(), owner(from).to_owned()), action, by, message),
             None => Err(format!("a message has one of {}", actions.join(", "))),
         };
         let mut answer = match result {
@@ -211,9 +243,9 @@ impl Jobs {
         }
     }
 
-    fn act(
+    pub(super) fn act(
         &mut self,
-        window: Origin,
+        place: Place,
         action: &str,
         by: &Value,
         message: &Value,
@@ -221,11 +253,9 @@ impl Jobs {
         let (plugin, module) = (text(by, "plugin"), text(by, "mod"));
         // The app checked this as the mod asked. Windows may differ for a
         // moment, as the user takes it back: the last word counts.
-        if !self.allowed.contains(plugin) {
+        if !self.known.allowed.contains(plugin) {
             return Err(OFF.to_owned());
         }
-        let owner = (plugin.to_owned(), module.to_owned());
-        self.asked.insert(owner, window);
         // Nobody had a job yet: the service is not started to hear so.
         let used = self.service.as_ref().is_some_and(|service| service.used());
         if action == "cancel" && !used {
@@ -253,8 +283,16 @@ impl Jobs {
         let reply = self
             .ask(operation, &args)
             .map_err(|problem| plan::refusal(&problem, action))?;
+        let job = |name: &Value| {
+            let name = name.as_str().unwrap_or_default().to_owned();
+            (plugin.to_owned(), module.to_owned(), name)
+        };
+        if action == "cancel" {
+            self.known.asked.remove(&job(&args["name"]));
+        }
         let mut answer = json!({ "ok": true });
         if action == "schedule" {
+            self.known.asked.insert(job(&args["name"]), place);
             answer["name"] = args["name"].take();
             answer["paused"] = reply["paused"].clone();
             if !reply["next"].is_null() {
@@ -274,11 +312,11 @@ impl Jobs {
         }
         if message["show"] == true {
             let watcher = (host.origin(), from.to_owned());
-            self.watchers.retain(|one| *one != watcher);
-            if self.watchers.len() >= MAX_WATCHERS {
-                self.watchers.remove(0);
+            self.known.watchers.retain(|one| *one != watcher);
+            if self.known.watchers.len() >= MAX_WATCHERS {
+                self.known.watchers.remove(0);
             }
-            self.watchers.push(watcher);
+            self.known.watchers.push(watcher);
             self.show(host);
             return;
         }
@@ -296,7 +334,7 @@ impl Jobs {
 
     /// Tells the page that shows them every job, while it is there.
     fn show(&mut self, host: &Handle) {
-        if self.watchers.is_empty() {
+        if self.known.watchers.is_empty() {
             return;
         }
         let used = self.service.as_ref().is_some_and(|service| service.used());
@@ -309,19 +347,20 @@ impl Jobs {
             }
         };
         let news = json!({ "plugin_jobs": shown });
-        for (window, page) in &self.watchers {
+        for (window, page) in &self.known.watchers {
             crate::send_to(host, *window, page, &news);
         }
     }
 
-    /// Hands each run that is due to its plugin's mod, in one window: where it
-    /// last asked for something, else the app's first.
+    /// Hands each run that is due to its plugin's mod, in one window: to the
+    /// copy that asked for it, else the mod itself in the app's first. The app
+    /// sees that it is still that plugin's.
     fn give(&mut self, host: &Handle) {
-        if (self.hold).is_some_and(|(until, _)| until > Instant::now()) {
+        if (self.known.hold).is_some_and(|(until, _)| until > Instant::now()) {
             return;
         }
-        let due = self.wake.is_some_and(|wake| wake <= now());
-        let Some(first) = self.windows.first().copied().filter(|_| due) else {
+        let due = self.known.wake.is_some_and(|wake| wake <= now());
+        let Some(first) = self.known.windows.first().copied().filter(|_| due) else {
             return;
         };
         let mut reply = match self.ask("jobs_take", &json!({})) {
@@ -343,9 +382,11 @@ impl Jobs {
             if let Some(run) = run.as_object_mut() {
                 run.retain(|_, value| !value.is_null());
             }
-            let asked = self.asked.get(&(plugin.to_owned(), module.to_owned()));
-            let window = asked.copied().unwrap_or(first);
-            crate::send_to(host, window, module, &json!({ "job": run }));
+            let name = text(&run, "name").to_owned();
+            let asked = (self.known.asked).get(&(plugin.to_owned(), module.to_owned(), name));
+            let (window, to) = asked.map_or((first, module), |(window, to)| (*window, to.as_str()));
+            let told = json!({ "plugin": plugin, "msg": { "job": run } });
+            crate::send_to(host, window, to, &told);
         }
         if !runs.is_empty() {
             self.show(host);

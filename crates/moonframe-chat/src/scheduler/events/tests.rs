@@ -5,17 +5,23 @@ use {
         *,
     },
     moonframe_events::Event as Published,
-    std::sync::{Arc, Mutex},
+    std::{
+        collections::BTreeMap,
+        sync::{Arc, Mutex},
+    },
 };
 
 #[derive(Clone, Default)]
-struct Store(Arc<Mutex<Vec<Published>>>);
+struct Store(Arc<Mutex<Vec<Published>>>, Arc<Mutex<String>>);
 
 impl Source for Store {
-    fn streams(&self) -> Result<Vec<String>, String> {
-        let mut names: Vec<_> = held(&self.0).iter().map(|e| e.stream.clone()).collect();
-        names.dedup();
-        Ok(names)
+    fn streams(&self) -> Result<BTreeMap<String, String>, String> {
+        let package = held(&self.1).clone();
+        let all = held(&self.0);
+        Ok(all
+            .iter()
+            .map(|e| (e.stream.clone(), package.clone()))
+            .collect())
     }
 
     fn latest(&self, stream: &str) -> Result<Option<Published>, String> {
@@ -76,7 +82,10 @@ fn what_was_published_while_no_one_watched_is_caught_up_on() {
     rig.streams.sync().unwrap();
     assert_eq!(
         rig.next(),
-        ("streams".into(), json!({"streams":["weather/reading"]}))
+        (
+            "streams".into(),
+            json!({"streams":["weather/reading"],"packages":{"weather/reading":""}})
+        )
     );
     let (op, newest) = rig.next();
     assert_eq!((op.as_str(), &newest["seq"]), ("stream", &json!(2)));
@@ -123,4 +132,22 @@ fn data_too_large_for_a_check_is_left_out_and_said_so() {
     let event = rig.next().1["result"]["event"].take();
     assert!(event["data"].is_null());
     assert!(event["left_out"].as_str().unwrap().contains("too large"));
+}
+
+#[test]
+fn another_plugin_under_the_same_name_is_said_before_its_events() {
+    let rig = rig(&["weather/reading"]);
+    *held(&rig.store.1) = "packages/a".into();
+    rig.event("weather/reading", 1);
+    rig.streams.sync().unwrap();
+    assert_eq!(rig.next().1["packages"]["weather/reading"], "packages/a");
+    assert_eq!(rig.next().1["seq"], 1);
+    *held(&rig.store.1) = "packages/b".into();
+    rig.event("weather/reading", 2);
+    let (op, told) = rig.next();
+    assert_eq!(
+        (op.as_str(), &told["packages"]["weather/reading"]),
+        ("streams", &json!("packages/b"))
+    );
+    assert_eq!(rig.next().1["seq"], 2);
 }

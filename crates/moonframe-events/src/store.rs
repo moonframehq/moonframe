@@ -6,8 +6,11 @@
 
 use {
     crate::Event,
-    rusqlite::{Connection, OpenFlags, OptionalExtension as _, Transaction, params},
-    std::{path::Path, time::Duration},
+    rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension as _, Transaction, params},
+    std::{
+        path::Path,
+        time::{Duration, Instant},
+    },
 };
 
 const DAY: i64 = 24 * 3600;
@@ -78,6 +81,9 @@ CREATE TABLE mods (
 ) WITHOUT ROWID;
 "];
 
+/// How long another copy of the app may hold the file.
+const BUSY: Duration = Duration::from_secs(5);
+
 pub(crate) struct Store(Connection);
 
 /// Where an event went.
@@ -140,8 +146,8 @@ impl Store {
     }
 
     fn ready(mut db: Connection, now: i64) -> rusqlite::Result<Self> {
-        db.busy_timeout(Duration::from_secs(5))?;
-        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.busy_timeout(BUSY)?;
+        wal(&db)?;
         // An answer says the event is on disk.
         db.pragma_update(None, "synchronous", "FULL")?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -459,6 +465,23 @@ impl Store {
             )
             .and_then(|mut all| all.query_map([], row)?.collect())
             .map_err(told)
+    }
+}
+
+/// Turns on the write-ahead log. SQLite does not wait here for another copy of
+/// the app doing the same to a new file: it fails at once, whatever the timeout.
+fn wal(db: &Connection) -> rusqlite::Result<()> {
+    let end = Instant::now() + BUSY;
+    loop {
+        match db.pragma_update(None, "journal_mode", "WAL") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < end =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            },
+            done => return done,
+        }
     }
 }
 

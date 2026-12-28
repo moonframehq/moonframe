@@ -4,24 +4,27 @@ use {
     super::*,
     moonframe_events::Event as Published,
     std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     },
 };
 
 /// What a check's result can hold is 32 KiB, with the rest of it.
 const MAX_DATA: usize = 24 * 1024;
+/// How often the streams are read again when they change meanwhile.
+const TRIES: usize = 3;
 
 /// Where events come from: the app's store, or a test's.
 pub(super) trait Source: Send + Sync {
-    fn streams(&self) -> Result<Vec<String>, String>;
+    /// Each stream, with the package it comes from.
+    fn streams(&self) -> Result<BTreeMap<String, String>, String>;
     fn latest(&self, stream: &str) -> Result<Option<Published>, String>;
 }
 
 struct Stored;
 
 impl Source for Stored {
-    fn streams(&self) -> Result<Vec<String>, String> {
+    fn streams(&self) -> Result<BTreeMap<String, String>, String> {
         moonframe_events::streams()
     }
 
@@ -35,7 +38,7 @@ pub(super) type Tell = Box<dyn Fn(&str, V) -> Result<V> + Send + Sync>;
 
 /// As the service last heard and said.
 struct Known {
-    all: BTreeSet<String>,
+    all: BTreeMap<String, String>,
     watched: BTreeSet<String>,
 }
 
@@ -110,42 +113,59 @@ impl Shared {
         let Some(now) = known.as_ref() else {
             return Ok(());
         };
-        if !streams.is_subset(&now.all) {
+        if !streams.iter().all(|stream| now.all.contains_key(stream))
+            || !self.publish(now, streams.intersection(&now.watched))?
+        {
             return self.sync(&mut known);
         }
-        self.publish(streams.intersection(&now.watched))
+        Ok(())
     }
 
     fn sync(&self, known: &mut Option<Known>) -> Result<()> {
-        let all = self.source.streams().map_err(anyhow::Error::msg)?;
-        let reply = (self.tell)("streams", json!({"streams":all}))?;
-        let watched: BTreeSet<String> = serde_json::from_value(reply["watched"].clone())?;
-        let now = known.insert(Known {
-            all: all.into_iter().collect(),
-            watched,
-        });
-        self.publish(now.watched.iter())
+        for _ in 0..TRIES {
+            let all = self.source.streams().map_err(anyhow::Error::msg)?;
+            let names: Vec<_> = all.keys().collect();
+            let reply = (self.tell)("streams", json!({"streams":names,"packages":all}))?;
+            let watched: BTreeSet<String> = serde_json::from_value(reply["watched"].clone())?;
+            let now = known.insert(Known { all, watched });
+            if self.publish(now, now.watched.iter())? {
+                return Ok(());
+            }
+        }
+        bail!("the streams keep changing")
     }
 
     /// Hands over the newest event of each. One that fails leaves the others.
-    fn publish<'a>(&self, streams: impl Iterator<Item = &'a String>) -> Result<()> {
-        let mut outcome = Ok(());
+    /// `false`, with nothing handed over, when the streams or the packages they
+    /// come from are no longer those the service knows: what was read may be
+    /// another plugin's.
+    fn publish<'a>(
+        &self,
+        known: &Known,
+        streams: impl Iterator<Item = &'a String>,
+    ) -> Result<bool> {
+        let mut outcome = Ok(true);
+        let mut newest = vec![];
         for stream in streams {
-            if let Err(e) = self.publish_one(stream) {
+            match self.source.latest(stream) {
+                Ok(event) => newest.push((stream, event)),
+                Err(e) => outcome = Err(anyhow::Error::msg(e).context(format!("Events {stream}"))),
+            }
+        }
+        // An event is kept after its package is noted, so this comes last.
+        if !newest.is_empty() && self.source.streams().map_err(anyhow::Error::msg)? != known.all {
+            return Ok(false);
+        }
+        for (stream, event) in newest {
+            let told = match event {
+                Some(event) => snapshot(&event),
+                None => json!({"stream":stream,"seq":0,"at":0,"result":{}}),
+            };
+            if let Err(e) = (self.tell)("stream", told) {
                 outcome = Err(e.context(format!("Events {stream}")));
             }
         }
         outcome
-    }
-
-    fn publish_one(&self, stream: &str) -> Result<()> {
-        let newest = self.source.latest(stream).map_err(anyhow::Error::msg)?;
-        let snapshot = match newest {
-            Some(event) => snapshot(&event),
-            None => json!({"stream":stream,"seq":0,"at":0,"result":{}}),
-        };
-        (self.tell)("stream", snapshot)?;
-        Ok(())
     }
 }
 

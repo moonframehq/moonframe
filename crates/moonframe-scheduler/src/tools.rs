@@ -167,7 +167,9 @@ impl Store<'_> {
         // permits an optional request ID on a read.
         match name {
             "schedule_get" => return self.detail(text(a, "job_id")),
-            "schedule_review" => return self.get("review", text(a, "review_id")),
+            "schedule_review" => {
+                return Ok(jobs::shown(self.get("review", text(a, "review_id"))?));
+            },
             "schedule_list" => return self.list(grant, name, a),
             "schedule_actions" => {
                 let mut page = self.list(grant, name, a)?;
@@ -220,7 +222,7 @@ impl Store<'_> {
         let data = if receiver {
             self.receiver(name, a, grant)?
         } else {
-            self.propose(name, a, current)?
+            jobs::shown(self.propose(name, a, current)?)
         };
         let mut cache = json!({"hash":fingerprint});
         if name != "receiver_authorize" {

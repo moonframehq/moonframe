@@ -165,23 +165,26 @@ impl Engine {
                 text.len()
             ));
         }
-        // What can't be told to a follower must not be kept for one.
-        from_json(&json!({ "event": { "data": data } })).map_err(|error| error.to_string())?;
+        let stream = format!("{owner}/{name}");
+        // What can't be told to a follower must not be kept for one: checked
+        // as it is told at its largest.
+        let mut event = Event {
+            stream,
+            seq: i64::MAX,
+            by: owner.to_owned(),
+            at: now,
+            data: data.clone(),
+        };
+        from_json(&telling(&event, 1, 1, 1)).map_err(|error| error.to_string())?;
         self.allow(owner, now)?;
         self.settle(owner)?;
-        let stream = format!("{owner}/{name}");
-        let published = self.store.publish(owner, &stream, &text, key, now)?;
+        let published = (self.store).publish(owner, &event.stream, &text, key, now)?;
         if !published.again {
-            for one in self.live.iter_mut().filter(|one| one.stream == stream) {
+            for one in (self.live.iter_mut()).filter(|one| one.stream == event.stream) {
                 one.look.get_or_insert(0);
             }
-            announce(&Event {
-                stream,
-                seq: published.seq,
-                by: owner.to_owned(),
-                at: now,
-                data: data.clone(),
-            });
+            event.seq = published.seq;
+            announce(&event);
         }
         let mut answer = json!({ "seq": published.seq });
         if published.again {
@@ -336,20 +339,7 @@ impl Live {
                 }
                 self.told = Some(event.seq);
                 self.look = Some(due);
-                let mut told = json!({
-                    "stream": event.stream,
-                    "seq": event.seq,
-                    "by": event.by,
-                    "at": event.at,
-                    "data": event.data,
-                    "attempt": attempt,
-                });
-                for (name, count) in [("missed", missed), ("aside", aside)] {
-                    if count > 0 {
-                        told[name] = json!(count);
-                    }
-                }
-                json!({ "event": told })
+                telling(&event, attempt, missed, aside)
             },
         };
         let Some(origin) = self.origins.first() else {
@@ -361,6 +351,24 @@ impl Live {
             message,
         });
     }
+}
+
+/// The message that tells a follower of `event`.
+fn telling(event: &Event, attempt: i64, missed: i64, aside: i64) -> Value {
+    let mut told = json!({
+        "stream": event.stream,
+        "seq": event.seq,
+        "by": event.by,
+        "at": event.at,
+        "data": event.data,
+        "attempt": attempt,
+    });
+    for (name, count) in [("missed", missed), ("aside", aside)] {
+        if count > 0 {
+            told[name] = json!(count);
+        }
+    }
+    json!({ "event": told })
 }
 
 /// The mod whose streams the sender `from` publishes: itself, or the one that

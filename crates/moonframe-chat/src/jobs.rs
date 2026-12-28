@@ -13,7 +13,8 @@
 //! Each is answered `{ jobs = "<action>", id?, ok, error? }`. The app itself
 //! says who asks (moonframe-core's `workspace/jobs.rs`), as `{ by = { plugin,
 //! mod }, msg }`, and which plugins may, as `{ plugins }` from no mod. What
-//! says neither is not heard.
+//! says neither is not heard. A plugin is named by its package. A run goes back
+//! as `{ plugin, msg }`, for the app to see that the mod is still that plugin's.
 //!
 //! The mods in `[settings] managers`, the app's own, send `{ show = true }` to
 //! hear every plugin's jobs, `{ plugin_jobs = { jobs = {...} } }`, now and as

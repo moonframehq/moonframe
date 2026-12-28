@@ -21,7 +21,12 @@ impl Plugin {
             Arc::new(move |event| {
                 if let Event::Sent { to, msg, .. } = event {
                     assert_eq!(to, "brief");
-                    seen.lock().unwrap().push(to_json(&msg));
+                    let mut msg = to_json(&msg);
+                    // The app hands on a run, once it saw whose mod that is.
+                    if msg["plugin"] == "brief" {
+                        msg = msg["msg"].take();
+                    }
+                    seen.lock().unwrap().push(msg);
                 }
             })
         };
@@ -32,6 +37,11 @@ impl Plugin {
         let mut plugin = Self { jobs, host, seen };
         plugin.allow(allowed);
         plugin
+    }
+
+    /// The app quits: its window closes first.
+    fn quit(mut self) {
+        self.hears("", &json!({ "closed": true }));
     }
 
     fn allow(&mut self, allowed: bool) {
@@ -100,7 +110,7 @@ pub(super) fn reach_a_plugin_across_launches(folder: &Path) {
     assert!(!service.join("enabled").exists());
 
     // Closed as it comes due, and the service gone too.
-    drop(plugin);
+    plugin.quit();
     kill(folder);
     thread::sleep(Duration::from_secs(4));
     let mut plugin = Plugin::open(folder, true);
@@ -111,7 +121,7 @@ pub(super) fn reach_a_plugin_across_launches(folder: &Path) {
     assert_eq!(run["data"]["city"], "Lyon");
 
     // Not ended as the app quits: the same run comes again at the next launch.
-    drop(plugin);
+    plugin.quit();
     let mut plugin = Plugin::open(folder, true);
     let again = plugin.run();
     assert_eq!(again["run"], run["run"]);

@@ -31,13 +31,15 @@ fn valid(stream: &str) -> bool {
 }
 
 /// What a review says approving lets the schedule read.
-pub(super) fn permission(source: &str) -> String {
+pub(super) fn permission(source: &str, package: &V) -> String {
     let Some(stream) = stream(source) else {
         return format!("Read {source}");
     };
+    let from = package.as_str().map(|package| format!(" ({package})"));
     format!(
-        "Read the events {stream} of the plugin {}. Their contents are up to the plugin",
-        owner(stream)
+        "Read the events {stream} of the plugin {}{}. Their contents are up to the plugin",
+        owner(stream),
+        from.unwrap_or_default()
     )
 }
 
@@ -51,6 +53,30 @@ impl Store<'_> {
 
     pub fn has_stream(&self, stream: &str) -> Result<bool> {
         Ok(self.streams()?.iter().any(|s| s == stream))
+    }
+
+    /// The package a stream's mod comes from: none (`null`) for one of the
+    /// app's or the user's own, or a source that is no stream. A schedule is
+    /// approved for that package, as another may take the mod's name.
+    pub fn package(&self, source: &str) -> Result<V> {
+        let Some(stream) = stream(source) else {
+            return Ok(V::Null);
+        };
+        let mut list = self.find("stream_list", "all")?.unwrap_or_default();
+        Ok(list["packages"][stream].take())
+    }
+
+    /// Why `job` may not read its source, if it may not.
+    pub fn taken_over(&self, job: &V, source: &str) -> Result<Option<String>> {
+        let Some(stream) = stream(source) else {
+            return Ok(None);
+        };
+        if !self.has_stream(stream)? || self.package(source)? == job["package"] {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "The events {stream} come from another plugin than the one you approved. Edit the schedule to approve this one."
+        )))
     }
 
     /// What `schedule_actions` shows an agent it can watch.
@@ -76,7 +102,8 @@ impl Store<'_> {
         ))
     }
 
-    /// Takes the names of all streams there are, withdraws the sources of
+    /// Takes the names of all streams there are, with the `packages` of those
+    /// that come from one, withdraws the sources of
     /// those gone, and tells which ones a schedule or open review watches.
     pub fn set_streams(&self, a: &V) -> Result<V> {
         let mut streams: Vec<String> = serde_json::from_value(a["streams"].clone())?;
@@ -84,7 +111,14 @@ impl Store<'_> {
         streams.sort_unstable();
         streams.dedup();
         streams.truncate(MAX_STREAMS);
-        self.put("stream_list", "all", &json!({"streams":streams}), None)?;
+        let mut packages = json!({});
+        for stream in &streams {
+            if let Some(package) = a["packages"][stream].as_str().filter(|p| !p.is_empty()) {
+                packages[stream] = json!(package);
+            }
+        }
+        let list = json!({"streams":streams,"packages":packages});
+        self.put("stream_list", "all", &list, None)?;
         let listed =
             |source: &String| stream(source).is_some_and(|s| streams.iter().any(|l| l == s));
         for source in self.sources(

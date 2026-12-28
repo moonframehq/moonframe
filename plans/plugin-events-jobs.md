@@ -62,8 +62,8 @@ pub struct Event { pub stream: String, pub seq: i64, pub by: String, pub at: i64
 pub fn watch() -> std::sync::mpsc::Receiver<Event>;
 /// The newest event of a stream; opens the store read-only.
 pub fn latest(stream: &str) -> Result<Option<Event>, String>;
-/// The names of the streams there are.
-pub fn streams() -> Result<Vec<String>, String>;
+/// The streams there are, each with the package its mod comes from.
+pub fn streams() -> Result<BTreeMap<String, String>, String>;
 ```
 
 ## 2. Jobs: `provider:jobs`
@@ -91,10 +91,14 @@ wakes a day of a chat are not spent by plugin jobs.
 As built:
 
 - A run has 10 minutes. It is tried again after 1, 5, 15 and 60 minutes, so five
-  times in all, and at the next launch when the app quit during it.
+  times in all, and at the next launch when the app quit during it, which counts
+  as one of the five.
 - `late` is there only from a minute on. Every message is answered, with or
   without an `id`. A run goes to one window.
 - The host checks each message, and passes it on as `{ by = { plugin, mod }, msg }`.
+  `plugin` is the package (`packages/github.com/<owner>/<repo>`), as two plugins may
+  have one name. A run comes back as `{ plugin, msg }`, and the host tells it only
+  to a mod that is still that plugin's.
   It tells the provider which plugins may, `{ plugins }`, as that changes, and
   nothing while there are none.
 - A package the app itself requires has jobs only if it declares `jobs` and the
@@ -102,6 +106,8 @@ As built:
 - The service sets no timer for jobs: it works out what is due when the app asks,
   and says when to ask next. The first job starts it, with schedules for chats on
   or off.
+- At most 200 jobs may still run, of all plugins together, so the user sees each.
+- A provider the app starts anew goes on with what the last one was told.
 - A job the user paused stays paused. One they deleted is refused until the
   plugin changes it or cancels it first.
 
@@ -127,6 +133,9 @@ As built:
   `data` over 24 KiB is left out, with `left_out` saying so.
 - Removing a plugin, or turning it off, keeps its streams for when it is back,
   but withdraws them: a schedule on one fails its checks and says why.
+- A schedule is approved for the package the stream comes from, which the review
+  names. When another plugin takes the mod's name, its checks fail and say why,
+  until the user approves an edit.
 - A service an older version of the app left running is replaced once a plugin
   has a stream. Chats that run then lose their schedule tools until they are
   opened again.

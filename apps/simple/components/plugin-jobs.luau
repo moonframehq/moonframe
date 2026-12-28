@@ -4,6 +4,7 @@
 
 type Run = { due: number, state: string, attempt: number, error: string? }
 type Job = {
+	-- Its package: two plugins may have one name.
 	plugin: string,
 	mod: string,
 	name: string,
@@ -62,6 +63,12 @@ local function when(trigger: any): string
 	return "Once"
 end
 
+-- `packages/github.com/ada/weather` is Weather's package: its folder's name is
+-- what the Plugins window shows.
+local function called(job: Job): string
+	return string.match(job.plugin, "([^/]+)/*$") or job.plugin
+end
+
 local function key(job: Job): string
 	return `{job.plugin}/{job.mod}/{job.name}`
 end
@@ -103,7 +110,8 @@ local function detail(job: Job, sure: boolean): Element
 		class = "plugin-job-detail",
 		shrink = false,
 		ui.row { align = "center", ui.icon "clock", ui.text { when(job.trigger), size = "small", wrap = true } },
-		note(`Sends the plugin {job.plugin} a message. It starts no agent.`),
+		note(`Sends the plugin {called(job)} a message. It starts no agent.`),
+		note(`Installed at {job.plugin}`),
 		ui.row {
 			job.state == "active" and not job.paused and ui.button { "Pause", small = true, variant = "outline", msg = { pause = named } },
 			job.paused and ui.button { "Resume", small = true, variant = "outline", msg = { resume = named } },
@@ -129,7 +137,7 @@ local function row(job: Job, open: boolean): Element
 		ui.column {
 			grow = true,
 			gap = "small",
-			ui.text { `{job.plugin} · {job.name}`, truncate = true, weight = "semibold" },
+			ui.text { `{called(job)} · {job.name}`, truncate = true, weight = "semibold" },
 			note(standing(job)),
 		},
 		ui.icon { name = if open then "chevron-up" else "chevron-down" },

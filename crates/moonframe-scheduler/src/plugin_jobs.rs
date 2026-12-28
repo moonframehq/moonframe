@@ -18,23 +18,29 @@ pub(super) const RUN_SECONDS: i64 = 600;
 /// How long after each failed attempt the next comes. After the last there is
 /// none.
 pub(super) const RETRY_AFTER: &[i64] = &[60, 300, 900, 3600];
+/// How often a run is begun at most.
+const ATTEMPTS: usize = RETRY_AFTER.len() + 1;
 const MAX_NAME: usize = 64;
 const MAX_DATA: usize = 16 * 1024;
 const MAX_ERROR: usize = 300;
 /// Jobs a mod may have, and rows kept of it, with those that are over.
 const MAX_JOBS: i64 = 32;
 const MAX_ROWS: i64 = 200;
+/// Rows kept in all, and jobs that may still run: the user sees each of them.
 const MAX_ALL: i64 = 1000;
+pub(super) const MAX_LIVE: i64 = 200;
 /// Runs handed out at once, which with their data fit one answer.
 const MAX_TAKEN: usize = 32;
 const RUNS_KEPT: i64 = 20;
-const LISTED: i64 = 200;
-const RUNS_LISTED: i64 = 5;
+/// Those over fill what the live ones leave. All of it fits one message to a
+/// mod, which has 10,000 values, and one answer, which has 1 MiB.
+const RUNS_LISTED: i64 = 3;
 /// A run this late says so.
 const LATE: i64 = 60;
 
 /// Whose message it is.
 struct Owner<'a> {
+    /// The plugin's package, as another plugin may have its name.
     plugin: &'a str,
     module: &'a str,
 }
@@ -47,6 +53,9 @@ struct Job {
     next: Option<i64>,
 }
 
+/// A job that may still run: it has times to come, or a run is not over.
+const LIVE: &str = "(j.state='active' OR (j.state='done' AND EXISTS
+    (SELECT 1 FROM plugin_runs r WHERE r.job=j.seq AND r.at IS NOT NULL)))";
 const JOB: &str = "seq,plan,state,paused,next";
 /// A job whose runs may be handed out: neither paused nor withheld.
 const RUNS: &str =
@@ -77,7 +86,7 @@ impl Job {
 
 fn required<'a>(a: &'a V, key: &str) -> Result<&'a str> {
     let value = text(a, key);
-    ensure!(!value.is_empty() && value.len() <= 256, "invalid");
+    ensure!(!value.is_empty() && value.len() <= 512, "invalid");
     Ok(value)
 }
 
@@ -124,7 +133,7 @@ impl Store<'_> {
         Ok(out)
     }
 
-    /// The plugins that may have jobs now. The others' stop, and are dropped
+    /// The packages that may have jobs now. The others' stop, and are dropped
     /// if they stay away. `reopen`: the app started again, so what it was
     /// doing is not being done.
     fn roster(&self, a: &V) -> Result<V> {
@@ -145,11 +154,17 @@ impl Store<'_> {
             params![self.scope, self.now - RETAIN],
         )?;
         if a["reopen"] == true {
-            self.db.execute(
-                "UPDATE plugin_runs SET state='waiting',at=?2,updated=?2 WHERE state='running'
-                 AND job IN (SELECT seq FROM plugin_jobs WHERE scope=?1)",
-                params![self.scope, self.now],
-            )?;
+            let last = "state='failed',at=NULL,error='The app quit before it ended.'";
+            for (which, end) in [("<", "state='waiting',at=?2"), (">=", last)] {
+                self.db.execute(
+                    &format!(
+                        "UPDATE plugin_runs SET {end},updated=?2 WHERE state='running'
+                         AND attempt{which}?3
+                         AND job IN (SELECT seq FROM plugin_jobs WHERE scope=?1)"
+                    ),
+                    params![self.scope, self.now, ATTEMPTS as i64],
+                )?;
+            }
         }
         Ok(json!({}))
     }
@@ -268,7 +283,7 @@ impl Store<'_> {
     /// are over once it has many.
     fn make_room(&self, by: &Owner<'_>) -> Result<()> {
         let count = |which: &str, params: &[&dyn rusqlite::ToSql]| -> Result<i64> {
-            let sql = format!("SELECT count(*) FROM plugin_jobs WHERE scope=?1 {which}");
+            let sql = format!("SELECT count(*) FROM plugin_jobs j WHERE scope=?1 {which}");
             Ok(self.db.query_row(&sql, params, |r| r.get(0))?)
         };
         const OWN: &str = "AND plugin=?2 AND mod=?3";
@@ -276,6 +291,8 @@ impl Store<'_> {
         let active = count(&format!("{OWN} AND state='active'"), own)?;
         ensure!(active < MAX_JOBS, "rate_limited");
         ensure!(count("", &[&self.scope])? < MAX_ALL, "rate_limited");
+        let live = count(&format!("AND {LIVE}"), &[&self.scope])?;
+        ensure!(live < MAX_LIVE, "rate_limited");
         let over = count(OWN, own)? - MAX_ROWS;
         if over >= 0 {
             self.forget(
@@ -433,7 +450,14 @@ impl Store<'_> {
     /// Notes that attempt `attempt` of the run `seq` failed, and when the
     /// next is.
     fn failed(&self, seq: i64, attempt: i64, error: &str) -> Result<()> {
-        let error: String = error.chars().take(MAX_ERROR).collect();
+        let plain = |c: char| {
+            if c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        };
+        let error: String = error.chars().take(MAX_ERROR).map(plain).collect();
         let again = usize::try_from(attempt - 1)
             .ok()
             .and_then(|attempt| RETRY_AFTER.get(attempt))
@@ -514,14 +538,18 @@ impl Store<'_> {
         Ok(json!({}))
     }
 
-    /// The jobs the user sees, without what they carry.
+    /// The jobs the user sees, without what they carry: every one that may
+    /// still run, and the newest of those over.
     fn listed(&self) -> Result<V> {
-        let mut q = self.db.prepare_cached(
-            "SELECT seq,plugin,mod,name,plan,state,paused,next,withheld FROM plugin_jobs
-             WHERE scope=? AND state IN ('active','done') ORDER BY plugin,mod,name LIMIT ?",
-        )?;
+        let mut q = self.db.prepare_cached(&format!(
+            "SELECT * FROM (
+               SELECT seq,plugin,mod,name,plan,state,paused,next,withheld FROM plugin_jobs j
+               WHERE scope=? AND state IN ('active','done')
+               ORDER BY {LIVE} DESC,updated DESC,seq LIMIT ?)
+             ORDER BY plugin,mod,name"
+        ))?;
         let rows = q
-            .query_map(params![self.scope, LISTED], |r| {
+            .query_map(params![self.scope, MAX_LIVE], |r| {
                 let plan: String = r.get(4)?;
                 let row = json!({
                     "plugin": r.get::<_, String>(1)?, "mod": r.get::<_, String>(2)?,

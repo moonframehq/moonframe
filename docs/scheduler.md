@@ -44,6 +44,9 @@ stream and the plugin that owns it.
 - When a stream is gone, the checks fail and the runs say why. If it begins
   again, its next event counts. Removing a plugin or turning it off
   withdraws its streams until it is back.
+- The approval is for the package the stream comes from, which the review names.
+  When another plugin has taken the name, the checks fail and say so, until you
+  approve an edit of the schedule.
 - The service gets the names of all streams, and the newest event only of those
   an active schedule or open review watches.
 
@@ -116,7 +119,11 @@ hold no action, wake no chat and need no review, since the user allowed the
 plugin `jobs`. The two never cross:
 
 - The app checks the permission at every message to `provider:jobs`, and tells
-  the provider which plugin asks. A message can't say so itself.
+  the provider which plugin asks, by its package. A message can't say so itself.
+- A run is told only to a mod that is still that package's, so another plugin of
+  the same name, or a mod in the user's folder, does not get it.
+- Schedules shows every job that may still run: at most 200 for all plugins
+  together, with those over in the room that is left.
 - Only the operator may use the `jobs_*` operations. No agent's MCP tool lists,
   makes or changes a plugin's job, and no plugin can reach a chat's schedule.
 - A chat's limit of wakes a day counts none of a plugin's runs.

@@ -29,6 +29,7 @@
 //! every mod reads `app`.
 
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Mutex, PoisonError, mpsc},
 };
@@ -84,23 +85,29 @@ pub fn latest(stream: &str) -> Result<Option<Event>, String> {
     }
 }
 
-/// The names of the streams there are. Those of a plugin that was removed or
+/// The streams there are, each with the package its mod comes from, empty for a
+/// mod of the app's or the user's own. Those of a plugin that was removed or
 /// turned off are kept, for when it is back, and not among them.
-pub fn streams() -> Result<Vec<String>, String> {
+pub fn streams() -> Result<BTreeMap<String, String>, String> {
     match store::Store::peek(&file())? {
         Some(store) => present(&store, &mut packages::Packages::of_this_app()),
-        None => Ok(Vec::new()),
+        None => Ok(BTreeMap::new()),
     }
 }
 
-fn present(store: &store::Store, packages: &mut packages::Packages) -> Result<Vec<String>, String> {
+fn present(
+    store: &store::Store,
+    packages: &mut packages::Packages,
+) -> Result<BTreeMap<String, String>, String> {
     packages.changed();
-    let mut streams = store.streams()?;
-    streams.retain(|stream| {
-        let package = stream.package.as_deref();
-        package.is_none_or(|package| packages.has(&stream.owner, package))
+    let streams = store.streams()?.into_iter().filter_map(|stream| {
+        let package = match &stream.package {
+            Some(package) => packages.now(&stream.owner, package)?,
+            None => String::new(),
+        };
+        Some((stream.name, package))
     });
-    Ok(streams.into_iter().map(|stream| stream.name).collect())
+    Ok(streams.collect())
 }
 
 /// Each app has a state folder of its own, and each of its profiles a file.

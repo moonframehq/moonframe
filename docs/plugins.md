@@ -508,7 +508,11 @@ end,
   time starts it over. New `data` alone does not.
 - Jobs run while the app is open. Those that came due while it was closed come
   as one run at the next launch, or as none with `missed = "skip"`.
-- With several windows open, one of them gets the run.
+- With several windows open, one of them gets the run: where the job was last
+  asked for. A copy of your mod (`ui.mount`) that asked gets it itself, or your
+  mod if that copy is gone.
+- A job belongs to your plugin's package. Another plugin of the same name, or a
+  mod the user has in the place of yours, gets neither its runs nor its data.
 - Each message is answered `{ jobs = "schedule", id?, ok, error? }`, `id` the one
   you gave. Work without jobs too: the user may not allow them.
 - A mod sees and changes only its own jobs, 32 at most, with 15 KB of `data` each.
