@@ -6,20 +6,25 @@
 //! control drops what is queued and not yet run.
 
 use {
-    super::command::{self, Act, Target},
+    super::command::{self, Act, Failed, Target},
     std::{
         collections::{HashMap, VecDeque},
         sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError},
         thread,
-        time::Duration,
+        time::{Duration, Instant},
     },
 };
 
 /// How long a machine's thread waits for another command before it ends.
 const IDLE: Duration = Duration::from_secs(30);
 
+/// How long a command is tried again while Sheprd is busy, and how often:
+/// past it the command is dropped, as the user has moved on.
+const BUSY_FOR: Duration = Duration::from_secs(5);
+const BUSY_WAIT: Duration = Duration::from_millis(100);
+
 /// Runs one command in the guest.
-type Perform = fn(&Target, &Act);
+type Perform = fn(&Target, &Act) -> Result<(), Failed>;
 
 /// A machine's commands not yet run.
 struct Queue {
@@ -131,12 +136,30 @@ fn run(target: &Target, wake: &Condvar, idle: Duration, perform: Perform) {
         let acts = fold(queue.acts.drain(..).collect());
         drop(held);
         for act in acts.into_iter().flat_map(Act::spelled) {
-            if cancelled(target, taken) {
+            if !performed(target, &act, taken, perform) {
                 break;
             }
-            perform(target, &act);
         }
         held = queues();
+    }
+}
+
+/// Runs `act`, again while Sheprd is too busy to take it, so no click or
+/// letter is lost to that; `false` once control was let go.
+fn performed(target: &Target, act: &Act, taken: u64, perform: Perform) -> bool {
+    let started = Instant::now();
+    loop {
+        if cancelled(target, taken) {
+            return false;
+        }
+        match perform(target, act) {
+            Err(Failed::Busy(_)) if started.elapsed() < BUSY_FOR => thread::sleep(BUSY_WAIT),
+            Err(failed) => {
+                tracing::warn!("ui.machine `{}`: {}", target.name, String::from(failed));
+                return true;
+            },
+            Ok(()) => return true,
+        }
     }
 }
 
@@ -158,12 +181,8 @@ fn fold(acts: Vec<Act>) -> Vec<Act> {
     folded
 }
 
-fn perform(target: &Target, act: &Act) {
-    let done =
-        command::binary().and_then(|binary| command::run(&binary, &command::act(target, act)));
-    if let Err(error) = done {
-        tracing::warn!("ui.machine `{}`: {error}", target.name);
-    }
+fn perform(target: &Target, act: &Act) -> Result<(), Failed> {
+    command::run(&command::binary()?, &command::act(target, act))
 }
 
 #[cfg(test)]
@@ -171,10 +190,7 @@ fn perform(target: &Target, act: &Act) {
 mod tests {
     use {
         super::*,
-        std::{
-            sync::atomic::{AtomicUsize, Ordering},
-            time::Instant,
-        },
+        std::sync::atomic::{AtomicUsize, Ordering},
     };
 
     /// What the test performers ran, by machine, and how many ran at once.
@@ -208,22 +224,66 @@ mod tests {
         ran(name)
     }
 
-    fn record(target: &Target, act: &Act) {
+    fn record(target: &Target, act: &Act) -> Result<(), Failed> {
         RAN.lock().unwrap().push((target.name.clone(), act.clone()));
+        Ok(())
     }
 
     /// Records, noting how many run at once; only one test uses it.
-    fn counted(target: &Target, act: &Act) {
+    fn counted(target: &Target, act: &Act) -> Result<(), Failed> {
         let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
         MOST_RUNNING.fetch_max(now, Ordering::SeqCst);
         thread::sleep(Duration::from_micros(200));
-        record(target, act);
+        let done = record(target, act);
         RUNNING.fetch_sub(1, Ordering::SeqCst);
+        done
     }
 
-    fn slow(target: &Target, act: &Act) {
-        record(target, act);
+    fn slow(target: &Target, act: &Act) -> Result<(), Failed> {
+        let done = record(target, act);
         thread::sleep(Duration::from_millis(200));
+        done
+    }
+
+    /// Too busy for the first two tries of each command it is given.
+    fn busy_twice(target: &Target, act: &Act) -> Result<(), Failed> {
+        static TRIES: AtomicUsize = AtomicUsize::new(0);
+        if TRIES.fetch_add(1, Ordering::SeqCst) % 3 < 2 {
+            return Err(Failed::Busy("later".to_owned()));
+        }
+        record(target, act)
+    }
+
+    /// Notes the try, and is always too busy.
+    fn busy(target: &Target, act: &Act) -> Result<(), Failed> {
+        let _ = record(target, act);
+        Err(Failed::Busy("later".to_owned()))
+    }
+
+    #[test]
+    fn a_busy_sheprd_loses_and_doubles_nothing() {
+        let target = machine("control-busy-test");
+        let acts = [
+            Act::Key("a".into()),
+            Act::Type("b".into()),
+            Act::Key("c".into()),
+        ];
+        for act in &acts {
+            enqueue(&target, act.clone(), IDLE, busy_twice);
+        }
+        assert_eq!(settle(&target.name, acts.len()), acts);
+    }
+
+    #[test]
+    fn letting_go_ends_the_tries_of_a_busy_command() {
+        let target = machine("control-busy-cancel-test");
+        enqueue(&target, Act::Key("a".into()), IDLE, busy);
+        settle(&target.name, 1);
+        cancel(&target);
+        thread::sleep(BUSY_WAIT * 2);
+        let tries = ran(&target.name).len();
+        thread::sleep(BUSY_WAIT * 3);
+        assert_eq!(ran(&target.name).len(), tries);
     }
 
     #[test]

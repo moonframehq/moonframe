@@ -64,6 +64,26 @@ class MachinesProviderTest(unittest.TestCase):
         self.assertEqual(published[-1].get("error"), "no room")
         self.assertEqual(published[-1]["machines"], [])
 
+    def test_a_busy_sheprd_keeps_the_last_list(self):
+        listing = LISTING.replace("\t", "\\t").replace("\n", "\\n")
+        for code in (6, 7):
+            published, ran = self.run_provider([{"from": "vms", "message": "refresh"}] * 2, f'''
+                echo "$*" >> LOG
+                [ "$(wc -l < LOG)" -eq 2 ] && {{ echo "handling other requests" >&2; exit {code}; }}
+                printf '{listing}'
+            ''')
+            self.assertEqual(len(ran), 3)
+            # Nothing new was said: the list from before still stands.
+            self.assertEqual([p["available"] for p in published], [True])
+
+    def test_a_sheprd_busy_from_the_start_says_so(self):
+        published, _ = self.run_provider([], '''
+            echo "handling other requests" >&2; exit 6
+        ''')
+        self.assertEqual(published, [
+            {"available": False, "reason": "handling other requests", "machines": []},
+        ])
+
     def test_without_sheprd(self):
         result = subprocess.run(
             ["bash", str(PROVIDER)], input="", capture_output=True, text=True, timeout=20,

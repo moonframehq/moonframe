@@ -21,6 +21,8 @@ const OVERRIDE: &str = "SHEPRD_BIN";
 const MAC_APP: &str = "/Applications/Sheprd.app/Contents/MacOS/sheprd";
 /// Where the Linux package puts it.
 const LINUX: &str = "/usr/bin/sheprd";
+/// The most notches one `scroll` command turns, each way.
+pub(super) const MOST_NOTCHES: i32 = 100;
 /// The most text one `type` command takes.
 pub(super) const MOST_TYPED: usize = 4096;
 
@@ -63,7 +65,8 @@ pub(super) enum Act {
 
 impl Act {
     /// Folds `next` into this one when doing both comes to doing it alone or
-    /// together: typing in a row, or the pointer moving on.
+    /// together: typing in a row, the pointer moving on, or the wheel
+    /// turning on at one place.
     pub(super) fn absorb(&mut self, next: &Act) -> bool {
         match (self, next) {
             (Act::Type(text), Act::Type(more))
@@ -74,6 +77,22 @@ impl Act {
             },
             (this @ Act::Move { .. }, Act::Move { .. }) => {
                 *this = next.clone();
+                true
+            },
+            (
+                Act::Scroll { x, y, dx, dy },
+                Act::Scroll {
+                    x: next_x,
+                    y: next_y,
+                    dx: more_x,
+                    dy: more_y,
+                },
+            ) if (&*x, &*y) == (next_x, next_y) => {
+                let (across, down) = (*dx + more_x, *dy + more_y);
+                if across.abs().max(down.abs()) > MOST_NOTCHES {
+                    return false;
+                }
+                (*dx, *dy) = (across, down);
                 true
             },
             _ => false,
@@ -203,13 +222,40 @@ pub(super) fn binary() -> Result<PathBuf, String> {
         .ok_or_else(|| "Sheprd is not installed (no `sheprd` found)".to_owned())
 }
 
+/// Why a `sheprd` command did nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Failed {
+    // keep-sorted start
+    /// Sheprd had too many requests waiting and never took this one in:
+    /// the same command can run again without doing it twice.
+    Busy(String),
+    Other(String),
+    // keep-sorted end
+}
+
+impl From<String> for Failed {
+    fn from(reason: String) -> Self {
+        Self::Other(reason)
+    }
+}
+
+impl From<Failed> for String {
+    fn from(failed: Failed) -> Self {
+        let (Failed::Busy(reason) | Failed::Other(reason)) = failed;
+        reason
+    }
+}
+
+/// How `sheprd` exits when it is [`Failed::Busy`].
+const BUSY: i32 = 6;
+
 /// Runs `sheprd` with `args`, stopping it after [`DEADLINE`]; on failure,
 /// the last line it wrote to stderr.
-pub(super) fn run(binary: &Path, args: &[String]) -> Result<(), String> {
+pub(super) fn run(binary: &Path, args: &[String]) -> Result<(), Failed> {
     run_within(binary, args, DEADLINE)
 }
 
-fn run_within(binary: &Path, args: &[String], deadline: Duration) -> Result<(), String> {
+fn run_within(binary: &Path, args: &[String], deadline: Duration) -> Result<(), Failed> {
     let mut child = Command::new(binary)
         .args(args)
         .stdin(Stdio::null())
@@ -263,9 +309,14 @@ fn run_within(binary: &Path, args: &[String], deadline: Duration) -> Result<(), 
     if status.success() {
         return Ok(());
     }
-    Err(last_line(&stderr)
+    let reason = last_line(&stderr)
         .or_else(|| last_line(&stdout))
-        .unwrap_or_else(|| format!("sheprd failed ({status})")))
+        .unwrap_or_else(|| format!("sheprd failed ({status})"));
+    Err(if status.code() == Some(BUSY) {
+        Failed::Busy(reason)
+    } else {
+        Failed::Other(reason)
+    })
 }
 
 /// The last line with something on it.
@@ -301,10 +352,12 @@ mod tests {
         let args = |script: &str| vec!["-c".to_owned(), script.to_owned()];
         let started = Instant::now();
         let stalled = run_within(shell, &args("sleep 5"), Duration::from_millis(100));
-        assert!(stalled.unwrap_err().contains("did not answer"));
+        assert!(String::from(stalled.unwrap_err()).contains("did not answer"));
         assert!(started.elapsed() < Duration::from_secs(4));
         let failed = run_within(shell, &args("echo no such machine >&2; exit 3"), DEADLINE);
-        assert_eq!(failed, Err("no such machine".to_owned()));
+        assert_eq!(failed, Err(Failed::Other("no such machine".to_owned())));
+        let busy = run_within(shell, &args("echo later >&2; exit 6"), DEADLINE);
+        assert_eq!(busy, Err(Failed::Busy("later".to_owned())));
         assert_eq!(run_within(shell, &args("true"), DEADLINE), Ok(()));
     }
 
@@ -383,6 +436,14 @@ mod tests {
         let mut moved = Act::Move { x: 1, y: 1 };
         assert!(moved.absorb(&Act::Move { x: 9, y: 8 }));
         assert_eq!(moved, Act::Move { x: 9, y: 8 });
+        let turn = |x, dy| Act::Scroll { x, y: 1, dx: 0, dy };
+        let mut turned = turn(1, 60);
+        assert!(turned.absorb(&turn(1, -20)));
+        assert_eq!(turned, turn(1, 40));
+        // Elsewhere, or past what one command takes, it is one of its own.
+        assert!(!turned.absorb(&turn(2, 1)));
+        assert!(!turned.absorb(&turn(1, 61)));
+        assert_eq!(turned, turn(1, 40));
         let mut long = Act::Type("a".repeat(MOST_TYPED));
         assert!(!long.absorb(&Act::Type("b".to_owned())));
     }

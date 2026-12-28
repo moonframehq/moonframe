@@ -56,6 +56,8 @@ BUSY=
 ERROR=
 LAST=
 STARTING=false
+# The last list was not to be had, though Sheprd is there: ask again soon.
+MISSED=false
 publish() {
     find_sheprd
     local out
@@ -65,6 +67,13 @@ publish() {
         local listing status
         listing=$("$SHEPRD" machine list 2>&1)
         status=$?
+        # Exits 6 and 7: Sheprd is busy, or slow to answer. The machines are
+        # still there, so what was said of them stands, screens and all.
+        MISSED=false
+        case $status in 6 | 7) MISSED=true ;; esac
+        if [ "$MISSED" = true ]; then
+            case $LAST in '{"available":true'*) return ;; esac
+        fi
         # Exit 4: no machines at all, which is not a problem.
         if [ "$status" -ne 0 ] && [ "$status" -ne 4 ]; then
             jstr "$(printf '%s\n' "$listing" | grep -v '^$' | tail -n 1)"
@@ -151,7 +160,7 @@ act() {
 while true; do
     publish
     wait_for=$POLL
-    [ "$STARTING" = true ] && wait_for=$FAST
+    if [ "$STARTING" = true ] || [ "$MISSED" = true ]; then wait_for=$FAST; fi
     [ -z "$SHEPRD" ] && wait_for=$RARE
     # bash 3.2 returns 1 for a timeout and for the end of input alike, so a
     # `read` that failed early means the app closed stdin.
