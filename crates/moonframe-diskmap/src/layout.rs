@@ -21,6 +21,8 @@ use {
 const MAX_TABLE_NODES: usize = 96;
 /// Maximum tiles kept per directory during treemap layout.
 const MAX_TREEMAP_CHILDREN: usize = 48;
+/// The same while the folders at the top stand apart, which takes more room.
+const MAX_GROUP_CHILDREN: usize = 24;
 /// Maximum reclaimable findings returned from `disktree_core::insights`.
 const MAX_FINDINGS: usize = 6;
 
@@ -71,6 +73,8 @@ pub(crate) struct ViewConfig {
     pub(crate) width: f32,
     pub(crate) height: f32,
     pub(crate) include_hidden: bool,
+    /// The folders at the top stand apart, each under its own name.
+    pub(crate) groups: bool,
 }
 
 impl Default for ViewConfig {
@@ -81,11 +85,35 @@ impl Default for ViewConfig {
             width: 340.0,
             height: 240.0,
             include_hidden: true,
+            groups: false,
         }
     }
 }
 
 impl ViewConfig {
+    fn layout_options(self) -> LayoutOptions {
+        if self.groups {
+            return LayoutOptions {
+                max_depth: self.max_depth,
+                padding: 2.0,
+                padding_outer: 5.0,
+                min_tile: 10.0,
+                max_children: MAX_GROUP_CHILDREN,
+                header: 24.0,
+                header_inner: 16.0,
+            };
+        }
+        LayoutOptions {
+            max_depth: self.max_depth,
+            padding: 1.5,
+            padding_outer: 2.5,
+            min_tile: 6.0,
+            max_children: MAX_TREEMAP_CHILDREN,
+            header: 18.0,
+            header_inner: 14.0,
+        }
+    }
+
     pub(crate) fn set_max_depth(&mut self, depth: u32) -> bool {
         let clamped = depth.clamp(1, 3);
         if clamped == self.max_depth {
@@ -254,15 +282,9 @@ pub(crate) fn build_tree_view(input: TreeViewInput<'_>) -> TreeViewOutput {
 
     let width = input.config.width;
     let height = input.config.height;
-    let options = LayoutOptions {
-        max_depth: input.config.max_depth,
-        padding: 1.5,
-        padding_outer: 2.5,
-        min_tile: 6.0,
-        max_children: MAX_TREEMAP_CHILDREN,
-        header: 18.0,
-        header_inner: 14.0,
-    };
+    let options = input.config.layout_options();
+    // The row in `nodes`, from 1, a tile is in: what colors it.
+    let group = |crumbs: &[usize]| crumbs.get(focus_crumbs.len()).map(|index| index + 1);
     let raw_tiles = layout(
         focused,
         &focus_crumbs,
@@ -301,6 +323,7 @@ pub(crate) fn build_tree_view(input: TreeViewInput<'_>) -> TreeViewOutput {
                         "dir": node.is_dir(),
                         "others": false,
                         "others_count": 0,
+                        "group": group(&crumbs),
                         "depth": tile.depth,
                         "left": f64::from(rect.x / width),
                         "top": f64::from(rect.y / height),
@@ -333,6 +356,7 @@ pub(crate) fn build_tree_view(input: TreeViewInput<'_>) -> TreeViewOutput {
                         "dir": false,
                         "others": true,
                         "others_count": count,
+                        "group": group(&crumbs),
                         "depth": tile.depth,
                         "left": f64::from(rect.x / width),
                         "top": f64::from(rect.y / height),
@@ -482,14 +506,20 @@ pub(crate) fn build_preview_tiles(preview: &Preview, config: ViewConfig) -> Vec<
     entries
         .into_iter()
         .zip(rects)
-        .map(|(entry, rect)| {
-            let inset = rect.inset(1.5);
+        .enumerate()
+        .map(|(index, (entry, rect))| {
+            let inset = rect.inset(if config.groups {
+                2.0
+            } else {
+                1.5
+            });
             json!({
                 "name": entry.name,
                 "path": "",
                 "dir": true,
                 "others": false,
                 "others_count": 0,
+                "group": index + 1,
                 "depth": 0,
                 "left": f64::from(inset.x / config.width),
                 "top": f64::from(inset.y / config.height),

@@ -128,6 +128,10 @@ class PlanTests(unittest.TestCase):
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
         self.assertLessEqual({"feeds", "html"}, plan.chosen["features"])
+        # The map of the user's disk, which only those windows place.
+        self.assertIn("disk-map", plan.entries["mods"])
+        self.assertLessEqual({"disk-window", "disk-boxes"}, plan.chosen["components"])
+        self.assertIn("diskmap", plan.chosen["features"])
         # A machine's screen, which its agents name.
         self.assertIn("machine-screen", plan.chosen["components"])
         self.assertIn("machine", plan.chosen["features"])

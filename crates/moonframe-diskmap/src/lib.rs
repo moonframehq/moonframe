@@ -9,9 +9,13 @@
 //! insights. Switching focus inside the scanned root, toggling allocated vs.
 //! logical bytes vs. file count, or changing nesting depth runs instantaneously
 //! in memory without re-scanning disk.
+//!
+//! With `[settings] readers`, each of those mods gets a map of its own that no
+//! other mod sees (`maps`).
 
 // keep-sorted start
 mod layout;
+mod maps;
 #[cfg(test)]
 mod tests;
 // keep-sorted end
@@ -41,7 +45,12 @@ use {
 
 /// Build a native `diskmap` provider for Moonframe's provider registry.
 pub fn native() -> Box<dyn Native> {
-    Box::new(Provider::default())
+    Box::new(maps::Maps::new(None))
+}
+
+/// The same, in an app that can show a path in the system's file browser.
+pub fn native_with_reveal(reveal: fn(&Path)) -> Box<dyn Native> {
+    Box::new(maps::Maps::new(Some(reveal)))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,6 +92,8 @@ struct Provider {
     requested_root: Option<PathBuf>,
     root: Option<PathBuf>,
     focus: Option<PathBuf>,
+    /// Where to look once there is a tree to find it in.
+    focus_later: Option<PathBuf>,
     tree: Option<Tree>,
     volume: Option<SpaceInfo>,
     active: Option<ActiveScan>,
@@ -115,6 +126,7 @@ impl Native for Provider {
             return;
         }
         if self.poll_active() {
+            self.settle_focus();
             self.publish(host);
         }
     }
@@ -191,6 +203,13 @@ impl Provider {
             && let Ok(depth) = u32::try_from(depth)
             && self.config.set_max_depth(depth)
         {
+            changed = true;
+        }
+
+        if let Some(groups) = obj.get("groups").and_then(Value::as_bool)
+            && groups != self.config.groups
+        {
+            self.config.groups = groups;
             changed = true;
         }
 
@@ -309,11 +328,24 @@ impl Provider {
         self.start_scan(canonical, false);
     }
 
+    /// Goes back to the folder looked at before, once it is known to be there.
+    fn settle_focus(&mut self) {
+        let (Some(root), Some(tree)) = (&self.root, &self.tree) else {
+            return;
+        };
+        if let Some(focus) = self.focus_later.take()
+            && layout::resolve_crumbs(tree, root, &focus).is_some()
+        {
+            self.focus = Some(focus);
+        }
+    }
+
     fn start_scan(&mut self, raw_path: PathBuf, force_refresh: bool) {
         if let Some(active) = self.active.take() {
             active.handle.cancel();
         }
         self.tree = None;
+        self.focus_later = None;
         self.scanned_at = None;
         self.scan_errors = 0;
         self.error_samples.clear();

@@ -16,6 +16,8 @@ export type Tile = {
 	dir: boolean,
 	others: boolean,
 	others_count: number,
+	-- The row in `nodes` it is in, from 1.
+	group: number?,
 	depth: number,
 	left: number,
 	top: number,
@@ -146,5 +148,7 @@ export type Message = {
 	metric: string?,
 	max_depth: number?,
 	include_hidden: boolean?,
+	-- The folders at the top stand apart, each under its own name.
+	groups: boolean?,
 	viewport: { width: number, height: number }?,
 }
