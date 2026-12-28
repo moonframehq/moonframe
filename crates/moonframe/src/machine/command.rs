@@ -66,7 +66,7 @@ pub(super) enum Act {
 impl Act {
     /// Folds `next` into this one when doing both comes to doing it alone or
     /// together: typing in a row, the pointer moving on, or the wheel
-    /// turning on at one place.
+    /// turning on the same way at one place.
     pub(super) fn absorb(&mut self, next: &Act) -> bool {
         match (self, next) {
             (Act::Type(text), Act::Type(more))
@@ -88,6 +88,11 @@ impl Act {
                     dy: more_y,
                 },
             ) if (&*x, &*y) == (next_x, next_y) => {
+                // Turned back, it is not the sum: a page at its top stays
+                // there for the turn up, and moves for the one down.
+                if *dx * more_x < 0 || *dy * more_y < 0 {
+                    return false;
+                }
                 let (across, down) = (*dx + more_x, *dy + more_y);
                 if across.abs().max(down.abs()) > MOST_NOTCHES {
                     return false;
@@ -438,12 +443,14 @@ mod tests {
         assert_eq!(moved, Act::Move { x: 9, y: 8 });
         let turn = |x, dy| Act::Scroll { x, y: 1, dx: 0, dy };
         let mut turned = turn(1, 60);
-        assert!(turned.absorb(&turn(1, -20)));
-        assert_eq!(turned, turn(1, 40));
+        assert!(turned.absorb(&turn(1, 20)));
+        assert_eq!(turned, turn(1, 80));
         // Elsewhere, or past what one command takes, it is one of its own.
         assert!(!turned.absorb(&turn(2, 1)));
-        assert!(!turned.absorb(&turn(1, 61)));
-        assert_eq!(turned, turn(1, 40));
+        assert!(!turned.absorb(&turn(1, 21)));
+        // Turned back, it is too: at a page's top the turn up does nothing.
+        assert!(!turned.absorb(&turn(1, -1)));
+        assert_eq!(turned, turn(1, 80));
         let mut long = Act::Type("a".repeat(MOST_TYPED));
         assert!(!long.absorb(&Act::Type("b".to_owned())));
     }
