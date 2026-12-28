@@ -156,8 +156,10 @@ impl PluginsWindow {
         let this = cx.entity().downgrade();
         let (id, title) = (plugin.id.clone(), title.to_owned());
         let before = self.updates.versions.before.get(&plugin.id).cloned();
-        // The others say by themselves when there is one.
-        let fetches = !plugin.link && self.listing(plugin).is_none();
+        // The others say by themselves when there is one. One added by its
+        // address follows that, also where the list has it.
+        let by_address = self.updates.versions.by_address.contains(&plugin.id);
+        let fetches = !plugin.link && (by_address || self.listing(plugin).is_none());
         let item =
             move |selector: &'static str,
                   label: String,

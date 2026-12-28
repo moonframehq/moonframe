@@ -23,7 +23,7 @@ use {
     },
     kept::{Kept, Record},
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         fs,
         path::{Path, PathBuf},
     },
@@ -43,6 +43,8 @@ pub struct Versions {
     /// What each installed one calls its version, if it says.
     pub here: BTreeMap<String, String>,
     pub newer: BTreeMap<String, Newer>,
+    /// The ones added by their address, which are looked at only when asked.
+    pub by_address: BTreeSet<String>,
     /// The ones with a version to go back to, and what it calls itself.
     pub before: BTreeMap<String, Option<String>>,
 }
@@ -101,6 +103,9 @@ pub fn versions(own: &Path, listings: &[Listing]) -> Result<Versions, String> {
         if let Some(version) = &version {
             found.here.insert(id.clone(), version.clone());
         }
+        if !entry.bundled && !follows_list(entry, record.of(id)) {
+            found.by_address.insert(id.clone());
+        }
         let before = before(own, id);
         if before.is_dir() {
             found.before.insert(id.clone(), version_of(&before));
@@ -129,9 +134,7 @@ fn newer(
     kept: Option<&Kept>,
 ) -> Result<Option<Newer>, String> {
     // Added by its address, it follows that, whatever the list says.
-    if entry.bundled != listing.is_bundled()
-        || (!entry.bundled && !kept.is_some_and(|kept| kept.reviewed))
-    {
+    if entry.bundled != listing.is_bundled() || (!entry.bundled && !follows_list(entry, kept)) {
         return Ok(None);
     }
     let is = match &listing.bundled {
@@ -163,6 +166,18 @@ fn newer(
         left: kept.is_some_and(|kept| kept.left.as_ref() == Some(&is)),
         is,
     }))
+}
+
+/// Whether a clone came from the reviewed list, which installs a commit. One
+/// from before versions were kept does not say: at a commit, it is taken for
+/// one, and counts as changed, so the user is asked about its first update.
+fn follows_list(entry: &Entry, kept: Option<&Kept>) -> bool {
+    match kept.filter(|kept| !kept.installed.is_empty()) {
+        Some(kept) => kept.reviewed,
+        None => (entry.reference.as_deref()).is_some_and(|reference| {
+            reference.len() == 40 && reference.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }),
+    }
 }
 
 /// What tells the version in `folder` from any other: the commit of a clone,
@@ -200,10 +215,25 @@ pub fn update(
     listing: &Listing,
     ask: &dyn Fn(Vec<String>) -> bool,
 ) -> Result<(), String> {
+    put(own, shipped, listing, false, ask)
+}
+
+/// [`update`]; `untouched` declines it where the files installed are no
+/// longer as they were, as someone may write there while it is fetched.
+fn put(
+    own: &Path,
+    shipped: &[PathBuf],
+    listing: &Listing,
+    untouched: bool,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
     alone(own, || {
         let mut list = List::read(own)?;
         let id = listing.id();
-        let change = Change::of(own, shipped, &list, &id)?;
+        let change = Change {
+            untouched,
+            ..Change::of(own, shipped, &list, &id)?
+        };
         if change.entry.bundled != listing.is_bundled() {
             return Err("it did not come from there".to_owned());
         }
@@ -314,7 +344,7 @@ pub fn update_all(
             continue;
         }
         if versions.automatic && !newer.edited {
-            match update(own, shipped, listing, &|_| false) {
+            match put(own, shipped, listing, true, &|_| false) {
                 Ok(()) => {
                     done.updated.push(listing.title.clone());
                     continue;
@@ -443,6 +473,8 @@ struct Change<'a> {
     entry: Entry,
     folder: PathBuf,
     writers: Vec<String>,
+    /// Not over files changed since they were installed.
+    untouched: bool,
 }
 
 impl<'a> Change<'a> {
@@ -460,6 +492,7 @@ impl<'a> Change<'a> {
             entry: entry.clone(),
             folder,
             writers: writers_over(own, shipped),
+            untouched: false,
         })
     }
 
@@ -496,6 +529,9 @@ impl<'a> Change<'a> {
         if asked && !ask(lines) {
             return Err(DECLINED.to_owned());
         }
+        if self.untouched && !self.as_installed() {
+            return Err(DECLINED.to_owned());
+        }
         replaced::keep(&contents, self.own, &self.writers)?;
         // Not asked, what has no answer yet stays off.
         consent::choose(&contents, self.own, asked, &mut |_, _, _| Ok(false))?;
@@ -505,37 +541,55 @@ impl<'a> Change<'a> {
     /// What the installed version was allowed, a line each: nothing where its
     /// files are not as they were installed.
     fn allowed(&self) -> Vec<String> {
-        let as_installed = || {
-            let record = Record::read(self.own).ok()?;
-            let here = identity(&self.entry, &self.folder).ok()??;
-            (record.of(self.id)?.installed == here).then_some(())?;
-            self.read(&self.folder).ok()
-        };
-        as_installed().map_or_else(Vec::new, |contents| asks(&contents, &self.writers))
+        (self
+            .as_installed()
+            .then(|| self.read(&self.folder).ok())
+            .flatten())
+        .map_or_else(Vec::new, |contents| asks(&contents, &self.writers))
+    }
+
+    /// Whether its files are the ones that were installed.
+    fn as_installed(&self) -> bool {
+        let here = identity(&self.entry, &self.folder).ok().flatten();
+        let record = Record::read(self.own).ok();
+        let kept = record.as_ref().and_then(|record| record.of(self.id));
+        here.is_some_and(|here| kept.is_some_and(|kept| kept.installed == here))
     }
 
     /// Whole folders are renamed, so the layer never holds half a version.
     fn place(&self, incoming: &Path) -> Result<(), String> {
         let failed = |error: std::io::Error| format!("{}: {error}", self.folder.display());
         let packages = self.own.join(DIR);
-        let outgoing = packages.join(format!(".outgoing-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&outgoing);
-        fs::rename(&self.folder, &outgoing).map_err(failed)?;
-        if let Err(error) = fs::rename(incoming, &self.folder) {
-            let _ = fs::rename(&outgoing, &self.folder);
-            return Err(failed(error));
-        }
-        // The new one is in place: one that can't be kept is only lost.
+        // The one before that, until this change is done: any step that fails
+        // puts all back, so no version is ever lost.
+        let oldest = packages.join(format!(".outgoing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&oldest);
         let before = before(self.own, self.id);
-        let _ = fs::remove_dir_all(&before);
-        let kept = before
-            .parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::rename(&outgoing, &before));
-        if let Err(error) = kept {
-            tracing::warn!("{}: cannot keep the version before: {error}", self.id);
-            let _ = fs::remove_dir_all(&outgoing);
+        if let Some(parent) = before.parent() {
+            fs::create_dir_all(parent).map_err(failed)?;
         }
+        let had = before.is_dir();
+        if had {
+            fs::rename(&before, &oldest).map_err(failed)?;
+        }
+        let restore = |error| {
+            if had {
+                let _ = fs::rename(&oldest, &before);
+            }
+            failed(error)
+        };
+        // Going back, the one before is the one to put in place.
+        let incoming = if incoming == before {
+            &oldest
+        } else {
+            incoming
+        };
+        fs::rename(&self.folder, &before).map_err(restore)?;
+        if let Err(error) = fs::rename(incoming, &self.folder) {
+            let _ = fs::rename(&before, &self.folder);
+            return Err(restore(error));
+        }
+        let _ = fs::remove_dir_all(&oldest);
         Ok(())
     }
 }

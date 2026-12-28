@@ -133,6 +133,43 @@ fn edits_and_the_user_s_choice_keep_a_version_until_a_click() {
 }
 
 #[test]
+fn files_changed_while_a_version_is_fetched_are_not_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
+    let id = "bundled/notes";
+    install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
+    // As they are after `update_all` looked, and before it put it in place.
+    write(&own.join(DIR).join(id), "mods/notes/main.luau", "-- mine");
+    let second = ship(&shelf, "2", "");
+    let done = put(&own, &[], &second[0], true, &never);
+    assert_eq!(done, Err(DECLINED.to_owned()));
+    assert_eq!(main_of(&own, id), "-- mine");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_version_that_cannot_be_kept_is_not_replaced() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
+    let id = "bundled/notes";
+    install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
+    let kept = own.join(DIR).join(BEFORE).join("bundled");
+    fs::create_dir_all(&kept).unwrap();
+    let let_write = |mode| fs::set_permissions(&kept, fs::Permissions::from_mode(mode)).unwrap();
+    let_write(0o500);
+    let second = ship(&shelf, "2", "");
+    // Root may write there all the same.
+    let locked = fs::write(kept.join("probe"), "").is_err();
+    let done = update(&own, &[], &second[0], &never);
+    let_write(0o700);
+    if locked {
+        assert!(done.is_err());
+        assert!(main_of(&own, id).starts_with("-- 1"));
+    }
+}
+
+#[test]
 fn a_version_for_a_later_moonframe_waits_for_it() {
     let dir = tempfile::tempdir().unwrap();
     let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
@@ -228,7 +265,16 @@ fn a_reviewed_plugin_follows_the_list_alone() {
 
     // Not one the user pinned to a commit of their own.
     note(&own, id, false, None).unwrap();
-    assert!(versions(&own, &listings).unwrap().newer.is_empty());
+    let found = versions(&own, &listings).unwrap();
+    assert!(found.newer.is_empty() && found.by_address.contains(id));
+    // One from before versions were kept waits for a click, told of or not.
+    forget(&own, id).unwrap();
+    for waiting in [1, 0] {
+        let found = versions(&own, &listings).unwrap();
+        assert!(found.newer[id].edited && found.by_address.is_empty());
+        let done = update_all(&own, &[], &listings).unwrap();
+        assert_eq!((done.updated.len(), done.waiting.len()), (0, waiting));
+    }
     note(&own, id, true, None).unwrap();
     // What a build leaves is no edit.
     write(&folder, "providers/x/target/out", "built");
