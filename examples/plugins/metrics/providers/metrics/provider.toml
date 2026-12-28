@@ -1,0 +1,15 @@
+# The tokens and turns of Simple's own chats, the memory it uses and the
+# actions taken most, for the Metrics plugin's page (mods/metrics). Turned off
+# with the plugin, and then nothing is read or measured.
+# While on, it looks at the memory every five minutes and keeps the sums for
+# two months in the app's state folder (metrics-<profile>.sqlite). The agents'
+# logs and the activity log are read only while the page is on screen, and
+# `app.metrics` says only that there is a provider.
+# Native: Rust built into the app (crates/moonframe-metrics, the `metrics`
+# feature).
+interval = 60.0
+kind     = "native"
+
+[settings]
+# Only the page may ask, named as the shell mounts it.
+readers = ["metrics#shown"]

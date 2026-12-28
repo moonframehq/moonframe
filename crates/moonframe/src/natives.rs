@@ -48,6 +48,7 @@ pub(crate) fn natives() -> Natives {
         ("mcp", mcp),
         ("media", media),
         ("memories", memories),
+        ("metrics", metrics),
         ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
@@ -325,6 +326,21 @@ fn runs() -> Box<dyn Native> {
 
 #[cfg(not(feature = "runs"))]
 fn runs() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "metrics")]
+fn metrics() -> Box<dyn Native> {
+    let profile = moonframe_providers::profile();
+    let activity = crate::paths::activity(profile);
+    moonframe_metrics::native(moonframe_metrics::Places {
+        store: activity.with_file_name(format!("metrics-{}.sqlite", profile.unwrap_or("default"))),
+        activity,
+    })
+}
+
+#[cfg(not(feature = "metrics"))]
+fn metrics() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 

@@ -23,6 +23,7 @@ plugins = [
   "../../examples/plugins/machines",
   "../../examples/plugins/memories",
   "../../examples/plugins/memory-usage",
+  "../../examples/plugins/metrics",
   "../../examples/plugins/notes",
   "../../examples/plugins/report-issue",
   "../../examples/plugins/usage",

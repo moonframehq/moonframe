@@ -8939,6 +8939,7 @@ dependencies = [
  "moonframe-mcp-servers",
  "moonframe-media",
  "moonframe-memories",
+ "moonframe-metrics",
  "moonframe-msgvault",
  "moonframe-mux",
  "moonframe-notes",
@@ -9497,6 +9498,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-metrics"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "memchr",
+ "moonframe-activity",
+ "moonframe-core",
+ "moonframe-past",
+ "moonframe-providers",
+ "moonkit-tokens",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sysinfo 0.40.5",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-msgvault"
 version = "1.11.0"
 dependencies = [
@@ -9939,7 +9960,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -9950,7 +9971,7 @@ dependencies = [
 [[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -9962,9 +9983,19 @@ dependencies = [
 [[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "moonkit-tokens"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
+dependencies = [
+ "moonkit-time",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

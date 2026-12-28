@@ -1,0 +1,30 @@
+[package]
+description            = "The `metrics` native provider: the tokens, turns, memory and actions of an app's chats over time"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-metrics"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace              = true
+memchr.workspace              = true
+moonframe-activity.workspace  = true
+moonframe-core.workspace      = true
+moonframe-past.workspace      = true
+moonframe-providers.workspace = true
+moonkit-tokens.workspace      = true
+rusqlite.workspace            = true
+serde.workspace               = true
+serde_json.workspace          = true
+sysinfo.workspace             = true
+thiserror.workspace           = true
+tracing.workspace             = true
+
+[dev-dependencies]
+tempfile.workspace = true

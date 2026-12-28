@@ -17,6 +17,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Linear](linear) | Simple | Your Linear issues as a list or a board, with a chat beside them, as an app in the activity bar. |
 | [Memories](memories) | Simple | What you and your agents asked to remember, behind a brain in the header. On from the start. |
 | [Memory Usage](memory-usage) | Simple | How much memory Simple and each chat's agent use, in the line under the chat. On from the start. |
+| [Metrics](metrics) | Simple | Simple's own numbers over time: tokens, turns, memory and the actions you use most, as an app in the activity bar. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
