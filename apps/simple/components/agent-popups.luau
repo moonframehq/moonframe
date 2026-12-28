@@ -81,8 +81,9 @@ local function actions(popup: any, chat: Chat?, here: boolean): { Element }
 			})
 		end
 	end
-	-- The whole question has what the buttons leave out, such as a price.
-	if if inline then detailed else not here or popup.kind ~= "toast" then
+	-- The whole question has what the buttons leave out, such as a price. In its
+	-- own chat a corner card only waits for the one before it, with none to open.
+	if if inline then detailed else not here or popup.kind == "question" or popup.centered then
 		table.insert(out, ui.button { "Open", small = true, variant = "outline", to = "shell", msg = { open = { chat = chat.id, window = chat.window, title = chat.title } } })
 	end
 	return out

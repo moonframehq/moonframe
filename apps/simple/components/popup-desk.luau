@@ -119,18 +119,28 @@ local function find(desk: Desk, test: (Popup) -> boolean): number?
 	return nil
 end
 
-local function trim(desk: Desk, by: string)
+-- Makes room for one more of `by`, by dropping the oldest toast, or the oldest
+-- of its own. Never what another chat waits on: false where only that is left.
+local function room(desk: Desk, by: string): boolean
 	local of_one = 0
 	for _, popup in desk.list do
 		of_one += if popup.by == by then 1 else 0
 	end
-	if of_one > MOST_OF_ONE then
-		table.remove(desk.list, find(desk, function(popup)
-			return popup.by == by
-		end) :: number)
-	elseif #desk.list > MOST then
-		table.remove(desk.list, 1)
+	local full = #desk.list >= MOST
+	if of_one < MOST_OF_ONE and not full then
+		return true
 	end
+	-- Its own only, unless there is no room for anyone's.
+	local at = find(desk, function(popup)
+		return popup.kind == "toast" and (popup.by == by or of_one < MOST_OF_ONE)
+	end) or find(desk, function(popup)
+		return popup.by == by and not popup.sending
+	end)
+	if not at then
+		return false
+	end
+	table.remove(desk.list, at)
+	return true
 end
 
 -- Goes by itself: nothing in it waits on the user, or is still going on.
@@ -138,19 +148,22 @@ local function passes(popup: Popup): boolean
 	return popup.kind == "muted" or popup.kind == "toast" and (popup.level == "info" or popup.level == "done")
 end
 
--- Shows `popup`, in the place of the one of the same chat and key.
-local function put(desk: Desk, popup: Popup): { any }
-	desk.last += 1
-	popup.n, popup.seat = desk.last, desk.last
+-- Shows `popup`, in the place of the one of the same chat and key; nil where
+-- there is no room for it.
+local function put(desk: Desk, popup: Popup): { any }?
 	local at = find(desk, function(one)
 		return one.by == popup.by and one.key == popup.key
 	end)
+	if not at and not room(desk, popup.by) then
+		return nil
+	end
+	desk.last += 1
+	popup.n, popup.seat = desk.last, desk.last
 	if at then
 		popup.seat = desk.list[at].seat
 		desk.list[at] = popup
 	else
 		table.insert(desk.list, popup)
-		trim(desk, popup.by)
 	end
 	return if passes(popup) then { { to = "provider:clock", msg = { start = TIMER .. popup.n, seconds = SECONDS } } } else {}
 end
@@ -215,6 +228,9 @@ local function call(state: any, msg: any): { any }
 	-- An unnamed one is only itself; the sign is in no name an agent can give.
 	popup.by, popup.key = by, key or `\n{desk.last + 1}`
 	local sends = put(desk, popup)
+	if not sends then
+		return { answer(nil, "Too much waits for the user already. Say it in the chat instead.") }
+	end
 	table.insert(sends, answer(if popup.kind == "question" then "Shown. Their pick comes as their next message." else "Shown."))
 	return sends
 end

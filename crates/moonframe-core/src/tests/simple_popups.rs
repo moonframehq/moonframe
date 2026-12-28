@@ -318,3 +318,44 @@ fn a_question_put_off_opens_again_with_its_chat() {
     ws.send(SHELL, SHELL, open("a", 1));
     assert!(shown(&ws).contains("Answer in chat"));
 }
+
+#[test]
+fn a_full_desk_never_drops_what_another_chat_waits_on() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    question(&mut ws, "window-2");
+    let note = [("title", Data::from("Hello"))];
+    // More chats than the desk has room for, each with all it may show.
+    for window in 10..20 {
+        for _ in 0..5 {
+            call(&mut ws, &format!("window-{window}"), "show_toast", &note).unwrap();
+        }
+    }
+    assert!(shown(&ws).contains("Which hotel?"));
+    let ask = [("title", "Which?".into()), ("choices", "Tram\nWalk".into())];
+    let mut refused = None;
+    for window in 30..60 {
+        refused = call(&mut ws, &format!("window-{window}"), "show_question", &ask).err();
+        if refused.is_some() {
+            break;
+        }
+    }
+    assert!(refused.unwrap().contains("in the chat instead"));
+    assert!(shown(&ws).contains("Which hotel?"));
+}
+
+#[test]
+fn a_card_behind_another_in_its_own_chat_has_nothing_to_open() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let source = "return mod { view = function() return ui.text 'x' end }";
+    let args = [("title", "Your week".into()), ("source", source.into())];
+    for _ in 0..2 {
+        call(&mut ws, "window-1", "show_card", &args).unwrap();
+    }
+    assert!(!shown(&ws).contains("\"Open\""));
+    for _ in 0..2 {
+        call(&mut ws, "window-2", "show_card", &args).unwrap();
+    }
+    assert!(shown(&ws).contains("\"Open\""));
+}
