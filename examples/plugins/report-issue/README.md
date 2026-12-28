@@ -1,0 +1,27 @@
+# Report Issue
+
+**Report issue**, at the right of the line under the chat, for a problem with
+Simple or Moonframe. For [Simple](../../../apps/simple), where it is on from the
+start.
+
+- Click it, say what went wrong, and see what goes along: Simple's version, your
+  system, processor and memory, the agent, and the last error if there is one.
+  Untick the error to leave it out.
+- **Continue on GitHub** (or Cmd-Enter, Ctrl-Enter on Linux) opens the
+  [bug report form](../../../.github/ISSUE_TEMPLATE/bug_report.yml) in your
+  browser, filled in. What the panel shows is in that link, so GitHub gets it as
+  the page opens. Nothing is posted until you submit it there.
+- A link holds about 2,000 characters. When what you wrote is longer, GitHub opens
+  with the start of it, and the button copies all of it for you to paste.
+- What you wrote stays in the panel if you close it.
+
+It can't read your chats: it gets only the list of them, as any plugin without a
+permission does. Of a chat that failed it says that it did, never what was said or
+what its agent answered. The other errors it knows are those of the app's own
+parts (`app.providers`) and why the app quit the last time (`app.crash`). These may
+name a folder of yours, so read them before you go on.
+
+The versions and the system are from the provider `about`, read as the panel first
+opens.
+
+To turn it off: **Settings… → Plugins**.
