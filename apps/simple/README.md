@@ -97,7 +97,7 @@ whose agent is signed out offers the same sign-in over its message box.
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
-- Click the house in the top bar or choose **View → Home** for chats that
+- Click the house in the top bar or pick **Home** in the command palette (Cmd-K) for chats that
   need a reply, work in progress (how long each has run, and with how many
   sub-agents) and recent conversations. **When Simple
   opens** lets you start here, resume where you left off (the default), open
@@ -352,7 +352,7 @@ whose agent is signed out offers the same sign-in over its message box.
   Ctrl-, on Linux and Windows) has five pages: how a
   new chat opens from other apps (macOS), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
-  Connections lists what you added, and only that: [accounts](#accounts), this
+  Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.

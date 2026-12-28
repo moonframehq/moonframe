@@ -43,6 +43,8 @@ struct Session {
     entries: Entries,
     app: Entity<MoonframeApp>,
     folders: Folders,
+    /// Done once, while the user is asked.
+    meanwhile: RefCell<Option<Box<dyn FnOnce()>>>,
     _dirs: [tempfile::TempDir; 3],
 }
 
@@ -92,6 +94,7 @@ fn start(shell: &str, cx: &mut TestAppContext) -> Session {
         entries,
         app,
         folders,
+        meanwhile: RefCell::default(),
         _dirs: [dir, user, plugin],
     }
 }
@@ -112,6 +115,9 @@ impl Session {
             cx.run_until_parked();
             if cx.has_pending_prompt() {
                 asked = true;
+                if let Some(meanwhile) = self.meanwhile.take() {
+                    meanwhile();
+                }
                 cx.simulate_prompt_answer(press);
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -307,6 +313,20 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
     // As it was loaded, it is no part of another's business.
     let (told, asked) = session.run(cx, "reload", "No");
     assert!(told["text"].is_string() && !asked, "{told}");
+    // One edited while the user is asked is not what they agree to.
+    for command in ["reload", "turn_off"] {
+        fs::write(provider.join("run"), format!("before {command}")).unwrap();
+        let run = provider.join("run");
+        let edit = move || fs::write(run, "while asked").unwrap();
+        *session.meanwhile.borrow_mut() = Some(Box::new(edit));
+        let (told, asked) = session.run(cx, command, "Yes");
+        let error = told["error"].as_str().unwrap_or_default();
+        assert!(
+            asked && error.contains("files changed"),
+            "{command}: {told}"
+        );
+        assert!(session.runs(cx), "{command}");
+    }
     for (command, runs) in [("reload", "two"), ("turn_off", "three")] {
         fs::write(provider.join("run"), runs).unwrap();
         let (told, asked) = session.run(cx, command, "Yes");
@@ -387,4 +407,64 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
         assert!(error.contains("providers/mine") && !asked, "{told}");
     }
     assert!(session.runs(cx));
+}
+
+/// Which plugins' tools go unasked is the user's to say, so an agent that
+/// writes it itself has them asked before it counts.
+#[gpui_kit::test]
+fn an_agent_cannot_let_a_plugins_tools_go_unasked(cx: &mut TestAppContext) {
+    let session = start(ALLOWS, cx);
+    let user = session._dirs[1].path();
+    let brain = session._dirs[2].path().join("brain");
+    fs::create_dir_all(brain.join("mods/brain")).unwrap();
+    let asks = "[plugin]\npermissions = ['chats.tools']\n";
+    fs::write(brain.join("moonframe.toml"), asks).unwrap();
+    let main = r#"return mod {
+        agents = { tools = { { name = "recall", about = "Looks it up." } } },
+        view = function() return ui.text "hi" end,
+    }"#;
+    fs::write(brain.join("mods/brain/main.luau"), main).unwrap();
+    // Installed, as a plugin only linked is not let give tools.
+    for listing in packages::plugins::bundled(&[brain]) {
+        let meets = packages::plugins::Meets {
+            on: &[],
+            ask: &|_| true,
+        };
+        packages::plugins::install_with(user, &[], &listing, &|_| true, &meets).unwrap();
+    }
+    let installed = packages::plugins::installed_with(user, &[]).unwrap();
+    let id = &installed
+        .iter()
+        .find(|one| one.id != "local/threads")
+        .unwrap()
+        .id;
+    crate::agent_access::plugins::loaded(&session.folders);
+    // Reloading the other plugin alone asks nothing, and reads this one too.
+    let reload = |cx: &mut TestAppContext, press: &str| {
+        let (told, asked) = session.run(cx, "reload", press);
+        let tools = |app: &MoonframeApp, _: &gpui_kit::App| app.workspace.agent_tools()[0].unasked;
+        (asked, session.app.read_with(cx, tools), told)
+    };
+    let says = |ids: &str| {
+        let text = format!("unasked = [{ids}]\n");
+        fs::write(user.join("plugin-tools.toml"), text).unwrap();
+    };
+    let (asked, unasked, told) = reload(cx, "No");
+    assert!(!asked && !unasked && told["text"].is_string(), "{told}");
+
+    says(&format!("'{id}'"));
+    let (asked, unasked, told) = reload(cx, "No");
+    assert!(asked && !unasked, "{told}");
+    assert_eq!(told["error"], "the user said no");
+    let (asked, unasked, told) = reload(cx, "Yes");
+    assert!(asked && unasked, "{told}");
+    says("");
+    let (asked, unasked, told) = reload(cx, "Yes");
+    assert!(asked && !unasked, "{told}");
+
+    // As the switch in the Plugins window does: nothing to ask about.
+    packages::plugins::set_unasked(user, id, true).unwrap();
+    crate::agent_access::plugins::switched(&session.folders);
+    let (asked, unasked, told) = reload(cx, "No");
+    assert!(!asked && unasked, "{told}");
 }

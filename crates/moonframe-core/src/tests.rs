@@ -12,6 +12,7 @@ use {
 // keep-sorted start
 mod accessible_names;
 mod agent_chat;
+mod agent_talk_plugin;
 mod agent_tools;
 mod agents;
 mod app_icons;
@@ -24,6 +25,7 @@ mod cairn;
 mod cells;
 mod chat_activity;
 mod chat_composer;
+mod chat_drops;
 mod chat_earlier;
 mod chat_embeds;
 mod chat_machine;

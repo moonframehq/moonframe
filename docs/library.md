@@ -171,9 +171,9 @@ ship only their selected components.
 | `herdr-core` | herdr-core state storage and, with `terminal`, persistent terminals. |
 | `video` | `ui.video`: live frames from another process in a 16-bit, colour-managed Metal view (macOS). Off by default. See [Live video](video.md). |
 | `media` | The `media` native provider: previews an edit document into `ui.video` with its sound, and exports it to .mp4, through Moonframe's media engine. Off by default. See [Media](media.md). |
-| `agent-map` | `ui.agent_map`: agent sessions over time, laid out and drawn in Rust for thousands of them. Off by default; the starter has it. |
+| `agent-map` | `ui.agent_map`: agent sessions over time, laid out and drawn in Rust for thousands of them, or with `show = "list"` what they said to each other. Off by default; the starter has it. |
 | `agent-skill` | The `agent_skill` native provider (`app.agent_skill`): copies the skill an app ships beside its `provider.toml` to `~/.claude/skills` and `~/.agents/skills`, once a mod in `writers` asks, and keeps it up to date; a copy the user edited is left alone. Off by default; the starter has it. See crates/moonframe-agent-skill. |
-| `runs` | The `runs` native provider: when each Claude Code, Codex and Pi session on this computer worked and which one started it, read from their logs, and when those on the user's other computers did, as an installed Sheprd tells (`sheprd traces runs`), as `ui.agent_map` takes it. An app ships `providers/runs/provider.toml` with the mod that shows it in `readers`. Off by default. |
+| `runs` | The `runs` native provider: when each Claude Code, Codex and Pi session on this computer worked and which one started it, and what they said to each other, read from their logs, and when those on the user's other computers worked, as an installed Sheprd tells (`sheprd traces runs`), as `ui.agent_map` takes it. An app ships `providers/runs/provider.toml` with the mod that shows it in `readers`. Off by default. |
 | `map` | `ui.map` street maps: tiles from OpenStreetMap and other listed providers, pins, and routes along streets, fetched over HTTP. Off by default. |
 | `map-benchmark` | A `ui.map` run with `MOONFRAME_MAP_BENCHMARK` drives itself through input events, reports what that cost, and quits. For measuring; off by default. |
 | `map-vector` | `vector-*` map providers: OpenFreeMap vector tiles drawn on the GPU by [gpui-maps](https://github.com/swatmobility/gpui-maps), tiltable, under the same pins, routes and buttons as the raster map. Off by default: it brings in wgpu and the map engine. |
@@ -316,7 +316,7 @@ fn main() -> std::process::ExitCode {
 | --- | --- |
 | `Moonframe::new(name)` | the app's name: `~/.config/<name>`, `~/.cache/<name>`, `~/.local/state/<name>`, its document in herdr-core, its default id `dev.moonframe.<name>` |
 | `.title`, `.app_id`, `.version`, `.icon` | how the menu bar, About panel, Dock and bundle name it; an `icon.png` (or a `moonframe.toml` `[app]` title and icon) in its app folder wins |
-| `.updates("owner/repo")` | the GitHub repository it is released from: **Check for Updates…** in the app menu, a daily check in a release build, and on macOS an install over the running `.app`; see [updates.md](updates.md) |
+| `.updates("owner/repo")` | the GitHub repository it is released from: **Check for Updates…** in the app menu, an hourly check in a release build, and on macOS an install over the running `.app`; see [updates.md](updates.md) |
 | `.update_tags("notes-v")` | what its release tags start with, when that repository releases other apps too |
 | `.url_scheme("notes")` | a URL scheme its bundle claims (once per scheme, as `schemes` in a `moonframe.toml`): a `notes:` link opened in a browser or another app brings it forward, and its mods hear it on `app/url` (macOS, from the bundle) |
 | `.app_dir(path)` | its app folder while it runs from source; edits reload live |
@@ -701,7 +701,7 @@ and `SHA256SUMS`. With [`.updates("owner/repo")`](updates.md), the app
 finds and installs those releases itself.
 
 **Developer Mode**, in the app menu beside About, switches the tools for
-changing the app as it runs (View's Components…, Inspect Element ⌥⌘I,
+changing the app as it runs (the Developer menu's Components…, Inspect Element ⌥⌘I,
 Developer Tools ⌥⌘J, Reload Modules ⌘R) on and off, at once and without a rebuild, and is kept
 for the app (and each profile) in `$XDG_STATE_HOME/<name>/developer`. It is
 on until the user turns it off, in every build, a bundle included; an app

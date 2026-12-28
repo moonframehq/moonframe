@@ -3168,10 +3168,23 @@ export type DiagramProps = {
 -- thousands. The mod hears `{ now = AgentMapNow }` (as the data, a pick or the
 -- playhead change, at most five times a second while that moves), `{ selected
 -- = id | false }`, `{ playing = boolean }` and what `film` came to.
+-- With `show = "list"` it is what the agents, their sub-agents and the user
+-- said to each other: a table, one chat as a sequence, filters, and a bar that
+-- plays the day again. It takes `talk`, `hidden` and `stale` alone, and the
+-- mod hears `{ hidden = { string } }` when the user changes the filters.
 export type AgentMapProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
+	-- "map" unless given.
+	show: ("map" | "list")?,
+	-- For the list: what `provider:runs` answers to `{ look = true, talk =
+	-- true }`, JSON text or its parts.
+	talk: string | { string } | nil,
+	-- The kinds the list leaves out: "talk", "control", "chats", "shared",
+	-- "own" (an agent woken by its own command), and "you" for all that is
+	-- from or to the user.
+	hidden: { string }?,
 	-- JSON text, or its parts in a list when it is over 1 MiB: `{ from, at,
 	-- agents, links }`. `from` and `at` are milliseconds since 1970, and all
 	-- other times seconds after `from`. An agent is `{ id, parent, title,
@@ -3439,6 +3452,19 @@ export type InputProps = {
 	-- Sent with `files` (paths) and, for a picture, `image = { path, width,
 	-- height }` when files or a picture are pasted into it; text pastes.
 	paste: Data,
+	-- With `paste`, a pasted text of 800 characters or 11 lines or more is
+	-- saved as a `.txt` file and sent as one of `files`, not typed. The
+	-- message comes at once with `long = true, saving = true` (hold what you
+	-- send), and again with `long = true` and the file.
+	paste_long: boolean?,
+	-- Sent with `paths`, `value` and `caret` (bytes before the character they
+	-- were let go at, where the caret now is) when files are dropped on it; a
+	-- caret shows where while they are over it. The field takes the drop, not
+	-- a row or column around it, and a drop inside one of its `marks` goes to
+	-- the nearer edge of it. Answer with `app:edit { field, insert }` to
+	-- write there. The mod's `ui.image` may show them once they are found on
+	-- the disk, which can be after the message. GPUI only for now.
+	drop: Data,
 	width: number?,
 	grow: boolean?,
 	-- Make it the address bar of this mod's `ui.browser` with this id (or
@@ -4003,8 +4029,10 @@ export type Appearance = {
 	-- "Default" is the stock look with the stylesheet's colors.
 	light_theme: string,
 	dark_theme: string,
-	-- Every theme, for a picker of the app's own: "Default" first, once for
-	-- light and once for dark, then the rest by name.
+	-- The popular themes, for a picker of the app's own: "Default" first,
+	-- once for light and once for dark, then the user's own, then the rest by
+	-- name. View > Themes has hundreds more, any of which can be set by
+	-- name; the ones picked are always listed here.
 	themes: { ThemeInfo },
 }
 
@@ -5680,6 +5708,8 @@ export type WindowFrame = {
 -- far). With a mod's own window in front, the item acts on it: its `msg`
 -- gains `window = "<mod>"` (a table's own field; anything else arrives as
 -- `{ msg = msg, window = "<mod>" }`) and its `command` acts on that window.
+-- `hidden = true` leaves it out of the menu bar and keeps its `shortcut`,
+-- which then works in a text field too, unlike a mod's `keys`.
 export type MenuItem = {
 	label: string,
 	msg: Data?,
@@ -5688,6 +5718,7 @@ export type MenuItem = {
 	shortcut: string?,
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
+	hidden: boolean?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -6530,6 +6561,15 @@ type UseChatControlsProps = {
 	read open: string?,
 	read compact: boolean?,
 }
+type UseChatCopyProps = {
+	read text: string?,
+	read key: string?,
+	read mine: boolean?,
+	read pending: boolean?,
+	read copied: boolean?,
+	read to: string?,
+	read [number]: any,
+}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
@@ -6597,6 +6637,11 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatShellProps = {
+	read key: string?,
+	read row: any,
+	read open: boolean?,
+}
 type UseChatStatusProps = {
 	read chat: any,
 	read open: boolean?,
@@ -9857,6 +9902,7 @@ type UseProps = {
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
+	["chat-copy"]: UseChatCopyProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,
@@ -9868,6 +9914,7 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-shell"]: UseChatShellProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
 	["chat-tool-ask"]: UseChatToolAskProps,

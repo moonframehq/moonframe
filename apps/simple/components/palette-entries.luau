@@ -34,7 +34,6 @@ local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: 
 	-- keep-sorted start
 	["Agents"] = { icon = "waypoints", words = "map sessions" },
 	["Earlier Chats"] = { icon = "history", first = true, words = "past history" },
-	["Home"] = { icon = "house", words = "dashboard" },
 	["Minimize"] = { icon = "minus", words = "window" },
 	["New Chat"] = { icon = "square-pen", first = true },
 	["New Window"] = { icon = "panel-top", first = true },
@@ -112,6 +111,8 @@ local function rest_of(app: any, apps: any, shown: string?): { Entry }
 			})
 		end
 	end
+	-- The header's, in no menu.
+	table.insert(out, { id = "do:Home", label = "Home", tag = "Action", icon = "house", words = "dashboard", pick = { msg = "home" } })
 	for _, page in SETTINGS do
 		if table.find(app.mods, page.mod) then
 			table.insert(out, { id = `settings:{page.mod}`, label = page.label, tag = "Settings", icon = "settings", words = page.words, shortcut = page.shortcut, first = page.first, pick = { settings = page.open or page.mod } })

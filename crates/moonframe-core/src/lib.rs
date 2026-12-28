@@ -120,8 +120,8 @@ pub use {
         ComponentCapture, ComponentReplay, DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview,
         EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView, PROVIDER, PreparedCatalogue, PreparedShell,
         ReadAhead, ReplayJob, ReplayResult, ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot,
-        TOPIC, ViewCause, ViewContext, ViewDiagnostics, ViewSample, ViewWork, Workspace, agent_mod,
-        causal, personal,
+        TOPIC, TabsJob, ViewCause, ViewContext, ViewDiagnostics, ViewSample, ViewWork, WaitingTabs,
+        Workspace, agent_mod, causal, personal,
     },
 };
 

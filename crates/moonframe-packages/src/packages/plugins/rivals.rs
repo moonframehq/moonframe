@@ -74,7 +74,7 @@ pub(super) fn beside(plugins: &[Plugin], id: &str, jobs: &[String]) -> Vec<Rival
             Some(Rival {
                 id: one.id.clone(),
                 title: (meta.title.filter(|text| super::fits(text, super::TITLE)))
-                    .unwrap_or_else(|| title_case(&one.name)),
+                    .unwrap_or_else(|| super::printable(&title_case(&one.name))),
                 job: job.clone(),
             })
         })

@@ -12,11 +12,11 @@ local MENUS: { { title: string, items: { any } } } = {
 	} },
 	{ title = "View", items = {
 		{ label = "Command Palette…", msg = "palette", shortcut = "secondary-k" },
-		{ label = "Home", msg = "home" },
-		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y" },
+		-- The header has their icons: only the keys are kept.
+		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y", hidden = true },
+		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y", hidden = true },
 		{ label = "Agents", msg = { activity = "agents" } },
 		{ label = "Schedules", msg = { activity = "schedules" } },
-		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y" },
 		{ label = "Show Only the Chat", msg = "alone", shortcut = "secondary-\\", checked = { alone = true } },
 	} },
 	{ title = "Window", items = {

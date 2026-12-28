@@ -22,7 +22,12 @@ local function rule(...: any): any
 	return ui.row { height = HIGH, shrink = false, align = "center", style = { gap = 8, padding = { 0, 8 }, background = "secondary" }, ... }
 end
 
-type Look = { narrow: boolean?, size: boolean?, pick: any, selected: any, who: string?, what: string? }
+type Look = { narrow: boolean?, wide: boolean?, size: boolean?, pick: any, selected: any, who: string?, what: string? }
+
+-- How wide the sender's column is.
+local function who(look: Look): number
+	return if look.narrow then 84 elseif look.wide then 160 else 104
+end
 
 local function message(row: any, look: Look, index: number, msg: any): any
 	local on = look.selected == row.id
@@ -42,11 +47,12 @@ local function message(row: any, look: Look, index: number, msg: any): any
 		},
 		cell(8, if pick then "★" elseif row.unread then "•" else "", if on then nil else "accent", "bold"),
 		cell(58, row.date or "", quiet),
-		cell(if look.narrow then 84 else 104, row.from or "", nil, if pick then "bold" else "medium"),
+		cell(who(look), row.from or "", nil, if pick then "bold" else "medium"),
 		ui.row {
 			grow = true,
 			style = { gap = 8, clip = true },
-			ui.row { shrink = look.narrow == true, hug = true, max_width = 420, mono(row.subject or "", nil, if pick then "bold" else nil) },
+			-- All of the subject shows where it fits; the text has what is left.
+			ui.row { shrink = true, hug = true, mono(row.subject or "", nil, if pick then "bold" else nil) },
 			not look.narrow and ui.row { grow = true, mono(row.text or "", quiet) },
 		},
 		cell(8, if row.files then "@" else "", quiet),
@@ -58,7 +64,7 @@ local function columns(look: Look): any
 	return rule(
 		cell(8, ""),
 		cell(58, "DATE", "muted"),
-		cell(if look.narrow then 84 else 104, look.who or "FROM", "muted"),
+		cell(who(look), look.who or "FROM", "muted"),
 		ui.row { grow = true, mono(if look.narrow or look.what then look.what or "SUBJECT" else "SUBJECT / TEXT", "muted") },
 		cell(8, "@", "muted"),
 		look.size and cell(36, "SIZE", "muted", nil, true)

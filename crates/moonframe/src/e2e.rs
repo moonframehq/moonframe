@@ -48,6 +48,7 @@ mod hover_reveal;
 #[cfg(feature = "messaging")]
 mod inbox;
 mod input_caret;
+mod input_drop;
 mod input_marks;
 mod input_placeholders;
 mod inspect_context;
@@ -130,9 +131,15 @@ mod tab_actions;
 mod terminal_links;
 mod text_sizes;
 mod text_sizes_bench;
+mod theme_picker;
 #[cfg(all(unix, feature = "alacritty"))]
 mod typed_command;
+#[cfg(feature = "updates")]
+mod update_pill;
+#[cfg(feature = "updates")]
+mod update_pill_bench;
 mod view_access;
+mod waiting_tabs;
 #[cfg(feature = "messaging")]
 mod window_agent;
 mod window_bar;

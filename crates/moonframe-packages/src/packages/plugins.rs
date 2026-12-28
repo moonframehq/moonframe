@@ -34,8 +34,8 @@ pub(crate) use on::{layers, named, turn};
 pub use {
     bundled::bundled,
     icon::OwnIcon,
-    loaded::{Loaded, Print, Source},
-    managed::{Agreed, Managed, Parts, managed, pick},
+    loaded::{Loaded, Print, Source, Stamp},
+    managed::{Agreed, Managed, Parts, managed, package_asks, pick},
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
 };
@@ -490,7 +490,7 @@ pub fn set_unasked(own: &Path, id: &str, unasked: bool) -> Result<(), String> {
 
 /// [`install_with`], beside whatever is on.
 #[cfg(test)]
-fn install(
+pub(super) fn install(
     own: &Path,
     shipped: &[PathBuf],
     listing: &Listing,

@@ -66,6 +66,8 @@ macro_rules! on_state {
 }
 
 // After `on_state!`, which they use.
+mod drops;
+mod focus;
 pub(crate) mod marks;
 mod scrolling;
 
@@ -210,8 +212,8 @@ pub(crate) struct Wiring {
     pub(crate) blur: Option<Data>,
     pub(crate) keys: Vec<(KeyChord, Data)>,
     pub(crate) capture: Option<Data>,
-    /// Sent with the files or picture pasted into it.
-    pub(crate) paste: Option<Data>,
+    /// Sent with what is pasted as files; whether a long text goes too.
+    pub(crate) paste: Option<(Data, bool)>,
     pub(crate) scrolled: Option<Data>,
     pub(crate) multiline: bool,
     pub(crate) disabled: bool,
@@ -234,7 +236,7 @@ impl Wiring {
             blur: input.blur.clone(),
             keys: input.keys.clone(),
             capture: input.capture.clone(),
-            paste: input.paste.clone(),
+            paste: input.paste.clone().map(|msg| (msg, input.paste_long)),
             scrolled: input.scrolled.clone(),
             multiline: input.multiline,
             disabled: input.disabled,
@@ -555,7 +557,7 @@ impl Inputs {
             .map(|editor| editor.value(cx).to_string())
     }
 
-    #[cfg(all(test, unix, feature = "markdown", feature = "desktop"))]
+    #[cfg(all(test, unix, feature = "markdown"))]
     pub(crate) fn test_field(&self, owner: &str, id: &str) -> Option<Editor> {
         self.drawn(owner, id)
     }
@@ -577,14 +579,6 @@ impl Inputs {
             .fields
             .get(&format!("{owner} {field}"))
             .map(|field| field.window)
-    }
-
-    /// Whether a field has keyboard focus in `window`.
-    pub(crate) fn any_focused(&self, window: &Window, cx: &App) -> bool {
-        // Without the field's text, which a keystroke has no use for.
-        self.0.borrow().fields.values().any(|field| {
-            field.mounted.upgrade().is_some() && field.editor.focus_handle(cx).is_focused(window)
-        })
     }
 
     /// Up or Down in the focused field, stepping through its `history`:
@@ -616,19 +610,6 @@ impl Inputs {
         }));
         editor.select(end..end, cx);
         true
-    }
-
-    /// The field with keyboard focus in `window`, if any.
-    pub(crate) fn focused(&self, window: &Window, cx: &App) -> Option<(Wiring, String)> {
-        let registry = self.0.borrow();
-        registry
-            .fields
-            .values()
-            .find(|field| {
-                field.mounted.upgrade().is_some()
-                    && field.editor.focus_handle(cx).is_focused(window)
-            })
-            .map(|field| (field.wiring.clone(), field.editor.value(cx).to_string()))
     }
 }
 

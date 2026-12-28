@@ -118,3 +118,169 @@ fn a_mod_the_user_overrides_waits_too() {
     assert!(matches!(broken.view(), Some(Node::Text(t)) if t.text == "none0"));
     assert!(broken.error().is_some());
 }
+
+#[test]
+fn a_shown_copy_says_which_tab_its_mod_offers() {
+    let dir = setup();
+    // The shell lays out what the window asks for, as Simple's does.
+    write(
+        dir.path(),
+        "main.luau",
+        r#"return mod {
+            view = function(_, app)
+                local width = "none"
+                for _, kind in app.kinds do
+                    if kind.kind == "mod:window-1" then width = kind.props.width end
+                end
+                return ui.column {
+                    ui.text("asked for " .. tostring(width)),
+                    app.show and ui.mount { app.show, id = "shown" },
+                }
+            end,
+        }"#,
+    );
+    let window = |width: u32| {
+        let tab = format!("return mod {{ tab = {{ props = {{ width = {width} }} }},");
+        write(
+            dir.path(),
+            "mods/window-1/main.luau",
+            &WINDOW.replace("return mod {", &tab),
+        );
+    };
+    let asked = |w: &Workspace, width: &str| {
+        let view = format!("{:?}", w.slot(SHELL).unwrap().view());
+        assert!(view.contains(&format!("asked for {width}")), "{view}");
+    };
+    window(300);
+    let mut w = open(&dir);
+    asked(&w, "none");
+    w.set_host("show", Data::from("window-1"));
+    // In the render that first shows it.
+    asked(&w, "300");
+    assert!(!loaded(&w, "window-1"), "only the shown copy runs");
+    window(400);
+    w.reload();
+    asked(&w, "400");
+    // Kept once another shows, for lists of them and to lay it out at once
+    // when it is back, until its file changes.
+    w.set_host("show", Data::from("window-2"));
+    w.reload();
+    asked(&w, "400");
+    window(500);
+    w.reload();
+    asked(&w, "none");
+}
+
+/// A shell that writes down each kind of tab the window offers.
+const OFFERS: &str = r#"return mod {
+    view = function(_, app)
+        local offers = {}
+        for _, kind in app.kinds do
+            table.insert(offers, `{kind.kind} {kind.title} {kind.icon}`)
+        end
+        return ui.text(table.concat(offers, ", "))
+    end,
+}"#;
+
+fn offered(w: &Workspace) -> String {
+    match w.slot(SHELL).and_then(crate::Slot::view) {
+        Some(Node::Text(offers)) => offers.text.to_string(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_tabs_of_waiting_mods_are_read_without_starting_them() {
+    let dir = setup();
+    let offer = |name: &str, title: &str| {
+        let tab = format!("return mod {{ tab = {{ title = '{title}', icon = 'rocket' }},");
+        let path = format!("mods/{name}/main.luau");
+        write(dir.path(), &path, &WINDOW.replace("return mod {", &tab));
+    };
+    write(dir.path(), "main.luau", OFFERS);
+    offer("window-1", "Factory");
+    write(dir.path(), "mods/window-3/main.luau", "not valid Luau");
+    let mut w = open(&dir);
+    w.take_outbox();
+    assert!(offered(&w).is_empty() && w.tabs_unread());
+    let job = w.tabs_job().unwrap();
+    assert!(!w.tabs_unread() && w.tabs_job().is_none(), "one at a time");
+    assert!(w.show_tabs(job.run()));
+    assert_eq!(offered(&w), "mod:window-1 Factory rocket");
+    assert!(!loaded(&w, "window-1") && w.take_outbox().is_empty());
+    assert!(w.problems().is_empty(), "{:?}", w.problems());
+    // Nothing is read twice, the broken one and those without a tab included.
+    w.reload();
+    assert!(!w.tabs_unread() && w.tabs_job().is_none());
+    assert_eq!(offered(&w), "mod:window-1 Factory rocket");
+    // One that changed while it was read is read again.
+    offer("window-2", "Office");
+    w.reload();
+    let job = w.tabs_job().unwrap();
+    offer("window-2", "Bakery");
+    w.reload();
+    assert!(!w.show_tabs(job.run()), "what was read is old");
+    let job = w.tabs_job().unwrap();
+    assert!(w.show_tabs(job.run()));
+    assert_eq!(
+        offered(&w),
+        "mod:window-2 Bakery rocket, mod:window-1 Factory rocket"
+    );
+}
+
+#[test]
+fn a_waiting_tab_follows_the_words_and_components_it_uses() {
+    let dir = setup();
+    write(dir.path(), "main.luau", OFFERS);
+    let component = |icon: &str| {
+        let text = format!("return component {{ build = function() return '{icon}' end }}");
+        write(dir.path(), "components/badge.luau", &text);
+    };
+    component("rocket");
+    write(dir.path(), "locales/en-US/main.ftl", "title = Factory\n");
+    write(dir.path(), "locales/fr/main.ftl", "title = Usine\n");
+    let tab = "local badge = use 'badge'
+        return mod { tab = { title = ui.t('title'), icon = badge() },";
+    let window = WINDOW.replace("return mod {", tab);
+    write(dir.path(), "mods/window-1/main.luau", &window);
+    let mut w = open(&dir);
+    w.set_languages(&["en-US"]);
+    let job = w.tabs_job().unwrap();
+    // Changed while it was read: read again.
+    w.set_languages(&["fr"]);
+    assert!(!w.show_tabs(job.run()), "what was read is old");
+    let read = |w: &mut Workspace| {
+        let job = w.tabs_job().unwrap();
+        w.show_tabs(job.run())
+    };
+    assert!(read(&mut w));
+    assert_eq!(offered(&w), "mod:window-1 Usine rocket");
+    // A reload that changes nothing reads nothing.
+    w.reload();
+    assert!(!w.tabs_unread());
+    // It stays as it was until it is read again.
+    w.set_languages(&["en-US"]);
+    assert_eq!(offered(&w), "mod:window-1 Usine rocket");
+    assert!(read(&mut w));
+    assert_eq!(offered(&w), "mod:window-1 Factory rocket");
+    write(dir.path(), "locales/en-US/main.ftl", "title = Plant\n");
+    component("star");
+    w.reload();
+    assert!(read(&mut w));
+    assert_eq!(offered(&w), "mod:window-1 Plant star");
+    // One that is shown says so in that very render.
+    w.set_languages(&["fr"]);
+    assert_eq!(offered(&w), "mod:window-1 Plant star");
+    write(
+        dir.path(),
+        "main.luau",
+        &OFFERS.replace(
+            "return ui.text(table.concat(offers, \", \"))",
+            "return ui.column { ui.text(table.concat(offers, \", \")), ui.mount { 'window-1', id = 'shown' } }",
+        ),
+    );
+    w.reload();
+    let view = format!("{:?}", w.slot(SHELL).unwrap().view());
+    assert!(view.contains("Usine star"), "{view}");
+    assert!(!loaded(&w, "window-1") && w.problems().is_empty());
+}

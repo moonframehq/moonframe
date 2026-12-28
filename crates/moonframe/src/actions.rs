@@ -148,15 +148,15 @@ const CTRL_Q_QUITS: &str =
 /// there.
 const CLOSES_MOD_WINDOW: &[&str] = &["escape", "cmd-w"];
 
+/// The menu of the tools for changing the app as it runs.
+const DEVELOPER: &str = "Developer";
+
 /// The menu bar: the app menu (About, the shell's `app` menu's items,
 /// Check for Updates and Beta Releases when the app names its repository,
 /// Quit), the shell's other `menus`, then
-/// View, into which a shell menu called View merges, and the shell's
-/// Window and Help. View's Components… opens the gallery, which lists
-/// every component itself.
-/// Outside Developer Mode only what the app's users need shows: no
-/// Components…, Inspect Element, Reload Modules, Undo and Redo of
-/// changes to the app's files, or Slow Animations.
+/// View, in Developer Mode Developer with the tools for changing the app
+/// ([`developer_tools`]), and the shell's Window and Help. A shell menu
+/// called View or Developer merges into that one.
 pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
     let title = crate::title();
     let mut app_items = vec![
@@ -193,20 +193,13 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
     } else {
         app_items.push(MenuItem::separator());
     }
-    // Outside a release, the starter builds itself as one; an app on the
-    // library bundles with its own `bundle` command.
-    if !crate::release() && !crate::identity().hosted {
-        app_items.extend([
-            MenuItem::action("Build App Bundle", BuildApp),
-            MenuItem::separator(),
-        ]);
-    }
     app_items.push(MenuItem::action(format!("Quit {title}"), Quit));
     let mut app = Menu::new(title.clone()).items(app_items);
     crate::app_menu::join(&mut app, shell);
     let mut bar = vec![app];
     let mut view_items = Vec::new();
     let mut edit_items = Vec::new();
+    let mut developer_items = Vec::new();
     // Window and Help go last, after View, as macOS orders them.
     let mut last = Vec::new();
     for menu in shell
@@ -217,6 +210,8 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         if menu.title == "View" {
             view_items.extend(items);
             view_items.push(MenuItem::separator());
+        } else if menu.title == DEVELOPER {
+            developer_items.extend(items);
         } else if menu.title == crate::edit_menu::TITLE {
             edit_items.extend(items);
         } else if matches!(menu.title.as_str(), "Window" | "Help") {
@@ -240,22 +235,15 @@ pub(crate) fn menus(shell: &[AppMenu]) -> Vec<Menu> {
         MenuItem::action("Themes…", ShowThemes),
         MenuItem::action("Toggle Dark Mode", ToggleTheme),
     ]);
-    if crate::release() {
-        bar.push(Menu::new("View").items(view_items));
-        bar.extend(last);
-        return bar;
-    }
-    view_items.extend([
-        MenuItem::separator(),
-        MenuItem::action("Components…", BrowseComponents),
-        MenuItem::action("Reload Modules", Reload),
-        MenuItem::action("Undo Last Change", UndoChange),
-        MenuItem::action("Redo Change", RedoChange),
-        MenuItem::action("Inspect Element", Inspect),
-        MenuItem::action("Developer Tools", ToggleDevtools),
-        MenuItem::action("Slow Animations", ToggleSlowAnimations).checked(crate::motion::is_slow()),
-    ]);
     bar.push(Menu::new("View").items(view_items));
+    let tools = developer_tools();
+    if !developer_items.is_empty() && !tools.is_empty() {
+        developer_items.push(MenuItem::separator());
+    }
+    developer_items.extend(tools);
+    if !developer_items.is_empty() {
+        bar.push(Menu::new(DEVELOPER).items(developer_items));
+    }
     bar.extend(last);
     bar
 }
@@ -275,10 +263,12 @@ fn settings_label(shell: &[AppMenu]) -> &'static str {
     }
 }
 
-/// A shell menu's items, each sending its id when chosen.
+/// A shell menu's items, each sending its id when chosen: one row for each
+/// entry that is listed.
 pub(crate) fn shell_items(menu: &AppMenu) -> Vec<MenuItem> {
     menu.items
         .iter()
+        .filter(|entry| entry.listed())
         .map(|entry| match entry {
             MenuEntry::Separator => MenuItem::separator(),
             MenuEntry::Item(item) => MenuItem::action(item.label.clone(), MenuSend {
@@ -294,9 +284,9 @@ pub(crate) fn shell_menu(menu: &AppMenu) -> Menu {
     Menu::new(menu.title.clone()).items(shell_items(menu))
 }
 
-/// Developer Mode and, while it is on, the tools for changing the app as it
-/// runs: for a host's bar, which has no View menu of Moonframe's to hold
-/// them. None in a build without them.
+/// The Developer menu of a host's bar: the Developer Mode switch, which
+/// Moonframe's own bar has in its app menu, and [`developer_tools`]. None
+/// in a build without them.
 pub(crate) fn developer_menu() -> Option<Menu> {
     let mut items = Vec::new();
     if cfg!(feature = "studio") {
@@ -304,20 +294,40 @@ pub(crate) fn developer_menu() -> Option<Menu> {
             MenuItem::action("Developer Mode", ToggleDeveloperMode).checked(!crate::release()),
         );
     }
-    if !crate::release() {
+    let tools = developer_tools();
+    if !tools.is_empty() {
+        items.push(MenuItem::separator());
+        items.extend(tools);
+    }
+    (!items.is_empty()).then(|| Menu::new(DEVELOPER).items(items))
+}
+
+/// The tools for changing the app as it runs, the same in every bar; none
+/// outside Developer Mode.
+fn developer_tools() -> Vec<MenuItem> {
+    if crate::release() {
+        return Vec::new();
+    }
+    let mut items = vec![
+        MenuItem::action("Components…", BrowseComponents),
+        MenuItem::action("Inspect Element", Inspect),
+        MenuItem::action("Developer Tools", ToggleDevtools),
+        MenuItem::separator(),
+        MenuItem::action("Reload Modules", Reload),
+        MenuItem::action("Undo Last Change", UndoChange),
+        MenuItem::action("Redo Change", RedoChange),
+        MenuItem::separator(),
+        MenuItem::action("Slow Animations", ToggleSlowAnimations).checked(crate::motion::is_slow()),
+    ];
+    // The starter builds itself as a release; an app on the library bundles
+    // with its own `bundle` command.
+    if !crate::identity().hosted {
         items.extend([
             MenuItem::separator(),
-            MenuItem::action("Components…", BrowseComponents),
-            MenuItem::action("Reload Modules", Reload),
-            MenuItem::action("Undo Last Change", UndoChange),
-            MenuItem::action("Redo Change", RedoChange),
-            MenuItem::action("Inspect Element", Inspect),
-            MenuItem::action("Developer Tools", ToggleDevtools),
-            MenuItem::action("Slow Animations", ToggleSlowAnimations)
-                .checked(crate::motion::is_slow()),
+            MenuItem::action("Build App Bundle", BuildApp),
         ]);
     }
-    (!items.is_empty()).then(|| Menu::new("Developer").items(items))
+    items
 }
 
 /// Binds each shell menu item's `shortcut`, once per key: GPUI keeps
@@ -418,29 +428,22 @@ mod tests {
         action.as_any().is::<BrowseComponents>()
     }
 
+    /// The names of `bar`'s menus.
+    fn titles(bar: &[Menu]) -> Vec<&str> {
+        bar.iter().map(|menu| menu.name.as_ref()).collect()
+    }
+
+    /// One test, as Developer Mode is the whole process's.
     #[test]
-    fn components_is_one_view_item_in_developer_mode_only() {
+    fn the_tools_are_in_a_developer_menu_in_developer_mode_only() {
+        let shell = |title: &str| AppMenu {
+            title: title.to_owned(),
+            items: vec![MenuEntry::Separator],
+        };
         let was = crate::RELEASE.load(Ordering::Relaxed);
 
         crate::RELEASE.store(false, Ordering::Relaxed);
-        let bar = menus(&[]);
-        assert!(bar.iter().all(|menu| menu.name != "Components"));
-        let view: Vec<Menu> = menus(&[])
-            .into_iter()
-            .filter(|menu| menu.name == "View")
-            .collect();
-        assert_eq!(view.len(), 1, "one View menu");
-        let browsing: Vec<String> = actions(&view)
-            .into_iter()
-            .filter(|(_, action)| browses(*action))
-            .map(|(name, _)| name)
-            .collect();
-        let expected: &[&str] = if cfg!(feature = "studio") {
-            &["Components…"]
-        } else {
-            &[]
-        };
-        assert_eq!(browsing, expected);
+        let bar = menus(&[shell("Window")]);
         let everything = actions(&bar);
         assert!(
             everything
@@ -448,17 +451,27 @@ mod tests {
                 .all(|(_, action)| !action.as_any().is::<ShowComponent>()),
             "no menu item opens one component"
         );
-        assert_eq!(
-            everything
+        let browsing = everything.iter().filter(|(_, action)| browses(*action));
+        assert_eq!(browsing.count(), usize::from(cfg!(feature = "studio")));
+        if cfg!(feature = "studio") {
+            assert!(titles(&bar).ends_with(&["View", DEVELOPER, "Window"]));
+            let developer = actions(&bar[bar.len() - 2..bar.len() - 1]);
+            assert!(developer.iter().any(|(_, action)| browses(*action)));
+            // A shell's own Developer menu merges into it.
+            let merged = menus(&[shell(DEVELOPER)]);
+            let count = titles(&merged)
                 .iter()
-                .filter(|(_, action)| browses(*action))
-                .count(),
-            expected.len()
-        );
+                .filter(|title| **title == DEVELOPER)
+                .count();
+            assert_eq!(count, 1);
+        }
 
         crate::RELEASE.store(true, Ordering::Relaxed);
         let bar = menus(&[]);
+        assert!(!titles(&bar).contains(&DEVELOPER));
         assert!(actions(&bar).iter().all(|(_, action)| !browses(*action)));
+        // The shell's own stays.
+        assert!(titles(&menus(&[shell(DEVELOPER)])).contains(&DEVELOPER));
 
         crate::RELEASE.store(was, Ordering::Relaxed);
     }

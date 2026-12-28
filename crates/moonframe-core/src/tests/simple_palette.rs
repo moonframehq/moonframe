@@ -358,6 +358,12 @@ fn every_menu_action_is_offered_and_the_launcher_gets_its_room_back() {
         assert!(words.contains(&label), "{label}: {words:?}");
         tell(&mut ws, "palette".into());
     }
+    // Home is in the header, and no menu.
+    tell(&mut ws, "palette".into());
+    typed(&mut ws, "home");
+    assert_eq!(drawn(&ws).0[0], "Home");
+    run(&mut ws);
+    assert!(ws.slot("shell/simple-home#home").is_some());
     let (_dir, mut ws) = simple(&[]);
     sized(&mut ws, 680, 184);
     ws.take_requests();
