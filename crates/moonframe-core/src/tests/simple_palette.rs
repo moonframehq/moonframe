@@ -258,6 +258,23 @@ fn a_loaded_chat_the_page_lacks_goes_by_its_age() {
     assert_eq!(drawn(&ws).0[0], "Old and running");
 }
 
+/// The saved UIs have a search of their own, so the chats take their place.
+#[test]
+fn a_search_of_the_chats_leaves_the_saved_uis() {
+    let (_dir, mut ws) = with_chats(three());
+    let shelf = "shell/chat-history#list/saved-uis#saved";
+    tell(&mut ws, "show-saved".into());
+    assert!(ws.slot(shelf).is_some());
+    ws.take_outbox();
+    tell(&mut ws, "palette".into());
+    typed(&mut ws, "boiler");
+    say(&mut ws, Data::map([("pick", "words:search".into())]));
+    let search = asked_of_chat(&mut ws, "search");
+    assert_eq!(search[0].get("search"), Some(&"boiler".into()));
+    assert!(ws.slot(shelf).is_none());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
 /// Earlier Chats opened on a search shows nothing of the one before.
 #[test]
 fn a_new_search_starts_with_no_earlier_results() {

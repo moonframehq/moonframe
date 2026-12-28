@@ -45,9 +45,11 @@ local function pick(state: any, picked: any, shell: Shell): Sends
 		sends = select(2, shell.step(state, { start_from = picked.start })) or {}
 		table.insert(sends, { to = "app:grow", msg = shell.room })
 	elseif picked.search then
-		local listed = state.history and not state.shelf
+		local listed = state.history
 		sends = shell.history(state)
 		if listed then
+			-- Saved UIs may show in it, which have a search of their own.
+			table.insert(sends, { to = "chat-history#list", msg = "show-chats" })
 			table.insert(sends, { to = "chat-history#list", msg = { msg = "query", value = picked.search } })
 		else
 			state.words = picked.search

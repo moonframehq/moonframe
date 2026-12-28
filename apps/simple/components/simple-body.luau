@@ -5,7 +5,6 @@ local chat_history = use "chat-history"
 local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local received_chat = use "received-chat"
-local saved_uis = use "saved-uis"
 local simple_chat = use "simple-chat"
 local simple_home = use "simple-home"
 
@@ -83,9 +82,7 @@ return component {
 		local chat, copy, example, seed = props.chat, props.copy, props.example, props.seed
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
-		if state.history and state.shelf then
-			return saved_uis { id = "saved", start = state.start, kinds = app.kinds, width = width }
-		elseif state.history then
+		if state.history then
 			return chat_history {
 				id = "list",
 				history = service and service.history,
@@ -93,6 +90,9 @@ return component {
 				copies = service and service.copies,
 				shown = if chat then chat.chat elseif copy then copy.id else nil,
 				start = state.place,
+				saved = service and service.saved,
+				opens = state.start,
+				width = width,
 				words = state.words,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
