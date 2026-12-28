@@ -14,7 +14,7 @@
 //!   moonframe mcp memories --socket PATH --agent NAME --window NAME
 //!   moonframe mcp msgvault --socket PATH --window NAME
 //!   moonframe mcp plugin --mod NAME --socket PATH [--window NAME --pass-file FILE]
-//!   moonframe mcp ssh --socket PATH --agent NAME --cwd FOLDER
+//!   moonframe mcp ssh --socket PATH
 //!   moonframe mcp scheduler <serve|init|mcp|admin> DIR ...
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
@@ -215,17 +215,12 @@ fn boards(words: &[&str]) -> ExitCode {
 /// Runs the server of the SSH key made for agents, for the chat of one.
 #[cfg(feature = "env")]
 fn ssh(words: &[&str]) -> ExitCode {
-    let ["--socket", socket, "--agent", agent, "--cwd", cwd] = words else {
-        eprintln!("moonframe mcp ssh: takes `--socket PATH --agent NAME --cwd FOLDER`");
+    let ["--socket", socket] = words else {
+        eprintln!("moonframe mcp ssh: takes `--socket PATH`");
         return ExitCode::from(2);
     };
     let (input, output) = (std::io::stdin(), std::io::stdout());
-    match moonframe_env::serve(
-        socket.as_ref(),
-        (agent, cwd.as_ref()),
-        input.lock(),
-        output.lock(),
-    ) {
+    match moonframe_env::serve(socket.as_ref(), input.lock(), output.lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("moonframe mcp ssh: {e}");
@@ -367,7 +362,7 @@ fn at_socket(
 /// executable serving `app`, what the running app's mods offer agents,
 /// `diagrams` into the folder the `diagrams` provider
 /// reads, `edit` through the folder the `edit` provider answers, and
-/// `calendars`, `location`, `memories` and `ssh` where the app has those providers.
+/// `calendars`, `location` and `memories` where the app has those providers.
 #[cfg(any(feature = "acp", feature = "chat"))]
 pub(crate) fn offer() {
     moonframe_providers::mcp::offer(|| {
@@ -422,9 +417,6 @@ pub(crate) fn offer() {
                 "env": [],
             }));
         }
-        // Only in an app that has the `env` provider, and can answer.
-        #[cfg(feature = "env")]
-        servers.extend(moonframe_env::server(&exe));
         servers
     });
     #[cfg(feature = "memories")]
@@ -435,7 +427,13 @@ pub(crate) fn offer() {
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();
         };
-        crate::agent_access::tools::servers(&exe, window)
+        #[allow(unused_mut)]
+        let mut servers = crate::agent_access::tools::servers(&exe, window);
+        // Only in an app that has the `env` provider, and can answer; and for
+        // chats alone, as it answers no agent a mod runs unseen.
+        #[cfg(feature = "env")]
+        servers.extend(moonframe_env::server(&exe));
+        servers
     });
     // Only for the chat that writes a window, which it speaks for.
     moonframe_providers::mcp::offer_windowed(|window, _numbered| {

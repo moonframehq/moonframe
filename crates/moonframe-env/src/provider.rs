@@ -5,10 +5,14 @@
 use {
     crate::{
         SshKey,
-        agents::{Asked, Listens},
+        agents::{Ask, Asker, Listens},
+        chats::{self, Chat},
         forget, given_to,
+        key::{self, Private},
         merge::merge,
-        share, ssh,
+        share,
+        signer::Open,
+        ssh,
         var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv, is_risky},
     },
     moonframe_core::Data,
@@ -19,7 +23,7 @@ use {
         fs::{self, File},
         path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
-        time::{SystemTime, UNIX_EPOCH},
+        time::{Duration, SystemTime, UNIX_EPOCH},
     },
 };
 
@@ -31,7 +35,8 @@ const KEY: &str = "AGENT_SSH_KEY";
 
 /// Most bytes the record takes as the secrets store keeps it, a JSON string
 /// in an object: the store keeps 64 KiB a provider, its name and braces in.
-const MAX_KEPT: usize = 64 * 1024 - 256;
+/// The private halves of the SSH keys are beside it there.
+const MAX_KEPT: usize = 63 * 1024;
 
 /// Tells provider instances apart, so one stopping never takes back what a
 /// newer one shared.
@@ -45,16 +50,24 @@ pub fn native() -> Box<dyn Native> {
 pub(crate) trait Keep: Send {
     fn load(&self) -> Result<Option<SecretString>, String>;
     fn save(&self, record: &SecretString) -> Result<(), String>;
+    /// The private half of an SSH key, by its [`key::name`].
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String>;
+    /// Keeps one, or forgets it. Refused where it would be in a plain file.
+    fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String>;
+    /// Whether all this is in a plain file, as this build has no keyring.
+    fn in_file(&self) -> bool {
+        false
+    }
 }
 
 /// The provider's own secrets.
 struct Secrets(Handle);
 
-impl Keep for Secrets {
-    fn load(&self) -> Result<Option<SecretString>, String> {
+impl Secrets {
+    fn get(&self, name: &str) -> Result<Option<SecretString>, String> {
         let answer = self
             .0
-            .host_call("secrets", "get", &json!({ "name": NAME }).to_string())?;
+            .host_call("secrets", "get", &json!({ "name": name }).to_string())?;
         let answer: Value =
             serde_json::from_str(&answer).map_err(|_| "secrets: no answer".to_owned())?;
         Ok(answer["value"]
@@ -62,11 +75,44 @@ impl Keep for Secrets {
             .map(|text| SecretString::from(text.to_owned())))
     }
 
-    fn save(&self, record: &SecretString) -> Result<(), String> {
-        let args = json!({ "name": NAME, "value": record.expose_secret() });
+    fn set(&self, name: &str, value: &SecretString) -> Result<(), String> {
+        let args = json!({ "name": name, "value": value.expose_secret() });
         self.0
             .host_call("secrets", "set", &args.to_string())
             .map(drop)
+    }
+}
+
+impl Keep for Secrets {
+    fn load(&self) -> Result<Option<SecretString>, String> {
+        self.get(NAME)
+    }
+
+    fn save(&self, record: &SecretString) -> Result<(), String> {
+        self.set(NAME, record)
+    }
+
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        self.get(name)
+    }
+
+    fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+        let Some(private) = private else {
+            let args = json!({ "name": name }).to_string();
+            return self.0.host_call("secrets", "delete", &args).map(drop);
+        };
+        if !self.0.secrets_in_keyring() {
+            // The page says so too, by `in_file`.
+            return Err(
+                "this build of the app has no keyring, and any program could copy the key from a file. A released app keeps it in the Keychain".to_owned(),
+            );
+        }
+        self.set(name, private)
+    }
+
+    fn in_file(&self) -> bool {
+        // Without a folder of its own the app keeps nothing at all.
+        self.0.files_dir().is_some() && !self.0.secrets_in_keyring()
     }
 }
 
@@ -74,13 +120,15 @@ pub(crate) struct Env {
     /// This instance, for [`share`] and [`forget`].
     owner: u64,
     keep: Option<Box<dyn Keep>>,
-    /// Where the SSH keys it makes are.
+    /// Where the public halves of the SSH keys it makes are.
     pub(crate) keys: Option<PathBuf>,
     /// The file that gives one app or profile at a time the turn to change
     /// the record; None when nothing is kept.
     pub(crate) lock: Option<PathBuf>,
     /// Agents that ask for one.
     listens: Option<Listens>,
+    /// The chats that may log in with one now.
+    opens: Vec<Open>,
     pub(crate) vars: Vec<Var>,
     /// The variables as last read or saved: what differs is not saved yet.
     base: Vec<Var>,
@@ -102,6 +150,7 @@ impl Env {
             keys: None,
             lock: None,
             listens: None,
+            opens: Vec::new(),
             vars: Vec::new(),
             base: Vec::new(),
             next: 1,
@@ -234,6 +283,9 @@ impl Env {
         if let Some(error) = &self.unread {
             shown["unread"] = json!(error);
         }
+        if self.keep.as_ref().is_some_and(|keep| keep.in_file()) {
+            shown["in_file"] = json!(true);
+        }
         shown
     }
 
@@ -288,12 +340,13 @@ impl Env {
         }
         if let Some(id) = message["delete"].as_u64() {
             let at = self.vars.iter().position(|var| var.id == id)?;
-            let gone = self.vars.remove(at);
-            self.changed();
-            // Saved or not: a key the user deleted opens nothing any more.
-            if gone.ssh.is_some() {
-                ssh::remove(Path::new(gone.value.expose_secret()));
+            // First: a key the user deleted must log in nowhere any more, so
+            // its row stays until that is so.
+            if let Err(error) = self.forget_key(at) {
+                return Some(json!({ "error": error }));
             }
+            self.vars.remove(at);
+            self.changed();
             return None;
         }
         if let Some(text) = message["import"].as_str() {
@@ -314,9 +367,15 @@ impl Env {
         self.changed();
     }
 
-    /// What an agent is told of the key made for agents ([`agents`]), made
-    /// now if there is none.
-    pub(crate) fn key_for(&mut self, asked: &Asked) -> Result<String, String> {
+    /// What an agent of `chat` is told of the key made for agents, made now
+    /// if there is none; it says it just logged in to `hosts`. `open` lets the
+    /// chat log in with a key, by its public half, and says at which socket.
+    pub(crate) fn key_for(
+        &mut self,
+        chat: &Chat,
+        hosts: &Value,
+        open: impl FnOnce(&mut Self, &str) -> Result<PathBuf, String>,
+    ) -> Result<String, String> {
         let _turn = self.turn()?;
         self.refresh();
         if let Some(unread) = &self.unread {
@@ -324,8 +383,8 @@ impl Env {
                 "the app can't read what it keeps: {unread}. Ask the user to unlock the keyring, then press Try again in Settings, Environment"
             ));
         }
-        let worked = ssh::hosts(&asked.hosts)?;
-        let given = given_to(&self.vars, Some(&asked.cwd), Some(&asked.agent), |vars| {
+        let worked = ssh::hosts(hosts)?;
+        let given = given_to(&self.vars, Some(&chat.cwd), Some(&chat.agent), |vars| {
             vars.iter().find(|var| var.ssh.is_some()).map(|var| var.id)
         });
         let id = match given {
@@ -335,24 +394,102 @@ impl Env {
             },
             None => self.make_key()?,
         };
-        let noted = self.note(id, worked)?;
         let var = self.vars.iter().find(|var| var.id == id);
         let key = var.and_then(|var| Some((var, var.ssh.as_ref()?)));
         let (var, key) = key.ok_or("the key is gone")?;
-        let path = Path::new(var.value.expose_secret());
-        if !path.is_file() {
+        let public = key.public.clone();
+        if self.private(&public)?.is_none() {
             return Err(format!(
-                "the key's file is gone: ask the user to delete {} in Settings, Environment, then ask for it again",
+                "the keyring no longer has the private half of {0}: ask the user to delete {0} in Settings, Environment, then ask for a new one",
                 var.name
             ));
         }
-        let mut told = ssh::told(path, key);
+        let path = PathBuf::from(var.value.expose_secret());
+        if !path.is_file() {
+            fs::write(&path, format!("{public}\n"))
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        let noted = self.note(id, worked)?;
+        let socket = open(self, &public)?;
+        let var = self.vars.iter().find(|var| var.id == id);
+        let key = var.and_then(|var| var.ssh.as_ref());
+        let mut told = ssh::told(&path, key.ok_or("the key is gone")?, &socket);
         if noted {
             told.push_str(
                 "\n\nNoted. The user confirms it in Settings, Environment before later chats are told.",
             );
         }
         Ok(told)
+    }
+
+    /// The private half of the key `public`, from the keyring.
+    fn private(&self, public: &str) -> Result<Option<Private>, String> {
+        let (Some(keep), Some(name)) = (&self.keep, key::name(public)) else {
+            return Ok(None);
+        };
+        let kept = keep.private(&name)?;
+        Ok(kept.and_then(|kept| Private::from_kept(&kept, public)))
+    }
+
+    /// The socket where `chat` logs in with the key `public`, opened now or
+    /// kept open longer.
+    fn open(&mut self, chat: &Chat, public: &str, asker: Asker) -> Result<PathBuf, String> {
+        let had = self
+            .opens
+            .iter_mut()
+            .find(|open| open.pid == chat.pid && open.public == public);
+        if let Some(open) = had {
+            open.used = std::time::Instant::now();
+            return Ok(open.path().to_owned());
+        }
+        // One of a key the chat had before.
+        self.opens.retain(|open| open.pid != chat.pid);
+        let open = Open::start(chat.pid, public, asker)?;
+        let path = open.path().to_owned();
+        self.opens.push(open);
+        Ok(path)
+    }
+
+    /// The signature of `data` that logs `chat` in with the key `public`, if
+    /// the user still gives it that key.
+    pub(crate) fn sign(
+        &mut self,
+        chat: &Chat,
+        public: &str,
+        data: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        let _turn = self.turn()?;
+        self.refresh();
+        if let Some(unread) = &self.unread {
+            return Err(unread.clone());
+        }
+        let given = given_to(&self.vars, Some(&chat.cwd), Some(&chat.agent), |vars| {
+            vars.iter()
+                .filter_map(|var| var.ssh.as_ref())
+                .any(|key| key.public == public)
+        });
+        if !given {
+            return Err("the key is no longer this chat's".to_owned());
+        }
+        let private = self.private(public)?;
+        Ok(private.ok_or("the keyring has no such key")?.sign(data))
+    }
+
+    /// Removes the SSH key of the variable `at`, if it is one, for good.
+    fn forget_key(&mut self, at: usize) -> Result<(), String> {
+        let Some(var) = self.vars.get(at) else {
+            return Ok(());
+        };
+        let Some(ssh) = &var.ssh else {
+            return Ok(());
+        };
+        if let (Some(keep), Some(name)) = (&self.keep, key::name(&ssh.public)) {
+            keep.set_private(&name, None)
+                .map_err(|error| format!("{} is not deleted: {error}", var.name))?;
+        }
+        self.opens.retain(|open| open.public != ssh.public);
+        ssh::remove(Path::new(var.value.expose_secret()));
+        Ok(())
     }
 
     /// Notes that an agent says the key `id` works on `hosts`: whether one is
@@ -386,8 +523,8 @@ impl Env {
         self.commit(before)
     }
 
-    /// Makes an SSH key and the variable that names its file, given
-    /// everywhere, under a name no other has.
+    /// Makes an SSH key and the variable that names its public half's file,
+    /// given everywhere, under a name no other has.
     fn make_key(&mut self) -> Result<u64, String> {
         let name = (1..)
             .map(|count| match count {
@@ -398,7 +535,19 @@ impl Env {
             .ok_or("no name is free")?;
         let (before, unsaved) = (self.vars.clone(), self.unsaved.clone());
         let dir = self.keys.as_ref().ok_or("this app keeps no files")?;
-        let (path, public) = ssh::generate(dir)?;
+        let keep = self.keep.as_ref().ok_or("this app keeps no secrets")?;
+        let private = Private::generate()?;
+        let public = private.public();
+        let kept_as = key::name(&public).ok_or("the new key can't be read")?;
+        keep.set_private(&kept_as, Some(&private.to_kept()))
+            .map_err(|error| format!("no key was made: {error}. Tell the user"))?;
+        let path = match ssh::write_public(dir, &public) {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = keep.set_private(&kept_as, None);
+                return Err(error);
+            },
+        };
         let added = path
             .to_str()
             .ok_or_else(|| "the key's folder has a name that is not text".to_owned())
@@ -429,16 +578,57 @@ impl Env {
         if added.is_err() {
             self.unsaved = unsaved;
             ssh::remove(&path);
+            if let Some(Err(error)) =
+                (self.keep.as_ref()).map(|keep| keep.set_private(&kept_as, None))
+            {
+                tracing::warn!("env: a key no host has stays in the keyring: {error}");
+            }
         }
         added
     }
 
-    /// Answers the agents that asked since.
-    fn answer_agents(&mut self) {
-        while let Some(ask) = self.listens.as_ref().and_then(|on| on.asks.try_recv().ok()) {
+    /// Hears agents through `listens`.
+    #[cfg(all(test, unix))]
+    pub(crate) fn listen(&mut self, listens: Listens) {
+        self.listens = Some(listens);
+    }
+
+    /// Answers the agents, and their logins, that asked since.
+    pub(crate) fn answer_agents(&mut self) {
+        while let Some((asker, ask)) = self
+            .listens
+            .as_ref()
+            .and_then(|on| Some((on.asker.clone(), on.asks.try_recv().ok()?)))
+        {
             // One that stopped waiting has gone.
-            let _ = ask.tell.send(self.key_for(&ask.asked));
+            match ask {
+                Ask::Key { chat, hosts, tell } => {
+                    let told =
+                        self.key_for(&chat, &hosts, |env, public| env.open(&chat, public, asker));
+                    let _ = tell.send(told);
+                },
+                Ask::Sign {
+                    pid,
+                    public,
+                    data,
+                    tell,
+                } => {
+                    let _ = tell.send(self.log_in(pid, &public, &data));
+                },
+            }
         }
+        self.opens.retain(|open| !open.left().is_zero());
+    }
+
+    /// [`sign`](Self::sign), for the chat whose program is `pid`, while it
+    /// runs and may.
+    fn log_in(&mut self, pid: u32, public: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+        let chat = chats::running(pid).ok_or("the chat has ended")?;
+        let signed = self.sign(&chat, public, data)?;
+        let open = self.opens.iter_mut().find(|open| open.pid == pid);
+        // Closed while it asked.
+        open.ok_or("the key is no longer open to this chat")?.used = std::time::Instant::now();
+        Ok(signed)
     }
 
     /// Whether no other variable than `id` has `name` in `scope`.
@@ -626,7 +816,7 @@ impl Native for Env {
         if let Some(error) = &self.unread {
             tracing::warn!("env: {error}");
         }
-        // Without it, a key there is still told of.
+        // Without it, no agent is told of a key either.
         match Listens::start(host) {
             Ok(listens) => self.listens = Some(listens),
             Err(error) => tracing::info!("env: agents can't ask for an SSH key: {error}"),
@@ -637,8 +827,13 @@ impl Native for Env {
         Ok(())
     }
 
+    /// Only to close what a chat no longer uses.
     fn needs_tick(&self) -> bool {
-        false
+        !self.opens.is_empty()
+    }
+
+    fn next_tick(&self) -> Option<Duration> {
+        self.opens.iter().map(Open::left).min()
     }
 
     fn tick(&mut self, host: &Handle) {

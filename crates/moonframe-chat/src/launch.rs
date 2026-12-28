@@ -87,7 +87,7 @@ impl Chats {
                     state.chat(&id).is_none() || (scripted && state.detached)
                 };
                 let servers =
-                    moonframe_providers::mcp::for_window(window.as_deref(), &agent, &cwd, numbered);
+                    moonframe_providers::mcp::for_window(window.as_deref(), &agent, numbered);
                 #[cfg(unix)]
                 let servers = {
                     let mut servers = servers;

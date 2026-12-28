@@ -1,23 +1,22 @@
 //! An SSH key made for the agents, so they reach the user's hosts without a
-//! key of the user's own: a variable whose value is the private key's path
-//! (`AGENT_SSH_KEY`), with its public half and the hosts it works on. The app
+//! key of the user's own: a variable whose value is the path of its public
+//! half (`AGENT_SSH_KEY`), with that half and the hosts it works on. The app
 //! makes it when an agent first asks. Scoped as any variable; a new chat it
 //! is given to is told of it, by [`words`].
 //!
-//! The private key is a file only the user can open, as `ssh -i` needs one:
-//! it never goes through a mod, nor into the record. It has no passphrase,
-//! which an agent could not type.
+//! The private half is in the system's keyring, never in a file nor in this
+//! record ([`key`](crate::key)). The app logs in with it for a chat that
+//! asked, for a while ([`signer`](crate::signer)).
 
 use {
     crate::Var,
     serde_json::{Value, json},
-    std::path::Path,
 };
 
 #[cfg(feature = "provider")]
 use std::{
-    path::PathBuf,
-    process::{Command, Stdio},
+    io::Write as _,
+    path::{Path, PathBuf},
 };
 
 /// Most hosts a key names.
@@ -154,46 +153,29 @@ fn check_host(host: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// How to connect, whichever key it is.
-const CONNECT: &str = "Connect with `ssh -i KEY_PATH -o IdentitiesOnly=yes -o BatchMode=yes HOST`; `scp`, `rsync -e` and `GIT_SSH_COMMAND` take the same options. If ssh does not know the host's own key, ask the user before accepting it.";
-
-/// The user's keys stay theirs, and the agents' private one where it is.
-const CARE: &str = "Never print, copy or send the private key, and do not use the user's own keys instead unless they ask you to.";
-
 /// What a new chat is told while there is no key.
 pub(crate) const NONE_YET: &str = "# SSH to the user's hosts\n\
      When a task needs one of the user's hosts, call the `ssh_key` tool (moonframe-ssh), if \
      you have it: the app makes an SSH key for agents, and says how to use it. Do not make one yourself, nor use the \
      user's own keys unless they ask you to.";
 
-/// What an agent given `vars` is told of the keys among them; none without
-/// one whose file is there. `asks` says it has the `ssh_key` tool.
-pub(crate) fn words(vars: &[(&str, &Path, &SshKey)], asks: bool) -> Option<String> {
-    let told: Vec<String> = vars
+/// What an agent given `keys` is told; none without one. It has the `ssh_key`
+/// tool, without which no key is of use.
+pub(crate) fn words(keys: &[(&str, &SshKey)]) -> Option<String> {
+    let told: Vec<String> = keys
         .iter()
-        .filter(|(_, path, _)| path.is_file())
-        .map(|(name, path, key)| {
-            format!(
-                "- `{name}`, the private key at `{}`. {}",
-                path.display(),
-                known(key)
-            )
-        })
+        .map(|(name, key)| format!("- `{name}`. {}", known(key)))
         .collect();
     if told.is_empty() {
         return None;
     }
-    let tool = if asks {
-        " The `ssh_key` tool (moonframe-ssh), if you have it, gives its public half for the user \
-         to add to a host that refuses it; call it with `hosts` once a login to another one works."
-    } else {
-        ""
-    };
     Some(format!(
         "# SSH to the user's hosts\n\
-         When a task needs one of them, use the SSH key the app made for agents:\n\
+         The app has an SSH key for agents:\n\
          {}\n\
-         {CONNECT} {CARE}{tool}",
+         When a task needs one of the user's hosts, call the `ssh_key` tool (moonframe-ssh), if \
+         you have it, which says how to log in with it. Do not use the user's own keys instead \
+         unless they ask you to.",
         told.join("\n")
     ))
 }
@@ -205,72 +187,66 @@ fn known(key: &SshKey) -> String {
     format!("Known to work on: {}.", key.hosts.join(", "))
 }
 
-/// What the `ssh_key` tool says of the key at `path`.
+/// What the `ssh_key` tool says of `key`, whose public half is at `path`,
+/// while the app signs at `socket`.
+///
+/// The options keep the user's own `ssh` settings from passing the socket on
+/// to a host (`ForwardAgent`), or from leaving a connection open that any
+/// program could use (`ControlPath`).
 #[cfg(feature = "provider")]
-pub(crate) fn told(path: &Path, key: &SshKey) -> String {
-    let public = public_of(path);
-    let public = public.to_string_lossy().replace('\'', "'\\''");
+pub(crate) fn told(path: &Path, key: &SshKey, socket: &Path) -> String {
+    let (public, socket) = (quoted(path), quoted(socket));
     format!(
-        "Private key: {}\nPublic key: {}\n{}\n\n{CONNECT} {CARE}\n\n\
+        "Public key: {}\n{}\n\n\
+         Connect with `ssh -i {public} -o IdentityAgent={socket} -o IdentitiesOnly=yes -o \
+         ForwardAgent=no -o ControlPath=none -o BatchMode=yes HOST`; `scp`, `rsync -e` and \
+         `GIT_SSH_COMMAND` take the same options. Never forward the agent to a host. If ssh does \
+         not know the host's own key, ask the user before accepting it. The app signs these \
+         logins, only for what this chat runs, until it has not been used for 10 minutes: if ssh \
+         then can't reach the agent, call this tool again. Do not use the user's own keys instead \
+         unless they ask you to.\n\n\
          A host that refuses it does not have its public half yet. Show the user the public key to \
          add to `~/.ssh/authorized_keys` there, or this command to run themselves, which adds it \
-         with their own login: `ssh-copy-id -f -i '{public}' HOST`. Then wait for them. Once a \
+         with their own login: `ssh-copy-id -f -i {public} HOST`. Then wait for them. Once a \
          login works, call this tool with that host in `hosts`.",
-        path.display(),
         key.public,
         known(key)
     )
 }
 
-/// Makes a key in `dir`, which is closed to others: its private half's path,
-/// and its public line. Runs `ssh-keygen`, so never on the window's thread.
+/// `path` as one word of a shell's.
 #[cfg(feature = "provider")]
-pub(crate) fn generate(dir: &Path) -> Result<(PathBuf, String), String> {
-    private_dir(dir).map_err(|error| format!("no folder for the key: {error}"))?;
-    let path = (1..=1000)
-        .map(|count| match count {
-            1 => dir.join("agent_ed25519"),
-            _ => dir.join(format!("agent_ed25519_{count}")),
-        })
-        .find(|path| !path.exists() && !public_of(path).exists())
-        .ok_or_else(|| "too many keys are kept; delete some first".to_owned())?;
-    let made = Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-        .arg(&path)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("ssh-keygen can't run, is OpenSSH installed? {error}"))?;
-    if !made.status.success() {
-        remove(&path);
-        let why = String::from_utf8_lossy(&made.stderr);
-        return Err(format!("ssh-keygen made no key: {}", why.trim()));
-    }
-    match named(&path) {
-        Ok(line) => Ok((path, line)),
-        Err(error) => {
-            remove(&path);
-            Err(format!("the new key can't be read: {error}"))
-        },
-    }
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 
-/// Reads the public line, and says in it whose it is: `ssh-keygen` names it
-/// `me@laptop`, as it does a key of the user's own, and a host's
-/// `authorized_keys` should tell the two apart.
+/// Writes the public half in `dir`, which `ssh` picks the key by: its path.
 #[cfg(feature = "provider")]
-fn named(path: &Path) -> std::io::Result<String> {
-    let public = public_of(path);
-    let line = std::fs::read_to_string(&public)?;
-    let mut parts = line.trim().splitn(3, ' ');
-    let (Some(kind), Some(key)) = (parts.next(), parts.next()) else {
-        return Err(std::io::Error::other("it has no public line"));
-    };
-    let line = format!("{kind} {key} agents-of-{}", parts.next().unwrap_or("me"));
-    std::fs::write(&public, format!("{line}\n"))?;
-    Ok(line)
+pub(crate) fn write_public(dir: &Path, public: &str) -> Result<PathBuf, String> {
+    let failed = |error: std::io::Error| format!("no file for the public key: {error}");
+    private_dir(dir).map_err(failed)?;
+    for count in 1..=1000 {
+        let path = match count {
+            1 => dir.join("agent_ed25519.pub"),
+            _ => dir.join(format!("agent_ed25519_{count}.pub")),
+        };
+        let made = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&path);
+        match made {
+            Ok(mut file) => {
+                return writeln!(file, "{public}").map(|()| path).map_err(failed);
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {},
+            Err(error) => return Err(failed(error)),
+        }
+    }
+    Err("too many keys are kept; delete some first".to_owned())
 }
 
-/// Forgets the key at `path`, both halves.
+/// Removes the files of the key at `path`: its public half, and the private
+/// one an early build kept beside it.
 #[cfg(feature = "provider")]
 pub(crate) fn remove(path: &Path) {
     for file in [path.to_owned(), public_of(path)] {
@@ -299,12 +275,8 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// The keys among `vars`, as [`words`] takes them.
-pub(crate) fn keys<'a>(vars: &[&'a Var]) -> Vec<(&'a str, &'a Path, &'a SshKey)> {
-    use secrecy::ExposeSecret as _;
+pub(crate) fn keys<'a>(vars: &[&'a Var]) -> Vec<(&'a str, &'a SshKey)> {
     vars.iter()
-        .filter_map(|var| {
-            let key = var.ssh.as_ref()?;
-            Some((var.name.as_str(), Path::new(var.value.expose_secret()), key))
-        })
+        .filter_map(|var| Some((var.name.as_str(), var.ssh.as_ref()?)))
         .collect()
 }

@@ -16,18 +16,29 @@ workspace = true
 # `secrets` capability and lets the Settings page edit them. Without it, a
 # launch only reads what a provider of this build published.
 provider = [
+  "dep:base64",
+  "dep:ed25519-dalek",
+  "dep:getrandom",
   "dep:moonframe-core",
   "dep:moonframe-packages",
   "dep:moonframe-providers",
-  "dep:serde",
+  "dep:nix",
+  "dep:sysinfo",
   "dep:tracing",
 ]
 
 [dependencies]
+base64               = { optional = true, workspace = true }
+ed25519-dalek        = { optional = true, workspace = true }
+getrandom            = { optional = true, workspace = true }
 moonframe-core       = { optional = true, workspace = true }
 moonframe-packages   = { optional = true, workspace = true }
 moonframe-providers  = { features = ["secrets"], optional = true, workspace = true }
 secrecy.workspace    = true
-serde                = { optional = true, workspace = true }
 serde_json.workspace = true
+sysinfo              = { optional = true, workspace = true }
 tracing              = { optional = true, workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# Which program connected to a socket.
+nix = { features = ["socket"], optional = true, workspace = true }

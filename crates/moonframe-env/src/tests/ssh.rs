@@ -1,9 +1,8 @@
-//! The SSH keys made for agents. They run the system's `ssh-keygen`.
+//! The SSH keys made for agents, as the user and agents see them.
 use {
     crate::{
-        SERVER, Scope, Shared, SshKey, Var,
-        agents::{self, Asked},
-        closest,
+        SERVER, Scope, Shared, SshKey, Var, agents,
+        chats::Chat,
         merge::merge,
         provider::{Env, Keep},
         ssh, words_of,
@@ -11,6 +10,7 @@ use {
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
     std::{
+        collections::HashMap,
         path::{Path, PathBuf},
         sync::{
             Arc, Mutex,
@@ -20,14 +20,19 @@ use {
 };
 
 /// A provider whose keys go to a folder of the test's own.
-struct Fixture {
-    env: Env,
-    root: PathBuf,
+pub(super) struct Fixture {
+    pub env: Env,
+    pub root: PathBuf,
+    /// What its keyring keeps, unless the test gave it another.
+    pub record: Record,
 }
 
 impl Fixture {
-    fn new(name: &str) -> Self {
-        Self::kept(name, None)
+    pub fn new(name: &str) -> Self {
+        let record = Record::default();
+        let mut own = Self::kept(name, Some(Box::new(record.clone())));
+        own.record = record;
+        own
     }
 
     fn kept(name: &str, keep: Option<Box<dyn Keep>>) -> Self {
@@ -36,19 +41,18 @@ impl Fixture {
         let _ = std::fs::remove_dir_all(&root);
         let mut env = Env::new(keep);
         env.keys = Some(root.join("ssh"));
-        Self { env, root }
+        let record = Record::default();
+        Self { env, root, record }
     }
 
     /// What `agent` hears as it asks, having logged in to `hosts`.
-    fn ask(&mut self, agent: &str, hosts: &[&str]) -> Result<String, String> {
-        self.env.key_for(&Asked {
-            agent: agent.to_owned(),
-            cwd: std::env::temp_dir(),
-            hosts: json!(hosts),
+    pub fn ask(&mut self, agent: &str, hosts: &[&str]) -> Result<String, String> {
+        self.env.key_for(&chat(agent), &json!(hosts), |_, _| {
+            Ok(PathBuf::from("/run/key.sock"))
         })
     }
 
-    fn save(&mut self, save: Value) -> Value {
+    pub fn save(&mut self, save: Value) -> Value {
         self.env.manage(&json!({ "save": save })).unwrap()
     }
 
@@ -63,7 +67,15 @@ impl Drop for Fixture {
     }
 }
 
-fn key(var: &Var) -> &SshKey {
+pub(super) fn chat(agent: &str) -> Chat {
+    Chat {
+        pid: std::process::id(),
+        agent: agent.to_owned(),
+        cwd: std::env::temp_dir(),
+    }
+}
+
+pub(super) fn key(var: &Var) -> &SshKey {
     var.ssh.as_ref().unwrap()
 }
 
@@ -78,23 +90,48 @@ fn the_first_to_ask_has_a_key_made_and_later_ones_are_told_of_it() {
     assert!(key(&var).public.contains(" agents-of-"));
     assert!(told.contains(&key(&var).public) && told.contains(&path.display().to_string()));
     assert_eq!(own.ask("codex", &[]).unwrap(), told);
-    assert_eq!((own.env.vars.len(), own.files()), (1, 2));
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&path), 0o600);
-        assert_eq!(mode(path.parent().unwrap()), 0o700);
-    }
-    // Neither agents nor mods are given the private half itself.
-    let shown = own.env.snapshot().to_string();
-    for line in std::fs::read_to_string(&path).unwrap().lines() {
-        assert!(!shown.contains(line) && !told.contains(line));
+    // Only the public half is a file.
+    assert_eq!((own.env.vars.len(), own.files()), (1, 1));
+    let file = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(file.trim_end(), key(&var).public);
+    // The private one is in the keyring, and nowhere else.
+    let private = own.record.privates();
+    let [private] = &private[..] else {
+        panic!("one private half");
+    };
+    let record = own.record.load().unwrap().unwrap();
+    let given = crate::pair(&var).1;
+    for seen in [
+        &own.env.snapshot().to_string(),
+        &told,
+        &file,
+        &given,
+        record.expose_secret(),
+    ] {
+        assert!(!seen.contains(private.as_str()));
     }
     // It comes back as it was, and goes with its variable.
     assert_eq!(Var::from_kept(&var.to_kept()).unwrap().ssh, var.ssh);
     own.env.manage(&json!({ "delete": var.id }));
     assert_eq!(own.files(), 0);
+    assert!(own.record.privates().is_empty());
+}
+
+/// Its row stays, to be deleted again, while the key could still log in.
+#[test]
+fn a_key_the_keyring_does_not_let_go_of_keeps_its_row() {
+    let refuses = Arc::new(AtomicBool::new(false));
+    let keep = Refuses(Record::default(), Arc::clone(&refuses));
+    let mut own = Fixture::kept("undeleted", Some(Box::new(keep)));
+    own.ask("claude", &[]).unwrap();
+    let id = own.env.vars[0].id;
+    refuses.store(true, Ordering::Relaxed);
+    let answer = own.env.manage(&json!({ "delete": id })).unwrap();
+    assert!(answer["error"].as_str().unwrap().contains("not deleted"));
+    assert_eq!(own.env.vars.len(), 1);
+    refuses.store(false, Ordering::Relaxed);
+    assert_eq!(own.env.manage(&json!({ "delete": id })), None);
+    assert!(own.env.vars.is_empty());
 }
 
 #[test]
@@ -179,20 +216,13 @@ fn a_key_the_user_gave_to_some_is_not_told_to_others_nor_made_twice() {
     assert!(key(&own.env.vars[0]).waiting.is_empty());
     assert_eq!(own.env.vars.len(), 1);
 
-    let told = |vars: &[Var], agent: &str| {
-        let same = |path: &Path| Some(path.to_owned());
-        ssh::words(
-            &ssh::keys(&closest(vars, None, Some(agent), None, &same)),
-            true,
-        )
-    };
+    // Its public half's file is only a copy; its private half is not.
     let path = own.env.vars[0].value.expose_secret().to_owned();
-    assert!(told(&own.env.vars, "codex").unwrap().contains(&path));
-    assert_eq!(told(&own.env.vars, "claude"), None);
-    // One whose file is gone would only fail.
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(told(&own.env.vars, "codex"), None);
-    assert!(own.ask("codex", &[]).unwrap_err().contains("gone"));
+    assert!(own.ask("codex", &[]).is_ok());
+    assert!(Path::new(&path).is_file());
+    own.record.1.lock().unwrap().clear();
+    assert!(own.ask("codex", &[]).unwrap_err().contains("no longer has"));
 }
 
 #[test]
@@ -216,7 +246,7 @@ fn a_change_keeps_the_key_and_a_variable_of_its_name_stays_the_users() {
         .manage(&json!({ "import": "DEPLOY_KEY=x" }))
         .unwrap();
     assert_eq!(answer["imported"], 0);
-    assert_eq!(own.files(), 2);
+    assert_eq!(own.files(), 1);
 }
 
 #[test]
@@ -226,38 +256,101 @@ fn the_tool_names_what_its_list_holds() {
 }
 
 /// A keyring that refuses what it is given while it is set.
-struct Refuses(Arc<AtomicBool>);
+struct Refuses(Record, Arc<AtomicBool>);
 
 impl Keep for Refuses {
     fn load(&self) -> Result<Option<SecretString>, String> {
-        Ok(None)
+        self.0.load()
     }
 
-    fn save(&self, _: &SecretString) -> Result<(), String> {
-        if self.0.load(Ordering::Relaxed) {
+    fn save(&self, record: &SecretString) -> Result<(), String> {
+        if self.1.load(Ordering::Relaxed) {
             return Err("the keyring refused".to_owned());
         }
-        Ok(())
+        self.0.save(record)
+    }
+
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        self.0.private(name)
+    }
+
+    /// It still takes a new one: the record, saved next, is refused.
+    fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+        if private.is_none()
+            && self.1.load(Ordering::Relaxed)
+            && !self.0.0.lock().unwrap().is_none()
+        {
+            return Err("the keyring refused".to_owned());
+        }
+        self.0.set_private(name, private)
     }
 }
 
 #[test]
 fn a_key_that_cannot_be_saved_is_never_told_of_nor_left_behind() {
     let refuses = Arc::new(AtomicBool::new(true));
-    let mut own = Fixture::kept("unsaved", Some(Box::new(Refuses(Arc::clone(&refuses)))));
+    let record = Record::default();
+    let keep = Refuses(record.clone(), Arc::clone(&refuses));
+    let mut own = Fixture::kept("unsaved", Some(Box::new(keep)));
     let refused = own.ask("claude", &["web1"]).unwrap_err();
     assert!(refused.contains("the keyring refused") && !refused.contains("ssh-ed25519"));
     assert_eq!((own.env.vars.len(), own.files()), (0, 0));
+    assert!(record.privates().is_empty());
     // Nothing is left to save.
     assert!(own.env.snapshot().get("unsaved").is_none());
     refuses.store(false, Ordering::Relaxed);
     assert!(own.ask("claude", &["web1"]).is_ok());
-    assert_eq!((own.env.vars.len(), own.files()), (1, 2));
+    assert_eq!((own.env.vars.len(), own.files()), (1, 1));
+}
+
+/// A build with no keyring: it refuses a key, as the app's own store does.
+struct Plain(Record);
+
+impl Keep for Plain {
+    fn load(&self) -> Result<Option<SecretString>, String> {
+        self.0.load()
+    }
+
+    fn save(&self, record: &SecretString) -> Result<(), String> {
+        self.0.save(record)
+    }
+
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        self.0.private(name)
+    }
+
+    fn set_private(&self, _: &str, _: Option<&SecretString>) -> Result<(), String> {
+        Err("this build has no keyring".to_owned())
+    }
+
+    fn in_file(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_build_with_no_keyring_makes_no_key_and_says_so() {
+    let mut own = Fixture::kept("plain", Some(Box::new(Plain(Record::default()))));
+    assert!(own.ask("claude", &[]).unwrap_err().contains("no keyring"));
+    assert_eq!((own.env.vars.len(), own.files()), (0, 0));
+    assert_eq!(own.env.snapshot()["in_file"], true);
+    let kept = Fixture::new("in-keyring");
+    assert!(kept.env.snapshot().get("in_file").is_none());
 }
 
 /// One record, as two profiles of an app share.
 #[derive(Clone, Default)]
-struct Record(Arc<Mutex<Option<String>>>);
+pub(super) struct Record(
+    Arc<Mutex<Option<String>>>,
+    Arc<Mutex<HashMap<String, String>>>,
+);
+
+impl Record {
+    /// The private halves in it.
+    fn privates(&self) -> Vec<String> {
+        self.1.lock().unwrap().values().cloned().collect()
+    }
+}
 
 impl Keep for Record {
     fn load(&self) -> Result<Option<SecretString>, String> {
@@ -266,6 +359,20 @@ impl Keep for Record {
 
     fn save(&self, record: &SecretString) -> Result<(), String> {
         *self.0.lock().unwrap() = Some(record.expose_secret().to_owned());
+        Ok(())
+    }
+
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        let privates = self.1.lock().unwrap();
+        Ok(privates.get(name).cloned().map(SecretString::from))
+    }
+
+    fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+        let mut privates = self.1.lock().unwrap();
+        match private {
+            Some(private) => privates.insert(name.to_owned(), private.expose_secret().to_owned()),
+            None => privates.remove(name),
+        };
         Ok(())
     }
 }
@@ -283,6 +390,14 @@ impl Keep for Slow {
 
     fn save(&self, record: &SecretString) -> Result<(), String> {
         self.0.save(record)
+    }
+
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        self.0.private(name)
+    }
+
+    fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+        self.0.set_private(name, private)
     }
 }
 
@@ -309,7 +424,7 @@ fn two_profiles_that_ask_at_once_get_one_key() {
     third.save(json!({ "name": "PLAIN", "value": "1", "scope": {} }));
     let [(one, told), (two, also)] = asks.map(|ask| ask.join().unwrap());
     assert_eq!(told, also);
-    assert_eq!(one.files() + two.files(), 2);
+    assert_eq!(one.files() + two.files(), 1);
     third.env.load();
     let kept = &third.env.vars;
     assert_eq!(kept.iter().filter(|var| var.ssh.is_some()).count(), 1);
@@ -376,53 +491,12 @@ fn a_new_chat_hears_of_the_tool_only_where_it_may_have_it() {
     assert!(words(&own, true).unwrap().contains(SERVER));
     assert_eq!(words(&own, false), None);
     own.ask("claude", &[]).unwrap();
-    assert!(words(&own, true).unwrap().contains(SERVER));
-    let told = words(&own, false).unwrap();
-    assert!(told.contains("agent_ed25519") && !told.contains("ssh_key`"));
+    assert!(words(&own, true).unwrap().contains("AGENT_SSH_KEY"));
+    assert_eq!(words(&own, false), None);
     // Nothing of a key given only to others.
     let scope = json!({ "kind": "agents", "agents": ["claude"] });
     own.save(json!({ "id": own.env.vars[0].id, "name": "AGENT_SSH_KEY", "scope": scope }));
     assert_eq!(words(&own, true), None);
-}
-
-/// From the server an agent starts, over the socket, to the provider.
-#[cfg(unix)]
-#[test]
-fn an_agent_is_answered_through_its_server() {
-    use {crate::agents::Listens, moonframe_core::Data, moonframe_providers::Handle};
-
-    let mut own = Fixture::new("server");
-    std::fs::create_dir_all(&own.root).unwrap();
-    let host = Handle::new("env", &own.root, Data::Nil, Arc::new(|_| {}));
-    let listens = Listens::start(&host).unwrap();
-    let socket = agents::address(&own.root, None);
-    let cwd = own.root.clone();
-    let agent = std::thread::spawn(move || {
-        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "ssh_key", "arguments": { "hosts": ["web1"] } } });
-        let mut output = Vec::new();
-        agents::serve(
-            &socket,
-            ("codex", &cwd),
-            format!("{call}\n").as_bytes(),
-            &mut output,
-        )
-        .unwrap();
-        String::from_utf8(output).unwrap()
-    });
-    let ask = listens
-        .asks
-        .recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
-    assert_eq!(
-        (ask.asked.agent.as_str(), &ask.asked.cwd),
-        ("codex", &own.root)
-    );
-    ask.tell.send(own.env.key_for(&ask.asked)).unwrap();
-    let told = agent.join().unwrap();
-    assert!(
-        told.contains("ssh-ed25519") && told.contains("Noted."),
-        "{told}"
-    );
 }
 
 /// A shared record one profile can't save to for a while.
@@ -438,6 +512,14 @@ impl Keep for Stuck {
             return Err("the keyring refused".to_owned());
         }
         self.0.save(record)
+    }
+
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        self.0.private(name)
+    }
+
+    fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+        self.0.set_private(name, private)
     }
 }
 

@@ -66,6 +66,14 @@ impl Access {
         }
     }
 
+    #[cfg(feature = "secrets")]
+    pub(super) fn secrets_in_keyring(&self) -> bool {
+        self.secrets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .in_keyring()
+    }
+
     pub(super) fn detach(&self) {
         self.dispatch.alive.store(false, Ordering::Release);
         self.host.detach_instance(self.dispatch.epoch);

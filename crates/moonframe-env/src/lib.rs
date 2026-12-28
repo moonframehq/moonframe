@@ -41,28 +41,41 @@
 //! - `{ retry = true }`: saves again what `unsaved` says was not.
 //!
 //! Agents have one tool of their own ([`agents`]): it makes them an SSH key
-//! ([`ssh`]), kept as the variable that names its file. `save` changes that
+//! ([`ssh`]), kept as the variable that names its public half's file. The
+//! private half never leaves the keyring but to sign a chat's logins, in the
+//! app. `save` changes that
 //! one's name, `hosts` or scope, and deleting it deletes the key. A host an
 //! agent notes is `waiting` until `{ host = { id, name, keep } }` confirms or
 //! dismisses it.
 //!
 //! `app.env = { vars = { { id, name, secret, shown, scope, refused?,
 //! ssh? = { public, hosts, waiting, path } } },
-//! unsaved?, unread? }`.
+//! unsaved?, unread?, in_file? }`: `in_file` where the build has no keyring,
+//! as a macOS development build: the secrets are in a private file, and no SSH
+//! key is made.
 
 // keep-sorted start
 #[cfg(feature = "provider")]
 mod agents;
+mod chats;
+#[cfg(feature = "provider")]
+#[cfg_attr(not(unix), allow(dead_code))]
+mod key;
 #[cfg(feature = "provider")]
 mod merge;
 #[cfg(feature = "provider")]
 mod provider;
+#[cfg(feature = "provider")]
+mod signer;
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
 mod ssh;
 // Without the provider, a launch only picks among what one shared: reading,
 // writing and checking a record is the provider's.
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
 mod var;
+#[cfg(feature = "provider")]
+#[cfg_attr(not(unix), allow(dead_code))]
+mod wire;
 // keep-sorted end
 
 #[cfg(feature = "provider")]
@@ -71,6 +84,7 @@ pub use {
     provider::native,
 };
 pub use {
+    chats::{Chat, offer_chats},
     ssh::SshKey,
     var::{Scope, Var},
 };
@@ -191,17 +205,20 @@ pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, Strin
 /// What `agent`, in a new chat in `cwd`, is told of the SSH key made for
 /// agents, or of how to get one; nothing of one the user gave only to others.
 /// `tool` says the chat may have been given [`SERVER`], without which it is
-/// told of no tool. Waits as [`for_launch`] does.
+/// told of no key. Waits as [`for_launch`] does.
 pub fn words(cwd: &Path, agent: &str, tool: bool) -> Option<String> {
     words_of(&read_vars(), cwd, agent, tool && agents_ask())
 }
 
 fn words_of(vars: &[Var], cwd: &Path, agent: &str, asks: bool) -> Option<String> {
+    if !asks {
+        return None;
+    }
     let told = given_to(vars, Some(cwd), Some(agent), |vars| {
-        ssh::words(&ssh::keys(vars), asks)
+        ssh::words(&ssh::keys(vars))
     });
     let made = vars.iter().any(|var| var.ssh.is_some());
-    told.or_else(|| (asks && !made).then(|| ssh::NONE_YET.to_owned()))
+    told.or_else(|| (!made).then(|| ssh::NONE_YET.to_owned()))
 }
 
 /// Whether agents can ask for an SSH key now ([`agents`]).

@@ -8,6 +8,7 @@ local checkbox = use "checkbox"
 local chips = use "chips"
 local icon_button = use "icon-button"
 local menu = use "menu"
+local notice = use "notice"
 local pill = use "pill"
 local segmented = use "segmented"
 
@@ -231,7 +232,7 @@ local function editor(state: State, props: Props): any
 		draft.kind == "folder" and ui.input { id = "env-folder", value = draft.folder, placeholder = "~/code/project", mono = true, change = { field = "folder" } },
 		draft.kind == "agents" and chips { chips = agents, selected = selected, event = "agent" },
 		ui.text {
-			if draft.ssh then "Only chats it is given to are told of it, but it is a file with no passphrase: any program you run can read it. On the hosts, give it a user that can do only what agents should."
+			if draft.ssh then "The private half stays in the system's keyring. Simple logs in with it only for chats it is given to, once one asks, until 10 minutes pass unused. On the hosts, give it a user that can do only what agents should."
 			elseif draft.kind == "agents" then "Only those agents' chats get it. Terminals never do."
 			elseif draft.kind == "folder" then "Terminals and agents started in that folder or under it get it."
 			else "Every terminal and agent Simple starts gets it, and anything they run can read it.",
@@ -396,7 +397,7 @@ return component {
 			vars = {
 				{ id = 1, name = "GITHUB_TOKEN", secret = true, shown = "••••••••Q7aF", scope = { kind = "everywhere" } },
 				{ id = 2, name = "OPENAI_API_KEY", secret = true, shown = "••••••••x2Lm", scope = { kind = "agents", agents = { "codex" } } },
-				{ id = 4, name = "AGENT_SSH_KEY", secret = false, shown = "/home/me/.local/state/simple/agent_ed25519", scope = { kind = "agents", agents = { "claude" } }, ssh = { public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample agents-of-me@laptop", hosts = { "deploy@web1", "db" }, waiting = {}, path = "/home/me/.local/state/simple/agent_ed25519" } },
+				{ id = 4, name = "AGENT_SSH_KEY", secret = false, shown = "/home/me/.local/state/simple/agent_ed25519.pub", scope = { kind = "agents", agents = { "claude" } }, ssh = { public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample agents-of-me@laptop", hosts = { "deploy@web1", "db" }, waiting = {}, path = "/home/me/.local/state/simple/agent_ed25519.pub" } },
 				{ id = 3, name = "RUST_LOG", secret = false, shown = "moonframe=debug", scope = { kind = "folder", folder = "~/code/moonframe" } },
 			},
 		},
@@ -472,7 +473,7 @@ return component {
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.delete then
-			state.menu = nil
+			state.menu, state.problem = nil, nil
 			if state.open == msg.delete then
 				state.open, state.draft, state.problem = nil, nil, nil
 				typed.value = ""
@@ -563,7 +564,13 @@ return component {
 		end
 		return ui.column {
 			gap = "normal",
-			ui.text { "Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. Secrets stay in the Keychain; a change reaches what starts next.", size = "small", tone = "muted", wrap = true },
+			ui.text { `Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. {if env.in_file then "A" else "Secrets stay in the Keychain; a"} change reaches what starts next.`, size = "small", tone = "muted", wrap = true },
+			env.in_file and notice {
+				id = "in-file",
+				tone = "warning",
+				title = "This development build can't use the Keychain",
+				text = "Secrets you add here are kept in a file that any program you run can read. Agents can't get an SSH key, as it could be copied to log in to your hosts. Use a released version of Simple for both.",
+			},
 			trouble and ui.row {
 				gap = "small",
 				align = "center",
@@ -584,6 +591,7 @@ return component {
 				ui.button { "Import .env", icon = "file-down", small = true, variant = "ghost", msg = "show-import" },
 			},
 			state.importing and importer(state),
+			state.problem and not state.draft and not state.importing and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
 			state.told and ui.text { state.told, size = "small", tone = "muted", wrap = true },
 			not (empty and state.importing) and ui.column { gap = "none", table.unpack(rows) },
 			idle and ui.row {

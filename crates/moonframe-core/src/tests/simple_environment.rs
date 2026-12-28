@@ -218,6 +218,20 @@ fn edit_in_a_rows_menu_never_closes_its_editor() {
 }
 
 #[test]
+fn a_build_with_no_keychain_says_where_secrets_are() {
+    let (_dir, mut ws) = page();
+    let shown = lines(&ws);
+    assert!(shown.contains("Secrets stay in the Keychain") && !shown.contains("development build"));
+    // Also before anything was added.
+    let env = [("vars", Data::List(Vec::new())), ("in_file", true.into())];
+    ws.set_host("env", Data::map(env));
+    let shown = lines(&ws);
+    assert!(shown.contains("This development build can't use the Keychain"));
+    assert!(shown.contains("Agents can't get an SSH key"));
+    assert!(!shown.contains("stay in the Keychain"));
+}
+
+#[test]
 fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
     let (_dir, mut ws) = page();
     assert!(!lines(&ws).contains("SSH"));
