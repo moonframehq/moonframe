@@ -39,6 +39,11 @@ whose agent is signed out offers the same sign-in over its message box.
   With Sheprd installed, the sessions on the computers it is connected to are
   there too, and **Computers** gathers them by where they ran; those can't be
   carried on here.
+  Search (Cmd-F) looks in titles and projects, then in what was said: the map
+  keeps what it finds bright, the arrows go through the list and Return
+  carries one on. Click one to see where it was said. **Search Older Chats**
+  goes on past the days shown. What was said on other computers, or in
+  Simple's own chats, is not searched there: those are found by title.
   On a Mac, the share button saves what Play shows as an .mp4 to post, with or
   without the names in it: sped up to fit in 15 seconds when it is longer, and
   made while you go on.

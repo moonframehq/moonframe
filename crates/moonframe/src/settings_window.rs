@@ -225,7 +225,7 @@ impl SettingsWindow {
             Page::Add => {
                 self.hide_plugins(cx);
                 self.focus.focus(window, cx);
-                self.connections.update(cx, ConnectionsPage::enter);
+                self.connections.update(cx, ConnectionsPage::enter_add);
                 if self.adds(cx) {
                     self.enter(ADD.into(), window, cx);
                 }

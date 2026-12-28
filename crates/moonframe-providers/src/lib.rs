@@ -74,6 +74,7 @@ mod http_access;
 mod installed;
 mod json;
 mod kept;
+mod kept_files;
 pub mod latest;
 pub mod lines;
 mod manifest;
@@ -130,6 +131,7 @@ pub use {
     file_access::{FileAccess, FileGrants},
     http_access::{HTTP, HttpAccess, HttpGrants, host_name},
     json::{MAX_ENTRIES, from_json, to_json},
+    kept_files::kept_files,
     manifest::{Capability, Kind, Manifest, PREBUILT, Publish, Restart, Start},
     mods::{Components, Mods, owner},
     native::{Handle, Native, Natives, Origin},

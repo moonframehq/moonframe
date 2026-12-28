@@ -1,14 +1,13 @@
--- A whole conversation with a coding agent (Claude, Codex, OpenCode, pi,
--- Gemini…) run through Sheprd's sheprd-acp by the `chat` provider: the
--- transcript with folded tool runs and thoughts, handoffs between agents,
--- what the agent is doing and for how long, its sub-agents and shells
--- (each stoppable), its permission questions and questions with choices,
--- the prompts queued behind the running turn (steered in, sent now or
--- taken back), Stop and Resume, the pull requests it worked on, pickers
--- for the agent (switched mid-conversation), mode, model, effort and any
--- other setting, auto-accept (all of them also before the first prompt),
--- what the agent suggests sending next, with Auto, and a composer that
--- grows with its lines, sends on Enter, recalls earlier prompts with Up, completes `/` commands, runs `!` ones and takes pasted or dropped files.
+-- A whole conversation with a coding agent (Claude, Codex, OpenCode, pi, Gemini…) run
+-- through Sheprd's sheprd-acp by the `chat` provider: the transcript with folded tool runs
+-- and thoughts, handoffs between agents, what the agent is doing and for how long, its
+-- sub-agents and shells (each stoppable), its permission questions and questions with
+-- choices, the prompts queued behind the running turn (steered in, sent now or taken back),
+-- Stop and Resume, the pull requests it worked on, pickers for the agent (switched
+-- mid-conversation), mode, model, effort and more, auto-accept (all of them also before the
+-- first prompt), what the agent suggests sending next, with Auto, and a composer that grows
+-- with its lines, sends on Enter, recalls earlier prompts with Up, completes `/` commands,
+-- runs `!` ones and takes pasted or dropped files.
 --
 -- It draws one chat of `app.chat` from the view the provider prepares, so it
 -- parses nothing itself. The mod must be in providers/chat's `starters`.
@@ -97,6 +96,7 @@ local chat_box = use "chat-box"
 local chat_commands: any = use "chat-commands" {}
 local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
+local chat_drops: any = use "chat-drops" {}
 local chat_earlier: any = use "chat-earlier" {}
 local chat_empty = use "chat-empty"
 local chat_files = use "chat-files"
@@ -475,8 +475,9 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		change = "draft",
 		submit = "send",
 		paste = "paste",
-		-- Past ten files it types into the field, not lost.
-		paste_long = #state.files < 10,
+		paste_long = #state.files < chat_drops.MOST, -- else it is typed, not lost
+		drop = "drop-in", -- in the text; beside it, `drop` below
+		marks = chat_drops.marks(state.draft, state.files),
 		keys = keys,
 		focus = true,
 		grow = true,
@@ -591,6 +592,7 @@ return component {
 		[".agent-chat"] = { gap = 0 },
 		[".agent-chat-transcript"] = { padding = { 16, 20, 31, 20 }, gap = 14 },
 		[".agent-chat-file"] = { background = "muted", radius = 6, padding = { 2, 8 } },
+		["text-mark"] = { background = "accent/20" },
 		[".agent-chat-bottom"] = { padding = { 0, 16, 14, 16 }, gap = 8 },
 		[".agent-chat-composer"] = { background = "background", border = true, border_color = "border", radius = 14, padding = { 8, 10 }, shadow = "0 2px 8px #0000000d" },
 		[".agent-chat-field"] = { background = "#00000000", border = "none", shadow = "none", padding = { 4, 2 } },
@@ -683,15 +685,13 @@ end
 				local saving = (state.saving or 0) + (if msg.saving then 1 else -1)
 				state.saving = if saving > 0 then saving else nil
 			end
-			for _, path in msg.files or msg.paths or {} do
-				if #state.files < 10 or msg.long then
-					table.insert(state.files, path)
-				end
-			end
+			chat_drops.add(state.files, msg.files or msg.paths, msg.long)
+		elseif kind == "drop-in" then
+			sends = { chat_drops.dropped(state.files, msg, "prompt") }
 		elseif kind == "attach" then
 			table.insert(sends, { to = "app:pick", msg = { kind = "open", multiple = true, prompt = "Add", reply = { drop = true } } })
 		elseif type(msg) == "table" and msg.unfile then
-			table.remove(state.files, msg.unfile)
+			state.draft = chat_drops.remove(state.files, msg.unfile, state.draft)
 		elseif type(msg) == "table" and msg.suggest and not state.saving then
 			-- Gone at once, so a second click sends nothing.
 			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
