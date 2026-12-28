@@ -15,13 +15,14 @@ workspace = true
 default = ["updates"]
 sealed  = []
 # Network release checks and installation, independent of package metadata.
-updates = ["dep:ureq"]
+updates = ["dep:flate2", "dep:ureq"]
 # A bundle prebuilds its Wasm providers only when the app it bundles can
 # run them: set by `moonframe/wasm`.
 wasm = []
 
 [dependencies]
 base64.workspace              = true
+flate2                        = { optional = true, workspace = true }
 moonframe-core.workspace      = true
 moonframe-providers.workspace = true
 roxmltree.workspace           = true

@@ -1,4 +1,4 @@
-//! **Build App Bundle** in the app menu (outside a release): builds the app
+//! **Build App Bundle** in the Developer menu: builds the app
 //! this window runs as a standalone release bundle, as `just bundle-app`
 //! does, with `scripts/bundle-app.sh` from the source checkout the app runs
 //! from, then shows it in Finder. A profile builds its own app; the starter

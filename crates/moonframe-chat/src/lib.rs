@@ -46,6 +46,9 @@
 //!   with it. `context`, a frame the app puts before the prompt (what the
 //!   user is looking at), reaches the agent and is left out of the view.
 //!   A prompt to a chat still starting waits for it to attach.
+//! - A `prompt` of `!<command>` with `typed = true`, in an app with
+//!   `[settings] runs = true`, runs it in the chat's folder, not through the
+//!   agent (see `bang`).
 //! - `{ cancel = chat }`, `{ answer = chat, permission, option }`,
 //!   `{ mode = "<id>", chat }`, `{ setting = "<id>", value, chat }` (a
 //!   choice's id, or a boolean), `{ unqueue = "<queued id>", chat }`,
@@ -122,6 +125,7 @@
 // keep-sorted start
 mod asks;
 mod auto;
+mod bang;
 mod bar;
 mod caller;
 mod commands;
@@ -233,6 +237,8 @@ pub(crate) struct Chat {
     pub(crate) favorite: bool,
     /// What the history has of it.
     pub(crate) past: history::Past,
+    /// The commands the user ran in it (`bang`).
+    pub(crate) ran: bang::Runs,
 }
 
 impl Chat {
@@ -263,6 +269,7 @@ impl Chat {
             closing: false,
             favorite: false,
             past: history::Past::default(),
+            ran: bang::Runs::default(),
         }
     }
 }
@@ -290,6 +297,8 @@ pub(crate) struct State {
     /// converted once as it changes rather than at every publish.
     pub(crate) offers: Vec<offers::Offer>,
     pub(crate) controls: Data,
+    /// The slash commands each agent offered as it last ran.
+    pub(crate) commands: offers::Commands,
     /// Installing an agent, and signing in to one.
     pub(crate) setup: setup::Setup,
     pub(crate) shown: shown::Shown,
@@ -443,6 +452,8 @@ pub struct Chats {
     list_only: Vec<Value>,
     /// Chats start asking when no mode was picked (`asks`).
     asks: bool,
+    /// The user may run commands in a chat (`runs`, see `bang`).
+    runs: bool,
     /// A chat that ended while the app was closed resumes as it shows.
     wakes: bool,
     /// The folders agents are looked for in.
@@ -500,6 +511,7 @@ impl Native for Chats {
         (self.program, self.missing) = (found.program, found.missing);
         let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
         (self.raw, self.asks, self.wakes) = (on("raw"), on("asks"), on("wakes"));
+        self.runs = on("runs");
         lock(&self.state).builds = on("builds");
         lock(&self.state).suggests = settings.get("suggests") != Some(&Value::Bool(false));
         self.cwd = match settings.get("cwd").and_then(Value::as_str) {
@@ -759,6 +771,9 @@ impl Chats {
                 message,
             ),
             "look_host" => self.look_host(message),
+            "prompt" if self.runs && bang::typed(message).is_some() => {
+                self.shell(host, owner, message)
+            },
             "tools" => self.set_tools(host, (from, owner), message),
             "start" => self.start_chat(host, owner, message).map(Some),
             "warm" => {
@@ -806,18 +821,7 @@ impl Chats {
             },
             _ => {
                 let id = commands::chat_of(action, message).unwrap_or_default();
-                // A prompt without a context of its own takes its start's.
-                let own = match action {
-                    "prompt" => commands::context_of(message),
-                    _ => Ok(None),
-                };
-                let context = own.map(|own| {
-                    let context = own.or_else(|| self.start_context(owner, id));
-                    match action {
-                        "prompt" => self.with_words(id, context),
-                        _ => context,
-                    }
-                });
+                let (context, ran) = self.prompt_context(action, message, owner, id);
                 let command = context.and_then(|context| {
                     // The fixture keys are the words submitted in the composer.
                     let frame = context.as_deref().filter(|_| {
@@ -830,7 +834,9 @@ impl Chats {
                 match command {
                     Ok(command) => {
                         let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
-                        self.command(from, id, command, reply, action)
+                        let sent = self.command(from, id, command, reply, action);
+                        self.runs_told(id, sent.is_ok(), ran);
+                        sent
                     },
                     Err(error) => Err(error),
                 }
@@ -914,7 +920,10 @@ fn send_command(
         .filter(|chat| chat.owner == owner(from))
         .ok_or_else(|| "no such chat".to_owned())?;
     let command_id = CommandId::random();
-    let prompts = matches!(command, Command::Prompt { .. });
+    let prompts = matches!(
+        &command,
+        Command::Prompt { text, .. } if !bang::is_slash_command(text)
+    );
     let uploads = chat.uploads(&command);
     match chat.writer.as_mut() {
         Some(writer) if !uploads && !waits && chat.held.is_empty() => {

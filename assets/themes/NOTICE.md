@@ -1,9 +1,10 @@
 # Bundled Theme Attribution
 
-The Ghostty theme files in `assets/themes/` are unmodified copies from
+`collection.txt` holds the colors of every Ghostty theme in
 iTerm2-Color-Schemes (https://github.com/mbadolato/iTerm2-Color-Schemes),
-directory `ghostty/`, revision `c379d7a31af861838a017468b03120c8970eaa00`.
-`crates/moonframe/src/themes.rs` compiles them in as built-in themes. The collection is
+directory `ghostty/`, revision `c379d7a31af861838a017468b03120c8970eaa00`,
+under their upstream names, packed by `scripts/pack-themes.py`.
+`crates/moonframe/src/themes/collection.rs` compiles it in. The collection is
 MIT-licensed; the copyright for each individual theme belongs to its author.
 
 ```text

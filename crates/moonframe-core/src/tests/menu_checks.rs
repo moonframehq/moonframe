@@ -79,3 +79,22 @@ fn a_menu_check_must_name_values() {
         workspace.problems()
     );
 }
+
+#[test]
+fn a_hidden_menu_item_needs_a_shortcut() {
+    let problems = |item: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let source = format!(
+            r#"return mod {{
+              menus = {{ {{ title = "View", items = {{ {item} }} }} }},
+              view = function() return ui.text "shell" end,
+            }}"#
+        );
+        write(dir.path(), "main.luau", &source);
+        format!("{:?}", Workspace::open(dir.path(), false).problems())
+    };
+    let keyed = r#"{ label = "Find", msg = "find", shortcut = "secondary-y", hidden = true }"#;
+    assert_eq!(problems(keyed), "[]");
+    let bare = r#"{ label = "Find", msg = "find", hidden = true }"#;
+    assert!(problems(bare).contains("needs a `shortcut`"));
+}

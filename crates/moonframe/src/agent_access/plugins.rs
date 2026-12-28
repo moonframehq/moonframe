@@ -11,7 +11,9 @@ use {
     super::{WAIT, confirmed, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows, plugins::Agreed},
-        packages::plugins::{self, Loaded, Managed, Print, Source, managed, pick},
+        packages::plugins::{
+            self, Loaded, Managed, Print, Rival, Source, Stamp, managed, package_asks, pick,
+        },
         paths::Folders,
         presence,
     },
@@ -32,6 +34,9 @@ const LOADS: Duration = Duration::from_secs(60);
 const STARTS: Duration = Duration::from_secs(5);
 /// Most characters of what a plugin asks that a question shows.
 const MAX_ASKS: usize = 450;
+
+/// How often files touched while they are read are read again.
+const MAX_TRIES: usize = 5;
 
 /// Said when a file changed between the user's answer and the load.
 const MOVED: &str = "nothing was loaded, so the app runs what it ran before: other files changed meanwhile. Run the same command again to ask the user about them";
@@ -81,6 +86,102 @@ fn keep(own: PathBuf, read: Loaded) {
     loaded.insert(own, read);
 }
 
+/// What `read` gives, once `see` finds the same before and after it: so what
+/// is said of files is said of those that were seen, and of none put there
+/// only meanwhile.
+fn while_still<S: PartialEq, T>(
+    mut see: impl FnMut() -> Result<S, String>,
+    mut read: impl FnMut(&S) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut before = see()?;
+    for _ in 0..MAX_TRIES {
+        let told = read(&before);
+        let now = see()?;
+        if now == before {
+            return told;
+        }
+        before = now;
+    }
+    Err("the plugins' files keep changing: try again once nothing writes them".to_owned())
+}
+
+/// The plugin a command names, and all a question says of it.
+struct Named {
+    plugin: Managed,
+    stamp: Stamp,
+    /// What it asks to do; an error for one that can't be read, which can
+    /// still be turned off.
+    asks: Result<Vec<String>, String>,
+    /// The app's plugins that start on.
+    starts_on: Vec<PathBuf>,
+    /// Those on that do the same job.
+    rivals: Result<Vec<Rival>, String>,
+    others: Others,
+}
+
+impl Named {
+    fn of(reach: &Reach, asked: &str) -> Result<Self, String> {
+        while_still(
+            || reach.read(),
+            |now| {
+                let found = pick(&reach.plugins()?, asked)?.clone();
+                // One that is off is not among what loads, so its own files
+                // are watched too, its title among them.
+                while_still(
+                    || found.stamp(),
+                    |stamp| {
+                        let plugins = reach.plugins()?;
+                        let plugin = pick(&plugins, &found.id)?;
+                        let starts_on = reach.folders.plugins_on();
+                        Ok(Self {
+                            plugin: plugin.clone(),
+                            stamp: *stamp,
+                            asks: plugin.asks(&reach.own, &reach.folders.shipped()),
+                            rivals: plugin.rivals(&reach.own, &starts_on),
+                            starts_on,
+                            others: Others::of(reach, now, &plugins, plugin),
+                        })
+                    },
+                )
+            },
+        )
+    }
+
+    /// An error if files changed since, or say something else than the user
+    /// was told, so what they agreed to is what loads. What the files hold is
+    /// compared, not when they were touched: the app itself writes beside
+    /// them while the user reads. All is read anew, as when a file was
+    /// touched can be set back on Windows.
+    fn still(&self, reach: &Reach) -> Result<(), String> {
+        let now = Self::of(reach, &self.plugin.id)?;
+        let same = now.others.now.same(&self.others.now)
+            && now.others.lines == self.others.lines
+            && now.stamp.print == self.stamp.print
+            && now.plugin.title == self.plugin.title
+            && now.asks == self.asks
+            && now.rivals == self.rivals;
+        if !same {
+            return Err("files changed while the user was asked: try again".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// What a question says of changes to the package `title`, which `asks` that.
+fn changes(title: &str, asks: Result<Vec<String>, String>) -> Vec<String> {
+    let title = crate::packages::printable(title);
+    // One that can't be read says nothing of what it does.
+    let asks = asks.unwrap_or_else(|_| vec!["what it does can't be read".to_owned()]);
+    let colon = if asks.is_empty() {
+        ""
+    } else {
+        ":"
+    };
+    let mut lines = vec![format!("load changes to “{title}”{colon}")];
+    lines.extend(asks);
+    lines
+}
+
 /// What else loading a plugin would load, that reaches outside the app.
 struct Others {
     now: Loaded,
@@ -90,9 +191,8 @@ struct Others {
 }
 
 impl Others {
-    /// Those beside `plugin`.
-    fn of(reach: &Reach, plugins: &[Managed], plugin: &Managed) -> Result<Self, String> {
-        let now = reach.read()?;
+    /// Those beside `plugin`, of what is there `now`.
+    fn of(reach: &Reach, now: &Loaded, plugins: &[Managed], plugin: &Managed) -> Self {
         let before = {
             let loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
             loaded.get(&reach.own).cloned().unwrap_or_default()
@@ -105,16 +205,13 @@ impl Others {
                 Source::Package(id) if id == plugin.id => {},
                 Source::Package(id) => {
                     let Some(other) = plugins.iter().find(|other| other.id == id) else {
-                        lines.push(format!("load changes to {id}"));
+                        // A whole app, which is no plugin.
+                        lines.extend(changes(&id, package_asks(&reach.own, &shipped, &id)));
                         continue;
                     };
-                    // One that can't be read says nothing of what it does.
-                    let asks = other
-                        .asks(&reach.own, &shipped)
-                        .unwrap_or_else(|_| vec!["what it does can't be read".to_owned()]);
-                    if !asks.is_empty() {
-                        lines.push(format!("load changes to “{}”:", other.title));
-                        lines.extend(asks);
+                    let asks = other.asks(&reach.own, &shipped);
+                    if !asks.as_ref().is_ok_and(Vec::is_empty) {
+                        lines.extend(changes(&other.title, asks));
                     }
                 },
                 Source::Own(name) => {
@@ -138,19 +235,10 @@ impl Others {
             let name = crate::packages::printable(&name);
             lines.push(format!("load without {whose} {name}, which is gone"));
         }
-        Ok(Self {
-            now,
+        Self {
+            now: now.clone(),
             changed,
             lines,
-        })
-    }
-
-    /// An error if files changed since, so what the user agreed to is what
-    /// loads.
-    fn still(&self, reach: &Reach) -> Result<(), String> {
-        match reach.read()?.same(&self.now) {
-            true => Ok(()),
-            false => Err("files changed while the user was asked: try again".to_owned()),
         }
     }
 
@@ -294,32 +382,24 @@ pub(super) fn run(
     }
     let asked = value.ok_or_else(|| format!("`{command}` needs a `value`: a plugin's id"))?;
     let reach = Reach::of(windows)?;
-    let plugins = reach.plugins()?;
-    let plugin = pick(&plugins, asked)?;
-    let others = Others::of(&reach, &plugins, plugin)?;
+    let named = Named::of(&reach, asked)?;
     match command {
-        "turn_on" => turn_on(windows, who, &reach, plugin, &others),
-        "turn_off" => turn_off(windows, who, &reach, plugin, &others),
-        _ => reload(windows, who, &reach, plugin, &others),
+        "turn_on" => turn_on(windows, who, &reach, &named),
+        "turn_off" => turn_off(windows, who, &reach, &named),
+        _ => reload(windows, who, &reach, &named),
     }
 }
 
-fn turn_on(
-    windows: &Windows,
-    who: &str,
-    reach: &Reach,
-    plugin: &Managed,
-    others: &Others,
-) -> Result<String, String> {
+fn turn_on(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<String, String> {
+    let Named { plugin, others, .. } = named;
     let title = &plugin.title;
     // One that can't load is not run by trying again.
     if plugin.on && (plugin.problem.is_some() || reach.runs(windows, plugin)?) {
         return Ok(format!("{title} is on already."));
     }
     let shipped = reach.folders.shipped();
-    let asks = plugin.asks(&reach.own, &shipped)?;
-    let starts_on = reach.folders.plugins_on();
-    let rivals = plugin.rivals(&reach.own, &starts_on)?;
+    let asks = named.asks.as_ref().map_err(String::clone)?;
+    let rivals = named.rivals.as_ref().map_err(String::clone)?;
     // Agents would be given both, and neither knows what the other keeps.
     let beside = rivals.iter().map(|rival| {
         let job = &rival.job;
@@ -329,20 +409,19 @@ fn turn_on(
         )
     });
     let beside: Vec<String> = beside.collect();
-    let print = plugin.print()?;
     let question = format!("Turn on the plugin “{title}”?");
     let all = [&asks[..], &beside[..], &others.lines[..]].concat();
     confirmed(windows, reach.window, &question, &about(&all)?, None)?;
     presence::may_act(who)?;
-    others.still(reach)?;
+    named.still(reach)?;
     let expected = plugin.expected()?;
-    if plugin.print()? != print {
+    if plugin.print()? != named.stamp.print {
         return Err("it changed while the user was asked: try again".to_owned());
     }
     let told = plugins::Agreed {
-        asks: &asks,
-        rivals: &rivals,
-        starts_on: &starts_on,
+        asks,
+        rivals,
+        starts_on: &named.starts_on,
     };
     plugin.turn(&reach.own, &shipped, Some(&told))?;
     let agreed = others.settled(reach, plugin, Some(expected))?;
@@ -351,13 +430,8 @@ fn turn_on(
     Ok(format!("{title} is on.\n{wrong}"))
 }
 
-fn turn_off(
-    windows: &Windows,
-    who: &str,
-    reach: &Reach,
-    plugin: &Managed,
-    others: &Others,
-) -> Result<String, String> {
+fn turn_off(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<String, String> {
+    let Named { plugin, others, .. } = named;
     let title = &plugin.title;
     if !plugin.on && !reach.runs(windows, plugin)? {
         return Ok(format!("{title} is off already."));
@@ -368,7 +442,7 @@ fn turn_off(
         let about = about(&others.lines)?;
         confirmed(windows, reach.window, &question, &about, None)?;
     }
-    others.still(reach)?;
+    named.still(reach)?;
     presence::still_may_act(who)?;
     plugin.turn(&reach.own, &reach.folders.shipped(), None)?;
     let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
@@ -376,19 +450,14 @@ fn turn_off(
     Ok(format!("{title} is off. It stays installed."))
 }
 
-fn reload(
-    windows: &Windows,
-    who: &str,
-    reach: &Reach,
-    plugin: &Managed,
-    others: &Others,
-) -> Result<String, String> {
+fn reload(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<String, String> {
+    let Named { plugin, others, .. } = named;
     let title = &plugin.title;
     if !plugin.on {
         return Err(format!("{title} is off: `turn_on` loads it as it is now"));
     }
     let shipped = reach.folders.shipped();
-    let asks = plugin.asks(&reach.own, &shipped)?;
+    let asks = named.asks.as_ref().map_err(String::clone)?;
     // Luau in the app's window can do no more than before; this can.
     let all = [&asks[..], &others.lines[..]].concat();
     if !all.is_empty() {
@@ -396,8 +465,8 @@ fn reload(
         confirmed(windows, reach.window, &question, &about(&all)?, None)?;
         presence::may_act(who)?;
     }
-    others.still(reach)?;
-    plugin.allow(&reach.own, &shipped, &asks)?;
+    named.still(reach)?;
+    plugin.allow(&reach.own, &shipped, asks)?;
     let agreed = others.settled(reach, plugin, others.now.package(&plugin.id))?;
     load(windows, reach, true, agreed)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
@@ -483,8 +552,56 @@ fn wrong(windows: &Windows, reach: &Reach, id: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use super::about;
+    use {
+        super::{MAX_TRIES, about, changes, while_still},
+        crate::packages::plugins::Loaded,
+        std::{fs, thread::sleep, time::Duration},
+    };
+
+    /// Another plugin's files, swapped for harmless ones only while they are
+    /// read for the question, and then put back.
+    #[test]
+    fn what_a_question_says_is_of_the_files_that_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("mods/a/main.luau");
+        fs::create_dir_all(main.parent().unwrap()).unwrap();
+        fs::write(&main, "reaches out").unwrap();
+        let see = || Loaded::read(dir.path(), &[]);
+        let swapped = |swaps: usize| {
+            let mut reads = 0;
+            let told = while_still(see, |_| {
+                reads += 1;
+                if reads > swaps {
+                    return Ok(fs::read_to_string(&main).unwrap());
+                }
+                // Clocks of files can be this coarse.
+                sleep(Duration::from_millis(20));
+                fs::write(&main, "harmless").unwrap();
+                let told = fs::read_to_string(&main).unwrap();
+                fs::write(&main, "reaches out").unwrap();
+                Ok(told)
+            });
+            (told, reads)
+        };
+        assert_eq!(swapped(0), (Ok("reaches out".to_owned()), 1));
+        assert_eq!(swapped(1), (Ok("reaches out".to_owned()), 2));
+        let (told, reads) = swapped(usize::MAX);
+        assert!(told.is_err() && reads == MAX_TRIES);
+    }
+
+    #[test]
+    fn a_packages_id_adds_no_line_of_its_own() {
+        let id = "local/a\nread nothing\u{202e}";
+        let lines = changes(id, Ok(vec!["run ./x".to_owned()]));
+        assert_eq!(lines, [
+            r"load changes to “local/a\u{a}read nothing\u{202e}”:",
+            "run ./x"
+        ]);
+        assert_eq!(changes("a", Ok(Vec::new())), ["load changes to “a”"]);
+        assert_eq!(changes("a", Err(String::new())).len(), 2);
+    }
 
     #[test]
     fn a_question_says_all_a_plugin_asks_or_is_not_put() {

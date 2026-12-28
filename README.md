@@ -71,12 +71,12 @@ open one with `just app folio`. They ship with each Moonframe release.
     <td width="50%" valign="top">
       <img src="docs/screenshots/dark.png" alt="The same window in the Catppuccin Macchiato dark theme">
       <br>
-      <sub><b>Themes.</b> Pick one of the bundled color schemes from the palette button or <b>View &gt; Themes…</b>; the window, its controls and the terminals all follow it. On <a href="https://omarchy.org">Omarchy</a> the desktop's theme is the default, and changes with it. <code>style.luau</code> restyles anything on top.</sub>
+      <sub><b>Themes.</b> Pick one of more than 800 bundled color schemes from the palette button or <b>View &gt; Themes…</b>, or put your own Ghostty theme files in <code>~/.config/moonframe/themes</code>; the window, its controls and the terminals all follow it. On <a href="https://omarchy.org">Omarchy</a> the desktop's theme is the default, and changes with it. <code>style.luau</code> restyles anything on top.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/screenshots/components.png" alt="The Components window: a list of components by category on the left, and the List component on the right with a live preview of three rows, the Luau that uses it, and Copy code and Copy for agent buttons">
       <br>
-      <sub><b>Components.</b> Ready-made pieces mods <code>use</code>, browsed from <b>View &gt; Components…</b> in Developer Mode with a live preview, the code to paste, and <b>Copy for agent</b>.</sub>
+      <sub><b>Components.</b> Ready-made pieces mods <code>use</code>, browsed from <b>Developer &gt; Components…</b> in Developer Mode with a live preview, the code to paste, and <b>Copy for agent</b>.</sub>
     </td>
   </tr>
 </table>
@@ -124,10 +124,10 @@ and how to try it.
   questions and answer.
 - **State that lasts.** Each mod's state is kept in SQLite across launches,
   and survives a reload.
-- **An inspector.** <b>View &gt; Inspect Element</b> picks anything in the
+- **An inspector.** <b>Developer &gt; Inspect Element</b> picks anything in the
   window, like a browser's developer tools, and tells an agent which file
   and line drew it, what a click on it sends, and the live state and data
-  its mod drew it from. <b>View &gt; Developer Tools</b> docks beside the window
+  its mod drew it from. <b>Developer &gt; Developer Tools</b> docks beside the window
   (or opens in its own): edit the picked element's Luau and save to see it
   at once, read its mod's state, or ask an agent in a session that stays open.
 - **Your folder over the app.** `~/.config/moonframe` holds your own mods,
@@ -311,7 +311,7 @@ The window reloads while an agent edits it, so you can watch it work.
 - **The skill.** Claude Code picks up `.claude/skills/moonframe`, which
   tells an agent where a feature belongs, how to build it, and how to check
   it with `just check` and `just types`.
-- **"Add it here."** <b>View &gt; Inspect Element</b> (⌥⌘I), click an
+- **"Add it here."** <b>Developer &gt; Inspect Element</b> (⌥⌘I), click an
   element (↑ and ↓ first for the row, list or panel around it), and say
   "add a list of branches here". The selection, with its
   file and line, its mod's state and the data it read, is saved where the
@@ -437,11 +437,11 @@ into each.
 `just bundle-app NAME` builds a profile's app as a standalone release:
 `target/bundle/<Title>.app` on macOS, or a prefix with a `.desktop` file
 on Linux, with the app's title, id and icon. A bundle starts with
-Developer Mode on, as every build does: Components…, Inspect Element, the
-Developer tools and Reload. **Developer Mode** in the app menu turns them
-off live, and the choice is kept; `--release` and `--dev` set it for one
-run. Outside a release,
-**Build App Bundle** in the app menu builds the window's own app the same
+Developer Mode on, as every build does: a **Developer** menu with
+Components…, Inspect Element, the Developer tools and Reload. **Developer
+Mode** in the app menu turns it off live, and the choice is kept;
+`--release` and `--dev` set it for one run. While it is on,
+**Developer > Build App Bundle** builds the window's own app the same
 way and shows it in Finder.
 
 An app's `main.luau` can also add `menus` to the menu bar, with

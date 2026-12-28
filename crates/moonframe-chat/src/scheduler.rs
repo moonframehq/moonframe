@@ -12,7 +12,7 @@ mod turn;
 // keep-sorted end
 
 use {
-    crate::{Chats, Shared, lock, send},
+    crate::{Chats, Shared, lock, send, warm::Warm},
     anyhow::{Context, Result, bail, ensure},
     client::{McpRole, Rpc, read, save},
     moonframe_providers::Handle,
@@ -176,7 +176,9 @@ impl Worker {
             } else {
                 None
             };
-            if data == previous && message["scheduler"] != "refresh" {
+            // The page shows that it waits for these two until an answer comes.
+            let awaited = matches!(message["scheduler"].as_str(), Some("enable" | "refresh"));
+            if data == previous && !awaited {
                 continue;
             }
             let badge = json!({
@@ -200,14 +202,39 @@ impl Worker {
         }
     }
 
+    // It was started without the scheduler, so no chat may take it. Ending it
+    // waits for an agent still on its way, seconds at times: not here, where
+    // the page waits for its answer.
     fn forget_warm(&self) {
         let warm = lock(&self.shared).warm.take();
         let Some(warm) = warm else {
             return;
         };
-        let id = warm.chat.id.clone();
-        warm.end();
-        let _ = self.home.forget(&id);
+        let tx = self.tx.clone();
+        let end = move |warm: Warm| {
+            let id = warm.chat.id.clone();
+            warm.end();
+            let _ = tx.send(Event::Forget(id));
+        };
+        // Handed over only once the thread runs: one that cannot start leaves
+        // it here to end.
+        let (hand, given) = mpsc::channel::<Warm>();
+        let ending = thread::Builder::new()
+            .name("schedule-warm-end".into())
+            .spawn({
+                let end = end.clone();
+                move || {
+                    if let Ok(warm) = given.recv() {
+                        end(warm);
+                    }
+                }
+            });
+        if let Err(e) = ending {
+            tracing::warn!("scheduler: no thread to end the chat started ahead: {e}");
+        }
+        if let Err(mpsc::SendError(warm)) = hand.send(warm) {
+            end(warm);
+        }
     }
 
     fn connect(&mut self, enable: bool) -> Result<bool> {
