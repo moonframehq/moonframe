@@ -39,6 +39,11 @@ whose agent is signed out offers the same sign-in over its message box.
   With Sheprd installed, the sessions on the computers it is connected to are
   there too, and **Computers** gathers them by where they ran; those can't be
   carried on here.
+  Search (Cmd-F) looks in titles and projects, then in what was said: the map
+  keeps what it finds bright, the arrows go through the list and Return
+  carries one on. Click one to see where it was said. **Search Older Chats**
+  goes on past the days shown. What was said on other computers, or in
+  Simple's own chats, is not searched there: those are found by title.
   On a Mac, the share button saves what Play shows as an .mp4 to post, with or
   without the names in it: sped up to fit in 15 seconds when it is longer, and
   made while you go on.
@@ -162,6 +167,10 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
+- With the [Voice plugin](../../examples/plugins/voice) on, the mic beside Send lets you
+  talk with the chat and hear its agent answer: with open models on your
+  computer, once downloaded, or the Mac's own, no key needed, or a service you
+  pick behind its gear in Settings, Plugins (`components/voice-mode.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -377,6 +386,11 @@ can ask Claude.
   build of your own, a private file) and makes the
   requests itself, only to that service's own addresses
   (`crates/moonframe-accounts`). Agents and windows never see a token.
+- What it reads from GitHub's REST API is kept in `~/.cache/moonframe/http`,
+  in files only you can open (they are not encrypted), so a window can show
+  the last answer at once. GitHub is still asked each time, and sends an
+  answer again only when it changed, which costs none of its hourly limit
+  otherwise. Signing out deletes them.
 - The first time a chat wants an account, the app asks you. A yes covers that
   chat, its agent and its window, until you take it back or delete the chat.
   An answer still on its way then is not handed over.

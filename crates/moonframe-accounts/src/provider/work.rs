@@ -39,7 +39,7 @@ impl Accounts {
             && let Some(job) = take(&kept)
         {
             tracing::error!("accounts: cannot start a thread: {error}");
-            let failed: Fetch = Arc::new(move |_, _, _| {
+            let failed: Fetch = Arc::new(move |_, _, _, _| {
                 Err(format!("the app could not start the request: {error}"))
             });
             let _ = self.sender.send(job(&failed));

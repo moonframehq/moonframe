@@ -3197,6 +3197,10 @@ export type AgentMapProps = {
 	days: number?,
 	-- One group's name: the others are faint.
 	only: string?,
+	-- A search: the sessions with each of the words in their title or project,
+	-- and those `said` names (ids the mod found by what was said in them),
+	-- stay bright and the others are faint. `AgentMapNow.found` lists them.
+	find: { words: string, said: { string }? }?,
 	-- A session's id.
 	selected: string?,
 	playing: boolean?,
@@ -3255,6 +3259,16 @@ export type AgentMapNow = {
 		children: { AgentMapRow },
 		children_count: number,
 		with: { AgentMapRow },
+	}?,
+	-- With `find`: those found by title or project, then the others `said`
+	-- names, newest first and at most 100 each, and how many there are.
+	found: {
+		titled: { AgentMapRow },
+		titled_count: number,
+		said: { AgentMapRow },
+		said_count: number,
+		-- The ids of those counted that are in neither list, which are cut short.
+		unlisted: { string },
 	}?,
 }
 
@@ -3936,6 +3950,9 @@ export type Titlebar = "system" | "hidden"
 
 -- The window, for a title bar the layout draws itself.
 export type WindowState = {
+	-- Which of the app's main windows it is, as a provider that shares the
+	-- window it answers names it (`Voice.window`). Nil for another kind.
+	id: number?,
 	platform: Platform,
 	-- `hidden` when the shell asked for it and the system agreed (a Linux
 	-- compositor can insist on its own title bar).
@@ -4592,6 +4609,53 @@ export type Speech = {
 	seconds: number,
 }
 
+-- `app.voice`, from the Voice plugin's providers/voice: a spoken conversation
+-- with a chat. What was said is never here: only its chat hears it.
+export type VoiceChoice = {
+	name: string,
+	title: string,
+	kind: string,
+	-- Whether what is said or read leaves this machine.
+	remote: boolean,
+	ready: boolean,
+	-- What the user can do about it, when it is not ready.
+	reason: string?,
+}
+
+export type Voice = {
+	-- The engines and voices were looked at once.
+	looked: boolean,
+	-- The user picked what hears and what reads.
+	chosen: boolean,
+	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
+	muted: boolean,
+	-- How loud whoever talks is, from 0 to 1, in eighths.
+	level: number,
+	-- The mod talking, while it is on.
+	owner: string?,
+	-- The main window that mod is in: its `app.window.id`.
+	window: number?,
+	error: string?,
+	-- What can hear and what can read, each with its voices.
+	engines: { VoiceChoice },
+	voices: { VoiceChoice & { voices: { { id: string, name: string } } } },
+	-- Those picked, by name; `voice` is one of the reader's.
+	listen: string,
+	speak: string,
+	voice: string?,
+	language: string,
+	languages: { { id: string, name: string } },
+	speed: number,
+	-- Seconds of quiet that end what was said.
+	pause: number,
+	-- Listens while it reads.
+	interrupt: boolean,
+	-- A voice is being tried.
+	sampling: boolean,
+	-- The models of `local`; `size` in bytes.
+	models: { state: "missing" | "downloading" | "ready" | "failed", percent: number, size: number, error: string? },
+}
+
 -- A native provider's answer to an action a mod asked for, arriving in that
 -- mod's `update`: `reply` is the `id` the mod sent, else the action's name.
 export type Reply = {
@@ -4739,6 +4803,7 @@ export type App = {
 	herdr: Herdr?,
 	acp: Acp?,
 	speech: Speech?,
+	voice: Voice?,
 	usage: Usage?,
 	-- What tab bars can open: each component and mod with a `tab` entry.
 	kinds: { TabKind },
@@ -6100,6 +6165,7 @@ type UseAgentChatProps = {
 	read setup: { read card: any, read waits: string? }?,
 	read above: { any }?,
 	read tools: any,
+	read voice: any,
 	read no_agents: boolean?,
 	read title: string?,
 	read started: any,
@@ -6484,6 +6550,7 @@ type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
 	read tools: any,
+	read voice: any,
 	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,

@@ -87,6 +87,14 @@ impl Record {
         Ok(record)
     }
 
+    /// How long what is kept of the account `id` is, in bytes: its token and
+    /// whose it is. None where it is signed out.
+    pub(crate) fn size(&self, id: &str) -> Option<u64> {
+        let account = self.accounts.get(id)?;
+        let login = account.login.as_ref().map_or(0, String::len);
+        u64::try_from(account.token.expose_secret().len() + login).ok()
+    }
+
     pub(crate) fn save(&self, keep: &dyn Keep) -> Result<(), String> {
         let accounts: Map<String, Value> = self
             .accounts
