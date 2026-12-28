@@ -379,6 +379,35 @@ has no network, and knows only what its mod tells it, so it needs no
 permission. [Excalidraw](../examples/plugins/excalidraw) is one, and the
 moonframe skill's "A page of your own" has how the two talk.
 
+## Testing it
+
+Put tests in `tests/`, Luau files that each return a table of functions by what
+they check:
+
+```luau
+return {
+	["a click counts"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.send("counter", "add")
+		test.has(app.text "counter", "1 click")
+	end,
+}
+```
+
+```sh
+moonframe mod test <folder>
+```
+
+runs them with no window. `test.open` names the app: `moonframe` is the starter,
+and any other is one you have installed. It opens as it first does, with nothing
+of yours in it, and no provider runs: `app.host` says what one publishes,
+`app.answer` what it replies, and `app.sent` reads what your mods sent it.
+`PluginTest` in [`types/moonframe.d.luau`](../types/moonframe.d.luau) lists it all.
+
+For a plugin in this repository, `just test-plugins <name>` also checks its types.
+One with a `tests/` folder that no Rust code reads has only those run in CI, not
+Moonframe's whole suite.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe
