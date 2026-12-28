@@ -88,11 +88,6 @@ impl Source {
             reference,
         })
     }
-
-    /// The folder name the package is cloned to, which names a single mod.
-    pub(super) fn name(&self) -> &str {
-        package_name(&self.id)
-    }
 }
 
 /// The last part of a package's id: the folder name it is cloned to.

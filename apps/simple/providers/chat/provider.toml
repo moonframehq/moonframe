@@ -34,6 +34,8 @@ runs = true
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]
+# Let a local chat propose helpers for its own window. The shell handles approval.
+helpers = true
 # Settings' pages may say how long chats are kept, hide the examples, set how a
 # new chat opens from other apps (the menu bar, a shortcut), and pick what shows
 # on the left of the window, and nothing else. They are `guarded` too.

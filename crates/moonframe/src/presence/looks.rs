@@ -48,6 +48,19 @@ static PICKED: Mutex<BTreeMap<String, Looks>> = Mutex::new(BTreeMap::new());
 
 /// The looks of the agent `who`.
 pub(super) fn of(who: &str) -> Looks {
+    // A helper's identity travels with the pointer, including through
+    // the last click ring. It never takes a permanent slot in PICKED.
+    if let Some(rest) = who.strip_prefix("helper:")
+        && let Some((slot, rest)) = rest.split_once(':')
+        && let Ok(slot) = slot.parse::<usize>()
+        && let Some((name, _)) = rest.split_once(':')
+    {
+        return Looks {
+            name: name.into(),
+            color: (slot % COLORS.len() + 4) % COLORS.len(),
+            cursor: slot % CURSORS.len(),
+        };
+    }
     let picked = PICKED.lock().unwrap_or_else(PoisonError::into_inner);
     picked.get(who).cloned().unwrap_or_else(|| Looks {
         name: "Agent".to_owned(),
@@ -110,7 +123,7 @@ fn place<'a>(
 }
 
 /// `name` as one short line, never one that reads as the user.
-fn name(asked: &str) -> Result<String, String> {
+pub(crate) fn name(asked: &str) -> Result<String, String> {
     let name: String = asked
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '.' | '&'))

@@ -158,16 +158,18 @@ fn publish(
     };
     let returned = Instant::now();
     let watching = window.state.watching.as_mut().unwrap();
-    // The first wake can be for what the save replaced, and a duplicate
-    // event can hold the queue as the frame draws.
+    // Wakes queue independently of the latest source. A wake from before
+    // the save may still be in the channel when its replacement is ready.
+    let deadline = returned + Duration::from_secs(5);
     let wake = loop {
-        let wake = wakes.recv_timeout(Duration::from_secs(5)).unwrap();
-        if watching.source_pending(source) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "timed out waiting for the reviewed edit");
+        let wake = wakes.recv_timeout(left).unwrap();
+        if wake >= start && watching.source_pending(source) {
             break wake;
         }
     };
     watching.stop();
-    assert!(wake >= start);
     let commits = window.stats.commits;
     let begin = Instant::now();
     window.frame(FRAME);
