@@ -79,6 +79,40 @@ struct Version {
     /// Git's name for what its folder held: the same as long as nothing in
     /// it changed, whatever else did in the repository.
     tree: String,
+    /// A digest of its files as they were installed, to tell that they were
+    /// changed since.
+    files: String,
+}
+
+/// A digest of the files of the plugin in `folder`, but for a lockfile, which
+/// a build writes.
+fn digest(folder: &Path) -> Result<String, String> {
+    let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
+    let mut all = Sha256::new();
+    let mut add = |bytes: &[u8]| {
+        // Its length first, so no two sets of files read the same.
+        all.update((bytes.len() as u64).to_le_bytes());
+        all.update(bytes);
+    };
+    for file in plugins::plugin_files(folder).map_err(failed)? {
+        if file.file_name().is_some_and(|name| name == "Cargo.lock") {
+            continue;
+        }
+        let path = folder.join(&file);
+        let link = path.symlink_metadata().map_err(failed)?.is_symlink();
+        add(file.as_os_str().as_encoded_bytes());
+        // Never followed: none was installed.
+        if link {
+            add(b"a link");
+        } else {
+            add(&fs::read(&path).map_err(failed)?);
+        }
+    }
+    Ok(hex(&all.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// A repository the user added.
@@ -146,11 +180,7 @@ impl Remote {
         name.update(&self.url);
         name.update([0]);
         name.update(self.reference.as_deref().unwrap_or_default());
-        let name = name.finalize();
-        let name: String = name[..16]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let name = hex(&name.finalize()[..16]);
         cache.join(DIR).join(name)
     }
 }
@@ -413,8 +443,11 @@ fn install_approved(
             Ok(())
         };
         let contents = put(own, id, &entry, &fetch, approve)?;
-        if let Some(version) = version.take() {
-            installed(own, id, version)?;
+        if let Some(version) = version.take()
+            && let Err(problem) = installed(own, id, version)
+        {
+            let _ = super::remove(own, id);
+            return Err(problem);
         }
         Ok(contents)
     })
@@ -458,6 +491,7 @@ impl Origin {
         Ok(Version {
             commit: self.commit.clone(),
             tree,
+            files: digest(folder)?,
         })
     }
 }
@@ -486,14 +520,10 @@ pub(crate) fn update(
             let updated = match repository {
                 Ok(repository) => {
                     let folder = list.package[&id].folder(own, &id);
-                    update_one(
-                        own,
-                        &id,
-                        &folder,
-                        repository,
-                        added.installed.get(&id),
-                        approve,
-                    )
+                    let version = added.installed.get(&id);
+                    alone(own, || {
+                        update_one(own, &id, &folder, repository, version, approve)
+                    })
                 },
                 Err(problem) => Err(problem.clone()),
             };
@@ -518,6 +548,24 @@ fn update_one(
     {
         return Ok(Updated::Current(short(&origin.commit)));
     }
+    // What the user, or an agent, changed there is not ours to replace.
+    let untouched = || {
+        let same = match version {
+            Some(version) => digest(folder)? == version.files,
+            None => false,
+        };
+        if same {
+            return Ok(());
+        }
+        Err(
+            "its files were changed here, so it stays as it is; remove it and install it again \
+             for the new version"
+                .to_owned(),
+        )
+    };
+    if folder.is_dir() {
+        untouched()?;
+    }
     let failed = |error: std::io::Error| format!("{}: {error}", folder.display());
     // Beside the plugin's folder, which is a live layer: the new version
     // reaches it whole, and only once approved.
@@ -535,6 +583,10 @@ fn update_one(
         approve(&contents)?;
         let had = folder.is_dir();
         if had {
+            // Again, as the answer may have taken a while.
+            untouched()?;
+        }
+        if had {
             fs::rename(folder, &outgoing).map_err(failed)?;
         }
         fs::rename(&incoming, folder).map_err(|error| {
@@ -543,6 +595,13 @@ fn update_one(
             }
             failed(error)
         })?;
+        // Without it, the next update would take the new files for edits.
+        if let Err(problem) = installed(own, id, version.clone()) {
+            if fs::rename(folder, &incoming).is_ok() && had {
+                let _ = fs::rename(&outgoing, folder);
+            }
+            return Err(problem);
+        }
         Ok(version)
     })();
     let _ = fs::remove_dir_all(&incoming);
@@ -552,7 +611,6 @@ fn update_one(
         version.map_or_else(|| "?".to_owned(), |version| short(&version.commit)),
         short(&now.commit),
     );
-    installed(own, id, now)?;
     Ok(Updated::Moved { from, to })
 }
 

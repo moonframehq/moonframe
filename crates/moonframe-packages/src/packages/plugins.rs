@@ -44,7 +44,7 @@ pub use {
     rivals::{Meets, Rival, rivals},
 };
 pub(super) use {
-    bundled::{refresh, title_case},
+    bundled::{plugin_files, refresh, title_case},
     on::id as shipped_id,
 };
 

@@ -222,6 +222,35 @@ fn an_update_replaces_only_the_plugins_that_changed() {
 }
 
 #[test]
+fn an_update_leaves_a_plugin_that_was_changed_here() {
+    let place = Place::new();
+    let clock = place.add().plugins.remove(1);
+    place.install(&clock, true).unwrap();
+    let main = plugins_in(&place.own).unwrap()[0]
+        .folder
+        .join("mods/clock/main.luau");
+    let newer = MOD.replace("hi", "newer");
+    place.change("plugins/clock/mods/clock/main.luau", &newer);
+
+    // Also one changed while the user was asked.
+    let during = |_: &Contents| {
+        fs::write(&main, "mine").unwrap();
+        Ok(())
+    };
+    for approve in [&during as Approve, &|_: &Contents| panic!("asked")] {
+        let done = update(&place.own, &place.cache, None, approve).unwrap();
+        let problem = done[0].1.as_ref().unwrap_err();
+        assert!(problem.contains("changed here"), "{problem}");
+        assert_eq!(fs::read_to_string(&main).unwrap(), "mine");
+    }
+    // Put back as it was, with what a build leaves, it is updated.
+    fs::write(&main, MOD).unwrap();
+    write(main.parent().unwrap(), "Cargo.lock", "built");
+    assert!(matches!(place.update()[..], [Ok(Updated::Moved { .. })]));
+    assert_eq!(fs::read_to_string(&main).unwrap(), newer);
+}
+
+#[test]
 fn a_repository_without_a_list_is_not_added() {
     let dir = tempfile::tempdir().unwrap();
     let (own, cache) = (dir.path().join("own"), dir.path().join("cache"));

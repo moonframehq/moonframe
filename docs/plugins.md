@@ -51,8 +51,8 @@ nothing.
 - **Remove Repository…** leaves the plugins you installed, which then get no
   updates.
 - `moonframe mod update` puts newer versions in place, only of the plugins
-  whose own folder changed. It replaces changes made to the installed copy. To
-  update from the window, remove the plugin and install it again.
+  whose own folder changed, and leaves one whose installed files you or an agent
+  changed. To update from the window, remove the plugin and install it again.
 
 Each app keeps its own list. From a terminal, for Simple:
 
