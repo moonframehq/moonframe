@@ -9,7 +9,7 @@
 use {
     super::{
         CaptureError,
-        vad::{FRAME, RATE, Resampler, Vad, VadStep, loudness, rms},
+        vad::{FRAME, PAUSE_FRAMES, RATE, Resampler, Vad, VadStep, loudness, rms},
     },
     cpal::{
         ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfig,
@@ -51,6 +51,8 @@ pub enum Heard {
 
 struct Control {
     gate: Gate,
+    /// Quiet frames that end an utterance.
+    pause: usize,
     send_now: AtomicBool,
 }
 
@@ -106,8 +108,18 @@ impl Listener {
     /// window. Opening the device happens there too, so a missing device or
     /// a refused permission arrives as [`Heard::Failed`].
     pub fn start(events: impl Fn(Heard) + Send + 'static) -> Result<Self, CaptureError> {
+        Self::start_with_pause(PAUSE_FRAMES, events)
+    }
+
+    /// Like [`start`](Self::start), an utterance ending after `pause` quiet
+    /// frames of 20 ms rather than [`PAUSE_FRAMES`].
+    pub fn start_with_pause(
+        pause: usize,
+        events: impl Fn(Heard) + Send + 'static,
+    ) -> Result<Self, CaptureError> {
         let control = Arc::new(Control {
             gate: Gate::default(),
+            pause,
             send_now: AtomicBool::new(false),
         });
         let worker = Arc::clone(&control);
@@ -200,7 +212,7 @@ where
                 }
             },
             move |error: cpal::Error| {
-                if error.kind() != ErrorKind::Xrun {
+                if !passing(error.kind()) {
                     let mut slot = failure.lock().unwrap_or_else(PoisonError::into_inner);
                     slot.get_or_insert(error);
                 }
@@ -208,6 +220,15 @@ where
             None,
         )
         .map_err(|error| CaptureError::Device(format!("Could not open the microphone: {error}")))
+}
+
+/// Whether a stream goes on after an error of this kind: a glitch, another
+/// device it already moved to, or no real-time priority.
+pub(crate) fn passing(kind: ErrorKind) -> bool {
+    matches!(
+        kind,
+        ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied | ErrorKind::Xrun
+    )
 }
 
 fn downmix<T>(data: &[T], channels: usize) -> Vec<f32>
@@ -234,7 +255,7 @@ fn run(
     report: &dyn Fn(Heard),
 ) -> Result<(), CaptureError> {
     let mut resampler = Resampler::new(rate, RATE);
-    let mut vad = Vad::default();
+    let mut vad = Vad::with_pause(control.pause);
     let mut pending: Vec<f32> = Vec::new();
     let mut frames = 0usize;
     let mut level = 0f32;
@@ -284,7 +305,7 @@ fn run(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::Gate,
+        super::{ErrorKind, Gate, passing},
         std::{
             sync::{
                 Arc,
@@ -295,6 +316,20 @@ mod tests {
             time::Duration,
         },
     };
+
+    #[test]
+    fn only_a_stream_that_ended_is_a_failure() {
+        for kind in [
+            ErrorKind::DeviceChanged,
+            ErrorKind::RealtimeDenied,
+            ErrorKind::Xrun,
+        ] {
+            assert!(passing(kind), "{kind:?}");
+        }
+        for kind in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated] {
+            assert!(!passing(kind), "{kind:?}");
+        }
+    }
 
     #[test]
     fn closing_waits_for_a_delivery_and_lets_none_after() {

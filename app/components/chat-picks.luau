@@ -26,9 +26,25 @@ local function pick(picks: any, send: string?, setting: string, choice: any)
 	end
 end
 
+-- A number for what a new chat starts with: another agent or setting picked
+-- gives another, and an id takes few characters where a setting's may be any.
+local function stamp(settings: { [string]: any }?, ...: string): number
+	local parts = { ... }
+	for id, value in settings or {} do
+		table.insert(parts, `{id}={value}`)
+	end
+	table.sort(parts)
+	local hash = 7
+	for _, byte in { string.byte(table.concat(parts, "|"), 1, -1) } do
+		hash = (hash * 31 + byte) % 2147483647
+	end
+	return hash
+end
+
 local all = {
 	picked = picked,
 	pick = pick,
+	stamp = stamp,
 }
 
 return component {
