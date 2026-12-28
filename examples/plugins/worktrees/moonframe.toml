@@ -1,0 +1,4 @@
+[plugin]
+description = "Your repositories' worktrees in a sidebar, with the chat at work in each"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"git-branch","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/70"}}],[{"icon":{"name":"git-branch","ink":"muted-foreground"}},{"bar":{"width":0.25,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Worktrees"

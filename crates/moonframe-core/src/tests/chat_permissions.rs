@@ -8,6 +8,8 @@ use {
 
 #[path = "chat_permissions/allowed.rs"]
 mod allowed;
+#[path = "chat_permissions/components.rs"]
+mod components;
 
 /// In every field that holds what was said, done or asked.
 const SECRET: &str = "swordfish";

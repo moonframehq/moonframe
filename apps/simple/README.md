@@ -293,6 +293,20 @@ whose agent is signed out offers the same sign-in over its message box.
   three"), you see it: its own pointer goes to each thing, which scrolls into
   view, before it clicks. Your mouse stays yours. Click there yourself and it
   waits; a pill at the foot of the window has Pause and Stop.
+- Ask for several helpers in a local chat with a window. Review the tasks
+  above the message box and expand each name to see its controls. **Start
+  helpers** starts them together. Up to five can work at once. Each sees the
+  window and its task, has its own pointer, and can click or fill only its
+  assigned controls, once each. Controls that ask stay yours. A helper has
+  no shell, other tools, parent transcript or way to start another helper.
+  These are window actions. A test checkbox alone cannot prove a test ran.
+  Helpers use a signed-in Claude Code with `--safe-mode` and Haiku, even when
+  the parent uses another model.
+  Expand a name for its activity, result and a field to redirect work still
+  underway. **Stop** cancels its remaining actions. **Remember these controls**
+  lets later batches in this chat reuse the same or fewer controls and helpers.
+  Stopping a helper, dismissing the card or closing Simple clears that choice.
+  Reports live on the card for this session until dismissed or replaced.
 - Ask for an office for what you run and the window has pages: what waits on
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
@@ -384,9 +398,12 @@ whose agent is signed out offers the same sign-in over its message box.
 ## Accounts
 
 Settings, under Connections, signs in to services, for now Fastmail (an API
-token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
-API key). A chat can then show your inbox or your pull requests, or a window
-can ask Claude.
+token), GitHub (a classic token with `repo` and `read:org`), Linear (a personal
+key) and Anthropic (an API key). A chat can then show your inbox or your pull
+requests, or a window can ask Claude. The
+[Linear plugin](../../examples/plugins/linear) shows your issues as a list or a
+board in the activity bar; you allow it once, and what you click in it is then
+changed without another question. Any chat that changes Linear still asks.
 
 - The `accounts` provider keeps the tokens in the Keychain (in a
   build of your own, a private file) and makes the
@@ -601,8 +618,13 @@ To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
 `{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
 deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
-on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
-can ask: only the shell starts, prompts or deletes chats.
+on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
+`folder = <path>` the new chat is to work in that git worktree, one of those in
+`app.projects`; its name shows over the box, and no agent starts before the user
+sends. `{ n = heard + 1, worktree = <repository> }` has Simple ask the user for a
+new worktree's branch. While a new chat has a folder, `simple/chats` says which in
+`folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
+or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
 
 ## Keys
 

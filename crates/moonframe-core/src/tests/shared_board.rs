@@ -352,11 +352,10 @@ fn a_window_someone_sent_shows_its_board_as_it_was_and_theirs_to_change() {
     } });
     fs::write(sent_to.path().join("trip/state.json"), state.to_string()).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let host = dir.path().join("mods/host");
-    fs::create_dir_all(&host).unwrap();
+    // The shell shows it, as Simple's does: only there is it `#shown`.
     let source =
         r#"return mod { view = function() return ui.mount { "received:trip", id = "shown" } end }"#;
-    fs::write(host.join("main.luau"), source).unwrap();
+    fs::write(dir.path().join("main.luau"), source).unwrap();
     let entries = crate::entries::Entries::default();
     entries.add_received("trip", window).unwrap();
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");

@@ -4142,7 +4142,13 @@ moonframe mod install github.com/owner/repo   # or owner/repo, a git URL, a fold
 moonframe mod list | update [NAME] | remove NAME | enable NAME | disable NAME
 moonframe mod new ~/code/my-mod                # a git repo with one mod and a README
 moonframe mod link ~/code/my-mod               # use a folder in place, to develop it live
+moonframe mod index                            # in a repository of several plugins: write its list
 ```
+
+A **plugin repository** holds several, each in a folder of its own with a
+`moonframe.toml`; `moonframe-plugins.json` at its root, optional, lists them so
+a large one loads faster. `mod install` adds it, and then
+installs its plugins by name; `docs/plugins.md` has the format.
 
 Installs clone into `~/.config/moonframe/packages/<host>/<owner>/<repo>`
 and are listed in `~/.config/moonframe/packages.toml`; an open window

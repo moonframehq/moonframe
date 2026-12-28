@@ -27,6 +27,8 @@ use {
     },
 };
 
+mod packaged;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roots {
     layers: Vec<Layer>,
@@ -726,7 +728,8 @@ impl Roots {
     /// part of the app's shell, which reads the chats, sends to them and
     /// answers what their agents ask. A component also runs with what the mod
     /// that uses it was allowed, so where two packages bring one name, it is
-    /// the one's allowed all the others are; nobody's when neither is.
+    /// the one's allowed all the others are; nobody's when neither is. A
+    /// package's own mods use its own ([`Roots::packaged_components`]).
     fn components(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
         let layers: Vec<_> = self
             .layers

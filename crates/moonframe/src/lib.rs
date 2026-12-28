@@ -111,6 +111,7 @@ mod persist;
 mod persist;
 mod placement;
 mod plugin_icon;
+mod plugin_index;
 mod plugin_tests;
 mod plugins_window;
 #[cfg_attr(
