@@ -57,7 +57,7 @@ are there to use.
 
 **Developer tools.** Every app has them, whatever its `keep`, and so does
 every library host built with the `studio` feature: in Developer Mode,
-View > Developer Tools (⌥⌘J) docks Pick, the picked element's Luau source
+Developer > Developer Tools (⌥⌘J) docks Pick, the picked element's Luau source
 to edit and save, its mod's state and, when the app keeps `feedback` (the
 sparkle that asks an agent for a change), agent sessions beside the app.
 With Developer Mode off they don't show.
@@ -207,7 +207,7 @@ and live things (terminals, pages, text fields) need the host.
 The shell (`main.luau` only) adds menus and fills the About panel; the host
 puts its app menu first (About <title>, Quit <title>), then these, View (a
 shell menu titled "View" merges into it), and Window and Help last. In
-Developer Mode, **View > Components…** opens the Components gallery.
+Developer Mode, **Developer > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.
@@ -244,8 +244,8 @@ About is macOS's own panel (icon, name, version, credits); a toast elsewhere.
 repository it is released from (`updates` and `version` in `moonframe.toml`;
 `.updates("owner/repo")` for a library app). It offers the newest published
 release (tag `v1.2.3`); on macOS a bundle installs its `.dmg` in place and
-starts again, elsewhere the download opens. A release build checks once a
-day by itself. A shell can place it too: `command = "check-for-updates"`.
+starts again, elsewhere the download opens. A release build checks every
+hour by itself, and offers a newer one in a pill at the top of the window. A shell can place it too: `command = "check-for-updates"`.
 `just release-app NAME` (an app package) or `cargo run --release -- bundle
 --dist dist` (a library app) writes the release files: the build as
 `<Title>-<version>-<target>.zip` (`.tar.gz` on Linux) and `SHA256SUMS`;
@@ -263,8 +263,8 @@ which also has a release workflow to copy.
   in `moonframe.toml`. See `docs/sealed-bundles.md` for limits and the build
   report. Python 3.11+ is required.
 
-- **Developer Mode** (app menu, beside About) switches View's Components…,
-  Inspect Element and Reload Modules, and their keys, on and off live; the
+- **Developer Mode** (app menu, beside About) switches the Developer menu
+  (Components…, Inspect Element, Reload Modules, …) and its keys on and off live; the
   choice is kept per app and profile. It is on until the user turns it
   off, in every build, bundles included. `--release` and `--dev` set
   it for one run.
@@ -282,7 +282,7 @@ which also has a release workflow to copy.
   `<Title>.exe` with `app/` and `bundle/` beside it, zipped by `DIST=DIR`.
   `MOONFRAME_USER=DIR` finds the profile in another user
   folder. What its users change goes in `~/.config/moonframe/profiles/NAME`.
-- **Build App Bundle** in the app menu (outside a release, when the app
+- **Build App Bundle** in the Developer menu (Developer Mode, when the app
   runs from its checkout) does the same for the window's own app, the
   profile's or the starter's, in the background, then shows the bundle in
   Finder. The build's output goes to the log.

@@ -26,7 +26,11 @@ mod beta;
 #[cfg(feature = "updates")]
 mod install;
 #[cfg(feature = "updates")]
+mod later;
+#[cfg(feature = "updates")]
 mod release;
+#[cfg(feature = "updates")]
+mod schedule;
 // keep-sorted end
 
 #[cfg(feature = "updates")]
@@ -35,14 +39,13 @@ pub(crate) use release::text;
 pub use {
     beta::{beta, load as load_beta, set_beta},
     install::{relaunch, stage},
+    later::{keep_later, later, load as load_later, put_off},
     release::{Found, Release, check},
+    schedule::{EVERY, Reach, checked, reach, wait},
 };
 
 #[cfg(feature = "updates")]
-use std::{
-    fs,
-    time::{Duration, SystemTime},
-};
+use std::fs;
 use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -184,24 +187,26 @@ fn running_target_from(exe: &Path, os: &str, hosted_release: bool) -> Option<Tar
     }
 }
 
-/// When the last automatic check ran, kept in the state folder per app and
-/// profile.
+/// The file `name` in the state folder, one per app and profile.
 #[cfg(feature = "updates")]
-fn stamp(profile: Option<&str>) -> PathBuf {
+fn state_file(name: &str, profile: Option<&str>) -> PathBuf {
     crate::paths::state(profile).with_file_name(match profile {
-        Some(profile) => format!("update-checked-{profile}"),
-        None => "update-checked".to_owned(),
+        Some(profile) => format!("{name}-{profile}"),
+        None => name.to_owned(),
     })
 }
 
-/// How often the app checks by itself.
+/// Writes `text` to a state file; a failure only goes to the log.
 #[cfg(feature = "updates")]
-const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// How often an open app asks whether the daily check is due: it may stay
-/// open for days, and sleep through some of them.
-#[cfg(feature = "updates")]
-pub const POLL: Duration = Duration::from_secs(60 * 60);
+fn keep(file: &Path, text: &str) {
+    let written = file
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(file, text));
+    if let Err(error) = written {
+        tracing::warn!("cannot write {}: {error}", file.display());
+    }
+}
 
 /// Whether this run checks by itself: an installed app (a bundle, or a
 /// Linux prefix), or an app on the library built for release. A run from
@@ -209,33 +214,6 @@ pub const POLL: Duration = Duration::from_secs(60 * 60);
 pub fn checks_by_itself() -> bool {
     cfg!(feature = "updates")
         && (crate::paths::in_bundle() || (crate::identity().hosted && !cfg!(debug_assertions)))
-}
-
-/// Whether the automatic check is due: a day after the last check that
-/// reached GitHub.
-#[cfg(feature = "updates")]
-pub fn due(profile: Option<&str>) -> bool {
-    !fs::metadata(stamp(profile))
-        .and_then(|meta| meta.modified())
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_some_and(|age| age < EVERY)
-}
-
-/// Notes that a check reached GitHub, so the next is a day away.
-#[cfg(feature = "updates")]
-pub fn checked(profile: Option<&str>) {
-    let file = stamp(profile);
-    let written = file
-        .parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&file, b""));
-    if let Err(error) = written {
-        tracing::warn!(
-            "cannot note the update check in {}: {error}",
-            file.display()
-        );
-    }
 }
 
 #[cfg(test)]

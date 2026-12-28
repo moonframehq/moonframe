@@ -532,8 +532,9 @@ return component {
 		local service = app and app.chat
 		local text: any = if state.run then quiet.answer(service, state.run) else nil
 		local watch = state.run ~= nil and text ~= nil and simple_once { id = `answered-{state.run}`, msg = { answered = state.run, text = text or nil } }
+		-- Floats, open or not: the bar would put a gap around it.
 		if not state.open then
-			return ui.row { width = 0, shrink = false, watch }
+			return ui.row { float = "top-left", width = 0, shrink = false, watch }
 		end
 		local step = state.step
 		local body: { any } = {}
@@ -576,6 +577,7 @@ return component {
 			table.insert(body, small(state.problem, "warning"))
 		end
 		return ui.row {
+			float = "top-left",
 			width = 0,
 			shrink = false,
 			watch,

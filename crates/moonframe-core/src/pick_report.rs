@@ -249,7 +249,7 @@ impl Workspace {
     /// user's own (none). What the element sends and its mod's values are
     /// read only as [`Workspace::may_read_context`] allows.
     pub fn pick_report(&self, pick: &PickReport, asker: Option<&str>) -> String {
-        let mut out = String::from("Selected in Moonframe (View > Inspect Element):\n");
+        let mut out = String::from("Selected in Moonframe (Developer > Inspect Element):\n");
         let _ = writeln!(out, "- element: {}", pick.element);
         let _ = writeln!(out, "- mod: {}, drawn by {}", pick.owner, pick.at);
         if !pick.inside.is_empty() {
