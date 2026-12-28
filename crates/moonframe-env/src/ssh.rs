@@ -94,11 +94,12 @@ impl SshKey {
 
 /// The hosts of a list, each once. They are written into commands and told
 /// to agents, so only what a login and a host are made of is taken. None are
-/// in a null.
+/// in a null, nor in an empty map, which an empty Luau table comes as.
 pub(crate) fn hosts(list: &Value) -> Result<Vec<String>, String> {
     let wrong = || "`hosts` is a list of names, each as host or user@host".to_owned();
     let list = match list {
         Value::Null => return Ok(Vec::new()),
+        Value::Object(map) if map.is_empty() => return Ok(Vec::new()),
         list => list.as_array().ok_or_else(wrong)?,
     };
     let mut hosts: Vec<String> = Vec::new();

@@ -269,4 +269,10 @@ fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
     assert_eq!(save.get("id"), Some(&Data::Integer(9)));
     assert_eq!(save.get("hosts"), Some(&hosts(&["me@web1", "db", "db2"])));
     assert!(save.get("value").is_none());
+    // Cleared, they are still sent; an empty table is a map to the provider.
+    tell(&mut ws, field("hosts", ""));
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    let save = sent[0].get("save").unwrap();
+    assert_eq!(save.get("hosts"), Some(&Data::Map(Default::default())));
 }

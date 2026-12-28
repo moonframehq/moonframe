@@ -152,6 +152,20 @@ fn only_a_list_of_hosts_is_taken() {
     assert!(own.env.vars.is_empty());
 }
 
+/// An empty Luau table has no kind: the page's empty list comes as a map.
+#[test]
+fn the_user_can_clear_the_hosts() {
+    let mut own = Fixture::new("clear");
+    own.ask("claude", &[]).unwrap();
+    let id = own.env.vars[0].id;
+    for (hosts, left) in [(json!(["web1"]), 1), (json!({}), 0)] {
+        let save = json!({ "id": id, "name": "AGENT_SSH_KEY", "scope": {}, "hosts": hosts });
+        let answer = own.save(save);
+        assert!(answer["saved"].is_u64(), "{answer}");
+        assert_eq!(key(&own.env.vars[0]).hosts.len(), left);
+    }
+}
+
 #[test]
 fn a_key_the_user_gave_to_some_is_not_told_to_others_nor_made_twice() {
     let mut own = Fixture::new("some");
