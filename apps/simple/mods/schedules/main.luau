@@ -1,4 +1,5 @@
 local loading = use "loading"
+local schedule_hosts = use "schedule-hosts"
 
 -- Only this guarded activity sends decisions to the native chat provider.
 -- Approval always names an immutable daemon review and the identity on screen.
@@ -254,7 +255,10 @@ return mod {
 	},
 
 	init = function()
-		return { data = {}, shell = {}, time = "09:00", title = "", message = "" }, send { scheduler = "refresh" }
+		return { data = {}, shell = {}, time = "09:00", title = "", message = "" }, {
+			{ to = "provider:chat", msg = { scheduler = "refresh" } },
+			{ to = "provider:chat", msg = { scheduler = "elsewhere", op = "list" } },
+		}
 	end,
 
 	update = function(state: any, msg: any, props: any?)
@@ -281,6 +285,11 @@ return mod {
 				state.items = items
 				if state.data.enabled then return state, send { scheduler = "feeds", items = items } end
 			end
+		elseif msg.elsewhere then
+			state.elsewhere = msg.elsewhere
+		elseif msg.hosts then
+			-- What only this page shows of the other computers.
+			state.hosts_shown = msg.hosts
 		elseif msg.schedules then
 			local was = state.data.enabled
 			local before = state.data.inbox and state.data.inbox[1]
@@ -309,6 +318,7 @@ return mod {
 				state.starting = true
 				state.data.error = nil
 			end
+			if msg.op == "remove" then state.hosts_shown = nil end
 			return state, send(msg)
 		end
 		return state
@@ -351,6 +361,12 @@ return mod {
 				})
 			end
 		end
+		-- One being looked at or installed on has the page.
+		for _, host in (state.elsewhere or {}).hosts or {} do
+			if host.state == "review" or host.state == "installing" then
+				return ui.column { grow = true, scroll = true, padding = "large", gap = "normal", schedule_hosts { host = host } }
+			end
+		end
 		local supported = app.window.platform ~= "windows"
 		-- Not known yet whether it is on: neither page is right.
 		local waiting = supported and data.enabled == nil and not data.error and not state.starting
@@ -369,6 +385,11 @@ return mod {
 			data.enabled and state.edit and editor(state),
 			empty and first(),
 			#rows > 0 and ui.column { shrink = false, gap = "normal", table.unpack(rows) },
+			data.enabled and not state.edit and state.elsewhere and schedule_hosts {
+				hosts = state.elsewhere.hosts,
+				dismissed = state.elsewhere.dismissed or empty,
+				shown = state.hosts_shown,
+			},
 			-- Whether or not schedules for chats are on. Not in the mod itself,
 			-- which is never on screen: each change would draw it for no one.
 			supported and props and props.shown and use "plugin-jobs" { id = "plugin-jobs" },

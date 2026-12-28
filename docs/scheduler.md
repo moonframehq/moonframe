@@ -144,6 +144,36 @@ The service is always in the app's own state folder. No provider setting moves i
 An app that was updated replaces a service of an older version that doesn't
 know these operations. What it kept is on disk.
 
+## On another computer
+
+Simple can put the scheduler on the user's other computers, those saved in
+Sheprd and those `~/.ssh/config` names. This is off
+(`scheduler_elsewhere = false` in `apps/simple/providers/chat/provider.toml`)
+until schedules can be made there: for now it runs with nothing to do.
+
+With it on, the Schedules page lists the computers. None is reached before its
+button is pressed. The app then looks what the computer is, says what it would
+install, and on **Install** downloads `moonframe-schedulerd` of its own version
+from the release, checks it against `SHA256SUMS`, and copies it over the SSH
+login. The computer needs no internet, no administrator and no open port.
+
+- All of it is in `~/.local/share/moonframe/schedulers/<key>/` there: the
+  program, and its database and socket in `state`. The key is this app's own,
+  so two computers of the user's never share one.
+- Linux runs it as the systemd user service `moonframe-scheduler-<key>`, with
+  lingering turned on so it outlives the login and starts with the computer.
+  Where that is refused, the page says so. macOS runs it as the launch agent
+  `dev.moonframe.scheduler.<key>`, from when the user logs in.
+- The operator credential is kept on this computer, in
+  `simple.schedulers.json` beside the chats' records, and is not written there.
+  An agent that can run commands there as the user can still change the
+  database: install it only on a trusted computer.
+- **Update** replaces the program and keeps the schedules. Removing it deletes
+  the folder, schedules and all, and leaves lingering as it is.
+
+To try a build of your own, set `MOONFRAME_SCHEDULER_BUILDS` to a folder with
+files named as the release names them.
+
 ## Try it without touching any personal schedules
 
 From the workspace root, run `cargo test --locked -p moonframe-scheduler`.

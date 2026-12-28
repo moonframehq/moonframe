@@ -42,6 +42,8 @@ libc.workspace      = true
 moonframe-events    = { optional = true, workspace = true }
 moonframe-scheduler = { path = "../moonframe-scheduler" }
 rustix              = { features = ["process"], workspace = true }
+sha2.workspace      = true
+ureq.workspace      = true
 
 # When a program began, to tell it from a later one of the same number, and
 # whether one listens. Where an open file really is.
