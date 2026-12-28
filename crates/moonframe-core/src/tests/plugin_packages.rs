@@ -398,6 +398,25 @@ fn memory_usage_shows_the_total_and_what_it_is_made_of() {
          | Untitled chat | 900 MB | Trip to Lisbon | 200 MB | Ready for a new chat | 60 MB \
          | Finding ideas for Home | 40 MB"
     );
+    // Two in one project: neither takes the other's name.
+    host(
+        &mut ws,
+        "chat",
+        json!({ "available": true, "chats": [chat("a", "/code/site"), chat("b", "/code/site")] }),
+    );
+    host(
+        &mut ws,
+        "footprint",
+        json!({
+            "available": true, "total": 600, "app": 300, "helpers": 0, "helper_count": 0,
+            "chats": [of("/code/site", 200), of("/code/site", 100)],
+        }),
+    );
+    assert_eq!(
+        words(&ws, "memory-usage"),
+        "600 MB | Memory | 600 MB | Simple | 300 MB | Chats \
+         | A chat in site | 200 MB | A chat in site | 100 MB"
+    );
     tell(&mut ws, "memory-usage", "memory-usage", json!("close"));
     assert_eq!(looks(&mut ws), [data(json!("rest"))]);
 

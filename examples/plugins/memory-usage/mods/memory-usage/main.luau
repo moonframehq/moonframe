@@ -28,7 +28,9 @@ local function by_folder(state: State, service: any): { [string]: string }
 		if chat.cwd then
 			-- Simple asks an agent for Home's ideas in a chat no list shows.
 			local ideas = if string.match(chat.cwd, "/ideas$") then "Finding ideas for Home" else nil
-			titles[chat.cwd] = state.titles[chat.id] or ideas or (chat.view and chat.view.title) or "Untitled chat"
+			local title = state.titles[chat.id] or ideas or (chat.view and chat.view.title) or "Untitled chat"
+			-- Of several in one folder nothing says which is which.
+			titles[chat.cwd] = if titles[chat.cwd] then `A chat in {string.match(chat.cwd, "([^/]+)/*$") or chat.cwd}` else title
 		end
 	end
 	return titles
