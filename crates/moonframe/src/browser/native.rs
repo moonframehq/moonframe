@@ -44,6 +44,8 @@ mod platform {
         /// `None` only between two windows (see `leave`).
         #[cfg(target_os = "macos")]
         native_view: std::cell::RefCell<Option<NativeView>>,
+        #[cfg(target_os = "macos")]
+        pub(in crate::browser) shared: super::super::shared::Shared,
         view: wry::WebView,
         #[cfg(windows)]
         shown: Cell<bool>,
@@ -333,12 +335,20 @@ mod platform {
         let sealed = matches!(build, Build::Sealed);
         let web = matches!(build, Build::Web { .. });
         // A web page loads once the sign-ins kept from the last launch are
-        // back in the store it shares; sealed and folder pages share none.
+        // back in the store it shares; the others share none.
         #[cfg(target_os = "macos")]
-        let restored = web.then(|| super::super::kept_cookies::restored(cx.background_executor()));
+        let shares = matches!(&build, Build::Web { store, .. } if store.shared());
+        #[cfg(target_os = "macos")]
+        let restored =
+            shares.then(|| super::super::kept_cookies::restored(cx.background_executor()));
         let builder = match build {
             Build::Sealed => sealed_builder(outbox),
-            Build::Web { url, local, popups } => builder(url, outbox, local, popups),
+            Build::Web {
+                url,
+                local,
+                popups,
+                store,
+            } => store.apply(builder(url, outbox, local, popups)),
             Build::Folder(serve) => folder_builder(serve, outbox),
         };
         window
@@ -707,6 +717,7 @@ mod platform {
             super::super::super::keys::install();
             Ok(Native {
                 native_view: std::cell::RefCell::new(Some(native_view)),
+                shared: super::super::super::shared::Shared::default(),
                 view,
                 zoom: Cell::new(1.0),
             })
@@ -863,66 +874,7 @@ mod platform {
 
     #[cfg(windows)]
     #[allow(unsafe_code, reason = "a window handle a future can hold; see SAFETY")]
-    mod windows {
-        use {
-            super::Native,
-            gpui_kit::Window,
-            std::{cell::Cell, path::PathBuf},
-            wry::raw_window_handle::{
-                HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
-            },
-        };
-
-        /// Refuses unconfirmed downloads on Windows until a host Save dialog
-        /// is wired, rather than silently dropping page-controlled files into
-        /// Downloads.
-        pub(super) fn confirm_download(_destination: &mut PathBuf) -> bool {
-            false
-        }
-
-        impl Native {
-            pub(super) fn new(view: wry::WebView) -> Self {
-                Self {
-                    view,
-                    shown: Cell::new(false),
-                    placed: Cell::new(None),
-                    zoom: Cell::new(1.0),
-                }
-            }
-        }
-
-        pub(super) fn parent(window: &Window) -> Result<Parent, String> {
-            // Window has an inherent `window_handle` of its own.
-            match HasWindowHandle::window_handle(window)
-                .map_err(|error| error.to_string())?
-                .as_raw()
-            {
-                RawWindowHandle::Win32(handle) => Ok(Parent(handle)),
-                _ => Err("not a Win32 window".to_owned()),
-            }
-        }
-
-        /// The window's HWND, as the handle wry builds a child of: a GPUI
-        /// window's own handle borrows the window, which an awaiting future
-        /// cannot hold.
-        pub(super) struct Parent(Win32WindowHandle);
-
-        impl Parent {
-            pub(super) fn hwnd(&self) -> isize {
-                self.0.hwnd.get()
-            }
-        }
-
-        impl HasWindowHandle for Parent {
-            fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-                // SAFETY: the HWND was read from the open window in the poll
-                // in which wry makes its child of it, before the build first
-                // waits. Windows checks an HWND on every use, so a window
-                // that closes meanwhile fails the build's later calls.
-                Ok(unsafe { WindowHandle::borrow_raw(self.0.into()) })
-            }
-        }
-    }
+    mod windows;
 }
 
 #[cfg(not(all(feature = "browser", any(target_os = "macos", windows))))]

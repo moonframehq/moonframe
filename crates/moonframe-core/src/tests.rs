@@ -20,6 +20,7 @@ mod bar_chart;
 mod browser_blocking;
 mod browser_folder;
 mod browser_popups;
+mod browser_profile;
 mod cairn;
 mod cells;
 mod chat_activity;

@@ -27,8 +27,11 @@ mod keys;
 pub(crate) mod native;
 mod popups;
 mod presenter;
+mod profile;
 mod room;
 pub(crate) mod sealed;
+#[cfg(all(feature = "browser", target_os = "macos"))]
+mod shared;
 mod web_document;
 mod windows;
 // keep-sorted end
@@ -75,6 +78,7 @@ pub(crate) enum Build {
         url: String,
         local: Arc<AtomicBool>,
         popups: popups::Popups,
+        store: profile::Store,
     },
     /// A `ui.document`'s sealed HTML.
     Sealed,
@@ -247,6 +251,8 @@ pub(crate) struct Page {
     folder: Option<AppFolder>,
     /// Where a web page's sign-in popups may go.
     popups: popups::Popups,
+    /// Where a web page keeps its cookies and storage.
+    profile: profile::Profile,
     /// What a web page blocks, and where that stands.
     blocking: blocking::Blocker,
     /// The window its view was built in, which a key it hands back reaches.
@@ -294,6 +300,7 @@ impl Page {
                 url: self.blocking.first(url),
                 local: self.local.clone(),
                 popups: self.popups.clone(),
+                store: self.profile.store,
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -455,6 +462,10 @@ impl Page {
             Event::Started(url) => {
                 self.local
                     .store(moonframe_core::is_file_url(&url), Ordering::Relaxed);
+                #[cfg(all(feature = "browser", target_os = "macos"))]
+                if let Some(native) = &*self.native.borrow() {
+                    native.shared.left();
+                }
                 state.url = url;
                 state.busy = true;
                 Some(true)
@@ -697,9 +708,12 @@ impl Browsers {
         let key = format!("{owner}/{}", element.id);
         if let Some(page) = self.pages.get(&key) {
             // A page made for web addresses, or for a folder app with
-            // another storage, is made again: its view was built for that.
+            // another storage, is made again: its view was built for that. So
+            // is one with another profile.
             let made_for = page.folder.as_ref().map(|app| &app.key);
-            if made_for == element.folder.as_ref().map(|_| &element.storage) {
+            if made_for == element.folder.as_ref().map(|_| &element.storage)
+                && page.profile.is(element)
+            {
                 // Rules first: an address that changes with them waits
                 // for them (see `Blocker::hold`).
                 if page.blocking.update(element) {
@@ -774,6 +788,7 @@ impl Browsers {
             dark: Cell::new(None),
             folder,
             popups: popups::Popups::new(&element.popups),
+            profile: profile::Profile::new(element, owner, self.storage.as_deref()),
             blocking: blocking::Blocker::new(element),
             window: Cell::new(None),
             wanted: Cell::new(None),
