@@ -12,10 +12,12 @@
 //! `scroll_at`).
 
 pub(crate) mod accessibility;
+mod handback;
 mod indent;
 mod placeholders;
 #[cfg(feature = "prose")]
 mod prose;
+mod pruning;
 mod recall;
 
 use {
@@ -271,6 +273,7 @@ struct Field {
     line: Option<u32>,
     /// The last `caret`, to move the caret as it changes.
     caret: Option<moonframe_core::Caret>,
+    handback: handback::Handback,
     /// The mod's `focus` when last drawn, so it takes focus as it turns true.
     focus: bool,
     /// The frame of each open window it was last drawn in: a mod drawn in
@@ -368,7 +371,7 @@ impl Inputs {
                 Editor::Prose(state, writing) => Some(prose::follow(writing, state, cx)),
                 _ => None,
             };
-            prune(&mut registry.fields, &registry.frames, window, cx);
+            pruning::prune(&mut registry.fields, &registry.frames, window, cx);
             registry.fields.insert(key.to_owned(), Field {
                 selection: (editor.selection(cx), editor.caret(cx)),
                 editor,
@@ -379,6 +382,7 @@ impl Inputs {
                 rows: None,
                 line: None,
                 caret: None,
+                handback: handback::Handback::default(),
                 focus: false,
                 seen: HashMap::from([(here, frame)]),
                 window: here,
@@ -393,11 +397,12 @@ impl Inputs {
         // Gone for a frame or more from every window that drew it: it
         // appears again, as if new. Each window counts its own frames, as a
         // mod's window draws only when it changes.
-        if age(&field.seen, &registry.frames) > 1 {
+        if pruning::age(&field.seen, &registry.frames) > 1 {
             field.focus = false;
         }
         field.seen.insert(here, frame);
         field.mounted = mounted.downgrade();
+        field.handback.watch(&mounted, key, &self.0, window, cx);
         field.window = here;
         field.wiring = wiring;
         let editor = field.editor.clone();
@@ -457,6 +462,7 @@ impl Inputs {
         field.focus = input.focus;
         drop(guard);
         if take_focus {
+            self.taking(key, window, cx);
             editor.focus(window, cx);
         }
         // A drag of the scrollbar draws the app again, and nothing else.
@@ -672,47 +678,6 @@ fn observe_selection(
         ))
     })
     .ok()
-}
-
-/// How many frames ago the window that drew a field most lately drew it,
-/// from the frame of each window it was `seen` in: 0 in a window's latest
-/// frame, the most when no open window drew it.
-fn age(seen: &HashMap<WindowId, u64>, frames: &HashMap<WindowId, u64>) -> u64 {
-    seen.iter()
-        .filter_map(|(id, seen)| Some(frames.get(id)?.saturating_sub(*seen)))
-        .min()
-        .unwrap_or(u64::MAX)
-}
-
-/// Makes room for one more field: drops those drawn the most frames of
-/// their window ago (first those of closed windows), never one with focus.
-fn prune(
-    fields: &mut HashMap<String, Field>,
-    frames: &HashMap<WindowId, u64>,
-    window: &Window,
-    cx: &App,
-) {
-    let age = |field: &Field| age(&field.seen, frames);
-    while fields.len() >= MAX_FIELDS {
-        // Never one drawn in its window's latest frame: its text would be
-        // lost as it is typed. A frame's fields are bounded by what a view
-        // may draw.
-        let oldest = fields
-            .iter()
-            .filter(|(_, field)| age(field) > 0)
-            .filter(|(_, field)| !field.editor.focus_handle(cx).is_focused(window))
-            .max_by_key(|(_, field)| age(field))
-            .map(|(key, _)| key.clone());
-        match oldest {
-            Some(key) => fields.remove(&key),
-            None => {
-                tracing::warn!(
-                    "more than {MAX_FIELDS} text fields are drawn at once; keeping them all"
-                );
-                return;
-            },
-        };
-    }
 }
 
 impl MoonframeApp {
@@ -965,7 +930,7 @@ mod chord_tests {
 
 #[cfg(test)]
 mod frame_tests {
-    use {super::age, gpui_kit::WindowId, std::collections::HashMap};
+    use {super::pruning::age, gpui_kit::WindowId, std::collections::HashMap};
 
     const MAIN: u64 = 1;
     const PANE: u64 = 2;
