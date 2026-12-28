@@ -44,7 +44,7 @@ use {
         record::{Bot, Keep, Person, Record, Secrets},
         speak::Voice,
     },
-    crate::{Ask, Hearing, Hub, Told, shared},
+    crate::{Ask, Hearing, Hub, Place, Told, shared},
     moonframe_connections::{Act, Added, Connection},
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, Origin, from_json, to_json},
@@ -86,7 +86,11 @@ enum Event {
         news: listen::News,
     },
     Listed(Sender<Result<Vec<Connection>, String>>),
-    Told(Told),
+    /// What came of what the user paired as that number asked.
+    Told {
+        pairing: u64,
+        told: Told,
+    },
     // keep-sorted end
 }
 
@@ -128,6 +132,11 @@ struct Telegram {
     sender: Sender<Event>,
     events: Receiver<Event>,
     hearing: Option<Hearing>,
+    /// Which bot and account this is, of those connected since the launch: an
+    /// answer for one before is not for the one there now.
+    paired: u64,
+    /// Which chat the user is in, counted on by `/new`.
+    thread: u64,
     added: Option<Added>,
 }
 
@@ -137,6 +146,8 @@ impl Telegram {
         let (sender, events) = channel();
         Self {
             call,
+            paired: hub.fresh(),
+            thread: hub.fresh(),
             hub,
             keep,
             record: Record::default(),
@@ -200,6 +211,30 @@ impl Telegram {
         });
         if self.listening.is_none() {
             self.trouble = Some("This computer has no room for another task.".to_owned());
+        }
+    }
+
+    /// The name the chats know the one paired by.
+    fn channel(&self) -> String {
+        format!("{CHANNEL}-{}", self.paired)
+    }
+
+    fn hear(&mut self, host: &Handle) {
+        if self.hearing.is_some() {
+            return;
+        }
+        let (pairing, sender, waker) = (self.paired, self.sender.clone(), host.clone());
+        self.hearing = Some(self.hub.hear(&self.channel(), move |told| {
+            let _ = sender.send(Event::Told { pairing, told });
+            waker.wake();
+        }));
+    }
+
+    /// Where what the user writes goes now.
+    fn place(&self) -> Place {
+        Place {
+            thread: self.thread,
+            chat: self.record.chat.clone(),
         }
     }
 
@@ -339,10 +374,15 @@ impl Telegram {
             return Err(format!("The token could not be deleted: {error}"));
         }
         // An answer on its way is not for who connects next.
-        self.hub.ask(CHANNEL, Ask::Leave);
-        if let Some(voice) = &self.voice {
-            voice.hush();
+        self.hub.ask(&self.channel(), Ask::Leave);
+        self.hearing = None;
+        self.paired = self.hub.fresh();
+        self.thread = self.hub.fresh();
+        // Nor does who connects next wait for what is still to be said.
+        if let Some(voice) = self.voice.take() {
+            voice.cut();
         }
+        self.voice = Voice::start(self.call.clone());
         self.checking = None;
         self.pairing = None;
         self.expired = false;
@@ -409,8 +449,8 @@ impl Telegram {
             self.command(word.split('@').next().unwrap_or(word));
             return false;
         }
-        let asked = self.hub.ask(CHANNEL, Ask::Prompt {
-            chat: self.record.chat.clone(),
+        let asked = self.hub.ask(&self.channel(), Ask::Prompt {
+            place: self.place(),
             text: text.to_owned(),
         });
         if !asked {
@@ -429,13 +469,13 @@ impl Telegram {
         match command {
             "/new" => {
                 self.record.chat = None;
+                self.thread = self.hub.fresh();
                 self.note();
                 self.reply("Your next message starts a new chat.");
             },
             "/stop" => {
-                let stopping = (self.record.chat.clone())
-                    .is_some_and(|chat| self.hub.ask(CHANNEL, Ask::Stop { chat }));
-                if !stopping {
+                let place = self.place();
+                if !self.hub.ask(&self.channel(), Ask::Stop { place }) {
                     self.reply("Nothing is running.");
                 }
             },
@@ -486,9 +526,12 @@ impl Telegram {
         match told {
             Told::Answer { text, .. } => self.reply(&text),
             Told::Problem { why, .. } => self.reply(&why),
-            Told::Started { chat } => {
-                self.record.chat = Some(chat);
-                self.note();
+            Told::Started { thread, chat } => {
+                // After a `/new`, the next message is for another.
+                if thread == self.thread {
+                    self.record.chat = Some(chat);
+                    self.note();
+                }
             },
             Told::Working => self.typing(true),
             Told::Asks {
@@ -523,7 +566,11 @@ impl Telegram {
                     }
                 },
                 Event::Listed(reply) => drop(reply.send(self.connected())),
-                Event::Told(told) => self.told(told),
+                Event::Told { pairing, told } => {
+                    if pairing == self.paired {
+                        self.told(told);
+                    }
+                },
             }
         }
     }
@@ -597,6 +644,7 @@ impl Telegram {
             self.pairing = None;
             self.expired = true;
         }
+        self.hear(host);
         self.listen(host);
         self.publish(host);
     }
@@ -624,11 +672,6 @@ impl Native for Telegram {
             }
         }
         self.voice = Voice::start(self.call.clone());
-        let (sender, waker) = (self.sender.clone(), host.clone());
-        self.hearing = Some(self.hub.hear(CHANNEL, move |told| {
-            let _ = sender.send(Event::Told(told));
-            waker.wake();
-        }));
         self.added = Some(connected::add(self.sender.clone(), host.clone()));
         if self.record.busy {
             // Its answer was for an app that is gone.

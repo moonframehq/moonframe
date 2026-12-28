@@ -9,7 +9,7 @@ use {
     },
 };
 
-const TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
+const TOKEN: &str = "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const PAGE: &str = "settings-connections/connection-catalogue#page";
 const ALEX: i64 = 5_550_142_317;
 
@@ -130,6 +130,15 @@ impl Rig {
         self.telegram.after(&self.host);
     }
 
+    fn prompt(&self, chat: Option<&str>, text: &str) -> (String, Ask) {
+        let chat = chat.map(str::to_owned);
+        let thread = self.telegram.thread;
+        (self.telegram.channel(), Ask::Prompt {
+            place: Place { thread, chat },
+            text: text.to_owned(),
+        })
+    }
+
     fn code(&self) -> String {
         self.telegram.pairing.as_ref().unwrap().code.clone()
     }
@@ -155,13 +164,6 @@ fn wrote(id: i64, text: &str) -> Value {
     json!({
         "from": { "id": id, "is_bot": false, "first_name": "Alex", "username": "alexmartin" },
         "chat": { "id": id, "type": "private" }, "date": now(), "text": text,
-    })
-}
-
-fn prompt(chat: Option<&str>, text: &str) -> (String, Ask) {
-    (CHANNEL.to_owned(), Ask::Prompt {
-        chat: chat.map(str::to_owned),
-        text: text.to_owned(),
     })
 }
 
@@ -235,16 +237,24 @@ fn only_the_one_paired_reaches_the_chats_and_only_alone() {
     assert!(rig.hub.take().is_empty());
 
     rig.hears(wrote(ALEX, " What is next? "));
-    assert_eq!(rig.hub.take(), [prompt(None, "What is next?")]);
-    rig.telegram.told(Told::Started {
-        chat: "c1".to_owned(),
-    });
+    assert_eq!(rig.hub.take(), [rig.prompt(None, "What is next?")]);
+    let thread = rig.telegram.thread;
+    let started = |chat: &str| Told::Started {
+        thread,
+        chat: chat.to_owned(),
+    };
+    rig.telegram.told(started("c1"));
     rig.hears(wrote(ALEX, "And then?"));
-    assert_eq!(rig.hub.take(), [prompt(Some("c1"), "And then?")]);
+    assert_eq!(rig.hub.take(), [rig.prompt(Some("c1"), "And then?")]);
     assert!(rig.net.said.lock().unwrap().is_empty());
     rig.hears(wrote(ALEX, "/new@alex_simple_bot"));
     rig.hears(wrote(ALEX, "Another"));
-    assert_eq!(rig.hub.take(), [prompt(None, "Another")]);
+    assert_eq!(rig.hub.take(), [rig.prompt(None, "Another")]);
+    assert_ne!(rig.telegram.thread, thread);
+    // The chat of before `/new`, told of late, is not gone back to.
+    rig.telegram.told(started("c1"));
+    rig.hears(wrote(ALEX, "Still another"));
+    assert_eq!(rig.hub.take(), [rig.prompt(None, "Still another")]);
 }
 
 #[test]
@@ -312,10 +322,41 @@ fn settings_turn_it_off_and_forget_it() {
     assert!(rig.telegram.act(Act::Disconnect).is_err());
     assert_eq!(rig.step(), "done");
     *rig.kept.locked.lock().unwrap() = false;
+    let channel = rig.telegram.channel();
     rig.telegram.act(Act::Disconnect).unwrap();
-    assert_eq!(rig.hub.take(), [(CHANNEL.to_owned(), Ask::Leave)]);
+    assert_eq!(rig.hub.take(), [(channel, Ask::Leave)]);
     assert_eq!(rig.step(), "bot");
     assert!(rig.kept.record.lock().unwrap().is_none());
+}
+
+#[test]
+fn an_answer_for_one_account_never_reaches_the_next() {
+    let mut rig = rig(Kept::default());
+    rig.paired();
+    // The chats take nothing meanwhile, so the queue is full.
+    while rig.telegram.hub.ask(&rig.telegram.channel(), Ask::Prompt {
+        place: Place::default(),
+        text: "Go".to_owned(),
+    }) {}
+    let before = rig.telegram.channel();
+    let answer = || Told::Answer {
+        text: "For Alex".to_owned(),
+        more: false,
+    };
+    // One is on its way as they disconnect, and one comes after.
+    rig.hub.tell(&before, answer());
+    rig.telegram.act(Act::Disconnect).unwrap();
+    assert_eq!(rig.hub.take(), [(before.clone(), Ask::Leave)]);
+    rig.paired();
+    rig.hub.tell(&before, answer());
+    let now = rig.telegram.channel();
+    assert_ne!(now, before);
+    rig.hub.tell(&now, Told::Answer {
+        text: "For who is there now".to_owned(),
+        more: false,
+    });
+    let said = rig.said(1);
+    assert_eq!(said, [(ALEX, "For who is there now".to_owned())]);
 }
 
 #[test]

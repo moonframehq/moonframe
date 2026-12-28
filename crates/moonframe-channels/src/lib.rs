@@ -15,4 +15,4 @@ mod hub;
 #[cfg(feature = "telegram")]
 pub mod telegram;
 
-pub use hub::{Ask, Hearing, Hub, Serving, Told, shared};
+pub use hub::{Ask, Hearing, Hub, Place, Serving, Told, shared};

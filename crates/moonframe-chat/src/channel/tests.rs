@@ -48,7 +48,7 @@ fn rig() -> Rig {
 impl Rig {
     fn ask(&mut self, text: &str) {
         assert!(self.hub.ask("test", Ask::Prompt {
-            chat: Some("c1".to_owned()),
+            place: c1(),
             text: text.to_owned(),
         }));
         self.tick();
@@ -86,6 +86,21 @@ impl Rig {
     fn told(&self) -> Vec<Told> {
         std::mem::take(&mut self.told.lock().unwrap())
     }
+}
+
+fn c1() -> Place {
+    Place {
+        thread: 1,
+        chat: Some("c1".to_owned()),
+    }
+}
+
+/// What a sent prompt says to the agent.
+fn framed(command: Command) -> String {
+    let Command::Prompt { text, .. } = command else {
+        panic!("a prompt")
+    };
+    text
 }
 
 fn user(text: &str) -> EntryKind {
@@ -219,9 +234,7 @@ fn what_the_agent_asks_is_told_once_and_not_answered() {
 #[test]
 fn stopping_and_a_refusal_are_told() {
     let mut rig = rig();
-    let stop = || Ask::Stop {
-        chat: "c1".to_owned(),
-    };
+    let stop = || Ask::Stop { place: c1() };
     assert!(rig.hub.ask("test", stop()));
     rig.tick();
     let nothing = "Nothing is running.".to_owned();
@@ -275,7 +288,7 @@ fn the_brief_comes_with_the_first_prompt_from_a_view() {
 
 #[test]
 fn an_answer_to_a_channel_reaches_no_mod() {
-    let refused = json!({ "ok": true });
+    let refused = json!({ "ok": true, "reply": 1 });
     assert!(answered("shell/channel:nobody", &refused));
     assert!(!answered("shell", &refused));
     assert!(!is_from("window-1/channel:test") && is_from("shell/channel:test"));
@@ -294,4 +307,127 @@ fn an_answer_for_who_left_is_told_to_nobody() {
     rig.push(turn(TurnEnd::Done));
     rig.tick();
     assert!(rig.told().is_empty());
+}
+
+#[test]
+fn messages_sent_before_the_chat_is_known_stay_in_one() {
+    let mut rig = rig();
+    // As the first of them left it: the channel has not heard which chat it is.
+    let started = ("test".to_owned(), 7, "c1".to_owned());
+    rig.chats.channels.threads = vec![started];
+    let place = || Place {
+        thread: 7,
+        chat: None,
+    };
+    let text = "And then?".to_owned();
+    assert!(rig.hub.ask("test", Ask::Prompt {
+        place: place(),
+        text
+    }));
+    rig.tick();
+    assert!(framed(rig.command()).ends_with("And then?"));
+    assert_eq!(lock(&rig.chats.state).chats.len(), 1);
+    // Another thread, or another channel, is not in it.
+    let channels = &rig.chats.channels;
+    let other = Place {
+        thread: 8,
+        chat: None,
+    };
+    assert_eq!(channels.chat_at("test", place()).as_deref(), Some("c1"));
+    assert_eq!(channels.chat_at("test", other), None);
+    assert_eq!(channels.chat_at("test-2", place()), None);
+    assert!(rig.hub.ask("test", Ask::Leave));
+    rig.tick();
+    assert!(rig.chats.channels.threads.is_empty());
+}
+
+#[test]
+fn the_same_words_twice_get_an_answer_each() {
+    let mut rig = rig();
+    rig.ask("Go on");
+    let first = framed(rig.command());
+    rig.ask("Go on");
+    assert_eq!(framed(rig.command()), first);
+    let answer = |text: &str, more| Told::Answer {
+        text: text.to_owned(),
+        more,
+    };
+    rig.push(user(&first));
+    rig.push(agent("One."));
+    rig.push(turn(TurnEnd::Done));
+    rig.tick();
+    assert_eq!(rig.told(), [answer("One.", true)]);
+    // The first answer is not told again for the second.
+    rig.tick();
+    assert!(rig.told().is_empty());
+    rig.push(user(&first));
+    rig.push(agent("Two."));
+    rig.push(turn(TurnEnd::Done));
+    rig.tick();
+    assert_eq!(rig.told(), [answer("Two.", false)]);
+}
+
+#[test]
+fn a_refused_prompt_takes_only_itself_off() {
+    let mut rig = rig();
+    let sent = |number| Sent {
+        number,
+        text: "Go".to_owned(),
+        after: None,
+        at: Instant::now(),
+    };
+    let talk = |chat: &str, sent| Talk {
+        channel: "test".to_owned(),
+        chat: chat.to_owned(),
+        waits: Vec::new(),
+        sent,
+        asked: Vec::new(),
+    };
+    let channels = &mut rig.chats.channels;
+    channels.talks = vec![
+        talk("old", vec![sent(1)]),
+        talk("new", vec![sent(2), sent(3)]),
+    ];
+    let refused = |prompt| Refused {
+        channel: "test".to_owned(),
+        prompt,
+        why: "No.".to_owned(),
+    };
+    let left = |channels: &Channels| {
+        let sent = channels.talks.iter().flat_map(|talk| &talk.sent);
+        sent.map(|sent| sent.number).collect::<Vec<_>>()
+    };
+    channels.refused(refused(Some(2)));
+    assert_eq!(left(channels), [1, 3]);
+    // A stop has none, and one told of before is not told again.
+    channels.refused(refused(None));
+    channels.refused(refused(Some(2)));
+    assert_eq!(left(channels), [1, 3]);
+    channels.refused(refused(Some(3)));
+    channels.refused(refused(Some(1)));
+    let more = |more| Told::Problem {
+        why: "No.".to_owned(),
+        more,
+    };
+    // More is to come while any of its chats has an answer to give.
+    assert_eq!(rig.told(), [
+        more(true),
+        more(true),
+        more(true),
+        more(false)
+    ]);
+}
+
+#[test]
+fn an_answer_says_that_another_chat_still_works() {
+    let mut rig = rig();
+    rig.ask("Go on");
+    let text = framed(rig.command());
+    rig.push(user(&text));
+    rig.push(agent("One."));
+    rig.push(turn(TurnEnd::Done));
+    let mut talk = rig.chats.channels.talks.remove(0);
+    rig.chats.follow(&mut talk, true, Instant::now());
+    let text = "One.".to_owned();
+    assert_eq!(rig.told(), [Told::Answer { text, more: true }]);
 }

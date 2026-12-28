@@ -9,7 +9,11 @@ use {
     secrecy::SecretString,
     serde_json::{Value, json},
     std::{
-        sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+        },
         thread,
         time::Duration,
     },
@@ -18,43 +22,50 @@ use {
 /// Telegram shows "typing…" for five seconds.
 const TYPES: Duration = Duration::from_secs(4);
 const TRIES: u32 = 4;
-const LONGEST: Duration = Duration::from_secs(30);
+/// How soon a wait ends once it is cut.
+const NAP: Duration = Duration::from_secs(1);
 
 enum Say {
-    /// Nothing more to the one it was typing to.
-    Hush,
     Text(SecretString, i64, String),
     Typing(SecretString, i64, bool),
 }
 
-pub(super) struct Voice(Sender<Say>);
+pub(super) struct Voice {
+    says: Sender<Say>,
+    cut: Arc<AtomicBool>,
+}
 
 impl Voice {
     /// It ends once dropped and all is said.
     pub(super) fn start(call: Call) -> Option<Self> {
-        let (sender, said) = channel();
+        let (says, said) = channel();
+        let cut = Arc::new(AtomicBool::new(false));
+        let ends = Arc::clone(&cut);
         thread::Builder::new()
             .name("telegram-speak".to_owned())
-            .spawn(move || run(&call, &said))
+            .spawn(move || run(&call, &said, &ends))
             .inspect_err(|error| tracing::warn!("telegram: cannot write: {error}"))
             .ok()?;
-        Some(Self(sender))
+        Some(Self { says, cut })
     }
 
     pub(super) fn say(&self, token: &SecretString, to: i64, text: &str) {
-        let _ = self.0.send(Say::Text(token.clone(), to, text.to_owned()));
+        let _ = self
+            .says
+            .send(Say::Text(token.clone(), to, text.to_owned()));
     }
 
     pub(super) fn typing(&self, token: &SecretString, to: i64, on: bool) {
-        let _ = self.0.send(Say::Typing(token.clone(), to, on));
+        let _ = self.says.send(Say::Typing(token.clone(), to, on));
     }
 
-    pub(super) fn hush(&self) {
-        let _ = self.0.send(Say::Hush);
+    /// Ends it now: what is still to be said is not.
+    pub(super) fn cut(self) {
+        self.cut.store(true, Ordering::Release);
     }
 }
 
-fn run(call: &Call, said: &Receiver<Say>) {
+fn run(call: &Call, said: &Receiver<Say>, cut: &AtomicBool) {
     let mut typing: Option<(SecretString, i64)> = None;
     loop {
         let say = if typing.is_some() {
@@ -62,14 +73,16 @@ fn run(call: &Call, said: &Receiver<Say>) {
         } else {
             said.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
+        if cut.load(Ordering::Acquire) {
+            return;
+        }
         match say {
             Err(RecvTimeoutError::Disconnected) => return,
             Err(RecvTimeoutError::Timeout) => {},
-            Ok(Say::Hush) => typing = None,
             Ok(Say::Typing(token, to, on)) => typing = on.then_some((token, to)),
             Ok(Say::Text(token, to, text)) => {
                 for piece in format::pieces(&text) {
-                    write(call, &token, to, &piece);
+                    write(call, &token, to, &piece, &|wait| sleep(wait, cut));
                 }
             },
         }
@@ -84,15 +97,34 @@ fn run(call: &Call, said: &Receiver<Say>) {
     }
 }
 
-fn write(call: &Call, token: &SecretString, to: i64, piece: &format::Piece) {
+/// Waits, and says whether to go on.
+fn sleep(wait: Duration, cut: &AtomicBool) -> bool {
+    let mut left = wait;
+    while !left.is_zero() && !cut.load(Ordering::Acquire) {
+        let nap = left.min(NAP);
+        thread::sleep(nap);
+        left -= nap;
+    }
+    !cut.load(Ordering::Acquire)
+}
+
+fn write(
+    call: &Call,
+    token: &SecretString,
+    to: i64,
+    piece: &format::Piece,
+    sleep: &dyn Fn(Duration) -> bool,
+) {
     let send = |args: &Value| {
         for attempt in 1..=TRIES {
-            match call(token, "sendMessage", args) {
-                Err(Fault::Unreachable) if attempt < TRIES => {
-                    thread::sleep(Duration::from_secs(1 << attempt));
-                },
-                Err(Fault::Later(wait)) if attempt < TRIES => thread::sleep(wait.min(LONGEST)),
+            let wait = match call(token, "sendMessage", args) {
+                Err(Fault::Unreachable) if attempt < TRIES => Duration::from_secs(1 << attempt),
+                // All of it: asking sooner is refused again.
+                Err(Fault::Later(wait)) if attempt < TRIES => wait,
                 done => return done.map(drop),
+            };
+            if !sleep(wait) {
+                return Ok(());
             }
         }
         Ok(())
@@ -110,5 +142,40 @@ fn write(call: &Call, token: &SecretString, to: i64, piece: &format::Piece) {
     }
     if let Err(fault) = done {
         tracing::warn!("telegram: a message was not sent: {fault:?}");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {
+        super::*,
+        std::{collections::VecDeque, sync::Mutex},
+    };
+
+    #[test]
+    fn a_message_waits_as_long_as_telegram_asks() {
+        let answers = Mutex::new(VecDeque::from([
+            Err(Fault::Later(Duration::from_secs(120))),
+            Err(Fault::Unreachable),
+            Ok(Value::Null),
+        ]));
+        let call: Call = Arc::new(move |_, _, _| answers.lock().unwrap().pop_front().unwrap());
+        let waits = Mutex::new(Vec::new());
+        let token = SecretString::from("1:a".to_owned());
+        for piece in format::pieces("Hello") {
+            write(&call, &token, 1, &piece, &|wait| {
+                waits.lock().unwrap().push(wait.as_secs());
+                true
+            });
+        }
+        assert_eq!(*waits.lock().unwrap(), [120, 4]);
+    }
+
+    #[test]
+    fn a_voice_that_is_cut_waits_no_longer() {
+        let cut = AtomicBool::new(true);
+        assert!(!sleep(Duration::from_secs(600), &cut));
+        assert!(sleep(Duration::ZERO, &AtomicBool::new(false)));
     }
 }

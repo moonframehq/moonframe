@@ -8,17 +8,28 @@ use std::{
 /// Most that waits for the chats: more is refused.
 const MOST: usize = 32;
 
+/// Where a prompt goes: the user's messages between two `/new` are one thread,
+/// and one chat.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// Its number, from [`Hub::fresh`]: messages sent before its chat is known
+    /// stay together by it.
+    pub thread: u64,
+    /// Its chat, one of the channel's own, once known.
+    pub chat: Option<String>,
+}
+
 /// What a channel asks for its user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     // keep-sorted start
-    /// Its user is another from now on, or none: nothing more is told of what
-    /// it asked before.
+    /// Its user is gone: what it asked before is dropped, and nothing more is
+    /// told of it.
     Leave,
-    /// Sends `text` to `chat`, one of the channel's own, or to a new one.
-    Prompt { chat: Option<String>, text: String },
-    /// Stops what the agent does in `chat`.
-    Stop { chat: String },
+    /// Sends `text` to the chat of `place`, or to a new one.
+    Prompt { place: Place, text: String },
+    /// Stops what the agent does there.
+    Stop { place: Place },
     // keep-sorted end
 }
 
@@ -26,7 +37,8 @@ pub enum Ask {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {
     // keep-sorted start
-    /// The agent's answer; with `more`, another is to come.
+    /// The agent's answer; with `more`, another is to come, in this chat or in
+    /// another of the channel's.
     Answer { text: String, more: bool },
     /// The agent waits for the user, in the app: to allow `what`, or to
     /// answer it where it is a `question`.
@@ -37,8 +49,8 @@ pub enum Told {
     },
     /// Why nothing came of it, for the user; `more` as above.
     Problem { why: String, more: bool },
-    /// The chat the prompts of now go to.
-    Started { chat: String },
+    /// The chat the prompts of `thread` go to.
+    Started { thread: u64, chat: String },
     /// What the agent waited for was answered.
     Working,
     // keep-sorted end
@@ -71,8 +83,16 @@ fn lock(held: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
 }
 
 impl Hub {
+    /// A number this hub gave nobody yet.
+    pub fn fresh(&self) -> u64 {
+        let mut inner = lock(&self.0);
+        inner.next += 1;
+        inner.next
+    }
+
     /// Hands `ask` to the app's chats; false when there are none, or too much
-    /// waits already.
+    /// waits already. A [`Leave`](Ask::Leave) is always taken, in place of all
+    /// the channel asked that still waits.
     pub fn ask(&self, channel: &str, ask: Ask) -> bool {
         let wake = {
             let mut inner = lock(&self.0);
@@ -80,7 +100,9 @@ impl Hub {
                 return false;
             };
             let wake = Arc::clone(wake);
-            if inner.asks.len() >= MOST {
+            if ask == Ask::Leave {
+                inner.asks.retain(|(name, _)| name != channel);
+            } else if inner.asks.len() >= MOST {
                 return false;
             }
             inner.asks.push_back((channel.to_owned(), ask));
@@ -182,7 +204,7 @@ mod tests {
 
     fn prompt(text: &str) -> Ask {
         Ask::Prompt {
-            chat: None,
+            place: Place::default(),
             text: text.to_owned(),
         }
     }
@@ -212,6 +234,16 @@ mod tests {
         let next = hub.serve(|| {});
         drop(serving);
         assert_eq!(hub.take().len(), MOST);
+        // Leaving gets through a full queue, and takes only its own along.
+        assert!(hub.ask("other", prompt("stays")));
+        for _ in 1..MOST {
+            assert!(hub.ask("telegram", prompt("dropped")));
+        }
+        assert!(hub.ask("telegram", Ask::Leave));
+        assert_eq!(hub.take(), [
+            ("other".to_owned(), prompt("stays")),
+            ("telegram".to_owned(), Ask::Leave),
+        ]);
         drop(next);
         assert!(!hub.ask("telegram", prompt("gone")));
     }

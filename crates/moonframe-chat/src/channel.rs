@@ -14,11 +14,11 @@
 //! its `context`.
 
 use {
-    crate::{Chat, Chats, Phase, State, bang, lock, now_ms, offers, send_command},
+    crate::{Chat, Chats, Phase, State, bang, lock, offers, send_command},
     herdr_chat_protocol::{
         Command, Device, EntryId, EntryKind, Origin, PermissionId, Status, Transcript, TurnEnd, Via,
     },
-    moonframe_channels::{Ask, Hub, Serving, Told, shared},
+    moonframe_channels::{Ask, Hub, Place, Serving, Told, shared},
     moonframe_providers::Handle,
     serde_json::{Value, json},
     std::{
@@ -48,8 +48,15 @@ Answer in a few short plain sentences: no tables, no headings, no pictures. They
 so don't change the window unless they ask for that. What you need permission for waits until they are back at this computer: \
 prefer what needs none, and say so when something has to wait.";
 
-/// Prompts the chat's program did not take, by channel, and why.
-static REFUSED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// A command the chat's program did not take.
+struct Refused {
+    channel: String,
+    /// The number of its prompt, or none for a stop.
+    prompt: Option<u64>,
+    why: String,
+}
+
+static REFUSED: Mutex<Vec<Refused>> = Mutex::new(Vec::new());
 
 pub(crate) fn is_from(from: &str) -> bool {
     from.starts_with(FROM)
@@ -67,13 +74,18 @@ pub(crate) fn answered(to: &str, answer: &Value) -> bool {
         REFUSED
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((channel.to_owned(), why.to_owned()));
+            .push(Refused {
+                channel: channel.to_owned(),
+                prompt: answer["reply"].as_u64(),
+                why: why.to_owned(),
+            });
     }
     true
 }
 
 /// A prompt in the chat, and the last entry there was before it.
 struct Sent {
+    number: u64,
     text: String,
     after: Option<EntryId>,
     at: Instant,
@@ -102,6 +114,8 @@ pub(crate) struct Channels {
     cwd: Option<String>,
     hub: Hub,
     talks: Vec<Talk>,
+    /// The chat each channel's thread of now is in.
+    threads: Vec<(String, u64, String)>,
     _serving: Option<Serving>,
 }
 
@@ -120,7 +134,42 @@ impl Channels {
             _serving: Some(hub.serve(move || host.wake())),
             hub,
             talks: Vec::new(),
+            threads: Vec::new(),
         }
+    }
+
+    /// Whether an answer is still to come on `channel`, from any of its chats.
+    fn more(&self, channel: &str) -> bool {
+        self.talks.iter().any(|t| t.channel == channel && t.more())
+    }
+
+    /// The chat of `place`: messages sent before the channel knew of it have
+    /// only its thread.
+    fn chat_at(&self, channel: &str, place: Place) -> Option<String> {
+        self.threads
+            .iter()
+            .find(|(name, thread, _)| name == channel && *thread == place.thread)
+            .map(|(.., chat)| chat.clone())
+            .or(place.chat)
+    }
+
+    fn refused(&mut self, refused: Refused) {
+        let Refused {
+            channel,
+            prompt,
+            why,
+        } = refused;
+        if let Some(number) = prompt {
+            let talk = (self.talks.iter_mut())
+                .find(|t| t.channel == channel && t.sent.iter().any(|s| s.number == number));
+            // The user was told already of one that is not there.
+            let Some(talk) = talk else {
+                return;
+            };
+            talk.sent.retain(|sent| sent.number != number);
+        }
+        let more = self.more(&channel);
+        self.hub.tell(&channel, Told::Problem { why, more });
     }
 }
 
@@ -136,43 +185,32 @@ impl Chats {
             return;
         }
         let refused = std::mem::take(&mut *REFUSED.lock().unwrap_or_else(PoisonError::into_inner));
-        for (channel, why) in refused {
-            if let Some(talk) = self
-                .channels
-                .talks
-                .iter_mut()
-                .find(|t| t.channel == channel)
-            {
-                talk.sent.pop();
-                let more = talk.more();
-                self.channels
-                    .hub
-                    .tell(&channel, Told::Problem { why, more });
-            }
+        for one in refused {
+            self.channels.refused(one);
         }
         for (channel, ask) in self.channels.hub.take() {
             let done = match ask {
                 Ask::Leave => {
                     self.channels.talks.retain(|talk| talk.channel != channel);
+                    self.channels.threads.retain(|(name, ..)| *name != channel);
                     Ok(())
                 },
-                Ask::Prompt { chat, text } => self.channel_prompt(host, &channel, chat, text),
-                Ask::Stop { chat } => self.channel_stop(&channel, &chat),
+                Ask::Prompt { place, text } => self.channel_prompt(host, &channel, place, text),
+                Ask::Stop { place } => self.channel_stop(&channel, place),
             };
             if let Err(why) = done {
-                let more = self
-                    .channels
-                    .talks
-                    .iter()
-                    .any(|t| t.channel == channel && t.more());
+                let more = self.channels.more(&channel);
                 self.channels
                     .hub
                     .tell(&channel, Told::Problem { why, more });
             }
         }
         let mut talks = std::mem::take(&mut self.channels.talks);
-        for talk in &mut talks {
-            self.follow(talk, Instant::now());
+        for at in 0..talks.len() {
+            let others = talks.iter().enumerate().any(|(other, talk)| {
+                other != at && talk.channel == talks[at].channel && talk.more()
+            });
+            self.follow(&mut talks[at], others, Instant::now());
         }
         talks.retain(Talk::more);
         self.channels.talks = talks;
@@ -182,12 +220,14 @@ impl Chats {
         &mut self,
         host: &Handle,
         channel: &str,
-        chat: Option<String>,
+        place: Place,
         text: String,
     ) -> Result<(), String> {
         if bang::is_slash_command(&text) {
             return Err("The agent's own commands work only in the app.".to_owned());
         }
+        let thread = place.thread;
+        let chat = self.channels.chat_at(channel, place);
         let ended = {
             let state = lock(&self.state);
             let known = chat.as_deref().and_then(|id| state.chat(id));
@@ -203,7 +243,7 @@ impl Chats {
                 }
                 id
             },
-            _ => self.channel_start(host, channel)?,
+            _ => self.channel_start(host, channel, thread)?,
         };
         let talks = &mut self.channels.talks;
         if let Some(talk) = talks
@@ -227,7 +267,12 @@ impl Chats {
     }
 
     /// A new chat of the shell's, in a mode in which its agent asks.
-    fn channel_start(&mut self, host: &Handle, channel: &str) -> Result<String, String> {
+    fn channel_start(
+        &mut self,
+        host: &Handle,
+        channel: &str,
+        thread: u64,
+    ) -> Result<String, String> {
         let cwd = self.channels.cwd.clone().unwrap_or_default();
         let mut start = json!({ "start": "", "cwd": cwd });
         let agent = self.ask(&start, "start")?.agent;
@@ -246,11 +291,20 @@ impl Chats {
             state.dirty = true;
         }
         let chat = id.clone();
-        self.channels.hub.tell(channel, Told::Started { chat });
+        let threads = &mut self.channels.threads;
+        threads.retain(|(name, ..)| name != channel);
+        threads.push((channel.to_owned(), thread, id.clone()));
+        self.channels
+            .hub
+            .tell(channel, Told::Started { thread, chat });
         Ok(id)
     }
 
-    fn channel_stop(&mut self, channel: &str, id: &str) -> Result<(), String> {
+    fn channel_stop(&mut self, channel: &str, place: Place) -> Result<(), String> {
+        let Some(id) = self.channels.chat_at(channel, place) else {
+            return Err("Nothing is running.".to_owned());
+        };
+        let id = id.as_str();
         let talks = &mut self.channels.talks;
         let waited = talks
             .iter_mut()
@@ -288,7 +342,8 @@ impl Chats {
     }
 
     /// Sends what waits once the chat takes it, and tells what came of the rest.
-    fn follow(&self, talk: &mut Talk, now: Instant) {
+    /// With `others`, another chat of the channel still has an answer to give.
+    fn follow(&self, talk: &mut Talk, others: bool, now: Instant) {
         let tell = |told| self.channels.hub.tell(&talk.channel, told);
         let over = {
             let state = lock(&self.state);
@@ -304,7 +359,7 @@ impl Chats {
         if let Some(why) = over {
             talk.waits.clear();
             talk.sent.clear();
-            tell(Told::Problem { why, more: false });
+            tell(Told::Problem { why, more: others });
             return;
         }
         let waiting = std::mem::take(&mut talk.waits);
@@ -326,7 +381,7 @@ impl Chats {
             },
         }
         if let Some(why) = problem {
-            let more = talk.more();
+            let more = others || talk.more();
             tell(Told::Problem { why, more });
         }
         let mut state = lock(&self.state);
@@ -342,7 +397,7 @@ impl Chats {
             .flatten();
         drop(state);
         if let Some(found) = found {
-            let more = talk.more();
+            let more = others || talk.more();
             tell(match found {
                 Found::Answer(text) => Told::Answer { text, more },
                 Found::Problem(why) => Told::Problem { why, more },
@@ -377,8 +432,10 @@ impl Chats {
             origin: Some(Origin::new(Device::Other, Via::Other)),
         };
         let from = format!("{FROM}{channel}");
-        send_command(&mut state, &from, id, command, (json!(now_ms()), "prompt"))?;
+        let number = self.channels.hub.fresh();
+        send_command(&mut state, &from, id, command, (json!(number), "prompt"))?;
         Ok(Sent {
+            number,
             text,
             after,
             at: Instant::now(),
@@ -421,16 +478,20 @@ fn takes(chat: &Chat) -> Result<bool, String> {
 /// into the same turn off the list.
 fn ended(transcript: &Transcript, sent: &mut Vec<Sent>, now: Instant) -> Option<Found> {
     let entries = &transcript.entries;
-    // Auto puts words of its own before a prompt.
-    let place = |sent: &Sent| {
-        entries.iter().position(|entry| {
-            sent.after.is_none_or(|after| entry.id > after)
-                && matches!(&entry.kind, EntryKind::User { text, .. } if text.ends_with(&sent.text))
-        })
-    };
+    // Each has an entry of its own, also where two say the same.
+    let mut places: Vec<Option<usize>> = Vec::with_capacity(sent.len());
+    for one in sent.iter() {
+        // Auto puts words of its own before a prompt.
+        let place = entries.iter().enumerate().position(|(at, entry)| {
+            one.after.is_none_or(|after| entry.id > after)
+                && !places.contains(&Some(at))
+                && matches!(&entry.kind, EntryKind::User { text, .. } if text.ends_with(&one.text))
+        });
+        places.push(place);
+    }
     let first = sent.first()?;
     let still = transcript.status != Status::Working;
-    let Some(begins) = place(first) else {
+    let Some(begins) = places[0] else {
         if !still || !transcript.queued.is_empty() || now.duration_since(first.at) < SHOWS {
             return None;
         }
@@ -463,7 +524,13 @@ fn ended(transcript: &Transcript, sent: &mut Vec<Sent>, now: Instant) -> Option<
         .filter(|text| !text.is_empty())
         .collect();
     let answer = answer.join("\n\n");
-    sent.retain(|sent| place(sent).is_none_or(|at| at > ends));
+    let mut places = places.into_iter();
+    sent.retain(|_| places.next().flatten().is_none_or(|at| at > ends));
+    for one in sent.iter_mut() {
+        // The entries up to here were answered, and its turn is next.
+        one.after = one.after.max(Some(entries[ends].id));
+        one.at = now;
+    }
     let why = match end {
         TurnEnd::Cancelled => Some("Stopped."),
         TurnEnd::Failed | TurnEnd::Refused => Some("The agent could not finish this."),

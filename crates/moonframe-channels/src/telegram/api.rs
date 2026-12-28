@@ -73,7 +73,7 @@ fn answer(status: u16, body: &Value) -> Result<Value, Fault> {
         409 => Fault::Busy,
         429 => {
             let after = body["parameters"]["retry_after"].as_u64().unwrap_or(5);
-            Fault::Later(Duration::from_secs(after.clamp(1, 300)))
+            Fault::Later(Duration::from_secs(after.max(1)))
         },
         400..500 => {
             let why = body["description"].as_str().unwrap_or("refused");
@@ -124,14 +124,14 @@ mod tests {
 
     #[test]
     fn only_what_is_safe_in_an_address_is_a_token() {
-        assert!(is_token("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"));
+        assert!(is_token("123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
         for wrong in [
             "",
             "123456789",
             "123456789:short",
-            "bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw",
-            "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5P/../x",
-            "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw?x=1",
+            "bot123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAA/../x",
+            "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA?x=1",
         ] {
             assert!(!is_token(wrong), "{wrong}");
         }

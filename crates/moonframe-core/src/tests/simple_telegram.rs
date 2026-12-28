@@ -5,7 +5,7 @@ use {super::*, crate::Roots};
 const PAGE: &str = "settings-connections/connection-catalogue#page";
 const SETUP: &str = "settings-connections/connection-catalogue#page/telegram-setup#telegram";
 const LINK: &str = "https://t.me/alex_simple_bot?start=0f1e2d3c4b5a69788796a5b4c3d2e1f0";
-const TOKEN: &str = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw";
+const TOKEN: &str = "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 fn simple(connected: bool) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
