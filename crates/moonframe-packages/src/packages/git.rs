@@ -82,6 +82,9 @@ pub(super) fn git_within(dir: &Path, args: &[&str], most: u64) -> Result<String,
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
+        // A program that reading the files would run: whoever can write in
+        // an installed package could name one in its `.git/config`.
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0");
