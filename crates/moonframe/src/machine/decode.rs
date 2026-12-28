@@ -323,22 +323,23 @@ mod tests {
             },
             |path| std::fs::read(path).unwrap(),
         );
-        for size in [(2560, 1600), (1280, 800), (640, 400), (320, 200)] {
+        for part in [1, 2, 4, 8] {
+            let fitted = |guest: (u32, u32)| (guest.0 / part, guest.1 / part);
+            let size = decode(&bytes, fitted).unwrap().frame.size(0);
+            let (width, height) = (size.width.0, size.height.0);
             let mut times: Vec<_> = (0..40)
                 .map(|_| {
                     let started = Instant::now();
-                    std::hint::black_box(decode(&bytes, |_| size).unwrap());
+                    std::hint::black_box(decode(&bytes, fitted).unwrap());
                     started.elapsed()
                 })
                 .collect();
             times.sort();
             println!(
-                "{}x{}: median {:.2?}, p95 {:.2?}, {} KB kept and uploaded",
-                size.0,
-                size.1,
+                "{width}x{height}: median {:.2?}, p95 {:.2?}, {} KB kept and uploaded",
                 times[20],
                 times[38],
-                size.0 * size.1 * 4 / 1000,
+                width * height * 4 / 1000,
             );
         }
     }
