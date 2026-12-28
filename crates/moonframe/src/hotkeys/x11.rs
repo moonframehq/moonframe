@@ -66,6 +66,11 @@ pub(super) fn register(keys: &str, chord: &Chord) -> Result<Option<Registered>, 
         0
     };
     let grab = (code, modifiers(chord) | shift);
+    // The server grants this app its own keys again, written another way
+    // (`?` for `shift-/`): whoever has them keeps them.
+    if held.held().contains_key(&grab) {
+        return Ok(None);
+    }
     for locks in locks() {
         let asked = held
             .x11
@@ -263,6 +268,21 @@ mod tests {
             Some((1, true))
         );
         assert_eq!(typing(question, &[one, slash], 1), None);
+    }
+
+    /// Needs an X server, whose keyboard is a US one as they start.
+    #[test]
+    #[ignore = "needs an X server"]
+    fn keys_written_another_way_stay_with_their_owner() {
+        let claim = |keys: &str| register(keys, &Chord::parse(keys).unwrap()).unwrap();
+        let first = claim("ctrl-alt-shift-/");
+        assert!(first.is_some());
+        assert!(claim("ctrl-alt-?").is_none());
+        let owner = |keys: &Keys| keys.held().values().cloned().collect::<Vec<_>>();
+        let keys = KEYS.get().unwrap().as_ref().unwrap();
+        assert_eq!(owner(keys), ["ctrl-alt-shift-/"]);
+        drop(first);
+        assert!(claim("ctrl-alt-?").is_some());
     }
 
     #[test]
