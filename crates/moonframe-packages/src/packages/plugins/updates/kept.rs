@@ -20,14 +20,7 @@ pub(super) struct Record {
 /// One plugin, by its id.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Kept {
-    /// The version installed: its commit, or a digest of its copy.
-    #[serde(default)]
-    pub(super) installed: String,
-    /// The same of the one kept to go back to, as it was installed: its files
-    /// may hold the user's edits.
-    #[serde(default)]
-    pub(super) before: String,
-    /// The version the user went back from.
+    /// The version the user went back from: its commit, or its digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) left: Option<String>,
     /// It came from the reviewed list, and follows it.
@@ -36,6 +29,30 @@ pub(super) struct Kept {
     /// The newer version the user was told of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) told: Option<String>,
+    #[serde(default)]
+    pub(super) installed: Version,
+    /// The one kept to go back to, as it was installed: its files may hold
+    /// the user's edits.
+    #[serde(default)]
+    pub(super) before: Version,
+}
+
+/// A version as it was installed; empty where that is not known.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Version {
+    /// A digest of its files, to tell that they were changed since.
+    #[serde(default)]
+    pub(super) files: String,
+    /// The commit of a clone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) commit: Option<String>,
+}
+
+impl Version {
+    /// What tells it from the others: its commit, or the digest of a copy.
+    pub(super) fn is(&self) -> &str {
+        self.commit.as_deref().unwrap_or(&self.files)
+    }
 }
 
 impl Record {

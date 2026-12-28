@@ -16,7 +16,7 @@ pub(in crate::app) fn keep(folders: &Folders, cx: &mut App) {
     let folders = folders.clone();
     cx.spawn(async move |cx| {
         cx.background_executor().timer(SOON).await;
-        // What the app ships changes only with it.
+        // What the app ships changes only with it: looked at until done.
         let mut shipped = true;
         loop {
             let within = folders.clone();
@@ -24,9 +24,11 @@ pub(in crate::app) fn keep(folders: &Folders, cx: &mut App) {
                 .background_executor()
                 .spawn(async move { look(&within, shipped) })
                 .await;
-            shipped = false;
             match looked {
-                Ok(done) => tell(folders.clone(), done, cx).await,
+                Ok(done) => {
+                    shipped &= done.retry;
+                    tell(folders.clone(), done, cx).await;
+                },
                 Err(problem) => tracing::warn!("looking for newer plugins: {problem}"),
             }
             cx.background_executor().timer(update::POLL).await;
@@ -116,6 +118,7 @@ mod tests {
             words(&plugins::Updated {
                 updated: titles(updated),
                 waiting: titles(waiting),
+                retry: false,
             })
         };
         assert_eq!(said(&[], &[]), None);

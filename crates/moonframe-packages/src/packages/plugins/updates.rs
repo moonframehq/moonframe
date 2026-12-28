@@ -21,7 +21,7 @@ use {
         Ask, DECLINED, Listing, alone, asks,
         bundled::{copy, digest},
     },
-    kept::{Kept, Record},
+    kept::{Kept, Record, Version},
     std::{
         collections::{BTreeMap, BTreeSet},
         fs,
@@ -149,8 +149,14 @@ fn newer(
         },
         None => listing.commit.clone(),
     };
-    let here = identity(entry, folder)?;
-    if here.as_ref() == Some(&is) {
+    let here = files(entry, folder)?;
+    // The list installs a commit, and pins it.
+    let same = if entry.bundled {
+        here == is
+    } else {
+        entry.reference.as_ref() == Some(&is)
+    };
+    if same {
         return Ok(None);
     }
     // An older copy of the app, or of the list.
@@ -166,7 +172,7 @@ fn newer(
             .moonframe
             .clone()
             .filter(|needs| !manifest::runs(needs)),
-        edited: here.is_none() || here.as_ref() != kept.map(|kept| &kept.installed),
+        edited: kept.is_none_or(|kept| kept.installed.files != here),
         left: kept.is_some_and(|kept| kept.left.as_ref() == Some(&is)),
         is,
     }))
@@ -176,7 +182,7 @@ fn newer(
 /// from before versions were kept does not say: at a commit, it is taken for
 /// one, and counts as changed, so the user is asked about its first update.
 fn follows_list(entry: &Entry, kept: Option<&Kept>) -> bool {
-    match kept.filter(|kept| !kept.installed.is_empty()) {
+    match kept.filter(|kept| !kept.installed.files.is_empty()) {
         Some(kept) => kept.reviewed,
         None => (entry.reference.as_deref()).is_some_and(|reference| {
             reference.len() == 40 && reference.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -184,22 +190,15 @@ fn follows_list(entry: &Entry, kept: Option<&Kept>) -> bool {
     }
 }
 
-/// What tells the version in `folder` from any other: the commit of a clone,
-/// or a digest of a copy. None for a clone whose files were changed.
-fn identity(entry: &Entry, folder: &Path) -> Result<Option<String>, String> {
+/// A digest of the files of the plugin in `folder`. Not what git says of a
+/// clone: a plugin allowed to write there could name programs in its
+/// `.git/config`, which git would run.
+fn files(entry: &Entry, folder: &Path) -> Result<String, String> {
     if entry.bundled {
-        return digest(folder).map(Some);
+        digest(folder)
+    } else {
+        repositories::digest(folder)
     }
-    // But for what building a provider leaves there.
-    let changed = git(folder, &[
-        "status",
-        "--porcelain",
-        "--",
-        ".",
-        ":(exclude,glob)**/target/**",
-        ":(exclude,glob)**/Cargo.lock",
-    ])?;
-    changed.is_empty().then(|| head(folder)).transpose()
 }
 
 fn version_of(folder: &Path) -> Option<String> {
@@ -261,12 +260,12 @@ fn put(
             },
         }
         let commit = (!listing.is_bundled()).then(|| listing.commit.clone());
-        change.swap(&incoming.0, Asks::New, ask)?;
-        let mut entry = change.entry.clone();
-        entry.reference = commit.or(entry.reference);
-        list.package.insert(id.clone(), entry);
-        list.write(own)?;
-        note(own, &id, !listing.is_bundled(), Was::Replaced)
+        change.swap(&incoming.0, Asks::New, ask, || {
+            let reviewed = !listing.is_bundled();
+            change.save(&mut list, commit, || {
+                note(own, &id, reviewed, Was::Replaced)
+            })
+        })
     })
 }
 
@@ -292,11 +291,12 @@ pub fn update_address(
         let incoming = Incoming::new(own)?;
         let entry = &change.entry;
         clone(&entry.url, entry.reference.as_deref(), &incoming.0)?;
-        if identity(entry, &change.folder)? == Some(head(&incoming.0)?) {
+        if files(entry, &change.folder)? == files(entry, &incoming.0)? {
             return Ok(false);
         }
-        change.swap(&incoming.0, Asks::All, ask)?;
-        note(own, id, false, Was::Replaced)?;
+        change.swap(&incoming.0, Asks::All, ask, || {
+            note(own, id, false, Was::Replaced)
+        })?;
         Ok(true)
     })
 }
@@ -317,25 +317,27 @@ pub fn go_back(
         if !before.is_dir() {
             return Err("there is no version to go back to".to_owned());
         }
-        change.swap(&before, Asks::New, ask)?;
         let mut record = Record::read(own)?;
         let left = record.of(id).cloned().unwrap_or_default();
-        if left.reviewed {
-            let mut entry = change.entry.clone();
-            entry.reference = Some(head(&change.folder)?);
-            list.package.insert(id.to_owned(), entry);
-            list.write(own)?;
-        }
-        // Not told by its files, which may hold edits: those still count as
-        // edits once back.
-        record.plugin.insert(id.to_owned(), Kept {
-            installed: left.before,
-            before: left.installed.clone(),
-            left: Some(left.installed),
-            reviewed: left.reviewed,
-            told: None,
-        });
-        record.write(own)
+        change.swap(&before, Asks::New, ask, || {
+            let commit = match &left.before.commit {
+                _ if !left.reviewed => None,
+                None => Some(head(&change.folder)?),
+                known => known.clone(),
+            };
+            change.save(&mut list, commit, || {
+                // Not told by its files, which may hold edits: those still
+                // count as edits once back.
+                record.plugin.insert(id.to_owned(), Kept {
+                    left: Some(left.installed.is().to_owned()),
+                    reviewed: left.reviewed,
+                    told: None,
+                    installed: left.before,
+                    before: left.installed,
+                });
+                record.write(own)
+            })
+        })
     })
 }
 
@@ -345,6 +347,9 @@ pub struct Updated {
     pub updated: Vec<String>,
     /// With a newer version that waits for the user, said once of each.
     pub waiting: Vec<String>,
+    /// One that the app ships could not be put in place, such as while
+    /// another plugin was being changed: worth another try.
+    pub retry: bool,
 }
 
 /// Puts every newer version in place that asks for nothing more, where the
@@ -373,6 +378,7 @@ pub fn update_all(
                 Err(problem) if problem == DECLINED => {},
                 Err(problem) => {
                     tracing::warn!("{id}: cannot update: {problem}");
+                    done.retry |= listing.is_bundled();
                     continue;
                 },
             }
@@ -424,7 +430,12 @@ fn note(own: &Path, id: &str, reviewed: bool, was: Was) -> Result<(), String> {
     let Some(entry) = list.package.get(id) else {
         return Err(format!("no package `{id}`"));
     };
-    let installed = identity(entry, &entry.folder(own, id))?.unwrap_or_default();
+    let folder = entry.folder(own, id);
+    let commit = (!entry.bundled).then(|| head(&folder)).transpose()?;
+    let installed = Version {
+        files: files(entry, &folder)?,
+        commit,
+    };
     let mut record = Record::read(own)?;
     let kept = record.of(id).cloned().unwrap_or_default();
     record.plugin.insert(id.to_owned(), Kept {
@@ -549,12 +560,14 @@ impl<'a> Change<'a> {
     }
 
     /// Puts the version in `incoming` in place, and the one there in
-    /// `.before`, once `ask` allows what it does.
+    /// `.before`, once `ask` allows what it does. Where `save`, which keeps
+    /// that it was done, fails, all is put back.
     fn swap(
         &self,
         incoming: &Path,
         which: Asks,
         ask: &dyn Fn(Vec<Ask>) -> bool,
+        save: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
         let contents = self.read(incoming)?;
         if contents.app.is_some() {
@@ -577,7 +590,38 @@ impl<'a> Change<'a> {
         replaced::keep(&contents, self.own, &self.writers)?;
         // Not asked, what has no answer yet stays off.
         consent::choose(&contents, self.own, asked, &mut |_, _, _| Ok(false))?;
-        self.place(incoming)
+        let placed = self.place(incoming)?;
+        if let Err(problem) = save() {
+            placed.undo();
+            return Err(problem);
+        }
+        placed.done();
+        Ok(())
+    }
+
+    /// Keeps the `commit` installed now in `list`, if it is pinned to one,
+    /// then has `note` keep the rest. Where that fails, the list is as it was.
+    fn save(
+        &self,
+        list: &mut List,
+        commit: Option<String>,
+        note: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        if commit.is_none() {
+            return note();
+        }
+        let entry = Entry {
+            reference: commit,
+            ..self.entry.clone()
+        };
+        list.package.insert(self.id.to_owned(), entry);
+        list.write(self.own)?;
+        note().inspect_err(|_| {
+            (list.package).insert(self.id.to_owned(), self.entry.clone());
+            if let Err(problem) = list.write(self.own) {
+                tracing::warn!("{}: cannot take its update back: {problem}", self.id);
+            }
+        })
     }
 
     /// What the installed version was allowed, a line each: nothing where its
@@ -592,14 +636,16 @@ impl<'a> Change<'a> {
 
     /// Whether its files are the ones that were installed.
     fn as_installed(&self) -> bool {
-        let here = identity(&self.entry, &self.folder).ok().flatten();
-        let record = Record::read(self.own).ok();
-        let kept = record.as_ref().and_then(|record| record.of(self.id));
-        here.is_some_and(|here| kept.is_some_and(|kept| kept.installed == here))
+        let Ok(here) = files(&self.entry, &self.folder) else {
+            return false;
+        };
+        Record::read(self.own).is_ok_and(|record| {
+            (record.of(self.id)).is_some_and(|kept| kept.installed.files == here)
+        })
     }
 
     /// Whole folders are renamed, so the layer never holds half a version.
-    fn place(&self, incoming: &Path) -> Result<(), String> {
+    fn place(&self, incoming: &Path) -> Result<Placed, String> {
         let failed = |error: std::io::Error| format!("{}: {error}", self.folder.display());
         let packages = self.own.join(DIR);
         // The one before that, until this change is done: any step that fails
@@ -621,18 +667,53 @@ impl<'a> Change<'a> {
             failed(error)
         };
         // Going back, the one before is the one to put in place.
-        let incoming = if incoming == before {
-            &oldest
+        let from = if incoming == before {
+            oldest.clone()
         } else {
-            incoming
+            incoming.to_owned()
         };
         fs::rename(&self.folder, &before).map_err(restore)?;
-        if let Err(error) = fs::rename(incoming, &self.folder) {
+        if let Err(error) = fs::rename(&from, &self.folder) {
             let _ = fs::rename(&before, &self.folder);
             return Err(restore(error));
         }
-        let _ = fs::remove_dir_all(&oldest);
-        Ok(())
+        Ok(Placed {
+            folder: self.folder.clone(),
+            before,
+            from,
+            oldest: had.then_some(oldest),
+        })
+    }
+}
+
+/// A version just put in place, until that is kept.
+struct Placed {
+    folder: PathBuf,
+    before: PathBuf,
+    /// Where it was made ready.
+    from: PathBuf,
+    /// Where what was in `before` is, if anything was.
+    oldest: Option<PathBuf>,
+}
+
+impl Placed {
+    fn done(self) {
+        if let Some(oldest) = self.oldest {
+            let _ = fs::remove_dir_all(oldest);
+        }
+    }
+
+    /// Puts every folder back where it was.
+    fn undo(self) {
+        let back = fs::rename(&self.folder, &self.from)
+            .and_then(|()| fs::rename(&self.before, &self.folder))
+            .and_then(|()| match &self.oldest {
+                Some(oldest) => fs::rename(oldest, &self.before),
+                None => Ok(()),
+            });
+        if let Err(error) = back {
+            tracing::warn!("{}: cannot put back: {error}", self.folder.display());
+        }
     }
 }
 

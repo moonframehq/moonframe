@@ -317,14 +317,54 @@ fn a_reviewed_plugin_follows_the_list_alone() {
         assert_eq!((done.updated.len(), done.waiting.len()), (0, waiting));
     }
     note(&own, id, true, Was::Gone).unwrap();
+    // Looking runs nothing that was written there, as git would.
+    let ran = dir.path().join("ran");
+    let planted = format!("touch '{}'; cat", ran.display());
+    run_git(&folder, &["config", "core.fsmonitor", &planted]);
+    run_git(&folder, &["config", "filter.x.clean", &planted]);
+    write(&folder, ".git/info/attributes", "* filter=x");
     // What a build leaves is no edit.
     write(&folder, "providers/x/target/out", "built");
     assert!(!versions(&own, &listings).unwrap().newer[id].edited);
     assert_eq!(update_all(&own, &[], &listings).unwrap().updated, ["Notes"]);
+    assert!(!ran.exists());
     assert_eq!(main_of(&own, id), "-- 2");
     let pinned = |own: &Path| List::read(own).unwrap().package[id].reference.clone();
     assert_eq!(pinned(&own), Some(reviewed));
     go_back(&own, &[], id, &never).unwrap();
     assert_eq!(pinned(&own), Some(first));
     assert!(versions(&own, &listings).unwrap().newer[id].left);
+}
+
+#[test]
+fn a_shipped_version_refused_while_another_changes_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
+    install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
+    let second = ship(&shelf, "2", "");
+    let busy = alone(&own, || update_all(&own, &[], &second)).unwrap();
+    assert!(busy.retry && busy.updated.is_empty());
+    let done = update_all(&own, &[], &second).unwrap();
+    assert!(!done.retry && done.updated == ["Notes"]);
+}
+
+#[test]
+fn a_change_that_cannot_be_kept_is_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, shelf) = (dir.path().join("own"), dir.path().join("shelf"));
+    let id = "bundled/notes";
+    install(&own, &[], &ship(&shelf, "1", "")[0], &never).unwrap();
+    update(&own, &[], &ship(&shelf, "2", "")[0], &never).unwrap();
+    let list = List::read(&own).unwrap();
+    let change = Change::of(&own, &[], &list, id).unwrap();
+    let full = || Err("the disk is full".to_owned());
+    let before = before(&own, id);
+    let incoming = Incoming::new(&own).unwrap();
+    copy(&shelf.join("notes"), &incoming.0).unwrap();
+    for from in [&incoming.0, &before] {
+        assert!(change.swap(from, Asks::New, &never, full).is_err());
+        assert!(main_of(&own, id).starts_with("-- 2"));
+        assert_eq!(version_of(&before).as_deref(), Some("1"));
+        assert!(change.as_installed());
+    }
 }
