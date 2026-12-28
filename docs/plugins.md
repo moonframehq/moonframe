@@ -164,7 +164,8 @@ offline.
 In Simple, ask a chat to turn a plugin on or off, or to change one. The app asks
 you before it turns one on. One that comes with the app is installed first, if
 it was not. The agent edits the files in the plugin's folder, and the app then
-loads them and tells it what is wrong.
+loads them and tells it what is wrong. A plugin turned on this way can also
+[show you where it is](#showing-itself).
 
 Whatever the agent asks for, the app asks you first if it would load changed
 files that reach outside the app: those of any plugin, and your own or the
@@ -206,6 +207,47 @@ One that uses only `status`, `status-right` and `right` can list both apps:
 there. In Simple the user can drag tabs and status items into another order. See
 [Simple's README](../apps/simple/README.md#plugins) for what it
 shares with plugins.
+
+## Showing itself
+
+Once turned on, a plugin can take the user to where it is, so nobody has to look
+for it. In Simple, Crew opens Home on its faces, with a note: “Crew is on”, what
+was opened, a line of the plugin's own, and **Back to chat**.
+
+```lua
+return mod {
+	region = "home",
+	title = "Crew",
+	subscribe = { "app/turned-on" },
+	update = function(state, msg)
+		if msg.topic == "app/turned-on" then
+			return state, { { to = "app:show", msg = { text = "Say one thing an agent should look after." } } }
+		end
+	end,
+	-- …
+}
+```
+
+- `app/turned-on` comes as the user installs the plugin or turns it on, in
+  **Plugins…** or by asking an agent. Not as the app starts, nor from the
+  terminal's `moonframe mod`.
+- `app:show` opens the place of the mod's `region`: Home (also where a saved UI
+  is the user's Home), its app, its tab of the panel on the right, the sidebar,
+  or its panel in the header. For `status` and `chat` there is only the note.
+- `text` is optional: one line, up to 160 characters. The app says itself which
+  plugin it is and what it opened. The note stays until the user closes it or
+  goes elsewhere.
+- `mod = "<name>"` shows another mod of the same plugin.
+- It works only in the `update` that `app/turned-on` set off, or the user's own
+  click in that mod, or Enter in its field: a timer, a topic or a provider's
+  answer is refused. So **Open** on a status item can bring up the plugin's
+  app. On a click without `text`, no note shows.
+- With `reply = { msg = "shown" }` your `update` hears `ok`, and `error` when it
+  was refused. Without, a refusal is your mod's error.
+- It needs no permission. Only Simple goes to its plugins so far: elsewhere
+  `app/turned-on` never comes, and `app:show` is refused. Another app does by
+  hearing `app/show`, `{ mod, region, title, text?, turned_on, by }`, in its
+  `main.luau`.
 
 ## Its settings
 
@@ -327,8 +369,9 @@ No plugin can send a message in a chat you have, answer an agent's question, cha
 or hide text in a message. Its components can't take the place of the app's
 either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
-plugins bring one of the same name, it is the one's you allowed all the other
-is, so none runs with more than you gave it.
+plugins bring one of the same name, each plugin's own mods use its own; any
+other mod uses the one's you allowed all the other is, so none runs with more
+than you gave it.
 
 A plugin can still restyle the app, and one with a program or a provider of its
 own may do what you allowed that program or provider.

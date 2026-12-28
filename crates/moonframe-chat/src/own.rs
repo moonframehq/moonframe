@@ -284,6 +284,7 @@ fn manages(tool: &Tool) -> bool {
                     | "accounts__accounts"
                     | "app__act"
                     | "app__appear"
+                    | "app__helpers"
                     | "app__look"
                     | "app__run"
                     | "boards__board_change"

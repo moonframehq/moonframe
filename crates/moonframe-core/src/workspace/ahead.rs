@@ -178,7 +178,15 @@ impl Workspace {
                     let _ = disk::read(&path);
                 }
                 let (words, _) = Words::read(&roots, &languages);
-                let read = Library::read(roots.entries("components", "luau"))
+                let files = roots.entries("components", "luau");
+                for path in roots
+                    .packaged_components(&files)
+                    .values()
+                    .flat_map(BTreeMap::values)
+                {
+                    let _ = disk::read(path);
+                }
+                let read = Library::read(files)
                     .with_features(&capabilities)
                     .with_words(words);
                 library = Some(read.snapshot());

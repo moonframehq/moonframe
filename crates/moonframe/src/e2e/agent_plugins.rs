@@ -276,6 +276,41 @@ fn an_agent_turns_a_plugin_off_and_on_and_changes_it(cx: &mut TestAppContext) {
     assert!(asked && !session.runs(cx));
 }
 
+/// The agent hears that the app went to the plugin, so it does not tell the
+/// user to.
+#[gpui_kit::test]
+fn an_agent_hears_that_the_app_shows_what_it_turned_on(cx: &mut TestAppContext) {
+    let shell = r#"
+return mod {
+	agents = { plugins = true },
+	subscribe = { "app/show" },
+	init = function() return {} end,
+	update = function(state) return state end,
+	view = function() return ui.region "right" end,
+}"#;
+    let session = start(shell, cx);
+    let main = session._dirs[2]
+        .path()
+        .join("threads/mods/threads/main.luau");
+    for (sends, shows) in [("{ { to = 'app:show', msg = {} } }", true), ("nil", false)] {
+        let greets = format!(
+            "return mod {{ region = 'right', subscribe = {{ 'app/turned-on' }}, \
+             update = function(state) return state, {sends} end, \
+             view = function() return ui.text 'hi' end }}"
+        );
+        fs::write(&main, greets).unwrap();
+        session.run(cx, "turn_off", "Yes");
+        let (told, _) = session.run(cx, "turn_on", "Yes");
+        let text = told["text"].as_str().unwrap();
+        assert!(text.contains("is on."), "{text}");
+        assert_eq!(
+            text.contains("The app went to where it shows"),
+            shows,
+            "{text}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn an_app_that_does_not_say_so_keeps_its_plugins_to_the_user(cx: &mut TestAppContext) {
     let session = start(SILENT, cx);

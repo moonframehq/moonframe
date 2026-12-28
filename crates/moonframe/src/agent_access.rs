@@ -22,6 +22,8 @@
 
 // keep-sorted start
 mod dialog;
+#[cfg(feature = "chat")]
+mod helpers;
 pub(crate) mod plugins;
 pub(crate) mod tools;
 // keep-sorted end
@@ -175,6 +177,8 @@ enum Asked {
     // keep-sorted start block=yes
     Act(Act),
     Appear(Appear),
+    #[cfg(feature = "chat")]
+    Helpers(helpers::Proposal),
     Look {
         #[serde(default, rename = "mod")]
         name: Option<String>,
@@ -245,6 +249,8 @@ fn answer(windows: &Windows, line: &str) -> Value {
 pub(crate) fn answer_to(windows: &Windows, who: String, line: &str) -> Value {
     let asked = serde_json::from_str::<Asked>(line).map_err(|error| error.to_string());
     let told = asked.and_then(|asked| match asked {
+        #[cfg(feature = "chat")]
+        Asked::Helpers(proposal) => helpers::propose(windows, &who, proposal),
         Asked::Look { name: None } => offers(windows),
         Asked::Look { name: Some(name) } if name == plugins::NAME => plugins::look(windows),
         Asked::Look { name: Some(name) } => look(windows, Which::Showing(name.clone()), name),
@@ -582,7 +588,7 @@ pub(crate) fn serve(
     let server = Server {
         name: SERVER,
         version: env!("CARGO_PKG_VERSION"),
-        tools: tools(),
+        tools: tools_for(window),
     };
     server.serve(input, output, |tool, args| {
         let args = if args.is_null() {
@@ -599,6 +605,18 @@ pub(crate) fn serve(
             (_, error) => Err(error.unwrap_or("the app gave no answer").to_owned()),
         }
     })
+}
+
+fn tools_for(window: &str) -> Value {
+    #[cfg(feature = "chat")]
+    if helpers::local(window)
+        && let Value::Array(mut tools) = tools()
+    {
+        tools.push(helpers::schema());
+        return Value::Array(tools);
+    }
+    let _ = window;
+    tools()
 }
 
 fn tools() -> Value {

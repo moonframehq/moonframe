@@ -26,8 +26,8 @@ return mod {
 		local shown = table.clone(app) :: any
 		shown.mods, shown.kinds = {}, {}
 		shown.chat = { available = true, default = "claude", chats = {
-			{ id = "one", owner = "shell", cwd = "/m/window-1", status = "live", view = { title = "Invoice sorter", permissions = {} } },
-			{ id = "two", owner = "shell", cwd = "/m/window-2", status = "live", view = { title = "Moving checklist", permissions = {} } },
+			{ id = "one", owner = "shell", cwd = "/mods/window-1", status = "live", view = { title = "Invoice sorter", permissions = {} } },
+			{ id = "two", owner = "shell", cwd = "/mods/window-2", status = "live", view = { title = "Moving checklist", permissions = {} } },
 		} }
 		return shell(state, ui.column {
 			ui.row { class = "box", ui.input { id = "box", grow = true, value = "", change = { msg = "box" } } },

@@ -467,6 +467,7 @@ impl PluginsWindow {
             return;
         };
         self.reads += 1;
+        let turns_on = (!self.is_on(&id)).then(|| id.clone());
         self.busy = Some(Busy {
             id,
             title: title.clone(),
@@ -520,6 +521,15 @@ impl PluginsWindow {
                 });
                 let edited = edited.unwrap_or(true);
                 crate::app::plugins::packages_changed(folders, edited, cx).await;
+                // One installed or turned on may show the user where it is.
+                let on = |plugin: &&Plugin| {
+                    let id = turns_on.as_ref();
+                    plugin.enabled && id.is_some_and(|id| plugin.id.eq_ignore_ascii_case(id))
+                };
+                let plugins = installed.as_ref().ok().map(|(plugins, _)| plugins);
+                if let Some(plugin) = plugins.and_then(|plugins| plugins.iter().find(on)) {
+                    cx.update(|cx| crate::app::plugins::welcome(&plugin.folder, cx));
+                }
             }
             let _ = this.update(cx, |this, cx| {
                 // With the change done, so no row can be clicked as it was.
@@ -593,6 +603,10 @@ impl PluginsWindow {
         self.installed
             .iter()
             .any(|plugin| plugin.id.eq_ignore_ascii_case(id))
+    }
+
+    fn is_on(&self, id: &str) -> bool {
+        (self.installed.iter()).any(|plugin| plugin.enabled && plugin.id.eq_ignore_ascii_case(id))
     }
 
     fn can_change(&self) -> bool {

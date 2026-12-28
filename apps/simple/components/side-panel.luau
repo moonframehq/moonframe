@@ -31,6 +31,8 @@ type Props = {
 	-- The chat has had sub-agents, which have a tab: what of them was last
 	-- asked for, which brings it to the front.
 	agents: { n: number, job: string?, pick: (string | boolean)? }?,
+	-- The plugin whose tab was last asked for, which brings it to the front.
+	wanted: { n: number, mod: string }?,
 	-- The panel's width, which it keeps as it slides.
 	width: number?,
 }
@@ -48,6 +50,8 @@ type Kept = {
 	stays: string?,
 	-- The last `agents.n` after which a tab was picked, or the tab closed.
 	heard: number?,
+	-- The last `wanted.n` after which a tab was picked.
+	sought: number?,
 }
 
 type State = {
@@ -206,6 +210,10 @@ local function shown(props: Props, state: State, keep: Kept): Shown
 	if wanted then
 		front = target
 	end
+	-- One a plugin asked for, until the user picks another.
+	if props.wanted and props.wanted.n > (keep.sought or 0) and there[`plugin-{props.wanted.mod}`] then
+		front = `plugin-{props.wanted.mod}`
+	end
 	return { open = open, closed = closed, front = front }
 end
 
@@ -323,6 +331,7 @@ return component {
 		["listed"] = "the tabs it lists: { id, title }",
 		["views"] = "where each of the chat's views shows: { id, title, at }",
 		["agents"] = "the chat has had sub-agents: { n, pick }, what of them was last asked for",
+		["wanted"] = "the plugin whose tab was last asked for: { n, mod }",
 		["width"] = "held as the panel slides, so nothing in it wraps anew",
 	},
 	styles = {
@@ -356,6 +365,7 @@ return component {
 			keep.front, keep.closed[msg.select], keep.seen[msg.select] = msg.select, nil, true
 			state.menu = false
 			keep.heard = if props.agents then props.agents.n else keep.heard
+			keep.sought = if props.wanted then props.wanted.n else keep.sought
 		elseif msg.tab_drop then
 			dragged(state, keep, msg, props)
 		elseif msg.close == BLANK then
@@ -368,6 +378,7 @@ return component {
 			return state, { { to = "parent", msg = msg } }
 		elseif msg.add and props.chat then
 			keep.front = BLANK
+			keep.sought = if props.wanted then props.wanted.n else keep.sought
 			keep.heard = if props.agents then props.agents.n else keep.heard
 			state.menu = false
 			-- A new one comes last, wherever the one before it was dragged.
