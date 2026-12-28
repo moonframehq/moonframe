@@ -20,7 +20,7 @@ use {
 
 /// An answer nobody asked for this long goes.
 pub(crate) const UNUSED: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-/// How often old files are looked for, at most, while answers are saved.
+/// How often old files are looked for, at most, while answers are read or saved.
 const PRUNE_EVERY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug)]
@@ -57,14 +57,20 @@ impl Disk {
     /// closed to other users if it was open to them.
     pub fn open(root: PathBuf, bounds: Bounds) -> io::Result<Self> {
         private(&root)?;
-        Ok(Self {
+        let disk = Self {
             root,
             bounds,
             pruned: Mutex::new(Pruned {
                 at: None,
                 written: 0,
             }),
-        })
+        };
+        // What went unused since the last run, though nothing may be saved in
+        // this one.
+        if let Err(error) = disk.wrote(0) {
+            tracing::warn!("http cache: cannot look for old answers: {error}");
+        }
+        Ok(disk)
     }
 
     /// `$XDG_CACHE_HOME/moonframe/http`, by default under `~/.cache`. `None`
@@ -105,7 +111,6 @@ impl Disk {
     }
 
     fn prune(&self) -> io::Result<()> {
-        let now = SystemTime::now();
         let mut files = Vec::new();
         for folder in fs::read_dir(&self.root)? {
             let folder = folder?;
@@ -121,7 +126,7 @@ impl Disk {
                     continue;
                 };
                 let saved = about.modified()?;
-                if now.duration_since(saved).is_ok_and(|age| age >= UNUSED) {
+                if old(saved) {
                     gone(fs::remove_file(entry.path()))?;
                     continue;
                 }
@@ -152,6 +157,10 @@ impl Store for Disk {
             Err(error) => return Err(error),
         };
         let checked = file.metadata()?.modified()?;
+        if old(checked) {
+            self.remove(server, key)?;
+            return Ok(None);
+        }
         let mut bytes = Vec::new();
         file.take(self.bounds.entry + 1).read_to_end(&mut bytes)?;
         Ok((bytes.len() as u64 <= self.bounds.entry).then_some(Found { bytes, checked }))
@@ -175,7 +184,8 @@ impl Store for Disk {
 
     fn touch(&self, server: &str, key: &Key) -> io::Result<()> {
         let file = fs::File::options().write(true).open(self.file(server, key));
-        gone(file.and_then(|file| file.set_modified(SystemTime::now())))
+        gone(file.and_then(|file| file.set_modified(SystemTime::now())))?;
+        self.wrote(0)
     }
 
     fn remove(&self, server: &str, key: &Key) -> io::Result<()> {
@@ -190,6 +200,13 @@ impl Store for Disk {
         gone(fs::remove_dir_all(&self.root))?;
         private(&self.root)
     }
+}
+
+/// Whether an answer last checked at `checked` has gone unused too long.
+fn old(checked: SystemTime) -> bool {
+    SystemTime::now()
+        .duration_since(checked)
+        .is_ok_and(|age| age >= UNUSED)
 }
 
 /// Fine when it was not there.

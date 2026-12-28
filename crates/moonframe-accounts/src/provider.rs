@@ -601,10 +601,6 @@ impl Accounts {
             }
         }
         let current = self.standing(service).epoch == epoch;
-        if !current {
-            // It may have been stored after the account's answers were dropped.
-            self.forget_answers(service);
-        }
         let result = match result {
             Ok(Answer { status: 401, .. }) => {
                 if current && self.record.accounts.contains_key(service.id) {

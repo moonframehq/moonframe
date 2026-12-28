@@ -129,6 +129,7 @@ fn start(kept: Kept) -> Rig {
                 etag: on.etag.lock().unwrap().clone(),
                 modified: None,
             },
+            stores: true,
         })
     });
     let mut accounts = Accounts::new(fetch, Some(Box::new(kept.clone())));

@@ -74,13 +74,9 @@ pub(crate) fn network() -> Fetch {
         };
         let stores = header("cache-control")
             .is_none_or(|control| !control.to_ascii_lowercase().contains("no-store"));
-        let known = if stores {
-            Known {
-                etag: header("etag"),
-                modified: header("last-modified"),
-            }
-        } else {
-            Known::default()
+        let known = Known {
+            etag: header("etag"),
+            modified: header("last-modified"),
         };
         let text = response
             .body_mut()
@@ -94,6 +90,7 @@ pub(crate) fn network() -> Fetch {
             status,
             body,
             known,
+            stores,
         })
     })
 }

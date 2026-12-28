@@ -68,6 +68,7 @@ const ISSUES: Call = Call {
     server: "github",
     revision: "1",
     address: "/issues?per_page=30",
+    generation: 0,
 };
 
 fn reply(status: u16, body: &str, etag: &str) -> Reply {
@@ -78,6 +79,7 @@ fn reply(status: u16, body: &str, etag: &str) -> Reply {
             etag: (!etag.is_empty()).then(|| etag.to_owned()),
             modified: None,
         },
+        stores: true,
     }
 }
 
@@ -262,6 +264,139 @@ fn what_was_asked_before_a_change_is_not_stored_or_joined() {
         .unwrap();
     assert!(cache.stored(&ISSUES).is_none());
     assert!(cache.stored(&other).is_some());
+}
+
+#[test]
+fn a_request_decided_on_before_a_sign_out_is_not_stored_after_it() {
+    let cache = Cache::new(Memory::default());
+    let late = Call {
+        generation: cache.generation(),
+        ..ISSUES
+    };
+    // Its thread starts only once the account's answers are dropped.
+    cache.forget("github").unwrap();
+    assert!(ask(&cache, &late, "old", "a").1);
+    assert!(cache.stored(&ISSUES).is_none());
+
+    // Nor does it take what the next account stored with it.
+    let next = Call {
+        generation: cache.generation(),
+        revision: "2",
+        ..ISSUES
+    };
+    ask(&cache, &next, "new", "b");
+    ask(&cache, &late, "old", "a");
+    assert_eq!(cache.stored(&next).unwrap().0.body, json!("new"));
+}
+
+/// A store whose first save waits, for a change to come in the middle.
+struct Slow {
+    memory: Memory,
+    first: AtomicU64,
+    saving: Arc<Barrier>,
+}
+
+impl Store for Slow {
+    fn load(&self, server: &str, key: &Key) -> io::Result<Option<Found>> {
+        self.memory.load(server, key)
+    }
+
+    fn save(&self, server: &str, key: &Key, bytes: &[u8]) -> io::Result<()> {
+        if self.first.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.saving.wait();
+            thread::sleep(Duration::from_millis(50));
+        }
+        self.memory.save(server, key, bytes)
+    }
+
+    fn touch(&self, server: &str, key: &Key) -> io::Result<()> {
+        self.memory.touch(server, key)
+    }
+
+    fn remove(&self, server: &str, key: &Key) -> io::Result<()> {
+        self.memory.remove(server, key)
+    }
+
+    fn forget(&self, server: &str) -> io::Result<()> {
+        self.memory.forget(server)
+    }
+
+    fn clear(&self) -> io::Result<()> {
+        self.memory.clear()
+    }
+}
+
+#[test]
+fn what_comes_while_an_answer_is_saved_has_the_last_word() {
+    for sign_out in [false, true] {
+        let saving = Arc::new(Barrier::new(2));
+        let cache = Cache::new(Slow {
+            memory: Memory::default(),
+            first: AtomicU64::new(0),
+            saving: saving.clone(),
+        });
+        thread::scope(|scope| {
+            scope.spawn(|| ask(&cache, &ISSUES, "old", "a"));
+            saving.wait();
+            if sign_out {
+                cache.forget("github").unwrap();
+                assert!(cache.stored(&ISSUES).is_none());
+            } else {
+                cache.changed("github");
+                ask(&cache, &ISSUES, "new", "b");
+            }
+        });
+        let stored = cache.stored(&ISSUES).map(|(reply, _)| reply.body);
+        assert_eq!(stored, (!sign_out).then(|| json!("new")));
+    }
+}
+
+#[test]
+fn a_304_may_bring_a_new_tag_or_forbid_storing() {
+    let cache = Cache::new(Memory::default());
+    ask(&cache, &ISSUES, "one", "a");
+    let renamed = cache.get(&ISSUES, |_| Ok(reply(304, "", "b")));
+    assert_eq!(renamed, Ok(reply(200, "one", "b")));
+    assert_eq!(cache.stored(&ISSUES).unwrap().0, reply(200, "one", "b"));
+
+    let forbids = Reply {
+        stores: false,
+        ..reply(304, "", "b")
+    };
+    let last = cache.get(&ISSUES, |_| Ok(forbids)).unwrap();
+    assert_eq!((last.status, last.body), (200, json!("one")));
+    assert!(cache.stored(&ISSUES).is_none());
+    cache
+        .get(&ISSUES, |_| {
+            Ok(Reply {
+                stores: false,
+                ..reply(200, "two", "c")
+            })
+        })
+        .unwrap();
+    assert!(cache.stored(&ISSUES).is_none());
+}
+
+#[test]
+fn a_week_unused_is_gone_without_anything_new_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("http");
+    let open = || Cache::new(Disk::open(root.clone(), Bounds::default()).unwrap());
+    let age = || {
+        let file = files(&root).remove(0);
+        let file = fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(SystemTime::now() - UNUSED).unwrap();
+    };
+    ask(&open(), &ISSUES, "one", "a");
+    age();
+    drop(open());
+    assert!(files(&root).is_empty(), "as the next run opens it");
+
+    let cache = open();
+    ask(&cache, &ISSUES, "one", "a");
+    age();
+    assert!(cache.stored(&ISSUES).is_none(), "in a run that goes on");
+    assert!(files(&root).is_empty());
 }
 
 #[test]

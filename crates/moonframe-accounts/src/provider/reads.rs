@@ -22,6 +22,8 @@ pub(super) struct Reads {
     cache: Option<Arc<Cache>>,
     server: String,
     revision: String,
+    /// As the request was let go: a later sign-out keeps its answer out.
+    generation: u64,
     change: bool,
 }
 
@@ -56,6 +58,7 @@ impl Reads {
             server: &self.server,
             revision: &self.revision,
             address: &call.path,
+            generation: self.generation,
         }
     }
 }
@@ -77,6 +80,7 @@ impl Accounts {
     pub(super) fn reads(&self, service: &Service, call: &Call, token: &SecretString) -> Reads {
         Reads {
             cache: self.answers.clone(),
+            generation: self.answers.as_ref().map_or(0, |cache| cache.generation()),
             server: self.answers_of(service),
             revision: pass(&self.record.secret, token.expose_secret()),
             change: matches!(service.need(call), Ok(Need::Change(_))),

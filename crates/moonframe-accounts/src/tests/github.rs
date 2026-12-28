@@ -229,6 +229,7 @@ fn live_github_sends_an_unchanged_answer_once() {
         server: "github",
         revision: "live",
         address: &call.path,
+        generation: 0,
     };
     let ask = || {
         let (started, mut status) = (Instant::now(), 0);

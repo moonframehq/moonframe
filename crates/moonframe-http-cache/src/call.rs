@@ -13,6 +13,10 @@ pub struct Call<'a> {
     pub revision: &'a str,
     /// The path and query, or the whole address.
     pub address: &'a str,
+    /// [`crate::Cache::generation`] as the request was decided on, which may be
+    /// well before a thread makes it: its answer is not stored if anything was
+    /// forgotten since.
+    pub generation: u64,
 }
 
 /// A hash of a [`Call`], as 64 hexadecimal digits: safe as a file's name.

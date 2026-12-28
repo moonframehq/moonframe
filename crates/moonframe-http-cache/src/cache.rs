@@ -7,7 +7,14 @@ use {
     },
     serde::{Deserialize, Serialize},
     serde_json::Value,
-    std::{io, time::SystemTime},
+    std::{
+        io,
+        sync::{
+            Mutex, PoisonError,
+            atomic::{AtomicU64, Ordering},
+        },
+        time::SystemTime,
+    },
 };
 
 /// Of what is kept: another version's is not read.
@@ -32,9 +39,14 @@ impl Known {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
-    /// Leave it empty for an answer that must not be stored (`Cache-Control:
-    /// no-store`).
     pub known: Known,
+    /// Whether it may be stored: not with `Cache-Control: no-store`.
+    #[serde(skip, default = "yes")]
+    pub stores: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize)]
@@ -52,6 +64,12 @@ struct Kept {
 pub struct Cache {
     store: Box<dyn Store>,
     flights: Flights,
+    /// Counts what was forgotten.
+    generation: AtomicU64,
+    /// Held to write to the store, from finding that an answer may still go
+    /// there until it has, and to forget: neither comes in the middle of the
+    /// other.
+    writes: Mutex<()>,
 }
 
 impl Cache {
@@ -59,6 +77,8 @@ impl Cache {
         Self {
             store: Box::new(store),
             flights: Flights::default(),
+            generation: AtomicU64::new(0),
+            writes: Mutex::new(()),
         }
     }
 
@@ -79,16 +99,31 @@ impl Cache {
             .map(|reply| reply.known.clone())
             .unwrap_or_default();
         let landed = match (send(&known), stored) {
-            (Ok(Reply { status: 304, .. }), Some(stored)) => {
-                if lead.listed() {
-                    warn("mark", self.store.touch(call.server, &key));
+            (
+                Ok(Reply {
+                    status: 304,
+                    known,
+                    stores,
+                    ..
+                }),
+                Some(mut stored),
+            ) => {
+                // It may bring a new tag or date for the same answer.
+                let before = stored.known.clone();
+                stored.known.etag = known.etag.or(stored.known.etag);
+                stored.known.modified = known.modified.or(stored.known.modified);
+                stored.stores = stores;
+                if stores && stored.known == before {
+                    self.write(&lead, call, || self.store.touch(call.server, &key));
+                } else {
+                    self.keep(&lead, call, &key, &stored);
                 }
                 Ok(stored)
             },
             (Ok(Reply { status: 304, .. }), None) => {
                 Err("the service said nothing changed, of an answer it was not asked about".into())
             },
-            (landed, _) => landed.inspect(|reply| self.keep(&lead, call.server, &key, reply)),
+            (landed, _) => landed.inspect(|reply| self.keep(&lead, call, &key, reply)),
         };
         lead.land(landed)
     }
@@ -96,6 +131,11 @@ impl Cache {
     /// What is stored for `call`, and when the server last said that it holds.
     pub fn stored(&self, call: &Call) -> Option<(Reply, SystemTime)> {
         self.load(call.server, &call.key())
+    }
+
+    /// For a [`Call`] decided on now.
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
     }
 
     /// Something may just have changed at `server`: answers on their way may
@@ -108,13 +148,16 @@ impl Cache {
     /// Drops what `server` answered, also what it is about to: for one that
     /// was signed out of.
     pub fn forget(&self, server: &str) -> io::Result<()> {
-        // Off the list first: what lands from here on is not stored.
+        let _held = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        self.generation.fetch_add(1, Ordering::SeqCst);
         self.flights.forget(server);
         self.store.forget(server)
     }
 
     /// Drops everything.
     pub fn clear(&self) -> io::Result<()> {
+        let _held = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        self.generation.fetch_add(1, Ordering::SeqCst);
         self.flights.clear();
         self.store.clear()
     }
@@ -135,30 +178,34 @@ impl Cache {
         Some((kept.reply, found.checked))
     }
 
-    fn keep(&self, lead: &Lead, server: &str, key: &Key, reply: &Reply) {
-        if !lead.listed() {
-            return;
-        }
+    fn keep(&self, lead: &Lead, call: &Call, key: &Key, reply: &Reply) {
         match reply.status {
-            200 if !reply.known.is_empty() => {
+            200 if reply.stores && !reply.known.is_empty() => {
                 let keeps = Keeps {
                     version: VERSION,
                     reply,
                 };
-                let saved = serde_json::to_vec(&keeps)
-                    .map_err(io::Error::from)
-                    .and_then(|bytes| self.store.save(server, key, &bytes));
-                warn("keep", saved);
+                self.write(lead, call, || {
+                    let bytes = serde_json::to_vec(&keeps)?;
+                    self.store.save(call.server, key, &bytes)
+                });
             },
             // Not there, or not this user's to see, any more.
-            200 | 401 | 403 | 404 | 410 => warn("drop", self.store.remove(server, key)),
+            200 | 401 | 403 | 404 | 410 => {
+                self.write(lead, call, || self.store.remove(call.server, key));
+            },
             // The service has trouble: what is stored may well still hold.
-            _ => return,
+            _ => {},
         }
-        // Dropped while it was being saved: what dropped it may have looked
-        // before the answer was there.
-        if !lead.listed() {
-            warn("drop", self.store.remove(server, key));
+    }
+
+    /// Runs `write`, unless something changed or was forgotten since `call`
+    /// was decided on. What comes to change it meanwhile waits, and has the
+    /// last word.
+    fn write(&self, lead: &Lead, call: &Call, write: impl FnOnce() -> io::Result<()>) {
+        let _held = self.writes.lock().unwrap_or_else(PoisonError::into_inner);
+        if call.generation == self.generation() && lead.listed() {
+            warn("write", write());
         }
     }
 }
