@@ -11,8 +11,12 @@ use {
     super::{ANSWERS, WAIT, answered, dialog::Question, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows, plugins::Agreed},
-        packages::plugins::{
-            self, Ask, Loaded, Managed, Print, Rival, Source, Stamp, managed, package_asks, pick,
+        packages::{
+            UNASKED_FILE,
+            plugins::{
+                self, Ask, Loaded, Managed, Print, Rival, Source, Stamp, managed, package_asks,
+                pick,
+            },
         },
         paths::Folders,
         presence,
@@ -218,6 +222,9 @@ impl Others {
                         lines.extend(changes(&other.title, asks));
                     }
                 },
+                Source::Own(name) if name == UNASKED_FILE => lines.push(format!(
+                    "change which plugins' tools agents may use without asking you ({name})"
+                )),
                 Source::Own(name) => {
                     let name = crate::packages::printable(&name);
                     lines.push(format!("load changes to your own {name}"));

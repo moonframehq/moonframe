@@ -60,6 +60,8 @@ pub struct Input {
     /// A long text pasted into a field with `paste` is saved to a file and
     /// sent as one, not typed into the field.
     pub paste_long: bool,
+    /// Sent with the files dropped on it, and where in its text.
+    pub drop: Option<Data>,
     /// The `ui.browser` this field is the address bar of: Enter loads the
     /// typed address there (see [`typed_address`]), focus selects the
     /// text, and Escape puts back the page's address.
@@ -182,6 +184,35 @@ impl Input {
         text_marks::byte_ranges(text, &self.marks).unwrap_or_default()
     }
 
+    /// Where files let go at the byte `offset` of `text` land: there, or
+    /// at the nearer edge of the mark it is inside, so what is written
+    /// splits none.
+    pub fn drop_offset(&self, text: &str, offset: usize) -> usize {
+        let mut ranges = text_marks::each_byte_range(text, &self.marks).unwrap_or_default();
+        ranges.sort_by_key(|range| range.start);
+        // Those that overlap are one, and two that only touch keep the edge
+        // between them. In order, so one that starts later than the offset
+        // can't reach it.
+        let mut around: Option<std::ops::Range<usize>> = None;
+        for range in ranges {
+            match &mut around {
+                Some(last) if range.start < last.end => last.end = last.end.max(range.end),
+                Some(last) if offset < last.end => break,
+                _ => around = Some(range),
+            }
+        }
+        match around {
+            Some(range) if range.start < offset && offset < range.end => {
+                if range.end - offset < offset - range.start {
+                    range.end
+                } else {
+                    range.start
+                }
+            },
+            _ => offset,
+        }
+    }
+
     /// What the field sends for `msg` when its text is `value` with the
     /// caret `caret` bytes in: the message [`Input::message`] makes, with
     /// `caret` added, so a mod can tell what was typed just before it (an
@@ -204,6 +235,22 @@ impl Input {
         match Self::message_at(msg, value, caret) {
             Data::Map(mut entries) => {
                 entries.insert("selected".to_owned(), selected);
+                Data::Map(entries)
+            },
+            other => other,
+        }
+    }
+
+    /// What files dropped `caret` bytes into its text send:
+    /// [`Input::message_at`], with `paths` added.
+    pub fn drop_message(msg: &Data, value: &str, caret: usize, paths: &[PathBuf]) -> Data {
+        match Self::message_at(msg, value, caret) {
+            Data::Map(mut entries) => {
+                let paths = paths
+                    .iter()
+                    .map(|path| Data::String(path.to_string_lossy().into_owned()))
+                    .collect();
+                entries.insert("paths".to_owned(), Data::List(paths));
                 Data::Map(entries)
             },
             other => other,

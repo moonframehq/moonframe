@@ -13,6 +13,21 @@ pub(crate) const MOST_MARKS: usize = 256;
 /// and cut at its end (one past it is dropped). `Err` says what is wrong
 /// with a pair.
 pub(crate) fn byte_ranges(text: &str, pairs: &[Vec<i64>]) -> Result<Vec<Range<usize>>, String> {
+    let mut ranges = each_byte_range(text, pairs)?;
+    ranges.sort_by_key(|range| range.start);
+    let mut joined: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    Ok(joined)
+}
+
+/// The bytes of `text` each of `pairs` covers, as given: in any order, and
+/// over each other. One that starts past the text's end is left out.
+pub(crate) fn each_byte_range(text: &str, pairs: &[Vec<i64>]) -> Result<Vec<Range<usize>>, String> {
     if pairs.len() > MOST_MARKS {
         return Err(format!("at most {MOST_MARKS} marks"));
     }
@@ -41,15 +56,7 @@ pub(crate) fn byte_ranges(text: &str, pairs: &[Vec<i64>]) -> Result<Vec<Range<us
         }
         ranges.push(starts[start]..starts[end.min(chars)]);
     }
-    ranges.sort_by_key(|range| range.start);
-    let mut joined: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-    for range in ranges {
-        match joined.last_mut() {
-            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-            _ => joined.push(range),
-        }
-    }
-    Ok(joined)
+    Ok(ranges)
 }
 
 impl Text {
