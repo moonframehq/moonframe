@@ -705,7 +705,7 @@ fn cost_of_a_full_team() {
     answer(&mut ws, &many.into());
     // As many rows as a window shows, and some around them.
     let window = crate::ListWindow { start: 0, len: 30 };
-    let _ = ws.set_list_window(PLUGIN, "linear-issues", window);
+    let _ = ws.set_list_window(PLUGIN, "issues-list", window);
     for view in ["list", "board"] {
         click(&mut ws, json!({ "view": view }));
         let mut took: Vec<_> = (0..50)

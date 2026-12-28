@@ -3,12 +3,14 @@
 -- gives the functions; the mod keeps the `state`, which is saved to disk, and
 -- the `work`, which holds the issues and is not.
 
+local issues_days = use "issues-days"
+local issues_fields = use "issues-fields"
+local issues_rows = use "issues-rows"
 local linear_api = use "linear-api"
-local linear_fields = use "linear-fields"
-local linear_rows = use "linear-rows"
 local api: any = linear_api {}
-local fields: any = linear_fields {}
-local rows: any = linear_rows {}
+local days: any = issues_days {}
+local fields: any = issues_fields {}
+local rows: any = issues_rows {}
 
 -- Issues shown at most, and requests on their way at once: the provider
 -- refuses more than 16.
@@ -142,9 +144,9 @@ end
 -- Sets `field` of an issue to `id` here, and asks Linear for the same.
 local function change(work: any, issue: any, field: string, id: string)
 	local was = if field == "labels" then table.clone(issue.labels) else issue[field]
-	local input = fields.set(work.team, issue, field, id)
-	if input then
-		update(work, issue, field, was, issue[field], input)
+	local pick = fields.set(work.team, issue, field, id)
+	if pick then
+		update(work, issue, field, was, issue[field], api.input_of(pick))
 	end
 end
 
@@ -252,7 +254,7 @@ local function told(work: any, issue: any): string
 		table.insert(names, one.name)
 	end
 	return table.concat({
-		issue.key, issue.title, name_of(fields.find(work.team.states, issue.state)), `priority: {api.priority_key(issue.priority)}`,
+		issue.key, issue.title, name_of(fields.find(work.team.states, issue.state)), `priority: {fields.priority_key(issue.priority)}`,
 		`assignee: {name_of(issue.assignee)}`, `due: {issue.due or "none"}`, `estimate: {issue.estimate or "none"}`,
 		`project: {name_of(issue.project)}`, `cycle: {name_of(issue.cycle)}`, `labels: {if #names > 0 then table.concat(names, ", ") else "none"}`,
 	}, " | ")
@@ -322,7 +324,7 @@ local function resolve(team: any, field: string, said: string): (string?, string
 	if field == "priority" and needle == "none" then
 		return "0", nil
 	elseif field == "due" then
-		if needle == "none" or (string.match(said, "^%d%d%d%d%-%d%d%-%d%d$") and api.day_of(said) and api.iso(api.day_of(said)) == said) then
+		if needle == "none" or (string.match(said, "^%d%d%d%d%-%d%d%-%d%d$") and days.day_of(said) and days.iso(days.day_of(said)) == said) then
 			return if needle == "none" then "none" else said, nil
 		end
 		return nil, `\`due\` is a day as 2027-01-31, or none, not "{said}"`
@@ -432,10 +434,10 @@ local function event(node: any): (string?, string?)
 	elseif node.fromAssignee then
 		return "user", `took it from {node.fromAssignee.displayName}`
 	elseif node.toPriority ~= nil then
-		local one = fields.find(api.PRIORITIES, node.toPriority)
+		local one = fields.find(fields.PRIORITIES, node.toPriority)
 		return "signal-high", `set the priority to {if one then one.name else "none"}`
 	elseif node.toDueDate then
-		return "calendar", `set the due date to {api.short_day(node.toDueDate) or node.toDueDate}`
+		return "calendar", `set the due date to {days.short_day(node.toDueDate) or node.toDueDate}`
 	elseif node.fromDueDate then
 		return "calendar", "took off the due date"
 	end
