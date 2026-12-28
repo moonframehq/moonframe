@@ -160,6 +160,8 @@ fn what_is_said_is_sent_and_what_is_typed_stays() {
     assert_eq!(state.get("draft"), Some(&"half a thought".into()));
     let waiting = state.get("waiting").unwrap();
     assert_eq!(waiting.get("prompt"), Some(&"Plan a trip".into()));
+    // Typed, a `!` before it would run it as a command.
+    assert_eq!(waiting.get("typed"), None);
 }
 
 #[test]

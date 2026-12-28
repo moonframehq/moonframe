@@ -583,7 +583,7 @@ is queued in batches of 100. A message that cannot move alone, such as one
 stored in two folders or one with a pending move, is skipped and counted in the
 status line while the others move. Other bulk actions (flags, junk, export)
 still take at most 100 checked messages. **Settings…** sits in File because Moonframe owns the
-application menu. Moonframe's developer tools (View → Components…, Reload
+application menu. Moonframe's developer tools (Developer → Components…, Reload
 Modules, Undo Last Change, Inspect Element, Developer Tools, Slow Animations)
 are hidden in a bundled app: turn on **Moonmail → Developer Mode** to show
 them; the choice is kept. A `just run` build from source starts with them on,

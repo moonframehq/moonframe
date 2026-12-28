@@ -87,7 +87,7 @@ fn a_log_is_read_on_from_its_last_whole_line() {
     let line = assistant(30, "end_turn");
     let (half, rest) = line.split_at(40);
     let later = |file: &fs::File, by: u64| {
-        let at = std::time::SystemTime::now() + std::time::Duration::from_secs(by);
+        let at = SystemTime::now() + std::time::Duration::from_secs(by);
         file.set_modified(at).unwrap();
     };
     file.write_all(half.as_bytes()).unwrap();
@@ -224,7 +224,7 @@ fn an_agent_in_a_worktree_just_made_is_the_makers() {
 #[ignore = "a measurement of this computer's own logs"]
 fn own_logs() {
     let mut logs = Logs::new(&env::home_dir().unwrap());
-    let now = std::time::SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;

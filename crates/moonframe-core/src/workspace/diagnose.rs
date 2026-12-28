@@ -39,7 +39,7 @@ impl Workspace {
                     .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
             );
         // A deferred load can fail before there is a view to diagnose.
-        let mut changed_entries = std::mem::take(&mut self.activated);
+        let mut changed_entries = std::mem::take(&mut self.waiting.activated);
         let mut fresh = Vec::new();
         let mut cleared = Vec::new();
         for (name, slot) in slots {
@@ -112,7 +112,7 @@ impl Workspace {
             let Some(slot) = self.mods.get(name) else {
                 continue;
             };
-            if self.deferred.contains_key(name)
+            if self.waiting.sources.contains_key(name)
                 || (published.get(name) == Some(&slot.draws) && slot.draws > 0)
             {
                 continue;

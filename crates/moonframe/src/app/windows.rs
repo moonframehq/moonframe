@@ -523,7 +523,7 @@ impl MoonframeApp {
                 "at the selected element:\n\n{}",
                 inspect::report(selected, &self.workspace)
             ),
-            None => "where it fits (no element is selected; use View > Inspect Element to pick a place).".to_owned(),
+            None => "where it fits (no element is selected; use Developer > Inspect Element to pick a place).".to_owned(),
         };
         let request = format!(
             "Add the `{name}` component ({}) {place}\nIt is used like this:\n\n{}\n",

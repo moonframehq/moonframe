@@ -66,7 +66,7 @@ impl MoonframeApp {
         !crate::release() && self.workspace.slot(DEVTOOLS).is_some()
     }
 
-    /// View > Developer Tools: docks them, or closes them where they are.
+    /// Developer > Developer Tools: docks them, or closes them where they are.
     pub(crate) fn toggle_devtools(&mut self, cx: &mut Context<Self>) {
         if self.devtools_open() {
             self.place_devtools(DevtoolsPlace::Closed, cx);

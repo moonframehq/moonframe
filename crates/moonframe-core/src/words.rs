@@ -57,6 +57,13 @@ pub(crate) struct WordSnapshot {
     translations: Arc<[Translation]>,
 }
 
+impl WordSnapshot {
+    /// Whether both are of the very same words, not only equal ones.
+    pub(crate) fn shares(&self, other: &Self) -> bool {
+        self.locale == other.locale && Arc::ptr_eq(&self.translations, &other.translations)
+    }
+}
+
 struct Inner {
     snapshot: WordSnapshot,
     /// The language's messages, then the fallback's, when it is another.

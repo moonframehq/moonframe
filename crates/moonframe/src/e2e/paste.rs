@@ -65,3 +65,39 @@ fn pasted_files_reach_the_field_or_the_page(cx: &mut TestAppContext) {
     window.keys(PASTE);
     assert!(window.log().ends_with("|typed hello"), "{}", window.log());
 }
+
+const LONG: &str = r##"
+return mod {
+	init = function()
+		return { log = "" }
+	end,
+	update = function(state, msg)
+		if msg.msg == "typed" then
+			logged(state, `typed {#msg.value}`)
+		else
+			local file = msg.files and string.match(msg.files[1], "pasted%-%x+%.txt$") ~= nil
+			logged(state, `{msg.msg} {msg.long} {msg.saving or file}`)
+		end
+	end,
+	view = function(state)
+		return shell(state, ui.input { id = "composer", multiline = true, paste = "attach", paste_long = true, change = "typed", focus = true })
+	end,
+}
+"##;
+
+#[gpui_kit::test]
+fn a_long_paste_attaches_as_a_file_and_a_short_one_types(cx: &mut TestAppContext) {
+    let mut window = open(cx, LONG);
+    window
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string("a line\n".repeat(20)));
+    window.keys(PASTE);
+    window.cx.run_until_parked();
+    // Told as the saving starts, then with the file.
+    assert_eq!(window.log(), "|attach true true|attach true true");
+    window
+        .cx
+        .write_to_clipboard(ClipboardItem::new_string("hello".to_owned()));
+    window.keys(PASTE);
+    assert!(window.log().ends_with("|typed 5"), "{}", window.log());
+}

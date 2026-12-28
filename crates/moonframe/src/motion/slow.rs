@@ -1,4 +1,4 @@
-//! View > Slow Animations: every animation in the app at a tenth of its
+//! Developer > Slow Animations: every animation in the app at a tenth of its
 //! speed, to watch how it moves. Frames read the time from [`now`] rather
 //! than [`Instant::now`]. While the switch is on, `now` advances a tenth as
 //! fast from the moment it was turned on; turning it off returns to the

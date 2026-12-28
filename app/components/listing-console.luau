@@ -2,6 +2,7 @@
 -- row, moved through by keys. The searches, the years, the list and the
 -- open row are stacked; `f` puts the years, senders and more at the left.
 
+local empty_state = use "empty-state"
 local listing_data = use "listing-data"
 local console_lines = use "console-lines"
 local year_bars = use "year-bars"
@@ -60,7 +61,7 @@ local function field(name: string, value: string): any
 end
 
 local function reader(props: Props): any
-	local open, state = props.open, props.state
+	local open = props.open
 	local at = 0
 	for index, row in props.rows do
 		at = if row.id == open.id then index else at
@@ -80,8 +81,7 @@ local function reader(props: Props): any
 		})
 	end
 	return ui.column {
-		height = math.max(state.tall or 0, 236),
-		shrink = false,
+		grow = true,
 		gap = "none",
 		lines.rule(mono(`{at}/{#props.rows}`, "muted"), mono(open.subject or "", nil, "bold"), ui.spacer(), ui.row { hug = true, shrink = false, msg = "close", mono("esc close", "muted") }),
 		if open.error
@@ -138,33 +138,56 @@ return component {
 		local label, detail = found.progress(held, props.words)
 		local side = state.side == true and props.width >= 560
 		local width = props.width - (if side then SIDE else 0)
-		local look = { narrow = width < 520, size = width >= 420, pick = about.pick, selected = state.selected, who = words.who, what = words.what }
-		local list: { any } = about.searches or {}
-		local several = #list > 1
+		local look = { narrow = width < 520, wide = width >= 720, size = width >= 420, pick = about.pick, selected = state.selected, who = words.who, what = words.what }
+		-- The row number told with it may be of the other look, in its order.
+		local told: any, at = state.reveal, nil
+		for index, row in rows do
+			at = if row.id == state.selected then index else at
+		end
+		local scroll: any = if at and told then { row = at, seq = told.seq } else nil
+		local asked: { any } = about.searches or {}
+		local several = #asked > 1
 		local filtered = #rows ~= #held.rows
 		local head = lines.strip(
 			mono(words.title or string.upper(props.name or "list"), nil, "bold"),
-			#list > 0 and mono(if several then found.count(#list, "query", "queries") else list[1].text),
+			#asked > 0 and mono(if several then found.count(#asked, "query", "queries") else asked[1].text),
 			ui.spacer(),
 			filtered and mono(`{#rows} of`, nil, "bold"),
 			mono(if detail == "" then label else `{label}, {detail}`, nil, "bold")
 		)
-		local middle = ui.column {
-			grow = true,
-			gap = "none",
-			lines.columns(look),
-			ui.list {
+		local list: any = if #rows == 0
+			then ui.column {
+				grow = true,
+				align = "center",
+				justify = "center",
+				empty_state(found.nothing(held, props.refresh, props.words)),
+			}
+			else ui.list {
 				id = "console",
 				count = #rows,
 				row_height = lines.HIGH,
 				grow = true,
-				scroll_to = state.reveal,
+				scroll_to = scroll,
 				row = function(index)
 					local row = rows[index]
 					return row and lines.message(row, look, index, { open = row.id })
 				end,
+			}
+		local middle = ui.column {
+			grow = true,
+			gap = "none",
+			lines.columns(look),
+			-- The divider over the open row drags to size it.
+			ui.column {
+				grow = true,
+				gap = "none",
+				ui.vsplit {
+					id = "console-split",
+					resize = "sized",
+					ui.pane { padding = "none", gap = "none", list },
+					ui.pane { padding = "none", gap = "none", size = state.tall or 236, reset = 236, min = 110, fixed = true, visible = props.open ~= nil, props.open and reader(props) },
+				},
 			},
-			props.open and reader(props),
 			side and several and lines.rule(mono("QUERIES", "muted")),
 			table.unpack(if side and several then searches(props) else {}),
 		}
@@ -187,7 +210,7 @@ return component {
 			gap = "none",
 			head,
 			ui.column { shrink = false, gap = "none", table.unpack(top) },
-			not side and about.first and (about.last > about.first or #list > 0) and ui.column {
+			not side and about.first and (#held.rows > 0 or now ~= nil) and (about.last > about.first or #asked > 0) and ui.column {
 				shrink = false,
 				style = { padding = { 3, 8 } },
 				year_bars { noun = words.one, first = about.first, last = about.last, counts = found.by_year(held, state), running = now ~= nil, reading = now and now.reading, picked = state.year, width = width - 16, cells = true },

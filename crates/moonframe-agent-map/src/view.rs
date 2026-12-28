@@ -12,9 +12,13 @@ mod looks;
 mod paint;
 mod scene;
 mod stage;
+mod talk;
 // keep-sorted end
 
-pub use film::{Film, draw};
+pub use {
+    film::{Film, draw},
+    talk::{TalkEvent, TalkView},
+};
 
 use {
     crate::{
