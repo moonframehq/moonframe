@@ -2353,6 +2353,7 @@ activity_timeline {
 | `to` | where its commands go (default "provider:chat"; "parent" sends them to the mod, as a demo does) |
 | `tools` | with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there |
 | `view` | stands in for the `app.chat` chat { id, status, error?, session?, view }, for a preview or demo |
+| `voice` | with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays |
 | `warm` | starts the agent while the chat is still empty, so the first prompt does not wait for it; one not used within ten minutes is ended, and started again as the user types |
 
 **Styles:** `.agent-chat` `.agent-chat-bottom` `.agent-chat-composer` `.agent-chat-error` `.agent-chat-field` `.agent-chat-file` `.agent-chat-transcript`
@@ -2623,6 +2624,7 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 | `tools` | a component's element after those, given `starting` |
 | `typed` | something is typed: Send is lit |
 | `usage` | a chat view's `usage`: { text = "14.1k / 200k", percent, cost? } |
+| `voice` | an element beside Send, such as a mic |
 | `working` | the agent works: the button stops it while nothing is typed |
 
 **Styles:** `.chat-box` `.chat-box-line` `.chat-box-quiet` `.chat-box-send` `.chat-box-send:idle`

@@ -9,7 +9,7 @@
 use {
     super::{
         CaptureError,
-        vad::{FRAME, RATE, Resampler, Vad, VadStep, loudness, rms},
+        vad::{FRAME, PAUSE_FRAMES, RATE, Resampler, Vad, VadStep, loudness, rms},
     },
     cpal::{
         ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfig,
@@ -51,6 +51,8 @@ pub enum Heard {
 
 struct Control {
     gate: Gate,
+    /// Quiet frames that end an utterance.
+    pause: usize,
     send_now: AtomicBool,
 }
 
@@ -106,8 +108,18 @@ impl Listener {
     /// window. Opening the device happens there too, so a missing device or
     /// a refused permission arrives as [`Heard::Failed`].
     pub fn start(events: impl Fn(Heard) + Send + 'static) -> Result<Self, CaptureError> {
+        Self::start_with_pause(PAUSE_FRAMES, events)
+    }
+
+    /// Like [`start`](Self::start), an utterance ending after `pause` quiet
+    /// frames of 20 ms rather than [`PAUSE_FRAMES`].
+    pub fn start_with_pause(
+        pause: usize,
+        events: impl Fn(Heard) + Send + 'static,
+    ) -> Result<Self, CaptureError> {
         let control = Arc::new(Control {
             gate: Gate::default(),
+            pause,
             send_now: AtomicBool::new(false),
         });
         let worker = Arc::clone(&control);
@@ -234,7 +246,7 @@ fn run(
     report: &dyn Fn(Heard),
 ) -> Result<(), CaptureError> {
     let mut resampler = Resampler::new(rate, RATE);
-    let mut vad = Vad::default();
+    let mut vad = Vad::with_pause(control.pause);
     let mut pending: Vec<f32> = Vec::new();
     let mut frames = 0usize;
     let mut level = 0f32;

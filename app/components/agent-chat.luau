@@ -37,6 +37,7 @@ type Props = {
 	setup: { card: any, waits: string? }?,
 	above: { any }?,
 	tools: any,
+	voice: any,
 	no_agents: boolean?,
 	title: string?,
 	started: any,
@@ -234,17 +235,7 @@ end
 -- and as the user begins to write it is asked for again.
 local function chat_warm_id(props: Props, state: State): string
 	local start = start_of(props, state)
-	local parts = { new_agent(props, state), start.mode or "", tostring(start.auto_accept == true), tostring(state.draft ~= "") }
-	for id, value in start.settings or {} do
-		table.insert(parts, `{id}={value}`)
-	end
-	table.sort(parts)
-	-- As a number: an id takes few characters, and a setting's may be any.
-	local hash = 7
-	for _, byte in { string.byte(table.concat(parts, "|"), 1, -1) } do
-		hash = (hash * 31 + byte) % 2147483647
-	end
-	return `warm-{hash}`
+	return `warm-{chat_picks.stamp(start.settings, new_agent(props, state), start.mode or "", tostring(start.auto_accept == true), tostring(state.draft ~= ""))}`
 end
 
 -- A package's words in the message box, after what is there; the user sends
@@ -509,6 +500,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		box = chat_box {
 			field = field,
 			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
+			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil,
 			working = working,
 			accepts = accepts,
@@ -578,6 +570,7 @@ return component {
 		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
 		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
+		["voice"] = "with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
@@ -674,6 +667,10 @@ end
 		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif kind == "send-draft" then
 			sends = send_prompt(props, state, state.draft)
+		elseif type(msg) == "table" and msg.spoken then
+			local draft, from = state.draft, state.from
+			sends = send_prompt(props, state, msg.spoken)
+			state.draft, state.from = draft, from
 		elseif kind == "paste" then
 			for _, path in msg.files or {} do
 				if #state.files < 10 then

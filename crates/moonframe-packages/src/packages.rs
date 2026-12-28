@@ -368,6 +368,7 @@ const GATE_KEYS: &[&str] = &[
     "recorders",
     "runners",
     "starters",
+    "talkers",
     "within",
     "writers",
     // keep-sorted end
@@ -461,6 +462,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
+    ),
+    (
+        "voice",
+        include_str!("../../../examples/plugins/voice/providers/voice/provider.toml"),
+        &["managers", "talkers"],
     ),
     (
         "words",

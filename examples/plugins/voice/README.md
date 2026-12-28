@@ -1,0 +1,47 @@
+# Voice
+
+Talk with a chat in [Simple](../../../apps/simple), and hear its agent answer.
+Turn it on in **Settings… → Plugins**: each message box gets a mic beside Send.
+
+- Click the mic and talk. A pause ends what you say, which is sent as a message,
+  and the answer is read to you sentence by sentence while it is still written.
+  The mic is an orb meanwhile: blue as it listens, green as it hears you, amber as
+  it writes down what you said, violet as it answers.
+- Click the orb to end, or while it answers to stop that answer. "Stop" or
+  "never mind", said alone, stops the agent too. You can type all the while.
+- The microphone is off while an answer is read, as it would hear itself. With
+  headphones, turn on **Talk over an answer** in Voice's gear in **Settings… → Plugins**.
+- It is on for the chat you see only: show another and it ends.
+
+## No key, no service
+
+The first click offers two ways that need no account, and keep the sound of your
+voice on your computer:
+
+| | Hears | Reads | |
+| --- | --- | --- | --- |
+| On this computer | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (NVIDIA, CC BY 4.0), 25 European languages | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (Supertone, OpenRAIL-M), 10 voices, 31 languages | 1.1 GB, downloaded once from Hugging Face |
+| The Mac's own | Apple's on-device recognizer | `say` | Nothing to download |
+
+The models run on the processor in [Mario Zechner's speech
+engine](https://github.com/badlogic/pi-roam-voice) (MIT), and leave the memory
+ten minutes after the last talk. Supertonic's licence has rules on use, such as
+not imitating someone who did not agree to it.
+
+What you said still goes to the chat's agent, as any message does.
+
+## Services and programs
+
+Voice's gear in **Settings… → Plugins** also lists speech services, with your own key from
+**Settings… → Environment**: to hear, OpenAI, Groq, Deepgram, ElevenLabs, Mistral
+and Google; to read, ElevenLabs, OpenAI, Gemini, Deepgram and OpenRouter. Your
+voice, or the answers, then go to that service.
+
+A program of yours can do either: Whisper is there as an example, and Piper in a
+comment, in [`providers/voice/provider.toml`](providers/voice/provider.toml).
+
+It has two parts: `mods/voice-settings`, the page in Settings, and
+`providers/voice`, which starts the Rust provider built into Moonframe
+(`crates/moonframe-speech`, the `voice` feature). The mic is Simple's own
+(`apps/simple/components/voice-mode.luau`): no plugin can send a message in a
+chat that is there.

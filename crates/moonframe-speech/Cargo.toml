@@ -11,13 +11,22 @@ version.workspace      = true
 [lints]
 workspace = true
 
+[features]
+# The `voice` provider: a spoken conversation, with a recognizer and voices
+# that run on this computer.
+talk = ["dep:moonframe-packages", "dep:sha2", "dep:speech-engine", "dep:symphonia"]
+
 [dependencies]
 cpal.workspace                 = true
 moonframe-core.workspace       = true
+moonframe-packages             = { optional = true, workspace = true }
 moonframe-providers.workspace  = true
 moonframe-voice-core.workspace = true
 serde.workspace                = true
 serde_json.workspace           = true
+sha2                           = { optional = true, workspace = true }
+speech-engine                  = { optional = true, workspace = true }
+symphonia                      = { optional = true, workspace = true }
 tempfile.workspace             = true
 thiserror.workspace            = true
 tracing.workspace              = true

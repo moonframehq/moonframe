@@ -162,6 +162,10 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
+- With the [Voice plugin](../../examples/plugins/voice) on, the mic beside Send lets you
+  talk with the chat and hear its agent answer: with open models on your
+  computer, once downloaded, or the Mac's own, no key needed, or a service you
+  pick behind its gear in Settings, Plugins (`components/voice-mode.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an

@@ -29,6 +29,9 @@
 //! The crate's other provider, [`words()`], hears media files rather than
 //! the microphone, with the same engines, and gives each word's times.
 //!
+//! With the `talk` feature there is a third, `voice` ([`talk()`]): a spoken
+//! conversation, hands-free, whose answers are read aloud.
+//!
 //! An app embedding this crate can also use it from its own Rust, without
 //! a mod: [`capture`] records a take or listens hands-free until each pause,
 //! [`cloud`] transcribes with any service [`voice`] knows (and reads text
@@ -41,6 +44,8 @@ pub mod cloud;
 mod engine;
 mod mic;
 mod run;
+#[cfg(feature = "talk")]
+mod talk;
 pub mod words;
 // keep-sorted end
 
@@ -85,6 +90,13 @@ const MIN_SECONDS: f32 = 0.2;
 /// Makes the provider, for the app's registry.
 pub fn native() -> Box<dyn Native> {
     native_with(Vec::new())
+}
+
+/// Makes the `voice` provider, a spoken conversation with a chat's agent
+/// (see `talk`), for the app's registry.
+#[cfg(feature = "talk")]
+pub fn talk() -> Box<dyn Native> {
+    talk::native()
 }
 
 /// Makes the `words` provider, a media file's words with their times (see

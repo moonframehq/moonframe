@@ -1,0 +1,354 @@
+//! One conversation under way: the microphone, what was heard waiting to be
+//! written down, and the answer being read.
+//!
+//! The microphone is closed while an answer is read, unless the user talks
+//! over it with headphones on: without them it would hear the answer.
+
+use {
+    super::{
+        choices::Choices,
+        mouth::{Mouth, Reader},
+    },
+    crate::{
+        Cancel, Shared,
+        audio::Audio,
+        capture::{Heard, Listener},
+        engine::Engine,
+        voice::{SpeechChunks, Wav},
+    },
+    moonframe_providers::Origin,
+    std::{
+        collections::VecDeque,
+        sync::{Arc, mpsc},
+        thread,
+        time::{Duration, Instant},
+    },
+};
+
+/// An answer nothing was added to for this long is taken for ended, so the
+/// microphone never waits on a chat that went away.
+const STALLED: Duration = Duration::from_secs(4);
+
+/// Something that listens until dropped: the microphone, or a test's.
+pub(super) trait Ear: Send {
+    fn send_now(&self);
+}
+
+impl Ear for Listener {
+    fn send_now(&self) {
+        Listener::send_now(self);
+    }
+}
+
+pub(super) type Hears = Box<dyn Fn(Heard) + Send>;
+/// Opens the microphone, ending what is said after so many quiet frames.
+pub(super) type OpenEar = Arc<dyn Fn(usize, Hears) -> Result<Box<dyn Ear>, String> + Send + Sync>;
+
+/// The answer being read, named by the chat's own key for it.
+struct Reading {
+    key: String,
+    chunks: SpeechChunks,
+    done: bool,
+    /// The user had enough of it.
+    hushed: bool,
+    at: Instant,
+}
+
+struct Writing {
+    cancel: Cancel,
+    outcome: Shared<Option<Result<String, String>>>,
+}
+
+/// What happened since the last look, for the chat.
+#[derive(Debug, PartialEq)]
+pub(super) enum News {
+    Said(String),
+    Interrupted,
+    Failed(String),
+}
+
+pub(super) struct Session {
+    pub(super) owner: String,
+    pub(super) origin: Origin,
+    pub(super) engine: Engine,
+    pub(super) reader: Reader,
+    pub(super) muted: bool,
+    pub(super) mouth: Mouth,
+    /// The models are in memory, or why they can't be.
+    pub(super) loaded: Shared<Option<Result<(), String>>>,
+    ear: Option<Box<dyn Ear>>,
+    open: OpenEar,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    heard: mpsc::Receiver<(u64, Heard)>,
+    hears: mpsc::Sender<(u64, Heard)>,
+    /// Counts the microphone's openings: what an earlier one heard is late.
+    opening: u64,
+    hearing: bool,
+    level: f32,
+    waiting: VecDeque<Wav>,
+    writing: Option<Writing>,
+    reading: Option<Reading>,
+}
+
+impl Session {
+    pub(super) fn new(
+        (owner, origin): (String, Origin),
+        engine: Engine,
+        reader: Reader,
+        mouth: Mouth,
+        open: OpenEar,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let (hears, heard) = mpsc::channel();
+        Self {
+            owner,
+            origin,
+            engine,
+            reader,
+            muted: false,
+            mouth,
+            loaded: Shared::default(),
+            ear: None,
+            open,
+            wake,
+            heard,
+            hears,
+            opening: 0,
+            hearing: false,
+            level: 0.0,
+            waiting: VecDeque::new(),
+            writing: None,
+            reading: None,
+        }
+    }
+
+    /// The answer `key` as it is so far. Each is read once.
+    pub(super) fn say(&mut self, key: &str, text: &str, done: bool) {
+        if self.reading.as_ref().is_none_or(|now| now.key != key) {
+            self.reading = Some(Reading {
+                key: key.to_owned(),
+                chunks: SpeechChunks::default(),
+                done: false,
+                hushed: false,
+                at: Instant::now(),
+            });
+        }
+        let Some(reading) = self.reading.as_mut().filter(|now| !now.done) else {
+            return;
+        };
+        reading.at = Instant::now();
+        reading.done = done;
+        let pieces = if done {
+            reading.chunks.finish(text)
+        } else {
+            reading.chunks.next(text)
+        };
+        if !reading.hushed {
+            self.mouth.say(pieces, &self.reader);
+        }
+    }
+
+    /// Stops reading this answer, whatever of it is still to come.
+    pub(super) fn hush(&mut self) {
+        if let Some(reading) = &mut self.reading {
+            reading.hushed = true;
+        }
+        self.mouth.stop();
+    }
+
+    /// Whether an answer is being read, the gaps between the sentences of
+    /// one still arriving included.
+    pub(super) fn speaking(&self) -> bool {
+        let arriving = self.reading.as_ref().is_some_and(|reading| {
+            !reading.done && !reading.hushed && reading.at.elapsed() < STALLED
+        });
+        arriving || self.mouth.speaking()
+    }
+
+    pub(super) fn send_now(&self) {
+        if let Some(ear) = &self.ear {
+            ear.send_now();
+        }
+    }
+
+    pub(super) fn state(&self) -> &'static str {
+        if crate::lock(&self.loaded).is_none() {
+            "starting"
+        } else if self.speaking() {
+            "speaking"
+        } else if self.hearing {
+            "hearing"
+        } else if self.writing.is_some() || !self.waiting.is_empty() {
+            "transcribing"
+        } else if self.muted {
+            "muted"
+        } else {
+            "listening"
+        }
+    }
+
+    /// How loud what is heard or read is, from 0 to 1.
+    pub(super) fn level(&self) -> f32 {
+        if self.speaking() {
+            self.mouth.level()
+        } else if self.ear.is_some() {
+            self.level
+        } else {
+            0.0
+        }
+    }
+
+    /// Opens or closes the microphone, takes in what it heard, and has it
+    /// written down.
+    pub(super) fn look(&mut self, choices: &Choices) -> Vec<News> {
+        let mut news = Vec::new();
+        self.take_in(choices, &mut news);
+        self.write_down(&mut news);
+        let ready = matches!(*crate::lock(&self.loaded), Some(Ok(())));
+        let wanted = ready && !self.muted && (choices.interrupt || !self.speaking());
+        if !wanted {
+            if self.ear.take().is_some() {
+                self.hearing = false;
+                self.level = 0.0;
+                self.opening += 1;
+            }
+        } else if self.ear.is_none() {
+            self.opening += 1;
+            let (opening, hears, wake) = (self.opening, self.hears.clone(), Arc::clone(&self.wake));
+            let frames = (choices.pause * 50.0).round() as usize;
+            let opened = (self.open)(
+                frames,
+                Box::new(move |heard| {
+                    // Levels wait for the next look; the rest is news now.
+                    let quiet = matches!(heard, Heard::Level(_));
+                    if hears.send((opening, heard)).is_ok() && !quiet {
+                        wake();
+                    }
+                }),
+            );
+            match opened {
+                Ok(ear) => self.ear = Some(ear),
+                Err(problem) => news.push(News::Failed(problem)),
+            }
+        }
+        news
+    }
+
+    /// Closes the microphone, to open again as `look` finds it wanted: with
+    /// another pause, say.
+    pub(super) fn reopen(&mut self) {
+        if !self.hearing {
+            self.ear = None;
+        }
+    }
+
+    fn take_in(&mut self, choices: &Choices, news: &mut Vec<News>) {
+        while let Ok((opening, heard)) = self.heard.try_recv() {
+            if opening != self.opening {
+                continue;
+            }
+            match heard {
+                Heard::Level(level) => self.level = level,
+                Heard::Speaking => {
+                    self.hearing = true;
+                    if choices.interrupt && self.speaking() {
+                        self.hush();
+                        news.push(News::Interrupted);
+                    }
+                },
+                Heard::Utterance(wav) => {
+                    self.hearing = false;
+                    self.waiting.push_back(wav);
+                },
+                Heard::Failed(problem) => {
+                    self.ear = None;
+                    news.push(News::Failed(problem));
+                },
+            }
+        }
+    }
+
+    /// One at a time, so the words come in the order they were said.
+    fn write_down(&mut self, news: &mut Vec<News>) {
+        if let Some(writing) = &self.writing {
+            let Some(result) = crate::lock(&writing.outcome).take() else {
+                return;
+            };
+            self.writing = None;
+            match result {
+                Ok(text) if meaningful(&text) => news.push(News::Said(text)),
+                Ok(_) => {},
+                Err(problem) => news.push(News::Failed(problem)),
+            }
+        }
+        let Some(wav) = self.waiting.pop_front() else {
+            return;
+        };
+        let writing = Writing {
+            cancel: Cancel::default(),
+            outcome: Shared::default(),
+        };
+        let (engine, wake) = (self.engine.clone(), Arc::clone(&self.wake));
+        let (cancel, outcome) = (writing.cancel.clone(), Arc::clone(&writing.outcome));
+        let spawned = thread::Builder::new()
+            .name("voice-transcribe".into())
+            .spawn(move || {
+                let audio = Audio {
+                    rate: wav.rate,
+                    samples: wav
+                        .samples
+                        .iter()
+                        .map(|sample| f32::from(*sample) / 32768.0)
+                        .collect(),
+                };
+                let result = crate::run_engine(&engine, &audio, &cancel);
+                *crate::lock(&outcome) = Some(result);
+                wake();
+            });
+        match spawned {
+            Ok(_) => self.writing = Some(writing),
+            Err(error) => news.push(News::Failed(error.to_string())),
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(writing) = &self.writing {
+            writing.cancel.set();
+        }
+    }
+}
+
+/// Whether `text` says something: engines write a breath, a door or a cough
+/// as one of these, or as nothing.
+fn meaningful(text: &str) -> bool {
+    const FILLERS: &[&str] = &[
+        "ah", "eh", "er", "erm", "ha", "hm", "hmm", "huh", "mhm", "mm", "mmm", "oh", "uh", "uhm",
+        "um", "umm",
+    ];
+    // Whisper names a sound in brackets: "[BLANK_AUDIO]", "(music)".
+    let text = text.trim();
+    let sound = (text.starts_with('[') && text.ends_with(']'))
+        || (text.starts_with('(') && text.ends_with(')'));
+    !sound
+        && text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .any(|word| !FILLERS.contains(&word.to_lowercase().as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::meaningful;
+
+    #[test]
+    fn a_breath_or_a_named_sound_is_no_message() {
+        for nothing in ["", " . ", "Um.", "Uh, hmm", "[BLANK_AUDIO]", "(music)"] {
+            assert!(!meaningful(nothing), "{nothing:?}");
+        }
+        for said in ["Yes.", "Um, stop", "7", "Oui", "はい"] {
+            assert!(meaningful(said), "{said:?}");
+        }
+    }
+}
