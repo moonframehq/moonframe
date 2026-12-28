@@ -112,6 +112,7 @@ default = [
   "updates",
   "usage",
   "video",
+  "voice",
   "wasm",
   "web-view",
   "words",
@@ -232,6 +233,7 @@ transcripts    = ["moonframe/transcripts"]
 updates        = ["moonframe/updates"]
 usage          = ["moonframe/usage"]
 video          = ["moonframe/video"]
+voice          = ["moonframe/voice"]
 wasm           = ["moonframe/wasm"]
 web-view       = ["moonframe/web-view"]
 words          = ["moonframe/words"]
