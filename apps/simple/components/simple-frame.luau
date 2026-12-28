@@ -91,7 +91,7 @@ return component {
 			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.
 			simple_links { id = "links" },
-			agent_popups(props.popups or {}),
+			props.popups and agent_popups(props.popups),
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			-- Once, as the bar first shows: the rest keeps its width.
 			framed and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },
