@@ -29,6 +29,12 @@ const EVERY: Duration = Duration::from_secs(5 * 60);
 /// The first and the longest wait after a failure.
 const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MOST: Duration = Duration::from_secs(30 * 60);
+/// How often a password that Gmail refused is tried again: a refusal can also
+/// be a passing one that Gmail does not call so.
+const RECHECK: Duration = Duration::from_secs(60 * 60);
+/// The first wait to read a record that could not be read. The Keychain may
+/// ask the user each time.
+const RELOAD: Duration = Duration::from_secs(60);
 /// How soon, and at the longest how often, it is looked whether another copy
 /// of the app let go of the account. Only while one has it.
 const LOOK: Duration = Duration::from_millis(100);
@@ -74,7 +80,8 @@ pub(crate) struct Inner {
     /// Gmail no longer takes the password.
     expired: bool,
     pub mail: Mail,
-    /// When to sync next; at once when there is none.
+    /// When to sync next, or to read the record again if it could not be; at
+    /// once when there is none.
     due: Option<Instant>,
     failures: u32,
     /// The user signed out: the mail here goes.
@@ -97,6 +104,18 @@ impl Inner {
             return Ok(());
         }
         self.readable()
+    }
+
+    /// Tries again after `first`, and twice as long after each failure.
+    fn put_off(&mut self, first: Duration) {
+        let wait = first.saturating_mul(1 << self.failures.min(10));
+        self.due = Some(Instant::now() + wait.min(RETRY_MOST));
+        self.failures = self.failures.saturating_add(1);
+    }
+
+    /// Why the record could not be read, once it was tried.
+    pub fn unread(&self) -> Option<&str> {
+        self.loaded.as_ref()?.as_ref().err().map(String::as_str)
     }
 
     /// Why this copy does not have it, once that is known.
@@ -203,14 +222,30 @@ impl Gmail {
     }
 
     /// Reads the record, which no other copy of the app changes from here on.
+    /// Tried again later if it can't be: a keyring may still be locked.
     fn load(&self) {
+        let _one = self.changes.lock().unwrap_or_else(PoisonError::into_inner);
+        // The user signed in or out since, which made a new one.
+        if matches!(self.lock().loaded, Some(Ok(()))) {
+            return;
+        }
         let loaded = Record::load(&*self.keep);
         let mut state = self.lock();
-        state.loaded = Some(loaded.map(|record| {
-            // Signed out, but the app ended before the mail was gone.
-            state.forget = record.sign_in.is_none() && self.mirror.exists();
-            state.record = record;
-        }));
+        match loaded {
+            Ok(record) => {
+                // Signed out, but the app ended before the mail was gone.
+                state.forget = record.sign_in.is_none() && self.mirror.exists();
+                state.record = record;
+                state.loaded = Some(Ok(()));
+                state.failures = 0;
+                state.due = None;
+            },
+            Err(error) => {
+                tracing::warn!("gmail: the sign-in can't be read: {error}");
+                state.loaded = Some(Err(error));
+                state.put_off(RELOAD);
+            },
+        }
     }
 
     /// Where the sign-in stands, as the `sign-in` component takes it.
@@ -230,11 +265,7 @@ impl Gmail {
         if let Some(sign_in) = &state.record.sign_in {
             auth["login"] = json!(sign_in.email);
         }
-        let unread = state
-            .loaded
-            .as_ref()
-            .and_then(|loaded| loaded.as_ref().err());
-        if let Some(error) = state.sign_in_error.as_ref().or(unread) {
+        if let Some(error) = state.sign_in_error.as_deref().or(state.unread()) {
             auth["error"] = json!(error);
         }
         auth
@@ -429,6 +460,10 @@ impl Gmail {
         let serving = (self.app.serve)(self);
         while let Some(task) = self.next() {
             match task {
+                Task::Load => {
+                    self.load();
+                    self.publish();
+                },
                 Task::Forget => self.forget(),
                 Task::Sync(epoch, sign_in) => self.pass_over(epoch, &sign_in),
             }
@@ -487,19 +522,22 @@ impl Gmail {
             if self.quit.load(Ordering::SeqCst) {
                 return None;
             }
-            let wait = match (&state.record.sign_in, state.due) {
-                _ if state.forget => return Some(Task::Forget),
-                (Some(sign_in), due) if !state.expired => {
-                    let wait = due.map_or(Duration::ZERO, |due| {
-                        due.saturating_duration_since(Instant::now())
-                    });
-                    if wait.is_zero() {
-                        return Some(Task::Sync(self.epoch(), sign_in.clone()));
-                    }
-                    Some(wait)
-                },
-                _ => None,
+            if state.forget {
+                return Some(Task::Forget);
+            }
+            let task = match &state.record.sign_in {
+                _ if state.unread().is_some() => Some(Task::Load),
+                Some(sign_in) => Some(Task::Sync(self.epoch(), sign_in.clone())),
+                None => None,
             };
+            let wait = task.is_some().then(|| {
+                state.due.map_or(Duration::ZERO, |due| {
+                    due.saturating_duration_since(Instant::now())
+                })
+            });
+            if wait.is_some_and(|wait| wait.is_zero()) {
+                return task;
+            }
             state = match wait {
                 Some(wait) => {
                     let waited = self.wake.wait_timeout(state, wait);
@@ -558,15 +596,16 @@ impl Gmail {
         if cancelled() {
             return;
         }
-        if let Err(error) = done {
-            return self.failed(epoch, &error);
-        }
+        let purged = match done {
+            Ok(purged) => purged,
+            Err(error) => return self.failed(epoch, &error),
+        };
         // Only when there is something new to count: it looks at every file.
         let (total, bytes) = {
             let state = self.lock();
             (state.mail.total, state.mail.bytes)
         };
-        let bytes = if total != before || bytes == 0 {
+        let bytes = if total != before || purged > 0 || bytes == 0 {
             self.mirror.bytes()
         } else {
             bytes
@@ -574,6 +613,7 @@ impl Gmail {
         tracing::info!(
             messages = total,
             new = total.saturating_sub(before),
+            purged,
             bytes,
             seconds = started.elapsed().as_secs_f64(),
             "gmail: in step"
@@ -583,6 +623,7 @@ impl Gmail {
             return;
         }
         state.failures = 0;
+        state.expired = false;
         state.due = Some(Instant::now() + EVERY);
         state.mail = Mail {
             total,
@@ -592,7 +633,7 @@ impl Gmail {
             problem: None,
         };
         drop(state);
-        (self.app.changed)();
+        self.publish();
     }
 
     fn failed(&self, epoch: u64, error: &Error) {
@@ -603,11 +644,14 @@ impl Gmail {
         // Never whose mail it is.
         tracing::warn!("gmail: not in step: {error}");
         state.mail.syncing = false;
-        state.expired = error.refused();
+        // Until it is taken again: no other failure says that it would be.
+        state.expired |= error.refused();
         state.mail.problem = (!state.expired).then(|| words(error));
-        let wait = RETRY.saturating_mul(1 << state.failures.min(10));
-        state.due = Some(Instant::now() + wait.min(RETRY_MOST));
-        state.failures = state.failures.saturating_add(1);
+        if state.expired {
+            state.due = Some(Instant::now() + RECHECK);
+        } else {
+            state.put_off(RETRY);
+        }
         drop(state);
         self.publish();
     }
@@ -615,6 +659,13 @@ impl Gmail {
     /// Whether this copy of the app is through with the account.
     pub fn is_over(&self) -> bool {
         self.quit.load(Ordering::SeqCst)
+    }
+
+    /// Does what waits for its time now.
+    #[cfg(test)]
+    pub fn hurry(&self) {
+        self.lock().due = None;
+        self.wake.notify_all();
     }
 
     /// Whether the user has to sign in again.
@@ -625,6 +676,7 @@ impl Gmail {
 
 enum Task {
     Forget,
+    Load,
     Sync(u64, SignIn),
 }
 
@@ -639,6 +691,9 @@ fn words(error: &Error) -> String {
     match error {
         Error::Network(moonmail_network::Error::LoginRejected) => {
             "Gmail did not take that. Use an app password, not your own, and the address it was made for.".to_owned()
+        },
+        Error::Network(moonmail_network::Error::LoginUnavailable) => {
+            "Gmail takes no sign-in right now, which says nothing about the password. It should work again later.".to_owned()
         },
         Error::Network(error) if error.retryable_sync() => {
             "Gmail can't be reached. It is tried again by itself.".to_owned()

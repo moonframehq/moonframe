@@ -32,6 +32,8 @@ pub struct Config {
     pub header_search_misses: bool,
     /// Advertise Archive as `\All`, as Gmail does All Mail.
     pub all_mail: bool,
+    /// Answer every LOGIN with `NO` and these words.
+    pub login_refusal: Option<String>,
     /// Opt-in limits; defaults match the small test fixture bounds.
     pub max_messages: usize,
     pub max_bytes: usize,
@@ -52,6 +54,7 @@ impl Default for Config {
             server_sent: false,
             header_search_misses: false,
             all_mail: false,
+            login_refusal: None,
             max_messages: MAX_MESSAGES,
             max_bytes: MAX_BYTES,
             max_message_bytes: MAX_MESSAGE,
@@ -76,6 +79,7 @@ pub(crate) struct Shared {
     pub tls: Arc<ServerConfig>,
     pub limits: Limits,
     pub disable_idle: bool,
+    pub login_refusal: Option<String>,
     pub io_timeout: Duration,
     stop: AtomicBool,
     sockets: Mutex<BTreeMap<u64, TcpStream>>,
@@ -184,6 +188,7 @@ impl Server {
                 tls: Arc::new(tls),
                 limits,
                 disable_idle: config.disable_idle,
+                login_refusal: config.login_refusal,
                 io_timeout: config.io_timeout,
                 stop: AtomicBool::new(false),
                 sockets: Mutex::new(BTreeMap::new()),

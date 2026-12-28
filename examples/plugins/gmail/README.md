@@ -20,8 +20,8 @@ in October?". The app asks you once before its agents read any mail.
 
 - All Mail is downloaded over IMAP, the newest first, so recent mail can be
   searched while the rest arrives. An interrupted download goes on where it was. New
-  mail is looked for every five minutes, and mail deleted in Gmail leaves the
-  results. Spam and Trash are not copied.
+  mail is looked for every five minutes, and mail deleted in Gmail is deleted
+  here too, from the files on disk as well. Spam and Trash are not copied.
 - Settings, Connections shows how many messages are here and the room they
   take. There you can stop the agents from reading, or disconnect. Disconnecting
   or signing out deletes the password and the copy.

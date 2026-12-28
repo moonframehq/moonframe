@@ -7,7 +7,9 @@ use {
     },
     managed::sync_folder_managed,
     moonmail_mime::StalwartParser,
-    moonmail_store::{Archive, FileBlobs, IncomingMessage, StoredMime, SyncFlags, SyncMessage},
+    moonmail_store::{
+        Archive, FileBlobs, IncomingMessage, IngestError, StoredMime, SyncFlags, SyncMessage,
+    },
     std::{
         collections::{HashMap, HashSet, VecDeque},
         path::Path,
@@ -28,7 +30,7 @@ pub(crate) struct FolderSync {
 pub enum SyncError<E: std::error::Error + 'static> {
     #[error("Sync cancelled at a command boundary; completed durable work is retained")]
     Cancelled,
-    #[error("Sync is incomplete: {0} messages exceed the 64 MiB download limit")]
+    #[error("Sync is incomplete: {0} messages exceed the 64 MiB download limit or can't be read")]
     Incomplete(usize),
     #[error("incoming mail operation failed")]
     Incoming(#[source] E),
@@ -37,10 +39,7 @@ pub enum SyncError<E: std::error::Error + 'static> {
     #[error(transparent)]
     Store(#[from] moonmail_store::Error),
     #[error(transparent)]
-    Ingest(
-        #[from]
-        moonmail_store::IngestError<moonmail_mime::StalwartError, moonmail_store::BlobError>,
-    ),
+    Ingest(#[from] IngestError<moonmail_mime::StalwartError, moonmail_store::BlobError>),
 }
 
 pub fn synchronize<I: RemoteChanges>(
@@ -523,7 +522,17 @@ pub(crate) fn sync_folder_budgeted<I: IncomingMail>(
                     },
                 };
                 check_cancel(&cancelled)?;
-                let stored = StoredMime::prepare(&parser, blobs, &raw)?;
+                let stored = match StoredMime::prepare(&parser, blobs, &raw) {
+                    Ok(stored) => stored,
+                    // It must not keep the messages below it from coming.
+                    Err(IngestError::Parser(_)) => {
+                        skipped += 1;
+                        processed += 1;
+                        progress(format!("Skipped UID {}: can't be read", message.uid));
+                        continue;
+                    },
+                    Err(error) => return Err(error.into()),
+                };
                 archive.ingest_stored_staged(
                     IncomingMessage {
                         account: &account.email,

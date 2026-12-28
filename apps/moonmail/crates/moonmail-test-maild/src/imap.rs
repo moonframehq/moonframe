@@ -81,6 +81,10 @@ pub(crate) fn serve(wire: &mut Wire, shared: &Shared) -> Result {
             CommandBody::Login { username, password }
                 if wire.encrypted && session.account.is_none() =>
             {
+                if let Some(refusal) = &shared.login_refusal {
+                    wire.send(format!("{tag} NO {refusal}\r\n"))?;
+                    continue;
+                }
                 let user = std::str::from_utf8(username.as_ref()).unwrap_or_default();
                 if ACCOUNTS.contains(&user) && password.declassify().as_ref() == PASSWORD.as_bytes()
                 {

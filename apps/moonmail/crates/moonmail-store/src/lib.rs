@@ -40,6 +40,7 @@ mod outbox;
 mod partitions;
 mod paths;
 mod predicates;
+mod purge;
 mod queries;
 mod reader_metadata;
 mod recipient_suggestions;

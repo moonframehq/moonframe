@@ -130,7 +130,7 @@ impl Gmail {
     }
 
     fn pass(&self, state: &Inner) -> Result<Pass, String> {
-        state.owned()?;
+        state.readable()?;
         let sign_in = state.record.sign_in.as_ref().ok_or(SIGNED_OUT)?;
         Ok(Pass {
             email: sign_in.email.clone(),

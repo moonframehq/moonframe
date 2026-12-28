@@ -27,6 +27,8 @@ use {
     },
 };
 
+mod mending;
+
 const ALICE: &str = ACCOUNTS[0];
 
 fn maild(messages: usize) -> Maild {
@@ -217,11 +219,15 @@ fn another_accounts_mail_is_not_kept() {
 
 // The provider -------------------------------------------------------------
 
+/// A keyring, and whether it is locked.
 #[derive(Clone, Default)]
-struct Memory(Arc<Mutex<Option<String>>>);
+struct Memory(Arc<Mutex<Option<String>>>, Arc<AtomicBool>);
 
 impl Keep for Memory {
     fn load(&self) -> Result<Option<SecretString>, String> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err("the keyring is locked".to_owned());
+        }
         Ok(self.0.lock().unwrap().clone().map(SecretString::from))
     }
 
@@ -685,6 +691,12 @@ fn how_fast() {
         originals as f64 / 1e6,
         mirror.bytes() as f64 / 1e6
     );
+    let gone = format!("1:{}", messages / 5);
+    let mut user = session(&maild);
+    user.select("INBOX").unwrap();
+    user.uid_store(&gone, "+FLAGS.SILENT (\\Deleted)").unwrap();
+    user.uid_expunge(&gone).unwrap();
+    timed("a fifth deleted", &|| sync(&mirror, &maild));
 }
 
 /// The plugin's own provider.toml, run as the app runs it. Nothing here

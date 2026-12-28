@@ -209,7 +209,16 @@ pub(super) fn sync_folder_managed<I: IncomingMail>(
                 };
                 check_cancel(&cancelled)?;
                 // Blob I/O, hashing, and MIME parsing stay off the writer thread.
-                let stored = StoredMime::prepare(&parser, blobs, &raw)?;
+                let stored = match StoredMime::prepare(&parser, blobs, &raw) {
+                    Ok(stored) => stored,
+                    Err(IngestError::Parser(_)) => {
+                        skipped += 1;
+                        processed += 1;
+                        progress(format!("Skipped UID {}: can't be read", message.uid));
+                        continue;
+                    },
+                    Err(error) => return Err(error.into()),
+                };
                 let email = account.email.clone();
                 let origin = message
                     .gmail

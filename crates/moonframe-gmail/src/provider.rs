@@ -193,7 +193,7 @@ impl Service for Account {
     fn connections(&self) -> Result<Vec<Connection>, String> {
         let expired = self.0.expired();
         let state = self.0.lock();
-        if let Some(why) = state.without() {
+        if let Some(why) = state.without().or(state.unread()) {
             return Err(why.to_owned());
         }
         let Some(sign_in) = &state.record.sign_in else {
