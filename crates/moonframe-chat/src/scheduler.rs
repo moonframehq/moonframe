@@ -4,6 +4,7 @@
 // keep-sorted start
 mod client;
 mod delivery;
+mod elsewhere;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -14,6 +15,7 @@ use {
     anyhow::{Context, Result, bail, ensure},
     client::{Home, McpRole, Rpc, read, save},
     moonframe_providers::Handle,
+    moonframe_reach::Computers,
     serde_json::{Value as V, json},
     std::{
         collections::{HashMap, HashSet},
@@ -68,6 +70,7 @@ pub(super) struct Runtime {
 pub(super) struct Bridge {
     pub(super) home: Home,
     tx: Sender<Event>,
+    elsewhere: Option<elsewhere::Elsewhere>,
 }
 
 impl Drop for Bridge {
@@ -76,7 +79,12 @@ impl Drop for Bridge {
     }
 }
 impl Bridge {
-    pub(super) fn start(host: &Handle, shared: Shared, store: &Path) -> Option<Self> {
+    pub(super) fn start(
+        host: &Handle,
+        shared: Shared,
+        store: &Path,
+        computers: Option<Computers>,
+    ) -> Option<Self> {
         let home = Home::new(store)?;
         let (tx, rx) = mpsc::channel();
         let mut worker = Worker {
@@ -92,7 +100,13 @@ impl Bridge {
             .spawn(move || worker.listen(rx))
             .ok()?;
         let _ = tx.send(Event::Changed);
-        Some(Self { home, tx })
+        let elsewhere =
+            computers.map(|computers| elsewhere::Elsewhere::new(host, computers, store));
+        Some(Self {
+            home,
+            tx,
+            elsewhere,
+        })
     }
 
     pub(super) fn forget(&self, chat: &str) {
@@ -100,6 +114,12 @@ impl Bridge {
     }
 
     pub(super) fn ui(&self, message: V) {
+        if message["scheduler"] == "elsewhere" {
+            if let Some(elsewhere) = &self.elsewhere {
+                elsewhere.receive(&message);
+            }
+            return;
+        }
         let _ = self.tx.send(Event::Ui(message));
     }
 }

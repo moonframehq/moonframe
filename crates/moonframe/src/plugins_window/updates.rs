@@ -193,8 +193,8 @@ impl PluginsWindow {
         }
     }
 
-    /// The heading of what is installed, with whether it updates by itself.
-    pub(super) fn installed_heading(&self, cx: &Context<Self>) -> AnyElement {
+    /// The heading of what is installed, `total` of it, with whether it updates by itself.
+    pub(super) fn installed_heading(&self, total: String, cx: &Context<Self>) -> AnyElement {
         let label = "Update automatically";
         let about = "Only when the new version asks for nothing more, and you have not changed \
                      the plugin's files.";
@@ -202,7 +202,7 @@ impl PluginsWindow {
             .flex()
             .items_end()
             .justify_between()
-            .child(Self::heading("Installed", cx))
+            .child(Self::heading("Installed", total, cx))
             .child(
                 div()
                     .id("plugins-automatic")

@@ -28,15 +28,17 @@ use {
         prelude::FluentBuilder as _,
         *,
     },
-    plugins::{Listing, Plugin, Rival},
+    plugins::{Ask, Listing, Plugin, Rival},
     std::path::PathBuf,
 };
 
 // keep-sorted start
+pub(crate) mod asks;
 mod page;
 mod rivals;
+mod source;
 mod space;
-mod tile;
+pub(crate) mod tile;
 mod updates;
 mod view;
 // keep-sorted end
@@ -56,7 +58,7 @@ enum Question {
         title: String,
         /// Where it comes from, if it is not from the reviewed list.
         unreviewed: Option<String>,
-        asks: Vec<String>,
+        asks: Vec<Ask>,
         answer: std::sync::mpsc::Sender<bool>,
     },
     /// The address of a repository to install from, being typed.
@@ -85,7 +87,7 @@ struct Busy {
 
 /// What a plugin's change asks from its thread.
 enum Asked {
-    Install(Vec<String>, std::sync::mpsc::Sender<bool>),
+    Install(Vec<Ask>, std::sync::mpsc::Sender<bool>),
     Rivals(Vec<Rival>, std::sync::mpsc::Sender<rivals::Choice>),
 }
 /// What is installed, and the pictures it brings.
@@ -106,7 +108,7 @@ pub(crate) struct PluginsWindow {
     read: bool,
     pictures: tile::Pictures,
     updates: updates::Updates,
-    /// How much disk space each takes.
+    /// What each is made of, and how much it takes.
     spaces: space::Spaces,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
@@ -118,6 +120,8 @@ pub(crate) struct PluginsWindow {
     /// The plugin being changed: one at a time.
     busy: Option<Busy>,
     question: Option<Question>,
+    /// How far what a question lists is scrolled.
+    asks_scroll: ScrollHandle,
     /// Why the last change failed.
     problem: Option<String>,
     search: Entity<InputState>,
@@ -246,6 +250,7 @@ impl PluginsWindow {
             behind: false,
             busy: None,
             question: None,
+            asks_scroll: ScrollHandle::new(),
             problem: None,
             search,
             address,
@@ -285,13 +290,15 @@ impl PluginsWindow {
         let bundled = cx.background_executor().spawn(async move {
             let bundled = plugins::bundled(&folders.bundled_plugins());
             let pictures = tile::listed(&bundled);
-            (bundled, pictures)
+            let made = space::shipped(&bundled);
+            (bundled, pictures, made)
         });
         cx.spawn(async move |this, cx| {
-            let (bundled, pictures) = bundled.await;
+            let (bundled, pictures, made) = bundled.await;
             let _ = this.update(cx, |this, cx| {
                 this.pictures.bundled = pictures;
                 this.bundled = bundled;
+                this.spaces.shipped = made;
                 this.draw_pictures(cx);
                 this.read_versions(cx);
                 cx.notify();
@@ -471,6 +478,7 @@ impl PluginsWindow {
             while let Some(asked) = asked.next().await {
                 let (title, unreviewed) = (title.clone(), unreviewed.clone());
                 let _ = this.update(cx, |this, cx| {
+                    this.asks_scroll = ScrollHandle::new();
                     this.question = Some(match asked {
                         Asked::Install(asks, answer) => Question::Install {
                             title,
@@ -607,7 +615,7 @@ fn read_installed(own: &std::path::Path, on: &[PathBuf]) -> Result<Read, String>
 
 /// Shows what a plugin asks and waits, on its install's thread, for the
 /// user's answer; no, once the window is gone.
-fn wait_for_answer(asked: &mpsc::UnboundedSender<Asked>, asks: Vec<String>) -> bool {
+fn wait_for_answer(asked: &mpsc::UnboundedSender<Asked>, asks: Vec<Ask>) -> bool {
     let (answer, answered) = std::sync::mpsc::channel();
     asked.unbounded_send(Asked::Install(asks, answer)).is_ok() && answered.recv().unwrap_or(false)
 }

@@ -13,7 +13,7 @@ fn main_of(own: &Path, id: &str) -> String {
     fs::read_to_string(own.join(DIR).join(id).join("mods/notes/main.luau")).unwrap()
 }
 
-fn never(asks: Vec<String>) -> bool {
+fn never(asks: Vec<Ask>) -> bool {
     panic!("asked {asks:?}")
 }
 
@@ -95,7 +95,7 @@ fn a_version_that_asks_for_more_waits_and_is_told_of_once() {
     assert!(main_of(&own, id).starts_with("-- 2"));
 
     let asked = RefCell::new(Vec::new());
-    let refuse = |lines: Vec<String>| {
+    let refuse = |lines: Vec<Ask>| {
         *asked.borrow_mut() = lines;
         false
     };
@@ -104,7 +104,10 @@ fn a_version_that_asks_for_more_waits_and_is_told_of_once() {
         Err(DECLINED.to_owned())
     );
     assert_eq!(asked.borrow().len(), 1, "{asked:?}");
-    assert!(asked.borrow()[0].starts_with("Put messages"), "{asked:?}");
+    assert!(
+        asked.borrow()[0].what.starts_with("Put messages"),
+        "{asked:?}"
+    );
     assert!(main_of(&own, id).starts_with("-- 2"));
     update(&own, &[], &more[0], &|_| true).unwrap();
     assert!(main_of(&own, id).starts_with("-- 3"));
@@ -207,7 +210,7 @@ fn a_repository_added_by_its_address_is_always_asked_about() {
     let asked = RefCell::new(0);
     let answer = |yes: bool| {
         let asked = &asked;
-        move |_: Vec<String>| {
+        move |_: Vec<Ask>| {
             *asked.borrow_mut() += 1;
             yes
         }

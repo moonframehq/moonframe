@@ -18,7 +18,7 @@ use {
             source::package_name,
             writers_over,
         },
-        DECLINED, Listing, alone, asks,
+        Ask, DECLINED, Listing, alone, asks,
         bundled::{copy, digest},
     },
     kept::{Kept, Record},
@@ -213,7 +213,7 @@ pub fn update(
     own: &Path,
     shipped: &[PathBuf],
     listing: &Listing,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
 ) -> Result<(), String> {
     put(own, shipped, listing, false, ask)
 }
@@ -225,7 +225,7 @@ fn put(
     shipped: &[PathBuf],
     listing: &Listing,
     untouched: bool,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
 ) -> Result<(), String> {
     alone(own, || {
         let mut list = List::read(own)?;
@@ -269,7 +269,7 @@ pub fn update_address(
     own: &Path,
     shipped: &[PathBuf],
     id: &str,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
 ) -> Result<bool, String> {
     alone(own, || {
         let list = List::read(own)?;
@@ -296,7 +296,7 @@ pub fn go_back(
     own: &Path,
     shipped: &[PathBuf],
     id: &str,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
 ) -> Result<(), String> {
     alone(own, || {
         let mut list = List::read(own)?;
@@ -511,7 +511,7 @@ impl<'a> Change<'a> {
         &self,
         incoming: &Path,
         which: Asks,
-        ask: &dyn Fn(Vec<String>) -> bool,
+        ask: &dyn Fn(Vec<Ask>) -> bool,
     ) -> Result<(), String> {
         let mut contents = self.read(incoming)?;
         contents.placed(&self.folder);
@@ -540,7 +540,7 @@ impl<'a> Change<'a> {
 
     /// What the installed version was allowed, a line each: nothing where its
     /// files are not as they were installed.
-    fn allowed(&self) -> Vec<String> {
+    fn allowed(&self) -> Vec<Ask> {
         (self
             .as_installed()
             .then(|| self.read(&self.folder).ok())

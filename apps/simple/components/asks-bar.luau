@@ -2,14 +2,10 @@
 -- answer it without leaving the chat they are in. One at a time, the oldest
 -- chat first, with `›` to the next.
 --
--- A question with a few choices is answered here; a request to act, only
--- while its title is all it says and short enough to read whole (as
--- `chat-waiting` asks before allowing a long one), and only once: "always"
--- waits for the chat itself. Anything else, such as a request whose call
--- says more, or a guest's prompt, has only Open. It draws what the
--- shell reads of `app.chat`, and answers the `chat` provider as the chat's
--- own view does: `{ answer = chat, permission, option | answers }`.
+-- What can be answered here and what only opens its chat is components/
+-- ask-answers' to say. It draws what the shell reads of `app.chat`.
 
+local ask_answers = use "ask-answers"
 local progress_question = use "progress-question"
 
 type Props = {
@@ -24,11 +20,6 @@ type State = { at: number, helper: number? }
 
 type Asked = { chat: any, permission: any }
 
--- A request to act is allowed here only up to this many bytes.
-local SHORT = 200
--- Choices a question may have to be answered here.
-local CHOICES = 3
-
 local function waiting(props: Props): { Asked }
 	local found: { Asked } = {}
 	local service = props.app and props.app.chat
@@ -39,48 +30,6 @@ local function waiting(props: Props): { Asked }
 		end
 	end
 	return found
-end
-
--- The buttons that answer it here, none when only its chat can.
-local function answers(asked: Asked): { Element }
-	local chat, permission = asked.chat, asked.permission
-	local out: { Element } = {}
-	local question = permission.question
-	if question then
-		local options = question.options or {}
-		if question.multiple or #options == 0 or #options > CHOICES then
-			return out
-		end
-		for _, option in options do
-			table.insert(out, ui.button {
-				option.label,
-				small = true,
-				variant = "outline",
-				tooltip = option.description,
-				to = "provider:chat",
-				msg = { answer = chat.id, permission = permission.id, answers = { option.label } },
-			})
-		end
-		return out
-	end
-	-- What it runs may be in the call's own title, which the bar does not
-	-- show: such a request, a long one and a guest's are allowed in the chat.
-	local title = permission.title or ""
-	if permission.guest or #title > SHORT or (permission.tool ~= nil and permission.tool ~= title) then
-		return out
-	end
-	for _, option in permission.options or {} do
-		if option.kind == "allow_once" or option.kind == "reject_once" then
-			table.insert(out, ui.button {
-				option.name,
-				small = true,
-				variant = if option.allows then "outline" else "ghost",
-				to = "provider:chat",
-				msg = { answer = chat.id, permission = permission.id, option = option.id },
-			})
-		end
-	end
-	return out
 end
 
 -- A helper reply must never replace a permission as the user pages through it.
@@ -102,7 +51,7 @@ local function permission_bar(found: { Asked }, index: number): Element
 			ui.text { said, size = "small", weight = "medium", truncate = true, tooltip = said },
 		},
 	}
-	for _, button in answers(asked) do
+	for _, button in ask_answers { chat = chat.id, permission = permission } :: any do
 		table.insert(children, button)
 	end
 	table.insert(children, ui.button {
