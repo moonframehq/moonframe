@@ -2,14 +2,12 @@
 use {
     crate::{
         SERVER, Scope, Shared, SshKey, Var,
-        agents::{self, Asked, Listens},
+        agents::{self, Asked},
         closest,
         merge::merge,
         provider::{Env, Keep},
         ssh, words_of,
     },
-    moonframe_core::Data,
-    moonframe_providers::Handle,
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
     std::{
@@ -377,6 +375,8 @@ fn a_new_chat_hears_of_the_tool_only_where_it_may_have_it() {
 #[cfg(unix)]
 #[test]
 fn an_agent_is_answered_through_its_server() {
+    use {crate::agents::Listens, moonframe_core::Data, moonframe_providers::Handle};
+
     let mut own = Fixture::new("server");
     std::fs::create_dir_all(&own.root).unwrap();
     let host = Handle::new("env", &own.root, Data::Nil, Arc::new(|_| {}));
