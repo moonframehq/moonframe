@@ -130,6 +130,7 @@ return component {
 				ideas = state.ideas,
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
+				folder = if chat then nil else state.folder,
 				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
 				-- A saved UI a link or a window opened starts no agent before the user sends.
 				warm = not (state.opened and state.from and state.from.asked),
