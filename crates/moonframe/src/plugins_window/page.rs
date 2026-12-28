@@ -126,6 +126,8 @@ impl PluginsWindow {
     /// Back to the list.
     pub(crate) fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_page(cx);
+        // What they keep may have grown since.
+        self.measure(cx);
         self.focus_search(window, cx);
     }
 
@@ -331,6 +333,7 @@ impl PluginsWindow {
         let about = ["Plugin".to_owned(), from]
             .into_iter()
             .chain(access)
+            .chain(self.space(plugin))
             .collect::<Vec<_>>()
             .join(" · ");
         div()

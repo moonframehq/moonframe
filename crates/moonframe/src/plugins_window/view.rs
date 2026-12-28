@@ -79,8 +79,12 @@ impl PluginsWindow {
             )
     }
 
-    fn heading(text: &'static str, cx: &Context<Self>) -> AnyElement {
+    /// A section's name, and what is in it.
+    fn heading(text: &'static str, total: String, cx: &Context<Self>) -> AnyElement {
         div()
+            .flex()
+            .justify_between()
+            .gap_2()
             .px_3()
             .pt_3()
             .pb_1()
@@ -88,6 +92,7 @@ impl PluginsWindow {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
             .child(text)
+            .child(div().font_weight(FontWeight::NORMAL).child(total))
             .into_any_element()
     }
 
@@ -272,8 +277,8 @@ impl PluginsWindow {
                 .into_any_element(),
             ];
         }
-        let mut rows: Vec<AnyElement> = combined
-            .iter()
+        let shown: Vec<(usize, &Listing)> = combined
+            .into_iter()
             .enumerate()
             .filter(|(_, listing)| {
                 !self.is_installed(&listing.id())
@@ -283,11 +288,13 @@ impl PluginsWindow {
                         listing.repository().unwrap_or("built in"),
                     ])
             })
-            .map(|(index, listing)| self.available_row(index, listing, cx))
             .collect();
-        if !rows.is_empty() {
-            rows.insert(0, Self::heading("Available", cx));
+        let mut rows = Vec::new();
+        if !shown.is_empty() {
+            let total = self.listed_total(shown.iter().map(|(_, listing)| *listing));
+            rows.push(Self::heading("Available", total, cx));
         }
+        rows.extend((shown.iter()).map(|(index, listing)| self.available_row(*index, listing, cx)));
         if let Listed::Failed(problem) = &self.listed
             && query.is_empty()
         {
@@ -339,8 +346,15 @@ impl PluginsWindow {
             self.tile(&id, cx),
             &listing.title,
             Self::beside("plugin-owner", index, listing, cx),
-            vec![Self::note(listing.description.clone(), cx)],
-            controls,
+            std::iter::once(Self::note(listing.description.clone(), cx))
+                .chain(self.made_line(index, listing, cx))
+                .collect(),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .children(self.listed_size(index, listing))
+                .child(controls),
         )
     }
 
@@ -357,7 +371,7 @@ impl PluginsWindow {
                     .into_any_element(),
             ];
         }
-        let mut rows: Vec<AnyElement> = self
+        let shown: Vec<(usize, &Plugin, Option<&Listing>)> = self
             .installed
             .iter()
             .enumerate()
@@ -365,9 +379,11 @@ impl PluginsWindow {
                 let listing = self.listing(plugin);
                 let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
                 let about = listing.map_or("", |listing| &listing.description);
-                matches(query, &[title, about, &plugin.id])
-                    .then(|| self.installed_row(index, plugin, listing, cx))
+                matches(query, &[title, about, &plugin.id]).then_some((index, plugin, listing))
             })
+            .collect();
+        let mut rows: Vec<AnyElement> = (shown.iter())
+            .map(|(index, plugin, listing)| self.installed_row(*index, plugin, *listing, cx))
             .collect();
         if let Some(busy) = self
             .busy
@@ -384,7 +400,11 @@ impl PluginsWindow {
             ));
         }
         if !rows.is_empty() {
-            rows.insert(0, Self::heading("Installed", cx));
+            let total = match shown.as_slice() {
+                [] => String::new(),
+                shown => self.installed_total(shown.iter().map(|(_, plugin, _)| *plugin)),
+            };
+            rows.insert(0, Self::heading("Installed", total, cx));
         }
         rows
     }
@@ -407,7 +427,7 @@ impl PluginsWindow {
         }
         let about =
             listing.map_or_else(|| plugin.id.clone(), |listing| listing.description.clone());
-        let mut lines = vec![Self::note(about, cx)];
+        let mut lines = vec![Self::note(about, cx), self.space_line(index, plugin, cx)];
         if let Some(problem) = &plugin.problem {
             lines.push(
                 div()
@@ -420,9 +440,19 @@ impl PluginsWindow {
         let controls = div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .children(self.settings_button(index, plugin, title, cx))
-            .child(self.controls(index, plugin, title, cx));
+            .gap(px(14.))
+            .children(self.installed_size(plugin, cx))
+            .child(
+                div()
+                    // As wide with every button as with few, so sizes line up.
+                    .min_w(px(112.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.))
+                    .children(self.settings_button(index, plugin, title, cx))
+                    .child(self.controls(index, plugin, title, cx)),
+            );
         Self::row(self.tile(&plugin.id, cx), title, beside, lines, controls)
     }
 

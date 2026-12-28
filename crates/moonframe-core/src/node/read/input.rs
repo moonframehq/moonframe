@@ -28,6 +28,7 @@ impl Build for Input {
         "secret",
         "paste",
         "paste_long",
+        "drop",
         "width",
         "grow",
         "browser",
@@ -143,6 +144,7 @@ impl Build for Input {
         let blur = fields.get::<Data>("blur")?;
         let capture = fields.get::<Data>("capture")?;
         let paste = fields.get::<Data>("paste")?;
+        let drop = fields.get::<Data>("drop")?;
         let paste_long = fields.get("paste_long")?.unwrap_or(false);
         let keys = fields
             .get::<InputKeys>("keys")?
@@ -160,6 +162,7 @@ impl Build for Input {
             && keys.is_empty()
             && capture.is_none()
             && paste.is_none()
+            && drop.is_none()
             && browser.is_none()
         {
             return Err(fields.cx().key("to").fail(
@@ -195,6 +198,7 @@ impl Build for Input {
             secret,
             paste,
             paste_long,
+            drop,
             width: fields.number("width", PIXELS)?,
             grow: fields.get("grow")?.unwrap_or(false),
             browser,

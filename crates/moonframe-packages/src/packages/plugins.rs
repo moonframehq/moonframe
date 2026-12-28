@@ -28,6 +28,7 @@ use {
 mod bundled;
 mod icon;
 mod loaded;
+mod made;
 mod managed;
 mod on;
 mod rivals;
@@ -39,6 +40,7 @@ pub use {
     bundled::bundled,
     icon::OwnIcon,
     loaded::{Loaded, Print, Source, Stamp},
+    made::{Kind, Made},
     managed::{Agreed, Managed, Parts, managed, package_asks, pick},
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
@@ -206,6 +208,12 @@ impl Listing {
     /// Whether this listing is shipped inside the app.
     pub fn is_bundled(&self) -> bool {
         self.bundled.is_some()
+    }
+
+    /// What it is made of, for one shipped with the app; not for the main
+    /// thread.
+    pub fn made(&self) -> Option<Made> {
+        self.bundled.as_deref().map(Made::of)
     }
 
     /// Why it cannot be offered, if it cannot.

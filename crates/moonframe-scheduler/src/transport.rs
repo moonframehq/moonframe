@@ -25,6 +25,7 @@ moonframe-schedulerd serve DIR         run one scheduler in the foreground
 moonframe-schedulerd launchd DIR       print a macOS LaunchAgent plist without installing it
 moonframe-schedulerd admin DIR SCOPE OP [JSON]  trusted operator (grant, revoke, reviews, review, approve, decline, publish, snapshot, withdraw, inbox, holds, release_hold)
 moonframe-schedulerd mcp DIR           stdio MCP bridge
+moonframe-schedulerd --version         print its version
 admin and mcp read MOONFRAME_SCHEDULER_TOKEN from the environment";
 
 // The socket always lives in the private state directory. For paths too
@@ -51,6 +52,10 @@ pub fn connect(dir: &Path) -> io::Result<LocalStream> {
 pub(super) fn run(args: Vec<String>) -> Result<()> {
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h" | "help") {
         println!("{HELP}");
+        return Ok(());
+    }
+    if args[0] == "--version" {
+        println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     let dir = Path::new(args.get(1).context(HELP)?);

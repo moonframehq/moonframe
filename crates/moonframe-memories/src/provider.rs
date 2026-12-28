@@ -97,7 +97,7 @@ pub fn native() -> Box<dyn Native> {
 
 /// One file for all of the user's apps, whatever each is named, so what is
 /// for every app is.
-fn file() -> PathBuf {
+pub fn file() -> PathBuf {
     paths::state_dir()
         .with_file_name("moonframe")
         .join("memories.sqlite")

@@ -433,9 +433,47 @@ fn encode_name(text: &str) -> String {
 /// its own folder, both names written so no two distinct names collide even
 /// on case-insensitive filesystems.
 pub(crate) fn storage_file(folder: &Path, owner: &str, key: &str) -> PathBuf {
-    folder
-        .join(encode_name(owner))
-        .join(format!("{}.json", encode_name(key)))
+    let encoded = encode_name(owner);
+    let hashed = encoded.starts_with('_');
+    let folder = folder.join(encoded);
+    if hashed {
+        let mut owners = HASHED.lock().unwrap_or_else(PoisonError::into_inner);
+        owners.insert(folder.clone(), owner.to_owned());
+    }
+    folder.join(format!("{}.json", encode_name(key)))
+}
+
+/// The owners of the folders named by a hash, which [`save`] writes in them:
+/// the name does not tell.
+static HASHED: LazyLock<Mutex<HashMap<PathBuf, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The file in such a folder that says whose it is. No key has it: theirs end
+/// in `.json`.
+const OWNER: &str = "owner";
+
+/// The folders under `folder` with what the pages of the mod `name` keep, and
+/// those of its instances (`name#instance`).
+pub(crate) fn folders_of(folder: &Path, name: &str) -> Vec<PathBuf> {
+    let Ok(kept) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let own = encode_name(name);
+    let instance = format!("{name}#");
+    let instances = encode_name(&instance);
+    kept.flatten()
+        .filter(|entry| {
+            let encoded = entry.file_name();
+            let encoded = encoded.to_string_lossy();
+            if *encoded == *own || encoded.starts_with(&instances) {
+                return true;
+            }
+            encoded.starts_with('_')
+                && fs::read_to_string(entry.path().join(OWNER))
+                    .is_ok_and(|owner| owner.starts_with(&instance))
+        })
+        .map(|entry| entry.path())
+        .collect()
 }
 
 /// Coordinates concurrent readers and writers that name the same storage file.
@@ -467,6 +505,14 @@ pub(crate) fn load(file: &Path) -> Stored {
 pub(crate) fn save(file: &Path, stored: &Stored) -> Result<(), String> {
     let folder = file.parent().ok_or("no folder")?;
     fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    let owner = (HASHED.lock().unwrap_or_else(PoisonError::into_inner))
+        .get(folder)
+        .cloned();
+    if let Some(owner) = owner
+        && !folder.join(OWNER).exists()
+    {
+        fs::write(folder.join(OWNER), owner).map_err(|error| error.to_string())?;
+    }
     let json = serde_json::to_vec(stored).map_err(|error| error.to_string())?;
     let lock = file_lock(file);
     let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);

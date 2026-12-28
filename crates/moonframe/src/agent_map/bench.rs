@@ -5,7 +5,7 @@
 
 use {
     gpui_kit::{AppContext as _, HeadlessAppContext, px, size},
-    moonframe_agent_map::{Agent, Board, view::AgentMapView},
+    moonframe_agent_map::{Agent, Board, find::Find, view::AgentMapView},
     std::{
         sync::Arc,
         time::{Duration, Instant},
@@ -149,8 +149,14 @@ fn frames() {
             }
             cx.notify();
         });
+        let search = time(&|view, n, cx| {
+            if n == 0 {
+                view.live(cx);
+            }
+            view.set_find(Find::new(&format!("session {}", n % 10), []), cx);
+        });
         println!(
-            "{count:>6} still     {idle}\n       zooming   {zoom}\n       scrubbing {scrub}\n       playing   {play}"
+            "{count:>6} still     {idle}\n       zooming   {zoom}\n       scrubbing {scrub}\n       playing   {play}\n       searching {search}"
         );
     }
 }

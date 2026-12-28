@@ -23,6 +23,7 @@ pub use {
 use {
     crate::{
         board::{Board, Group},
+        find::{Find, Found},
         layout::{self, Before},
         summary::{self, Detail, Summary},
         time,
@@ -80,6 +81,8 @@ pub struct Now {
     pub live: bool,
     pub summary: Summary,
     pub detail: Option<Detail>,
+    /// What the search found, while there is one.
+    pub found: Option<Found>,
     /// Each session's color, as `#rrggbb`, by its project.
     pub colors: HashMap<String, String>,
 }
@@ -155,6 +158,9 @@ impl AgentMapView {
         self.stage.eased = None;
         self.stage.looks.carry(&self.stage.board, &board);
         self.stage.board = board;
+        if let Some(find) = &mut self.stage.find {
+            find.look(&self.stage.board);
+        }
         self.stage.hovered = None;
         self.stage.color();
         self.pick();
@@ -190,6 +196,19 @@ impl AgentMapView {
             self.stage.bars = None;
             self.tell(cx);
         }
+    }
+
+    /// Shows what `find` finds as bright as can be, and the rest faint.
+    pub fn set_find(&mut self, mut find: Option<Find>, cx: &mut Context<Self>) {
+        if find.is_none() && self.stage.find.is_none() {
+            return;
+        }
+        if let Some(find) = &mut find {
+            find.look(&self.stage.board);
+        }
+        self.stage.find = find;
+        self.stage.bars = None;
+        self.tell(cx);
     }
 
     pub fn set_selected(&mut self, selected: Option<String>, cx: &mut Context<Self>) {
@@ -352,6 +371,12 @@ impl AgentMapView {
             .stage
             .picked()
             .map(|one| summary::detail(&self.stage.board, one, since, at));
+        let found = self.stage.find.as_ref().map(|find| {
+            let (group, only) = (self.stage.group, self.stage.only.as_deref());
+            find.found(&self.stage.board, since, at, |agent| {
+                only.is_none_or(|only| agent.key(group) == only)
+            })
+        });
         let hues = Ink::of(cx).palette();
         let colors = self
             .stage
@@ -368,6 +393,7 @@ impl AgentMapView {
             live: self.stage.at.is_none(),
             summary,
             detail,
+            found,
             colors,
         })));
         cx.notify();

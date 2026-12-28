@@ -126,11 +126,9 @@ pub(super) fn map(view: &Stage, (width, height): (f32, f32), ink: Ink) -> Scene 
         .map(|agent| view.spot(agent, part).map(screen))
         .collect();
     let picked = view.picked();
-    let lit = |agent: usize| match (&view.family, &view.only) {
-        (Some(family), _) => family[agent],
-        (None, Some(only)) => board.agents[agent].key(view.group) == only,
-        (None, None) => true,
-    };
+    // A search stays in sight while one it found is picked.
+    let family = view.family.as_ref().filter(|_| view.find.is_none());
+    let lit = |agent: usize| family.map_or_else(|| view.wanted(agent), |family| family[agent]);
 
     let mut names = Vec::new();
     for circle in &view.layout.circles {
@@ -155,7 +153,15 @@ pub(super) fn map(view: &Stage, (width, height): (f32, f32), ink: Ink) -> Scene 
             .iter()
             .map(|member| looks[*member].glow)
             .fold(0.0, f32::max);
-        names.push((spot, circle.key.clone(), working.max(1), live));
+        // While it searches, how many it found there instead.
+        let (count, live) = if view.find.is_some() {
+            let found = |member: &&usize| looks[**member].seen > 0.0 && lit(**member);
+            let found = circle.members.iter().filter(found).count();
+            (found, f32::from(u8::from(found > 0)))
+        } else {
+            (working.max(1), live)
+        };
+        names.push((spot, circle.key.clone(), count, live));
     }
 
     // A line to each session from the one that started it: the quiet ones in
@@ -177,7 +183,7 @@ pub(super) fn map(view: &Stage, (width, height): (f32, f32), ink: Ink) -> Scene 
         let line = Curve::new([parent_spot.x, parent_spot.y], [child_spot.x, child_spot.y])
             .until(looks[child].seen);
         let lit = lit(child);
-        let lively_by = match (lit, view.family.is_some()) {
+        let lively_by = match (lit, family.is_some()) {
             (false, _) => None,
             (true, true) => Some(STEPS - 1),
             (true, false) => step(looks[child].glow),
@@ -287,7 +293,13 @@ pub(super) fn map(view: &Stage, (width, height): (f32, f32), ink: Ink) -> Scene 
         if look.glow >= 0.5 || look.name > 0.0 {
             working.push((agent, spot));
         }
-        let strength = (look.light + (1.0 - look.light) * look.glow) * look.seen;
+        // What a search found is as bright however long ago it worked.
+        let light_by = if view.find.is_some() && lit(agent) {
+            1.0
+        } else {
+            look.light + (1.0 - look.light) * look.glow
+        };
+        let strength = light_by * look.seen;
         let marked = picked == Some(agent) || view.hovered == Some(agent);
         scene.bubbles.push(Disc {
             r,
@@ -302,7 +314,7 @@ pub(super) fn map(view: &Stage, (width, height): (f32, f32), ink: Ink) -> Scene 
     if view.nameless && view.group != Group::App {
         names.clear();
     }
-    for (spot, text, working, live) in names {
+    for (spot, text, count, live) in names {
         let y = spot.y - spot.r - 11.0;
         let half = text.chars().count() as f32 * 3.6;
         taken.push([spot.x - half, y - 9.0, spot.x + half, y + 9.0]);
@@ -316,7 +328,7 @@ pub(super) fn map(view: &Stage, (width, height): (f32, f32), ink: Ink) -> Scene 
             centered: true,
             under: None,
             after: (live > 0.0)
-                .then(|| (format!("  {working}").into(), ink.foreground.opacity(live))),
+                .then(|| (format!("  {count}").into(), ink.foreground.opacity(live))),
         });
     }
     let mut named: Vec<(usize, Spot, bool)> = Vec::new();
@@ -427,11 +439,7 @@ pub(super) fn track(view: &mut Stage, (width, height): (f32, f32), ink: Ink) -> 
     let bars = match &view.bars {
         Some(bars) => Arc::clone(bars),
         None => {
-            let color = |agent: usize| {
-                let only = view.only.as_deref();
-                only.is_none_or(|only| view.board.agents[agent].key(view.group) == only)
-                    .then(|| view.color_of(agent))
-            };
+            let color = |agent: usize| view.wanted(agent).then(|| view.color_of(agent));
             let bars = Arc::new(time::bars(
                 &view.board,
                 view.since(),

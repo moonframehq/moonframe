@@ -118,7 +118,7 @@ fn screen(
         move |bounds, window, cx| {
             let visible = bounds.intersect(&window.content_mask().bounds);
             let shows = visible.size.width > px(0.) && visible.size.height > px(0.);
-            let (snapshot, news) = machine::painted(&key, bounds, shows)?;
+            let (snapshot, news) = machine::painted(&key, bounds, window.scale_factor(), shows)?;
             if let (Some(news), Some(msg)) = (news, status.clone()) {
                 let msg = with_fields(&msg, fields(&news));
                 let sender = sender.clone();
@@ -249,7 +249,7 @@ fn control(frame: Stateful<Div>, key: &str, focus: &FocusHandle) -> Stateful<Div
             }
         })
         .on_scroll(move |event: &ScrollEvent, _, cx| {
-            let delta = event.delta.pixel_delta(px(machine::NOTCH));
+            let delta = event.delta.pixel_delta(px(machine::LINE));
             if machine::wheel(&wheel, event.position, delta) {
                 cx.stop_propagation();
             }
