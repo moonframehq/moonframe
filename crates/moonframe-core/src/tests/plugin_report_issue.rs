@@ -30,6 +30,15 @@ fn link(ws: &Workspace) -> String {
     drawn[from..].split('"').next().unwrap().to_owned()
 }
 
+/// What **Continue on GitHub** copies.
+fn copied(ws: &Workspace) -> Option<String> {
+    let drawn = format!("{:?}", ws.slot(MOD).unwrap().view().unwrap());
+    let from = drawn.split_once("copy: Some(")?.1;
+    // The debug form of a string of these tests is JSON too.
+    let mut read = serde_json::Deserializer::from_str(from).into_iter();
+    read.next()?.ok()
+}
+
 fn fields(link: &str) -> BTreeMap<String, String> {
     url::Url::parse(link)
         .unwrap()
@@ -175,4 +184,59 @@ fn a_chat_asleep_is_no_error_and_a_failed_part_of_the_app_is() {
     assert_eq!(fields(&link(&ws))["error"], "media: no such program");
     host(&mut ws, "chat", chat("failed"));
     assert_eq!(fields(&link(&ws))["error"], "The chat could not start");
+}
+
+#[test]
+fn a_long_error_is_said_to_be_cut_and_the_button_copies_all_of_it() {
+    let (_user, mut ws) = simple(MOD);
+    let long = format!("{} the end", "it broke ".repeat(200));
+    host(&mut ws, "crash", json!({ "message": long }));
+    click(&mut ws, json!("toggle"));
+    write_text(&mut ws, "Short");
+    let given = fields(&link(&ws));
+    assert!(!given["error"].contains("the end"));
+    assert_eq!(given["what"], "Short");
+    assert!(words(&ws, MOD).contains("too long for a link"));
+    assert_eq!(
+        copied(&ws),
+        Some(format!("It quit unexpectedly: {long}")),
+        "the error alone: the words are all in the link"
+    );
+
+    let words_too = "a b ".repeat(1000);
+    write_text(&mut ws, &words_too);
+    assert_eq!(
+        copied(&ws),
+        Some(format!("{words_too}\n\nIt quit unexpectedly: {long}"))
+    );
+
+    write_text(&mut ws, "Short");
+    click(&mut ws, json!("error"));
+    assert!(!words(&ws, MOD).contains("too long for a link"));
+    assert_eq!(copied(&ws), None, "left out, so nothing is cut");
+}
+
+#[test]
+fn a_report_is_of_the_chat_in_an_apps_panel_while_it_shows() {
+    let (_user, mut ws) = simple(MOD);
+    failed_chat(&mut ws);
+    host(
+        &mut ws,
+        "chat",
+        json!({ "available": true, "chats": [
+            { "id": "a", "agent": "claude", "status": "failed" },
+            { "id": "b", "agent": "codex", "status": "live" },
+        ] }),
+    );
+    click(&mut ws, json!("toggle"));
+    let panel = |ws: &mut Workspace, chat: Value| {
+        ws.send(SHELL, "topic:shell/panel-chat", data(chat));
+        fields(&link(ws))
+    };
+    let given = panel(&mut ws, json!("b"));
+    assert_eq!(given["agent"], "Codex");
+    assert!(!given.contains_key("error"), "of the chat behind it");
+    let given = panel(&mut ws, json!(false));
+    assert_eq!(given["agent"], "Claude Code");
+    assert_eq!(given["error"], "The chat could not start");
 }

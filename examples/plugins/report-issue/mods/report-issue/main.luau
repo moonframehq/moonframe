@@ -14,8 +14,10 @@ type State = {
 	text: string,
 	-- The user leaves the last error out.
 	without: boolean,
-	-- The chat the window shows.
+	-- Simple's own chat, and the one in an app's panel while it shows, which
+	-- goes first.
 	chat: string?,
+	panel: string?,
 }
 
 type Report = { title: string, rows: { { string } }, fields: { { string } }, problem: string? }
@@ -53,8 +55,9 @@ local function fitting(text: string, room: number): (string, boolean)
 end
 
 local function shown_chat(state: State, service: any): any
+	local shown = state.panel or state.chat
 	for _, chat in (service and service.chats) or {} do
-		if chat.id == state.chat then
+		if chat.id == shown then
 			return chat
 		end
 	end
@@ -108,20 +111,28 @@ local function report_of(state: State, app: App): Report
 	return { title = title, rows = rows, fields = fields, problem = last_error(app, chat) }
 end
 
--- The form's address, filled in, and whether it holds all the user wrote.
-local function address(report: Report, state: State): (string, boolean)
+-- The form's address, filled in, and in full what it holds only the start of.
+local function address(report: Report, state: State): (string, string?)
 	local url = FORM
 	for _, field in report.fields do
 		url ..= `&{field[1]}={encode(field[2])}`
 	end
+	local cut: { string } = {}
 	if report.problem and not state.without then
-		url ..= `&error={(fitting(report.problem, ERROR_ROOM))}`
+		local problem, whole = fitting(report.problem, ERROR_ROOM)
+		url ..= `&error={problem}`
+		if not whole then
+			table.insert(cut, report.problem)
+		end
 	end
-	if state.text == "" then
-		return url, true
+	if state.text ~= "" then
+		local text, whole = fitting(state.text, LONGEST - #url - #"&what=")
+		url ..= `&what={text}`
+		if not whole then
+			table.insert(cut, 1, state.text)
+		end
 	end
-	local text, whole = fitting(state.text, LONGEST - #url - #"&what=")
-	return `{url}&what={text}`, whole
+	return url, if cut[1] then table.concat(cut, "\n\n") else nil
 end
 
 -- As `key-values`, but a long value wraps: the user must see all that is sent.
@@ -140,7 +151,7 @@ end
 
 local function panel(state: State, app: App): Element
 	local report = report_of(state, app)
-	local url, whole = address(report, state)
+	local url, cut = address(report, state)
 	local go = { go = url }
 	return ui.column {
 		class = "report-issue-panel",
@@ -155,20 +166,20 @@ local function panel(state: State, app: App): Element
 			focus = true,
 			change = "type",
 			-- Only the button can copy what the link has no room for.
-			submit = if whole then go else nil,
+			submit = if cut then nil else go,
 			keys = { escape = "close" },
 		},
 		facts(report.rows),
 		report.problem and checkbox { checked = not state.without, label = "Include the last error", description = report.problem, msg = "error" },
 		ui.text {
-			if whole
-				then "Your chats are never included. GitHub opens with this filled in; nothing is posted until you submit it there."
-				else "This is too long for a link, so GitHub opens with the start of it. The button copies all of it too, for you to paste there.",
+			if cut
+				then "This is too long for a link, so GitHub opens with the start of it. The button copies what was cut in full, for you to paste there."
+				else "Your chats are never included. GitHub opens with this filled in; nothing is posted until you submit it there.",
 			size = "small",
-			tone = if whole then "muted" else "warning",
+			tone = if cut then "warning" else "muted",
 			wrap = true,
 		},
-		ui.row { justify = "end", ui.button { "Continue on GitHub", icon = "external-link", small = true, variant = "primary", copy = if whole then nil else state.text, msg = go } },
+		ui.row { justify = "end", ui.button { "Continue on GitHub", icon = "external-link", small = true, variant = "primary", copy = cut, msg = go } },
 	}
 end
 
@@ -177,7 +188,7 @@ return mod<<State>> {
 	title = "Report Issue",
 	-- The last of the line, at the corner.
 	order = 90,
-	subscribe = { "simple/chats" },
+	subscribe = { "simple/chats", "shell/panel-chat" },
 
 	styles = {
 		[".report-issue"] = { padding = { 2, 6 }, gap = 5, radius = 6, color = "muted-foreground" },
@@ -189,7 +200,7 @@ return mod<<State>> {
 
 	init = function(previous: any): State
 		local state = previous or {}
-		return { open = false, text = state.text or "", without = false, chat = state.chat }
+		return { open = false, text = state.text or "", without = false, chat = state.chat, panel = state.panel }
 	end,
 
 	update = function(state, msg): (State?, { any }?)
@@ -209,6 +220,12 @@ return mod<<State>> {
 				return nil, nil
 			end
 			state.chat = chat
+		elseif msg.topic == "shell/panel-chat" then
+			local panel = msg.value or nil
+			if panel == state.panel then
+				return nil, nil
+			end
+			state.panel = panel
 		elseif msg.msg == "type" then
 			state.text = msg.value or ""
 		elseif msg.go then

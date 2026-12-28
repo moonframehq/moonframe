@@ -11,8 +11,9 @@ start.
   [bug report form](../../../.github/ISSUE_TEMPLATE/bug_report.yml) in your
   browser, filled in. What the panel shows is in that link, so GitHub gets it as
   the page opens. Nothing is posted until you submit it there.
-- A link holds about 2,000 characters. When what you wrote is longer, GitHub opens
-  with the start of it, and the button copies all of it for you to paste.
+- A link holds about 2,000 characters. When what you wrote or the error is too
+  long for it, GitHub opens with the start, and the button copies the whole of
+  what was cut for you to paste.
 - What you wrote stays in the panel if you close it.
 
 It can't read your chats: it gets only the list of them, as any plugin without a
