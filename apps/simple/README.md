@@ -481,6 +481,9 @@ its own with `region`:
   asks.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
+- A plugin you turn on can open where it is, Home for Crew, with a note that
+  says so and leads back to your chat (components/plugin-show). After that only
+  your click in it can ([Plugins](../../docs/plugins.md#showing-itself)).
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 - An agent can write one. A chat's own agent knows how; Claude Code, Codex and

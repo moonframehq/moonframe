@@ -265,6 +265,25 @@ fn home_shows_how_each_one_stands_and_takes_one_off() {
     assert!(words(&ws, CREW).contains("Give an agent one thing"));
 }
 
+/// Turned on, it opens Home and says what to do first there.
+#[test]
+fn turned_on_it_shows_the_crew() {
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/crew");
+    let (_user, mut ws) = launch(&Memory::default());
+    show(&mut ws);
+    assert!(!ws.shown().contains(CREW));
+    assert!(ws.plugin_turned_on(&plugin));
+    fine(&ws);
+    assert!(ws.shown().contains(CREW));
+    assert_eq!(state(&ws, CREW, "adding"), Some(true.into()));
+    let note = plugin_show::note(&ws);
+    assert!(note.starts_with("Opened Home | Crew is on | Your crew lives here."));
+    // One with a crew already is not asked to add another.
+    let (_user, mut ws) = joined(&Memory::default());
+    assert!(ws.plugin_turned_on(&plugin));
+    assert_eq!(state(&ws, CREW, "adding"), Some(false.into()));
+}
+
 #[test]
 fn a_click_on_a_face_opens_its_chat() {
     let (_user, mut ws) = joined(&Memory::default());

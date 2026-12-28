@@ -5066,6 +5066,19 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:show", msg = ... }` shows: where a mod of an installed
+-- package is, `mod` or the sender, by its `region`, with a note that says
+-- `text` (one line, up to 160 characters). Only in the `update` set off by the
+-- topic `app/turned-on`, which a package's mods hear as the user turns it on,
+-- or by the user's own click in the mod, or Enter in its field. The app's
+-- shell hears `{ mod, region, title, text?, turned_on, by }` on `app/show` and
+-- goes there. `reply` comes back as `SuggestMsg`'s.
+export type ShowMsg = {
+	text: string?,
+	mod: string?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`.
@@ -5217,7 +5230,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,

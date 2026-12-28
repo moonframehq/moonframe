@@ -26,6 +26,9 @@ type State = {
 	-- An agent asked how to draw a face.
 	how: boolean,
 	adding: boolean,
+	-- The plugin was just turned on: the field waits for a click, as the user
+	-- may be typing elsewhere.
+	greeted: boolean?,
 	menu: string?,
 	-- The `n` to count the next `simple/open` from.
 	heard: number,
@@ -191,7 +194,7 @@ return mod<<State>> {
 	region = "home",
 	title = "Crew",
 	guarded = "package",
-	subscribe = { "simple/chats", "shell/closed-chat" },
+	subscribe = { "app/turned-on", "simple/chats", "shell/closed-chat" },
 
 	agents = {
 		commands = {
@@ -218,6 +221,7 @@ return mod<<State>> {
 		state.members = state.members or {}
 		state.proposed = state.proposed or {}
 		state.heard = state.heard or 0
+		state.greeted = false
 		state.how, state.adding, state.menu, state.refused = false, false, nil, nil
 		local sends = said(state)
 		for _, member in state.members do
@@ -230,7 +234,7 @@ return mod<<State>> {
 
 	update = function(state, msg)
 		if msg == "add" then
-			state.adding, state.refused = not state.adding, nil
+			state.adding, state.refused, state.greeted = not state.adding, nil, false
 			return state
 		elseif msg == "close-menu" then
 			state.menu = nil
@@ -240,6 +244,11 @@ return mod<<State>> {
 			return state
 		elseif type(msg) ~= "table" then
 			return state
+		elseif msg.topic == "app/turned-on" then
+			local none = #state.members == 0
+			state.adding, state.greeted = none, none
+			local text = if none then "Your crew lives here. Say one thing an agent should look after for you." else "Your crew is back, where you left it."
+			return state, { { to = "app:show", msg = { text = text } } }
 		elseif msg.topic == "simple/chats" then
 			state.heard = msg.value and msg.value.heard or state.heard
 		elseif msg.topic == "shell/closed-chat" then
@@ -325,7 +334,7 @@ return mod<<State>> {
 			shrink = false,
 			ui.text { "Your crew", weight = "semibold" },
 			row,
-			state.adding and ui.column { max_width = 480, shrink = false, example_field { id = "add", focus = true, placeholder = "Look after my balcony plants…" } },
+			state.adding and ui.column { max_width = 480, shrink = false, example_field { id = "add", focus = not state.greeted, placeholder = "Look after my balcony plants…" } },
 			state.refused and ui.text { state.refused, size = "small", tone = "warning", wrap = true },
 		}
 	end,

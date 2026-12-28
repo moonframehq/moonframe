@@ -7,6 +7,7 @@ local app_gone = use "app-gone"
 local app_go = use "app-go"
 local app_rail = use "app-rail"
 local make_room = use "make-room"
+local plugin_note = use "plugin-note"
 local simple_links = use "simple-links"
 local status_line = use "status-line"
 
@@ -19,7 +20,8 @@ type Props = {
 	-- The app shown, one of `apps`.
 	open: any,
 	-- The shell's: the app picked, and those opened once.
-	state: { app: string?, seen: { [string]: boolean } },
+	-- `note`: what components/plugin-note says.
+	state: { app: string?, seen: { [string]: boolean }, note: any? },
 	-- What the status line is given, when one shows.
 	status: any,
 	-- The app's window, for what it grows to as the bar first shows.
@@ -83,6 +85,7 @@ return component {
 			-- A `simple://` link asks app-go too, through the shell.
 			simple_links { id = "links" },
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
+			props.state.note and plugin_note { note = props.state.note },
 			-- Once, as the bar first shows: the rest keeps its width.
 			framed and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },
 		}

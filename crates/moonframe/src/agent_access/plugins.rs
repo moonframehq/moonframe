@@ -306,10 +306,15 @@ impl Reach {
     /// Whether the app runs `plugin`, which may not be what is saved: a load
     /// can be refused after its switch was saved.
     fn runs(&self, windows: &Windows, plugin: &Managed) -> Result<bool, String> {
+        Ok(self.layer_of(windows, plugin)?.is_some())
+    }
+
+    /// The folder of `plugin` as the app's layers name it, if the app runs it.
+    fn layer_of(&self, windows: &Windows, plugin: &Managed) -> Result<Option<PathBuf>, String> {
         let (layers, _) = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.layer_folders()))?;
         let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
         let folder = real(plugin.place(&self.own));
-        Ok(layers.into_iter().any(|layer| real(layer) == folder))
+        Ok((layers.into_iter()).find(|layer| real(layer.clone()) == folder))
     }
 
     fn plugins(&self) -> Result<Vec<Managed>, String> {
@@ -426,8 +431,9 @@ fn turn_on(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result
     plugin.turn(&reach.own, &shipped, Some(&told))?;
     let agreed = others.settled(reach, plugin, Some(expected))?;
     load(windows, reach, false, agreed)?;
+    let shown = welcome(windows, reach, plugin);
     let wrong = wrong(windows, reach, &plugin.id)?;
-    Ok(format!("{title} is on.\n{wrong}"))
+    Ok(format!("{title} is on.{shown}\n{wrong}"))
 }
 
 fn turn_off(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<String, String> {
@@ -471,6 +477,22 @@ fn reload(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<
     load(windows, reach, true, agreed)?;
     let wrong = wrong(windows, reach, &plugin.id)?;
     Ok(format!("Loaded {title} again.\n{wrong}"))
+}
+
+/// Has the app go to where `plugin` is, if it wants to; what the agent is told
+/// of it. The plugin is on whatever comes of this.
+fn welcome(windows: &Windows, reach: &Reach, plugin: &Managed) -> &'static str {
+    let Ok(Some(folder)) = reach.layer_of(windows, plugin) else {
+        return "";
+    };
+    let shown = windows.on(Which::Front, WAIT, move |app, _, cx| {
+        Ok(app.welcome_plugin(&folder, cx))
+    });
+    if matches!(shown, Ok((true, _))) {
+        " The app went to where it shows, with a note on it and a way back to this chat: do not tell the user to open it."
+    } else {
+        ""
+    }
 }
 
 /// What a question says a plugin may do; an error when that is more than one

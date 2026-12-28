@@ -3,6 +3,7 @@
 
 mod rivals;
 mod unasked;
+mod welcome;
 
 use {
     super::folder,

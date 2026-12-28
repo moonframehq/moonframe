@@ -103,6 +103,7 @@ mod paint;
 mod persist_idle;
 mod plugin_crew;
 mod plugin_packages;
+mod plugin_show;
 mod pointer;
 mod qr_code;
 mod reach_end;

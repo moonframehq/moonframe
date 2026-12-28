@@ -1674,6 +1674,13 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:show`, `msg` `{ text?, mod?, reply? }`: the app goes to where the mod is
+  (or `mod`, another of its package), by its `region`, with a note that says
+  `text` (one line, 160 characters). Only a mod of an installed package may, in
+  the `update` set off by the topic `app/turned-on`, which its mods hear as the
+  user turns it on, or by the user's click in it. The shell hears `app/show`
+  with `{ mod, region, title, text?, turned_on, by }` (docs/plugins.md,
+  "Showing itself").
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for
