@@ -171,6 +171,7 @@ fn page(harness: &Harness, nth: usize) -> String {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "would write to the user's Credential Manager")]
 fn the_user_signs_in_in_their_browser_and_out_without_sheprd() {
     let mut harness = Harness::new();
     let base = serve();
@@ -199,6 +200,7 @@ fn the_user_signs_in_in_their_browser_and_out_without_sheprd() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "would write to the user's Credential Manager")]
 fn a_sign_in_is_cancelled_and_another_takes_its_place() {
     let mut harness = Harness::new();
     let base = serve();
@@ -232,6 +234,7 @@ fn why_a_sign_in_did_not_work_is_said() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "would write to the user's Credential Manager")]
 fn a_typed_key_is_kept_and_never_published() {
     let mut harness = Harness::new();
     for (name, auth) in [("token", "bearer"), ("key", "header")] {
@@ -247,4 +250,16 @@ fn a_typed_key_is_kept_and_never_published() {
     }
     let view = harness.send("window-1", json!({ "account": "key", "sign_out": true }));
     assert_eq!(server(&view, "key")["state"], "ready", "no manager");
+}
+
+#[test]
+fn a_keyring_that_cannot_be_used_is_said_without_sheprds_settings() {
+    use herdr_credentials::Error as Kept;
+    for error in [Kept::Policy, Kept::Unsupported, Kept::Permissions] {
+        let said = own::told(&error.into());
+        assert!(said.contains("sign-ins are kept"), "{said}");
+        for word in ["github", "gh_token", "allow_plaintext"] {
+            assert!(!said.to_lowercase().contains(word), "{said}");
+        }
+    }
 }

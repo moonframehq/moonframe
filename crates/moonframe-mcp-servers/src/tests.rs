@@ -40,6 +40,13 @@ impl Harness {
         let host = Handle::new("mcp", dir.path(), settings, events);
         // Never the user's list, nor their browser.
         let config = own::at("test", "Test", dir.path().join("mcp"));
+        // Nor their keyring, which a build machine has none of.
+        config
+            .edit(|settings| {
+                settings.allow_plaintext = true;
+                Ok(())
+            })
+            .unwrap();
         let opened = Arc::new(Mutex::new(Vec::new()));
         let signs = SignIns::new({
             let opened = Arc::clone(&opened);

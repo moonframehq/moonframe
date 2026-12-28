@@ -109,8 +109,18 @@ fn takes(server: &Server) -> bool {
 
 /// An error in this app's words: the crate's name Sheprd's own settings.
 pub(crate) fn told(error: &Error) -> String {
-    use herdr_mcp::client::Error as Client;
+    use {herdr_credentials::Error as Kept, herdr_mcp::client::Error as Client};
     match error {
+        Error::Store(Kept::Io(_) | Kept::Permissions) => {
+            "The file sign-ins are kept in cannot be used: it must be yours, and only yours to read."
+                .to_owned()
+        },
+        Error::Store(_) => if cfg!(target_os = "linux") {
+            "The desktop keyring, where sign-ins are kept, is locked or not running. Unlock it, or start GNOME Keyring, KWallet or KeePassXC, then try again."
+        } else {
+            "The system's keyring, where sign-ins are kept, cannot be used. Unlock it, then try again."
+        }
+        .to_owned(),
         Error::Client(Client::CallbackBusy(port)) => format!(
             "Another program uses port {port}, which the sign-in comes back to. Close it, then try again."
         ),

@@ -9453,6 +9453,7 @@ dependencies = [
  "moonframe-providers",
  "secrecy",
  "serde_json",
+ "sheprd-credentials",
  "sheprd-mcp",
  "tempfile",
  "tracing",
@@ -14432,7 +14433,7 @@ dependencies = [
 [[package]]
 name = "sheprd-backend"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "serde",
  "sheprd-protocol",
@@ -14442,7 +14443,7 @@ dependencies = [
 [[package]]
 name = "sheprd-chat-protocol"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -14457,7 +14458,7 @@ dependencies = [
 [[package]]
 name = "sheprd-client"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "base64 0.23.1",
  "crossbeam-channel",
@@ -14485,7 +14486,7 @@ dependencies = [
 [[package]]
 name = "sheprd-core-client"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "base64 0.23.1",
  "crossbeam-channel",
@@ -14506,7 +14507,7 @@ dependencies = [
 [[package]]
 name = "sheprd-credentials"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -14533,7 +14534,7 @@ dependencies = [
 [[package]]
 name = "sheprd-github"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "chrono",
  "getrandom 0.4.3",
@@ -14553,7 +14554,7 @@ dependencies = [
 [[package]]
 name = "sheprd-i18n"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "fluent",
  "fluent-langneg 0.14.2",
@@ -14567,7 +14568,7 @@ dependencies = [
 [[package]]
 name = "sheprd-machine-screen"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -14576,7 +14577,7 @@ dependencies = [
 [[package]]
 name = "sheprd-mcp"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -14604,7 +14605,7 @@ dependencies = [
 [[package]]
 name = "sheprd-protocol"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "base64 0.23.1",
  "bincode",
@@ -14616,7 +14617,7 @@ dependencies = [
 [[package]]
 name = "sheprd-relay"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -14631,7 +14632,7 @@ dependencies = [
 [[package]]
 name = "sheprd-session"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "serde",
  "serde_json",
@@ -14642,7 +14643,7 @@ dependencies = [
 [[package]]
 name = "sheprd-terminal"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -14657,7 +14658,7 @@ dependencies = [
 [[package]]
 name = "sheprd-updater"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "chrono",
  "ed25519-dalek",
@@ -14679,7 +14680,7 @@ dependencies = [
 [[package]]
 name = "sheprd-usage"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "aes 0.9.3",
  "cbc 0.2.1",
@@ -14707,7 +14708,7 @@ dependencies = [
 [[package]]
 name = "sheprd-vcs"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=9e61504e5e800f7b0ebed3f720761663c15e4c57#9e61504e5e800f7b0ebed3f720761663c15e4c57"
+source = "git+https://github.com/penso/herdr-gpui?rev=a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e#a2c8d9c2ec231e98f4fe9d2f8131a5e9901b1c8e"
 dependencies = [
  "secrecy",
  "serde_json",
