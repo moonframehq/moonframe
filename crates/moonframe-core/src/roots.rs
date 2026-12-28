@@ -533,8 +533,12 @@ impl Roots {
     pub(crate) fn package_id(&self, folder: &Path) -> String {
         let own = self.layers.iter().filter(|layer| layer.user);
         let inside = own.filter_map(|layer| folder.strip_prefix(&layer.path).ok());
-        let short = inside.min_by_key(|path| path.components().count());
-        short.unwrap_or(folder).to_string_lossy().into_owned()
+        let Some(short) = inside.min_by_key(|path| path.components().count()) else {
+            return folder.to_string_lossy().into_owned();
+        };
+        // Written the same on every system.
+        let parts: Vec<_> = short.iter().map(|part| part.to_string_lossy()).collect();
+        parts.join("/")
     }
 
     /// Every folder, lowest first.

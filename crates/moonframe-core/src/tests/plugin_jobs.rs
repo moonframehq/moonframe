@@ -314,7 +314,8 @@ fn morning_brief_ends_each_run_it_is_told() {
     let mine = user.path().to_owned();
     let roots = Roots::profile(root.join("app"), packages, Some(app), None, mine);
     let mut ws = Workspace::open(roots.granting(&plugin, JOBS), false);
-    let package = plugin.to_string_lossy().into_owned();
+    let package = std::path::absolute(&plugin).unwrap();
+    let package = package.to_string_lossy().into_owned();
     let by = json!({ "plugin": package, "mod": "morning-brief" });
     let asked = |msg| data(json!({ "by": by, "msg": msg }));
     let at_nine = asked(json!({ "schedule": "brief", "daily": "09:00" }));

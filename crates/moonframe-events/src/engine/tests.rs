@@ -546,3 +546,26 @@ fn a_package_of_one_mod_is_known_by_the_mod_s_name() {
     put(&package);
     assert_eq!(packages.of("weather"), None);
 }
+
+/// Linked packages may be in one another, and the user's folder in one.
+#[test]
+fn a_mod_is_of_the_deepest_package_that_holds_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let outer = folder.path().join("a-root");
+    let inner = outer.join("b-weather");
+    let own = outer.join("own");
+    put(&outer);
+    put(&inner);
+    std::fs::create_dir_all(&own).unwrap();
+    // What `moonframe mod link` writes, the parent first.
+    let entry =
+        |id: &str, path: &Path| format!("[package.\"{id}\"]\nurl = {path:?}\nlink = true\n");
+    let list = entry("a-root", &outer) + &entry("b-weather", &inner);
+    std::fs::write(own.join("packages.toml"), list).unwrap();
+    let mut packages = Packages::new(Some(own.clone()));
+    assert!(packages.changed());
+    let inner = inner.to_string_lossy().into_owned();
+    assert_eq!(packages.of("weather"), Some(inner));
+    put(&own);
+    assert_eq!(packages.of("weather"), None);
+}

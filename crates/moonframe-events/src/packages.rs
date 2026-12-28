@@ -63,8 +63,12 @@ impl Packages {
         let folders = self.folders.iter().cloned();
         let roots = Roots::with_packages(own.to_owned(), folders, Some(own.to_owned()));
         let file = roots.mod_candidates(name).into_iter().next()?;
-        let folder = (self.folders.iter()).find(|folder| file.starts_with(folder))?;
-        Some(short(own, folder))
+        // One folder may be in another: the deepest brought it.
+        let folder = (self.folders.iter().map(PathBuf::as_path))
+            .chain([own])
+            .filter(|folder| file.starts_with(folder))
+            .max_by_key(|folder| folder.components().count())?;
+        (folder != own).then(|| short(own, folder))
     }
 
     /// Whether `package` is on, as of the last look.
@@ -80,6 +84,10 @@ impl Packages {
 
 /// How a package's folder is noted.
 fn short(own: &Path, folder: &Path) -> String {
-    let short = folder.strip_prefix(own).unwrap_or(folder);
-    short.to_string_lossy().into_owned()
+    let Ok(inside) = folder.strip_prefix(own) else {
+        return folder.to_string_lossy().into_owned();
+    };
+    // Written the same on every system.
+    let parts: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
+    parts.join("/")
 }
