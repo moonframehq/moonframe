@@ -1,7 +1,7 @@
 # A browser you and the agent share, in Simple
 
-Status (2026-12-27): step 1 is [moonkit#5](https://github.com/moonframehq/moonkit/pull/5),
-and step 2, the macOS page, is started. The looks were drawn first:
+Status (2026-12-28): step 1, [moonkit#5](https://github.com/moonframehq/moonkit/pull/5),
+is merged, and step 2, the macOS page, is written. The looks were drawn first:
 `design/simple-browser/mockups.luau`. The person picked C, "Stage and steps",
 with Sheprd's annotations, drawn together as E, "C with notes".
 
