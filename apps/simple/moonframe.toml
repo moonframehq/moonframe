@@ -21,6 +21,7 @@ plugins = [
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/machines",
   "../../examples/plugins/memories",
+  "../../examples/plugins/memory-usage",
   "../../examples/plugins/notes",
   "../../examples/plugins/usage",
   "../../examples/plugins/weather",

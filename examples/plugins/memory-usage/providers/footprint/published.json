@@ -1,0 +1,10 @@
+{
+  "available": true,
+  "total": 1016,
+  "app": 312,
+  "helpers": 24,
+  "helper_count": 3,
+  "chats": [
+    { "cwd": "/home/ada/.config/moonframe/profiles/simple/mods/window-3", "memory": 680, "processes": 5 }
+  ]
+}

@@ -318,8 +318,8 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("rune")
         elif path in {"scripts/test_t3_provider.py", "app/providers/t3/t3.py"}:
             flags.update(["lint", "t3"])
-        elif path == "scripts/test_machines_provider.py":
-            # The machines provider's test runs with the types step.
+        elif path in {"scripts/test_footprint_provider.py", "scripts/test_machines_provider.py"}:
+            # The plugins' process providers' tests run with the types step.
             flags.update(["lint", "types"])
         elif path.startswith(("scripts/setup-luau-lsp", "scripts/luau-types")):
             flags.update(["lint", "types"])
@@ -453,8 +453,8 @@ def plan(files=None, *, nightly=False, release=False):
                 flags.add("pi")
         elif top == "examples" or top == "assets":
             flags.update(["lint", "build", "rune", "providers", "site"])
-            if path.startswith("examples/plugins/machines/providers/"):
-                flags.add("types")  # runs its test against a fake sheprd
+            if path.startswith(("examples/plugins/machines/providers/", "examples/plugins/memory-usage/providers/")):
+                flags.add("types")  # runs its test, against a fake sheprd or ps
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":
