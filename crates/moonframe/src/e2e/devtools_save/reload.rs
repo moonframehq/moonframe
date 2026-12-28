@@ -125,8 +125,12 @@ fn watched_save(cx: &mut TestAppContext, replacement: Option<&str>) {
 
     wait_for_shell(&mut w, expected);
     let drawn = Instant::now();
-    let (event, began, ended, frame, outcome) = reloads.try_recv().unwrap();
-    assert_eq!(outcome, ShellReload::Applied);
+    // The system may tell of the first version twice, and the replacement only
+    // once that one was loaded: the last reload applied is the one on screen.
+    let (event, began, ended, frame, _) = std::iter::from_fn(|| reloads.try_recv().ok())
+        .filter(|(.., outcome)| *outcome == ShellReload::Applied)
+        .last()
+        .unwrap();
     assert!(start <= wake && wake <= receipt && receipt <= began);
     assert!(start <= event && event <= began && began <= ended && ended <= drawn);
     assert_eq!(

@@ -33,6 +33,28 @@ pub(crate) fn placed(fit: MachineFit, screen: (u32, u32), size: (f32, f32)) -> O
     })
 }
 
+/// A box a machine is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Drawn {
+    pub(crate) fit: MachineFit,
+    /// In the display's own pixels.
+    pub(crate) size: (f32, f32),
+}
+
+/// The size a picture of `screen` needs to be sharp in the largest of
+/// `boxes`: never more than the guest's own, which is all there is.
+pub(crate) fn largest(boxes: &[Drawn], screen: (u32, u32)) -> (u32, u32) {
+    let widest = boxes
+        .iter()
+        .filter_map(|drawn| placed(drawn.fit, screen, drawn.size))
+        .max_by(|a, b| a.width.total_cmp(&b.width));
+    let Some(rect) = widest else {
+        return screen;
+    };
+    let side = |drawn: f32, most: u32| (drawn.round() as u32).clamp(1, most.max(1));
+    (side(rect.width, screen.0), side(rect.height, screen.1))
+}
+
 /// The guest pixel under `point` (in the box's units, from its corner), or
 /// `None` in the bars around the screen or outside the box.
 pub(crate) fn guest_pixel(
@@ -297,5 +319,22 @@ mod tests {
         assert_eq!(press("f5", None, none), Some(Press::Key("f5".into())));
         assert_eq!(press("left", None, none), Some(Press::Key("left".into())));
         assert_eq!(press("", None, none), None);
+    }
+
+    #[test]
+    fn a_picture_is_as_large_as_its_largest_box_shows_it() {
+        let boxed = |fit, size| Drawn { fit, size };
+        let small = boxed(MachineFit::Contain, (200., 200.));
+        assert_eq!(largest(&[small], SCREEN), (200, 100));
+        // Cropped to fill, it is drawn larger than its box.
+        let filled = boxed(MachineFit::Cover, (200., 200.));
+        assert_eq!(largest(&[small, filled], SCREEN), (400, 200));
+        assert_eq!(largest(&[filled, small], SCREEN), (400, 200));
+        // Never past the guest's own pixels, nor down to nothing.
+        let huge = boxed(MachineFit::Contain, (9000., 9000.));
+        assert_eq!(largest(&[small, huge], SCREEN), SCREEN);
+        let sliver = boxed(MachineFit::Contain, (0.2, 9.));
+        assert_eq!(largest(&[sliver], SCREEN), (1, 1));
+        assert_eq!(largest(&[], SCREEN), SCREEN);
     }
 }
