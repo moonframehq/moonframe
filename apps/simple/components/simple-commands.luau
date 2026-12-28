@@ -11,6 +11,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Send a Copy…", msg = "send-copy" },
 	} },
 	{ title = "View", items = {
+		{ label = "Command Palette…", msg = "palette", shortcut = "secondary-k" },
 		{ label = "Home", msg = "home" },
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y" },
 		{ label = "Agents", msg = { activity = "agents" } },

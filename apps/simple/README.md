@@ -583,6 +583,7 @@ can ask: only the shell starts, prompts or deletes chats.
 
 | Keys | |
 | --- | --- |
+| Cmd-K | Command palette: chats, apps, actions and settings by name |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |

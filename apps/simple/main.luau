@@ -15,6 +15,7 @@ local chat_lookup = use "chat-lookup"
 local forget_chats = use "forget-chats"
 local home_requests = use "home-requests"
 local icon_button = use "icon-button"
+local palette_asks = use "palette-asks"
 local app_bar = use "app-bar"
 local simple_apps = use "simple-apps"
 local simple_bar = use "simple-bar"
@@ -22,6 +23,7 @@ local simple_commands = use "simple-commands"
 local simple_frame = use "simple-frame"
 local simple_body = use "simple-body"
 local simple_helpers = use "simple-helpers"
+local simple_palette = use "simple-palette"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
@@ -29,6 +31,7 @@ local status_line = use "status-line"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
+local palette: any = palette_asks { data = true }
 local look: any = chat_lookup {}
 local entry, kind_of, records, title_of = look.entry, look.kind_of, look.records, look.title_of
 
@@ -62,6 +65,8 @@ type State = {
 	history: boolean,
 	-- The place Earlier Chats opens on, when not the usual one.
 	place: string?,
+	words: string?, -- what it opens on a search for
+	palette: boolean?, picks: { [string]: number }?, -- the command palette shows, and what was chosen in it
 	-- The first favorites, offered over a new chat.
 	favorites: { any },
 	-- What a new chat is to be asked as it first shows.
@@ -255,7 +260,7 @@ local function open_history(state: State, place: string?): { any }
 	state.app = nil
 	state.history = true
 	state.shelf = false
-	state.place = place
+	state.place, state.words = place, nil
 	return { { to = "app:grow", msg = LIST } }
 end
 
@@ -771,7 +776,7 @@ return mod<<State>> {
 			state.history = false
 			state.home = state.start ~= "new"
 		end
-		state.place = nil
+		state.place, state.palette = nil, nil
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
 		state.favorites = state.favorites or {}
@@ -824,7 +829,7 @@ return mod<<State>> {
 			end
 			state.active, state.viewing = active, nil
 		else
-			local _, sends = step(state, msg)
+			local _, sends = palette.hear(state, msg, { step = step, back = give_back, history = open_history, room = CHAT })
 			out = sends or {}
 			table.insert(out, shared(state))
 		end
@@ -958,6 +963,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
+			palette = state.palette and simple_palette { id = "palette", app = app, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
 			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,
