@@ -139,6 +139,7 @@ mod simple_header;
 mod simple_history;
 mod simple_learn;
 mod simple_navigation;
+mod simple_palette;
 mod simple_panes;
 mod simple_past;
 mod simple_plugins;

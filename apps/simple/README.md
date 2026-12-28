@@ -102,7 +102,7 @@ whose agent is signed out offers the same sign-in over its message box.
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
-- Click the house in the top bar or choose **View → Home** for chats that
+- Click the house in the top bar or pick **Home** in the command palette (Cmd-K) for chats that
   need a reply, work in progress (how long each has run, and with how many
   sub-agents) and recent conversations. **When Simple
   opens** lets you start here, resume where you left off (the default), open
@@ -640,6 +640,7 @@ to start your own from.
 
 | Keys | |
 | --- | --- |
+| Cmd-K | Command palette: chats, apps, actions and settings by name |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |

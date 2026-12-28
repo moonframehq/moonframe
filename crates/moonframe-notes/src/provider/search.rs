@@ -9,7 +9,7 @@
 //! query.
 
 use {
-    super::{send_to_origin, slow, views},
+    super::{slow, to_data, views},
     crate::{Error, Index},
     moonframe_providers::{Handle, Origin},
     serde_json::{Value, json},
@@ -286,33 +286,32 @@ fn run_search(index: Index, shared: &Shared) {
         );
 
         let print = views::fingerprint(&answer);
-        // Clear `in_flight`, verify the result is still current, and record the
-        // sent fingerprint atomically under `queue` so an unsent stale result
-        // is never cached in `sent`.
-        let should_send = {
+        let message = json!({ "view": job.view_id, "data": answer });
+        let bytes = message.to_string().len();
+        let data = to_data(&message);
+        // Clear `in_flight`, verify the result is still current, record the
+        // sent fingerprint and send, all under `queue`: a search cancelled or
+        // replaced meanwhile is never cached in `sent`, and its rows never
+        // reach a view after what took its place. `send_to_origin` only queues
+        // the event.
+        {
             let mut queue = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
             queue.in_flight = None;
             let stale = queue.stopped || job.generation != job.latest_gen.load(Ordering::Acquire);
             let unchanged = !job.force_send && queue.sent.get(&key) == Some(&print);
             if stale || unchanged {
-                false
-            } else {
-                queue.sent.insert(key, print);
-                true
+                continue;
             }
-        };
-        if !should_send {
-            continue;
+            queue.sent.insert(key, print);
+            job.host.send_to_origin(job.origin, &job.owner, data);
         }
-        let message = json!({ "view": job.view_id, "data": answer });
         tracing::debug!(
             target: "commonplace",
             view = %job.view_id,
             owner = %job.owner,
-            bytes = message.to_string().len(),
+            bytes,
             "sent"
         );
-        send_to_origin(&job.host, job.origin, &job.owner, message);
     }
 
     drop(index);
@@ -322,4 +321,46 @@ fn run_search(index: Index, shared: &Shared) {
         queue.finished = true;
     }
     shared.done.notify_all();
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use {super::*, moonframe_core::Data, moonframe_providers::Event, std::sync::mpsc};
+
+    /// What takes a search's place is sent once `cancel` returns, so the
+    /// search's own rows must have gone before that, or not at all.
+    #[test]
+    fn a_cancelled_search_sends_nothing_after_cancel_returns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.sqlite");
+        drop(Index::open(&path).unwrap());
+        let worker = SearchWorker::start(&path).unwrap();
+
+        let (sending, started) = mpsc::channel();
+        let order: Arc<Mutex<Vec<&str>>> = Arc::default();
+        let sink = Arc::clone(&order);
+        let host = Handle::new(
+            "notes",
+            dir.path(),
+            Data::Nil,
+            Arc::new(move |event| {
+                if let Event::Sent { .. } = event {
+                    sending.send(()).unwrap();
+                    // As if the thread stopped here for a while.
+                    thread::sleep(Duration::from_millis(100));
+                    sink.lock().unwrap().push("search");
+                }
+            }),
+        );
+        let origin = host.origin();
+        let query = json!({ "kind": "search", "q": "spaced" });
+        worker.submit("mod".into(), "view".into(), &query, host, origin, false);
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        worker.cancel(&("mod".into(), "view".into()));
+        order.lock().unwrap().push("tags");
+        drop(worker);
+        assert_eq!(*order.lock().unwrap(), ["search", "tags"]);
+    }
 }

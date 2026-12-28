@@ -9151,11 +9151,13 @@ dependencies = [
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "sheprd-chat-protocol",
  "sheprd-client",
  "tempfile",
  "tracing",
  "unicode-normalization",
+ "ureq",
  "windows-sys 0.61.2",
  "zip",
 ]

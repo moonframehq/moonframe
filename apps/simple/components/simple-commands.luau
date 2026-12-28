@@ -11,6 +11,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Send a Copy…", msg = "send-copy" },
 	} },
 	{ title = "View", items = {
+		{ label = "Command Palette…", msg = "palette", shortcut = "secondary-k" },
 		-- The header has their icons: only the keys are kept.
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y", hidden = true },
 		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y", hidden = true },

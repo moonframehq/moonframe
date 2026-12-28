@@ -584,7 +584,9 @@ impl Native for Chats {
         }
         #[cfg(unix)]
         if scheduler_enabled && let Some(store) = &self.store {
-            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
+            let computers = on("scheduler_elsewhere")
+                .then(|| moonframe_reach::Computers::new(&settings, !self.isolated));
+            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store, computers);
         }
         self.look_for_agents(host);
         lock(&self.state).dirty = true;

@@ -158,6 +158,23 @@ impl Machine {
         after_mark(said).ok_or_else(|| Fault::Failed("it gave no answer".to_owned()))
     }
 
+    /// Runs `script` there with `input` to read, and writes what it says to
+    /// `output` as it comes: first what a login shell says, and [`MARK`] on a
+    /// line of its own. `cancelled` ends it at once.
+    pub fn exchange(
+        &self,
+        script: &str,
+        input: impl Read + Send,
+        output: impl Write + Send,
+        limits: ScriptLimits,
+        cancelled: &AtomicBool,
+    ) -> Result<(), Fault> {
+        let marked = format!("printf '%s\\n' '{MARK}'\n{script}");
+        let (command, _channel) = self.command(&marked, SshLane::Bulk)?;
+        sheprd_client::run_script_command(command, input, output, limits, cancelled)?;
+        Ok(())
+    }
+
     /// Runs `script` there for as long as it says something at least each
     /// `idle`, and writes all that comes to `output`: first what a login shell
     /// says, which [`after_mark`] passes over.
