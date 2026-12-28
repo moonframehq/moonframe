@@ -16,6 +16,7 @@ local confirm = use "confirm"
 local copy_row = use "copy-row"
 local example_gallery = use "example-gallery"
 local history_lines = use "history-lines"
+local history_menu = use "history-menu"
 local history_picked = use "history-picked"
 local history_picks = use "history-picks"
 local history_rail = use "history-rail"
@@ -23,8 +24,10 @@ local history_row = use "history-row"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
 local learn_offer = use "learn-offer"
+local saved_uis = use "saved-uis"
 local picks: any = history_picks { data = true }
 local lines: any = history_lines { data = true }
+local menu_of: any = history_menu { data = true }
 local pack: (Row) -> string = lines.pack
 local unpack_row: (string) -> Row = lines.unpack_row
 local id_of: (Item) -> string? = lines.id_of
@@ -83,6 +86,9 @@ type Props = {
 	copies: { any }?,
 	shown: string?,
 	start: string?,
+	saved: { any }?,
+	opens: string?,
+	width: number?,
 	words: string?,
 	narrow: boolean?,
 	mac: boolean?,
@@ -131,7 +137,7 @@ end
 
 -- Whether the provider has the chats of a place.
 local function paged(place: any): boolean
-	return place ~= "examples" and place ~= "received"
+	return place ~= "examples" and place ~= "received" and place ~= "saved"
 end
 
 local function fresh(place: any, want: number): Pages
@@ -662,7 +668,12 @@ local function step(state: State, msg: any, props: Props): { any }
 	elseif kind == "delete-picked" then
 		state.asks = if #picked.order > 0 then { picked = true, name = "" } :: any else nil
 	elseif kind == "find" then
+		if place_of(state, props) == "saved" then
+			return { { to = "saved-uis#saved", msg = "find" } }
+		end
 		state.focus = true
+	elseif kind == "show-chats" then
+		return if place_of(state, props) == "saved" then go(state, props, "recent") else {}
 	elseif kind == "left" then
 		state.focus = false
 	elseif kind == "settings" then
@@ -730,30 +741,15 @@ local function step(state: State, msg: any, props: Props): { any }
 		local sends = go(state, props, "recent")
 		table.insert(sends, act { hide_examples = true })
 		return sends
-	elseif msg.example or msg.copy or msg.delete_copy then
+	elseif msg.action == "delete_ui" then
+		if place_of(state, props) == "saved" then
+			return { { to = "saved-uis#saved", msg = msg } }
+		end
+		state.problem = if msg.ok then nil else msg.error
+	elseif msg.example or msg.copy or msg.delete_copy or msg.open_ui or msg.seed or msg.start_with or msg.ask then
 		return { { to = "parent", msg = msg } }
 	end
 	return {}
-end
-
-local function menu_of(row: Row, folders: { any }): { any }
-	local places: { any } = {}
-	for _, folder in folders do
-		table.insert(places, { id = `to:{folder.id}`, label = folder.name, icon = "folder", checked = row.folder == folder.id })
-	end
-	if #places > 0 then
-		table.insert(places, { id = "no-folder", label = "No Folder", checked = not row.folder })
-		table.insert(places, "separator")
-	end
-	table.insert(places, { id = "new-folder", label = "New Folder…", icon = "folder-plus" })
-	return {
-		{ id = "read", label = if row.unread then "Mark as Read" else "Mark as Unread", icon = if row.unread then "check" else "circle-dot" },
-		{ id = "favorite", label = if row.favorite then "Remove from Favorites" else "Add to Favorites", icon = "star" },
-		{ id = "move", label = "Move to", icon = "folder", items = places },
-		"separator",
-		{ id = "select", label = "Select", icon = "list-checks" },
-		{ id = "delete", label = "Delete…", icon = "trash-2", danger = true },
-	}
 end
 
 local function count_of(count: number, more: boolean): string
@@ -775,13 +771,16 @@ return component<<Props>> {
 	title = "Chat History",
 	category = "Simple",
 	icon = "history",
-	description = "Earlier Chats: folders on the left, chats by date, unread ones marked, and a search in all that was said.",
-	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = <a line each: id, window> }`, `learn`, `learn-pause`, `learn-stop`, `settings` and `history` to close.",
+	description = "Earlier Chats: folders and saved UIs on the left, chats by date, unread ones marked, and a search in all that was said.",
+	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = <a line each: id, window> }`, `learn`, `learn-pause`, `learn-stop`, `settings`, what `saved-uis` sends and `history` to close.",
 	props = {
 		["history"] = "`app.chat.history`: { revision, total, unread, folders, keep }",
 		["examples"] = "`app.chat.examples`",
 		["copies"] = "the chats someone sent, { id, title, from? }",
 		["shown"] = "the id of the chat or copy open behind it",
+		["saved"] = "`app.chat.saved`, the saved UIs",
+		["opens"] = "what Simple opens with, as `saved-uis` has it",
+		["width"] = "what it all has to fill",
 		["start"] = "the place to open on; Recent, or Examples while there is no chat",
 		["words"] = "what to open on a search for",
 		["narrow"] = "no room for the places beside the list: they fold away behind a button",
@@ -841,6 +840,7 @@ return component<<Props>> {
 		local rail = history_rail {
 			place = if found then nil else place,
 			unread = history.unread,
+			saved = #(props.saved or {}),
 			folders = folders,
 			received = #(props.copies or {}) > 0,
 			examples = props.examples,
@@ -877,9 +877,13 @@ return component<<Props>> {
 			}
 		end
 
+		-- They have a search of their own.
+		local shelf = not found and place == "saved"
 		local body: any = ui.column { grow = true }
 		if not found and place == "examples" then
 			body = ui.column { grow = true, gap = "none", example_gallery { examples = (props.examples and props.examples.list) or {} } }
+		elseif shelf then
+			body = saved_uis { id = "saved", start = props.opens or "last", kinds = app and app.kinds, width = (props.width or 680) - (if props.narrow then 0 else RAIL), narrow = props.narrow, folded = not state.rail, mac = props.mac }
 		elseif items and #items == 0 and (found or not pages or pages.next == nil) then
 			body = ui.row { grow = true, justify = "center", style = { padding = { 40, 0 } }, ui.text { empty(state, place, found), tone = "muted" } }
 		elseif items then
@@ -923,7 +927,7 @@ return component<<Props>> {
 			ui.column {
 				grow = true,
 				gap = "none",
-				ui.row {
+				not shelf and ui.row {
 					shrink = false,
 					align = "center",
 					gap = "small",

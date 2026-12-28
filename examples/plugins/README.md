@@ -40,5 +40,8 @@ moonframe --profile simple mod link examples/plugins/notes
 moonframe --profile simple mod remove notes
 ```
 
+Tests go in the plugin's own `tests/` folder, and `just test-plugins notes` runs
+them. A change to such a plugin alone skips Moonframe's Rust checks in CI.
+
 Without `--profile` it goes in the starter app. To write your own or list it for
 others, see [docs/plugins.md](../../docs/plugins.md).

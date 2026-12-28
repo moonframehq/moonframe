@@ -2,6 +2,7 @@
 //! plugin off or removing it lays the app over again.
 
 // keep-sorted start
+mod frames;
 mod made;
 mod rivals;
 mod unasked;

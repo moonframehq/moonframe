@@ -117,12 +117,13 @@ return component {
 					class = if framed then "simple-card" else nil,
 					grow = true,
 					gap = "none",
-					-- The chats stay as they are under an app.
+					-- The chats stay as they are under an app, and each shows at once:
+					-- a pane slides otherwise.
 					ui.hsplit {
 						id = "activity",
-						ui.pane { visible = open == nil, gap = "none", props.chats },
+						ui.pane { class = "activity-pane", visible = open == nil, gap = "none", props.chats },
 						-- Not lazy: the shell rekeys app-chat as each app shows, before it draws one.
-						ui.pane { visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
+						ui.pane { class = "activity-pane", visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
 					},
 				},
 			},

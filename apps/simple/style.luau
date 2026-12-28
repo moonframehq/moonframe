@@ -26,6 +26,8 @@ return style {
 		-- line are one frame around the rest.
 		[".simple-frame"] = { background = "secondary" },
 		[".simple-card"] = { background = "background", border = "all", border_color = "border", radius = 10 },
+		-- The chats and the apps of the activity bar switch with no slide.
+		[".activity-pane"] = { transition = "none" },
 		-- What packages add: a sidebar, a panel, a status line.
 		[".simple-sidebar"] = { background = "secondary/50" },
 		-- A navigation that is not the icons, on the frame.
