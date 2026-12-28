@@ -466,9 +466,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, open_history(state, "examples")
 	elseif msg == "find" then
 		if state.app then
-			-- An app is guarded, so it is told by a topic.
+			-- An app is guarded, so it is told by a topic, one only the shell may use.
 			state.finds = (state.finds or 0) + 1
-			return state, { { to = "topic:simple/find", msg = { app = state.app, n = state.finds } } }
+			return state, { { to = "topic:shell/find", msg = { app = state.app, n = state.finds } } }
 		end
 		return state, if state.history and not state.shelf then { { to = "chat-history#list", msg = "find" } } else nil
 	elseif msg == "learn-myself" then

@@ -208,6 +208,35 @@ fn older_chats_are_listed_once_asked_for() {
 }
 
 #[test]
+fn what_is_listed_takes_no_place_among_the_older_chats() {
+    let (_dir, mut ws) = searching("index");
+    let id = asked(&mut ws, "past").get("id").unwrap().clone();
+    ws.send(MAP, MAP, told(Data::Nil));
+    ws.send(MAP, MAP, answer(&id, "two", "Read the links", true));
+    tell(&mut ws, MAP, &[("older", true.into())]);
+    let id = asked(&mut ws, "past").get("id").unwrap().clone();
+    // As many as the list takes, all of them on the map.
+    for _ in 0..100 {
+        ws.send(MAP, MAP, answer(&id, "two", "Read the links", false));
+    }
+    assert!(ws.take_outbox().iter().all(|(to, ..)| to != "past"));
+    ws.send(MAP, MAP, answer(&id, "old", "Sort the attic", true));
+    assert!(drawn(&ws).contains("Sort the attic"), "{}", drawn(&ws));
+}
+
+#[test]
+fn only_the_shell_gives_the_field_the_keyboard() {
+    let (_dir, mut ws) = searching("");
+    tell(&mut ws, MAP, &[("find", "left".into())]);
+    let ask = map(&[("app", "agents".into()), ("query", true.into())]);
+    ws.send("window-1", "topic:shell/find", ask);
+    assert_eq!(state(&ws).get("focus"), Some(&false.into()));
+    // Nor does a value of another shape break it.
+    ws.send(SHELL, "topic:shell/find", "agents".into());
+    assert_eq!(state(&ws).get("focus"), Some(&false.into()));
+}
+
+#[test]
 fn nothing_searched_or_found_is_kept_in_what_is_saved() {
     let (_dir, mut ws) = searching("index");
     let id = asked(&mut ws, "past").get("id").unwrap().clone();

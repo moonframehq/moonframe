@@ -237,6 +237,27 @@ local function read(id: string): { any }
 	return { { to = "provider:past", msg = { read = { app = app, session = session }, words = search.words, id = `read:{id}` } } }
 end
 
+-- The chats listed over the older ones, or counted there where that list has
+-- no room for them: they take no place among those.
+local function listed_above(): { [string]: boolean }
+	local listed: { [string]: boolean } = {}
+	local found = now and now.found
+	if not found then
+		return listed
+	end
+	for _, rows in { found.titled, found.said } do
+		for _, row in rows do
+			listed[row.id] = true
+		end
+	end
+	if found.said_count > #found.said or found.titled_count > #found.titled then
+		for _, id in search.ids do
+			listed[id] = true
+		end
+	end
+	return listed
+end
+
 -- An answer of `provider:past`; nil when it is to nothing asked here.
 local function answered(state: State, msg: any): { any }?
 	local kind, rest = string.match(msg.reply, "^(%a+):(.+)$")
@@ -260,6 +281,7 @@ local function answered(state: State, msg: any): { any }?
 	search.looked, search.total = msg.looked or 0, msg.total or 0
 	search.looking = not msg.done
 	local ids = table.clone(search.ids)
+	local listed = if kind == "older" then listed_above() else {}
 	for _, row in msg.rows or {} do
 		-- What was copied from another computer is another session here.
 		if row.computer then continue end
@@ -268,7 +290,7 @@ local function answered(state: State, msg: any): { any }?
 			-- The map leaves out the start for what can't be carried on.
 			table.insert(ids, id)
 			table.insert(ids, `{row.app}:{row.session}`)
-		elseif search.older and #search.older < OLDER then
+		elseif search.older and #search.older < OLDER and not listed[id] then
 			table.insert(search.older, { id = id, title = row.title, project = row.project, app = row.name, when = chats.when(row.at, msg.today), can = not row.gone })
 		end
 		if row.found then
@@ -332,7 +354,7 @@ end
 
 -- What `msg` does to the search, and what to send; nil when it is not about it.
 local function searched(state: State, msg: any): { any }?
-	if msg.query then
+	if msg.query and not msg.topic then
 		local words = msg.value or ""
 		return if words == search.words then {} else look_again(state, words)
 	elseif msg.open then
@@ -350,9 +372,10 @@ local function searched(state: State, msg: any): { any }?
 		return look_for(state, true)
 	elseif type(msg.reply) == "string" then
 		return answered(state, msg)
-	elseif msg.topic == "simple/find" then
+	elseif msg.topic then
 		-- ⌘F, which the shell hears.
-		state.focus = state.focus or msg.value.app == "agents"
+		local value = msg.value
+		state.focus = state.focus or (msg.topic == "shell/find" and type(value) == "table" and value.app == "agents")
 	elseif msg.find == "left" then
 		state.focus = false
 	elseif msg.find == "clear" then
@@ -600,7 +623,7 @@ return mod {
 	region = "activity",
 	tab = { title = "Agents", icon = "waypoints" },
 	guarded = true,
-	subscribe = { "simple/find" },
+	subscribe = { "shell/find" },
 	styles = {
 		[".agents-bar"] = { padding = { 8, 12 }, gap = 8, border = "bottom", border_color = "border" },
 		[".agents-clock"] = { width = 88 },
