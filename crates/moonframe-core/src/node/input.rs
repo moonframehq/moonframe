@@ -57,6 +57,9 @@ pub struct Input {
     /// Sent with the files or picture pasted into it; a paste of text
     /// edits as usual.
     pub paste: Option<Data>,
+    /// A long text pasted into a field with `paste` is saved to a file and
+    /// sent as one, not typed into the field.
+    pub paste_long: bool,
     /// The `ui.browser` this field is the address bar of: Enter loads the
     /// typed address there (see [`typed_address`]), focus selects the
     /// text, and Escape puts back the page's address.

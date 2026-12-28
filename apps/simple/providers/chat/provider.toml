@@ -21,6 +21,10 @@ asks = true
 # searching the web) asks. A window can show a web page, so what the agent
 # knows can reach the web that way: turn this off to see each change first.
 builds = true
+# `!ls` in the message box runs `ls` in the chat's folder, without the agent;
+# the agent gets what it printed with the next message. It never asks: the
+# user typed it, and only the shell (below) may send it.
+runs = true
 # Chats may also run on the user's other computers: those saved in Sheprd, and
 # any named here with a command that runs a script given as its last argument.
 # machines = [{ id = "box", name = "The box", command = ["ssh", "box"] }]

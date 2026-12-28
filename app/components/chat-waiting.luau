@@ -71,6 +71,14 @@ local function asked(permission: any): (string, string?)
 	return title, (string.gsub(tool, "^`(.+)`", "%1"))
 end
 
+-- "Yes, and don't ask again for <what>" as its answer and what it covers.
+-- A narrow chat has no room for both on a button, and what it covers is
+-- often the very thing the card's heading names.
+local function scoped(name: string): (string, string?)
+	local answer, covers = string.match(name, "^(.-don[’']t ask again) for (.+)$")
+	return answer or name, covers
+end
+
 -- An icon on the first line of text that wraps in the width left: straight
 -- in a row, text takes its whole length on one line and leaves the card.
 local function marked(icon: any, text: any): any
@@ -128,8 +136,9 @@ local function permission_card(permission: any, more: number, props: Props): any
 	local whole = props.whole ~= nil and props.whole[key] == true
 	local cut = not guest and detail ~= nil and #detail > SHORT
 	local unseen = cut and not whole
+	-- The short answers share a row; a long one takes a line of its own.
 	local buttons: { any } = {}
-	local long = false
+	local long: { any } = {}
 	if unseen then
 		table.insert(buttons, ui.button { "Show all of it", small = true, variant = "primary", msg = { fold = key }, tooltip = "It can be allowed once all of it shows" })
 	end
@@ -138,18 +147,24 @@ local function permission_card(permission: any, more: number, props: Props): any
 			continue
 		end
 		local msg = { answer = permission.id, option = option.id }
-		if #option.name > LONG_ANSWER then
-			long = true
-			table.insert(buttons, ui.column {
+		local label, covers = scoped(option.name)
+		if covers == permission.title or covers == heading then
+			covers = nil
+		end
+		if covers or #label > LONG_ANSWER then
+			table.insert(long, ui.column {
 				class = "chat-waiting-answer",
 				self_align = "stretch",
 				shrink = false,
+				gap = "none",
 				msg = msg,
-				ui.text { option.name, size = "small", wrap = true },
+				ui.text { label, size = "small", wrap = true },
+				covers and ui.text { `for {covers}`, size = "small", tone = "muted", wrap = true },
 			})
 		else
 			table.insert(buttons, ui.button {
-				option.name,
+				label,
+				tooltip = if label ~= option.name then option.name else nil,
 				small = true,
 				variant = if option.kind == "allow_once" then "primary" elseif option.allows then "outline" else "ghost",
 				msg = msg,
@@ -185,9 +200,8 @@ local function permission_card(permission: any, more: number, props: Props): any
 			ui.icon { name = "chevron-up", size = "small" },
 			ui.text { "Show less", size = "small" },
 		},
-		if long
-			then ui.column { gap = "small", align = "start", shrink = false, table.unpack(buttons) }
-			else ui.row { gap = "small", wrap = true, shrink = false, table.unpack(buttons) },
+		ui.row { gap = "small", wrap = true, shrink = false, table.unpack(buttons) },
+		#long > 0 and ui.column { gap = "small", shrink = false, table.unpack(long) },
 		more > 0 and ui.text { `{more} more after this`, size = "small", tone = "muted" },
 	}
 end

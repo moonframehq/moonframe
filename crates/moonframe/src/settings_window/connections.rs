@@ -1,6 +1,6 @@
 //! Settings' page of connections: each one the user added at the left, and at
 //! the right what it is, who may read it, and how to end it. What could be
-//! added shows only once they press Add.
+//! added shows only once they press Add. With none yet, examples show instead.
 
 use {
     crate::{connection_access::one_line, window_bar},
@@ -23,6 +23,7 @@ use {
 
 // keep-sorted start
 mod adding;
+mod empty;
 mod reading;
 // keep-sorted end
 
@@ -59,6 +60,10 @@ pub(super) struct ConnectionsPage {
     reading: HashMap<String, bool>,
     /// The first read took long enough to say so.
     slow: bool,
+    /// Other apps here have some to import, as last looked, and whether that
+    /// is being looked at now.
+    importable: bool,
+    looking: bool,
     /// A switch the user turned, until its service was read again.
     turned: Option<(Key, Act)>,
     /// An act is under way: one at a time.
@@ -93,6 +98,8 @@ impl ConnectionsPage {
             selected: None,
             reading: HashMap::new(),
             slow: false,
+            importable: false,
+            looking: false,
             turned: None,
             busy: false,
             confirm: false,
@@ -441,13 +448,7 @@ impl ConnectionsPage {
                             .child(text),
                     );
                 }
-                if self.unanswered() {
-                    return side;
-                }
-                side.child(muted(
-                    "Press Add to connect mail, calendars, tools and more.",
-                    cx,
-                ))
+                side
             })
     }
 
@@ -680,6 +681,13 @@ fn tile(connection: &Connection, side: f32, cx: &App) -> Div {
 impl Render for ConnectionsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let named = !window_bar::shown(self.barred, window);
+        // Either the list or the examples, so neither shows only to give way.
+        if self.undecided() {
+            return div().size_full();
+        }
+        if self.empty() {
+            return div().size_full().child(self.examples(named, cx));
+        }
         let side = div().flex_1().min_w_0().h_full();
         div()
             .size_full()

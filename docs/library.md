@@ -703,7 +703,7 @@ and `SHA256SUMS`. With [`.updates("owner/repo")`](updates.md), the app
 finds and installs those releases itself.
 
 **Developer Mode**, in the app menu beside About, switches the tools for
-changing the app as it runs (View's Components…, Inspect Element ⌥⌘I,
+changing the app as it runs (the Developer menu's Components…, Inspect Element ⌥⌘I,
 Developer Tools ⌥⌘J, Reload Modules ⌘R) on and off, at once and without a rebuild, and is kept
 for the app (and each profile) in `$XDG_STATE_HOME/<name>/developer`. It is
 on until the user turns it off, in every build, a bundle included; an app

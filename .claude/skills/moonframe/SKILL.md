@@ -294,13 +294,13 @@ it has already reloaded.
 
 ## "Here": the user's selection
 
-The user picks elements in the window with **View > Inspect Element**
+The user picks elements in the window with **Developer > Inspect Element**
 (⌥⌘I), like a browser's developer tools. The pick is saved to
 `~/.cache/moonframe/selection.md` (`$XDG_CACHE_HOME` if set), and the
 user can copy the same text with **Copy for agent**:
 
 ```text
-Selected in Moonframe (View > Inspect Element):
+Selected in Moonframe (Developer > Inspect Element):
 - element: button "Push"
 - mod: status, drawn by /…/app/mods/status/main.luau:41
 - inside: mod shell > column > … > region "status-right" > mod status > row > button "Push"
@@ -339,7 +339,7 @@ down to what was under the pointer: hovering a row outlines that element in
 the window, and clicking it selects it instead. So a selection may be a row
 or panel the user chose on purpose, not just the leaf under the pointer.
 
-**View > Developer Tools** (⌥⌘J, Developer Mode) shows the pick in a dock
+**Developer > Developer Tools** (⌥⌘J, Developer Mode) shows the pick in a dock
 on the right of the window (drawn around the shell, so no layout makes room
 for it) or in a window of its own (drag the dock's grip out): the element and
 its trail, its mod's Luau in a code editor (⌘S saves and the window reloads),
@@ -414,7 +414,7 @@ instruction.
 `components/<name>.luau` (in `app/` or `~/.config/moonframe`, which
 wins by name) holds a component: a function from props to elements, plus
 what the Components gallery shows. The user browses them, by category, in
-their own window with **View > Components…** (⇧⌘K, Developer Mode). Each
+their own window with **Developer > Components…** (⇧⌘K, Developer Mode). Each
 gets its icon, a live preview of `example`, and its usage; **Copy for
 agent** asks you to add it at the selection. Adding or editing a component
 file updates the gallery live.
@@ -928,7 +928,12 @@ ui.input {
 - **Pasting files and pictures.** `paste = msg` hears ⌘V (Ctrl-V
   elsewhere) of copied files or a picture (a screenshot): `msg` comes with
   `files`, their paths, and for a picture, saved to the image cache first,
-  `image = { path, width, height }`. A paste of text types as usual. A mod
+  `image = { path, width, height }`. A paste of text types as usual, unless
+  the field also has `paste_long = true`: then a long one (800 characters or
+  11 lines) is saved as a `.txt` file: `msg` comes at once with
+  `long = true, saving = true` (hold what you send), then with `long = true`
+  and the file in `files`, or with no file if it could not be saved, the
+  text then typed. A mod
   with `paste = msg` in `mod { }` hears the same while no text field or
   terminal has focus (a page's "paste a screenshot"); every such mod hears
   it, so act only when its page shows. What is pasted, the mod may show in
@@ -1928,7 +1933,7 @@ Tabs open and close with the `.tabs-tab` rule's transition (see
    `list` and `restore ID` for an older one, `show ID` for its patch); the
    window reloads with the files it writes back. Undo leaves
    `settings.toml`, databases and installed packages as they are. The user
-   can do the same from View > Undo Last Change (⌥⌘Z) in Developer Mode.
+   can do the same from Developer > Undo Last Change (⌥⌘Z) in Developer Mode.
 
 `just types` type-checks every `.luau` file in `app/` against
 `types/moonframe.d.luau` in strict mode (set in `app/.luaurc`). It runs in
@@ -2661,7 +2666,7 @@ text in focus, each enabled only when that takes it) comes after the shell's
 File, or after the app menu; a shell menu titled "Edit" joins its items after
 those. A menu item names a window command as a button does: `{ label = "Enter
 Full Screen", command = "toggle-fullscreen", shortcut = "ctrl-secondary-f" }`.
-In Developer Mode, **View > Components…** opens the Components gallery.
+In Developer Mode, **Developer > Components…** opens the Components gallery.
 
 ```lua
 -- A typed local: items with `msg` and with `command` mix in one list.
@@ -2683,6 +2688,9 @@ return mod {
 
 - An item sends `msg` to the shell, or to `to`, as a click from the shell
   would, or runs an app `command`. `"-"` is a separator.
+- `hidden = true` leaves the item out of the menu bar and keeps its `shortcut`:
+  for a key whose button is already in the window. It works in a text field
+  too, where a mod's `keys` do not.
 - `checked = { key = value }` ticks the item while the shell's state has
   those values, as a choice the shell keeps changes (`checked = true`
   always): `{ label = "Grid", msg = { layout = "grid" }, checked = { layout = "grid" } }`.

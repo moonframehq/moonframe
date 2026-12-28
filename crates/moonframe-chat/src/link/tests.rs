@@ -34,6 +34,7 @@ fn cursor_reconnect_becomes_live_without_a_snapshot() {
         favorite: false,
         host: None,
         past: history::Past::default(),
+        ran: Default::default(),
     });
     let host = Handle::new("chat", Path::new("."), Data::Nil, Arc::new(|_| {}));
     let (stream, (mut heard, mut server)) = connection::pair();
@@ -97,6 +98,7 @@ fn chat(id: &str, writer: Option<Line>) -> Chat {
         favorite: false,
         host: None,
         past: history::Past::default(),
+        ran: Default::default(),
     }
 }
 
