@@ -312,7 +312,7 @@ fn same(source: &Path, copy: &Path) -> io::Result<bool> {
 
 /// The files of the plugin at `folder` that [`copy_plugin`] copies, or
 /// refuses, relative to it.
-fn plugin_files(folder: &Path) -> io::Result<BTreeSet<PathBuf>> {
+pub(super) fn plugin_files(folder: &Path) -> io::Result<BTreeSet<PathBuf>> {
     let mut found = BTreeSet::new();
     let mut within = vec![PathBuf::new()];
     while let Some(inside) = within.pop() {
@@ -697,6 +697,7 @@ access = "Web requests to Open-Meteo"
             "Simple Threads",
             "Usage",
             "VMs",
+            "Voice",
             "Weather",
         ]);
         for plugin in &simple_plugins {

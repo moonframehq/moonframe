@@ -89,6 +89,7 @@ type Props = {
 	saved: { any }?,
 	opens: string?,
 	width: number?,
+	words: string?,
 	narrow: boolean?,
 	mac: boolean?,
 }
@@ -781,6 +782,7 @@ return component<<Props>> {
 		["opens"] = "what Simple opens with, as `saved-uis` has it",
 		["width"] = "what it all has to fill",
 		["start"] = "the place to open on; Recent, or Examples while there is no chat",
+		["words"] = "what to open on a search for",
 		["narrow"] = "no room for the places beside the list: they fold away behind a button",
 		["mac"] = "name the search's shortcut as a Mac does",
 	},
@@ -799,13 +801,13 @@ return component<<Props>> {
 
 	subscribe = { "simple/learn" },
 
-	init = function(previous: any)
+	init = function(previous: any, props: Props)
 		-- Each time it opens it starts from the top.
 		local kept = previous or {}
 		picked, gone = picks.new(), {}
-		return {
+		local state = {
 			place = nil,
-			query = "",
+			query = props.words or "",
 			seq = kept.seq or 0,
 			asked = kept.asked or 0,
 			eager = false,
@@ -815,6 +817,7 @@ return component<<Props>> {
 			rail = false,
 			unoffered = kept.unoffered == true,
 		} :: State
+		return state, if state.query ~= "" then search(state) else nil
 	end,
 
 	update = function(state: State, msg: any, props: Props)

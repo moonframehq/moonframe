@@ -1,7 +1,7 @@
 //! Where the guest's screen lies in a `ui.machine`'s box, and how pointer
 //! positions, wheel turns and keys become the guest's.
 
-use moonframe_core::MachineFit;
+use {super::command::MOST_NOTCHES, moonframe_core::MachineFit};
 
 /// A rectangle in the box's own units, from its top-left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,12 +93,19 @@ pub(crate) fn nearest_pixel(
 
 /// Pixels of scrolling that make one wheel notch.
 pub(crate) const NOTCH: f32 = 40.;
-/// The most notches one command turns, as `sheprd` takes them.
-const MOST_NOTCHES: i32 = 100;
+/// Lines GPUI gives for one notch of a wheel: three on Linux and Windows;
+/// macOS counts its own, about one for a slow turn.
+const NOTCH_LINES: f32 = if cfg!(target_os = "macos") {
+    1.
+} else {
+    3.
+};
+/// The height of a line of scrolling, so that a notch turned here is one
+/// notch in the guest.
+pub(crate) const LINE: f32 = NOTCH / NOTCH_LINES;
 
 /// Whole notches in `pixels` of scrolling, and what is left for the next
-/// turn; positive is down or right. A line-based wheel passes its lines as
-/// notches.
+/// turn; positive is down or right. A wheel's lines are [`LINE`] each.
 pub(crate) fn notches(pixels: f32) -> (i32, f32) {
     let whole = (pixels / NOTCH).trunc();
     let clamped = (whole as i32).clamp(-MOST_NOTCHES, MOST_NOTCHES);
@@ -266,6 +273,8 @@ mod tests {
     fn scrolling_turns_whole_notches_and_keeps_the_rest() {
         assert_eq!(notches(0.), (0, 0.));
         assert_eq!(notches(100.), (2, 20.));
+        assert_eq!(notches(LINE * NOTCH_LINES).0, 1);
+        assert_eq!(notches(-LINE * NOTCH_LINES).0, -1);
         assert_eq!(notches(-90.), (-2, -10.));
         assert_eq!(notches(1.0e6).0, 100);
         assert_eq!(notches(-1.0e6).0, -100);

@@ -114,6 +114,7 @@ an approval.
 | `Moonframe-<v>-x86_64-pc-windows-msvc-setup.exe` | Windows: per-user Inno Setup installer (no admin required) |
 | `Moonframe-<v>-x86_64-pc-windows-msvc.zip` | Windows: portable archive; run `moonframe.exe` from the unpacked folder |
 | `Moonframe-<v>.cdx.json`, `Moonframe-<v>-provider-*.cdx.json` | the SBOMs of the executable and of each prebuilt WASM provider |
+| `moonframe-schedulerd-<version>-<target>` | the [scheduler](scheduler.md#on-another-computer) alone, for Linux (static) and macOS on both processors: the app installs it on the user's other computers |
 | `SHA256SUMS` | the checksum of every file above |
 | `*.sigstore.json` | the Sigstore bundle of each file |
 

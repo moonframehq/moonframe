@@ -93,6 +93,7 @@ return component {
 				saved = service and service.saved,
 				opens = state.start,
 				width = width,
+				words = state.words,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}

@@ -8,6 +8,14 @@ pub(crate) fn window_state(titlebar: Titlebar, window: &Window, cx: &App) -> Win
     window_state_under(titlebar, Pixels::ZERO, window, cx)
 }
 
+/// The state of the main window that is `id` to the hub and the providers.
+pub(crate) fn main_state(id: u64, titlebar: Titlebar, window: &Window, cx: &App) -> WindowState {
+    WindowState {
+        id: Some(id),
+        ..window_state(titlebar, window, cx)
+    }
+}
+
 /// The same for a layout under a `bar` of the host's, that high, which is no
 /// part of the size the mod reads.
 pub(crate) fn window_state_under(
@@ -24,6 +32,7 @@ pub(crate) fn window_state_under(
         (titlebar, ..) => titlebar,
     };
     WindowState {
+        id: None,
         platform,
         titlebar,
         maximized: window.is_maximized(),
