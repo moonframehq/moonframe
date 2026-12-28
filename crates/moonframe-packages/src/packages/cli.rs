@@ -29,6 +29,8 @@ Commands:
                           one mod
   icon <DIR>              print the icon the Plugins window shows for the
                           plugin in DIR, for its entry in the reviewed list
+  test <DIR>...           run the tests in the tests/ folder of the plugin in
+                          each DIR, with no window
 
 NAME is a package's id, as `list` shows it, or its last part.
 
