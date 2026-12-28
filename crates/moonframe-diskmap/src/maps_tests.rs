@@ -203,6 +203,9 @@ fn measuring_again_keeps_the_map_until_it_is_done_or_stopped() {
     maps.receive(&host, MAP, ask("look", dir.path()));
     let before = measured(&mut maps, &host, &told, MAP);
     fs::write(films.join("new.mov"), vec![1; 300_000]).unwrap();
+    // As if some of it could not be read.
+    maps.open[0].map.scan_errors = 3;
+    maps.open[0].map.error_samples = vec!["films/locked".to_owned()];
     let again = Data::map([
         ("rescan", dir.path().to_str().unwrap().into()),
         ("focus", films.to_str().unwrap().into()),
@@ -217,6 +220,8 @@ fn measuring_again_keeps_the_map_until_it_is_done_or_stopped() {
     let stopped = told.lock().unwrap().last().unwrap().1["map"].clone();
     assert_eq!(stopped["state"], "ready");
     assert_eq!(stopped["freshness"], "cached");
+    assert_eq!(stopped["errors"], 3);
+    assert_eq!(stopped["error_samples"][0], "films/locked");
     assert_eq!(stopped["scanned_at"], before["scanned_at"]);
     assert_eq!(stopped["total"]["files"], 1);
 
@@ -224,6 +229,7 @@ fn measuring_again_keeps_the_map_until_it_is_done_or_stopped() {
     let after = measured(&mut maps, &host, &told, MAP);
     assert_eq!(after["focus"], films.to_str().unwrap());
     assert_eq!(after["total"]["files"], 2);
+    assert_eq!(after["errors"], 0);
 }
 
 #[test]

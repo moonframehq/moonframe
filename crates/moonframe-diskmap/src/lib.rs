@@ -371,10 +371,13 @@ impl Provider {
         }
         // Measuring the same folder again keeps what was known until it is done,
         // or for good when it is stopped.
-        let known = (self.tree.take(), self.scanned_at.take());
+        let known = (
+            self.tree.take(),
+            self.scanned_at.take(),
+            std::mem::take(&mut self.scan_errors),
+            std::mem::take(&mut self.error_samples),
+        );
         self.focus_later = None;
-        self.scan_errors = 0;
-        self.error_samples.clear();
         self.elapsed_ms = None;
         let Some(canonical) = validate_dir(&raw_path) else {
             self.requested_root = None;
@@ -389,7 +392,12 @@ impl Provider {
 
         self.error = None;
         if force_refresh && self.root.as_ref() == Some(&canonical) {
-            (self.tree, self.scanned_at) = known;
+            (
+                self.tree,
+                self.scanned_at,
+                self.scan_errors,
+                self.error_samples,
+            ) = known;
         }
         if !force_refresh || self.root.as_ref() != Some(&canonical) {
             self.requested_root = Some(raw_path);
