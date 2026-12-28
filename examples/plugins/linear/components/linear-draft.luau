@@ -28,6 +28,8 @@ return component {
 		end
 		local made = c.state.draft
 		local ready = string.match(made.title, "%S") ~= nil
+		-- What is typed after it was sent would be lost as it is created.
+		local sent = c.work.creating ~= nil and c.work.creating == made.id
 		local boxes: any = { wrap = true, align = "center", style = { gap = 5 } }
 		for _, field in { "state", "priority", "assignee", "labels", "project", "cycle", "estimate" } do
 			if (field ~= "cycle" or c.team.cycle) and #fields.options(c.team, field) > 1 then
@@ -38,18 +40,18 @@ return component {
 		return ui.column {
 			class = "linear-draft", shrink = false,
 			ui.input {
-				id = "linear-draft-title", class = "linear-draft-input", value = made.title, placeholder = "What needs doing?", focus = true,
+				id = "linear-draft-title", class = "linear-draft-input", value = made.title, placeholder = "What needs doing?", focus = true, disabled = sent,
 				change = "draft-title", submit = "create", keys = { escape = "discard" },
 			},
 			ui.input {
 				id = "linear-draft-text", class = "linear-draft-input", value = made.text, placeholder = "Add a description…",
-				multiline = true, rows = 2, max_rows = 8, change = "draft-text", submit = "create", keys = { escape = "discard" },
+				multiline = true, rows = 2, max_rows = 8, disabled = sent, change = "draft-text", submit = "create", keys = { escape = "discard" },
 			},
 			ui.row(boxes),
 			ui.row {
 				align = "center", gap = "small", justify = "end",
 				ui.button { "Cancel", small = true, variant = "ghost", msg = "discard" },
-				ui.button { if c.work.creating then "Creating…" else "Create", small = true, variant = "primary", disabled = not ready or c.work.creating == true, msg = "create" },
+				ui.button { if sent then "Creating…" else "Create", small = true, variant = "primary", disabled = not ready or c.work.creating ~= nil, msg = "create" },
 			},
 		}
 	end,

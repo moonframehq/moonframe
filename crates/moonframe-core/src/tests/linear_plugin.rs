@@ -243,6 +243,8 @@ fn a_change_shows_at_once_and_goes_back_when_refused() {
         json!({ "errors": [{ "message": "no", "extensions": { "userPresentableMessage": "You may not." } }] }),
     );
     assert!(words(&ws, PLUGIN).contains("APP-214 was not changed: You may not."));
+    // It is read anew, as only Linear knows how it stands.
+    assert_eq!(asked(&mut ws).len(), 1);
     click(
         &mut ws,
         json!({ "over": "s-doing", "phase": "drop", "carry": { "issue": "APP-214" } }),
@@ -258,6 +260,8 @@ fn a_picker_sets_a_field_or_clears_it() {
         click(&mut ws, json!({ "set": id }));
         let all = asked(&mut ws);
         assert_eq!(all.len(), 1, "{field}");
+        // The next of a field waits for the one before.
+        accept(&mut ws, &all[0]);
         all[0].variables["input"].clone()
     };
     assert_eq!(pick("assignee", "u2"), json!({ "assigneeId": "u2" }));
@@ -371,6 +375,146 @@ fn only_the_app_shown_changes_issues_and_no_other_mod_drives_it() {
     let (_user, mut ws) = loaded();
     let msg = json!({ "over": "s-done", "phase": "drop", "carry": { "issue": "APP-214" } });
     ws.send("window-1", PLUGIN, data(msg));
+    assert!(asked(&mut ws).is_empty());
+}
+
+fn refuse(ws: &mut Workspace, asked: &Asked) {
+    reply(ws, asked, json!({ "errors": [{ "message": "no" }] }));
+}
+
+fn accept(ws: &mut Workspace, asked: &Asked) {
+    let done = json!({ "issueUpdate": { "success": true } });
+    reply(ws, asked, json!({ "data": done }));
+}
+
+fn one(ws: &mut Workspace) -> Asked {
+    let mut all = asked(ws);
+    assert_eq!(all.len(), 1);
+    all.remove(0)
+}
+
+fn set(ws: &mut Workspace, field: &str, id: &str) {
+    click(ws, json!({ "pick": field, "of": "APP-226" }));
+    click(ws, json!({ "set": id }));
+}
+
+/// Two changes of one field: the second waits for the first, so a refusal of
+/// either leaves what Linear holds.
+#[test]
+fn changes_of_one_field_go_one_at_a_time() {
+    for (first, second, left) in [(false, true, "Theo"), (true, false, "Nadia")] {
+        let (_user, mut ws) = loaded();
+        set(&mut ws, "assignee", "u1");
+        let nadia = one(&mut ws);
+        set(&mut ws, "assignee", "u2");
+        assert!(asked(&mut ws).is_empty(), "it waits");
+        // Another field does not.
+        set(&mut ws, "priority", "2");
+        let priority = one(&mut ws);
+        accept(&mut ws, &priority);
+        let answer = |ws: &mut Workspace, one: &Asked, well| match well {
+            true => accept(ws, one),
+            false => refuse(ws, one),
+        };
+        answer(&mut ws, &nadia, first);
+        let theo = one(&mut ws);
+        assert_eq!(theo.variables["input"], json!({ "assigneeId": "u2" }));
+        answer(&mut ws, &theo, second);
+        let listed = call(&mut ws, "issues", json!({ "find": "226" })).unwrap();
+        assert!(listed.contains(&format!("assignee: {left}")), "{listed}");
+        // After a refusal it is read anew, as only Linear knows.
+        assert_eq!(one(&mut ws).variables, json!({ "id": "APP-226" }));
+    }
+}
+
+#[test]
+fn a_new_issues_answer_leaves_the_next_draft() {
+    let (_user, mut ws) = loaded();
+    let title =
+        |ws: &Workspace| state(ws, PLUGIN, "draft").and_then(|one| one.get("title").cloned());
+    click(&mut ws, "new".into());
+    click(&mut ws, json!({ "msg": "draft-title", "value": "First" }));
+    click(&mut ws, "create".into());
+    let first = one(&mut ws);
+    click(&mut ws, "new".into());
+    assert_eq!(title(&ws), Some("".into()), "the first is on its way");
+    click(&mut ws, json!({ "msg": "draft-title", "value": "Second" }));
+    let made = json!({ "issueCreate": { "success": true, "issue": { "identifier": "APP-227" } } });
+    reply(&mut ws, &first, json!({ "data": made }));
+    assert_eq!(title(&ws), Some("Second".into()));
+}
+
+/// The words of a description are the user's until Linear has them.
+#[test]
+fn a_refused_description_goes_back_to_the_editor() {
+    let (_user, mut ws) = loaded();
+    click(&mut ws, json!({ "open": "APP-214" }));
+    let read = one(&mut ws);
+    let mut node = issue("APP-214", "Sign-in loops", "s-doing", 1);
+    node["description"] = "Old words".into();
+    reply(&mut ws, &read, json!({ "data": { "issue": node } }));
+    let write = |ws: &mut Workspace, text: &str| {
+        click(ws, "write-text".into());
+        click(ws, json!({ "msg": "text", "value": text }));
+    };
+    let editing = |ws: &Workspace| words(ws, PLUGIN).contains("| Save");
+    write(&mut ws, "New words");
+    click(&mut ws, "save-text".into());
+    assert!(!editing(&ws));
+    let sent = one(&mut ws);
+    refuse(&mut ws, &sent);
+    assert!(editing(&ws));
+    asked(&mut ws);
+    click(&mut ws, "save-text".into());
+    assert_eq!(
+        one(&mut ws).variables["input"],
+        json!({ "description": "New words" })
+    );
+
+    // Those not saved yet wait while another issue is read.
+    write(&mut ws, "Newer words");
+    click(&mut ws, json!({ "open": "APP-226" }));
+    assert!(!editing(&ws));
+    click(&mut ws, json!({ "open": "APP-214" }));
+    assert!(editing(&ws));
+}
+
+/// A refresh gives new issues: what is known of the one open is of the same.
+#[test]
+fn a_refresh_keeps_one_copy_of_an_open_issue() {
+    let (_user, mut ws) = loaded();
+    click(&mut ws, json!({ "open": "APP-214" }));
+    let read = one(&mut ws);
+    let node = issue("APP-214", "Sign-in loops", "s-doing", 1);
+    reply(&mut ws, &read, json!({ "data": { "issue": node } }));
+    click(&mut ws, "close".into());
+    click(&mut ws, "refresh".into());
+    answer(&mut ws, &two());
+    click(
+        &mut ws,
+        json!({ "over": "s-done", "phase": "drop", "carry": { "issue": "APP-214" } }),
+    );
+    assert_eq!(asked(&mut ws).len(), 1);
+    // The agent is told of the detail, the list of the issue in it.
+    click(&mut ws, json!({ "open": "APP-214" }));
+    assert!(words(&ws, PLUGIN).contains("Done"));
+}
+
+/// The provider makes what is clicked in `linear#shown`, so another mod that
+/// draws the app has one of its own, which asks as that mod.
+#[test]
+fn another_mod_that_draws_the_app_does_not_get_its_name() {
+    let (_user, mut ws) = loaded();
+    let mount = crate::Instance {
+        of: crate::InstanceOf::Mod("linear".to_owned()),
+        id: "shown".to_owned(),
+        props: data(json!({ "shown": true })),
+    };
+    assert_eq!(mount.key("shell/app-chat#c"), PLUGIN);
+    assert_eq!(mount.key("evil"), "evil/linear#shown");
+    // Nor is a card of another's taken for one of its own.
+    let drop = json!({ "over": "s-done", "phase": "drop", "carry": { "issue": "APP-214" }, "from": "evil" });
+    click(&mut ws, drop);
     assert!(asked(&mut ws).is_empty());
 }
 

@@ -19,8 +19,11 @@ local LISTED = 100
 local function new(life: number): any
 	return {
 		-- Answers to an app that was closed since are not of this one.
-		life = life, run = 0, changes = 0, busy = 0, queue = {}, loading = false,
-		issues = {}, by = {}, next = {}, details = {}, was = {}, pending = {}, teams = nil, team = nil, me = nil,
+		life = life, run = 0, busy = 0, queue = {}, loading = false,
+		issues = {}, by = {}, next = {}, details = {}, teams = nil, team = nil, me = nil,
+		-- By issue: changes on their way, in line by field, those refused, and
+		-- descriptions Linear has not taken.
+		pending = {}, lines = {}, doubt = {}, unsaved = {},
 	}
 end
 
@@ -78,12 +81,23 @@ end
 
 -- Changes -----------------------------------------------------------------
 
+-- Changes of one field go one at a time, in the order they were made: what
+-- Linear holds, and what a refusal goes back to, is then never in doubt.
+local function send_next(work: any, line: any)
+	local one = line[1]
+	push(work, { step = "set", key = one.key, name = one.name }, api.UPDATE, { id = one.key, input = one.input })
+end
+
 local function update(work: any, issue: any, name: string, was: any, input: any)
-	work.changes += 1
-	work.was[work.changes] = { key = issue.key, name = name, value = was }
 	-- Until Linear has it, a list read meanwhile may still say what was.
 	work.pending[issue.key] = (work.pending[issue.key] or 0) + 1
-	push(work, { step = "set", key = issue.key, n = work.changes }, api.UPDATE, { id = issue.key, input = input })
+	local slot = `{issue.key} {name}`
+	local line = work.lines[slot] or {}
+	work.lines[slot] = line
+	table.insert(line, { key = issue.key, name = name, was = was, input = input })
+	if #line == 1 then
+		send_next(work, line)
+	end
 end
 
 -- Sets `field` of an issue to `id` here, and asks Linear for the same.
@@ -164,8 +178,8 @@ local function create(state: any, work: any)
 	for _, one in made.labels do
 		table.insert(labels, one.id)
 	end
-	work.creating = true
-	push(work, { step = "created" }, api.CREATE, {
+	work.creating = made.id
+	push(work, { step = "created", draft = made.id }, api.CREATE, {
 		input = {
 			teamId = work.team.id,
 			title = title,
@@ -446,6 +460,11 @@ local function found(state: any, work: any, step: any, data: any)
 	work.issues, work.by, work.loading = list, {}, false
 	for _, issue in list do
 		work.by[issue.key] = issue
+		-- One table for both, so a change shows in both.
+		local detail = work.details[issue.key]
+		if detail and detail.issue then
+			detail.issue = issue
+		end
 	end
 	for key in state.checked do
 		state.checked[key] = if work.by[key] then true else nil
@@ -456,29 +475,53 @@ local function found(state: any, work: any, step: any, data: any)
 	end
 end
 
--- Takes back what Linear refused, unless it was changed again since.
-local function revert(work: any, n: number)
-	local was = work.was[n]
-	if not was then
+-- Takes back what Linear refused, unless it was changed again since: that
+-- one then goes back to what this one would have.
+local function revert(state: any, work: any, one: any, later: any)
+	if later then
+		later.was = one.was
 		return
 	end
-	for later, one in work.was do
-		if later > n and one.key == was.key and one.name == was.name then
-			one.value = was.value
-			return
-		end
-	end
-	local detail = work.details[was.key]
-	if was.name == "text" then
+	local detail = work.details[one.key]
+	if one.name == "text" then
 		if detail then
-			detail.text = was.value
+			detail.text = one.was
+		end
+		-- The words are the user's: they wait in the editor.
+		work.unsaved[one.key] = one.input.description
+		if state.open == one.key and not work.writing then
+			work.writing = { key = one.key, text = one.input.description }
 		end
 		return
 	end
-	for _, issue in { work.by[was.key] or false, detail and detail.issue or false } :: { any } do
-		if issue then
-			issue[was.name] = was.value
-		end
+	local issue = issue_of(work, one.key)
+	if issue then
+		issue[one.name] = one.was
+	end
+end
+
+-- What came of a change; the next of that field goes.
+local function settled(state: any, work: any, step: any, wrong: string?)
+	local slot = `{step.key} {step.name}`
+	local line = work.lines[slot]
+	local one = table.remove(line, 1)
+	local left = (work.pending[step.key] or 1) - 1
+	work.pending[step.key] = if left > 0 then left else nil
+	if wrong then
+		revert(state, work, one, line[1])
+		work.said = { text = `{step.key} was not changed: {wrong}`, tone = "danger" }
+		work.doubt[step.key] = true
+	end
+	if #line > 0 then
+		send_next(work, line)
+	else
+		work.lines[slot] = nil
+	end
+	-- What changed is a line of its activity; and after a refusal only Linear
+	-- knows how the issue stands.
+	if left <= 0 and (state.open == step.key or work.doubt[step.key]) then
+		work.doubt[step.key] = nil
+		read(work, step.key)
 	end
 end
 
@@ -536,19 +579,10 @@ local function hear(state: any, work: any, msg: any): { any }
 			return { if detail.issue then answer(step.call, told_one(work, step.key)) else answer(step.call, nil, detail.problem) }
 		end
 	elseif name == "set" then
-		local left = (work.pending[step.key] or 1) - 1
-		work.pending[step.key] = if left > 0 then left else nil
 		if not wrong and not (data.issueUpdate and data.issueUpdate.success) then
 			wrong = "Linear refused"
 		end
-		if wrong then
-			revert(work, step.n)
-			work.said = { text = `{step.key} was not changed: {wrong}`, tone = "danger" }
-		elseif state.open == step.key and left <= 0 then
-			-- What changed is a line of its activity.
-			read(work, step.key)
-		end
-		work.was[step.n] = nil
+		settled(state, work, step, wrong)
 	elseif name == "created" then
 		work.creating = nil
 		local made = data and data.issueCreate and data.issueCreate.issue
@@ -556,7 +590,11 @@ local function hear(state: any, work: any, msg: any): { any }
 			work.said = { text = `The issue was not created: {wrong or "Linear refused"}`, tone = "danger" }
 			return {}
 		end
-		work.said, state.draft = { text = `Created {made.identifier}.`, key = made.identifier }, nil
+		work.said = { text = `Created {made.identifier}.`, key = made.identifier }
+		-- Another may be being written by now.
+		if state.draft and state.draft.id == step.draft then
+			state.draft = nil
+		end
 		begin(state, work)
 	elseif name == "said" then
 		if wrong or not (data.commentCreate and data.commentCreate.success) then

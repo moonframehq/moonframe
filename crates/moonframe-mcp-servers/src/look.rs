@@ -10,6 +10,7 @@ pub(crate) struct Look {
 }
 
 const LOOKS: &[Look] = &[
+    // keep-sorted start
     Look {
         preset: "linear",
         icon: "square-kanban",
@@ -22,6 +23,7 @@ const LOOKS: &[Look] = &[
         color: "#8b949e",
         about: "Search, read and write pages",
     },
+    // keep-sorted end
 ];
 
 pub(crate) fn look(preset: &str) -> Option<&'static Look> {

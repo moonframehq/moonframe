@@ -68,10 +68,22 @@ local function close_menus(state: State)
 	state.pick, state.menu, state.query, state.highlighted = nil, nil, "", nil
 end
 
+-- Leaves the open description, whose words wait until it is opened again.
+local function park()
+	local writing = work.writing
+	local detail = writing and work.details[writing.key]
+	if detail and writing.text ~= detail.text then
+		work.unsaved[writing.key] = writing.text
+	end
+	work.writing = nil
+end
+
 local function open(state: State, key: any)
 	close_menus(state)
-	work.writing = nil
+	park()
 	state.open, state.cursor = key, key
+	local unsaved = work.unsaved[key]
+	work.writing = if unsaved then { key = key, text = unsaved } else nil
 	worker.read(work, key)
 end
 
@@ -94,13 +106,18 @@ end
 local function start(state: State, column: string?)
 	if work.team then
 		close_menus(state)
+		park()
 		state.open = nil
 		local made = worker.draft(state, work, column)
 		made.column = made.state
-		-- What was being written stays, and goes where it was asked for.
-		if state.draft then
+		-- What was being written stays, and goes where it was asked for; what
+		-- is on its way to Linear is another.
+		if state.draft and state.draft.id ~= work.creating then
 			made.title, made.text = state.draft.title, state.draft.text
 		end
+		-- What Linear answers about one is not about the next.
+		state.drafts = (state.drafts or 0) + 1
+		made.id = state.drafts
 		state.draft = made
 	end
 end
@@ -110,7 +127,10 @@ local function set(state: State, id: string)
 	local pick = state.pick
 	if not pick or not work.team then
 		return
-	elseif pick.of == fields.NEW and state.draft then
+	elseif pick.of == fields.NEW then
+		if not state.draft or state.draft.id == work.creating then
+			return
+		end
 		fields.set(work.team, state.draft, pick.field, id)
 	elseif pick.of == fields.CHECKED then
 		worker.change_all(state, work, pick.field, id)
@@ -133,7 +153,8 @@ local function choose(state: State, id: string)
 	elseif menu == "scope" then
 		state.scope = id
 	elseif menu and menu ~= "team" then
-		state.filter[menu] = id
+		-- What is selected is what shows.
+		state.filter[menu], state.checked = id, {}
 	end
 end
 
@@ -156,7 +177,8 @@ local function clicked(state: State, msg: string)
 		if state.draft and not state.open then
 			state.draft = nil
 		end
-		state.open, work.writing = nil, nil
+		park()
+		state.open = nil
 		close_menus(state)
 	elseif msg == "discard" then
 		state.draft = nil
@@ -177,13 +199,15 @@ local function clicked(state: State, msg: string)
 	elseif msg == "heard" then
 		work.said = nil
 	elseif msg == "unfind" then
-		state.find = ""
+		state.find, state.checked = "", {}
 	elseif msg == "write-text" and state.open then
 		local detail = work.details[state.open]
 		work.writing = detail and detail.text and { key = state.open, text = detail.text }
-	elseif msg == "leave-text" then
+	elseif msg == "leave-text" and work.writing then
+		work.unsaved[work.writing.key] = nil
 		work.writing = nil
 	elseif msg == "save-text" and work.writing then
+		work.unsaved[work.writing.key] = nil
 		worker.describe(work, work.writing.key, work.writing.text)
 		work.writing = nil
 	elseif msg == "say" and state.open then
@@ -206,7 +230,7 @@ local function typed(state: State, name: string, value: string)
 	if name == "query" then
 		state.query, state.highlighted = value, nil
 	elseif name == "find" then
-		state.find = value
+		state.find, state.checked = value, {}
 	elseif name == "draft-title" and state.draft then
 		state.draft.title = value
 	elseif name == "draft-text" and state.draft then
@@ -240,7 +264,7 @@ local function told(state: State, msg: any): { any }
 	elseif msg.choose then
 		choose(state, msg.choose)
 	elseif msg.clear then
-		state.filter[msg.clear] = nil
+		state.filter[msg.clear], state.checked = nil, {}
 	elseif msg.view then
 		state.view = if msg.view == "board" then "board" else "list"
 		state.checked = {}
@@ -260,7 +284,9 @@ local function told(state: State, msg: any): { any }
 	elseif msg.title then
 		worker.rename(work, msg.title, msg.value or "")
 	elseif msg.over then
-		local issue = type(msg.carry) == "table" and worker.issue_of(work, msg.carry.issue)
+		-- Only a card of its own: another window may carry anything.
+		local own = msg.from == nil or msg.from == SHOWN
+		local issue = own and type(msg.carry) == "table" and worker.issue_of(work, msg.carry.issue)
 		if msg.phase == "over" then
 			state.over = if issue then msg.over else nil
 		else
@@ -345,7 +371,7 @@ return mod<<State>> {
 		local state: State = {
 			-- Answers to what was asked before are told apart by it.
 			life = (was.life or 0) + 1,
-			view = if was.view == "board" then "board" else "list",
+			drafts = was.drafts, view = if was.view == "board" then "board" else "list",
 			team = was.team, scope = was.scope or "all", filter = was.filter or {}, folded = was.folded or {},
 			open = was.open, draft = was.draft, comments = was.comments or {}, proposed = was.proposed or {},
 			checked = {}, more = {}, query = "", find = "", steps = 0, drawn = 0, heard = was.heard, account = nil,
