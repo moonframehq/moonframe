@@ -80,13 +80,13 @@ fn join(was: &Var, ours: &mut Var, theirs: &Var) {
     if ours.scope == was.scope {
         ours.scope = theirs.scope.clone();
     }
-    // A value goes with being plain here: one typed there since may be a
-    // secret, and every mod reads a plain one.
+    // A value and whether it is secret go together: every mod reads a plain
+    // one, so only who typed it may have made it so.
     if same_value(ours, was) && ours.secret == was.secret {
         ours.value = theirs.value.clone();
-    }
-    if ours.secret == was.secret {
         ours.secret = theirs.secret;
+    } else if theirs.secret && !was.secret {
+        ours.secret = true;
     }
     // Hosts are noted, confirmed and dismissed one at a time.
     if let (Some(was), Some(ours), Some(theirs)) = (&was.ssh, &mut ours.ssh, &theirs.ssh) {

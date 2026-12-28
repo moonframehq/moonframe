@@ -559,6 +559,22 @@ fn only_what_was_changed_here_is_put_over_the_others_change() {
         joined(var("old", false, Scope::Everywhere), theirs()),
         ("old".to_owned(), false, Scope::Everywhere)
     );
+    // Made plain there: a secret typed here is still one.
+    assert_eq!(
+        joined(
+            var("new", true, Scope::Everywhere),
+            var("old", false, Scope::Everywhere)
+        ),
+        ("new".to_owned(), true, Scope::Everywhere)
+    );
+    // Made secret there: what is typed here is one too.
+    let merged = merge(
+        &[var("old", false, Scope::Everywhere)],
+        vec![var("new", false, Scope::Everywhere)],
+        vec![var("old", true, Scope::Everywhere)],
+    );
+    assert_eq!(merged[0].value.expose_secret(), "new");
+    assert!(merged[0].secret);
 }
 
 #[test]
