@@ -413,6 +413,55 @@ fn nothing_is_fetched_or_heard_before_the_user_says_so() {
 }
 
 #[test]
+fn a_server_is_added_picked_kept_and_taken_off() {
+    let port = servers::tests::serve(|request, _| match request {
+        "GET /v1/models HTTP/1.1" => (200, br#"{"data":[{"id":"whisper-small"}]}"#.to_vec()),
+        _ => (404, Vec::new()),
+    });
+    let mut rig = Rig::new();
+    let address = format!("http://localhost:{port}/v1");
+    let add = json!({ "server": { "add": format!("localhost:{port}") } });
+    // Only from where the user picks.
+    rig.tell("a-window", add.clone());
+    assert_eq!(rig.state["finding"], false);
+    rig.tell("voice-settings", add);
+    assert_eq!(rig.state["finding"], true);
+    rig.until("found", |rig| rig.state["finding"] == false);
+    assert_eq!(
+        rig.state["servers"],
+        json!([
+            { "address": address, "hears": ["whisper-small"], "reads": [] }
+        ])
+    );
+    let engine = format!("{address} whisper-small");
+    rig.until("ready", |rig| {
+        let engines = rig.state["engines"].as_array().unwrap();
+        (engines.iter()).any(|one| one["name"] == engine.as_str() && one["ready"] == true)
+    });
+    let engines = rig.state["engines"].as_array().unwrap();
+    assert!((engines.iter()).any(|one| one["name"] == engine.as_str() && one["remote"] == false));
+    rig.tell("voice-settings", json!({ "use": { "listen": engine } }));
+    assert_eq!(rig.state["listen"], engine);
+    let kept = Choices::load(&rig.folder.path().join("voice.json"));
+    assert_eq!((kept.servers.len(), kept.listen), (1, Some(engine)));
+
+    rig.tell("voice-settings", json!({ "server": { "remove": address } }));
+    assert_eq!(rig.state["servers"], json!([]));
+    assert_eq!(rig.state["listen"], LOCAL);
+    rig.tell(
+        "voice-settings",
+        json!({ "server": { "add": "http://example.com" } }),
+    );
+    rig.until("refused", |rig| rig.state["finding"] == false);
+    assert!(
+        rig.state["server_error"]
+            .as_str()
+            .unwrap()
+            .contains("https")
+    );
+}
+
+#[test]
 fn what_is_picked_is_kept() {
     let mut rig = Rig::new();
     rig.tell(

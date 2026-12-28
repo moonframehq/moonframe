@@ -14,6 +14,7 @@ fn voice() -> Data {
         "engines": [], "voices": [], "listen": "local", "speak": "local", "language": "fr",
         "languages": [{ "id": "en", "name": "English" }, { "id": "fr", "name": "French" }],
         "speed": 1, "pause": 0.9, "interrupt": false, "sampling": false,
+        "servers": [], "finding": false,
         "models": { "state": "missing", "percent": 0, "size": 1100000000 } }"#;
     data(&serde_json::from_str(json).unwrap())
 }
@@ -300,4 +301,30 @@ fn files_stay_with_the_words_typed_beside_them() {
     let (kept, sent) = files(&ws);
     assert_ne!(sent, kept);
     assert_eq!(sent, serde_json::json!(["/tmp/a.png"]));
+}
+
+#[test]
+fn a_server_is_added_from_the_settings_page_and_listed_there() {
+    const PAGE: &str = "voice-settings";
+    let (_dir, mut ws) = talking();
+    let page = |ws: &mut Workspace| format!("{:?}", ws.slot(PAGE).unwrap().view().unwrap());
+    assert!(page(&mut ws).contains("Find on This Computer"));
+    ws.send(PAGE, PAGE, Data::map([("add", true.into())]));
+    let asked = sent(&mut ws);
+    assert!(asked.iter().all(|(_, msg)| msg.get("server").is_none()));
+    let typed = Data::map([("typed", "address".into()), ("value", "gpu:8000".into())]);
+    ws.send(PAGE, PAGE, typed);
+    ws.send(PAGE, PAGE, Data::map([("add", true.into())]));
+    let asked = sent(&mut ws);
+    let add = serde_json::json!({ "server": { "add": "gpu:8000" } });
+    assert_eq!(asked, [("voice".into(), add)]);
+
+    let mut now = json(&voice());
+    now["servers"] = serde_json::json!([
+        { "address": "http://gpu:8000/v1", "hears": ["voxtral-mini"], "reads": [] }
+    ]);
+    ws.set_host("voice", data(&now));
+    fine(&ws);
+    let shown = page(&mut ws);
+    assert!(shown.contains("Hears with voxtral-mini"), "{shown}");
 }

@@ -1,28 +1,33 @@
 //! The voices that read an answer aloud, as `[settings.voices]` names them:
 //! the ones on this computer (`local`), the system's own (`system`), a
 //! program of the user's (`command`: Piper, a script) or a service
-//! (`remote`: ElevenLabs, OpenAI, Gemini, Deepgram, OpenRouter, or a server
-//! with OpenAI's speech request). Each gives samples as they are ready.
+//! (`remote`: ElevenLabs, OpenAI, Gemini, Google Cloud, Deepgram, OpenRouter,
+//! or a server with OpenAI's speech request). The servers the user adds bring
+//! theirs too (see [`super::servers`]). Each gives samples as they are ready.
 
 use {
     super::local::Local,
     crate::{
         Cancel, cloud,
-        engine::{expand, key, resolve, variable},
+        engine::{check_program, expand, key, resolve, variable},
         run,
     },
     moonframe_providers::to_json,
     moonframe_voice_core::{
         ApiKey, LocalHttp, Wav, service_base,
-        tts::{SpeechAccount, SpeechAnswer, SpeechProvider},
+        tts::{SpeechAccount, SpeechAnswer, SpeechProvider, google},
     },
     serde_json::{Value, json},
-    std::{io::Write as _, sync::Arc, time::Duration},
+    std::{io::Write as _, path::PathBuf, sync::Arc, time::Duration},
     symphonia::core::{
         audio::SampleBuffer, codecs::DecoderOptions, errors::Error as Mp3Error,
         formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
     },
 };
+
+mod servers;
+
+pub(super) use servers::Coqui;
 
 /// How long a program may take over one piece of an answer.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -87,7 +92,26 @@ impl Voice {
                 ("local", Arc::new(OnThisComputer(Arc::clone(local))))
             },
             Some("system") => ("system", Arc::new(Program::system())),
-            Some("command") => ("command", Arc::new(Program::read(value)?)),
+            Some("command") => {
+                let program = Program::read(value)?;
+                choices = program.choices();
+                ("command", Arc::new(program))
+            },
+            Some("remote") if text("provider") == Some("google") => {
+                let key_env = text("key_env").filter(|name| variable(name));
+                let key_env = key_env.ok_or("needs a `key_env`: Google takes a key")?;
+                remote = true;
+                choices = google::voices()
+                    .into_iter()
+                    .map(|voice| (voice.voice_id, voice.name))
+                    .collect();
+                (
+                    "remote",
+                    Arc::new(servers::Google {
+                        key_env: key_env.to_owned(),
+                    }),
+                )
+            },
             Some("remote") => {
                 let service = Service::read(value)?;
                 remote = !service.on_this_computer();
@@ -209,8 +233,13 @@ fn sentences(text: &str) -> Vec<String> {
 }
 
 /// A program that writes a WAV file: `{text}` in its arguments is a file
-/// with the words, `{file}` the one to write, `{rate}` words a minute.
-struct Program(Vec<String>);
+/// with the words, `{file}` the one to write, `{rate}` words a minute and
+/// `{length}` how long each sound lasts, 1 being the voice's own. With a
+/// `voices` folder, `{voice}` is the `.onnx` file picked there.
+struct Program {
+    words: Vec<String>,
+    folder: Option<PathBuf>,
+}
 
 impl Program {
     fn system() -> Self {
@@ -229,7 +258,10 @@ impl Program {
         } else {
             &["espeak-ng", "-s", "{rate}", "-f", "{text}", "-w", "{file}"]
         };
-        Self(words.iter().map(|word| (*word).to_owned()).collect())
+        Self {
+            words: words.iter().map(|word| (*word).to_owned()).collect(),
+            folder: None,
+        }
     }
 
     fn read(value: &Value) -> Result<Self, String> {
@@ -245,19 +277,48 @@ impl Program {
                 return Err(format!("`command` must have `{needed}`"));
             }
         }
-        Ok(Self(words))
+        let folder = value.get("voices").and_then(Value::as_str).map(expand);
+        Ok(Self {
+            words,
+            folder: folder.map(PathBuf::from),
+        })
     }
 
     fn name(&self) -> &str {
-        self.0.first().map_or("", String::as_str)
+        self.words.first().map_or("", String::as_str)
+    }
+
+    /// The voices in its folder, by their files' names.
+    fn choices(&self) -> Vec<(String, String)> {
+        let Some(folder) = &self.folder else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = (std::fs::read_dir(folder).into_iter().flatten().flatten())
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                Some(name.strip_suffix(".onnx")?.to_owned())
+            })
+            .collect();
+        names.sort();
+        names.into_iter().map(|name| (name.clone(), name)).collect()
     }
 }
 
 impl Speak for Program {
     fn check(&self) -> Option<String> {
-        resolve(self.name())
-            .is_none()
-            .then(|| format!("Install `{}` to use this voice", self.name()))
+        if resolve(self.name()).is_none() {
+            return Some(format!("Install `{}` to use this voice", self.name()));
+        }
+        if let Some(folder) = &self.folder {
+            let none = self.choices().is_empty();
+            return none.then(|| {
+                format!(
+                    "Put a voice, its .onnx and .onnx.json files, in {}",
+                    folder.display()
+                )
+            });
+        }
+        check_program(self.name(), &self.words)
     }
 
     fn say(
@@ -280,10 +341,16 @@ impl Speak for Program {
             .and_then(|mut file| file.write_all(text.as_bytes()))
             .map_err(failed)?;
         let rate = format!("{:.0}", RATE * manner.speed);
-        let arguments = self.0.iter().skip(1).map(|word| {
+        let length = format!("{:.2}", 1.0 / manner.speed);
+        let voice = (self.folder.as_ref())
+            .map(|folder| folder.join(format!("{}.onnx", manner.voice)))
+            .unwrap_or_default();
+        let arguments = self.words.iter().skip(1).map(|word| {
             word.replace("{text}", &words.to_string_lossy())
                 .replace("{file}", &spoken.to_string_lossy())
                 .replace("{rate}", &rate)
+                .replace("{length}", &length)
+                .replace("{voice}", &voice.to_string_lossy())
         });
         run::run(self.name(), &program, arguments, cancel, TIMEOUT, &|_| {})?.ok(self.name())?;
         play_wav(&std::fs::read(&spoken).map_err(failed)?, sink)
@@ -291,9 +358,9 @@ impl Speak for Program {
 }
 
 /// A service's account, its key read from the environment for each piece.
-struct Service {
-    account: SpeechAccount,
-    key_env: Option<String>,
+pub(super) struct Service {
+    pub(super) account: SpeechAccount,
+    pub(super) key_env: Option<String>,
 }
 
 impl Service {
@@ -478,6 +545,27 @@ mod tests {
                 .contains("{text}")
         );
         assert!(Program::read(&json!({})).is_err());
+    }
+
+    #[test]
+    fn a_folder_of_voices_gives_the_ones_to_pick() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = || {
+            let value = json!({
+                "kind": "command",
+                "command": ["sh", "-m", "{voice}", "-i", "{text}", "-f", "{file}"],
+                "voices": dir.path(),
+            });
+            let local = Local::new(super::super::models::Models::new(dir.path().join("models")));
+            Voice::read("piper", &value, &local).unwrap()
+        };
+        assert!(read().speaker.check().unwrap().contains(".onnx.json"));
+        for file in ["b.onnx", "a.onnx", "a.onnx.json", "notes.txt"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        let ids: Vec<String> = read().choices.into_iter().map(|(id, _)| id).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(read().speaker.check(), None);
     }
 
     #[test]

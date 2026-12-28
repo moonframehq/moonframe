@@ -14,7 +14,7 @@ use {
     super::Cancel,
     crate::cloud::{self, CloudError},
     moonframe_voice_core::{
-        ApiKey, LocalHttp, service_base,
+        ApiKey, LocalHttp, loopback_host, service_base,
         stt::{TranscriptionAccount, TranscriptionOptions, TranscriptionProvider},
         valid_language, valid_model,
     },
@@ -97,6 +97,13 @@ impl Remote {
             key_env,
             prompt: text("prompt"),
         })
+    }
+
+    /// A server of the user's own on this machine keeps the voice here.
+    pub(super) fn on_this_computer(&self) -> bool {
+        (self.account.address.as_deref())
+            .and_then(|address| service_base(address, LocalHttp::Loopback))
+            .is_some_and(|base| base.host_str().is_some_and(loopback_host))
     }
 
     pub(super) fn check(&self) -> Option<String> {
