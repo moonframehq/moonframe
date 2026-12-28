@@ -120,7 +120,7 @@ fn test(folders: &Folders, dir: &Path) -> Result<Vec<Ran>, String> {
     for path in files {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
         let file = format!("{name}/tests/{file}");
-        let source = fs::read_to_string(&path).map_err(|error| format!("{file}: {error}"))?;
+        let source = read(&dir, &path).map_err(|error| format!("{file}: {error}"))?;
         let outcomes = plugin_tests::run(&file, &source, apps.clone())
             .map_err(|error| format!("{file}: {error}"))?;
         ran.extend(outcomes.into_iter().map(|outcome| Ran {
@@ -224,11 +224,21 @@ impl Bench for Apps {
             return Err(format!("`{path}` is not a path in the plugin's folder"));
         }
         let problem = |error: String| format!("{path}: {error}");
-        let text = fs::read_to_string(self.plugin.join(path))
-            .map_err(|error| problem(error.to_string()))?;
+        let text = read(&self.plugin, &self.plugin.join(path)).map_err(problem)?;
         let value = serde_json::from_str(&text).map_err(|error| problem(error.to_string()))?;
         moonframe_providers::from_json(&value).map_err(|error| problem(error.to_string()))
     }
+}
+
+/// The text of `path`, a file that is really in `plugin`, a canonical folder:
+/// a link out of it would have a stranger's tests read, and a failure print,
+/// a file of the user's.
+fn read(plugin: &Path, path: &Path) -> Result<String, String> {
+    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    if !path.starts_with(plugin) {
+        return Err("it is a link out of the plugin's folder".to_owned());
+    }
+    fs::read_to_string(path).map_err(|error| error.to_string())
 }
 
 /// The app `name` of the repository `plugin` is in, which keeps its apps in
@@ -327,5 +337,30 @@ mod tests {
                 .unwrap()
                 .contains("no app `nowhere`")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_out_of_the_plugin_is_not_read() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let plugin = dir.path().canonicalize().unwrap().join("clock");
+        fs::create_dir_all(plugin.join("tests")).unwrap();
+        fs::write(plugin.join("own.json"), "{}").unwrap();
+        for secret in ["secret.json", "secret.luau"] {
+            fs::write(dir.path().join(secret), "\"secret\"").unwrap();
+        }
+        symlink(dir.path(), plugin.join("out")).unwrap();
+        symlink("../secret.json", plugin.join("data.json")).unwrap();
+        symlink("own.json", plugin.join("same.json")).unwrap();
+        symlink("../../secret.luau", plugin.join("tests/a.luau")).unwrap();
+        for path in ["data.json", "out/secret.json", "tests/a.luau"] {
+            let problem = read(&plugin, &plugin.join(path)).unwrap_err();
+            assert!(problem.contains("link out"), "{path}: {problem}");
+        }
+        for path in ["own.json", "same.json"] {
+            assert_eq!(read(&plugin, &plugin.join(path)).unwrap(), "{}");
+        }
     }
 }
