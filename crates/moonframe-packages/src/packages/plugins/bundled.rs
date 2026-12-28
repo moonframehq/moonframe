@@ -694,6 +694,7 @@ access = "Web requests to Open-Meteo"
             "Focus Timer",
             "Memories",
             "Notes",
+            "Report Issue",
             "Simple Threads",
             "Usage",
             "VMs",
