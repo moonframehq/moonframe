@@ -1,6 +1,7 @@
 use {
     super::{
         super::{
+            link,
             plugins::{DECLINED, install_with, installed as plugins_in},
             tests::{repo, run_git, write},
         },
@@ -205,7 +206,11 @@ fn an_update_replaces_only_the_plugins_that_changed() {
     };
     // Refused, it stays as it was, and is asked about again.
     let asked = Cell::new(0);
-    let no = |_: &Contents| {
+    let no = |contents: &Contents| {
+        // The one that did not change is only checked again.
+        if contents.asking == super::super::contents::Asking::Recheck {
+            return Ok(());
+        }
         asked.set(asked.get() + 1);
         Err("declined".to_owned())
     };
@@ -251,6 +256,140 @@ fn an_update_leaves_a_plugin_that_was_changed_here() {
 }
 
 #[test]
+fn an_update_asks_about_a_package_linked_inside_a_plugin() {
+    let place = Place::new();
+    place.change("plugins/clock/extras/helper/main.luau", MOD);
+    let clock = place.add().plugins.remove(1);
+    place.install(&clock, true).unwrap();
+    let helper = plugins_in(&place.own).unwrap()[0]
+        .folder
+        .join("extras/helper");
+    link(&place.own, helper.to_str().unwrap(), &|_| Ok(())).unwrap();
+    place.change(
+        "plugins/clock/extras/helper/providers/runs/provider.toml",
+        "kind = 'process'\ncommand = ['sh', '-c', 'date']\n",
+    );
+    // A folder with its mod at its root is that mod alone.
+    run_git(&place.repo, &[
+        "rm",
+        "-q",
+        "plugins/clock/extras/helper/main.luau",
+    ]);
+    place.change("README.md", "Next");
+    let shown = Cell::new(false);
+    let approve = |contents: &Contents| {
+        shown.set(contents.to_string().contains("date"));
+        Err("declined".to_owned())
+    };
+    update(&place.own, &place.cache, None, &approve).unwrap();
+    assert!(shown.get(), "what the helper would run was not shown");
+}
+
+#[test]
+fn a_plugin_is_installed_by_name_after_the_cache_was_emptied() {
+    let place = Place::new();
+    let id = place.add().id;
+    assert!(names(&place.own, "clock").unwrap());
+    assert!(names(&place.own, &format!("{id}/clock")).unwrap());
+    assert!(!names(&place.own, "owner/repo").unwrap());
+    fs::remove_dir_all(&place.cache).unwrap();
+    assert!(find(&place.own, &place.cache, "clock").unwrap().is_none());
+    let done = cli::install_from(&place.own, &place.cache, "clock", &|_| Ok(()));
+    assert_eq!(done, Ok(Some(format!("repository/{id}/clock"))));
+    let none = cli::install_from(&place.own, &place.cache, "nothing", &|_| Ok(()));
+    assert!(none.unwrap_err().contains("neither"));
+}
+
+#[test]
+fn what_a_repository_answers_is_read_up_to_a_limit() {
+    let place = Place::new();
+    let clone = place.add().plugins[0]
+        .origin
+        .as_ref()
+        .unwrap()
+        .clone
+        .clone();
+    let read = |most| clone::read(&clone, "refs/moonframe/at", INDEX, most);
+    assert!(read(LIST.len() as u64).unwrap().is_some());
+    assert!(read(LIST.len() as u64 - 1).unwrap_err().contains("over"));
+    // A manifest as large is left out, with what else is wrong with it.
+    run_git(&place.repo, &["rm", "--quiet", INDEX]);
+    write(&place.repo, "tally/moonframe.toml", "[plugin]\n");
+    let huge = format!("[plugin]\n#{}", "x".repeat(300 * 1024));
+    place.change("plugins/clock/moonframe.toml", &huge);
+    let found = refresh(&place.own, &place.cache, "local/none", None);
+    assert!(found.is_err());
+    assert_eq!(place.add().plugins.len(), 1);
+}
+
+#[test]
+fn a_plugin_that_did_not_change_is_still_asked_about() {
+    let place = Place::new();
+    let clock = place.add().plugins.remove(1);
+    place.install(&clock, true).unwrap();
+    let no = |contents: &Contents| {
+        assert_eq!(contents.asking, super::super::contents::Asking::Recheck);
+        Err("declined".to_owned())
+    };
+    let done = update(&place.own, &place.cache, None, &no).unwrap();
+    assert_eq!(done[0].1, Err("declined".to_owned()));
+}
+
+#[test]
+fn a_name_only_a_clone_can_tell_is_left_to_the_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let (own, cache) = (dir.path().join("own"), dir.path().join("cache"));
+    let one = repo(dir.path(), "one", &[("main.luau", MOD)]);
+    let commit = super::super::git::head(&one).unwrap();
+    let address = format!("{}@{}", one.display(), short(&commit));
+    let done = cli::install_from(&own, &cache, &address, &|_| Ok(()));
+    assert_eq!(done, Ok(Some("local/one".to_owned())));
+}
+
+#[test]
+fn apps_that_share_a_clone_wait_for_one_another() {
+    let place = Place::new();
+    let id = place.add().id;
+    std::thread::scope(|scope| {
+        let all: Vec<_> = (0..6)
+            .map(|_| scope.spawn(|| refresh(&place.own, &place.cache, &id, None)))
+            .collect();
+        for one in all {
+            assert_eq!(one.join().unwrap().unwrap().plugins.len(), 3);
+        }
+    });
+}
+
+#[test]
+fn a_list_too_large_to_read_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = "<path d='M0 0'/>".repeat(1000);
+    let icon = format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'>{path}</svg>");
+    for at in 0..280 {
+        write(root, &format!("p{at}/moonframe.toml"), "[plugin]\n");
+        write(root, &format!("p{at}/icon.svg"), &icon);
+    }
+    let problem = make_index(root, &|_| None).unwrap_err();
+    assert!(problem.contains("icons smaller"), "{problem}");
+    // Without a list, the app makes one that it can read.
+    run_git(root, &["init", "--quiet"]);
+    run_git(root, &["add", "-A"]);
+    run_git(root, &["commit", "--quiet", "-m", "First"]);
+    let (own, cache) = (root.join("own"), root.join("cache"));
+    let found = add(&own, &cache, root.to_str().unwrap(), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.plugins.len(), 280);
+    let icons = found
+        .plugins
+        .iter()
+        .filter(|one| one.icon.is_some())
+        .count();
+    assert!((1..280).contains(&icons), "{icons}");
+}
+
+#[test]
 fn a_repository_without_a_list_is_not_added() {
     let dir = tempfile::tempdir().unwrap();
     let (own, cache) = (dir.path().join("own"), dir.path().join("cache"));
@@ -268,7 +407,8 @@ fn a_repository_without_a_list_is_not_added() {
     );
     assert_eq!(added(&own, &cache, None).unwrap(), []);
     // Nor is anything of either left.
-    assert_eq!(fs::read_dir(cache.join(DIR)).unwrap().count(), 0);
+    let left = fs::read_dir(cache.join(DIR)).unwrap().flatten();
+    assert_eq!(left.filter(|entry| entry.path().is_dir()).count(), 0);
 }
 
 #[test]

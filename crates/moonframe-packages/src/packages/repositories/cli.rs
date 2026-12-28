@@ -3,7 +3,7 @@
 use {
     super::{
         super::{Approve, Contents, printable},
-        Repository, add, added, find, install_approved, refresh, remove,
+        Repository, add, added, find, install_approved, names, refresh, remove,
     },
     std::path::Path,
 };
@@ -16,8 +16,32 @@ pub(in super::super) fn install(
     source: &str,
     approve: Approve,
 ) -> Result<Option<String>, String> {
-    let cache = crate::paths::cache();
-    if let Some(listing) = find(own, &cache, source)?
+    install_from(own, &crate::paths::cache(), source, approve)
+}
+
+pub(super) fn install_from(
+    own: &Path,
+    cache: &Path,
+    source: &str,
+    approve: Approve,
+) -> Result<Option<String>, String> {
+    let mut found = find(own, cache, source)?;
+    if found.is_none() && names(own, source)? {
+        // It may be new there, or the cache was emptied.
+        for repository in added(own, cache, None)? {
+            if let Err(problem) = refresh(own, cache, &repository.id, None) {
+                eprintln!("{}: not fetched again: {problem}", repository.id);
+            }
+        }
+        found = find(own, cache, source)?;
+        if found.is_none() {
+            return Err(format!(
+                "`{}` is neither a plugin of a repository that is added nor the address of one",
+                printable(source)
+            ));
+        }
+    }
+    if let Some(listing) = found
         && let Some(origin) = &listing.origin
     {
         let id = listing.id();
@@ -25,7 +49,7 @@ pub(in super::super) fn install(
         return Ok(Some(said(id, &contents)));
     }
     println!("Fetching {source}…");
-    let Some(repository) = add(own, &cache, source, None)? else {
+    let Some(repository) = add(own, cache, source, None)? else {
         let (id, contents) = super::super::install(own, source, approve)?;
         return Ok(Some(said(id, &contents)));
     };

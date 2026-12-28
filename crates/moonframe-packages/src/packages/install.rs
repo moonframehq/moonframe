@@ -236,7 +236,12 @@ pub(crate) fn update(
 
 /// Asks about the capabilities of the package at `folder` that are not
 /// answered about the reach they have now; never about its code.
-fn recheck(folder: &Path, name: &str, bundled: bool, approve: Approve) -> Result<(), String> {
+pub(super) fn recheck(
+    folder: &Path,
+    name: &str,
+    bundled: bool,
+    approve: Approve,
+) -> Result<(), String> {
     let mut contents = if bundled {
         Contents::read_bundled(folder, name)?
     } else {

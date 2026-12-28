@@ -6,7 +6,7 @@ use {
     super::{
         super::{App, manifest},
         MANIFEST, clone,
-        index::{DEEPEST, Entry, Index, MARKS, valid_folder},
+        index::{DEEPEST, Entry, Index, LARGEST as LARGEST_LIST, MARKS, valid_folder},
     },
     std::{
         collections::BTreeMap,
@@ -16,6 +16,8 @@ use {
 };
 
 const ICONS: &[&str] = &["icon.svg", "icon.png"];
+/// The most a manifest may hold, in bytes.
+const LARGEST: u64 = 256 * 1024;
 /// The most plugins looked at.
 const MOST: usize = 500;
 
@@ -47,9 +49,17 @@ pub(super) fn list(clone: &Path, commit: &str) -> Result<Option<String>, String>
     get("icons", &plugins, &|file| ICONS.contains(&file))?;
 
     let mut index = Index::default();
+    // What icons may take, so that the list stays small enough to read.
+    let mut room = LARGEST_LIST / 2;
     for folder in plugins.keys() {
         let entry = Entry::at(folder).and_then(|mut entry| {
             entry.describe(&own(folder), &|_| None)?;
+            // As written, with its quotes escaped.
+            let size = serde_json::to_string(&entry.icon).map_or(0, |icon| icon.len());
+            match room.checked_sub(size) {
+                Some(left) => room = left,
+                None => entry.icon = None,
+            }
             Ok(entry)
         });
         match entry {
@@ -98,6 +108,10 @@ fn fetch(
 
 /// Whether the manifest in `own` is a plugin's, not an app's.
 fn is_plugin(own: &Path) -> Result<bool, String> {
+    let size = fs::metadata(own.join(MANIFEST)).map_err(|error| error.to_string())?;
+    if size.len() > LARGEST {
+        return Err(format!("{MANIFEST} is over {} KB", LARGEST / 1024));
+    }
     Ok(App::read(own)?.is_none() && manifest::plugin(own)?.is_some())
 }
 

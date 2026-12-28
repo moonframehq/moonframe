@@ -4,9 +4,9 @@ use {
     super::printable,
     std::{
         ffi::OsStr,
-        io::{self, Seek as _, Write as _},
+        io::{self, Read as _, Seek as _, Write as _},
         path::Path,
-        process::{Command, Output},
+        process::{Command, Output, Stdio},
     },
 };
 
@@ -38,6 +38,45 @@ pub(super) fn git_fed(dir: &Path, args: &[&str], input: &str) -> Result<String, 
     file.rewind().map_err(failed)?;
     let output = command(dir, args).stdin(file).output().map_err(failed)?;
     answer(args, &output)
+}
+
+/// [`git`], for what a repository decides the size of: over `most` bytes of
+/// it are an error, with no more than those ever held.
+pub(super) fn git_within(dir: &Path, args: &[&str], most: u64) -> Result<String, String> {
+    let failed = |error: io::Error| format!("cannot run git: {error}");
+    // A file, as a pipe nobody reads could fill and stop git.
+    let mut said = tempfile::tempfile().map_err(failed)?;
+    let mut child = command(dir, args)
+        .stdout(Stdio::piped())
+        .stderr(said.try_clone().map_err(failed)?)
+        .spawn()
+        .map_err(failed)?;
+    let mut stdout = Vec::new();
+    let read = match child.stdout.take() {
+        Some(pipe) => pipe.take(most + 1).read_to_end(&mut stdout),
+        None => Ok(0),
+    };
+    let over = stdout.len() as u64 > most;
+    if over || read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(failed)?;
+    read.map_err(failed)?;
+    if over {
+        return Err(format!(
+            "git {}: the repository answers with over {} MB",
+            args[0],
+            most / 1024 / 1024
+        ));
+    }
+    let mut stderr = Vec::new();
+    said.rewind().map_err(failed)?;
+    said.read_to_end(&mut stderr).map_err(failed)?;
+    answer(args, &Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn command(dir: &Path, args: &[&str]) -> Command {

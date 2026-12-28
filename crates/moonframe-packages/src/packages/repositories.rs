@@ -15,7 +15,7 @@ use {
     super::{
         Approve, Contents, List, MANIFEST, Updated,
         git::short,
-        install::put,
+        install::{put, recheck},
         plugins::{self, Listing, Meets, alone},
         save,
         source::{Source, package_name},
@@ -185,6 +185,19 @@ impl Remote {
     }
 }
 
+/// Holds the clone in `kept` alone, against every app that shares it, until
+/// dropped.
+fn hold(kept: &Path) -> Result<fs::File, String> {
+    let path = kept.with_extension("lock");
+    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(failed)?;
+    }
+    let file = fs::File::create(&path).map_err(failed)?;
+    file.lock().map_err(failed)?;
+    Ok(file)
+}
+
 /// What a repository listed when it was last fetched: the commit, then its
 /// list as it is there. One file, so they are always of one another.
 struct Snapshot {
@@ -251,7 +264,8 @@ impl Snapshot {
 }
 
 /// Fetches what `remote` holds now, and keeps its list, or one made of its
-/// folders; `None` if no plugin is in them. A list that can't be read leaves the one before.
+/// folders; `None` if no plugin is in them. Call it with the clone held
+/// ([`hold`]). A list that can't be read leaves the one before.
 fn fetch(remote: &Remote, kept: &Path) -> Result<Option<Snapshot>, String> {
     fs::create_dir_all(kept).map_err(|error| format!("{}: {error}", kept.display()))?;
     let clone = clone::path(kept);
@@ -260,7 +274,7 @@ fn fetch(remote: &Remote, kept: &Path) -> Result<Option<Snapshot>, String> {
     let index = match same {
         Some(before) => before.index,
         None => {
-            let index = match clone::read(&clone, &commit, index::FILE)? {
+            let index = match clone::read(&clone, &commit, index::FILE, index::LARGEST as u64)? {
                 Some(index) => Some(index),
                 None => discover::list(&clone, &commit)?,
             };
@@ -310,6 +324,7 @@ pub fn add(
         return Err(taken());
     }
     let kept = remote.kept(cache);
+    let held = hold(&kept)?;
     let was = kept.exists();
     let snapshot = match fetch(&remote, &kept) {
         Ok(Some(snapshot)) => snapshot,
@@ -317,9 +332,16 @@ pub fn add(
             if !was {
                 let _ = fs::remove_dir_all(&kept);
             }
-            return none.map(|_| None);
+            return match none {
+                // Only a clone can tell what some name, such as the first
+                // digits of a commit: a plugin's is made next, and says why
+                // if it can't be found.
+                Err(_) if remote.reference.is_some() => Ok(None),
+                none => none.map(|_| None),
+            };
         },
     };
+    drop(held);
     let repository = snapshot.repository(&source.id, &remote, &kept, app)?;
     alone(own, || {
         let mut added = Added::read(own)?;
@@ -363,6 +385,7 @@ pub fn refresh(
     let added = Added::read(own)?;
     let remote = added.remote(id)?;
     let kept = remote.kept(cache);
+    let _held = hold(&kept)?;
     fetch(remote, &kept)?
         .ok_or_else(|| format!("{id} holds no plugins any more"))?
         .repository(id, remote, &kept, app)
@@ -403,6 +426,17 @@ pub(super) fn find(own: &Path, cache: &Path, query: &str) -> Result<Option<Listi
                 .join(" or ")
         )),
     }
+}
+
+/// Whether `query` can only mean a plugin of a repository added in `own`, not
+/// the address of a package.
+pub(super) fn names(own: &Path, query: &str) -> Result<bool, String> {
+    let inside = |id: &String| {
+        let rest = query.strip_prefix(PREFIX).unwrap_or(query);
+        rest.strip_prefix(id.as_str())
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    Ok(Source::parse(query).is_err() || Added::read(own)?.repository.keys().any(inside))
 }
 
 /// Installs the plugin at `origin` in `own` as `id`. Nobody reviewed it, so
@@ -522,7 +556,8 @@ pub(crate) fn update(
                     let folder = list.package[&id].folder(own, &id);
                     let version = added.installed.get(&id);
                     alone(own, || {
-                        update_one(own, &id, &folder, repository, version, approve)
+                        let links = list.links_inside(&folder);
+                        update_one(own, &id, &folder, repository, version, &links, approve)
                     })
                 },
                 Err(problem) => Err(problem.clone()),
@@ -538,6 +573,7 @@ fn update_one(
     folder: &Path,
     repository: &Repository,
     version: Option<&Version>,
+    links: &[PathBuf],
     approve: Approve,
 ) -> Result<Updated, String> {
     let listing = repository.plugins.iter().find(|one| one.id() == id);
@@ -546,6 +582,8 @@ fn update_one(
         .ok_or_else(|| format!("{} no longer lists it", repository.id))?;
     if version.is_some_and(|version| Ok(&version.tree) == origin.tree().as_ref()) && folder.is_dir()
     {
+        // What it may do is still asked about where that is unanswered.
+        recheck(folder, package_name(id), false, approve)?;
         return Ok(Updated::Current(short(&origin.commit)));
     }
     // What the user, or an agent, changed there is not ours to replace.
@@ -576,6 +614,8 @@ fn update_one(
     let swapped = (|| {
         let version = origin.fetch(&incoming)?;
         let mut contents = Contents::read(&incoming, package_name(id))?;
+        // Linked from inside it, they run as packages of their own.
+        contents.add_links(&incoming, links)?;
         contents.placed(folder);
         if contents.app.is_some() {
             return Err("it is now a whole app, not a plugin".to_owned());

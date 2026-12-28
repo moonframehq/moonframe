@@ -33,7 +33,7 @@ use {
 
 pub const FILE: &str = "moonframe-plugins.json";
 /// The most it may hold, in bytes, icons and all.
-const LARGEST: usize = 4 * 1024 * 1024;
+pub(super) const LARGEST: usize = 4 * 1024 * 1024;
 /// The most characters of the repository's name.
 const NAME: usize = 40;
 /// How many folders deep a plugin may be.
@@ -222,7 +222,17 @@ pub fn make(root: &Path, draw: &dyn Fn(&Path) -> Option<Value>) -> Result<String
         entry.describe(&root.join(&entry.folder), draw)?;
         index.push(entry)?;
     }
-    index.written()
+    if index.plugins.len() > MOST {
+        return Err(format!(
+            "over {MOST} plugins: the app shows no more of one repository"
+        ));
+    }
+    let written = index.written()?;
+    // As the app would refuse it.
+    parse(&written).map_err(|problem| {
+        format!("{problem}; make the plugins' icons smaller, or leave some out")
+    })?;
+    Ok(written)
 }
 
 impl Entry {

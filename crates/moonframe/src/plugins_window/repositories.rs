@@ -155,6 +155,11 @@ impl PluginsWindow {
                 shown.fetching = false;
                 match fetched {
                     Ok((repository, pictures)) => {
+                        // A picture that is no longer there goes too.
+                        for before in &shown.repository.plugins {
+                            let id = before.id().to_lowercase();
+                            this.pictures.repositories.remove(&id);
+                        }
                         shown.repository = repository;
                         this.pictures.repositories.extend(pictures);
                         this.draw_pictures(cx);

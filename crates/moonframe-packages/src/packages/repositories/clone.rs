@@ -2,7 +2,7 @@
 //! which git fetches as they are read.
 
 use {
-    super::super::git::{git, git_fed, git_with},
+    super::super::git::{git, git_fed, git_with, git_within},
     std::{
         ffi::OsStr,
         fs,
@@ -12,6 +12,9 @@ use {
 
 /// What was fetched last.
 const AT: &str = "refs/moonframe/at";
+/// The most bytes read of the names of a repository's files: some hundred
+/// thousands of them.
+const NAMES: u64 = 64 * 1024 * 1024;
 
 pub(super) fn path(kept: &Path) -> PathBuf {
     kept.join("repository.git")
@@ -30,7 +33,12 @@ pub(super) fn fetch(clone: &Path, url: &str, reference: Option<&str>) -> Result<
     git_with(
         clone,
         // It may run unasked: no window for a passphrase.
-        &[("SSH_ASKPASS_REQUIRE", OsStr::new("never"))],
+        &[
+            ("SSH_ASKPASS_REQUIRE", OsStr::new("never")),
+            // Nor is a host that stopped answering waited for.
+            ("GIT_HTTP_LOW_SPEED_LIMIT", OsStr::new("1000")),
+            ("GIT_HTTP_LOW_SPEED_TIME", OsStr::new("30")),
+        ],
         &[
             "fetch",
             "--quiet",
@@ -49,13 +57,20 @@ pub(super) fn fetch(clone: &Path, url: &str, reference: Option<&str>) -> Result<
     ])
 }
 
-/// The text of `file`, at the root of `commit`, if it is there.
-pub(super) fn read(clone: &Path, commit: &str, file: &str) -> Result<Option<String>, String> {
+/// The text of `file`, at the root of `commit`, if it is there; an error if
+/// it is over `most` bytes.
+pub(super) fn read(
+    clone: &Path,
+    commit: &str,
+    file: &str,
+    most: u64,
+) -> Result<Option<String>, String> {
     // Asked of what is here first, as looking for a missing one is not free.
     if git(clone, &["ls-tree", "--name-only", commit, "--", file])?.is_empty() {
         return Ok(None);
     }
-    git(clone, &["cat-file", "blob", &format!("{commit}:{file}")]).map(Some)
+    let file = format!("{commit}:{file}");
+    git_within(clone, &["cat-file", "blob", &file], most).map(Some)
 }
 
 /// Git's name for what `folder` holds at `commit`.
@@ -71,7 +86,8 @@ pub(super) fn tree(clone: &Path, commit: &str, folder: &str) -> Result<String, S
 /// The files of `commit` by path, each with git's name for what it holds.
 /// Links and submodules are none.
 pub(super) fn files(clone: &Path, commit: &str) -> Result<Vec<(String, String)>, String> {
-    let listed = git(clone, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
+    let args = ["ls-tree", "-r", "-z", "--full-tree", commit];
+    let listed = git_within(clone, &args, NAMES)?;
     Ok((listed.split('\0'))
         .filter_map(|line| {
             let (what, path) = line.split_once('\t')?;
