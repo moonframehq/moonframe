@@ -8,13 +8,14 @@
 //! asked about every one that changed since and reaches outside the app.
 
 use {
-    super::{WAIT, confirmed, may_act, unasked},
+    super::{ANSWERS, WAIT, answered, dialog::Question, may_act, unasked},
     crate::{
         app::{Chosen, Which, Windows, plugins::Agreed},
         packages::{
             UNASKED_FILE,
             plugins::{
-                self, Loaded, Managed, Print, Rival, Source, Stamp, managed, package_asks, pick,
+                self, Ask, Loaded, Managed, Print, Rival, Source, Stamp, managed, package_asks,
+                pick,
             },
         },
         paths::Folders,
@@ -35,8 +36,9 @@ pub(super) const NAME: &str = "app:plugins";
 const LOADS: Duration = Duration::from_secs(60);
 /// How long its providers have to say how they do.
 const STARTS: Duration = Duration::from_secs(5);
-/// Most characters of what a plugin asks that a question shows.
-const MAX_ASKS: usize = 450;
+/// Most characters of what a plugin asks that a question shows: more than
+/// that nobody reads.
+const MAX_ASKS: usize = 4000;
 
 /// How often files touched while they are read are read again.
 const MAX_TRIES: usize = 5;
@@ -114,7 +116,7 @@ struct Named {
     stamp: Stamp,
     /// What it asks to do; an error for one that can't be read, which can
     /// still be turned off.
-    asks: Result<Vec<String>, String>,
+    asks: Result<Vec<Ask>, String>,
     /// The app's plugins that start on.
     starts_on: Vec<PathBuf>,
     /// Those on that do the same job.
@@ -171,10 +173,13 @@ impl Named {
 }
 
 /// What a question says of changes to the package `title`, which `asks` that.
-fn changes(title: &str, asks: Result<Vec<String>, String>) -> Vec<String> {
+fn changes(title: &str, asks: Result<Vec<Ask>, String>) -> Vec<String> {
     let title = crate::packages::printable(title);
     // One that can't be read says nothing of what it does.
-    let asks = asks.unwrap_or_else(|_| vec!["what it does can't be read".to_owned()]);
+    let asks = asks.map_or_else(
+        |_| vec!["what it does can't be read".to_owned()],
+        |asks| asks.into_iter().map(|ask| ask.what).collect(),
+    );
     let colon = if asks.is_empty() {
         ""
     } else {
@@ -412,17 +417,17 @@ fn turn_on(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result
     let asks = named.asks.as_ref().map_err(String::clone)?;
     let rivals = named.rivals.as_ref().map_err(String::clone)?;
     // Agents would be given both, and neither knows what the other keeps.
-    let beside = rivals.iter().map(|rival| {
-        let job = &rival.job;
-        format!(
-            "run beside “{}”, which does the same job: {job}",
-            rival.title
-        )
+    let beside = rivals.iter().map(|rival| Ask {
+        title: "Run beside another like it",
+        icon: "layers",
+        what: format!(
+            "“{}” is on and does the same job: {}.",
+            rival.title, rival.job
+        ),
     });
-    let beside: Vec<String> = beside.collect();
-    let question = format!("Turn on the plugin “{title}”?");
-    let all = [&asks[..], &beside[..], &others.lines[..]].concat();
-    confirmed(windows, reach.window, &question, &about(&all)?, None)?;
+    let all = asks.iter().cloned().chain(beside).collect();
+    let question = Question::new("Turn on", "Turn On", plugin, all, &others.lines);
+    agreed_to(windows, reach, question)?;
     presence::may_act(who)?;
     named.still(reach)?;
     let expected = plugin.expected()?;
@@ -450,9 +455,8 @@ fn turn_off(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Resul
     }
     // Turning one off alone runs nothing new.
     if !others.lines.is_empty() {
-        let question = format!("Turn off the plugin “{title}”?");
-        let about = about(&others.lines)?;
-        confirmed(windows, reach.window, &question, &about, None)?;
+        let question = Question::new("Turn off", "Turn Off", plugin, Vec::new(), &others.lines);
+        agreed_to(windows, reach, question)?;
     }
     named.still(reach)?;
     presence::still_may_act(who)?;
@@ -471,10 +475,10 @@ fn reload(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result<
     let shipped = reach.folders.shipped();
     let asks = named.asks.as_ref().map_err(String::clone)?;
     // Luau in the app's window can do no more than before; this can.
-    let all = [&asks[..], &others.lines[..]].concat();
-    if !all.is_empty() {
-        let question = format!("Load the changes to the plugin “{title}”?");
-        confirmed(windows, reach.window, &question, &about(&all)?, None)?;
+    if !asks.is_empty() || !others.lines.is_empty() {
+        let (verb, yes) = ("Load the changes to", "Load Changes");
+        let question = Question::new(verb, yes, plugin, asks.clone(), &others.lines);
+        agreed_to(windows, reach, question)?;
         presence::may_act(who)?;
     }
     named.still(reach)?;
@@ -501,20 +505,24 @@ fn welcome(windows: &Windows, reach: &Reach, plugin: &Managed) -> &'static str {
     }
 }
 
-/// What a question says a plugin may do; an error when that is more than one
-/// can show, as nobody can agree to what they can't read.
-fn about(asks: &[String]) -> Result<String, String> {
-    if asks.is_empty() {
-        return Ok("It only draws in the app's window.".to_owned());
-    }
-    let asks = asks.join("\n");
-    if asks.chars().count() > MAX_ASKS {
+/// Puts `question` to the user: an error unless they say yes.
+fn agreed_to(windows: &Windows, reach: &Reach, question: Question) -> Result<(), String> {
+    readable(&question)?;
+    answered(windows, reach.window, false, move |window, cx| {
+        question.put(ANSWERS, window, cx)
+    })
+}
+
+/// An error when `question` says more than one can show, as nobody can agree
+/// to what they don't read.
+fn readable(question: &Question) -> Result<(), String> {
+    if question.length() > MAX_ASKS {
         return Err(
             "it asks for more than a question here can show: the user does this in Plugins…, in the app's menu"
                 .to_owned(),
         );
     }
-    Ok(format!("It asks to:\n{asks}"))
+    Ok(())
 }
 
 /// Shows the plugins as they now are in every window, their files read again
@@ -583,8 +591,11 @@ fn wrong(windows: &Windows, reach: &Reach, id: &str) -> Result<String, String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{MAX_TRIES, about, changes, while_still},
-        crate::packages::plugins::Loaded,
+        super::{MAX_TRIES, changes, readable, while_still},
+        crate::{
+            agent_access::dialog::Question,
+            packages::plugins::{Ask, Loaded, Managed},
+        },
         std::{fs, thread::sleep, time::Duration},
     };
 
@@ -619,10 +630,18 @@ mod tests {
         assert!(told.is_err() && reads == MAX_TRIES);
     }
 
+    fn ask(what: &str) -> Ask {
+        Ask {
+            title: "Run a program",
+            icon: "terminal",
+            what: what.to_owned(),
+        }
+    }
+
     #[test]
     fn a_packages_id_adds_no_line_of_its_own() {
         let id = "local/a\nread nothing\u{202e}";
-        let lines = changes(id, Ok(vec!["run ./x".to_owned()]));
+        let lines = changes(id, Ok(vec![ask("run ./x")]));
         assert_eq!(lines, [
             r"load changes to “local/a\u{a}read nothing\u{202e}”:",
             "run ./x"
@@ -633,9 +652,13 @@ mod tests {
 
     #[test]
     fn a_question_says_all_a_plugin_asks_or_is_not_put() {
-        let one = ["Read your chats".to_owned()];
-        assert!(about(&one).is_ok_and(|text| text.contains("Read your chats")));
-        assert!(about(&[]).is_ok());
-        assert!(about(&vec!["Read your chats".to_owned(); 60]).is_err());
+        let reads = ask("Read your chats");
+        let question = |asks, also: &[String]| {
+            let plugin = Managed::default();
+            Question::new("Turn on", "Turn On", &plugin, asks, also)
+        };
+        assert!(readable(&question(vec![reads.clone()], &[])).is_ok());
+        assert!(readable(&question(vec![reads; 600], &[])).is_err());
+        assert!(readable(&question(Vec::new(), &["load".repeat(2000)])).is_err());
     }
 }
