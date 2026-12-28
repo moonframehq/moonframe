@@ -189,6 +189,8 @@ return component {
 		local searched = string.match(state.query, "%S") ~= nil
 		return ui.column {
 			gap = "small",
+			-- As tall as its rows, or the page around it has nothing to scroll.
+			shrink = false,
 			accounts.unsaved and ui.row {
 				class = "catalogue-note",
 				align = "center",
