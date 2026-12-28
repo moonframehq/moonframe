@@ -89,17 +89,21 @@ local function issue_of(work: any, key: any): any
 	return work.by[key] or (detail and detail.issue)
 end
 
--- Puts what was changed here over what a read asked at `at` says: Linear may
--- have answered it before it had the change.
-local function keep(work: any, issue: any, detail: any, at: number)
-	for name, one in work.edited[issue.key] or {} do
-		if one.at < at and not work.lines[`{issue.key} {name}`] then
-			continue
+-- Makes what a read says as new as what is known: a read asked later may have
+-- been answered first, and Linear may have answered this one before it had a
+-- change made here. `asked` is when what an issue or a detail holds was asked.
+local function renew(work: any, issue: any, detail: any?)
+	local known = issue_of(work, issue.key)
+	if known and known.asked > issue.asked then
+		for _, part in PARTS do
+			issue[part] = known[part]
 		end
-		if name ~= "text" then
-			issue[name] = one.value
-		elseif detail then
-			detail.text = one.value
+		issue.asked = known.asked
+	end
+	for name, one in work.edited[issue.key] or {} do
+		local on = if name == "text" then detail else issue
+		if on and (one.at > on.asked or work.lines[`{issue.key} {name}`]) then
+			on[name] = one.value
 		end
 	end
 end
@@ -474,7 +478,7 @@ end
 
 local function found(state: any, work: any, step: any, data: any)
 	if step.first then
-		work.next, work.begun = {}, step.at
+		work.next = {}
 		-- With nothing there yet, each page shows as it comes.
 		if #work.issues == 0 then
 			work.issues, work.by = work.next, {}
@@ -483,9 +487,10 @@ local function found(state: any, work: any, step: any, data: any)
 	local list = work.next
 	for _, node in api.nodes(data.issues) do
 		local issue = api.issue_of(node)
+		issue.asked = step.at
 		table.insert(list, issue)
 		if work.issues == list then
-			keep(work, issue, nil, work.begun)
+			renew(work, issue)
 			place(work, issue)
 		end
 	end
@@ -494,17 +499,12 @@ local function found(state: any, work: any, step: any, data: any)
 	if work.more and #list < MOST then
 		return find(work, state.team, page.endCursor)
 	end
+	-- Changes made and issues read while the pages came are not in them.
+	for _, issue in list do
+		renew(work, issue)
+	end
 	work.issues, work.by, work.loading = list, {}, false
 	for _, issue in list do
-		local detail = work.details[issue.key]
-		-- The issue open may have been read after the list was asked for.
-		if detail and detail.issue and detail.at > work.begun then
-			for _, part in PARTS do
-				issue[part] = detail.issue[part]
-			end
-		end
-		-- Changes made while the pages came are not in them.
-		keep(work, issue, nil, work.begun)
 		place(work, issue)
 	end
 	for key in state.checked do
@@ -603,13 +603,13 @@ local function hear(state: any, work: any, msg: any): { any }
 		local before = work.details[step.key]
 		if data and data.issue then
 			-- One asked later may have been answered first.
-			if not (before and before.issue and before.at > step.at) then
+			if not (before and before.issue and before.asked > step.at) then
 				local detail = detail_of(data.issue)
-				detail.at = step.at
-				keep(work, detail.issue, detail, step.at)
+				detail.asked, detail.issue.asked = step.at, step.at
+				renew(work, detail.issue, detail)
 				local listed = work.by[step.key]
 				for _, part in if listed then PARTS else {} do
-					listed[part] = detail.issue[part]
+					listed[part], listed.asked = detail.issue[part], detail.issue.asked
 				end
 				detail.issue = listed or detail.issue
 				work.details[step.key] = detail

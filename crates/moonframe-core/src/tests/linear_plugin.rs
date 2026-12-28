@@ -570,6 +570,49 @@ fn a_late_list_does_not_undo_a_change() {
     assert!(listed.contains("priority: none"), "{listed}");
 }
 
+/// Of an issue's own read and a list's, the one asked last is believed,
+/// whichever is answered first, also over a change made before it.
+#[test]
+fn the_read_asked_last_is_believed() {
+    let line = |ws: &mut Workspace| call(ws, "issues", json!({ "find": "226" })).unwrap();
+    let read = |ws: &mut Workspace, asked: &Asked, priority| {
+        let node = issue("APP-226", "Rate-limit resets", "s-todo", priority);
+        reply(ws, asked, json!({ "data": { "issue": node } }));
+    };
+    let list = |ws: &mut Workspace, asked: &Asked| {
+        let page = json!({ "pageInfo": { "hasNextPage": false }, "nodes": two() });
+        reply(ws, asked, json!({ "data": { "issues": page } }));
+    };
+    let find = |ws: &mut Workspace| {
+        (asked(ws).into_iter())
+            .find(|one| one.query.contains("issues(first"))
+            .expect("the list")
+    };
+    let (_user, mut ws) = loaded();
+    click(&mut ws, "refresh".into());
+    let refresh = find(&mut ws);
+    set(&mut ws, "priority", "2");
+    let change = one(&mut ws);
+    accept(&mut ws, &change);
+    click(&mut ws, json!({ "open": "APP-226" }));
+    let opened = one(&mut ws);
+    read(&mut ws, &opened, 4);
+    list(&mut ws, &refresh);
+    let listed = line(&mut ws);
+    assert!(listed.contains("priority: low"), "{listed}");
+
+    // The other way round: the list is asked after the issue.
+    let (_user, mut ws) = loaded();
+    click(&mut ws, json!({ "open": "APP-226" }));
+    let opened = one(&mut ws);
+    click(&mut ws, "refresh".into());
+    let refresh = find(&mut ws);
+    list(&mut ws, &refresh);
+    read(&mut ws, &opened, 4);
+    let listed = line(&mut ws);
+    assert!(listed.contains("priority: none"), "{listed}");
+}
+
 #[test]
 fn an_agent_proposes_to_clear_a_priority() {
     let (_user, mut ws) = loaded();
