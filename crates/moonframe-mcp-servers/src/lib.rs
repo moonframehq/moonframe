@@ -208,6 +208,14 @@ impl Provider {
     }
 }
 
+impl Drop for Provider {
+    fn drop(&mut self) {
+        // Out of Settings first, which could start another.
+        self.added = None;
+        self.signs.stop();
+    }
+}
+
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.managers = Mods::from_settings(host.settings(), "managers");

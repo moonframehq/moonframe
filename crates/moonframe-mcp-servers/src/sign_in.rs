@@ -69,6 +69,14 @@ impl SignIns {
         }
     }
 
+    /// Ends every one, as the provider stops: the next could neither show nor
+    /// cancel it, and it would keep the address the user's own app comes back to.
+    pub(crate) fn stop(&self) {
+        for attempt in std::mem::take(&mut *lock(&self.attempts)).into_values() {
+            attempt.cancelled.store(true, Ordering::Release);
+        }
+    }
+
     /// Opens the browser to sign in to `record`, in place of any other that
     /// waits. `done` is called once it is over, however it went.
     pub(crate) fn start(

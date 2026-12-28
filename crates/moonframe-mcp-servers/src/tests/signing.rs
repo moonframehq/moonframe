@@ -115,8 +115,8 @@ fn serve() -> String {
     base
 }
 
-/// What the browser does once the user agreed: goes back to the app.
-fn agree(url: &str) -> String {
+/// Where the browser goes back to once the user agreed, as its host and path.
+fn back(url: &str) -> (String, String) {
     let query: HashMap<&str, &str> = (url.split_once('?').unwrap().1.split('&'))
         .filter_map(|pair| pair.split_once('='))
         .collect();
@@ -130,13 +130,15 @@ fn agree(url: &str) -> String {
     let (host, path) = (back.strip_prefix("http://").unwrap())
         .split_once('/')
         .unwrap();
-    let mut stream = TcpStream::connect(host).unwrap();
-    write!(
-        stream,
-        "GET /{path}?state={}&code=yes HTTP/1.1\r\nHost: {host}\r\n\r\n",
-        query["state"]
-    )
-    .unwrap();
+    let state = query["state"];
+    (host.to_owned(), format!("{path}?state={state}&code=yes"))
+}
+
+/// What the browser does once the user agreed: goes back to the app.
+fn agree(url: &str) -> String {
+    let (host, path) = back(url);
+    let mut stream = TcpStream::connect(&host).unwrap();
+    write!(stream, "GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
     let mut page = String::new();
     let _ = stream.read_to_string(&mut page);
     page
@@ -216,6 +218,45 @@ fn a_sign_in_is_cancelled_and_another_takes_its_place() {
     agree(&page(&harness, 1));
     until(&mut harness, "signed in", |view| {
         server(view, "issues")["state"] == "ready"
+    });
+}
+
+#[test]
+fn a_sign_in_ends_with_its_provider() {
+    let mut harness = Harness::new();
+    let base = serve();
+    let add = json!({ "add": { "name": "issues", "url": format!("{base}/mcp") } });
+    harness.send("shell", add);
+    harness.send("shell", json!({ "sign_in": "issues" }));
+    let (host, _) = back(&page(&harness, 0));
+    drop(harness.provider);
+    let started = Instant::now();
+    while TcpStream::connect(&host).is_ok() {
+        assert!(started.elapsed() < Duration::from_secs(20), "still waits");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "would write to the user's Credential Manager")]
+fn a_server_ready_while_others_are_asked_is_asked_too() {
+    let mut harness = Harness::new();
+    // Takes the question, and says nothing.
+    let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/mcp", slow.local_addr().unwrap());
+    harness.send(
+        "shell",
+        json!({ "add": { "name": "slow", "url": url, "auth": "none" } }),
+    );
+    harness.send("shell", json!({ "look": true }));
+    let (asked, _) = slow.accept().unwrap();
+    let add = json!({ "name": "late", "url": format!("{}/mcp", serve()), "auth": "bearer" });
+    harness.send("shell", json!({ "add": add }));
+    harness.send("shell", json!({ "account": "late", "token": "granted" }));
+    harness.send("shell", json!({ "look": true }));
+    drop((asked, slow));
+    until(&mut harness, "its tools counted", |view| {
+        server(view, "late")["tools"] == 1
     });
 }
 

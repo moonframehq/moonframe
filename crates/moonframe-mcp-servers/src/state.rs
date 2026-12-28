@@ -3,16 +3,17 @@
 
 use {
     crate::sign_in::{SignIns, Stage},
-    herdr_mcp::gateway::{Auth, Config, Settings, probe},
+    herdr_mcp::gateway::{Auth, Config, Record, Settings, probe},
     std::{
         collections::{BTreeMap, BTreeSet},
-        sync::{
-            Arc, Mutex, PoisonError,
-            atomic::{AtomicBool, Ordering},
-        },
+        sync::{Arc, Mutex, MutexGuard, PoisonError},
         thread,
     },
 };
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Known {
@@ -53,25 +54,84 @@ fn signed_in(config: &Config, settings: &Settings) -> BTreeSet<String> {
 #[derive(Clone, Default)]
 pub(crate) struct Tools {
     counts: Arc<Mutex<BTreeMap<String, usize>>>,
-    asking: Arc<AtomicBool>,
+    asking: Arc<Mutex<Asking>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Asking {
+    #[default]
+    No,
+    Yes,
+    /// Wanted again meanwhile, for a server the thread did not know of.
+    Again,
 }
 
 impl Tools {
     fn known(&self) -> BTreeMap<String, usize> {
-        self.counts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        lock(&self.counts).clone()
     }
 
     /// Asks the servers that are on, signed in to and not asked yet, on a
     /// thread of its own; `told` hears of each answer.
     pub(crate) fn ask(&self, config: &Config, told: impl Fn() + Send + 'static) {
-        let Ok(settings) = config.read() else {
+        let mut asked = self.unasked(config);
+        if asked.is_empty() {
             return;
+        }
+        {
+            let mut asking = lock(&self.asking);
+            if *asking != Asking::No {
+                *asking = Asking::Again;
+                return;
+            }
+            *asking = Asking::Yes;
+        }
+        let (tools, config) = (self.clone(), config.clone());
+        let spawned = thread::Builder::new()
+            .name("mcp-tools".to_owned())
+            .spawn(move || {
+                loop {
+                    for (key, record) in asked {
+                        match probe(&config, &record) {
+                            Ok(found) => {
+                                lock(&tools.counts).insert(key, found.count);
+                                told();
+                            },
+                            Err(error) => {
+                                tracing::info!("mcp: the tools of {}: {error}", record.server.name);
+                            },
+                        }
+                    }
+                    if !tools.again() {
+                        return;
+                    }
+                    asked = tools.unasked(&config);
+                }
+            });
+        if spawned.is_err() {
+            *lock(&self.asking) = Asking::No;
+        }
+    }
+
+    /// Whether to look again, or else done.
+    fn again(&self) -> bool {
+        let mut asking = lock(&self.asking);
+        let again = *asking == Asking::Again;
+        *asking = if again {
+            Asking::Yes
+        } else {
+            Asking::No
+        };
+        again
+    }
+
+    /// Those to ask, by their key.
+    fn unasked(&self, config: &Config) -> Vec<(String, Record)> {
+        let Ok(settings) = config.read() else {
+            return Vec::new();
         };
         let (known, signed_in) = (self.known(), signed_in(config, &settings));
-        let asked: Vec<_> = settings
+        settings
             .active()
             .filter(|record| record.server.enabled && record.server.url.is_some())
             .filter(|record| {
@@ -79,31 +139,6 @@ impl Tools {
             })
             .filter_map(|record| Some((record.key().ok()?, record.clone())))
             .filter(|(key, _)| !known.contains_key(key))
-            .collect();
-        if asked.is_empty() || self.asking.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let (tools, config) = (self.clone(), config.clone());
-        let spawned = thread::Builder::new()
-            .name("mcp-tools".to_owned())
-            .spawn(move || {
-                for (key, record) in asked {
-                    match probe(&config, &record) {
-                        Ok(found) => {
-                            (tools.counts.lock())
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .insert(key, found.count);
-                            told();
-                        },
-                        Err(error) => {
-                            tracing::info!("mcp: the tools of {}: {error}", record.server.name);
-                        },
-                    }
-                }
-                tools.asking.store(false, Ordering::Release);
-            });
-        if spawned.is_err() {
-            self.asking.store(false, Ordering::Release);
-        }
+            .collect()
     }
 }
