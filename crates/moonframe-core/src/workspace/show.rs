@@ -16,11 +16,13 @@ impl Workspace {
         if !self.shell.module.as_ref().is_some_and(shows) {
             return false;
         }
+        // As the layers name theirs: Windows drops a `..` on the way.
+        let folder = std::path::absolute(folder).unwrap_or_else(|_| folder.to_owned());
         let hears = |module: &Module| module.subscribes(TURNED_ON);
         let mods: Vec<String> = (self.mods.iter())
             .filter(|(_, slot)| slot.module.as_ref().is_some_and(hears))
             .map(|(name, _)| name.clone())
-            .filter(|name| self.package_of(name) == Some(folder))
+            .filter(|name| self.package_of(name) == Some(folder.as_path()))
             .collect();
         let mut shown = false;
         for name in mods {

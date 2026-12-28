@@ -279,8 +279,9 @@ fn turned_on_it_shows_the_crew() {
     let note = plugin_show::note(&ws);
     assert!(note.starts_with("Opened Home | Crew is on | Your crew lives here."));
     // One with a crew already is not asked to add another.
+    // Its folder is known however the path to it is written.
     let (_user, mut ws) = joined(&Memory::default());
-    assert!(ws.plugin_turned_on(&plugin));
+    assert!(ws.plugin_turned_on(Path::new("../../examples/plugins/crew")));
     assert_eq!(state(&ws, CREW, "adding"), Some(false.into()));
 }
 
