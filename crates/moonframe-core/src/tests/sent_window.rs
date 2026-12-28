@@ -21,10 +21,12 @@ return component {
 }
 "#;
 
-fn host(name: &str) -> String {
-    format!(
+/// Has the shell show `name`, as Simple's does: only there is it `#shown`.
+fn shows(dir: &tempfile::TempDir, name: &str) {
+    let shell = format!(
         r#"return mod {{ view = function() return ui.mount {{ "{name}", id = "shown" }} end }}"#
-    )
+    );
+    write(dir.path(), "main.luau", &shell);
 }
 
 fn text(ws: &Workspace, key: &str) -> String {
@@ -33,7 +35,8 @@ fn text(ws: &Workspace, key: &str) -> String {
 
 #[test]
 fn a_received_window_starts_as_the_sender_left_it() {
-    let sender = app(&[("list", LIST), ("host", &host("list")), ("listing", LIST)]);
+    let sender = app(&[("list", LIST), ("listing", LIST)]);
+    shows(&sender, "list");
     write(sender.path(), "components/tally.luau", TALLY);
     let mut ws = Workspace::open(sender.path(), false);
     ws.send("list#shown", "list#shown", "tick".into());
@@ -57,7 +60,8 @@ fn a_received_window_starts_as_the_sender_left_it() {
         "trip/state.json",
         r##"{ "#shown": { "done": 1 }, "#shown/tally#t": { "count": 1 } }"##,
     );
-    let reader = app(&[("host", &host("received:trip"))]);
+    let reader = app(&[]);
+    shows(&reader, "received:trip");
     write(reader.path(), "components/tally.luau", TALLY);
     let entries = Entries::default();
     entries
@@ -128,7 +132,8 @@ return mod {
   end,
 }
 "#;
-    let dir = app(&[("list", toggleable), ("host", &host("list"))]);
+    let dir = app(&[("list", toggleable)]);
+    shows(&dir, "list");
     write(dir.path(), "components/tally.luau", TALLY);
     let memory = Memory::default();
     let mut ws = Workspace::open_with(dir.path(), false, Some(Box::new(memory)));
@@ -155,7 +160,8 @@ fn received_state_is_preloaded_so_drawing_reads_no_file() {
         "trip/state.json",
         r##"{ "#shown": { "done": 3 }, "#shown/tally#t": { "count": 5 } }"##,
     );
-    let reader = app(&[("host", &host("received:trip"))]);
+    let reader = app(&[]);
+    shows(&reader, "received:trip");
     write(reader.path(), "components/tally.luau", TALLY);
     let entries = Entries::default();
     entries
@@ -194,7 +200,8 @@ fn a_window_someone_sent_draws_a_map_that_needs_no_key() {
 
 #[test]
 fn a_window_goes_back_to_what_it_kept_and_the_files_it_had() {
-    let dir = app(&[("list", LIST), ("host", &host("list"))]);
+    let dir = app(&[("list", LIST)]);
+    shows(&dir, "list");
     write(dir.path(), "components/tally.luau", TALLY);
     let memory = Memory::default();
     let open = || Workspace::open_with(dir.path(), false, Some(Box::new(memory.clone())));
@@ -237,7 +244,8 @@ return mod {
 
 #[test]
 fn what_was_hidden_as_a_window_went_back_does_not_keep_what_came_later() {
-    let dir = app(&[("list", TOGGLED), ("host", &host("list"))]);
+    let dir = app(&[("list", TOGGLED)]);
+    shows(&dir, "list");
     write(dir.path(), "components/tally.luau", TALLY);
     let memory = Memory::default();
     let open = || Workspace::open_with(dir.path(), false, Some(Box::new(memory.clone())));
@@ -324,7 +332,7 @@ fn a_window_not_shown_yet_starts_from_what_it_is_given() {
         "shown",
         BTreeMap::from([("#shown".to_owned(), kept)]),
     );
-    write(dir.path(), "mods/host/main.luau", &host("list"));
+    shows(&dir, "list");
     ws.reload();
     assert!(text(&ws, "list#shown").contains("done 7"));
     // As a picture, for a list of versions.

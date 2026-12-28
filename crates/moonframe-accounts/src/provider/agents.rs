@@ -170,7 +170,7 @@ impl Accounts {
                     Ok(json!({ "services": services, "window": window })),
                 );
             },
-            _ => self.take(host, party, args, asker),
+            _ => self.take(host, party, args, asker, false),
         }
     }
 

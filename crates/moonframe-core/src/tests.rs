@@ -76,6 +76,7 @@ mod key_once;
 mod large_list;
 mod lazy_mods;
 mod lightbox;
+mod linear_plugin;
 mod link_held;
 mod list_scoped;
 mod list_scroll;
