@@ -30,6 +30,12 @@ whose agent is signed out offers the same sign-in over its message box.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- An agent can reach you while you are in another chat: a toast for work that
+  ended or goes on, a question with a few choices, or a card it designs. Each
+  names the chat it is from, which the agent can't change, and has a button to
+  mute that chat's popups. A question or a centered card opens over the window
+  only in its own chat; from another it is a toast that leads there. What you
+  pick goes to that chat as your next message and never grants a permission.
 - **View → Agents** is a map of every session Claude Code, Codex and Pi had on
   this computer over the last week, in Simple or elsewhere: a bubble each, as
   large as the time it worked, in a circle for each project, joined to the one

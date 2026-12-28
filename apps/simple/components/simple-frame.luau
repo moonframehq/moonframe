@@ -2,6 +2,7 @@
 -- bar, the bar and the status line are one frame, and the chats or the app
 -- show inside it. With none there is only the chats, as they were.
 
+local agent_popups = use "agent-popups"
 local app_chat = use "app-chat"
 local app_gone = use "app-gone"
 local app_go = use "app-go"
@@ -30,6 +31,8 @@ type Props = {
 	mods: { string }?,
 	-- `app.chat` is there, for components/app-go.
 	ready: boolean?,
+	-- What components/agent-popups is given, while there is anything.
+	popups: any?,
 }
 
 -- components/app-rail.
@@ -48,6 +51,7 @@ return component {
 		["window"] = "`app.window`",
 		["saved"] = "`app.chat.saved`, for opening a saved UI when a window asks",
 		["mods"] = "`app.mods`, the same",
+		["popups"] = "what agents show over it all, from `popup-desk`",
 		["ready"] = "`app.chat` is there: a link that came first waits for it",
 	},
 	example = { framed = false, chats = "The chats", apps = { kept = {}, recent = {}, all = {} }, state = { seen = {} }, window = {} },
@@ -82,6 +86,7 @@ return component {
 			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.
 			simple_links { id = "links" },
+			agent_popups(props.popups or {}),
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			-- Once, as the bar first shows: the rest keeps its width.
 			framed and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },
