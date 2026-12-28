@@ -14,6 +14,7 @@
 //!   moonframe mcp memories --socket PATH --agent NAME --window NAME
 //!   moonframe mcp msgvault --socket PATH --window NAME
 //!   moonframe mcp plugin --mod NAME --socket PATH [--window NAME --pass-file FILE]
+//!   moonframe mcp ssh --socket PATH --agent NAME
 //!   moonframe mcp scheduler <serve|init|mcp|admin> DIR ...
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
@@ -124,6 +125,8 @@ fn run(words: &[String]) -> ExitCode {
             let (input, output) = (std::io::stdin(), std::io::stdout());
             moonframe_location::mcp::serve(socket, input.lock(), output.lock())
         }),
+        #[cfg(feature = "env")]
+        Some("ssh") => ssh(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "memories")]
         Some("memories") => memories(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]
@@ -141,6 +144,7 @@ fn run(words: &[String]) -> ExitCode {
                 (cfg!(feature = "fs"), "cabinet"),
                 (cfg!(feature = "location"), "location"),
                 (cfg!(feature = "memories"), "memories"),
+                (cfg!(feature = "env"), "ssh"),
                 (cfg!(feature = "msgvault"), "msgvault"),
                 (cfg!(any(feature = "acp", feature = "chat")), "plugin"),
                 (cfg!(all(unix, feature = "chat")), "scheduler"),
@@ -203,6 +207,23 @@ fn boards(words: &[&str]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("moonframe mcp boards: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
+/// Runs the server of the SSH key made for agents, for the chat of one.
+#[cfg(feature = "env")]
+fn ssh(words: &[&str]) -> ExitCode {
+    let ["--socket", socket, "--agent", agent] = words else {
+        eprintln!("moonframe mcp ssh: takes `--socket PATH --agent NAME`");
+        return ExitCode::from(2);
+    };
+    let (input, output) = (std::io::stdin(), std::io::stdout());
+    match moonframe_env::serve(socket.as_ref(), agent, input.lock(), output.lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp ssh: {e}");
             ExitCode::FAILURE
         },
     }
@@ -341,7 +362,7 @@ fn at_socket(
 /// executable serving `app`, what the running app's mods offer agents,
 /// `diagrams` into the folder the `diagrams` provider
 /// reads, `edit` through the folder the `edit` provider answers, and
-/// `calendars`, `location` and `memories` where the app has those providers.
+/// `calendars`, `location`, `memories` and `ssh` where the app has those providers.
 #[cfg(any(feature = "acp", feature = "chat"))]
 pub(crate) fn offer() {
     moonframe_providers::mcp::offer(|| {
@@ -396,6 +417,9 @@ pub(crate) fn offer() {
                 "env": [],
             }));
         }
+        // Only in an app that has the `env` provider, and can answer.
+        #[cfg(feature = "env")]
+        servers.extend(moonframe_env::server(&exe));
         servers
     });
     #[cfg(feature = "memories")]

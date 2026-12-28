@@ -881,12 +881,19 @@ impl Chats {
         // They are of the app's own tools, which an agent elsewhere has not.
         let fresh = lock(&self.state)
             .chat(id)
-            .is_some_and(|chat| chat.fresh && chat.host.is_none());
-        let words = fresh.then(moonframe_providers::mcp::words).flatten();
-        match (words, context) {
-            (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
-            (words, context) => words.or(context),
-        }
+            .filter(|chat| chat.fresh && chat.host.is_none())
+            .map(|chat| (PathBuf::from(&chat.cwd), chat.agent.clone()));
+        let Some((cwd, agent)) = fresh else {
+            return context;
+        };
+        let told = [
+            context,
+            moonframe_providers::mcp::words(),
+            // The SSH key made for agents, or how to get one.
+            moonframe_env::words(&cwd, &agent),
+        ];
+        let told: Vec<String> = told.into_iter().flatten().collect();
+        (!told.is_empty()).then(|| told.join("\n\n"))
     }
 
     /// The context `start` gave chat `id`, while its first prompt is unsent.

@@ -216,3 +216,39 @@ fn edit_in_a_rows_menu_never_closes_its_editor() {
     let save = sent[0].get("save").unwrap();
     assert_eq!(save.get("value"), Some(&"typed".into()));
 }
+
+#[test]
+fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
+    let (_dir, mut ws) = page();
+    assert!(!lines(&ws).contains("SSH"));
+    let public = "ssh-ed25519 AAAA agents-of-me";
+    let hosts = |names: &[&str]| Data::List(names.iter().map(|name| (*name).into()).collect());
+    let made = Data::map([
+        ("id", Data::Integer(9)),
+        ("name", "AGENT_SSH_KEY".into()),
+        ("secret", false.into()),
+        ("shown", "/keys/agent".into()),
+        ("scope", Data::map([("kind", "everywhere".into())])),
+        (
+            "ssh",
+            Data::map([
+                ("public", public.into()),
+                ("hosts", hosts(&["me@web1", "db"])),
+                ("path", "/keys/agent".into()),
+            ]),
+        ),
+    ]);
+    ws.set_host("env", Data::map([("vars", Data::List(vec![made]))]));
+    let shown = lines(&ws);
+    assert!(shown.contains("me@web1, db") && !shown.contains("/keys/agent"));
+    tell(&mut ws, Data::map([("edit", Data::Integer(9))]));
+    let shown = lines(&ws);
+    assert!(shown.contains(public) && shown.contains("Copy public key"));
+    tell(&mut ws, field("hosts", "me@web1, db  db2"));
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    let save = sent[0].get("save").unwrap();
+    assert_eq!(save.get("id"), Some(&Data::Integer(9)));
+    assert_eq!(save.get("hosts"), Some(&hosts(&["me@web1", "db", "db2"])));
+    assert!(save.get("value").is_none());
+}

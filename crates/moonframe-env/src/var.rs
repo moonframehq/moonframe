@@ -3,6 +3,7 @@
 //! shown, and how a `.env` file is read.
 
 use {
+    crate::SshKey,
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
     std::path::{Path, PathBuf},
@@ -148,6 +149,8 @@ pub struct Var {
     pub value: SecretString,
     pub secret: bool,
     pub scope: Scope,
+    /// It is a key made for agents: its value is the private half's path.
+    pub ssh: Option<SshKey>,
 }
 
 /// Where a variable is given.
@@ -325,13 +328,17 @@ pub(crate) fn masked(value: &str) -> String {
 
 impl Var {
     pub(crate) fn to_kept(&self) -> Value {
-        json!({
+        let mut kept = json!({
             "id": self.id,
             "name": self.name,
             "value": self.value.expose_secret(),
             "secret": self.secret,
             "scope": self.scope.to_json(),
-        })
+        });
+        if let Some(ssh) = &self.ssh {
+            kept["ssh"] = ssh.to_json();
+        }
+        kept
     }
 
     /// One the record kept; `None` for one it can't read, left out.
@@ -342,6 +349,7 @@ impl Var {
             value: SecretString::from(kept["value"].as_str()?.to_owned()),
             secret: kept["secret"].as_bool().unwrap_or(true),
             scope: Scope::from_json(&kept["scope"]).ok()?,
+            ssh: SshKey::from_json(&kept["ssh"]),
         })
     }
 
@@ -356,6 +364,10 @@ impl Var {
             "shown": if self.secret { masked(value) } else { value.to_owned() },
             "scope": self.scope.to_json(),
         });
+        if let Some(ssh) = &self.ssh {
+            shown["ssh"] = ssh.to_json();
+            shown["ssh"]["path"] = json!(value);
+        }
         if let Err(refused) = check_name(&self.name) {
             shown["refused"] = json!(refused);
         }

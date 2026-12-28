@@ -271,7 +271,8 @@ fn named(tool: &Tool) -> Option<&str> {
 }
 
 /// Whether `tool` is one the app gives its agents to manage it (`moonframe
-/// mcp app`). `memory_add` and `memory_update` only
+/// mcp app`). `ssh_key` makes a key no host takes until the user adds it
+/// there. `memory_add` and `memory_update` only
 /// propose: the user is shown the words, and no other chat hears of them, nor
 /// does anything change, until they keep them.
 fn manages(tool: &Tool) -> bool {
@@ -297,6 +298,7 @@ fn manages(tool: &Tool) -> bool {
                     | "memories__memory_add"
                     | "memories__memory_search"
                     | "memories__memory_update"
+                    | "ssh__ssh_key"
             )
         })
 }

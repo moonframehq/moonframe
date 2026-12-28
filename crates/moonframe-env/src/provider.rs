@@ -4,18 +4,26 @@
 
 use {
     crate::{
-        forget, share,
+        SshKey,
+        agents::{Asked, Listens},
+        forget, given_to, share, ssh,
         var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv, is_risky},
     },
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, to_json},
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
-    std::sync::atomic::{AtomicU64, Ordering},
+    std::{
+        path::{Path, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// The secret the record is kept as.
 const NAME: &str = "env";
+
+/// What the variable of the key made for agents is called.
+const KEY: &str = "AGENT_SSH_KEY";
 
 /// Most bytes the record takes as the secrets store keeps it, a JSON string
 /// in an object: the store keeps 64 KiB a provider, its name and braces in.
@@ -62,6 +70,10 @@ pub(crate) struct Env {
     /// This instance, for [`share`] and [`forget`].
     owner: u64,
     keep: Option<Box<dyn Keep>>,
+    /// Where the SSH keys it makes are.
+    pub(crate) keys: Option<PathBuf>,
+    /// Agents that ask for one.
+    listens: Option<Listens>,
     pub(crate) vars: Vec<Var>,
     next: u64,
     /// Why the record could not be read; it is then never written over.
@@ -78,6 +90,8 @@ impl Env {
         Self {
             owner: INSTANCES.fetch_add(1, Ordering::Relaxed),
             keep,
+            keys: None,
+            listens: None,
             vars: Vec::new(),
             next: 1,
             unread: None,
@@ -204,10 +218,12 @@ impl Env {
             });
         }
         if let Some(id) = message["delete"].as_u64() {
-            let before = self.vars.len();
-            self.vars.retain(|var| var.id != id);
-            if self.vars.len() != before {
-                self.changed();
+            let at = self.vars.iter().position(|var| var.id == id)?;
+            let gone = self.vars.remove(at);
+            self.changed();
+            // Saved or not: a key the user deleted opens nothing any more.
+            if gone.ssh.is_some() {
+                ssh::remove(Path::new(gone.value.expose_secret()));
             }
             return None;
         }
@@ -229,6 +245,106 @@ impl Env {
         self.changed();
     }
 
+    /// What an agent is told of the key made for agents ([`agents`]), made
+    /// now if there is none.
+    pub(crate) fn key_for(&mut self, asked: &Asked) -> Result<String, String> {
+        if let Some(unread) = &self.unread {
+            return Err(format!(
+                "the app can't read what it keeps: {unread}. Ask the user to unlock the keyring, then press Try again in Settings, Environment"
+            ));
+        }
+        let worked = ssh::hosts(&asked.hosts)?;
+        let given = given_to(&self.vars, Some(&asked.cwd), Some(&asked.agent), |vars| {
+            vars.iter().find(|var| var.ssh.is_some()).map(|var| var.id)
+        });
+        let id = match given {
+            Some(id) => id,
+            None if self.vars.iter().any(|var| var.ssh.is_some()) => {
+                return Err("the user keeps an SSH key for agents, but not for you in this folder: ask them, they change that in Settings, Environment".to_owned());
+            },
+            None => self.make_key()?,
+        };
+        self.note(id, worked)?;
+        let var = self.vars.iter().find(|var| var.id == id);
+        let key = var.and_then(|var| Some((var, var.ssh.as_ref()?)));
+        let (var, key) = key.ok_or("the key is gone")?;
+        let path = Path::new(var.value.expose_secret());
+        if !path.is_file() {
+            return Err(format!(
+                "the key's file is gone: ask the user to delete {} in Settings, Environment, then ask for it again",
+                var.name
+            ));
+        }
+        Ok(ssh::told(path, key))
+    }
+
+    /// Notes that the key `id` works on `hosts`.
+    fn note(&mut self, id: u64, hosts: Vec<String>) -> Result<(), String> {
+        let before = self.vars.clone();
+        let Some(key) = self
+            .vars
+            .iter_mut()
+            .find(|var| var.id == id)
+            .and_then(|var| var.ssh.as_mut())
+        else {
+            return Ok(());
+        };
+        if !key.add(hosts)? {
+            return Ok(());
+        }
+        self.commit(before)
+    }
+
+    /// Makes an SSH key and the variable that names its file, given
+    /// everywhere, under a name no other has.
+    fn make_key(&mut self) -> Result<u64, String> {
+        let name = (1..)
+            .map(|count| match count {
+                1 => KEY.to_owned(),
+                _ => format!("{KEY}_{count}"),
+            })
+            .find(|name| self.vars.iter().all(|var| var.name != *name))
+            .ok_or("no name is free")?;
+        let before = self.vars.clone();
+        let dir = self.keys.as_ref().ok_or("this app keeps no files")?;
+        let (path, public) = ssh::generate(dir)?;
+        let added = path
+            .to_str()
+            .ok_or_else(|| "the key's folder has a name that is not text".to_owned())
+            .and_then(|value| self.add(name, value, false, Scope::Everywhere))
+            .and_then(|id| {
+                if let Some(var) = self.vars.last_mut() {
+                    let hosts = Vec::new();
+                    var.ssh = Some(SshKey { public, hosts });
+                }
+                self.commit(before).map(|()| id)
+            });
+        if added.is_err() {
+            ssh::remove(&path);
+        }
+        added
+    }
+
+    /// Answers the agents that asked since.
+    fn answer_agents(&mut self) {
+        while let Some(ask) = self.listens.as_ref().and_then(|on| on.asks.try_recv().ok()) {
+            // One that stopped waiting has gone.
+            let _ = ask.tell.send(self.key_for(&ask.asked));
+        }
+    }
+
+    /// Whether no other variable than `id` has `name` in `scope`.
+    fn check_free(&self, id: Option<u64>, name: &str, scope: &Scope) -> Result<(), String> {
+        let clash = self
+            .vars
+            .iter()
+            .any(|var| Some(var.id) != id && var.name == name && var.scope == *scope);
+        if clash {
+            return Err(format!("{name} is already given there"));
+        }
+        Ok(())
+    }
+
     fn save_one(&mut self, asked: &Value) -> Result<u64, String> {
         let name = asked["name"].as_str().unwrap_or_default().trim().to_owned();
         check_name(&name)?;
@@ -239,13 +355,7 @@ impl Env {
         }
         let secret = asked["secret"].as_bool().unwrap_or(true);
         let id = asked["id"].as_u64();
-        let clash = self
-            .vars
-            .iter()
-            .any(|var| Some(var.id) != id && var.name == name && var.scope == scope);
-        if clash {
-            return Err(format!("{name} is already given there"));
-        }
+        self.check_free(id, &name, &scope)?;
         let id = match id {
             Some(id) => {
                 let var = self
@@ -253,6 +363,15 @@ impl Env {
                     .iter_mut()
                     .find(|var| var.id == id)
                     .ok_or_else(|| "that variable is gone".to_owned())?;
+                // Its value stays the file that was made for it.
+                if let Some(ssh) = &mut var.ssh {
+                    if !asked["hosts"].is_null() {
+                        ssh.hosts = ssh::hosts(&asked["hosts"])?;
+                    }
+                    var.name = name;
+                    var.scope = scope;
+                    return Ok(id);
+                }
                 // Plain, every mod reads it: only who knows it may show it.
                 if var.secret && !secret && value.is_none() {
                     return Err("type its value again to make it plain".to_owned());
@@ -291,6 +410,7 @@ impl Env {
             value: SecretString::from(value.to_owned()),
             secret,
             scope,
+            ssh: None,
         });
         Ok(id)
     }
@@ -336,6 +456,10 @@ impl Env {
                 .iter_mut()
                 .find(|var| var.name == name && var.scope == scope)
             {
+                if var.ssh.is_some() {
+                    errors.push(format!("{name}: an SSH key made here; delete it first"));
+                    continue;
+                }
                 // Kept as a secret, as every imported value is: the line may
                 // hold a token the plain one never did.
                 var.value = SecretString::from(value);
@@ -379,9 +503,15 @@ impl Native for Env {
         if self.keep.is_none() {
             self.keep = Some(Box::new(Secrets(host.clone())));
         }
+        self.keys = host.files_dir().map(|dir| dir.join("ssh"));
         self.load();
         if let Some(error) = &self.unread {
             tracing::warn!("env: {error}");
+        }
+        // Without it, a key there is still told of.
+        match Listens::start(host) {
+            Ok(listens) => self.listens = Some(listens),
+            Err(error) => tracing::info!("env: agents can't ask for an SSH key: {error}"),
         }
         // Read or not, launches waiting for it go on.
         share(self.owner, &self.vars);
@@ -394,6 +524,7 @@ impl Native for Env {
     }
 
     fn tick(&mut self, host: &Handle) {
+        self.answer_agents();
         self.publish(host);
     }
 

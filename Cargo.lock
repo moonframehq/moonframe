@@ -9303,6 +9303,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-providers",
  "secrecy",
+ "serde",
  "serde_json",
  "tracing",
 ]

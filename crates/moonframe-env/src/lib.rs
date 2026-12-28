@@ -40,12 +40,21 @@
 //!   Every answer repeats `request`, to tell which import it is of.
 //! - `{ retry = true }`: saves again what `unsaved` says was not.
 //!
-//! `app.env = { vars = { { id, name, secret, shown, scope, refused? } },
+//! Agents have one tool of their own ([`agents`]): it makes them an SSH key
+//! ([`ssh`]), kept as the variable that names its file. `save` changes that
+//! one's name, `hosts` or scope, and deleting it deletes the key.
+//!
+//! `app.env = { vars = { { id, name, secret, shown, scope, refused?,
+//! ssh? = { public, hosts, path } } },
 //! unsaved?, unread? }`.
 
 // keep-sorted start
 #[cfg(feature = "provider")]
+mod agents;
+#[cfg(feature = "provider")]
 mod provider;
+#[cfg_attr(not(feature = "provider"), allow(dead_code))]
+mod ssh;
 // Without the provider, a launch only picks among what one shared: reading,
 // writing and checking a record is the provider's.
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
@@ -53,8 +62,14 @@ mod var;
 // keep-sorted end
 
 #[cfg(feature = "provider")]
-pub use provider::native;
-pub use var::{Scope, Var};
+pub use {
+    agents::{serve, server},
+    provider::native,
+};
+pub use {
+    ssh::SshKey,
+    var::{Scope, Var},
+};
 
 use {
     secrecy::ExposeSecret as _,
@@ -154,6 +169,37 @@ pub fn generation() -> u64 {
 /// Never reads the keyring, but resolves folders on disk and may wait for
 /// the provider's first read ([`expect`]): call it off the window's thread.
 pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, String)> {
+    with_closest(cwd, agent, |vars| {
+        vars.iter().map(|var| pair(var)).collect()
+    })
+}
+
+/// What `agent`, in a new chat in `cwd`, is told of the SSH key made for
+/// agents, or of how to get one; nothing of one the user gave only to others.
+/// Waits as [`for_launch`] does.
+pub fn words(cwd: &Path, agent: &str) -> Option<String> {
+    let told = with_closest(Some(cwd), Some(agent), |vars| ssh::words(&ssh::keys(vars)));
+    if told.is_some() || !agents_ask() {
+        return told;
+    }
+    let made = shared().vars.iter().any(|var| var.ssh.is_some());
+    (!made).then(|| ssh::NONE_YET.to_owned())
+}
+
+/// Whether agents can ask for an SSH key now ([`agents`]).
+fn agents_ask() -> bool {
+    #[cfg(feature = "provider")]
+    return agents::listening();
+    #[cfg(not(feature = "provider"))]
+    false
+}
+
+/// `read` of the variables a program starting in `cwd` as `agent` gets.
+fn with_closest<T: Default>(
+    cwd: Option<&Path>,
+    agent: Option<&str>,
+    read: impl FnOnce(&[&Var]) -> T,
+) -> T {
     let vars = {
         let shared = shared();
         let (mut shared, waited) = READ
@@ -165,23 +211,44 @@ pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, Strin
         }
         Arc::clone(&shared.vars)
     };
+    given_to(&vars, cwd, agent, read)
+}
+
+/// `read` of those of `vars` that `agent` gets in `cwd`. Resolves folders on
+/// disk.
+fn given_to<T: Default>(
+    vars: &[Var],
+    cwd: Option<&Path>,
+    agent: Option<&str>,
+    read: impl FnOnce(&[&Var]) -> T,
+) -> T {
     if vars.is_empty() {
-        return Vec::new();
+        return T::default();
     }
     let resolve = |path: &Path| std::fs::canonicalize(path).ok();
     // A folder that can't be resolved gets no folder's variables.
     let cwd = cwd.and_then(resolve);
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    pick(&vars, cwd.as_deref(), agent, home.as_deref(), &resolve)
+    read(&closest(
+        vars,
+        cwd.as_deref(),
+        agent,
+        home.as_deref(),
+        &resolve,
+    ))
 }
 
-fn pick(
-    vars: &[Var],
+fn pair(var: &Var) -> (String, String) {
+    (var.name.clone(), var.value.expose_secret().to_owned())
+}
+
+fn closest<'a>(
+    vars: &'a [Var],
     cwd: Option<&Path>,
     agent: Option<&str>,
     home: Option<&Path>,
     resolve: &dyn Fn(&Path) -> Option<PathBuf>,
-) -> Vec<(String, String)> {
+) -> Vec<&'a Var> {
     let mut best: BTreeMap<&str, (usize, &Var)> = BTreeMap::new();
     for var in vars {
         // Kept before its name was refused: still on the page, to delete.
@@ -198,9 +265,7 @@ fn pick(
             best.insert(&var.name, (fit, var));
         }
     }
-    best.into_iter()
-        .map(|(name, (_, var))| (name.to_owned(), var.value.expose_secret().to_owned()))
-        .collect()
+    best.into_values().map(|(_, var)| var).collect()
 }
 
 #[cfg(test)]
