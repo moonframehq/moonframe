@@ -8,7 +8,7 @@ use {
 };
 
 /// The files read.
-pub(super) const FILES: [&str; 4] = [LIST_FILE, REPLACES_FILE, CAPABILITIES_FILE, UNASKED_FILE];
+pub(super) const FILES: &[&str] = &[LIST_FILE, REPLACES_FILE, CAPABILITIES_FILE, UNASKED_FILE];
 
 /// Each file's lines, by the package id or place they are about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

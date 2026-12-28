@@ -80,7 +80,7 @@ impl Loaded {
             Ok::<_, String>(read.print)
         };
         // Those that hold what is read: one can be swapped whole.
-        let mut around: Vec<PathBuf> = rules::FILES.map(|file| own.join(file)).into();
+        let mut around: Vec<PathBuf> = rules::FILES.iter().map(|file| own.join(file)).collect();
         for folder in iter::once(own).chain(shipped.iter().map(PathBuf::as_path)) {
             around.push(folder.to_owned());
             around.extend(FOLDERS.map(|name| folder.join(name)));
