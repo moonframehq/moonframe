@@ -1,14 +1,15 @@
 //! Reads on their way, which identical ones wait for instead of asking again.
 
 use {
-    crate::{Key, Reply},
+    crate::Key,
+    moonframe_http::{Error, Response},
     std::{
         collections::HashMap,
         sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     },
 };
 
-pub(crate) type Landed = Result<Reply, String>;
+pub(crate) type Landed = Result<Response, Error>;
 
 /// One read on its way.
 #[derive(Default)]
@@ -112,8 +113,9 @@ impl Drop for Lead<'_> {
             flights.remove(&self.key);
         }
         drop(flights);
-        self.flight
-            .land(Err("the request ended without an answer".to_owned()));
+        self.flight.land(Err(Error::Refused(
+            "the request ended without an answer".to_owned(),
+        )));
     }
 }
 

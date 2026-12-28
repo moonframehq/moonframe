@@ -387,6 +387,9 @@ can ask Claude.
   the last answer at once. GitHub is still asked each time, and sends an
   answer again only when it changed, which costs none of its hourly limit
   otherwise. Signing out deletes them.
+- When a service says it was asked too often, the app leaves it alone for as
+  long as it says (a minute if it does not), and answers what is asked
+  meanwhile with how many seconds are left.
 - The first time a chat wants an account, the app asks you. A yes covers that
   chat, its agent and its window, until you take it back or delete the chat.
   An answer still on its way then is not handed over.

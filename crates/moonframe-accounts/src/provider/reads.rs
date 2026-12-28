@@ -1,112 +1,88 @@
-//! Reads (`GET`), asked with what is stored of their answer, so a service
-//! sends one again only when it changed; and what is stored, for a window to
-//! draw at once.
+//! Reads (`GET`), whose answers are kept: a service sends one again only when
+//! it changed, and a window can draw what is stored at once.
 
 use {
     super::Accounts,
     crate::{
-        fetch::{Answer, Fetch},
+        fetch::{Answer, As, answer, credential, request},
         keep::pass,
-        service::{Call, Method, Need, Service},
+        service::{Call, Need, Service},
     },
-    moonframe_http_cache::{self as http, Bounds, Cache, Disk, Known},
-    secrecy::{ExposeSecret as _, SecretString},
+    moonframe_http::Signed,
+    moonframe_http_cache::{Bounds, Cache, Disk, Scope},
+    secrecy::ExposeSecret as _,
     serde_json::{Value, json},
     std::{path::PathBuf, sync::Arc, time::SystemTime},
 };
 
-/// The answers kept, under names made with the app's secret: another app's,
-/// signed in to the same service, are not told from them by their files, nor
-/// taken for them.
-pub(super) struct Reads {
-    cache: Option<Arc<Cache>>,
-    server: String,
-    revision: String,
-    /// As the request was let go: a later sign-out keeps its answer out.
-    generation: u64,
-    change: bool,
-}
-
-impl Reads {
-    /// Makes `call`, waiting for it.
-    pub(super) fn make(
-        &self,
-        fetch: &Fetch,
-        service: &Service,
-        call: &Call,
-        token: &SecretString,
-    ) -> Result<Answer, String> {
-        let Some(cache) = &self.cache else {
-            return fetch(service, call, token, &Known::default());
-        };
-        if call.method == Method::Get {
-            return cache.get(&self.call(call), |known| fetch(service, call, token, known));
-        }
-        if !self.change {
-            return fetch(service, call, token, &Known::default());
-        }
-        // Before, for reads made while it runs, and after, for those it
-        // overtook: none is joined by one asked once it is done.
-        cache.changed(&self.server);
-        let answer = fetch(service, call, token, &Known::default());
-        cache.changed(&self.server);
-        answer
-    }
-
-    fn call<'a>(&'a self, call: &'a Call) -> http::Call<'a> {
-        http::Call {
-            server: &self.server,
-            revision: &self.revision,
-            address: &call.path,
-            generation: self.generation,
-        }
-    }
-}
-
 impl Accounts {
-    /// Opens where answers are kept. Without it, each read brings its whole
-    /// answer.
+    /// Opens where answers are kept, and has the client look there. Without
+    /// it, each read brings its whole answer.
     pub(super) fn open_answers(&mut self, at: PathBuf) {
         match Disk::open(at, Bounds::default()) {
-            Ok(disk) => self.answers = Some(Arc::new(Cache::new(disk))),
+            Ok(disk) => {
+                let cache = Arc::new(Cache::new(disk));
+                // Before the others: what it answers itself is not held back.
+                self.client.insert_first("cache", cache.clone());
+                self.answers = Some(cache);
+            },
             Err(error) => tracing::warn!("accounts: answers are not kept: {error}"),
         }
     }
 
+    /// The name a service's answers are kept under, made with the app's
+    /// secret: another app's, signed in to the same service, are not told from
+    /// them by their files, nor taken for them.
     fn answers_of(&self, service: &Service) -> String {
         pass(&self.record.secret, &format!("answers {}", service.id))
     }
 
-    pub(super) fn reads(&self, service: &Service, call: &Call, token: &SecretString) -> Reads {
-        Reads {
-            cache: self.answers.clone(),
-            generation: self.answers.as_ref().map_or(0, |cache| cache.generation()),
+    /// `call` as the account signed in to `service`: its token is in the
+    /// client's vault while the [`Signed`] lives.
+    pub(super) fn lend(
+        &mut self,
+        service: &'static Service,
+        call: &Call,
+    ) -> Option<(As, Arc<Signed>)> {
+        let token = &self.record.accounts.get(service.id)?.token;
+        let scope = self.answers.as_ref().map(|cache| Scope {
             server: self.answers_of(service),
             revision: pass(&self.record.secret, token.expose_secret()),
-            change: matches!(service.need(call), Ok(Need::Change(_))),
-        }
+            generation: cache.generation(),
+            changes: matches!(service.need(call), Ok(Need::Change(_))),
+        });
+        let standing = self.standing.entry(service.id).or_default();
+        let signed = standing
+            .signed
+            .get_or_insert_with(|| {
+                let kept = self.vault.keep(credential(service, token.clone()));
+                Arc::new(kept)
+            })
+            .clone();
+        let account = signed.account();
+        Some((As { account, scope }, signed))
     }
 
     /// What is stored of the answer to `call`, for a `party` that may read
     /// the account; never asks the user or the service.
     pub(super) fn stored(
-        &self,
+        &mut self,
         party: &str,
-        service: &Service,
+        service: &'static Service,
         call: &Call,
     ) -> Result<Value, String> {
         let granted = self
             .record
             .grants
             .contains(&(party.to_owned(), service.id.to_owned()));
-        let account = self.record.accounts.get(service.id);
-        let found = account.filter(|_| granted).and_then(|account| {
-            let reads = self.reads(service, call, &account.token);
-            reads.cache.as_ref()?.stored(&reads.call(call))
+        let by = granted.then(|| self.lend(service, call));
+        let found = by.flatten().and_then(|(by, _)| {
+            let cache = self.answers.as_ref()?;
+            cache.stored(&request(service, call, &by))
         });
-        let (answer, checked) = found.ok_or("nothing is stored for that yet")?;
+        let (kept, checked) = found.ok_or("nothing is stored for that yet")?;
         let age = SystemTime::now().duration_since(checked);
-        let mut told = told(answer);
+        let mut told = told(answer(kept));
         told["age"] = age.map_or(0, |age| age.as_secs()).into();
         Ok(told)
     }
@@ -127,7 +103,7 @@ impl Accounts {
 /// An answer as who asked hears it. Two with the same `tag` are the same.
 pub(super) fn told(answer: Answer) -> Value {
     let mut told = json!({ "status": answer.status, "body": answer.body });
-    if let Some(tag) = answer.known.etag {
+    if let Some(tag) = answer.tag {
         told["tag"] = tag.into();
     }
     told

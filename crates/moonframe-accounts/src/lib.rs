@@ -50,6 +50,10 @@
 //! holds, or fails at once when nothing is: ask with it first, to draw while
 //! the same request without it runs. Signing out drops what was kept.
 //!
+//! Requests go through an HTTP client of layers (moonframe-http): what is
+//! kept, then a pace that leaves a service alone for as long as it asks
+//! (`error` says how many seconds), then the token, which no layer sees.
+//!
 //! `app.accounts = { services = { { id, name, icon, about, access, methods,
 //! auth } },
 //! asks = { { id, party, account, kind = "access" | "change" } }, grants,

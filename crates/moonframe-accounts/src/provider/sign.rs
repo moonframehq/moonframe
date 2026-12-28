@@ -3,12 +3,11 @@
 use {
     super::{Accounts, Asker, Event},
     crate::{
-        fetch::Answer,
+        fetch::{Answer, As, credential},
         keep::Account,
         service::{Call, Method, Service},
     },
     moonframe_core::Data,
-    moonframe_http_cache::Known,
     moonframe_providers::Handle,
     secrecy::SecretString,
 };
@@ -72,13 +71,19 @@ impl Accounts {
         let standing = self.standing(service);
         standing.trying = Some((attempt, asker));
         standing.error = None;
+        let vault = self.vault.clone();
         self.spawn(host, move |fetch| {
             let call = Call {
                 method: Method::Get,
                 path: service.check.to_owned(),
                 body: None,
             };
-            let result = fetch(service, &call, &token, &Known::default());
+            let signed = vault.keep(credential(service, token.clone()));
+            let by = As {
+                account: signed.account(),
+                scope: None,
+            };
+            let result = fetch(service, &call, &by);
             Event::Checked {
                 service,
                 attempt,
@@ -162,7 +167,7 @@ impl Accounts {
         let standing = self.standing(service);
         match &result {
             Ok(_) => {
-                standing.epoch += 1;
+                standing.renew();
                 standing.expired = false;
                 standing.error = None;
             },
@@ -191,7 +196,7 @@ impl Accounts {
             self.record.grants = grants;
         } else {
             let standing = self.standing(service);
-            standing.epoch += 1;
+            standing.renew();
             standing.expired = false;
             standing.error = None;
             self.forget_answers(service);

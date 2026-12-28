@@ -1,6 +1,5 @@
 use {
     crate::{
-        fetch::{Answer, Fetch},
         keep::{Keep, pass},
         provider::{
             Accounts, Asker, LONGEST, MAX_AT_ONCE, MAX_SHOWN, PATIENCE, heard, masked, party,
@@ -8,7 +7,7 @@ use {
         service::{ALL, Call, Method, Need, find},
     },
     moonframe_core::Data,
-    moonframe_http_cache::Known,
+    moonframe_http::{Request, Response, header},
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
@@ -108,31 +107,42 @@ fn start(kept: Kept) -> Rig {
         calls: Arc::default(),
     };
     let on = net.clone();
-    let fetch: Fetch = Arc::new(move |service, call, token, known| {
-        let what = format!("{} {}", service.id, call.path);
+    // Only the network is a stand-in: requests go through the real layers.
+    let network = move |request: Request| {
+        let service = ALL
+            .iter()
+            .find(|service| request.origin() == service.origin)
+            .unwrap();
+        let path = &request.url[service.origin.len()..];
+        let header = |name: &str| {
+            let value = request.headers.get(name)?;
+            Some(value.to_str().unwrap().to_owned())
+        };
+        let token = header("authorization").or_else(|| header("x-api-key"));
+        let token = token.unwrap().replace("Bearer ", "");
         let mut calls = on.calls.lock().unwrap();
-        calls.push((what, token.expose_secret().to_owned()));
-        let status = if token.expose_secret().contains("wrong") {
+        calls.push((format!("{} {path}", service.id), token.clone()));
+        let etag = on.etag.lock().unwrap().clone();
+        let known = header("if-none-match");
+        let status = if token.contains("wrong") {
             401
-        } else if known.etag.is_some() && known.etag == *on.etag.lock().unwrap() {
+        } else if known.is_some() && known == etag {
             304
         } else {
             *on.status.lock().unwrap()
         };
-        Ok(Answer {
-            status,
-            body: json!({
-                "username": if token.expose_secret().contains("sam") { "sam" } else { "alex@example.com" },
-                "got": call.body,
-            }),
-            known: Known {
-                etag: on.etag.lock().unwrap().clone(),
-                modified: None,
-            },
-            stores: true,
-        })
-    });
-    let mut accounts = Accounts::new(fetch, Some(Box::new(kept.clone())));
+        let got: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+        let body = json!({
+            "username": if token.contains("sam") { "sam" } else { "alex@example.com" },
+            "got": got,
+        });
+        let mut response = Response::new(status, body.to_string());
+        if let Some(etag) = etag {
+            response.headers.insert(header::ETAG, etag.parse().unwrap());
+        }
+        Ok(response)
+    };
+    let mut accounts = Accounts::new(network, Some(Box::new(kept.clone())));
     accounts.answers_at = Some(dir.path().join("answers"));
     accounts.start(&host).unwrap();
     #[cfg(unix)]

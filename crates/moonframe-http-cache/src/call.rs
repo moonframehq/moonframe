@@ -2,20 +2,14 @@
 
 use sha2::{Digest as _, Sha256};
 
-/// A `GET` request.
+/// What a `GET` request asks for.
 #[derive(Clone, Copy, Debug)]
-pub struct Call<'a> {
-    /// The server, by a name that stays its own. [`crate::Cache::forget`]
-    /// takes the same.
+pub(crate) struct Call<'a> {
     pub server: &'a str,
-    /// Everything else an answer depends on besides its address: who is signed
-    /// in, above all. Never a token itself: a keyed hash of it will do.
     pub revision: &'a str,
-    /// The path and query, or the whole address.
+    /// The form of answer it takes (`Accept`): one address may have several.
+    pub accept: &'a str,
     pub address: &'a str,
-    /// [`crate::Cache::generation`] as the request was decided on, which may be
-    /// well before a thread makes it: its answer is not stored if anything was
-    /// forgotten since.
     pub generation: u64,
 }
 
@@ -32,9 +26,10 @@ impl Key {
 impl Call<'_> {
     pub fn key(&self) -> Key {
         Key(hash(&[
-            "http-answer-1",
+            "http-answer-2",
             self.server,
             self.revision,
+            self.accept,
             self.address,
         ]))
     }
