@@ -668,13 +668,13 @@ end
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
 		elseif kind == "next-shown" then -- Only for `hold`, below.
 		elseif type(msg) == "table" and msg.spoken then
-			-- Never as typed: only what the user typed may run a command.
-			local draft, from, borrowed = state.draft, state.from, state.borrowed
+			-- Never as typed, which alone may run a command. Files stay with words typed beside them.
+			local draft, from, borrowed, kept = state.draft, state.from, state.borrowed, string.match(state.draft, "%S") and state.files
+			state.files = if kept then {} else state.files
 			sends = send_prompt(props, state, msg.spoken)
-			state.draft, state.from, state.borrowed = draft, from, borrowed
-			if #sends == 0 then
-				state.draft, state.borrowed = if draft == "" then msg.spoken else `{draft}\n{msg.spoken}`, true
-			end
+			state.from, state.files = from, kept or state.files
+			state.draft = if #sends > 0 then draft elseif draft == "" then msg.spoken else `{draft}\n{msg.spoken}`
+			state.borrowed = #sends == 0 or borrowed
 		elseif kind == "paste" or (type(msg) == "table" and msg.drop) then
 			if msg.long then
 				local saving = (state.saving or 0) + (if msg.saving then 1 else -1)

@@ -84,6 +84,8 @@ pub(super) struct Session {
     /// Counts the microphone's openings: what an earlier one heard is late.
     opening: u64,
     hearing: bool,
+    /// The microphone is to be opened again, once nobody is talking.
+    stale: bool,
     level: f32,
     waiting: VecDeque<Wav>,
     writing: Option<Writing>,
@@ -115,6 +117,7 @@ impl Session {
             hears,
             opening: 0,
             hearing: false,
+            stale: false,
             level: 0.0,
             waiting: VecDeque::new(),
             writing: None,
@@ -199,13 +202,18 @@ impl Session {
     }
 
     /// Opens or closes the microphone, takes in what it heard, and has it
-    /// written down.
-    pub(super) fn look(&mut self, choices: &Choices) -> Vec<News> {
+    /// written down. `sampling` is whether a voice is being tried, which it
+    /// would hear as it would an answer.
+    pub(super) fn look(&mut self, choices: &Choices, sampling: bool) -> Vec<News> {
         let mut news = Vec::new();
         self.take_in(choices, &mut news);
         self.write_down(&mut news);
         let ready = matches!(*crate::lock(&self.loaded), Some(Ok(())));
-        let wanted = ready && !self.muted && (choices.interrupt || !self.speaking());
+        let aloud = sampling || self.speaking();
+        let wanted = ready && !self.muted && (choices.interrupt || !aloud);
+        if self.stale && !self.hearing {
+            self.ear = None;
+        }
         if !wanted {
             if self.ear.take().is_some() {
                 self.hearing = false;
@@ -214,6 +222,7 @@ impl Session {
             }
         } else if self.ear.is_none() {
             self.opening += 1;
+            self.stale = false;
             let (opening, hears, wake) = (self.opening, self.hears.clone(), Arc::clone(&self.wake));
             let frames = (choices.pause * 50.0).round() as usize;
             let opened = (self.open)(
@@ -235,11 +244,9 @@ impl Session {
     }
 
     /// Closes the microphone, to open again as `look` finds it wanted: with
-    /// another pause, say.
+    /// another pause, say. What is being said now is heard to its end first.
     pub(super) fn reopen(&mut self) {
-        if !self.hearing {
-            self.ear = None;
-        }
+        self.stale = true;
     }
 
     fn take_in(&mut self, choices: &Choices, news: &mut Vec<News>) {

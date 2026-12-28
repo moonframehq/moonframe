@@ -115,7 +115,7 @@ pub(crate) use {
     hub::{Hub, Launch, every as main_windows},
     listeners::display_number,
     main_window::MainWindow,
-    window_state::{window_state, window_state_under},
+    window_state::{main_state, window_state, window_state_under},
     zooming::zoom_every,
 };
 // keep-sorted end
@@ -304,7 +304,7 @@ impl MoonframeApp {
             radius: theme.radius / zoom,
         };
         workspace.set_dark(theme.is_dark());
-        workspace.set_window(window_state(chrome.titlebar, window, cx));
+        workspace.set_window(main_state(joined.id, chrome.titlebar, window, cx));
         // The app's name, as the menu bar shows it (`app.title`), and what the
         // providers shared before this window opened.
         let title = ("title".to_owned(), Data::from(crate::title()), None);
@@ -463,7 +463,7 @@ impl MoonframeApp {
         app.load_zoom(cx);
         // `app.window` at the zoom just loaded, before the views draw.
         app.workspace
-            .set_window(window_state(app.chrome.titlebar, window, cx));
+            .set_window(main_state(app.id, app.chrome.titlebar, window, cx));
         cx.observe_self(Self::schedule_report).detach();
         app.load_inspect_shortcut(cx);
         app.apply_theme(cx);
@@ -769,7 +769,7 @@ impl MoonframeApp {
                 .set_modifiers(crate::render::held_modifiers(&Modifiers::none()));
         }
         self.workspace
-            .set_window(window_state(self.chrome.titlebar, window, cx));
+            .set_window(main_state(self.id, self.chrome.titlebar, window, cx));
         // What the views mounted for it may want providers, or have sent.
         self.flush("window", cx);
     }

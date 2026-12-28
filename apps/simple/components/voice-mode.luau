@@ -13,6 +13,7 @@ local voice_answers = use "voice-answers"
 type Props = {
 	id: string,
 	chat: string?,
+	window: number?,
 	voice: any?,
 	mac: boolean?,
 	open: boolean?,
@@ -49,11 +50,12 @@ local function tell(msg: any): any
 	return { to = PROVIDER, msg = msg }
 end
 
--- Whether the conversation held aloud is this button's.
-local function mine(voice: any, id: string): boolean
+-- Whether the conversation held aloud is this button's: another of the app's
+-- windows has one of the same name.
+local function mine(voice: any, id: string, window: number?): boolean
 	local owner = voice and voice.state ~= "off" and voice.owner
 	local tail = `voice-mode#{id}`
-	return type(owner) == "string" and string.sub(owner, -#tail) == tail
+	return type(owner) == "string" and string.sub(owner, -#tail) == tail and (voice.window == nil or voice.window == window)
 end
 
 local function opened(state: State): { any }
@@ -156,6 +158,7 @@ return component {
 	props = {
 		["id"] = "one per chat drawn",
 		["chat"] = "the `app.chat` chat, once started",
+		["window"] = "the `app.window.id` it is in",
 		["mac"] = "the Mac's own recognizer and voice are there to pick",
 		["voice"] = "stands in for `app.voice`, for a preview",
 		["open"] = "the setup panel is open, for a preview",
@@ -248,7 +251,7 @@ return component {
 		if not voice then
 			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
-		if mine(voice, props.id) then
+		if mine(voice, props.id, props.window) then
 			local muted = voice.muted == true
 			return ui.row {
 				gap = "small",

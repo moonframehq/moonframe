@@ -3928,6 +3928,9 @@ export type Titlebar = "system" | "hidden"
 
 -- The window, for a title bar the layout draws itself.
 export type WindowState = {
+	-- Which of the app's main windows it is, as a provider that shares the
+	-- window it answers names it (`Voice.window`). Nil for another kind.
+	id: number?,
 	platform: Platform,
 	-- `hidden` when the shell asked for it and the system agreed (a Linux
 	-- compositor can insist on its own title bar).
@@ -4606,6 +4609,8 @@ export type Voice = {
 	level: number,
 	-- The mod talking, while it is on.
 	owner: string?,
+	-- The main window that mod is in: its `app.window.id`.
+	window: number?,
 	error: string?,
 	-- What can hear and what can read, each with its voices.
 	engines: { VoiceChoice },

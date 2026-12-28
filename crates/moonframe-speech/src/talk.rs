@@ -383,6 +383,9 @@ impl Talk {
         }
         if let Some(session) = session {
             value["owner"] = json!(session.owner);
+            if let Some(window) = session.origin.window() {
+                value["window"] = json!(window);
+            }
         }
         if let Some(error) = self.error.clone().or(reading) {
             value["error"] = json!(error);
@@ -442,8 +445,9 @@ impl Native for Talk {
                 self.end(host, Some(problem));
             }
         }
+        let sampling = self.sample.as_ref().is_some_and(Mouth::speaking);
         let news = match &mut self.session {
-            Some(session) => session.look(&self.choices),
+            Some(session) => session.look(&self.choices, sampling),
             None => Vec::new(),
         };
         for item in news {

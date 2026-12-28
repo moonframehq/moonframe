@@ -246,3 +246,58 @@ fn what_is_read_comes_from_the_mic_that_started_it() {
         serde_json::json!({ "say": "e1", "text": "Hi.", "done": true })
     );
 }
+
+#[test]
+fn a_conversation_in_another_window_leaves_this_ones_mic_as_it_was() {
+    let (_dir, mut ws) = talking();
+    ws.set_window(crate::WindowState {
+        id: Some(1),
+        ..crate::WindowState::default()
+    });
+    let mut now = json(&voice());
+    now["state"] = "listening".into();
+    now["owner"] = MIC.into();
+    let mut orb = |window: u64| {
+        now["window"] = window.into();
+        ws.set_host("voice", data(&now));
+        fine(&ws);
+        let mic = format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
+        let chat = format!("{:?}", ws.slot(TALK).unwrap().view().unwrap());
+        let (orb, told) = (mic.contains("voice-orb"), chat.contains("Listening. Talk"));
+        assert_eq!(orb, told);
+        orb
+    };
+    assert!(!orb(2));
+    assert!(orb(1));
+}
+
+#[test]
+fn files_stay_with_the_words_typed_beside_them() {
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    let files = |ws: &Workspace| {
+        let state = ws.slot(TALK).unwrap().state().unwrap().unwrap();
+        let sent = state.get("waiting").unwrap().get("files").cloned();
+        (json(state.get("files").unwrap()), json(&sent.unwrap()))
+    };
+    let typed = Data::map([("msg", "draft".into()), ("value", "half a thought".into())]);
+    ws.send(TALK, TALK, typed);
+    let dropped = serde_json::json!({ "drop": true, "paths": ["/tmp/a.png"] });
+    ws.send(TALK, TALK, data(&dropped));
+    hears(&mut ws, MIC, r#"{ "reply": "voice", "said": "Hello" }"#);
+    let (kept, sent) = files(&ws);
+    assert_eq!(kept, serde_json::json!(["/tmp/a.png"]));
+    assert_ne!(sent, kept);
+    // With nothing typed, they are what is talked about.
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    ws.send(TALK, TALK, data(&dropped));
+    hears(
+        &mut ws,
+        MIC,
+        r#"{ "reply": "voice", "said": "What is this?" }"#,
+    );
+    let (kept, sent) = files(&ws);
+    assert_ne!(sent, kept);
+    assert_eq!(sent, serde_json::json!(["/tmp/a.png"]));
+}

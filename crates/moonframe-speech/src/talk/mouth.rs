@@ -90,6 +90,13 @@ impl Mouth {
         !state.queue.is_empty() || state.making.is_some() || self.0.left() > 0.0
     }
 
+    /// Whether all there is to read was made, and at most still plays.
+    #[cfg(test)]
+    pub(super) fn made(&self) -> bool {
+        let state = crate::lock(&self.0.state);
+        state.queue.is_empty() && state.making.is_none()
+    }
+
     pub(super) fn level(&self) -> f32 {
         crate::lock(&self.0.output)
             .as_ref()
@@ -131,6 +138,23 @@ impl Shared {
             .map_or(0.0, |output| output.left())
     }
 
+    /// Lets go of a speaker that failed: what it had left will never play, so
+    /// it would be waited for forever. What is still to be read opens another.
+    fn drop_failed(&self, state: &mut State) {
+        let mut output = crate::lock(&self.output);
+        let Some((problem, left)) = output
+            .as_ref()
+            .and_then(|output| Some((output.problem()?, output.left())))
+        else {
+            return;
+        };
+        output.take();
+        tracing::warn!(target: "moonframe::speech", "reading aloud: {problem}");
+        if left > 0.0 && state.queue.is_empty() {
+            state.problem = Some(problem);
+        }
+    }
+
     fn run(&self) {
         loop {
             let mut state = crate::lock(&self.state);
@@ -140,6 +164,7 @@ impl Shared {
                     crate::lock(&self.output).take();
                     return;
                 }
+                self.drop_failed(&mut state);
                 let left = self.left();
                 if left < AHEAD
                     && let Some((text, reader)) = state.queue.pop_front()

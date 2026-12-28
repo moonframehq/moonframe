@@ -46,7 +46,7 @@ impl Speak for Reads {
 }
 
 /// A speaker whose sound lasts until the test says it was played.
-struct Speaker(Shared<usize>);
+struct Speaker(Shared<usize>, Shared<Option<String>>);
 
 impl Output for Speaker {
     fn push(&mut self, samples: &[f32], _: u32) {
@@ -62,7 +62,7 @@ impl Output for Speaker {
     }
 
     fn problem(&self) -> Option<String> {
-        None
+        crate::lock(&self.1).clone()
     }
 
     fn clear(&mut self) {
@@ -89,6 +89,10 @@ struct Rig {
     /// What the open microphone tells; none while it is closed.
     ear: Shared<Option<Hears>>,
     playing: Shared<usize>,
+    /// Why the speaker stopped.
+    broken: Shared<Option<String>>,
+    /// The quiet frames the microphone was opened with.
+    pause: Shared<usize>,
     read: Shared<Vec<String>>,
     writes: Shared<Vec<&'static str>>,
     state: Value,
@@ -101,14 +105,24 @@ impl Rig {
         let folder = tempfile::tempdir().unwrap();
         let (ear, playing) = (Shared::default(), Shared::default());
         let (held, speaker) = (Arc::clone(&ear), Arc::clone(&playing));
+        let (broken, pause) = (Shared::default(), Shared::default());
+        let (problem, frames) = (Arc::clone(&broken), Arc::clone(&pause));
         let mut talk = Talk::new(
             folder.path().join("voice.json"),
             folder.path().join("models"),
-            Arc::new(move |_, hears| {
+            Arc::new(move |quiet, hears| {
+                *crate::lock(&frames) = quiet;
                 *crate::lock(&held) = Some(hears);
                 Ok(Box::new(Microphone(Arc::clone(&held))))
             }),
-            Arc::new(move || Ok(Box::new(Speaker(Arc::clone(&speaker))))),
+            Arc::new(move || {
+                *crate::lock(&speaker) = 0;
+                *crate::lock(&problem) = None;
+                Ok(Box::new(Speaker(
+                    Arc::clone(&speaker),
+                    Arc::clone(&problem),
+                )))
+            }),
         );
         let (sender, events) = mpsc::channel();
         let sender = Mutex::new(sender);
@@ -140,6 +154,8 @@ impl Rig {
             events,
             ear,
             playing,
+            broken,
+            pause,
             read,
             writes,
             state: Value::Null,
@@ -299,6 +315,54 @@ fn muting_and_stopping_close_the_microphone() {
     assert!(!rig.open());
     assert_eq!(rig.state["state"], "off");
     assert!(!rig.talk.needs_tick(), "nothing to do while it is off");
+}
+
+#[test]
+fn a_speaker_that_stops_is_not_waited_for() {
+    let mut rig = Rig::new();
+    rig.begin();
+    let sentence = format!("{}end. ", "word ".repeat(50));
+    let said = sentence.repeat(20);
+    rig.tell(CHAT, json!({ "say": "a1", "text": said, "done": true }));
+    rig.until("much to play", |rig| *crate::lock(&rig.playing) >= 1200);
+    let before = crate::lock(&rig.read).len();
+    // Unplugged: the rest goes to another.
+    *crate::lock(&rig.broken) = Some("Unplugged".into());
+    rig.until("the rest", |rig| {
+        crate::lock(&rig.read).len() > before
+            && *crate::lock(&rig.playing) > 0
+            && rig.talk.session.as_ref().unwrap().mouth.made()
+    });
+    assert!(rig.state["error"].is_null());
+    *crate::lock(&rig.broken) = Some("Unplugged".into());
+    rig.until("listening", |rig| rig.open());
+    assert_eq!(rig.state["error"], "Unplugged");
+}
+
+#[test]
+fn a_voice_being_tried_is_not_heard() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.tell("voice-settings", json!({ "sample": true }));
+    rig.until("closed", |rig| !rig.open());
+    assert_eq!(rig.state["sampling"], true);
+    rig.until("played", |rig| *crate::lock(&rig.playing) > 0);
+    *crate::lock(&rig.playing) = 0;
+    rig.until("open again", Rig::open);
+}
+
+#[test]
+fn another_pause_waits_for_what_is_being_said() {
+    let mut rig = Rig::new();
+    rig.begin();
+    let before = *crate::lock(&rig.pause);
+    rig.hear(Heard::Speaking);
+    rig.until("hearing", |rig| rig.state["state"] == "hearing");
+    rig.tell("voice-settings", json!({ "use": { "pause": 2 } }));
+    rig.say_aloud("Go on");
+    assert_eq!(*crate::lock(&rig.pause), before);
+    rig.until("said", |rig| rig.said() == ["Go on"]);
+    rig.until("the new pause", |rig| *crate::lock(&rig.pause) == 100);
 }
 
 #[test]

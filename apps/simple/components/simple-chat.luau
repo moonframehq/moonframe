@@ -398,11 +398,11 @@ local HEARD: { [string]: string } = {
 	muted = "Muted. Type, or unmute to talk",
 }
 
--- The note above while `id`'s mic button (voice-mode) is on.
-local function aloud(voice: any, id: string): string?
+-- The note above while `id`'s mic button (voice-mode) in `window` is on.
+local function aloud(voice: any, id: string, window: number?): string?
 	local owner = voice and voice.state ~= "off" and voice.owner
 	local tail = `voice-mode#{id}`
-	if type(owner) ~= "string" or string.sub(owner, -#tail) ~= tail then
+	if type(owner) ~= "string" or string.sub(owner, -#tail) ~= tail or (voice.window ~= nil and voice.window ~= window) then
 		return nil
 	end
 	local language = "English"
@@ -641,7 +641,7 @@ return component {
 			title = if service and not props.loading then "This chat was deleted" else ""
 		end
 		local mic = `voice-{props.seat}`
-		local spoken = aloud(app.voice, mic)
+		local spoken = aloud(app.voice, mic, (app.window or {}).id)
 		local notes: { string } = {}
 		local blank = props.blank and not elsewhere(service, props.chat)
 		if blank then
@@ -688,7 +688,7 @@ return component {
 			setup = setup,
 			above = above(props, service),
 			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = elsewhere(service, props.chat) },
-			voice = app.voice and voice_mode { id = mic, chat = props.chat, mac = (app.window or {}).platform == "macos" },
+			voice = app.voice and voice_mode { id = mic, chat = props.chat, window = (app.window or {}).id, mac = (app.window or {}).platform == "macos" },
 			no_agents = true,
 			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
