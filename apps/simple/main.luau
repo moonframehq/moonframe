@@ -18,6 +18,7 @@ local icon_button = use "icon-button"
 local navigation_asks = use "navigation-asks"
 local palette_asks = use "palette-asks"
 local app_bar = use "app-bar"
+local new_worktree = use "new-worktree"
 local simple_apps = use "simple-apps"
 local simple_bar = use "simple-bar"
 local simple_commands = use "simple-commands"
@@ -30,11 +31,13 @@ local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
 local status_line = use "status-line"
+local tree_asks = use "tree-asks"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
 local palette: any = palette_asks { data = true }
 local navigating: any = navigation_asks { data = true }
+local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
 local entry, kind_of, records, title_of = look.entry, look.kind_of, look.records, look.title_of
 
@@ -54,6 +57,10 @@ type State = {
 	-- The saved UI a new chat starts from: opened beside it, or to copy.
 	opened: string?,
 	seed: string?,
+	-- The worktree a new chat is to work in (components/tree-chat); `sure` for one
+	-- just added here. And the repository a new worktree is asked for.
+	folder: { path: string, sure: boolean? }?,
+	adding: { repo: string, n: number }?,
 	home: boolean?, -- the dashboard, or the saved UI picked as Home
 	start: string, -- `last`, `new`, `home` or a saved UI's id
 	home_choice: number?, -- the last launch choice requested
@@ -279,7 +286,7 @@ local function fresh(state: State)
 	state.copy = nil
 	state.example = nil
 	state.opened = nil
-	state.seed = nil
+	state.seed, state.folder = nil, nil
 	state.back = nil
 	state.loading, state.tools = nil, false
 end
@@ -586,6 +593,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, open_saved(state, msg.open_ui, msg.from)
 	elseif msg.start_with or msg.save_home or msg.home_snapshot or msg.action == "save_ui" or msg.action == "delete_ui" then
 		return state, home_requests { state = state, msg = msg } :: any
+	elseif trees.hears(msg) then
+		return state, trees.hear(state, msg, { fresh = fresh, size = CHAT })
 	elseif msg.seed ~= nil then
 		-- A chat already begun keeps its own window: this is for a new one.
 		fresh(state)
@@ -601,7 +610,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.ideas then
 		state.ideas = msg.ideas
 	elseif msg.topic == "simple/open" then
-		return state, navigating.hear(state, msg.value, { fresh = fresh, home = go_home, history = open_history, open = open })
+		return state, navigating.hear(state, msg.value, { fresh = fresh, size = CHAT, tree = trees.ask, home = go_home, history = open_history, open = open })
 	elseif msg.topic == "simple/go" or msg.go then -- components/app-go checks it; a window's ask is kept, so cleared
 		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
 	elseif msg.topic == "work/ask" then
@@ -697,11 +706,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 			elseif msg.state then
 				table.insert(sends, { to = "app:window-restore", msg = { mod = name, id = "shown", state = msg.state } })
 			end
-			fresh(state)
-			state.current = msg.started
-			state.last = math.max(state.last, msg.started)
-			table.insert(state.chats, 1, { n = msg.started, window = number, chat = msg.chat, title = look.first_line(msg.prompt or "") })
 		end
+		fresh(state)
+		state.current, state.last = msg.started, math.max(state.last, msg.started)
+		-- One at work in a worktree writes no window: 0 is nobody's.
+		table.insert(state.chats, 1, { n = msg.started, window = number or 0, chat = msg.chat, title = look.first_line(msg.prompt or "") })
 		return state, sends
 	elseif msg.msg == "link" then
 		if string.match(msg.url or "", "^https?://") then
@@ -929,6 +938,7 @@ return mod<<State>> {
 			gap = "none",
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
+			state.adding and new_worktree { id = `new-worktree-{state.adding.n}`, repo = state.adding.repo, projects = app.projects },
 			simple_helpers {
 				service = service, hidden = app.window.hidden,
 				fresh = not chat and not state.history and not home,

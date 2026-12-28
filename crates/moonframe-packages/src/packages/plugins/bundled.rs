@@ -696,6 +696,7 @@ access = "Web requests to Open-Meteo"
             "Crew",
             "Draw It",
             "Focus Timer",
+            "Linear",
             "Memories",
             "Memory Usage",
             "Notes",

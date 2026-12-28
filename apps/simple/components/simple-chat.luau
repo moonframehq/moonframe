@@ -16,8 +16,9 @@ local simple_navigation = use "simple-navigation"
 local voice_mode = use "voice-mode"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
+local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -688,6 +689,7 @@ return component {
 		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
+		["folder"] = "the worktree a new chat is to work in, { path, sure }: it writes no window (components/tree-chat)",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
 	example = { seat = 1 },
@@ -704,10 +706,13 @@ return component {
 			-- the app's windows may have deleted this one.
 			title = if service and not props.loading then "This chat was deleted" else ""
 		end
+		-- A chat of a worktree, new or started, has no window to write.
+		local tree = if props.folder and not props.chat then tree_chat { folder = props.folder, projects = app.projects } else nil
+		local windowless = tree ~= nil or props.window == 0
 		local mic = `voice-{props.seat}`
 		local spoken = aloud(app.voice, mic, (app.window or {}).id)
 		local notes: { string } = {}
-		local blank = props.blank and not elsewhere(service, props.chat)
+		local blank = props.blank and not windowless and not elsewhere(service, props.chat)
 		if blank then
 			table.insert(notes, BLANK)
 		elseif props.inside then
@@ -717,31 +722,39 @@ return component {
 			table.insert(notes, spoken)
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
+		if tree then
+			title = if props.launcher then "" else `What should change in {tree.name}?`
+			-- An agent's card may show, but one there already waits for the
+			-- worktree too.
+			if tree.setup then
+				setup = { card = (setup or tree.setup).card, waits = (setup and setup.waits) or tree.setup.waits }
+			end
+		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
 			asks = not props.launcher,
 			-- One started before the user signed in would ask for that again.
-			warm = props.warm ~= false and setup == nil,
+			warm = props.warm ~= false and setup == nil and tree == nil,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
-			cwd = `user:mods/{window}`,
+			cwd = if tree then tree.path else `user:mods/{window}`,
 			title = title,
-			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" else "Ask anything, or change this window",
+			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
-			brief = brief(app, window, props.locates, props.seed) .. if #notes > 0 and not (blank or props.chat) then `\n\n{together(notes)}` else "",
+			brief = (if tree then tree.brief else brief(app, window, props.locates, props.seed)) .. if #notes > 0 and not (blank or props.chat) then `\n\n{together(notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
-			machines = props.seed == nil and not props.blank,
+			machines = props.seed == nil and not props.blank and tree == nil,
 			remote_brief = REMOTE,
 			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
-			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
+			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
@@ -751,10 +764,10 @@ return component {
 			card = card_of(app, props.chat, window),
 			setup = setup,
 			above = above(props, service),
-			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = elsewhere(service, props.chat) },
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or elsewhere(service, props.chat) },
 			voice = app.voice and voice_mode { id = mic, chat = props.chat, window = (app.window or {}).id, mac = (app.window or {}).platform == "macos" },
 			no_agents = true,
-			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
+			suggestions = if tree then {} else fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

@@ -20,6 +20,7 @@ plugins = [
   "../../examples/plugins/crew",
   "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
+  "../../examples/plugins/linear",
   "../../examples/plugins/machines",
   "../../examples/plugins/memories",
   "../../examples/plugins/memory-usage",
@@ -28,6 +29,7 @@ plugins = [
   "../../examples/plugins/usage",
   "../../examples/plugins/voice",
   "../../examples/plugins/weather",
+  "../../examples/plugins/worktrees",
   "../../examples/simple-threads",
   # keep-sorted end
 ]

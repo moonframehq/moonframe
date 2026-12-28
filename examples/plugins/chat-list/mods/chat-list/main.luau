@@ -40,12 +40,15 @@ local ROW, HEADING = 31, 38
 -- The chats listed. The rest are in Earlier Chats.
 local MOST = 15
 
--- The number of the window a chat of Simple's writes, from its folder.
+-- The number of the window a chat of Simple's writes, from its folder: one of
+-- the app's `mods`, or on another computer the chat's place there. It is 0 for
+-- one at work in a git worktree, which has none, whatever that is called.
 local function window_of(chat: any): number?
 	if chat.owner ~= "shell" then
 		return nil
 	end
-	return tonumber(string.match(chat.cwd or "", "window%-(%d+)$") or "")
+	local path = chat.cwd or ""
+	return tonumber(string.match(path, "/mods/window%-(%d+)$") or string.match(path, "/moonframe/chats/[^/]+/window%-(%d+)$") or "") or 0
 end
 
 -- A row's key, which has only plain characters and is 64 long at most.
@@ -181,7 +184,7 @@ local function lines_of(state: State, app: any, props: any): { Line }
 		local line: Line = {
 			key = key_of("chat", chat.id),
 			height = ROW,
-			icon = icons[`mod:window-{window}`] or "message-square",
+			icon = if window == 0 then "git-branch" else icons[`mod:window-{window}`] or "message-square",
 			title = title_of(state, chat),
 			msg = { ask = { chat = chat.id, window = window, title = state.titles[chat.id] } },
 			selected = props.app == nil and props.chat == chat.id,

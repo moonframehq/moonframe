@@ -6,16 +6,16 @@
 -- state, whose `heard` they keep.
 
 -- Does an ask with the shell's own ways to show each, and returns what the
--- shell is to send: `{ n, new = true }`, `home`, `earlier` or
--- `{ n, chat, window, title? }`.
-local function hear(state: any, ask: any, shell: { fresh: any, home: any, history: any, open: any }): { any }?
+-- shell is to send: `{ n, new = true, folder? }`, a new chat, to work in that
+-- worktree; `{ n, worktree = <repository> }`, to ask the user about a new one
+-- there; `home`; `earlier`; or `{ n, chat, window, title? }`.
+local function hear(state: any, ask: any, shell: { fresh: any, size: any, tree: any, home: any, history: any, open: any }): { any }?
 	if type(ask) ~= "table" or type(ask.n) ~= "number" or ask.n == state.heard then
 		return nil
 	end
 	state.heard = ask.n
-	if ask.new then
-		shell.fresh(state)
-		state.history = false
+	if ask.new or type(ask.worktree) == "string" then
+		return shell.tree(state, ask, { fresh = shell.fresh, size = shell.size })
 	elseif ask.home then
 		return shell.home(state)
 	elseif ask.earlier then
@@ -26,8 +26,8 @@ local function hear(state: any, ask: any, shell: { fresh: any, home: any, histor
 	return nil
 end
 
--- What it needs to know of the shell: the chat shown, how each of this
--- window's began, and the `n` to count its next ask from.
+-- What it needs to know of the shell: the chat shown, the worktree a new one
+-- is to work in, how each of this window's began, and the `n` to count its next ask from.
 local function told(state: any): any
 	local titles = {}
 	local showing = nil
@@ -37,7 +37,7 @@ local function told(state: any): any
 			showing = chat.chat
 		end
 	end
-	return { to = "topic:simple/chats", msg = { current = showing, titles = titles, heard = state.heard } }
+	return { to = "topic:simple/chats", msg = { current = showing, folder = state.folder and state.folder.path, titles = titles, heard = state.heard } }
 end
 
 local all = { hear = hear, told = told }

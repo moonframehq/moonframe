@@ -93,6 +93,21 @@ fn favorites_come_first_then_the_newest_with_what_each_waits_on() {
     ]);
 }
 
+/// One at work in a git worktree has no window, whatever its folder is called.
+#[test]
+fn a_chat_in_a_worktree_is_listed_and_shows_with_no_window() {
+    let mut tree = chat(4, "idle");
+    tree["cwd"] = "/code/worktrees/window-3".into();
+    let (_dir, mut ws) = with(&[tree]);
+    assert_eq!(lines(&ws)[2..], ["Chats", "Chat 4"]);
+    click(&mut ws, json!({ "ask": { "chat": "c4", "window": 0 } }));
+    let Some(Data::List(chats)) = shell(&ws, "chats") else {
+        panic!("no chats");
+    };
+    assert_eq!(chats[0].get("chat"), Some(&"c4".into()));
+    assert_eq!(chats[0].get("window"), Some(&Data::Integer(0)));
+}
+
 #[test]
 fn only_open_pull_requests_show_each_once() {
     let pull = |number: u32, state: &str| json!({ "url": format!("https://github.com/o/r/pull/{number}"), "repo": "o/r", "number": number, "state": state });

@@ -361,7 +361,9 @@ fn invisible(c: char) -> bool {
 const GATE_KEYS: &[&str] = &[
     // keep-sorted start
     "accounts",
+    "adders",
     "allow",
+    "apps",
     "askers",
     "components",
     "editors",
