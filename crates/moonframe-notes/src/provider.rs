@@ -876,26 +876,14 @@ pub(super) fn slow(what: &str, detail: &str, started: Instant) {
 }
 
 fn send(host: &Handle, to: &str, value: Value) {
-    match moonframe_providers::from_json(&value) {
-        Ok(data) => host.send(to, data),
-        Err(problem) => host.send(
-            to,
-            moonframe_providers::from_json(&json!({ "error": problem.to_string() }))
-                .unwrap_or_default(),
-        ),
-    }
+    host.send(to, to_data(&value));
 }
 
-pub(super) fn send_to_origin(host: &Handle, origin: Origin, to: &str, value: Value) {
-    match moonframe_providers::from_json(&value) {
-        Ok(data) => host.send_to_origin(origin, to, data),
-        Err(problem) => host.send_to_origin(
-            origin,
-            to,
-            moonframe_providers::from_json(&json!({ "error": problem.to_string() }))
-                .unwrap_or_default(),
-        ),
-    }
+/// `value` as it is sent, else why it cannot be.
+pub(super) fn to_data(value: &Value) -> Data {
+    moonframe_providers::from_json(value).unwrap_or_else(|problem| {
+        moonframe_providers::from_json(&json!({ "error": problem.to_string() })).unwrap_or_default()
+    })
 }
 
 /// Today in the local time zone, `2026-11-10`.

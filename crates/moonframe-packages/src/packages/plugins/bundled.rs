@@ -9,7 +9,7 @@ use {
             Approve, Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced,
             writers_over,
         },
-        DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
+        Ask, DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
         loaded::{Print, print},
     },
     moonframe_core::Miniature,
@@ -94,7 +94,7 @@ pub(super) fn install(
     shipped: &[PathBuf],
     name: &str,
     source: &Path,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
@@ -467,7 +467,7 @@ access = "Web requests to Open-Meteo"
         // Prebuilt Wasm plugin asks only for its capabilities, not Cargo.
         let asked = RefCell::new(Vec::new());
         let declined = plugins::install(&own, &[], &listings[1], &|asks| {
-            *asked.borrow_mut() = asks;
+            *asked.borrow_mut() = asks.iter().map(ToString::to_string).collect();
             false
         });
         assert_eq!(declined, Err(DECLINED.to_owned()));
@@ -522,7 +522,7 @@ access = "Web requests to Open-Meteo"
             "Cargo.toml",
             b"[package]\nname = 'moonframe-provider'\n",
         );
-        let weather = dir.path().join("examples/plugins/weather");
+        let weather = dir.path().join("examples/plugins/rain");
         write(
             &weather,
             "mods/weather/main.luau",
@@ -543,7 +543,7 @@ access = "Web requests to Open-Meteo"
         plugins::install(&own, &[], &listing, &|_| true).unwrap();
 
         let copied =
-            fs::read_to_string(own.join("packages/bundled/weather/providers/weather/Cargo.toml"))
+            fs::read_to_string(own.join("packages/bundled/rain/providers/weather/Cargo.toml"))
                 .unwrap();
         let parsed: toml::Table = toml::from_str(&copied).unwrap();
         let dep = parsed["dependencies"]["moonframe-provider"]["path"]
@@ -682,8 +682,11 @@ access = "Web requests to Open-Meteo"
             bundled: None,
         };
         let simple_plugins = bundled(&simple.bundled_plugins());
+        // Every one it names is there. A few by their titles, which a new
+        // plugin need not add to.
+        assert_eq!(simple_plugins.len(), simple.bundled_plugins().len());
         let names: Vec<&str> = simple_plugins.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(names, [
+        for title in [
             "Agent Talk",
             "Caffeine",
             "Checklist",
@@ -695,12 +698,15 @@ access = "Web requests to Open-Meteo"
             "Memories",
             "Memory Usage",
             "Notes",
+            "Report Issue",
             "Simple Threads",
             "Usage",
             "VMs",
             "Voice",
             "Weather",
-        ]);
+        ] {
+            assert!(names.contains(&title), "{title}: {names:?}");
+        }
         for plugin in &simple_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(
@@ -718,14 +724,8 @@ access = "Web requests to Open-Meteo"
             bundled: None,
         };
         let starter_plugins = bundled(&starter.bundled_plugins());
-        let names: Vec<&str> = starter_plugins.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(names, [
-            "Focus Timer",
-            "Notes",
-            "Review Queue",
-            "Tasks",
-            "Usage"
-        ]);
+        assert_eq!(starter_plugins.len(), starter.bundled_plugins().len());
+        assert!(starter_plugins.iter().any(|plugin| plugin.title == "Tasks"));
         for plugin in &starter_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(

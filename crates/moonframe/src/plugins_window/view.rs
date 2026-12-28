@@ -147,48 +147,19 @@ impl PluginsWindow {
             .into_any_element()
     }
 
-    /// Who made a reviewed plugin, which opens its repository (or "Built in"
-    /// for one shipped with the app), and what it reaches beyond the app, if
-    /// it does.
-    fn beside(
+    /// What a listed plugin reaches beyond the app, if it does.
+    fn access(
         key: &'static str,
         index: usize,
         listing: &Listing,
         cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        let theme = cx.theme();
-        let source = match listing.repository() {
-            Some(repository) => {
-                let repository = repository.to_owned();
-                let owner = repository.split('/').next().unwrap_or_default().to_owned();
-                let url = format!("https://github.com/{repository}");
-                div()
-                    .id((key, index))
-                    .flex_none()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .cursor_pointer()
-                    .hover(|link| link.text_color(theme.foreground).underline())
-                    .tooltip(move |window, cx| Tooltip::new(repository.clone()).build(window, cx))
-                    .child(owner)
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-                    .into_any_element()
-            },
-            None => div()
-                .flex_none()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child("Built in")
-                .into_any_element(),
-        };
-        let access = listing.access.clone().map(|access| {
-            let whole = SharedString::from(access.clone());
-            Self::tag("icons/shield.svg", access, cx)
-                .id(SharedString::from(format!("{key}-access-{index}")))
-                .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
-                .into_any_element()
-        });
-        std::iter::once(source).chain(access).collect()
+    ) -> Option<AnyElement> {
+        let access = listing.access.clone()?;
+        let whole = SharedString::from(access.clone());
+        let tag = Self::tag("icons/shield.svg", access, cx)
+            .id(SharedString::from(format!("{key}-{index}")))
+            .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx));
+        Some(tag.into_any_element())
     }
 
     /// A small grey label, cut short when the row is too narrow for it.
@@ -281,11 +252,12 @@ impl PluginsWindow {
             .into_iter()
             .enumerate()
             .filter(|(_, listing)| {
-                !self.is_installed(&listing.id())
+                let id = listing.id();
+                !self.is_installed(&id)
                     && matches(query, &[
                         &listing.title,
                         &listing.description,
-                        listing.repository().unwrap_or("built in"),
+                        source::named(&id, false).unwrap_or_default(),
                     ])
             })
             .collect();
@@ -340,7 +312,9 @@ impl PluginsWindow {
         Self::row(
             self.tile(&id, cx),
             &listing.title,
-            Self::beside("plugin-owner", index, listing, cx),
+            (Self::source("plugin-from", index, &id, false, cx).into_iter())
+                .chain(Self::access("plugin-access", index, listing, cx))
+                .collect(),
             std::iter::once(Self::note(listing.description.clone(), cx))
                 .chain(self.made_line(index, listing, cx))
                 .collect(),
@@ -374,7 +348,9 @@ impl PluginsWindow {
                 let listing = self.listing(plugin);
                 let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
                 let about = listing.map_or("", |listing| &listing.description);
-                matches(query, &[title, about, &plugin.id]).then_some((index, plugin, listing))
+                let from = source::named(&plugin.id, plugin.needed).unwrap_or_default();
+                matches(query, &[title, about, &plugin.id, from])
+                    .then_some((index, plugin, listing))
             })
             .collect();
         let mut rows: Vec<AnyElement> = (shown.iter())
@@ -411,10 +387,17 @@ impl PluginsWindow {
         cx: &Context<Self>,
     ) -> AnyElement {
         let title = listing.map_or(plugin.name.as_str(), |listing| &listing.title);
-        let mut beside = listing.map_or_else(Vec::new, |listing| {
-            Self::beside("plugin-installed-owner", index, listing, cx)
-        });
-        if plugin.link {
+        let from = Self::source(
+            "plugin-installed-from",
+            index,
+            &plugin.id,
+            plugin.needed,
+            cx,
+        );
+        let access =
+            listing.and_then(|listing| Self::access("plugin-installed-access", index, listing, cx));
+        let mut beside: Vec<AnyElement> = from.into_iter().chain(access).collect();
+        if plugin.link && !plugin.needed {
             beside.push(
                 Self::tag("icons/folder.svg", "A folder on this computer", cx).into_any_element(),
             );
@@ -629,20 +612,8 @@ impl PluginsWindow {
                     })
             })
             .when(!asks.is_empty(), |card| {
-                card.child(
-                    div()
-                        .id("plugins-asks")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p_3()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .rounded(theme.radius)
-                        .bg(theme.muted)
-                        .text_sm()
-                        .children(asks.iter().map(|line| div().child(line.clone()))),
-                )
+                let rows = asks::rows(asks, theme);
+                card.child(asks::boxed(rows, &self.asks_scroll, theme))
             })
             .child(
                 div()

@@ -119,11 +119,14 @@ class PlanTests(unittest.TestCase):
     def test_simple_can_be_sealed_with_its_native_providers(self):
         repo = Path(__file__).resolve().parent.parent
         packages = local_packages(repo / "apps/simple")
-        # A sealed app can't turn a plugin on: it has the one Simple has on.
+        # A sealed app can't turn a plugin on: it has those Simple has on.
         self.assertIn(repo / "examples/plugins/memories", packages)
         plan = Plan(repo / "app", repo / "apps/simple", packages)
         self.assertIn("memories", plan.entries["mods"])
         self.assertIn("memories", plan.chosen["features"])
+        self.assertIn(repo / "examples/plugins/report-issue", packages)
+        self.assertIn("report-issue", plan.entries["mods"])
+        self.assertIn("about", plan.chosen["providers"])
         self.assertLessEqual({"agent-map", "calendars", "connections", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
