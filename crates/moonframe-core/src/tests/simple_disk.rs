@@ -207,3 +207,69 @@ fn it_says_when_nothing_is_there_and_goes_back_where_it_was() {
     let again = act(&mut ws, &disk, "look".into());
     assert_eq!(again[0].get("focus"), Some(&"/home/me/Movies".into()));
 }
+
+/// `told`, with `fields` of the map replaced.
+fn told_with<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
+    let Some(Data::Map(mut shown)) = told().get("map").cloned() else {
+        panic!("a map");
+    };
+    for (key, value) in fields {
+        shown.insert(key.into(), value);
+    }
+    map([("map", Data::Map(shown))])
+}
+
+#[test]
+fn a_folder_picked_has_a_ring_though_it_is_drawn_as_boxes() {
+    let (_user, mut ws, disk) = open();
+    let Data::Map(mut folder) = entry("Footage", 412, true) else {
+        panic!("a tile");
+    };
+    folder.insert("header".into(), map([("height", 0.1.into())]));
+    let tiles = Data::List(vec![Data::Map(folder)]);
+    hear(&mut ws, &disk, told_with([("tiles", tiles)]));
+    assert!(!shown(&ws, &disk).contains("disk-box-ring"));
+    act(&mut ws, &disk, "next".into());
+    assert!(shown(&ws, &disk).contains("disk-box-ring"));
+}
+
+#[test]
+fn sizes_that_may_be_wrong_say_so() {
+    let (_user, mut ws, disk) = open();
+    let age = 3 * 86_400;
+    hear(&mut ws, &disk, told_with([("age", 60.into())]));
+    assert!(!shown(&ws, &disk).contains(" ago"));
+    hear(&mut ws, &disk, told_with([("age", age.into())]));
+    assert!(shown(&ws, &disk).contains("measured 3 days ago"));
+    let failed = [("age", 60.into()), ("freshness", "error".into())];
+    hear(&mut ws, &disk, told_with(failed));
+    let view = shown(&ws, &disk);
+    assert!(view.contains("could not be measured again") && view.contains("measured 1 min ago"));
+    hear(&mut ws, &disk, told_with([("state", "error".into())]));
+    let view = shown(&ws, &disk);
+    assert!(view.contains("can't be opened") && view.contains("533 GiB"));
+}
+
+#[test]
+fn what_may_hold_work_is_not_said_to_be_free() {
+    let (_user, mut ws, disk) = open();
+    let finding = |kind: &str, path: &str| {
+        map([
+            ("name", "x".into()),
+            ("path", path.into()),
+            ("kind", kind.into()),
+            ("reason", format!("reason of {kind}").into()),
+            ("bytes_label", "9 GiB".into()),
+        ])
+    };
+    let findings = Data::List(vec![
+        finding("worktrees", "/home/me/Movies/trees"),
+        finding("stale_experiments", "/home/me/Movies/tries"),
+        finding("trash", r"C:\Users\me\code\bin"),
+    ]);
+    hear(&mut ws, &disk, told_with([("findings", findings)]));
+    let view = shown(&ws, &disk);
+    assert!(!view.contains("reason of") && view.contains("In the trash"));
+    // The folder it is in and its name, on Windows too.
+    assert!(view.contains(r#""code\\bin""#), "{view}");
+}

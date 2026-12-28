@@ -228,5 +228,8 @@ fn place(asked: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+#[path = "maps_bench.rs"]
+mod bench;
+#[cfg(test)]
 #[path = "maps_tests.rs"]
 mod tests;

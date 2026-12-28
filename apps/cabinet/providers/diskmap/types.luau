@@ -130,6 +130,8 @@ export type Published = {
 	findings: { Finding },
 	progress: Progress?,
 	scanned_at: number?,
+	-- Seconds since then, as this was told.
+	age: number?,
 	elapsed_ms: number?,
 	errors: number,
 	error_samples: { string },

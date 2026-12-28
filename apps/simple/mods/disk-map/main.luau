@@ -12,6 +12,7 @@ local breadcrumbs = use "breadcrumbs"
 local disk_boxes = use "disk-boxes"
 local empty_state = use "empty-state"
 local icon_button = use "icon-button"
+local relative_time = use "relative-time"
 local segmented = use "segmented"
 
 local look_of: any = disk_boxes { data = true }
@@ -46,6 +47,8 @@ local NARROW = 620
 -- many of them are named under it, on a line.
 local PARTS = 8
 local NAMED = 5
+-- How old sizes are, in seconds, before it says so.
+local OLD = 3600
 
 -- Why something could be freed, for people who don't know the words.
 local REASONS: { [string]: { text: string, icon: string } } = {
@@ -59,6 +62,9 @@ local REASONS: { [string]: { text: string, icon: string } } = {
 	["trash"] = { text = "In the trash", icon = "trash-2" },
 	-- keep-sorted end
 }
+
+-- Worth a look, but may hold work kept nowhere else: never "could be freed".
+local KEPT: { [string]: boolean } = { ["stale_experiments"] = true, ["worktrees"] = true }
 
 -- What the provider last said, and the path picked, by instance. Not in the
 -- state, which Moonframe saves to disk: it is asked again at each launch.
@@ -208,6 +214,9 @@ local function summary(state: State, map: any): Element
 		detail = if map.scanning then "" else "It was stopped before the end."
 	end
 	local volume = map.volume
+	-- Also once a new count was stopped or failed, however old they are.
+	local old = map.total and not map.scanning and map.age
+		and (map.age >= OLD or map.freshness == "cached" or map.freshness == "error")
 	return ui.row {
 		shrink = false,
 		align = "end",
@@ -215,13 +224,27 @@ local function summary(state: State, map: any): Element
 			grow = true,
 			gap = "none",
 			ui.text { title, size = "headline", weight = "bold", truncate = true },
-			ui.text { detail, size = "small", tone = "muted", truncate = true },
+			ui.row {
+				gap = "small",
+				ui.text { detail, size = "small", tone = "muted", truncate = true },
+				old and relative_time { seconds = map.age, prefix = "measured" },
+			},
 		},
 		volume and ui.row {
 			shrink = false,
 			ui.text { `{volume.headline_label} free of {volume.total_label}`, size = "small", tone = "muted" },
 		},
 	}
+end
+
+-- Why what shows may not be what is there now.
+local function trouble(map: any): string?
+	if map.state == "error" then
+		return "That folder can't be opened. It may be gone since this was measured."
+	elseif map.freshness == "error" then
+		return "It could not be measured again: these are the sizes from before."
+	end
+	return nil
 end
 
 -- The folder as one bar, by what is in it; at the top, the whole disk it is on.
@@ -289,11 +312,19 @@ local function rows(state: State, map: any): Element
 	-- The provider lists the largest; the rest is one row, to say it is there.
 	local other = map.other
 	local largest = if nodes[1] then math.max(1, nodes[1].allocated) else 1
+	local at: number? = nil
+	for index, node in nodes do
+		if node.path == picked[state.id] then
+			at = index
+			break
+		end
+	end
 	return ui.list {
 		id = "disk-list",
 		grow = true,
 		count = #nodes + (if other then 1 else 0),
 		row_height = 36,
+		scroll_to = at,
 		row = function(index: number)
 			local node = nodes[index]
 			if not node then
@@ -332,11 +363,13 @@ end
 -- The folder it is in and its name, as many are called `target`; its name alone
 -- right in the folder shown.
 local function place(path: string, shown_in: string): string
-	local name = string.match(path, "([^/]+)$") or path
-	if path == `{shown_in}/{name}` then
+	-- On Windows both separate; elsewhere a name may have a backslash in it.
+	local cut = if string.sub(path, 1, 1) == "/" then "/" else "/\\"
+	local name = string.match(path, `([^{cut}]+)$`) or path
+	if string.sub(path, 1, -#name - 2) == shown_in then
 		return name
 	end
-	return string.match(path, "([^/]+/[^/]+)$") or path
+	return string.match(path, `([^{cut}]+[{cut}][^{cut}]+)$`) or path
 end
 
 -- The one picked, and what to do with it.
@@ -384,7 +417,12 @@ end
 -- the boxes from under the next one.
 local function foot(state: State, map: any): Element
 	local entry = entry_at(map, picked[state.id])
-	local findings = map.findings or {}
+	local findings: { any } = {}
+	for _, found in map.findings or {} do
+		if not KEPT[found.kind] then
+			table.insert(findings, found)
+		end
+	end
 	local title = if entry then "Picked" elseif #findings > 0 then "Could be freed" else ""
 	local cards: { any } = {}
 	if entry then
@@ -499,7 +537,7 @@ return mod<<State>> {
 			return
 		elseif msg == "again" then
 			picked[state.id] = nil :: any
-			return state, { { to = DISK, msg = { rescan = map.root, focus = map.focus } } }
+			return state, { { to = DISK, msg = { rescan = map.root, focus = state.at or map.focus } } }
 		elseif msg == "stop" then
 			return state, { { to = DISK, msg = { cancel = true } } }
 		elseif msg == "previous" or msg == "next" then
@@ -544,6 +582,7 @@ return mod<<State>> {
 		elseif map.state == "error" and not map.total then
 			return notice("folder-x", "It could not be measured", tostring(map.error or ""), "Try Again")
 		end
+		local why = if map.total then trouble(map) else nil
 		return ui.column {
 			grow = true,
 			gap = "none",
@@ -560,6 +599,14 @@ return mod<<State>> {
 				class = "disk-body",
 				grow = true,
 				ui.column { class = "disk-inset", shrink = false, style = { gap = 14 }, summary(state, map), bar(state, map) },
+				why and ui.row {
+					class = "disk-inset",
+					shrink = false,
+					gap = "small",
+					align = "center",
+					ui.icon { name = "triangle-alert", size = "small", tone = "warning" },
+					ui.text { why, size = "small", truncate = true },
+				},
 				if state.list and map.total
 					then ui.column { class = "disk-inset", grow = true, rows(state, map) }
 					else disk_boxes { tiles = map.tiles or {}, selected = picked[state.id], measure = { measured = true } },

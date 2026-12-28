@@ -39,9 +39,13 @@ use {
     std::{
         collections::BTreeSet,
         path::{Path, PathBuf},
-        time::Instant,
+        time::{Duration, Instant},
     },
 };
+
+/// How often the count of a scan is told while an earlier map still shows:
+/// each telling carries the whole map, which has not changed.
+const COUNT_EVERY: Duration = Duration::from_secs(1);
 
 /// Build a native `diskmap` provider for Moonframe's provider registry.
 pub fn native() -> Box<dyn Native> {
@@ -79,6 +83,7 @@ struct ActiveScan {
     handle: ScanHandle,
     started: Instant,
     last_progress: ScanSnapshot,
+    counted: Instant,
 }
 
 #[derive(Default)]
@@ -311,7 +316,10 @@ impl Provider {
         let Some(canonical) = validate_dir(&raw_path) else {
             self.error = Some(format!("Not a readable folder: {}", raw_path.display()));
             self.state = State::Error;
-            self.freshness = "error";
+            // A map that still shows is as fresh as it was.
+            if self.tree.is_none() {
+                self.freshness = "error";
+            }
             return;
         };
 
@@ -322,6 +330,13 @@ impl Provider {
         {
             self.focus = Some(canonical.clone());
             self.error = None;
+            if self.state == State::Error {
+                self.state = if self.active.is_some() {
+                    State::Scanning
+                } else {
+                    State::Ready
+                };
+            }
             if let Some(active) = &self.active {
                 active.handle.prioritize(&canonical);
             }
@@ -347,9 +362,10 @@ impl Provider {
         if let Some(active) = self.active.take() {
             active.handle.cancel();
         }
-        self.tree = None;
+        // Measuring the same folder again keeps what was known until it is done,
+        // or for good when it is stopped.
+        let known = (self.tree.take(), self.scanned_at.take());
         self.focus_later = None;
-        self.scanned_at = None;
         self.scan_errors = 0;
         self.error_samples.clear();
         self.elapsed_ms = None;
@@ -365,6 +381,9 @@ impl Provider {
         };
 
         self.error = None;
+        if force_refresh && self.root.as_ref() == Some(&canonical) {
+            (self.tree, self.scanned_at) = known;
+        }
         if !force_refresh || self.root.as_ref() != Some(&canonical) {
             self.requested_root = Some(raw_path);
         }
@@ -409,6 +428,7 @@ impl Provider {
             handle,
             started: Instant::now(),
             last_progress: ScanSnapshot::default(),
+            counted: Instant::now(),
         });
 
         // Drain any immediate cached snapshot so warm cache hits appear right away.
@@ -438,7 +458,12 @@ impl Provider {
             let Some(update) = update else {
                 break;
             };
-            changed = true;
+            // Only a tree or an end is news: a scan says which folder it is in
+            // many times a second.
+            changed |= !matches!(
+                update,
+                ScanUpdate::SubtreeUpdating { .. } | ScanUpdate::SubtreeRefreshed { .. }
+            );
             match update {
                 ScanUpdate::Cached {
                     mut tree,
@@ -501,6 +526,7 @@ impl Provider {
                         );
                     }
                     self.tree = Some(tree);
+                    self.error = None;
                     self.scanned_at = Some(unix_now());
                     self.freshness = "live";
                     self.state = State::Ready;
@@ -554,7 +580,9 @@ impl Provider {
 
         if let Some(active) = &mut self.active
             && self.state == State::Scanning
+            && (self.tree.is_none() || active.counted.elapsed() >= COUNT_EVERY)
         {
+            active.counted = Instant::now();
             let snap = active.handle.progress.snapshot();
             if snap.files != active.last_progress.files
                 || snap.dirs != active.last_progress.dirs
@@ -673,6 +701,7 @@ impl Provider {
             "findings": findings,
             "progress": progress,
             "scanned_at": self.scanned_at,
+            "age": self.scanned_at.map(|at| unix_now().saturating_sub(at)),
             "elapsed_ms": self.elapsed_ms,
             "errors": self.scan_errors,
             "error_samples": self.error_samples,

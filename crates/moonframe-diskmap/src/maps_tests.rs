@@ -194,3 +194,54 @@ fn it_says_when_nothing_is_there() {
     }
     assert!(maps.open.is_empty());
 }
+
+#[test]
+fn measuring_again_keeps_the_map_until_it_is_done_or_stopped() {
+    let dir = folder();
+    let films = dir.path().canonicalize().unwrap().join("films");
+    let (mut maps, host, told) = provider();
+    maps.receive(&host, MAP, ask("look", dir.path()));
+    let before = measured(&mut maps, &host, &told, MAP);
+    fs::write(films.join("new.mov"), vec![1; 300_000]).unwrap();
+    let again = Data::map([
+        ("rescan", dir.path().to_str().unwrap().into()),
+        ("focus", films.to_str().unwrap().into()),
+    ]);
+    maps.receive(&host, MAP, again.clone());
+    let now = told.lock().unwrap().last().unwrap().1["map"].clone();
+    assert_eq!(now["scanning"], true);
+    assert_eq!(now["focus"], films.to_str().unwrap());
+    assert_eq!(now["total"]["files"], 1);
+
+    maps.receive(&host, MAP, Data::map([("cancel", true.into())]));
+    let stopped = told.lock().unwrap().last().unwrap().1["map"].clone();
+    assert_eq!(stopped["state"], "ready");
+    assert_eq!(stopped["freshness"], "cached");
+    assert_eq!(stopped["scanned_at"], before["scanned_at"]);
+    assert_eq!(stopped["total"]["files"], 1);
+
+    maps.receive(&host, MAP, again);
+    let after = measured(&mut maps, &host, &told, MAP);
+    assert_eq!(after["focus"], films.to_str().unwrap());
+    assert_eq!(after["total"]["files"], 2);
+}
+
+#[test]
+fn a_folder_gone_since_leaves_the_map_and_says_why() {
+    let dir = folder();
+    let films = dir.path().join("films");
+    let (mut maps, host, told) = provider();
+    maps.receive(&host, MAP, ask("look", dir.path()));
+    let before = measured(&mut maps, &host, &told, MAP);
+    fs::remove_dir_all(&films).unwrap();
+    maps.receive(&host, MAP, ask("focus", &films));
+    let last = || told.lock().unwrap().last().unwrap().1["map"].clone();
+    let gone = last();
+    assert_eq!(gone["state"], "error");
+    assert_eq!(gone["freshness"], before["freshness"]);
+    assert_eq!(gone["total"], before["total"]);
+    // Going elsewhere is right again.
+    maps.receive(&host, MAP, ask("focus", dir.path()));
+    assert_eq!(last()["state"], "ready");
+    assert!(last()["error"].is_null());
+}

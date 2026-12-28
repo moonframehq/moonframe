@@ -54,6 +54,14 @@ local function shade(hex: string, by: number): string
 	return "#" .. table.concat(parts)
 end
 
+-- Around a folder picked, under the boxes in it, which keep a gap from its edge.
+local function ring(tile: any): Element
+	return ui.column {
+		area = { left = tile.left, top = tile.top, width = tile.width, height = tile.height },
+		class = "disk-box-ring",
+	}
+end
+
 local function head(tile: any): Element
 	local band = tile.header
 	return ui.row {
@@ -127,6 +135,7 @@ return component {
 	styles = {
 		[".disk-box"] = { radius = 8, border = "all", border_color = "#00000000", color = "#ffffff" },
 		[".disk-box:hover"] = { border_color = "#ffffff80" },
+		[".disk-box-ring"] = { radius = 10, border = "all", border_color = "foreground" },
 		[".disk-box-head"] = { padding = { 0, 2 }, gap = 6 },
 		[".disk-box-label"] = { padding = { 6, 9 }, gap = 0 },
 		[".disk-box-name"] = { opacity = 0.9 },
@@ -146,13 +155,17 @@ return component {
 		local cells: { any } = {}
 		local counts: { [number]: number } = {}
 		for _, tile in props.tiles or {} do
+			local selected = tile.path ~= "" and tile.path == props.selected
 			if tile.header then
+				if selected then
+					table.insert(cells, ring(tile))
+				end
 				table.insert(cells, head(tile))
 				continue
 			end
 			local group = tile.group or 0
 			counts[group] = (counts[group] or 0) + 1
-			table.insert(cells, box(tile, counts[group], tile.path ~= "" and tile.path == props.selected))
+			table.insert(cells, box(tile, counts[group], selected))
 		end
 		return ui.column {
 			grow = true,
