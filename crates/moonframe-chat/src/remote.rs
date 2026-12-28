@@ -38,8 +38,11 @@ pub(crate) use {
     attach::attach,
     ending::{Leaving, go_on},
     run::command,
-    scripts::{Place, probe},
+    scripts::Place,
 };
+
+#[cfg(unix)]
+pub(crate) use scripts::probe;
 
 use {
     crate::{Chat, Chats, Phase, State, lock, place, start::Ask},
