@@ -37,10 +37,15 @@ impl Workspace {
     pub(super) fn load_scopes(&mut self, packaged: BTreeMap<String, BTreeMap<String, PathBuf>>) {
         let mut scopes = BTreeMap::new();
         for (name, files) in packaged {
+            let names: Vec<String> = files.keys().cloned().collect();
+            let library = self.library.with(files).with_features(&self.capabilities);
+            let own = names.iter().filter(|name| library.file(name).is_some());
+            // The app has the styles of the components used everywhere alone.
+            let rules = library.rules_of(own, &self.stylesheet);
             scopes.insert(name, Scope {
                 package: true,
-                library: self.library.with(files).with_features(&self.capabilities),
-                rules: Rules::default(),
+                library,
+                rules,
                 style_error: None,
                 style_name: String::new(),
             });

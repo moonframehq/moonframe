@@ -114,6 +114,31 @@ fn a_plugin_s_own_component_runs_in_its_mods() {
     }
 }
 
+/// Its styles come with it, and stay in its mods.
+#[test]
+fn a_plugin_s_own_component_keeps_its_styles() {
+    let dir = tempfile::tempdir().unwrap();
+    let folders = plugins(dir.path());
+    for (folder, class) in folders.iter().zip([".of-a", ".of-b"]) {
+        let styled = format!(
+            "return component {{ styles = {{ ['{class}'] = {{ padding = 3 }} }},
+                build = function() return ui.text 'x' end }}"
+        );
+        write(folder, "components/plain-part.luau", &styled);
+    }
+    let roots = small(dir.path(), &folders).granting(&folders[0], READS);
+    let ws = Workspace::open(roots, false);
+    let has = |name: &str, class: &str| {
+        let selectors = ws.slot(name).unwrap().rules().selectors();
+        selectors.contains(&class.to_owned())
+    };
+    assert!(has("mod-b", ".of-b"));
+    assert!(!has("mod-a", ".of-b") && !has("mod-b", ".of-a"));
+    // The one of `a` is used everywhere, as it is allowed more.
+    let shared = ws.stylesheet().components.selectors();
+    assert_eq!(shared, [".of-a"]);
+}
+
 /// Nor does what a mod mounts get the mounting plugin's parts, where the
 /// mounted one asks for a name its own plugin does not have.
 #[test]

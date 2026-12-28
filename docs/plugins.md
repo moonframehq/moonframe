@@ -203,7 +203,7 @@ either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
 plugins bring one of the same name, each plugin's own mods use its own; any
 other mod uses the one's you allowed all the other is, so none runs with more
-than you gave it. The `styles` of a component left out that way don't apply.
+than you gave it.
 
 A plugin can still restyle the app, and one with a program or a provider of its
 own may do what you allowed that program or provider.
