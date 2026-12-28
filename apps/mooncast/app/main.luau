@@ -33,7 +33,8 @@ type State = {
 	mode: string,
 	text: string,
 	picked: number,
-	-- The row the arrows went to, which stays picked as others come.
+	-- The id of the row the arrows went to, which stays picked, and on
+	-- screen, as others come.
 	held: any?,
 	-- What `provider/index` last said.
 	index: any,
@@ -148,7 +149,8 @@ end
 -- The rows for what is typed: plugins' answers, apps, MCP tools, then
 -- commands. The commands always have their place, as nothing else opens the
 -- clipboard, quits or asks the agent; and no kind crowds another out: each
--- leaves the ones after it their first `KEPT`.
+-- leaves the ones after it their first `KEPT`. A row the arrows went to is
+-- not pushed out either: it takes the last place of its kind.
 local function results(state: State): { Row }
 	if state.text == "" then
 		return {}
@@ -164,9 +166,12 @@ local function results(state: State): { Row }
 		for after = at + 1, #kinds do
 			room -= math.min(KEPT, #kinds[after])
 		end
+		room = math.max(room, 1)
 		for place, row in kind do
 			if place <= room then
 				table.insert(rows, row)
+			elseif row.id == state.held then
+				rows[#rows] = row
 			end
 		end
 	end
@@ -185,7 +190,13 @@ local function picked_id(state: State): any
 	return row and row.id
 end
 
--- Picks the row `id` again, wherever it is now; without it, the same place.
+-- Whether the rows on screen are for what is typed.
+local function settled(state: State): boolean
+	return state.text == (if state.mode == "clips" then state.index.clip_query else state.index.query)
+end
+
+-- Picks the row `id` again, wherever it is now, or without one the same
+-- place. None is picked once that row is gone: Return must not take another.
 local function pick(state: State, id: any?)
 	local rows = rows_of(state)
 	for at, row in rows do
@@ -193,6 +204,10 @@ local function pick(state: State, id: any?)
 			state.picked = at
 			return
 		end
+	end
+	if id ~= nil and state.mode == "search" then
+		state.picked = 0
+		return
 	end
 	state.picked = math.clamp(state.picked, 1, math.max(1, #rows))
 end
@@ -333,7 +348,7 @@ local function list(state: State)
 	for at, row in results(state) do
 		table.insert(rows, ui.row {
 			class = "cast-row", height = ROW, align = "center", selected = at == state.picked,
-			msg = { pick = at },
+			msg = { pick = row.id },
 			picture(row),
 			ui.text { row.title, weight = "medium", truncate = true },
 			row.running and ui.row { class = "cast-dot", width = 5, height = 5 },
@@ -387,7 +402,7 @@ local function clips(state: State)
 						local row = found[at]
 						return ui.row {
 							class = "cast-row", height = ROW, align = "center", selected = at == state.picked,
-							msg = { pick = at },
+							msg = { pick = row.id },
 							ui.icon { if row.link then "link" else "file-text", tone = "muted" },
 							ui.row { grow = true, ui.text { row.title, truncate = true } },
 							ui.text { row.ago, size = "small", tone = "muted" },
@@ -536,15 +551,14 @@ return mod<<State>> {
 		if msg.topic == "provider/index" then
 			state.index = msg.value
 			pick(state, state.held)
-			local shown = if state.mode == "clips" then state.index.clip_query else state.index.query
-			if state.waiting and shown == state.text then
+			if state.waiting and settled(state) then
 				state.waiting = nil
 				return state, pressed(state)
 			end
 		elseif msg.topic == "provider/tools" then
 			-- They come late, above rows on screen: Return stays on its own.
 			local id = state.held
-			if state.mode == "search" and state.index.query == state.text then
+			if not id and state.mode == "search" and settled(state) then
 				id = picked_id(state)
 			end
 			state.tools = msg.value
@@ -585,8 +599,9 @@ return mod<<State>> {
 		elseif msg.msg == "up" or msg.msg == "down" then
 			local last = math.max(1, #rows_of(state))
 			local step = if msg.msg == "up" then -1 else 1
-			state.picked = (state.picked - 1 + step) % last + 1
-			state.held = picked_id(state)
+			state.picked = (math.max(state.picked, if step < 0 then 1 else 0) - 1 + step) % last + 1
+			-- Rows for what was typed before go: the place is meant then.
+			state.held = if settled(state) then picked_id(state) else nil
 		elseif msg.msg == "tab" then
 			if state.mode == "search" and state.text ~= "" then
 				return state, ask(state, state.text)
@@ -600,8 +615,9 @@ return mod<<State>> {
 		elseif msg.msg == "outside" then
 			return state, { HIDE }
 		elseif msg.pick then
-			state.picked = msg.pick
-			return state, pressed(state, true)
+			-- By its id: others may have come since it was drawn.
+			pick(state, msg.pick)
+			return state, if picked_id(state) == msg.pick then pressed(state, true) else {}
 		elseif msg.top then
 			local app = (state.index.top or {})[msg.top]
 			if app then

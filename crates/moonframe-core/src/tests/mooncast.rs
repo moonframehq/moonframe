@@ -329,6 +329,60 @@ fn a_tool_that_matches_always_shows() {
     assert!(!drawn.contains("App 3"), "{drawn}");
 }
 
+/// `app.index` with one row less: the app `id` went.
+fn without(mut index: Data, id: &str) -> Data {
+    if let Data::Map(fields) = &mut index
+        && let Some(Data::List(rows)) = fields.get_mut("rows")
+    {
+        rows.retain(|row| !format!("{row:?}").contains(id));
+    }
+    index
+}
+
+/// Five apps have room beside the tool: the seventh stays for being picked.
+#[test]
+fn a_picked_app_is_not_pushed_out() {
+    let mut launcher = Launcher::open();
+    launcher.typed("find");
+    launcher.ws.set_host("index", index("find", "", &[]));
+    // Past the plugin's three rows, to the last app there is room for.
+    for _ in 0..6 {
+        launcher.press("down");
+    }
+    launcher.ws.set_host("tools", tools(true, None, None));
+    let drawn = launcher.drawn(SHELL);
+    assert!(drawn.contains("App 3") && drawn.contains("Find"), "{drawn}");
+    assert!(!drawn.contains("App 2"), "{drawn}");
+    launcher.sent();
+    launcher.press("enter");
+    let sent = launcher.sent();
+    assert!(sent.contains("/A/3.app"), "{sent}");
+}
+
+#[test]
+fn return_does_nothing_once_the_picked_app_is_gone() {
+    let mut launcher = Launcher::open();
+    launcher.typed("find");
+    launcher.ws.set_host("index", index("find", "", &[]));
+    for _ in 0..4 {
+        launcher.press("down");
+    }
+    launcher
+        .ws
+        .set_host("index", without(index("find", "", &[]), "/A/1.app"));
+    launcher.sent();
+    launcher.press("enter");
+    launcher.send(map([("pick", "/A/1.app".into())]));
+    assert_eq!(launcher.sent(), "[]");
+    launcher.press("down");
+    launcher.press("enter");
+    let sent = launcher.sent();
+    assert!(!sent.contains("open"), "the first is the plugin's: {sent}");
+    launcher.send(map([("pick", "/A/2.app".into())]));
+    let sent = launcher.sent();
+    assert!(sent.contains("/A/2.app"), "{sent}");
+}
+
 #[test]
 fn what_went_wrong_with_the_tools_is_said() {
     let mut launcher = Launcher::open();
