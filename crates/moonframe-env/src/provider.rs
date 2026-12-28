@@ -6,7 +6,9 @@ use {
     crate::{
         SshKey,
         agents::{Asked, Listens},
-        forget, given_to, share, ssh,
+        forget, given_to,
+        merge::merge,
+        share, ssh,
         var::{MAX_VARS, Scope, Var, check_name, check_value, dotenv, is_risky},
     },
     moonframe_core::Data,
@@ -17,6 +19,7 @@ use {
         fs::{self, File},
         path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
     },
 };
 
@@ -79,6 +82,8 @@ pub(crate) struct Env {
     /// Agents that ask for one.
     listens: Option<Listens>,
     pub(crate) vars: Vec<Var>,
+    /// The variables as last read or saved: what differs is not saved yet.
+    base: Vec<Var>,
     next: u64,
     /// Why the record could not be read; it is then never written over.
     unread: Option<String>,
@@ -98,6 +103,7 @@ impl Env {
             lock: None,
             listens: None,
             vars: Vec::new(),
+            base: Vec::new(),
             next: 1,
             unread: None,
             unsaved: None,
@@ -106,6 +112,7 @@ impl Env {
         }
     }
 
+    /// Reads the record, and puts the changes not saved yet on top.
     pub(crate) fn load(&mut self) {
         let Some(keep) = &self.keep else {
             return;
@@ -125,14 +132,20 @@ impl Env {
             self.unread = Some("the saved variables can't be read".to_owned());
             return;
         };
-        self.vars = kept["vars"]
+        let theirs: Vec<Var> = kept["vars"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Var::from_kept)
             .collect();
+        let base = std::mem::replace(&mut self.base, theirs.clone());
+        self.vars = merge(&base, std::mem::take(&mut self.vars), theirs);
         let highest = self.vars.iter().map(|var| var.id).max().unwrap_or(0);
-        self.next = kept["next"].as_u64().unwrap_or(1).max(highest + 1);
+        self.next = kept["next"]
+            .as_u64()
+            .unwrap_or(1)
+            .max(highest + 1)
+            .max(self.next);
     }
 
     /// Waits for the turn to change the record, until the file is dropped:
@@ -158,9 +171,9 @@ impl Env {
 
     /// Takes what another run of the app kept since, in this one's
     /// [`turn`](Self::turn): a change made to an older record would drop the
-    /// other's, a key with it. Not while a change here is not saved.
+    /// other's, a key with it.
     fn refresh(&mut self) {
-        if self.unsaved.is_some() || self.unread.is_some() {
+        if self.unread.is_some() {
             return;
         }
         let before = self.record();
@@ -186,7 +199,9 @@ impl Env {
         let Some(keep) = &self.keep else {
             return Ok(());
         };
-        keep.save(&SecretString::from(self.record()))
+        keep.save(&SecretString::from(self.record()))?;
+        self.base.clone_from(&self.vars);
+        Ok(())
     }
 
     fn record(&self) -> String {
@@ -291,8 +306,8 @@ impl Env {
     /// Reads what was kept again when it could not be read, as after the
     /// keyring was unlocked; saves again what could not be saved.
     fn retry(&mut self) {
-        if self.unread.is_some() {
-            self.load();
+        self.load();
+        if self.unsaved.is_none() || self.unread.is_some() {
             share(self.owner, &self.vars);
             return;
         }
@@ -495,8 +510,13 @@ impl Env {
         if self.vars.len() >= MAX_VARS {
             return Err(format!("at most {MAX_VARS} variables are kept"));
         }
-        let id = self.next;
-        self.next += 1;
+        // By the time too, so that two profiles that could not save give two
+        // variables no one id: the page changes and deletes by it.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        let id = self.next.max(u64::try_from(now).unwrap_or(0));
+        self.next = id + 1;
         self.vars.push(Var {
             id,
             name,

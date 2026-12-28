@@ -4,6 +4,7 @@ use {
         SERVER, Scope, Shared, SshKey, Var,
         agents::{self, Asked, Listens},
         closest,
+        merge::merge,
         provider::{Env, Keep},
         ssh, words_of,
     },
@@ -408,4 +409,98 @@ fn an_agent_is_answered_through_its_server() {
         told.contains("ssh-ed25519") && told.contains("Noted."),
         "{told}"
     );
+}
+
+/// A shared record one profile can't save to for a while.
+struct Stuck(Record, Arc<AtomicBool>);
+
+impl Keep for Stuck {
+    fn load(&self) -> Result<Option<SecretString>, String> {
+        self.0.load()
+    }
+
+    fn save(&self, record: &SecretString) -> Result<(), String> {
+        if self.1.load(Ordering::Relaxed) {
+            return Err("the keyring refused".to_owned());
+        }
+        self.0.save(record)
+    }
+}
+
+#[test]
+fn a_change_saved_late_keeps_what_another_profile_saved_meanwhile() {
+    let (record, stuck) = (Record::default(), Arc::new(AtomicBool::new(false)));
+    let keep = Stuck(record.clone(), Arc::clone(&stuck));
+    let mut late = Fixture::kept("late", Some(Box::new(keep)));
+    let mut other = Fixture::kept("other", Some(Box::new(record.clone())));
+    let plain = |name: &str, value: &str| json!({ "name": name, "value": value, "scope": {} });
+    let edited = late.save(plain("EDITED", "1"))["saved"].clone();
+    let gone = late.save(plain("GONE", "1"))["saved"].clone();
+    late.save(plain("SAME", "1"));
+
+    stuck.store(true, Ordering::Relaxed);
+    late.save(json!({ "id": edited, "name": "EDITED", "value": "2", "scope": {} }));
+    late.env.manage(&json!({ "delete": gone }));
+    late.save(plain("LATE", "1"));
+    assert!(late.env.snapshot()["unsaved"].is_string());
+
+    let told = other.ask("claude", &["web1"]).unwrap();
+    let same = other
+        .env
+        .vars
+        .iter()
+        .find(|var| var.name == "SAME")
+        .unwrap();
+    let same = same.id;
+    other.save(json!({ "id": same, "name": "SAME", "value": "3", "scope": {} }));
+
+    stuck.store(false, Ordering::Relaxed);
+    late.env.manage(&json!({ "retry": true }));
+    assert!(late.env.snapshot().get("unsaved").is_none());
+    other.env.load();
+    let mut kept: Vec<(&str, &str)> = other
+        .env
+        .vars
+        .iter()
+        .filter(|var| var.ssh.is_none())
+        .map(|var| (var.name.as_str(), var.value.expose_secret()))
+        .collect();
+    kept.sort_unstable();
+    assert_eq!(kept, [("EDITED", "2"), ("LATE", "1"), ("SAME", "3")]);
+    // The key is still the one its agent was told of, with its host.
+    let (_, public) = told.split_once("ssh-ed25519 ").unwrap();
+    let public = public.split_whitespace().next().unwrap();
+    let made = late.env.vars.iter().find(|var| var.ssh.is_some()).unwrap();
+    assert!(key(made).public.contains(public));
+    assert_eq!(key(made).waiting, ["web1"]);
+    let mut ids: Vec<u64> = late.env.vars.iter().map(|var| var.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), late.env.vars.len());
+}
+
+#[test]
+fn hosts_changed_on_both_sides_are_joined_and_a_deleted_key_stays_so() {
+    let var = |hosts: &[&str], waiting: &[&str]| {
+        let own = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        Var {
+            id: 1,
+            name: "AGENT_SSH_KEY".to_owned(),
+            value: SecretString::from("/keys/agent"),
+            secret: false,
+            scope: Scope::Everywhere,
+            ssh: Some(SshKey {
+                public: "ssh-ed25519 A".to_owned(),
+                hosts: own(hosts),
+                waiting: own(waiting),
+            }),
+        }
+    };
+    let base = [var(&["old"], &["web1", "evil"])];
+    let ours = vec![var(&["old", "web1"], &["evil"])];
+    let theirs = vec![var(&[], &["web1", "db"])];
+    let merged = merge(&base, ours.clone(), theirs);
+    assert_eq!(key(&merged[0]).hosts, ["web1"]);
+    assert_eq!(key(&merged[0]).waiting, ["db"]);
+    assert!(merge(&base, ours, Vec::new()).is_empty());
 }

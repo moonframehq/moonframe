@@ -54,6 +54,8 @@
 #[cfg(feature = "provider")]
 mod agents;
 #[cfg(feature = "provider")]
+mod merge;
+#[cfg(feature = "provider")]
 mod provider;
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
 mod ssh;
