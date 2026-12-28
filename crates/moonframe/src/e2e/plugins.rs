@@ -1,9 +1,11 @@
 //! The Plugins window, driven by clicks: what it lists, and that turning a
 //! plugin off or removing it lays the app over again.
 
+// keep-sorted start
 mod made;
 mod rivals;
 mod unasked;
+// keep-sorted end
 
 use {
     super::folder,
