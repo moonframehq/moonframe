@@ -129,7 +129,7 @@ impl PluginsWindow {
         Some(line.into_any_element())
     }
 
-    /// How big an installed one is, and under that what it keeps.
+    /// How big an installed one is, if known, and under that what it keeps.
     pub(super) fn installed_size(&self, plugin: &Plugin, cx: &Context<Self>) -> Option<Div> {
         let space = self.spaces.by_id.get(&plugin.id)?;
         let data = (space.data > 0).then(|| format!("+ {} of data", in_words(space.data)));
@@ -144,12 +144,12 @@ impl PluginsWindow {
 
     /// How many the installed `shown` are, and how big together.
     pub(super) fn installed_total<'a>(&self, shown: impl Iterator<Item = &'a Plugin>) -> String {
-        total(shown.map(|plugin| Some(self.spaces.by_id.get(&plugin.id)?.made.size())))
+        total(shown.map(|plugin| self.spaces.by_id.get(&plugin.id)?.made.size()))
     }
 
     /// The same of those to install.
     pub(super) fn listed_total<'a>(&self, shown: impl Iterator<Item = &'a Listing>) -> String {
-        total(shown.map(|listing| Some(self.spaces.shipped.get(&listing.id())?.size())))
+        total(shown.map(|listing| self.spaces.shipped.get(&listing.id())?.size()))
     }
 }
 
@@ -170,14 +170,14 @@ fn small(cx: &App) -> Div {
     div().text_xs().text_color(cx.theme().muted_foreground)
 }
 
-fn size(bytes: u64) -> Div {
+fn size(bytes: Option<u64>) -> Div {
     div()
         .flex_none()
         .flex()
         .flex_col()
         .items_end()
         .whitespace_nowrap()
-        .child(in_words(bytes))
+        .children(bytes.map(in_words))
 }
 
 /// What `made` is made of, each with a dot in its color.

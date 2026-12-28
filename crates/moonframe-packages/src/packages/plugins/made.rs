@@ -15,8 +15,9 @@ use {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Made {
     kinds: BTreeSet<Kind>,
-    /// Its own files' lengths, in bytes, without git's and a build's.
-    size: u64,
+    /// Its own files' lengths, in bytes, without git's and a build's; none
+    /// if any could not be read, as the rest would look like all of it.
+    size: Option<u64>,
 }
 
 /// What runs in a plugin, in the order it is said.
@@ -28,7 +29,8 @@ pub enum Kind {
     /// A provider that is in the app already: the plugin only turns it on,
     /// so its size does not count it.
     Native,
-    /// A command of the user's computer, or a script the plugin brings.
+    /// A command of the user's computer, a script the plugin brings, or
+    /// whatever listens on a socket it connects to.
     Program,
 }
 
@@ -50,7 +52,7 @@ impl Kind {
         match table.get("kind")?.as_str()? {
             "wasm" => Some(Self::Wasm),
             "native" => Some(Self::Native),
-            "process" => Some(Self::Program),
+            "process" | "socket" => Some(Self::Program),
             _ => None,
         }
     }
@@ -59,13 +61,19 @@ impl Kind {
 impl Made {
     /// Reads the plugin in `folder`; not for the main thread.
     pub fn of(folder: &Path) -> Self {
-        let files = plugin_files(folder)
-            .inspect_err(|error| tracing::warn!("{}: {error}", folder.display()))
-            .unwrap_or_default();
         let mut made = Self::default();
+        let files = match plugin_files(folder) {
+            Ok(files) => files,
+            Err(error) => {
+                tracing::warn!("{}: {error}", folder.display());
+                return made;
+            },
+        };
+        // A link counts as itself: what it leads to is another's.
+        made.size = (files.iter())
+            .map(|file| Some(fs::symlink_metadata(folder.join(file)).ok()?.len()))
+            .sum();
         for file in &files {
-            // A link counts as itself: what it leads to is another's.
-            made.size += fs::symlink_metadata(folder.join(file)).map_or(0, |about| about.len());
             let mut parts = file.components();
             if parts.next() != Some(Component::Normal("providers".as_ref())) {
                 if file.extension().is_some_and(|end| end == "luau") {
@@ -87,14 +95,16 @@ impl Made {
         self.kinds.iter().copied()
     }
 
-    /// Its own files' lengths, in bytes.
-    pub fn size(&self) -> u64 {
+    /// Its own files' lengths, in bytes, if all could be read.
+    pub fn size(&self) -> Option<u64> {
         self.size
     }
 
     /// `Luau + Wasm · 38 KB`.
     pub fn words(&self) -> String {
-        let size = in_words(self.size);
+        let size = self
+            .size
+            .map_or_else(|| "size unknown".to_owned(), in_words);
         if self.kinds.is_empty() {
             return size;
         }
@@ -136,6 +146,25 @@ mod tests {
         write(root, "providers/broken/provider.toml", "kind =");
         let words = Made::of(root).words();
         assert_eq!(words, "Luau + Wasm + built-in Rust + program · 10 KB");
+    }
+
+    #[test]
+    fn a_provider_that_connects_to_a_program_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "mods/one/main.luau", "");
+        let relay = "kind = \"socket\"\nsocket = \"relay.sock\"";
+        write(dir.path(), "providers/relay/provider.toml", relay);
+        let kinds: Vec<_> = Made::of(dir.path()).kinds().collect();
+        assert_eq!(kinds, [Kind::Luau, Kind::Program]);
+    }
+
+    #[test]
+    fn a_plugin_that_cannot_be_read_has_no_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = Made::of(&dir.path().join("gone"));
+        assert_eq!(gone.size(), None);
+        assert_eq!(gone.words(), "size unknown");
+        assert_eq!(Made::of(dir.path()).size(), Some(0));
     }
 
     #[test]
