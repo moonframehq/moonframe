@@ -183,6 +183,7 @@ ship only their selected components.
 | `sealed` | Staged app resources instead of the full embedded toolbox. |
 | `moondata` | Filtered topic subscriptions (`subscribe_where`) and sandboxed Luau transforms for [Moondata](../runtimes/moondata/README.md). Off by default in both the library and the starter. |
 | `studio` | Developer Mode: Inspect Element, the Developer tools (their code editor colors Luau), Reload Modules and the component gallery. Without it the app is always in release mode. |
+| `gmail` | The `gmail` native provider and `moonframe mcp gmail`: a read-only, searchable copy of the user's Gmail, on Moonmail's IMAP client and store. A prototype, off by default in both the library and the starter; see [the plugin](../examples/plugins/gmail/README.md). |
 | `updates` | Release checks, downloads and in-place app updates. Omitting it hides the updater menu and disables automatic checks. |
 | `acp`, `chat`, `docs`, `forge`, `git`, `shell`, `usage` | The respective built-in native providers. |
 | `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service. Opt-in. |

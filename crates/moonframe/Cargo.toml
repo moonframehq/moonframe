@@ -178,6 +178,10 @@ fs      = ["dep:moonframe-fs"]
 ghostty = ["moonframe-terminal/ghostty", "terminal"]
 # The `git` native provider (`app.git`, commit and push), on herdr-vcs.
 git = ["dep:moonframe-git", "moonframe-history/herdr"]
+# The `gmail` native provider and `moonframe mcp gmail`: a read-only copy of
+# the user's Gmail, for the agents they let search it. A prototype, off by
+# default here and in the starter: it brings Moonmail's IMAP client and store.
+gmail = ["connections", "dep:moonframe-gmail", "secrets"]
 # The `shell` native provider (`app.shell`): a mod's shell commands, with
 # their output in colour.
 shell = ["dep:moonframe-shell"]
@@ -417,6 +421,7 @@ moonframe-feeds               = { optional = true, workspace = true }
 moonframe-forge               = { optional = true, workspace = true }
 moonframe-fs                  = { optional = true, workspace = true }
 moonframe-git                 = { optional = true, workspace = true }
+moonframe-gmail               = { optional = true, workspace = true }
 moonframe-history.workspace   = true
 moonframe-html                = { optional = true, workspace = true }
 moonframe-html-view           = { optional = true, workspace = true }

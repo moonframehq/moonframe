@@ -41,6 +41,7 @@ members = [
   "crates/moonframe-frames",
   "crates/moonframe-fs",
   "crates/moonframe-git",
+  "crates/moonframe-gmail",
   "crates/moonframe-history",
   "crates/moonframe-html",
   "crates/moonframe-html-view",
@@ -211,6 +212,7 @@ moonframe-forge       = { path = "crates/moonframe-forge" }
 moonframe-frames      = { path = "crates/moonframe-frames" }
 moonframe-fs          = { path = "crates/moonframe-fs" }
 moonframe-git         = { path = "crates/moonframe-git" }
+moonframe-gmail       = { path = "crates/moonframe-gmail" }
 moonframe-history     = { path = "crates/moonframe-history" }
 moonframe-html        = { path = "crates/moonframe-html" }
 moonframe-html-view   = { path = "crates/moonframe-html-view" }

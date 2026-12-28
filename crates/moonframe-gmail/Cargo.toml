@@ -1,0 +1,34 @@
+[package]
+description            = "A copy of the user's Gmail on this computer, read-only and searchable, for the agents they let read it: the `gmail` native provider, and `moonframe mcp gmail`, the tools agents search with"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-gmail"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace                = true
+moonframe-connections.workspace = true
+moonframe-core.workspace        = true
+moonframe-packages.workspace    = true
+moonframe-providers             = { features = ["secrets"], workspace = true }
+moonmail-core.workspace         = true
+moonmail-mime.workspace         = true
+moonmail-network.workspace      = true
+moonmail-search.workspace       = true
+moonmail-store.workspace        = true
+serde.workspace                 = true
+serde_json.workspace            = true
+thiserror.workspace             = true
+tracing.workspace               = true
+
+[dev-dependencies]
+imap.workspace                = true
+moonmail-test-maild.workspace = true
+native-tls.workspace          = true
+tempfile.workspace            = true
