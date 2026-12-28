@@ -165,7 +165,7 @@ fn performed(target: &Target, act: &Act, taken: u64, perform: Perform) -> bool {
                 give_up(target, taken);
                 return false;
             },
-            Err(Failed::Other(reason)) => {
+            Err(Failed::NoStdin(reason) | Failed::Other(reason)) => {
                 tracing::warn!("ui.machine `{}`: {reason}", target.name);
                 return true;
             },
@@ -204,7 +204,7 @@ fn fold(acts: Vec<Act>) -> Vec<Act> {
 }
 
 fn perform(target: &Target, act: &Act) -> Result<(), Failed> {
-    command::run(&command::binary()?, &command::act(target, act))
+    command::perform(&command::binary()?, target, act)
 }
 
 #[cfg(test)]

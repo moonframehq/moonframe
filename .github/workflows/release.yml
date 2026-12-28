@@ -436,6 +436,10 @@ jobs:
           for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
             mv "packages/Moonframe-$VERSION-$target.tar.gz" dist/
           done
+          # What the app installs on the user's other computers.
+          for target in {x86_64,aarch64}-{unknown-linux-musl,apple-darwin}; do
+            mv "packages/moonframe-schedulerd-$VERSION-$target" dist/
+          done
           zip="Moonframe-$VERSION-x86_64-pc-windows-msvc.zip"
           setup="Moonframe-$VERSION-x86_64-pc-windows-msvc-setup.exe"
           if [[ "$WINDOWS_SIGNED" == true ]]; then
