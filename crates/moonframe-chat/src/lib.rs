@@ -591,7 +591,9 @@ impl Native for Chats {
         }
         #[cfg(unix)]
         if scheduler_enabled && let Some(store) = &self.store {
-            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
+            let computers = on("scheduler_elsewhere")
+                .then(|| moonframe_reach::Computers::new(&settings, !self.isolated));
+            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store, computers);
         }
         self.look_for_agents(host);
         self.channels = channel::Channels::from_settings(&settings, host);
@@ -685,7 +687,7 @@ impl Drop for Chats {
         drop(state);
         setup::wait(setup);
         for mut chat in recordings {
-            end_chat(&mut chat);
+            program::end_chat(&mut chat);
         }
         // A prompt sent just before still reaches its chat.
         connection::finish(lines);
@@ -971,19 +973,6 @@ fn send_command(
     });
     // Answered when the program acknowledges it.
     Ok(None)
-}
-
-/// Ends a chat's program, when it is still the one the chat started. It waits
-/// on other programs: `chat` is out of the state, and that unlocked.
-fn end_chat(chat: &mut Chat) {
-    if let Some(writer) = chat.writer.take() {
-        writer.close();
-    }
-    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
-    let alive = here.is_some_and(program::alive);
-    if alive && let Some(pid) = chat.pid {
-        program::end(pid);
-    }
 }
 
 fn now_ms() -> u64 {

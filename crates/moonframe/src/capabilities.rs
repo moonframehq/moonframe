@@ -103,6 +103,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "updates",
         "usage",
         "video",
+        "voice",
         "wasm",
         "web-view",
         "words",

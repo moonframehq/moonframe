@@ -48,6 +48,7 @@ mod hover_reveal;
 #[cfg(feature = "messaging")]
 mod inbox;
 mod input_caret;
+mod input_drop;
 mod input_marks;
 mod input_placeholders;
 mod inspect_context;
@@ -116,6 +117,7 @@ mod settings_pages;
 mod shared_documents;
 mod simple_drag;
 mod simple_fit;
+mod simple_palette;
 mod simple_subagents;
 mod spinner;
 mod split_resize;

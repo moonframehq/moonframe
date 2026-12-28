@@ -384,6 +384,19 @@ pub(crate) fn alive(endpoint: &EndpointId) -> bool {
     endpoint::address(endpoint).is_some_and(|address| connection::listens(&address))
 }
 
+/// Ends a chat's program, when it is still the one the chat started. It waits
+/// on other programs: `chat` is out of the state, and that unlocked.
+pub(crate) fn end_chat(chat: &mut crate::Chat) {
+    if let Some(writer) = chat.writer.take() {
+        writer.close();
+    }
+    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
+    let runs = here.is_some_and(alive);
+    if runs && let Some(pid) = chat.pid {
+        end(pid);
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;

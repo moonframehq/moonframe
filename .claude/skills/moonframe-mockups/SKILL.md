@@ -102,10 +102,12 @@ just mockup page FILE --open    # in the moonframe repository
 This renders each variant headless, in light and dark, to
 `<file's folder>/<name>.mockup/` (`--out DIR` to change it), writes an
 `index.html` there on Sheprd's mockup kit, and opens it beside your
-terminal. **Pick** sends the choice to you, and **Annotate** lets the user
-mark what to change. Their reply arrives as your next prompt (see the
-herdr-gpui-browser skill). From an SSH host Sheprd cannot open local
-files: serve the folder (`python3 -m http.server 8000` in it) and run
+terminal. It shows one variant large, with thumbnails (or the arrow keys,
+or a variant's letter) to swap it in place. **Pick** sends the choice to
+you, and **Annotate** lets the user mark what to change. Their reply
+arrives as your next prompt (see the herdr-gpui-browser skill). From an
+SSH host Sheprd cannot open local files: serve the folder
+(`python3 -m http.server 8000` in it) and run
 `herdr-gpui browser open localhost:8000`.
 
 Drawing PNGs needs a build with the `capture` feature, which `just mockup`

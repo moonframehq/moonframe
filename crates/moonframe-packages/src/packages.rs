@@ -39,6 +39,7 @@ pub use {
     create::git_init,
     install::{install, installed, link, link_shipped},
     manifest::{App, valid_name, valid_scheme},
+    permissions::granting_declared,
     replaced::REPLACES_FILE,
     source::beside,
     unasked::UNASKED_FILE,
@@ -369,6 +370,7 @@ const GATE_KEYS: &[&str] = &[
     "recorders",
     "runners",
     "starters",
+    "talkers",
     "within",
     "writers",
     // keep-sorted end
@@ -493,6 +495,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         "usage",
         include_str!("../../../app/providers/usage/provider.toml"),
         &["writers"],
+    ),
+    (
+        "voice",
+        include_str!("../../../examples/plugins/voice/providers/voice/provider.toml"),
+        &["managers", "talkers"],
     ),
     (
         "words",
