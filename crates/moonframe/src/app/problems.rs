@@ -269,7 +269,7 @@ impl MoonframeApp {
     }
 }
 
-fn icon(name: &str) -> Icon {
+pub(super) fn icon(name: &str) -> Icon {
     let path = moonframe_core::IconName::new(name).map_or_else(String::new, |icon| icon.path());
     Icon::default().path(path)
 }

@@ -132,6 +132,10 @@ mod text_sizes_bench;
 mod theme_picker;
 #[cfg(all(unix, feature = "alacritty"))]
 mod typed_command;
+#[cfg(feature = "updates")]
+mod update_pill;
+#[cfg(feature = "updates")]
+mod update_pill_bench;
 mod view_access;
 mod waiting_tabs;
 #[cfg(feature = "messaging")]
