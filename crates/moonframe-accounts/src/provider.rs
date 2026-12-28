@@ -178,6 +178,9 @@ pub(crate) struct Accounts {
     taken: BTreeMap<(String, String), u64>,
     serial: u64,
     signers: Mods,
+    /// Our own apps, as the shell mounts them (`linear#shown`): each uses the
+    /// accounts as its mod, and may make a change on the user's click.
+    apps: Vec<String>,
     /// The same mods, by name, to tell what a change would send.
     shells: Vec<String>,
     untold: bool,
@@ -211,6 +214,7 @@ impl Accounts {
             taken: BTreeMap::new(),
             serial: 0,
             signers: Mods::default(),
+            apps: Vec::new(),
             shells: Vec::new(),
             untold: false,
             sender,
@@ -300,10 +304,17 @@ impl Accounts {
     }
 
     /// What `party` asked, once: made now, or waiting on the user.
-    fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker) {
+    /// `clicked` when one of our apps asks, which does on the user's click.
+    fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker, clicked: bool) {
         match self.read(party, request) {
             Err(error) => Self::answer(host, asker, Err(error)),
             Ok((service, call, need)) => {
+                // Held to what it may use at all, as a reading is.
+                let need = if clicked && service.by_click {
+                    Need::Read
+                } else {
+                    need
+                };
                 let last = Instant::now() + LONGEST;
                 self.route(host, party, service, call, need, asker, last);
             },
@@ -352,6 +363,13 @@ impl Accounts {
             );
         }
         Ok((service, call, need))
+    }
+
+    /// The mod of ours that `from` is the shown app of, if it is one.
+    fn app(&self, from: &str) -> Option<String> {
+        let shown = from.split('/').next().unwrap_or(from);
+        let (name, _) = shown.split_once('#')?;
+        (self.apps.iter().any(|app| app == shown)).then(|| name.to_owned())
     }
 
     fn is_denied(&self, party: &str, service: &Service) -> bool {
@@ -701,12 +719,15 @@ pub(crate) fn party(from: &str) -> Option<&str> {
 impl Native for Accounts {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.signers = Mods::from_settings(host.settings(), "accounts");
-        self.shells = to_json(host.settings())["accounts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect();
+        let settings = to_json(host.settings());
+        let names = |key: &str| {
+            let names = settings[key].as_array().into_iter().flatten();
+            names
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        };
+        self.shells = names("accounts");
+        self.apps = names("apps");
         if self.keep.is_none() {
             self.keep = Some(Box::new(Secrets(host.clone())));
         }
@@ -748,8 +769,11 @@ impl Native for Accounts {
                 id: from_json(&message["id"]).unwrap_or(Data::Nil),
                 origin: host.origin(),
             };
-            match party(from) {
-                Some(party) => self.take(host, party, &message["request"], asker),
+            let app = self.app(from);
+            match app.as_deref().or_else(|| party(from)) {
+                Some(party) => {
+                    self.take(host, party, &message["request"], asker, app.is_some());
+                },
                 None => {
                     let error = "a mounted copy of a mod can't use accounts; ask from the mod";
                     Self::answer(host, asker, Err(error.to_owned()));

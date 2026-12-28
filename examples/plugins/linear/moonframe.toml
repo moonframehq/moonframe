@@ -1,0 +1,6 @@
+[plugin]
+access      = "Reads your Linear issues, which your chats can then read and propose changes to, and changes what you click"
+description = "Your Linear issues as a list or a board, with a chat beside them"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"signal-high","ink":"danger"}},{"bar":{"width":0.6,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"signal-medium","ink":"muted-foreground"}},{"bar":{"width":0.5,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"signal-low","ink":"muted-foreground"}},{"bar":{"width":0.7,"ink":"muted-foreground/70"}}]]}]}'
+permissions = ["chats.tools"]
+title       = "Linear"

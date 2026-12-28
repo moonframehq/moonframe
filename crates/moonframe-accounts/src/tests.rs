@@ -22,6 +22,7 @@ use {
 use crate::mcp;
 
 mod connected;
+mod linear;
 
 const TOKEN: &str = "fmu1-a-real-token";
 
@@ -91,7 +92,7 @@ fn start(kept: Kept) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let events: Arc<Mutex<Vec<Event>>> = Arc::default();
     let sink = events.clone();
-    let settings = from_json(&json!({ "accounts": ["shell"] })).unwrap();
+    let settings = from_json(&json!({ "accounts": ["shell"], "apps": ["linear#shown"] })).unwrap();
     let host = Handle::new(
         "accounts",
         dir.path(),
@@ -115,6 +116,7 @@ fn start(kept: Kept) -> Rig {
         Ok(Answer {
             status,
             body: json!({
+                "data": { "viewer": { "email": "alex@example.com" } },
                 "username": if token.expose_secret().contains("sam") { "sam" } else { "alex@example.com" },
                 "got": call.body,
             }),
@@ -662,10 +664,15 @@ fn requests_go_only_to_a_services_own_paths() {
     );
     for service in ALL {
         assert!(service.origin.starts_with("https://"));
+        let body = service.check_body;
         let check = Call {
-            method: Method::Get,
+            method: if body.is_some() {
+                Method::Post
+            } else {
+                Method::Get
+            },
             path: service.check.to_owned(),
-            body: None,
+            body: body.map(|body| serde_json::from_str(body).unwrap()),
         };
         assert_eq!(service.need(&check), Ok(Need::Read), "{}", service.id);
     }

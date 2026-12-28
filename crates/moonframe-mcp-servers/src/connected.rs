@@ -3,8 +3,8 @@
 //! file the provider writes, under its lock.
 
 use {
-    crate::{edit, sheprd, view},
-    herdr_mcp::gateway::Config,
+    crate::{edit, look, sheprd, view},
+    herdr_mcp::gateway::{Config, PRESETS},
     moonframe_connections::{Act, Connection, Fact, Service, State},
     moonframe_providers::Handle,
     serde_json::Value,
@@ -105,18 +105,28 @@ fn connection(server: &Value) -> Connection {
     if let Some(tools) = server["tools"].as_u64() {
         facts.push(Fact::new("Tools", tools.to_string()));
     }
-    Connection {
-        icon: if http {
+    let look = look::look(text("preset"));
+    let icon = look.map_or(
+        if http {
             "globe"
         } else {
             "terminal"
-        }
-        .to_owned(),
+        },
+        |look| look.icon,
+    );
+    // Added as its preset is. One the user named, or a second, keeps its own.
+    let preset = PRESETS
+        .iter()
+        .find(|preset| preset.id == text("preset") && preset.id == text("name"));
+    let title = preset.map_or(text("name"), |preset| preset.name);
+    Connection {
+        icon: icon.to_owned(),
+        color: look.map(|look| look.color.to_owned()),
         // Only Sheprd turns on what it has not approved.
         on: (text("state") != "approval").then(|| server["enabled"] == true),
         everyone: true,
         state,
         facts,
-        ..Connection::new(text("name"), SERVICE, text("name"))
+        ..Connection::new(text("name"), SERVICE, title)
     }
 }

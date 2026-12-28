@@ -34,6 +34,7 @@
 mod chats;
 mod connected;
 mod edit;
+mod look;
 mod sheprd;
 #[cfg(test)]
 mod tests;

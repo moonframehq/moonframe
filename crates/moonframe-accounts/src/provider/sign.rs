@@ -72,10 +72,17 @@ impl Accounts {
         standing.trying = Some((attempt, asker));
         standing.error = None;
         self.spawn(host, move |fetch| {
+            let body = service
+                .check_body
+                .and_then(|body| serde_json::from_str(body).ok());
             let call = Call {
-                method: Method::Get,
+                method: if body.is_some() {
+                    Method::Post
+                } else {
+                    Method::Get
+                },
                 path: service.check.to_owned(),
-                body: None,
+                body,
             };
             let result = fetch(service, &call, &token);
             Event::Checked {

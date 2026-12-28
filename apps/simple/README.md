@@ -369,9 +369,12 @@ whose agent is signed out offers the same sign-in over its message box.
 ## Accounts
 
 Settings, under Connections, signs in to services, for now Fastmail (an API
-token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
-API key). A chat can then show your inbox or your pull requests, or a window
-can ask Claude.
+token), GitHub (a classic token with `repo` and `read:org`), Linear (a personal
+key) and Anthropic (an API key). A chat can then show your inbox or your pull
+requests, or a window can ask Claude. The
+[Linear plugin](../../examples/plugins/linear) shows your issues as a list or a
+board in the activity bar; you allow it once, and what you click in it is then
+changed without another question. Any chat that changes Linear still asks.
 
 - The `accounts` provider keeps the tokens in the Keychain (in a
   build of your own, a private file) and makes the

@@ -354,6 +354,7 @@ const GATE_KEYS: &[&str] = &[
     // keep-sorted start
     "accounts",
     "allow",
+    "apps",
     "askers",
     "components",
     "editors",

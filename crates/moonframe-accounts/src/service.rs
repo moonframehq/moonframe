@@ -4,6 +4,8 @@
 //! A new service is an entry in [`ALL`]. Its `need` must call a request a
 //! change unless it knows better: an unknown one asks the user.
 
+mod linear;
+
 use serde_json::{Value, json};
 
 /// How a token travels.
@@ -11,6 +13,8 @@ use serde_json::{Value, json};
 pub(crate) enum Sends {
     // keep-sorted start
     Bearer,
+    /// `Authorization`, the key alone.
+    Key,
     /// `x-api-key`, with the API version Anthropic asks for.
     XApiKey,
     // keep-sorted end
@@ -79,16 +83,24 @@ pub(crate) struct Service {
     hint: &'static str,
     /// The request that shows a token works.
     pub(crate) check: &'static str,
+    /// What that request sends, as JSON, where it is a POST.
+    pub(crate) check_body: Option<&'static str>,
     /// Whose account it is, in that request's answer.
     login: fn(&Value) -> Option<String>,
     need: fn(&Call) -> Result<Need, String>,
+    /// Whether the user's click in an app of ours is their yes to a change
+    /// (provider.toml's `apps`): only where each can be undone.
+    pub(crate) by_click: bool,
     /// How to use it, for an agent.
     pub(crate) guide: &'static str,
 }
 
 pub(crate) const ALL: &[Service] = &[
     // keep-sorted start
-    ANTHROPIC, FASTMAIL, GITHUB,
+    ANTHROPIC,
+    FASTMAIL,
+    GITHUB,
+    linear::LINEAR,
     // keep-sorted end
 ];
 
@@ -108,6 +120,7 @@ const ANTHROPIC: Service = Service {
     help: ("Get a key", "https://console.anthropic.com/settings/keys"),
     hint: "sk-ant-…",
     check: "/v1/models",
+    check_body: None,
     login: |_| None,
     need: |call| {
         if call
@@ -119,6 +132,7 @@ const ANTHROPIC: Service = Service {
         }
         Ok(Need::Read)
     },
+    by_click: false,
     guide: "Anthropic's API. GET /v1/models lists models; POST /v1/messages asks one, with body { model, max_tokens, messages }. No `stream`. Each request costs the user money.",
 };
 
@@ -137,12 +151,14 @@ const FASTMAIL: Service = Service {
     ),
     hint: "fmu1-…",
     check: "/jmap/session",
+    check_body: None,
     login: |session| session["username"].as_str().map(str::to_owned),
     need: |call| match (&call.body, call.method) {
         (_, Method::Get) => Ok(Need::Read),
         (Some(body), _) => jmap(body),
         (None, _) => Err("needs a `body` with `using` and `methodCalls`".to_owned()),
     },
+    by_click: false,
     guide: "Fastmail over JMAP (RFC 8620, 8621). First GET /jmap/session: its `primaryAccounts` has the `accountId` every call takes. Then POST /jmap/api/ with body { using: [\"urn:ietf:params:jmap:core\", \"urn:ietf:params:jmap:mail\"], methodCalls: [[\"Email/query\", { accountId, sort: [{ property: \"receivedAt\", isAscending: false }], limit: 20 }, \"a\"], [\"Email/get\", { accountId, \"#ids\": { resultOf: \"a\", name: \"Email/query\", path: \"/ids\" }, properties: [\"subject\", \"from\", \"receivedAt\", \"preview\"] }, \"b\"]] }. Ask for few properties and items. Any `/set` asks the user first and shows them the request: to send mail, create it with Email/set and submit it with EmailSubmission/set (`emailId`: \"#…\") in one request, so they read what goes out.",
 };
 
@@ -167,8 +183,10 @@ const GITHUB: Service = Service {
     ),
     hint: "ghp_…",
     check: "/user",
+    check_body: None,
     login: |user| user["login"].as_str().map(str::to_owned),
     need: github,
+    by_click: false,
     guide: "GitHub. To read, POST /graphql with body { query, variables }: queries only, with every value in `variables`. `search(type: ISSUE, query: $q, first: 50)` finds pull requests and issues (`is:open is:pr review-requested:@me`). Ask for at most 50, and for `statusCheckRollup`, `mergeable` or `mergeStateStatus` of those found in a second request, by `nodes(ids:)`: together they time out. Each of these asks the user first: PUT /repos/OWNER/NAME/pulls/NUMBER/merge with { sha, merge_method }, where `sha` is the `headRefOid` you read, POST /repos/OWNER/NAME/pulls/NUMBER/reviews with { event, body, commit_id }, where an APPROVE needs that same `headRefOid` as `commit_id`, POST /repos/OWNER/NAME/issues/NUMBER/comments with { body }.",
 };
 

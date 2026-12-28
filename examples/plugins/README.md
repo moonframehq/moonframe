@@ -14,6 +14,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
 | [Crew](crew) | Simple | Chats you keep to look after one thing each, as faces on Home that say who needs you. |
 | [Draw It](draw-it) | Simple | Draw a window, and the chat's agent builds it, as an app in the activity bar. |
+| [Linear](linear) | Simple | Your Linear issues as a list or a board, with a chat beside them, as an app in the activity bar. |
 | [Memories](memories) | Simple | What you and your agents asked to remember, behind a brain in the header. On from the start. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |

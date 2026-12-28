@@ -35,6 +35,7 @@ pub(crate) fn network() -> Fetch {
         let url = format!("{}{}", service.origin, call.path);
         let (header, value) = match service.sends {
             Sends::Bearer => ("Authorization", format!("Bearer {}", token.expose_secret())),
+            Sends::Key => ("Authorization", token.expose_secret().to_owned()),
             Sends::XApiKey => ("x-api-key", token.expose_secret().to_owned()),
         };
         let sent = if call.method != Method::Get {
