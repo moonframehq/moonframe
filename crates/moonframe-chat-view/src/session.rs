@@ -78,15 +78,13 @@ pub(crate) fn pull_requests(transcript: &Transcript) -> Vec<PullRequestView> {
 
 /// The one of `actions` that says how a pull request stands.
 fn standing(actions: &[PullRequestAction]) -> Option<PullRequestAction> {
-    // Each is there once, so a reopened one was closed before.
-    [
-        PullRequestAction::Merged,
-        PullRequestAction::Reopened,
-        PullRequestAction::Closed,
-    ]
-    .into_iter()
-    .find(|action| actions.contains(action))
-    .or_else(|| actions.last().copied())
+    use PullRequestAction::{Closed, Merged, Reopened};
+    if actions.contains(&Merged) {
+        return Some(Merged);
+    }
+    // They are in the order first done, so the later of these holds.
+    let ends = actions.iter().rfind(|act| matches!(act, Closed | Reopened));
+    ends.or(actions.last()).copied()
 }
 
 /// The row key of the notice a continued session's earlier conversation
@@ -145,6 +143,7 @@ mod tests {
             (&[Action::Closed, Action::Commented], Some(Action::Closed)),
             (&[Action::Closed, Action::Reopened], Some(Action::Reopened)),
             (&[Action::Reopened, Action::Pushed], Some(Action::Reopened)),
+            (&[Action::Reopened, Action::Closed], Some(Action::Closed)),
             (&[Action::Reopened, Action::Merged], Some(Action::Merged)),
         ] {
             assert_eq!(standing(actions), stands, "{actions:?}");
