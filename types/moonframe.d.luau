@@ -6553,6 +6553,15 @@ type UseChatControlsProps = {
 	read open: string?,
 	read compact: boolean?,
 }
+type UseChatCopyProps = {
+	read text: string?,
+	read key: string?,
+	read mine: boolean?,
+	read pending: boolean?,
+	read copied: boolean?,
+	read to: string?,
+	read [number]: any,
+}
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
@@ -9885,6 +9894,7 @@ type UseProps = {
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
+	["chat-copy"]: UseChatCopyProps,
 	["chat-empty"]: UseChatEmptyProps,
 	["chat-files"]: UseChatFilesProps,
 	["chat-machine"]: UseChatMachineProps,
