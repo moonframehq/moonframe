@@ -20,7 +20,7 @@ use {
             ActiveTheme as _, Disableable as _, Icon, Root, Sizable as _,
             button::{Button, ButtonCustomVariant, ButtonVariants as _},
             input::{Input, InputEvent, InputState},
-            menu::{DropdownMenu as _, PopupMenuItem},
+            menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
             spinner::Spinner,
             switch::Switch,
             tooltip::Tooltip,
@@ -35,6 +35,7 @@ use {
 mod page;
 mod rivals;
 mod tile;
+mod updates;
 mod view;
 
 /// The reviewed list, as far as it has arrived.
@@ -75,6 +76,8 @@ enum Question {
 struct Busy {
     id: String,
     title: String,
+    /// It is installed, and another version takes its place.
+    updating: bool,
 }
 
 /// What a plugin's change asks from its thread.
@@ -99,12 +102,13 @@ pub(crate) struct PluginsWindow {
     /// before a change must not show after it.
     read: bool,
     pictures: tile::Pictures,
+    updates: updates::Updates,
     /// Hears the app draw, while a running plugin has no picture yet.
     waiting: Option<Subscription>,
     /// How many reads and changes were started: of what they read, only the
     /// last shows.
     reads: usize,
-    /// An agent changed the plugins during the one going on here.
+    /// An agent, or an update, changed the plugins during the one going on here.
     behind: bool,
     /// The plugin being changed: one at a time.
     busy: Option<Busy>,
@@ -230,6 +234,7 @@ impl PluginsWindow {
             installed: Vec::new(),
             read: false,
             pictures: tile::Pictures::default(),
+            updates: updates::Updates::default(),
             waiting: None,
             reads: 0,
             behind: false,
@@ -246,9 +251,8 @@ impl PluginsWindow {
             focus: cx.focus_handle(),
             _heard: vec![changes, entered, raised, sized],
         };
-        #[cfg(any(feature = "acp", feature = "chat"))]
         this._heard.push(
-            cx.observe_global::<crate::app::plugins::ChangedByAgent>(|this, cx| {
+            cx.observe_global::<crate::app::plugins::ChangedElsewhere>(|this, cx| {
                 // A change going on here may have read them already.
                 this.behind = this.busy.is_some();
                 if !this.behind {
@@ -283,6 +287,7 @@ impl PluginsWindow {
                 this.pictures.bundled = pictures;
                 this.bundled = bundled;
                 this.draw_pictures(cx);
+                this.read_versions(cx);
                 cx.notify();
             });
         })
@@ -310,6 +315,7 @@ impl PluginsWindow {
                     Err(problem) => Listed::Failed(problem),
                 };
                 this.draw_pictures(cx);
+                this.read_versions(cx);
                 cx.notify();
             });
         })
@@ -351,6 +357,7 @@ impl PluginsWindow {
         self.pictures.own = pictures;
         self.find_page(cx);
         self.draw_pictures(cx);
+        self.read_versions(cx);
         cx.notify();
     }
 
@@ -435,6 +442,7 @@ impl PluginsWindow {
         self.busy = Some(Busy {
             id,
             title: title.clone(),
+            updating: false,
         });
         self.problem = None;
         cx.notify();
@@ -477,7 +485,12 @@ impl PluginsWindow {
                 (Err(problem.clone()), Err(problem))
             });
             if done.is_ok() {
-                crate::app::plugins::packages_changed(folders, cx).await;
+                // Another version is in the same folder.
+                let edited = this.read_with(cx, |this, _| {
+                    this.busy.as_ref().is_some_and(|busy| busy.updating)
+                });
+                let edited = edited.unwrap_or(true);
+                crate::app::plugins::packages_changed(folders, edited, cx).await;
             }
             let _ = this.update(cx, |this, cx| {
                 // With the change done, so no row can be clicked as it was.

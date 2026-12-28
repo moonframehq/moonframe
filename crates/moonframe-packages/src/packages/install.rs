@@ -209,6 +209,9 @@ pub(crate) fn update(
                     other => other,
                 }
             };
+            if matches!(updated, Ok(Updated::Moved { .. } | Updated::Refreshed)) {
+                super::plugins::noted(user, &id, false);
+            }
             (id, updated)
         })
         .collect())
@@ -293,6 +296,7 @@ pub(crate) fn remove(user: &Path, query: &str) -> Result<String, String> {
     // Another put there later must not be trusted for what this one was, so
     // it stays while that can't be forgotten.
     super::unasked::set(user, &id, false)?;
+    super::plugins::forget(user, &id)?;
     // The folder goes first: listed but missing, `update` names it; unlisted
     // but there, it would block the next install.
     if !entry.link {

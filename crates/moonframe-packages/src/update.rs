@@ -184,15 +184,21 @@ fn running_target_from(exe: &Path, os: &str, hosted_release: bool) -> Option<Tar
     }
 }
 
-/// When the last automatic check ran, kept in the state folder per app and
-/// profile.
+/// When the last automatic check of `what` ran, kept in the state folder per
+/// app and profile.
 #[cfg(feature = "updates")]
-fn stamp(profile: Option<&str>) -> PathBuf {
+fn stamp(what: &str, profile: Option<&str>) -> PathBuf {
     crate::paths::state(profile).with_file_name(match profile {
-        Some(profile) => format!("update-checked-{profile}"),
-        None => "update-checked".to_owned(),
+        Some(profile) => format!("{what}-checked-{profile}"),
+        None => format!("{what}-checked"),
     })
 }
+
+/// The app itself, and its plugins, as [`stamp`] names them.
+#[cfg(feature = "updates")]
+const APP: &str = "update";
+#[cfg(feature = "updates")]
+const PLUGINS: &str = "plugins";
 
 /// How often the app checks by itself.
 #[cfg(feature = "updates")]
@@ -215,7 +221,18 @@ pub fn checks_by_itself() -> bool {
 /// reached GitHub.
 #[cfg(feature = "updates")]
 pub fn due(profile: Option<&str>) -> bool {
-    !fs::metadata(stamp(profile))
+    is_due(&stamp(APP, profile))
+}
+
+/// [`due`], of the check for newer plugins.
+#[cfg(feature = "updates")]
+pub fn plugins_due(profile: Option<&str>) -> bool {
+    is_due(&stamp(PLUGINS, profile))
+}
+
+#[cfg(feature = "updates")]
+fn is_due(stamp: &Path) -> bool {
+    !fs::metadata(stamp)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|modified| SystemTime::now().duration_since(modified).ok())
@@ -225,11 +242,21 @@ pub fn due(profile: Option<&str>) -> bool {
 /// Notes that a check reached GitHub, so the next is a day away.
 #[cfg(feature = "updates")]
 pub fn checked(profile: Option<&str>) {
-    let file = stamp(profile);
+    note(&stamp(APP, profile));
+}
+
+/// [`checked`], of the check for newer plugins.
+#[cfg(feature = "updates")]
+pub fn plugins_checked(profile: Option<&str>) {
+    note(&stamp(PLUGINS, profile));
+}
+
+#[cfg(feature = "updates")]
+fn note(file: &Path) {
     let written = file
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&file, b""));
+        .and_then(|()| fs::write(file, b""));
     if let Err(error) = written {
         tracing::warn!(
             "cannot note the update check in {}: {error}",

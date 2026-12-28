@@ -6,6 +6,9 @@ use {
     moonframe_providers::Discovery,
 };
 
+#[cfg(feature = "updates")]
+pub(super) mod updates;
+
 /// The window that holds the plugins: their own, or the app's Settings.
 #[cfg(not(feature = "connections"))]
 pub(super) type Opened = WindowHandle<component::Root>;
@@ -205,8 +208,8 @@ pub(crate) fn chat_title(name: &str, cx: &App) -> Option<String> {
 
 /// Lays every main window over the layers in `folders`, once the installed
 /// packages changed. An installed app watches no files, so the Plugins
-/// window says when they did.
-pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
+/// window says when they did; `edited` says that files in one that stays did.
+pub(crate) async fn packages_changed(folders: Folders, edited: bool, cx: &mut AsyncApp) {
     // What agents may load without a question is told by what loads here.
     #[cfg(any(feature = "acp", feature = "chat"))]
     {
@@ -215,7 +218,7 @@ pub(crate) async fn packages_changed(folders: Folders, cx: &mut AsyncApp) {
             .spawn(async move { crate::agent_access::plugins::switched(&folders) })
             .await;
     }
-    lay_again(folders, false, None, cx).await;
+    lay_again(folders, edited, None, cx).await;
 }
 
 /// How often files touched while they are read are read again.
@@ -304,12 +307,11 @@ async fn lay_again(
     }
 }
 
-/// An agent changed the plugins: an open Plugins window reads them again.
-#[cfg(any(feature = "acp", feature = "chat"))]
-pub(crate) struct ChangedByAgent;
+/// An agent, or an update, changed the plugins: an open Plugins window reads
+/// them again.
+pub(crate) struct ChangedElsewhere;
 
-#[cfg(any(feature = "acp", feature = "chat"))]
-impl Global for ChangedByAgent {}
+impl Global for ChangedElsewhere {}
 
 /// Lays every window over the plugins an agent turned on or off, and reads
 /// their files again if it `edited` one; false, with nothing laid, if what was
@@ -323,7 +325,7 @@ pub(crate) async fn changed_by_agent(
 ) -> bool {
     let laid = lay_again(folders, edited, Some(agreed), cx).await;
     // The list may have changed all the same.
-    cx.update(|cx| cx.set_global(ChangedByAgent));
+    cx.update(|cx| cx.set_global(ChangedElsewhere));
     laid
 }
 

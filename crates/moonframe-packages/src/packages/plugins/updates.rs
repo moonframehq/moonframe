@@ -1,0 +1,545 @@
+//! Newer versions of the plugins installed: which there are, putting one in
+//! place, and going back to the one before.
+//!
+//! A plugin that came with the app is newer once the app ships another copy;
+//! one from the reviewed list, once the list names another commit. One added
+//! by its address is looked at only when the user asks, as its repository may
+//! want a key or a password, and nobody reviewed what it holds now.
+//!
+//! The version replaced is kept, with any edits made to it, in
+//! `packages/.before/<id>`: outside every layer, so nothing of it runs.
+
+use {
+    super::{
+        super::{
+            App, Contents, DIR, Entry, List, consent,
+            git::{checkout, git, head},
+            manifest, replaced,
+            source::package_name,
+            writers_over,
+        },
+        DECLINED, Listing, alone, asks,
+        bundled::{copy, digest},
+    },
+    kept::{Kept, Record},
+    std::{
+        collections::BTreeMap,
+        fs,
+        path::{Path, PathBuf},
+    },
+};
+
+mod kept;
+
+/// Where the versions replaced are, in [`DIR`].
+const BEFORE: &str = ".before";
+
+/// What is known of the versions of the plugins installed, by their ids.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Versions {
+    /// Newer ones are put in place without a click, where they ask for
+    /// nothing more.
+    pub automatic: bool,
+    /// What each installed one calls its version, if it says.
+    pub here: BTreeMap<String, String>,
+    pub newer: BTreeMap<String, Newer>,
+    /// The ones with a version to go back to, and what it calls itself.
+    pub before: BTreeMap<String, Option<String>>,
+}
+
+/// A version of a plugin that is not the one installed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Newer {
+    pub version: Option<String>,
+    /// What is new in it, in its author's words.
+    pub news: Option<String>,
+    /// The Moonframe it needs, where this one is older.
+    pub needs: Option<String>,
+    /// The installed one was changed since, or may have been.
+    pub edited: bool,
+    /// The user went back from this very version.
+    pub left: bool,
+    /// Which version it is: a commit, or the digest of a shipped copy.
+    is: String,
+}
+
+impl Newer {
+    /// One for a test of what is said of it.
+    #[doc(hidden)]
+    pub fn sample(version: &str, news: &str) -> Self {
+        Self {
+            version: Some(version.to_owned()),
+            news: Some(news.to_owned()),
+            needs: None,
+            edited: false,
+            left: false,
+            is: String::new(),
+        }
+    }
+}
+
+/// Whether `own` holds a package of which there could be a newer version.
+pub fn any_copied(own: &Path) -> Result<bool, String> {
+    let list = List::read(own)?;
+    Ok((list.package.iter()).any(|(id, entry)| !entry.link && !entry.only_off(own, id)))
+}
+
+/// Reads the versions of what is installed in `own`, against `listings`, the
+/// reviewed plugins and the ones the app ships.
+pub fn versions(own: &Path, listings: &[Listing]) -> Result<Versions, String> {
+    let record = Record::read(own)?;
+    let mut found = Versions {
+        automatic: !record.ask,
+        ..Versions::default()
+    };
+    for (id, entry) in &List::read(own)?.package {
+        let folder = entry.folder(own, id);
+        if entry.link || !folder.is_dir() || !matches!(App::read(&folder), Ok(None)) {
+            continue;
+        }
+        let version = version_of(&folder);
+        if let Some(version) = &version {
+            found.here.insert(id.clone(), version.clone());
+        }
+        let before = before(own, id);
+        if before.is_dir() {
+            found.before.insert(id.clone(), version_of(&before));
+        }
+        let Some(listing) = (listings.iter()).find(|listing| listing.id().eq_ignore_ascii_case(id))
+        else {
+            continue;
+        };
+        match newer(entry, &folder, version.as_deref(), listing, record.of(id)) {
+            Ok(Some(newer)) => {
+                found.newer.insert(id.clone(), newer);
+            },
+            Ok(None) => {},
+            // One that can't be told leaves the others.
+            Err(problem) => tracing::warn!("{id}: cannot look for a newer version: {problem}"),
+        }
+    }
+    Ok(found)
+}
+
+fn newer(
+    entry: &Entry,
+    folder: &Path,
+    version: Option<&str>,
+    listing: &Listing,
+    kept: Option<&Kept>,
+) -> Result<Option<Newer>, String> {
+    // Added by its address, it follows that, whatever the list says.
+    if entry.bundled != listing.is_bundled()
+        || (!entry.bundled && !kept.is_some_and(|kept| kept.reviewed))
+    {
+        return Ok(None);
+    }
+    let is = match &listing.bundled {
+        Some(source) => {
+            let copied = tempfile::tempdir().map_err(|error| error.to_string())?;
+            copy(source, copied.path())?;
+            digest(copied.path())?
+        },
+        None => listing.commit.clone(),
+    };
+    let here = identity(entry, folder)?;
+    if here.as_ref() == Some(&is) {
+        return Ok(None);
+    }
+    // An older copy of the app, or of the list.
+    if let (Some(offered), Some(version)) = (&listing.version, version)
+        && manifest::newer(version, offered)
+    {
+        return Ok(None);
+    }
+    Ok(Some(Newer {
+        version: listing.version.clone(),
+        news: listing.news.clone(),
+        needs: listing
+            .moonframe
+            .clone()
+            .filter(|needs| !manifest::runs(needs)),
+        edited: here.is_none() || here.as_ref() != kept.map(|kept| &kept.installed),
+        left: kept.is_some_and(|kept| kept.left.as_ref() == Some(&is)),
+        is,
+    }))
+}
+
+/// What tells the version in `folder` from any other: the commit of a clone,
+/// or a digest of a copy. None for a clone whose files were changed.
+fn identity(entry: &Entry, folder: &Path) -> Result<Option<String>, String> {
+    if entry.bundled {
+        return digest(folder).map(Some);
+    }
+    // But for what building a provider leaves there.
+    let changed = git(folder, &[
+        "status",
+        "--porcelain",
+        "--",
+        ".",
+        ":(exclude,glob)**/target/**",
+        ":(exclude,glob)**/Cargo.lock",
+    ])?;
+    changed.is_empty().then(|| head(folder)).transpose()
+}
+
+fn version_of(folder: &Path) -> Option<String> {
+    manifest::plugin(folder).ok()??.version
+}
+
+fn before(own: &Path, id: &str) -> PathBuf {
+    own.join(DIR).join(BEFORE).join(id)
+}
+
+/// Puts the version `listing` names in place of the one installed in `own`.
+/// `ask` is given what it asks to do that the one installed does not, and
+/// answers whether it may; nothing is asked where that is nothing.
+pub fn update(
+    own: &Path,
+    shipped: &[PathBuf],
+    listing: &Listing,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    alone(own, || {
+        let mut list = List::read(own)?;
+        let id = listing.id();
+        let change = Change::of(own, shipped, &list, &id)?;
+        if change.entry.bundled != listing.is_bundled() {
+            return Err("it did not come from there".to_owned());
+        }
+        if let Some(needs) = listing
+            .moonframe
+            .as_ref()
+            .filter(|needs| !manifest::runs(needs))
+        {
+            return Err(manifest::too_old(needs));
+        }
+        let incoming = Incoming::new(own)?;
+        match &listing.bundled {
+            Some(source) => copy(source, &incoming.0)?,
+            None => {
+                listing.check()?;
+                clone(&change.entry.url, Some(&listing.commit), &incoming.0)?;
+            },
+        }
+        let commit = (!listing.is_bundled()).then(|| listing.commit.clone());
+        change.swap(&incoming.0, Asks::New, ask)?;
+        let mut entry = change.entry.clone();
+        entry.reference = commit.or(entry.reference);
+        list.package.insert(id.clone(), entry);
+        list.write(own)?;
+        note(own, &id, !listing.is_bundled(), None)
+    })
+}
+
+/// Fetches the plugin `id`, added by its address, again; false where that is
+/// what is installed. Nobody reviewed it, so `ask` is always asked, with all
+/// it asks to do.
+pub fn update_address(
+    own: &Path,
+    shipped: &[PathBuf],
+    id: &str,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<bool, String> {
+    alone(own, || {
+        let list = List::read(own)?;
+        let change = Change::of(own, shipped, &list, id)?;
+        if change.entry.bundled {
+            return Err("it comes with the app".to_owned());
+        }
+        let incoming = Incoming::new(own)?;
+        let entry = &change.entry;
+        clone(&entry.url, entry.reference.as_deref(), &incoming.0)?;
+        if identity(entry, &change.folder)? == Some(head(&incoming.0)?) {
+            return Ok(false);
+        }
+        change.swap(&incoming.0, Asks::All, ask)?;
+        note(own, id, false, None)?;
+        Ok(true)
+    })
+}
+
+/// Puts the version before back in place of the plugin `id`, and keeps the
+/// one there was: going back again returns to it. That one is not put in
+/// place by itself any more.
+pub fn go_back(
+    own: &Path,
+    shipped: &[PathBuf],
+    id: &str,
+    ask: &dyn Fn(Vec<String>) -> bool,
+) -> Result<(), String> {
+    alone(own, || {
+        let mut list = List::read(own)?;
+        let change = Change::of(own, shipped, &list, id)?;
+        let before = before(own, id);
+        if !before.is_dir() {
+            return Err("there is no version to go back to".to_owned());
+        }
+        let left = Record::read(own)?.of(id).cloned();
+        change.swap(&before, Asks::New, ask)?;
+        let reviewed = left.as_ref().is_some_and(|kept| kept.reviewed);
+        if reviewed {
+            let mut entry = change.entry.clone();
+            entry.reference = Some(head(&change.folder)?);
+            list.package.insert(id.to_owned(), entry);
+            list.write(own)?;
+        }
+        note(own, id, reviewed, left.map(|kept| kept.installed))
+    })
+}
+
+/// What [`update_all`] did, by the plugins' titles.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Updated {
+    pub updated: Vec<String>,
+    /// With a newer version that waits for the user, said once of each.
+    pub waiting: Vec<String>,
+}
+
+/// Puts every newer version in place that asks for nothing more, where the
+/// user lets it: not over their edits, nor one they went back from.
+pub fn update_all(
+    own: &Path,
+    shipped: &[PathBuf],
+    listings: &[Listing],
+) -> Result<Updated, String> {
+    let versions = versions(own, listings)?;
+    let mut done = Updated::default();
+    for (id, newer) in &versions.newer {
+        let Some(listing) = (listings.iter()).find(|listing| listing.id().eq_ignore_ascii_case(id))
+        else {
+            continue;
+        };
+        if newer.left || newer.needs.is_some() {
+            continue;
+        }
+        if versions.automatic && !newer.edited {
+            match update(own, shipped, listing, &|_| false) {
+                Ok(()) => {
+                    done.updated.push(listing.title.clone());
+                    continue;
+                },
+                Err(problem) if problem == DECLINED => {},
+                Err(problem) => {
+                    tracing::warn!("{id}: cannot update: {problem}");
+                    continue;
+                },
+            }
+        }
+        if tell(own, id, &newer.is)? {
+            done.waiting.push(listing.title.clone());
+        }
+    }
+    Ok(done)
+}
+
+/// Whether newer versions are put in place without a click.
+pub fn set_automatic(own: &Path, on: bool) -> Result<(), String> {
+    alone(own, || {
+        let mut record = Record::read(own)?;
+        record.ask = !on;
+        record.write(own)
+    })
+}
+
+/// Whether the user is still to hear that the plugin `id` has the version
+/// `is`; from then on, not.
+fn tell(own: &Path, id: &str, is: &str) -> Result<bool, String> {
+    alone(own, || {
+        let mut record = Record::read(own)?;
+        let kept = record.plugin.entry(id.to_owned()).or_default();
+        if kept.told.as_deref() == Some(is) {
+            return Ok(false);
+        }
+        kept.told = Some(is.to_owned());
+        record.write(own)?;
+        Ok(true)
+    })
+}
+
+/// Keeps which version of `id` is installed now, so a change made to its
+/// files shows; `left` is the one the user went back from.
+fn note(own: &Path, id: &str, reviewed: bool, left: Option<String>) -> Result<(), String> {
+    let list = List::read(own)?;
+    let Some(entry) = list.package.get(id) else {
+        return Err(format!("no package `{id}`"));
+    };
+    let installed = identity(entry, &entry.folder(own, id))?.unwrap_or_default();
+    let mut record = Record::read(own)?;
+    record.plugin.insert(id.to_owned(), Kept {
+        installed,
+        left,
+        reviewed,
+        told: None,
+    });
+    record.write(own)
+}
+
+/// [`note`], of a plugin just installed or updated: it is there all the same
+/// where this fails, and then counts as changed.
+pub(in super::super) fn installed(own: &Path, id: &str, reviewed: bool) {
+    if let Err(problem) = note(own, id, reviewed, None) {
+        tracing::warn!("{id}: cannot keep its version: {problem}");
+    }
+}
+
+/// Forgets the plugin `id`, and the version before it.
+pub(in super::super) fn forget(own: &Path, id: &str) -> Result<(), String> {
+    let before = before(own, id);
+    if before.is_dir() {
+        fs::remove_dir_all(&before).map_err(|error| format!("{}: {error}", before.display()))?;
+    }
+    let mut record = Record::read(own)?;
+    if record.plugin.remove(id).is_none() {
+        return Ok(());
+    }
+    record.write(own)
+}
+
+fn clone(url: &str, reference: Option<&str>, to: &Path) -> Result<(), String> {
+    let within = to.parent().unwrap_or(to);
+    let folder = to.display().to_string();
+    git(within, &["clone", "--quiet", "--", url, &folder])?;
+    match reference {
+        Some(_) => checkout(to, reference),
+        None => Ok(()),
+    }
+}
+
+/// Where a new version is made ready: beside the packages, outside every
+/// layer. What is left of it goes with this.
+struct Incoming(PathBuf);
+
+impl Incoming {
+    fn new(own: &Path) -> Result<Self, String> {
+        let packages = own.join(DIR);
+        fs::create_dir_all(&packages)
+            .map_err(|error| format!("{}: {error}", packages.display()))?;
+        let folder = packages.join(format!(".incoming-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        Ok(Self(folder))
+    }
+}
+
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What the user is asked about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    /// What the installed version does not do.
+    New,
+    /// Everything, also where that is nothing.
+    All,
+}
+
+/// An installed plugin whose version changes.
+struct Change<'a> {
+    own: &'a Path,
+    id: &'a str,
+    entry: Entry,
+    folder: PathBuf,
+    writers: Vec<String>,
+}
+
+impl<'a> Change<'a> {
+    fn of(own: &'a Path, shipped: &[PathBuf], list: &List, id: &'a str) -> Result<Self, String> {
+        let entry = (list.package.get(id))
+            .filter(|entry| !entry.link)
+            .ok_or_else(|| format!("no copy of `{id}` is installed"))?;
+        let folder = entry.folder(own, id);
+        if !folder.is_dir() {
+            return Err(format!("{} is missing", folder.display()));
+        }
+        Ok(Self {
+            own,
+            id,
+            entry: entry.clone(),
+            folder,
+            writers: writers_over(own, shipped),
+        })
+    }
+
+    fn read(&self, folder: &Path) -> Result<Contents, String> {
+        let name = package_name(self.id);
+        if self.entry.bundled {
+            Contents::read_bundled(folder, name)
+        } else {
+            Contents::read(folder, name)
+        }
+    }
+
+    /// Puts the version in `incoming` in place, and the one there in
+    /// `.before`, once `ask` allows what it does.
+    fn swap(
+        &self,
+        incoming: &Path,
+        which: Asks,
+        ask: &dyn Fn(Vec<String>) -> bool,
+    ) -> Result<(), String> {
+        let mut contents = self.read(incoming)?;
+        contents.placed(&self.folder);
+        if contents.app.is_some() {
+            return Err("it is a whole app now, not a plugin".to_owned());
+        }
+        let mut lines = asks(&contents, &self.writers);
+        // What the app brought since the user was last asked about it.
+        let unasked = replaced::unasked(&contents, self.own, &self.writers)?;
+        if which == Asks::New && unasked.is_empty() {
+            let had = self.allowed();
+            lines.retain(|line| !had.contains(line));
+        }
+        let asked = which == Asks::All || !lines.is_empty();
+        if asked && !ask(lines) {
+            return Err(DECLINED.to_owned());
+        }
+        replaced::keep(&contents, self.own, &self.writers)?;
+        // Not asked, what has no answer yet stays off.
+        consent::choose(&contents, self.own, asked, &mut |_, _, _| Ok(false))?;
+        self.place(incoming)
+    }
+
+    /// What the installed version was allowed, a line each: nothing where its
+    /// files are not as they were installed.
+    fn allowed(&self) -> Vec<String> {
+        let as_installed = || {
+            let record = Record::read(self.own).ok()?;
+            let here = identity(&self.entry, &self.folder).ok()??;
+            (record.of(self.id)?.installed == here).then_some(())?;
+            self.read(&self.folder).ok()
+        };
+        as_installed().map_or_else(Vec::new, |contents| asks(&contents, &self.writers))
+    }
+
+    /// Whole folders are renamed, so the layer never holds half a version.
+    fn place(&self, incoming: &Path) -> Result<(), String> {
+        let failed = |error: std::io::Error| format!("{}: {error}", self.folder.display());
+        let packages = self.own.join(DIR);
+        let outgoing = packages.join(format!(".outgoing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&outgoing);
+        fs::rename(&self.folder, &outgoing).map_err(failed)?;
+        if let Err(error) = fs::rename(incoming, &self.folder) {
+            let _ = fs::rename(&outgoing, &self.folder);
+            return Err(failed(error));
+        }
+        // The new one is in place: one that can't be kept is only lost.
+        let before = before(self.own, self.id);
+        let _ = fs::remove_dir_all(&before);
+        let kept = before
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::rename(&outgoing, &before));
+        if let Err(error) = kept {
+            tracing::warn!("{}: cannot keep the version before: {error}", self.id);
+            let _ = fs::remove_dir_all(&outgoing);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

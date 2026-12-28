@@ -4,7 +4,7 @@ use super::*;
 
 /// The two shapes of button on the page, all of one height.
 #[derive(Clone, Copy)]
-enum Pill {
+pub(super) enum Pill {
     /// What a plugin's row is for: tinted, as there is one on every row.
     Soft,
     /// Anything else.
@@ -12,7 +12,7 @@ enum Pill {
 }
 
 impl PluginsWindow {
-    fn pill(id: impl Into<ElementId>, kind: Pill, cx: &Context<Self>) -> Button {
+    pub(super) fn pill(id: impl Into<ElementId>, kind: Pill, cx: &Context<Self>) -> Button {
         let theme = cx.theme();
         let (color, text) = match kind {
             Pill::Soft => (theme.primary, theme.primary),
@@ -79,7 +79,7 @@ impl PluginsWindow {
             )
     }
 
-    fn heading(text: &'static str, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn heading(text: &'static str, cx: &Context<Self>) -> AnyElement {
         div()
             .px_3()
             .pt_3()
@@ -206,6 +206,11 @@ impl PluginsWindow {
 
     /// Where Install was, while it is at it.
     fn installing(cx: &Context<Self>) -> AnyElement {
+        Self::at_it("Installing", cx)
+    }
+
+    /// A button's place, while what it does goes on.
+    pub(super) fn at_it(label: &'static str, cx: &Context<Self>) -> AnyElement {
         div()
             .debug_selector(|| "plugin-installing".to_owned())
             .h(px(28.))
@@ -218,7 +223,7 @@ impl PluginsWindow {
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .child(Spinner::new().small())
-            .child("Installing")
+            .child(label)
             .into_any_element()
     }
 
@@ -378,7 +383,7 @@ impl PluginsWindow {
             ));
         }
         if !rows.is_empty() {
-            rows.insert(0, Self::heading("Installed", cx));
+            rows.insert(0, self.installed_heading(cx));
         }
         rows
     }
@@ -394,6 +399,7 @@ impl PluginsWindow {
         let mut beside = listing.map_or_else(Vec::new, |listing| {
             Self::beside("plugin-installed-owner", index, listing, cx)
         });
+        beside.extend(self.version(plugin, cx));
         if plugin.link {
             beside.push(
                 Self::tag("icons/folder.svg", "A folder on this computer", cx).into_any_element(),
@@ -402,6 +408,7 @@ impl PluginsWindow {
         let about =
             listing.map_or_else(|| plugin.id.clone(), |listing| listing.description.clone());
         let mut lines = vec![Self::note(about, cx)];
+        lines.extend(self.news(plugin, cx));
         if let Some(problem) = &plugin.problem {
             lines.push(
                 div()
@@ -415,6 +422,7 @@ impl PluginsWindow {
             .flex()
             .items_center()
             .gap(px(10.))
+            .children(self.update_button(index, plugin, cx))
             .children(self.settings_button(index, plugin, title, cx))
             .child(self.controls(index, plugin, title, cx));
         Self::row(self.tile(&plugin.id, cx), title, beside, lines, controls)
@@ -451,6 +459,7 @@ impl PluginsWindow {
             .starts_with("github.com/")
             .then(|| format!("https://{}", plugin.id));
         let this = cx.entity().downgrade();
+        let versions = self.version_items(index, plugin, title, cx);
         let more = Button::new(("plugin-more", index))
             .debug_selector(move || format!("plugin-more-{index}"))
             .small()
@@ -460,26 +469,27 @@ impl PluginsWindow {
             .disabled(busy)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let (this, remove) = (this.clone(), remove.clone());
-                menu.when_some(page.clone(), |menu, page| {
-                    menu.item(
-                        PopupMenuItem::new("View on GitHub")
-                            .on_click(move |_, _, cx| cx.open_url(&page)),
-                    )
-                })
-                .item(
-                    PopupMenuItem::element(move |_, _| {
-                        div()
-                            .debug_selector(move || format!("plugin-remove-{index}"))
-                            .child("Remove…")
+                versions(menu)
+                    .when_some(page.clone(), |menu, page| {
+                        menu.item(
+                            PopupMenuItem::new("View on GitHub")
+                                .on_click(move |_, _, cx| cx.open_url(&page)),
+                        )
                     })
-                    .on_click(move |_, _, cx| {
-                        let (id, title, link) = remove.clone();
-                        let _ = this.update(cx, |this, cx| {
-                            this.question = Some(Question::Remove { id, title, link });
-                            cx.notify();
-                        });
-                    }),
-                )
+                    .item(
+                        PopupMenuItem::element(move |_, _| {
+                            div()
+                                .debug_selector(move || format!("plugin-remove-{index}"))
+                                .child("Remove…")
+                        })
+                        .on_click(move |_, _, cx| {
+                            let (id, title, link) = remove.clone();
+                            let _ = this.update(cx, |this, cx| {
+                                this.question = Some(Question::Remove { id, title, link });
+                                cx.notify();
+                            });
+                        }),
+                    )
             });
         let more = more.on_open_change(cx.listener(|this, open: &bool, _, cx| {
             this.menu_changed(*open, cx);
@@ -508,7 +518,32 @@ impl PluginsWindow {
     /// The open question, over everything else.
     fn question(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
+        let updating = self.busy.as_ref().is_some_and(|busy| busy.updating);
         let (heading, body, asks, yes) = match self.question.as_ref()? {
+            Question::Install {
+                title,
+                unreviewed: Some(address),
+                asks,
+                ..
+            } if updating => (
+                format!("Update {title}?"),
+                format!(
+                    "Moonframe has not reviewed the new version. Update only if you trust {address}. {}",
+                    if asks.is_empty() {
+                        "It runs only inside the app."
+                    } else {
+                        "It asks for more than drawing in the app's window:"
+                    }
+                ),
+                asks.as_slice(),
+                "Update",
+            ),
+            Question::Install { title, asks, .. } if updating => (
+                format!("Allow {title} to do this too?"),
+                "This version asks for more than the one you have:".to_owned(),
+                asks.as_slice(),
+                "Allow and Update",
+            ),
             Question::Install {
                 title,
                 unreviewed: Some(address),

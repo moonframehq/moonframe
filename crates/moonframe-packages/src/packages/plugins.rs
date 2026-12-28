@@ -28,6 +28,7 @@ mod managed;
 mod on;
 mod rivals;
 mod rules;
+mod updates;
 // keep-sorted end
 
 pub(crate) use on::{layers, named, turn};
@@ -38,8 +39,16 @@ pub use {
     managed::{Agreed, Managed, Parts, managed, package_asks, pick},
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
+    updates::{
+        Newer, Updated, Versions, any_copied, go_back, set_automatic, update, update_address,
+        update_all, versions,
+    },
 };
-pub(super) use {bundled::refresh, on::id as shipped_id};
+pub(super) use {
+    bundled::refresh,
+    on::id as shipped_id,
+    updates::{forget, installed as noted},
+};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";
@@ -57,6 +66,8 @@ const MOST: usize = 500;
 /// it reaches.
 const TITLE: usize = 40;
 const WORDS: usize = 160;
+/// The most characters of what is new in a version.
+const NEWS: usize = 300;
 
 /// Whether `text` is plain words of at most `most` characters, safe to show.
 fn fits(text: &str, most: usize) -> bool {
@@ -80,6 +91,14 @@ pub struct Listing {
     /// what the package really holds, whatever this says.
     #[serde(default)]
     pub access: Option<String>,
+    /// Its version, what is new in it, and the oldest Moonframe it works
+    /// with, as its `moonframe.toml` at that commit has them.
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub news: Option<String>,
+    #[serde(default)]
+    pub moonframe: Option<String>,
     /// The icon it brings, and its view in miniature for one that brings
     /// none, both made at the review. What this app cannot read is as good
     /// as none: a later Moonframe may have written it.
@@ -120,6 +139,9 @@ impl Listing {
             title,
             description,
             access,
+            version: None,
+            news: None,
+            moonframe: None,
             icon,
             miniature,
             bundled: Some(folder),
@@ -168,6 +190,14 @@ impl Listing {
             .is_some_and(|text| !fits(text, WORDS))
         {
             Err("`access` must be 1 to 160 plain characters")
+        } else if [&self.version, &self.moonframe]
+            .into_iter()
+            .flatten()
+            .any(|version| !super::manifest::is_version(version))
+        {
+            Err("`version` and `moonframe` must be versions such as 1.2.0")
+        } else if self.news.as_deref().is_some_and(|text| !fits(text, NEWS)) {
+            Err("`news` must be 1 to 300 plain characters")
         } else {
             Ok(())
         }
@@ -413,8 +443,10 @@ fn install_from(
             super::replaced::keep(contents, own, &writers)?;
             // Every capability was on the list the user just allowed.
             super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
-        })
-        .map(drop)
+        })?;
+        // One nobody reviewed is always asked about.
+        updates::installed(own, &id, !always);
+        Ok(())
     })
 }
 
