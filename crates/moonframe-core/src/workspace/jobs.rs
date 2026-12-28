@@ -90,9 +90,11 @@ impl Workspace {
             if plugin.is_none() && !self.roots.is_the_apps(source) {
                 return Err(ONLY_PLUGINS.to_owned());
             }
-            // What runs in the plugin's own module asks as it.
-            let came_with = |file: &Path| self.roots.job_plugin(file) == plugin;
-            if plugin.is_some() && !self.runs_only(at, came_with) {
+            // What runs in a module asks as it. One of the app's that only
+            // draws the asker says nothing for it: the user may have changed a
+            // component there, and still sees their jobs.
+            let came_with = |file: &Path| plugin.is_some() && self.roots.job_plugin(file) == plugin;
+            if (plugin.is_some() || at == from) && !self.runs_only(at, came_with) {
                 return Err(ONLY_PLUGINS.to_owned());
             }
             if plugin.is_some_and(|plugin| !plugin.grants.jobs) {

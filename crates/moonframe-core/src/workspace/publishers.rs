@@ -66,18 +66,14 @@ impl Workspace {
         Err("it is drawn too deep")
     }
 
-    /// Whether each component the module `at` loaded is the app's or one that
-    /// `came_with` it. One without a state of its own is a part of the module
+    /// Whether each component that ran in the module `at` is the app's or one
+    /// that `came_with` it, by the file it was read from then. One without a state of its own is a part of the module
     /// that uses it, and what it sends is that module's. One with a state is
     /// loaded there too.
     pub(super) fn runs_only(&self, at: &str, came_with: impl Fn(&Path) -> bool) -> bool {
-        let Some(Ok(names)) = self.slot(at).map(Slot::loaded_components) else {
-            return false;
-        };
-        let library = self.library_for(at);
-        names.iter().all(|name| {
-            let file = library.file(name);
-            file.is_some_and(|file| self.roots.is_the_apps(file) || came_with(file))
+        let module = self.slot(at).and_then(|slot| slot.module.as_ref());
+        module.is_some_and(|module| {
+            module.ran_only(|file| self.roots.is_the_apps(file) || came_with(file))
         })
     }
 }

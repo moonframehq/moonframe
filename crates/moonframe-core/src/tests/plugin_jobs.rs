@@ -232,6 +232,42 @@ fn a_plugin_s_mod_that_runs_an_agent_s_component_has_no_jobs() {
     assert!(app.refused("one").contains("only an installed plugin"));
 }
 
+/// Nor does it ask as the app, in one of the app's modules.
+#[test]
+fn an_app_s_module_that_runs_an_agent_s_component_does_not_ask_as_the_app() {
+    let row = "return component { build = function() return ui.text 'row' end }";
+    let mut app = Parts::open(JOBS, JOBS, &[]);
+    let drawn = ASKS.replace("ui.text 'here'", "use 'row' {}");
+    write(app.dir.path(), "app/main.luau", &drawn);
+    write(app.dir.path(), "app/components/row.luau", row);
+    app.ws.reload();
+    assert_eq!(app.ask(SHELL).len(), 1);
+    write(app.dir.path(), "user/components/row.luau", row);
+    app.ws.reload();
+    assert!(app.refused(SHELL).contains("only an installed plugin"));
+}
+
+/// A mod that fails to load anew goes on with the code it had, and is judged
+/// by that, whatever is in its place by now.
+#[test]
+fn a_component_that_still_runs_counts_after_its_file_is_gone() {
+    let row = "return component { build = function() return ui.text 'row' end }";
+    let mut app = Parts::open(JOBS, JOBS, &[("components/row.luau", row)]);
+    let drawn = ASKS.replace("ui.text 'here'", "use 'row' {}");
+    write(app.dir.path(), "one/mods/one/main.luau", &drawn);
+    write(app.dir.path(), "one/components/row.luau", row);
+    app.ws.reload();
+    app.refused("one");
+    fs::remove_file(app.dir.path().join("user/components/row.luau")).unwrap();
+    write(app.dir.path(), "one/mods/one/main.luau", "return nonsense(");
+    app.ws.reload();
+    assert!(app.ws.slot("one").unwrap().error().is_some());
+    app.refused("one");
+    write(app.dir.path(), "one/mods/one/main.luau", &drawn);
+    app.ws.reload();
+    assert_eq!(app.ask("one"), [app.asked("one")]);
+}
+
 /// Shown by the app itself, a mod's copy asks as the mod.
 #[test]
 fn a_plugin_s_mod_the_app_shows_has_them() {

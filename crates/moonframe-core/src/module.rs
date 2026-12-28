@@ -4,6 +4,7 @@
 // keep-sorted start
 pub(crate) mod agent_tools;
 pub(crate) mod agents;
+mod components;
 mod confine;
 pub(crate) mod guard;
 mod kept;
@@ -404,14 +405,6 @@ pub(crate) struct Module {
 }
 
 impl Module {
-    pub(crate) fn has_loaded_component(&self, name: &str) -> Result<bool, Error> {
-        crate::component::has_loaded(&self.lua, name)
-    }
-
-    pub(crate) fn loaded_components(&self) -> Result<Vec<String>, Error> {
-        crate::component::loaded_names(&self.lua)
-    }
-
     /// Runs `source` and its `init`. `previous` is the state the module had
     /// before a reload, so an edit does not lose what the user was doing,
     /// or, when `restored`, what an earlier run saved.

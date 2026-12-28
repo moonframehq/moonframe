@@ -192,8 +192,9 @@ return component {
 	when = "Simple's Schedules page only.",
 	props = {},
 	example = {},
-	-- Only what it draws, and the provider, tell it anything.
-	guarded = true,
+	-- Only the provider tells it anything, not even the page it is on: a
+	-- component someone changed may be drawn there.
+	guarded = "alone",
 	styles = {
 		[".plugin-job-detail"] = { background = "list-hover", padding = 14, radius = 10, gap = 10 },
 		[".plugin-job"] = { padding = 10, gap = 12, radius = 8 },
