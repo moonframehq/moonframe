@@ -2,6 +2,7 @@
 //! lock, as Sheprd's own Settings > MCP makes them.
 
 use {
+    crate::own_app,
     herdr_mcp::gateway::{Auth, Config, PRESETS, Record, Server, valid_name},
     serde_json::Value,
 };
@@ -14,14 +15,25 @@ pub(crate) enum Removed {
     SignedIn,
 }
 
-/// `add`: a preset's id, or `{ name?, url }` / `{ name?, command, args? }`.
-pub(crate) fn add(config: &Config, add: &Value) -> Result<(), String> {
+/// `add`: a preset's id, `{ service, client_id }` for one that needs an app of
+/// the user's own, or `{ name?, url }` / `{ name?, command, args? }`. Answers
+/// with the name it got.
+pub(crate) fn add(config: &Config, add: &Value) -> Result<String, String> {
     let server = match add {
-        Value::String(id) => PRESETS
-            .iter()
-            .find(|preset| preset.id == id)
-            .ok_or(format!("no preset `{id}`"))?
-            .to_server(),
+        Value::String(id) => match own_app::find(id) {
+            Some(service) => return Err(service.needs_client()),
+            None => PRESETS
+                .iter()
+                .find(|preset| preset.id == id)
+                .ok_or(format!("no preset `{id}`"))?
+                .to_server(),
+        },
+        Value::Object(fields) if fields.contains_key("service") => {
+            let text = |key: &str| fields.get(key).and_then(Value::as_str).unwrap_or_default();
+            own_app::find(text("service"))
+                .ok_or("no such service")?
+                .to_server(text("client_id"))?
+        },
         Value::Object(fields) => by_hand(fields)?,
         _ => return Err("`add` takes a preset's id or { url } or { command, args }".to_owned()),
     };
@@ -57,7 +69,12 @@ fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
                     let header = text("header").ok_or("name the header the key goes in")?;
                     server.header = Some(header.to_owned());
                 },
-                Auth::Oauth => server.client_id = text("client_id").map(str::to_owned),
+                Auth::Oauth => {
+                    server.client_id = text("client_id").map(str::to_owned);
+                    if let (None, Some(service)) = (&server.client_id, own_app::of(&server)) {
+                        return Err(service.needs_client());
+                    }
+                },
                 _ => {},
             }
         },
@@ -134,8 +151,9 @@ pub(crate) fn suggested_name(server: &Server) -> String {
     }
 }
 
-/// Adds `server`, its name made unique (`linear-2`) when one has it.
-pub(crate) fn put_new(config: &Config, mut server: Server) -> Result<(), String> {
+/// Adds `server`, its name made unique (`linear-2`) when one has it, and
+/// answers with that name.
+pub(crate) fn put_new(config: &Config, mut server: Server) -> Result<String, String> {
     server.enabled = true;
     config
         .edit(|settings| {
@@ -148,7 +166,9 @@ pub(crate) fn put_new(config: &Config, mut server: Server) -> Result<(), String>
             if !valid_name(&server.name) {
                 return Err(herdr_mcp::gateway::Error::Invalid);
             }
-            settings.put(None, Record::new(server))
+            let name = server.name.clone();
+            settings.put(None, Record::new(server))?;
+            Ok(name)
         })
         .map_err(|error| error.to_string())
 }

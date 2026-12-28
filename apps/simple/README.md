@@ -360,7 +360,8 @@ whose agent is signed out offers the same sign-in over its message box.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
-  server by its address or command.
+  server by its address or command. X takes an app of your own: its row says how to
+  make one, and signs in with its client ID, for all X lets an app do.
   The first three and what Add shows are Simple's own (`mods/settings-general`,
   `mods/settings-environment`, `mods/settings-chats`,
   `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.

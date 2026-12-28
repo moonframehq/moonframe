@@ -92,7 +92,7 @@ fn a_preset_is_added_ready_and_marked_added() {
     let view = harness.send("shell", json!({ "add": "playwright", "id": 1 }));
     assert_eq!(
         harness.answer(),
-        json!({ "reply": 1, "action": "add", "ok": true })
+        json!({ "reply": 1, "action": "add", "ok": true, "name": "playwright" })
     );
     let row = server(&view, "playwright");
     assert_eq!(
@@ -625,4 +625,42 @@ fn a_new_chat_begins_with_what_was_picked_for_it() {
     assert!(gets(&harness, "window-1", "notes"));
     let evil = [("notes".to_owned(), false)].into();
     assert!(crate::chats::begin(&config, &mods, "../window-1", &evil).is_err());
+}
+
+#[test]
+fn x_is_added_with_the_users_own_app_and_asks_for_every_scope() {
+    let mut harness = Harness::new();
+    let x = |view: &Value| {
+        let presets = view["presets"].as_array().unwrap();
+        presets.iter().find(|p| p["id"] == "x").unwrap().clone()
+    };
+    for add in [
+        json!("x"),
+        json!({ "service": "x", "client_id": " " }),
+        json!({ "url": "https://api.x.com/mcp" }),
+        json!({ "url": "https://api.x.com/mcp?read_only=true" }),
+    ] {
+        let view = harness.send("shell", json!({ "add": add, "id": 1 }));
+        let answer = harness.answer();
+        assert_eq!(answer["ok"], false);
+        assert!(answer["error"].as_str().unwrap().contains("client ID"));
+        assert_eq!(view["servers"], json!([]));
+        assert_eq!(x(&view)["added"], false);
+    }
+    let view = harness.send(
+        "shell",
+        json!({ "add": { "service": "x", "client_id": " my-app " }, "id": 2 }),
+    );
+    let answer = harness.answer();
+    assert_eq!(
+        (&answer["ok"], &answer["name"]),
+        (&json!(true), &json!("x"))
+    );
+    assert_eq!(x(&view)["added"], true);
+    assert_eq!(server(&view, "x")["preset"], "x");
+    let settings = harness.provider.config.as_ref().unwrap().read().unwrap();
+    let saved = &settings.find("x").unwrap().server;
+    assert_eq!(saved.client_id.as_deref(), Some("my-app"));
+    // No scope and no `read_only`: Sheprd asks for all the server advertises.
+    assert_eq!(saved.url.as_deref(), Some("https://api.x.com/mcp"));
 }

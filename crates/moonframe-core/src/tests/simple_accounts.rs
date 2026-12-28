@@ -507,3 +507,47 @@ fn a_package_cannot_take_a_settings_page() {
     assert!(ws.slot("settings-mine").is_none());
     assert!(ws.shipped_module("settings-connections"));
 }
+
+/// The page adds it, then signs in to it by the name it got.
+#[test]
+fn a_service_with_an_app_of_the_users_own_is_added_then_signed_in_to() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let app = Data::map([
+        ("console", "https://console.x.com".into()),
+        ("kind", "Native App".into()),
+        ("callback", "http://127.0.0.1:17823/callback".into()),
+    ]);
+    let x = Data::map([
+        ("id", "x".into()),
+        ("name", "X".into()),
+        ("kind", "http".into()),
+        ("target", "https://api.x.com/mcp".into()),
+        ("added", false.into()),
+        ("own_app", app),
+    ]);
+    let mcp = Data::map([("available", true.into()), ("presets", Data::List(vec![x]))]);
+    ws.set_host("mcp", mcp);
+    assert!(!listed(&ws).contains("17823"));
+    ws.send(PAGE, PAGE, Data::map([("service", "x".into())]));
+    let view = listed(&ws);
+    assert!(view.contains("17823") && view.contains("Native App"));
+    let form = format!("{PAGE}/own-app#x");
+    ws.take_outbox();
+    ws.send(&form, &form, "connect".into());
+    assert!(ws.take_outbox().is_empty(), "there is no client ID yet");
+    let typed = Data::map([("msg", "client".into()), ("value", " my-app ".into())]);
+    ws.send(&form, &form, typed);
+    ws.send(&form, &form, "connect".into());
+    let out = ws.take_outbox();
+    let add = Data::map([("service", "x".into()), ("client_id", "my-app".into())]);
+    assert_eq!(out.first().unwrap().2.get("add"), Some(&add));
+    let added = Data::map([
+        ("reply", "connect".into()),
+        ("ok", true.into()),
+        ("name", "x-2".into()),
+    ]);
+    ws.send("provider:mcp", PAGE, added);
+    let out = ws.take_outbox();
+    assert_eq!(out.first().unwrap().2.get("sign_in"), Some(&"x-2".into()));
+    healthy(&ws);
+}

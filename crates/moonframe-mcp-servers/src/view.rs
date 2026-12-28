@@ -9,8 +9,10 @@
 //!   `sign_in` (Sheprd needs a sign-in or token), `approval` (Sheprd has not
 //!   approved it yet) or `unknown` (it needs a sign-in, and Sheprd is not
 //!   here to say whether it has one).
-//! - `presets`: `{ id, name, kind, target, added, needs? }`, `needs` naming
-//!   a program missing here (`npx`).
+//! - `presets`: `{ id, name, kind, target, added, needs?, icon?, about?,
+//!   own_app? }`, `needs` naming a program missing here (`npx`), and
+//!   `own_app = { console, kind, callback }` saying where the user makes the
+//!   app whose client ID it takes, of which kind, and the address to register.
 //! - `imports`, once a view looked: `{ id, name, kind, target, source }`
 //!   found in Claude's or Codex's settings and not added yet; both may have
 //!   one of the same name. The `id` is another once anything of
@@ -20,7 +22,7 @@
 //!   new one does: those whose `new_chats` is not false.
 
 use {
-    crate::{chats, sheprd::Status},
+    crate::{chats, own_app, sheprd::Status},
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
     std::{
@@ -79,6 +81,8 @@ pub(crate) fn view(
             }
             if let Some(preset) = PRESETS.iter().find(|preset| preset.matches_server(server)) {
                 row["preset"] = preset.id.into();
+            } else if let Some(service) = own_app::of(server) {
+                row["preset"] = service.id.into();
             }
             row
         })
@@ -88,7 +92,7 @@ pub(crate) fn view(
         .filter(|record| settings.trusted(record) && record.server.enabled)
         .count();
     let npx = herdr_mcp::gateway::command_available("npx");
-    let presets: Vec<Value> = PRESETS
+    let mut presets: Vec<Value> = PRESETS
         .iter()
         .map(|preset| {
             let mut row = json!({
@@ -104,6 +108,13 @@ pub(crate) fn view(
             row
         })
         .collect();
+    presets.extend(own_app::SERVICES.iter().map(|service| {
+        let added = records
+            .iter()
+            .filter_map(|record| own_app::of(&record.server))
+            .any(|had| had.id == service.id);
+        service.row(added)
+    }));
     let mut view = json!({
         "available": true,
         "sheprd": sheprd,

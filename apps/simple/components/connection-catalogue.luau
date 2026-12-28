@@ -4,6 +4,7 @@
 
 local account_row = use "account-row"
 local mcp_add = use "mcp-add"
+local own_app = use "own-app"
 local search_field = use "search-field"
 local sign_in = use "sign-in"
 
@@ -11,7 +12,7 @@ type Props = { accounts: any?, mcp: any? }
 
 type State = {
 	query: string,
-	-- The service whose sign-in is open.
+	-- The service whose sign-in is open, or the preset whose setup is.
 	service: string?,
 	busy: boolean,
 	problem: string?,
@@ -113,6 +114,18 @@ return component {
 		elseif msg.reply == "change" then
 			state.busy = false
 			state.problem = if msg.ok then nil else msg.error or "That did not work."
+		elseif msg.connect then
+			-- A preset with an app of the user's own: added, then signed in to.
+			state.busy = true
+			state.problem = nil
+			state.agent_problem = nil
+			return state, { { to = "provider:mcp", msg = { add = { service = msg.connect, client_id = msg.client_id }, id = "connect" } } }
+		elseif msg.reply == "connect" and msg.ok and msg.name then
+			state.service = nil
+			return state, { { to = "provider:mcp", msg = { sign_in = msg.name, id = "change" } } }
+		elseif msg.reply == "connect" then
+			state.busy = false
+			state.problem = msg.error or "That did not work."
 		elseif msg.agent_problem ~= nil then
 			state.agent_problem = msg.agent_problem or nil
 		else
@@ -154,7 +167,21 @@ return component {
 			end
 		end
 		for _, preset in mcp.presets or {} do
-			if not preset.added and matches(state, preset.name, preset.target) then
+			if preset.added or not matches(state, preset.name, preset.target, preset.about) then
+				continue
+			end
+			if preset.own_app then
+				local open = state.service == preset.id
+				table.insert(services, account_row {
+					name = preset.name,
+					icon = preset.icon,
+					about = preset.about,
+					auth = { status = "signed_out" },
+					open = open,
+					msg = { service = preset.id },
+					open and own_app { id = preset.id, service = preset.id, name = preset.name, app = preset.own_app, busy = state.busy },
+				})
+			else
 				local about = if preset.needs then `Needs {preset.needs}` else preset.target
 				table.insert(services, server(preset, state, about, if preset.kind == "http" then "globe" else "terminal", { add = preset.id }))
 			end

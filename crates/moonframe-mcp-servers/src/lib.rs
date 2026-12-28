@@ -14,9 +14,10 @@
 //! Messages (only from mods in provider.toml's `[settings] managers`), each
 //! answered `{ reply = id, action, ok, error? }` when it carries an `id`:
 //! - `{ add = "<preset id>" }`, or `{ add = { name?, url } }`, `{ add = {
-//!   name?, command, args? } }`; one with a `url` may say how it signs in,
-//!   `auth = "none" | "oauth" | "bearer" | "header"`, with `header` or
-//!   `client_id`; `{ import = "<name>", source? }` adds one `imports`
+//!   name?, command, args? } }`, or `{ add = { service, client_id } }` for a
+//!   preset with `own_app`, all answered with the `name` it got; one with a
+//!   `url` may say how it signs in, `auth = "none" | "oauth" | "bearer" |
+//!   "header"`, with `header` or `client_id`; `{ import = "<name>", source? }` adds one `imports`
 //!   lists, the first of that name unless `source` says whose.
 //! - `{ enable = "<name>" }`, `{ disable = "<name>" }`, `{ remove = "<name>" }`.
 //! - `{ switch = "<name>", chat = "window-3", on = false }`: for that chat
@@ -34,6 +35,7 @@
 mod chats;
 mod connected;
 mod edit;
+mod own_app;
 mod sheprd;
 #[cfg(test)]
 mod tests;
@@ -125,7 +127,8 @@ impl Provider {
         });
     }
 
-    fn act(&mut self, action: &str, message: &Value) -> Result<(), String> {
+    /// Answers with the name of a server it added.
+    fn act(&mut self, action: &str, message: &Value) -> Result<Option<String>, String> {
         let config = self
             .config
             .as_ref()
@@ -138,7 +141,10 @@ impl Provider {
         };
         let mods =
             || (self.mods.as_deref()).ok_or("this app has no folder of the user's for chats");
-        match action {
+        let done = match action {
+            "add" => {
+                return edit::add(config, message.get("add").unwrap_or(&Value::Null)).map(Some);
+            },
             "forget" => chats::forget(config, mods()?, name()?),
             "switch" => {
                 let chat = message.get("chat").and_then(Value::as_str);
@@ -148,7 +154,6 @@ impl Provider {
                 };
                 chats::switch(config, mods()?, chat, name()?, on)
             },
-            "add" => edit::add(config, message.get("add").unwrap_or(&Value::Null)),
             "import" => {
                 let name = name()?;
                 let source = message.get("source").and_then(Value::as_str);
@@ -163,7 +168,7 @@ impl Provider {
                     })
                     .map(|(_, server)| server.clone())
                     .ok_or(format!("no server `{name}` to import"))?;
-                edit::put_new(config, found)
+                return edit::put_new(config, found).map(Some);
             },
             "enable" | "disable" => edit::enable(config, name()?, action == "enable"),
             "remove" => match edit::remove(config, name()?)? {
@@ -173,7 +178,8 @@ impl Provider {
             "sign_in" => self.with_sheprd("sign-in", name()?),
             "sign_out" => self.with_sheprd("sign-out", name()?),
             _ => Err(format!("unknown action `{action}`")),
-        }
+        };
+        done.map(|()| None)
     }
 
     /// Hands `operation` on server `name` to Sheprd, which shows it in its
@@ -264,8 +270,10 @@ impl Native for Provider {
         self.publish(host);
         if let Some(id) = message.get("id").filter(|id| !id.is_null()) {
             let mut answer = json!({ "reply": id, "action": action, "ok": result.is_ok() });
-            if let Err(error) = result {
-                answer["error"] = error.into();
+            match result {
+                Ok(Some(name)) => answer["name"] = name.into(),
+                Ok(None) => {},
+                Err(error) => answer["error"] = error.into(),
             }
             if let Ok(data) = from_json(&answer) {
                 host.send(from, data);
