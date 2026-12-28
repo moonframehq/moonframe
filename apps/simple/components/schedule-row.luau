@@ -20,12 +20,16 @@ type Props = {
 local STATES: { [string]: string } = { paused = "Paused", expired = "Ended", disarmed = "Done", attention = "Needs attention" }
 
 -- What a run came to, in a few words, and the color of its dot.
-local function outcome(item: any, chat: string?): (string, string, string?)
+local function outcome(item: any, kind: string, chat: string?): (string, string, string?)
 	local run, sent = item.run, item.deliveries[1]
 	if run.state == "failed" then return "Could not check", "danger", nil end
 	if not sent then return "Nothing new", "muted-foreground", nil end
 	local s = sent.state
-	if s == "completed" then return if chat then `Woke “{chat}”` else "Told you", "success", nil end
+	if s == "completed" then
+		local where = if chat then `“{chat}”` else "a chat that is gone"
+		-- Only a wake runs the chat's agent.
+		return if kind == "notify" then "Told you" elseif kind == "wake_conversation" then `Woke {where}` else `Posted in {where}`, "success", nil
+	end
 	if s == "pending" then return "Waits for the chat", "accent", sent.reason end
 	if s == "claimed" or s == "accepted" or s == "authorized" or s == "started" then return "At work", "accent", nil end
 	if s == "canceled" then return "Not sent", "muted-foreground", sent.reason end
@@ -37,7 +41,7 @@ end
 local function history(parts: any, props: Props): Element
 	local rows: { any } = {}
 	for _, item in props.runs or {} do
-		local text, tone, why = outcome(item, props.chat)
+		local text, tone, why = outcome(item, props.job.plan.delivery.kind, props.chat)
 		table.insert(rows, ui.row {
 			shrink = false, align = "center", style = { gap = 12, padding = { 5, 0 } },
 			ui.row { width = 7, height = 7, shrink = false, style = { background = tone, radius = 99 } },
@@ -157,7 +161,7 @@ return component {
 		if active and j.last then
 			state = if parts.day(j.last, props.days) == "Today" then "Last run today" else `Last run {j.last.date}`
 		elseif active then
-			state = "Not run yet"
+			state = ""
 		end
 		return ui.column {
 			key = `schedule-{j.job_id}`, shrink = false, style = { gap = 0 },
@@ -171,7 +175,7 @@ return component {
 					ui.text { j.title, weight = "medium", truncate = true },
 					ui.text { about, size = "small", tone = "muted", truncate = true },
 				},
-				ui.text { state, size = "small", tone = if j.state == "attention" then "warning" else "muted" },
+				state ~= "" and ui.text { state, size = "small", tone = if j.state == "attention" then "warning" else "muted" },
 				ui.icon { name = if props.open then "chevron-up" else "chevron-down", size = 14, tone = "muted" },
 			},
 			props.open and detail(parts, props),

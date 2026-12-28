@@ -72,14 +72,19 @@ where
         until = until.min(expires.timestamp() + 1);
     }
     let every = job["plan"]["trigger"]["seconds"].as_i64();
-    if every.is_some_and(|seconds| seconds < OFTEN) {
+    if let Some(seconds) = every.filter(|seconds| (1..OFTEN).contains(seconds)) {
         let from = first.with_timezone(&zone).date_naive();
         return from
             .iter_days()
             .take(WEEK as usize)
             .take_while(|day| {
+                // The day's first run, which may come after the last there is.
                 let start = zone.from_local_datetime(&day.and_time(NaiveTime::MIN));
-                start.earliest().is_some_and(|at| at.timestamp() < until)
+                start.earliest().is_some_and(|start| {
+                    let before = (start.timestamp() - first.timestamp()).max(0);
+                    let runs = (before + seconds - 1) / seconds;
+                    first.timestamp() + runs * seconds < until
+                })
             })
             .map(|day| json!({"day":day.format("%Y-%m-%d").to_string(),"often":true}))
             .collect();
@@ -109,8 +114,7 @@ impl Worker {
                 job["cwd"] = json!(chat.as_deref().and_then(|id| Some(&state.chat(id)?.cwd)));
                 job["chat"] = json!(chat);
             }
-            let last = rpc.call("schedule_runs", json!({"job_id":id,"limit":1}))?;
-            job["last"] = local(&last["items"][0]["run"]["finished_at"]);
+            job["last"] = local(&job["last_at"]);
             job["next"] = local(&job["next_at"]);
             job["ends"] = local(&job["expires_at"]);
             job["week"] = json!(week(job, &now));
@@ -207,6 +211,16 @@ mod tests {
         assert!(runs.iter().all(|r| r["often"] == true));
         often["expires_at"] = json!("2026-12-28T20:00:00Z");
         assert_eq!(week(&often, &now).len(), 2);
+
+        // One that ends after midnight, before it would run again.
+        let mut last = job(
+            "2026-12-28T07:00:00Z",
+            json!({"kind":"every","seconds":6 * 3600}),
+        );
+        last["expires_at"] = json!("2026-12-28T08:30:00Z");
+        assert_eq!(week(&last, &now).len(), 1);
+        last["expires_at"] = json!("2026-12-28T13:00:00Z");
+        assert_eq!(week(&last, &now).len(), 2);
         Ok(())
     }
 }

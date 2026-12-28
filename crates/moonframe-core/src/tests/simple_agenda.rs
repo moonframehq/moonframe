@@ -152,3 +152,31 @@ fn a_scheduler_that_is_down_is_not_asked_again_and_again() {
     }
     assert!(asked(&mut ws).is_empty());
 }
+
+#[test]
+fn history_says_an_agent_ran_only_where_one_did() {
+    let (_dir, mut ws) = open();
+    tell(&mut ws, "{ open = 'a' }");
+    let told = |ws: &mut Workspace, delivery: &str| {
+        let kind = JOBS.replacen("{ kind = \"notify\", when = \"success\" }", delivery, 1);
+        let due =
+            "{ day = '2026-12-27', date = 'Dec 27', weekday = 'Sun', time = '3:00', half = 'PM' }";
+        let runs = format!(
+            "enabled = true, detail = {{ job = {{ job_id = 'a' }} }}, runs = {{ {{ run = {{ state = 'unchanged', due = {due} }}, deliveries = {{ {{ state = 'completed' }} }} }} }},"
+        );
+        tell(ws, &kind.replacen("enabled = true,", &runs, 1));
+        drawn(ws)
+    };
+    let page = told(&mut ws, "{ kind = 'notify', when = 'success' }");
+    assert!(page.contains("Told you"), "{page}");
+    let page = told(&mut ws, "{ kind = 'chat', target = 'b', when = 'success' }");
+    assert!(
+        page.contains("Posted in") && !page.contains("Woke"),
+        "{page}"
+    );
+    let page = told(
+        &mut ws,
+        "{ kind = 'wake_conversation', target = 'b', when = 'success', instruction = 'Look.', expires_in = '30d', limits = { turns = 1, wall_seconds = 300 } }",
+    );
+    assert!(page.contains("Woke"), "{page}");
+}
