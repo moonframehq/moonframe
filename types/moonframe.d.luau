@@ -2972,9 +2972,9 @@ export type BrowserProps = {
 	-- For a web page: the name its cookies and storage are kept under for
 	-- the mod, apart from the sign-ins the app's other pages share: a page
 	-- for an agent, or a second account. It starts signed out. Kept across
-	-- launches on macOS, but for sign-ins a site ends with the session;
-	-- on Windows it lasts while the page is open. Another name is another
-	-- page.
+	-- launches on macOS 14 and later, but for sign-ins a site ends with the
+	-- session; on older macOS and on Windows it lasts while the page is
+	-- open. Another name is another page.
 	profile: string?,
 	-- The page's zoom factor, 0.25 to 5.
 	zoom: number?,

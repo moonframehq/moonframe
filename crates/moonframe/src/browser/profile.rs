@@ -3,10 +3,10 @@
 //! works has one, so it is signed in to nothing the person did not sign in to
 //! there.
 //!
-//! What a profile keeps stays across launches on macOS, but for the cookies a
-//! site ends with the session, which only the shared pages keep
-//! (`kept_cookies`). Elsewhere, and in an app that keeps nothing, it lasts
-//! while the page is open.
+//! What a profile keeps stays across launches on macOS 14 and later, but for
+//! the cookies a site ends with the session, which only the shared pages keep
+//! (`kept_cookies`). Elsewhere, on older macOS, and in an app that keeps
+//! nothing, it lasts while the page is open.
 
 use {
     moonframe_core::Browser,
@@ -31,7 +31,7 @@ pub(crate) enum Store {
     /// The app's other pages' too.
     #[default]
     Shared,
-    /// Kept under this identifier.
+    /// Kept under this identifier; as [`Self::Fleeting`] before macOS 14.
     Own([u8; 16]),
     /// Kept while the page is open.
     Fleeting,
