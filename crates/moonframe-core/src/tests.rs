@@ -136,6 +136,7 @@ mod simple_examples;
 mod simple_folders;
 mod simple_general;
 mod simple_header;
+mod simple_helpers;
 mod simple_history;
 mod simple_learn;
 mod simple_palette;

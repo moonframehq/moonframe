@@ -24,7 +24,11 @@ type Job = Box<dyn FnOnce(&mut App) + Send>;
 /// Where a provider's calls reach the app's main windows: empty until the
 /// app runs them. Each app has its own, made with its launch.
 #[derive(Clone, Default)]
-pub(crate) struct Windows(Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<Job>>>>);
+pub(crate) struct Windows {
+    jobs: Arc<Mutex<Option<futures::channel::mpsc::UnboundedSender<Job>>>>,
+    #[cfg(feature = "chat")]
+    pub(crate) helpers: moonframe_chat::helpers::Bridge,
+}
 
 /// The window that took an act, for the read after it.
 pub(crate) type Chosen = WindowId;
@@ -54,7 +58,7 @@ impl Windows {
     /// Runs the jobs providers send, from now on.
     pub(super) fn serve(&self, cx: &mut App) {
         let (jobs, mut waiting) = futures::channel::mpsc::unbounded::<Job>();
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(jobs);
+        *self.jobs.lock().unwrap_or_else(PoisonError::into_inner) = Some(jobs);
         cx.spawn(async move |cx| {
             while let Some(job) = waiting.next().await {
                 cx.update(job);
@@ -104,7 +108,7 @@ impl Windows {
             };
             let _ = answer.send(result);
         });
-        self.0
+        self.jobs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
