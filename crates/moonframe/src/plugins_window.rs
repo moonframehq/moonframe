@@ -35,6 +35,7 @@ use {
 // keep-sorted start
 mod page;
 mod rivals;
+mod source;
 mod space;
 mod tile;
 mod view;
