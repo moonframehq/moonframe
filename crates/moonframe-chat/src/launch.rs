@@ -23,8 +23,8 @@ impl Chat {
     }
 }
 
-/// `cwd` when no link is in it, for a chat of the history: its agent ran
-/// before, and may have put a link to another folder in its place.
+/// `cwd` when no link is in it, for a chat from before its folder was kept:
+/// its agent ran, and may have put a link to another in its place.
 fn unlinked(cwd: &Path) -> Option<PathBuf> {
     cwd.canonicalize().ok().filter(|real| real == cwd)
 }
