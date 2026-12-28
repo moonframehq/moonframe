@@ -12,7 +12,7 @@ use {
         Act, Added, Connection, Fact, Question, Reader, Service, State, Who, shared,
     },
     moonframe_core::{Data, agent_mod},
-    moonframe_packages::paths,
+    moonframe_packages::{paths, space::used},
     moonframe_providers::{
         Handle, Native,
         mcp::socket::{self, Listening},
@@ -297,6 +297,13 @@ impl Service for Mail {
             Act::Disconnect => self.0.allow(false, true),
             Act::Turn(_) => Err("msgvault has no switch".to_owned()),
         }
+    }
+
+    /// The archive itself, and what each chat searched for.
+    fn disk(&self, _id: &str) -> Option<u64> {
+        let archive = self.0.folders();
+        let all = archive.iter().map(|folder| used(folder)).sum::<u64>();
+        Some(all + used(&kept_file()))
     }
 }
 

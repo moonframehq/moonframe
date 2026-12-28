@@ -19,6 +19,11 @@ pub trait Service: Send + Sync + 'static {
     fn importable(&self) -> bool {
         false
     }
+    /// How much of this computer's disk the connection `id` takes, in bytes;
+    /// nothing if that can't be told. It may walk many files.
+    fn disk(&self, _id: &str) -> Option<u64> {
+        None
+    }
 }
 
 /// What one service has, or why that is not known.
@@ -176,6 +181,12 @@ impl Connections {
         self.service(service)
             .ok_or_else(|| "this connection is not here any more".to_owned())?
             .act(id, act)
+    }
+
+    /// How much disk space the connection `id` of `service` takes, in bytes,
+    /// if it can tell; waits for it.
+    pub fn disk(&self, service: &str, id: &str) -> Option<u64> {
+        self.service(service)?.disk(id)
     }
 
     /// A service says so when what [`Self::list`] gives would differ.
