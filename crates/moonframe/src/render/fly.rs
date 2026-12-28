@@ -55,6 +55,8 @@ struct Known {
     held: Option<Held>,
     /// Waits to say it has landed; dropped, and so unsaid, if it moves on.
     landing: Option<Task<()>>,
+    /// Lifted before it had landed, which it says once let go and down.
+    owes: bool,
 }
 
 /// A drag that has it.
@@ -223,6 +225,7 @@ impl Flier {
                         .landed
                         .take()
                         .map(|(sender, msg)| land(sender, msg, wait, window, cx)),
+                    owes: false,
                 });
                 return None;
             };
@@ -254,7 +257,8 @@ impl Flier {
                             .then(|| it.clip.union(&clip)),
                     });
             }
-            if moved {
+            if moved || (let_go && it.owes) {
+                it.owes = false;
                 it.landing = self
                     .landed
                     .take()
@@ -270,6 +274,7 @@ impl Flier {
                 };
                 it.held = Some(Held { lifted_at, from });
                 it.flight = None;
+                it.owes |= it.landing.take().is_some_and(|landing| !landing.is_ready());
                 it.at = from + window.mouse_position() - lifted_at;
                 it.clip = confined::area(window);
                 return Some(Away::Held(it.at - here));

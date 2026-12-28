@@ -53,6 +53,7 @@ impl Budget {
                     && s.ends.is_none()
                     && s.measure.is_none()
                     && s.scroll_to.is_none()
+                    && s.fly.is_none()
                     && !s.frame.follow
                     && s.frame.scroll == Scroll::No
                     && s.frame.float.is_none()

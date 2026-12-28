@@ -191,6 +191,52 @@ fn a_card_let_go_over_nothing_goes_back(cx: &mut TestAppContext) {
     }
 }
 
+/// Taken along before it was down, it has not landed: it says so once let go
+/// and in its place.
+#[gpui_kit::test]
+fn a_card_under_the_pointer_has_not_landed(cx: &mut TestAppContext) {
+    const CARD: &str = r#"
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		if msg == "landed" then logged(state, "landed") end
+	end,
+	styles = { [".card"] = { transition = "1s linear" } },
+	view = function(state)
+		return shell(state, ui.row { class = "card", fly = "a", landed = "landed", carry = "a", width = 80, height = 40 })
+	end,
+}
+"#;
+    let mut window = open(cx, CARD);
+    window.settle();
+    let from = window.bounds("card").center();
+    let below = from + point(px(30.), px(300.));
+    let wait = std::time::Duration::from_millis(1100);
+    lift(&mut window, from, below);
+    window.cx.executor().advance_clock(wait);
+    window.settle();
+    assert_eq!(window.log(), "");
+    window
+        .cx
+        .simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+    window.settle();
+    assert_eq!(window.log(), "");
+    window.cx.executor().advance_clock(wait);
+    window.settle();
+    assert_eq!(window.log(), "|landed");
+    // Said once: a later drag that ends where it began is no landing.
+    std::thread::sleep(wait);
+    window.settle();
+    lift(&mut window, from, below);
+    window
+        .cx
+        .simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+    window.settle();
+    window.cx.executor().advance_clock(wait);
+    window.settle();
+    assert_eq!(window.log(), "|landed");
+}
+
 fn near(one: Bounds<Pixels>, other: Bounds<Pixels>) -> bool {
     let apart = one.origin - other.origin;
     apart.x.abs() < px(8.) && apart.y.abs() < px(8.)
