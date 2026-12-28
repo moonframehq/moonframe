@@ -562,7 +562,12 @@ impl Workspace {
 
     /// Whether the mods `a` and `b` are of one package, or one app folder.
     pub(super) fn come_together(&self, a: &str, b: &str) -> bool {
-        let source = |name| self.slot(name).and_then(Slot::source);
+        // An instance that is gone says its last words (a component's `leave`)
+        // as the mod it was one of.
+        let source = |name: &str| {
+            let of = name.split_once('#').map_or(name, |(of, _)| of);
+            (self.slot(name).or_else(|| self.slot(of))).and_then(Slot::source)
+        };
         let (Some(a), Some(b)) = (source(a), source(b)) else {
             return false;
         };

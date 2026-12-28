@@ -168,6 +168,21 @@ fn one_beside_every_chat_or_in_the_status_line_moves_nobody() {
 }
 
 #[test]
+fn back_returns_to_a_new_chat_in_the_worktree_picked_for_it() {
+    let (_dir, desk, mut ws) = simple("home");
+    send(&mut ws, json!({ "worktree": "/made/fix" }));
+    let folder = |ws: &Workspace| {
+        let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+        state.get("folder")?.get("path").cloned()
+    };
+    assert_eq!(folder(&ws), Some("/made/fix".into()));
+    turn_on(&mut ws, &desk);
+    assert_eq!(folder(&ws), None);
+    send(&mut ws, json!({ "shown_note": "back" }));
+    assert_eq!(folder(&ws), Some("/made/fix".into()));
+}
+
+#[test]
 fn it_shows_over_a_home_of_the_users_own() {
     let (dir, desk, mut ws) = simple("home");
     let user = dir.path().join("user");

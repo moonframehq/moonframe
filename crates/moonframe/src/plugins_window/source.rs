@@ -1,7 +1,7 @@
 //! Where a plugin comes from, beside its name: the repository, or `core` for
 //! one that ships with the app.
 
-use super::*;
+use {super::*, crate::packages::repositories::repository_of};
 
 /// What a plugin that ships with the app comes from.
 const CORE: &str = "core";
@@ -15,6 +15,8 @@ pub(super) fn named(id: &str, needed: bool) -> Option<&str> {
     if id.starts_with("local/") {
         return None;
     }
+    // One of a repository the user added is from that.
+    let id = repository_of(id).unwrap_or(id);
     Some(id.strip_prefix("github.com/").unwrap_or(id))
 }
 
@@ -48,6 +50,7 @@ impl PluginsWindow {
             );
         }
         let words = words.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx));
+        let id = repository_of(id).unwrap_or(id);
         if !id.starts_with("github.com/") {
             return Some(words.into_any_element());
         }
@@ -73,6 +76,10 @@ mod tests {
         assert_eq!(
             named("gitlab.com/ann/clock", false),
             Some("gitlab.com/ann/clock")
+        );
+        assert_eq!(
+            named("repository/github.com/acme/plugins/clock", false),
+            Some("acme/plugins")
         );
         assert_eq!(named("local/mine", false), None);
         // What the app requires is its own, wherever it is.

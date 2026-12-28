@@ -367,7 +367,7 @@ fn copy_plugin(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn title_case(name: &str) -> String {
+pub(in super::super) fn title_case(name: &str) -> String {
     name.split(['-', '_'])
         .filter(|part| !part.is_empty())
         .map(|part| {
@@ -695,7 +695,9 @@ access = "Web requests to Open-Meteo"
             "Crew",
             "Draw It",
             "Focus Timer",
+            "Linear",
             "Memories",
+            "Memory Usage",
             "Notes",
             "Report Issue",
             "Simple Threads",
