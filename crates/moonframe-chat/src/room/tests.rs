@@ -46,6 +46,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         cwd: "/".to_owned(),
         created: 0,
         pid: None,
+        signing_birth: None,
         endpoint: None,
         session: None,
         phase,

@@ -428,7 +428,7 @@ fn edit() -> Box<dyn Native> {
 
 #[cfg(feature = "env")]
 fn env() -> Box<dyn Native> {
-    moonframe_env::native()
+    moonframe_env::native_with_signing(crate::signing_dialog::show, crate::signing_dialog::copy)
 }
 
 #[cfg(not(feature = "env"))]

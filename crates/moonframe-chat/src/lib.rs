@@ -213,6 +213,8 @@ pub(crate) struct Chat {
     pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
     pub(crate) pid: Option<u32>,
+    /// Only captured at a new local launch. Never persisted.
+    pub(crate) signing_birth: Option<u64>,
     pub(crate) endpoint: Option<EndpointId>,
     pub(crate) session: Option<String>,
     pub(crate) phase: Phase,
@@ -256,6 +258,7 @@ impl Chat {
             host: None,
             created: now_ms(),
             pid: None,
+            signing_birth: None,
             endpoint: None,
             session: None,
             phase: Phase::Starting,
