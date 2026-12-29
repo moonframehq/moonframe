@@ -152,7 +152,7 @@ boards = ["connections", "dep:moonframe-boards"]
 # The `env` native provider (`app.env`): environment variables and secrets
 # the user keeps for the terminals and agents the app starts. Off by default;
 # the starter turns it on.
-env = ["dep:moonframe-env", "moonframe-env/provider", "secrets"]
+env = ["dep:arboard", "dep:moonframe-env", "moonframe-env/provider", "secrets"]
 # The `location` native provider and `moonframe mcp location`: where the Mac
 # is, for an agent that asks (macOS, from an app bundle).
 location = ["dep:moonframe-location"]
@@ -537,6 +537,7 @@ wry = { features = ["protocol"], optional = true, workspace = true }
 
 # Holding a system-wide shortcut, and the launcher's window (hotkeys/, launcher/).
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard                     = { default-features = false, features = ["wayland-data-control"], optional = true, version = "3.7" }
 raw-window-handle.workspace = true
 x11rb                       = { features = ["randr"], workspace = true }
 

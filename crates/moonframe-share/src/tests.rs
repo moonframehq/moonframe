@@ -228,6 +228,35 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
         },
         Entry {
             id: EntryId(8),
+            kind: EntryKind::User {
+                text: moonframe_chat_view::scheduled::prompt(
+                    "job-1",
+                    "Summarize the report",
+                    &"private result",
+                ),
+                files: 0,
+                guest: None,
+                note: None,
+            },
+        },
+        Entry {
+            id: EntryId(9),
+            kind: EntryKind::Agent {
+                text: "The private report says ...".into(),
+            },
+        },
+        Entry {
+            id: EntryId(10),
+            kind: EntryKind::Turn(herdr_chat_protocol::TurnSummary {
+                duration_ms: 1,
+                ended_ms: None,
+                end: herdr_chat_protocol::TurnEnd::Done,
+                patch: None,
+                tokens: None,
+            }),
+        },
+        Entry {
+            id: EntryId(11),
             kind: EntryKind::Agent {
                 text:
                     "Visit Lisbon\n~~~sheprd-luau\nreturn 1\n~~~\nhttps://relay.test/share/#secret"
@@ -235,7 +264,24 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
             },
         },
     ]);
+    // The owner might also open a new link while the scheduled task runs.
+    let mut during = transcript.clone();
+    during.entries.retain(|entry| entry.id <= EntryId(8));
+    let midway = Source::capture(&chat, cursor, &during).unwrap();
     cursor.seq += 1;
+    let visible = midway.collect(&chat, cursor, &transcript).unwrap().finish();
+    assert_eq!(visible.transcript.entries.len(), 1);
+    assert_eq!(visible.transcript.entries[0].id, EntryId(11));
+    // Even if the prompt itself has since fallen out of the transcript.
+    during.entries = transcript
+        .entries
+        .iter()
+        .filter(|e| e.id >= EntryId(9))
+        .cloned()
+        .collect();
+    during.truncated = true;
+    let trimmed = selection.collect(&chat, cursor, &during).unwrap().finish();
+    assert_eq!(trimmed.transcript.entries, visible.transcript.entries);
     let next = selection
         .collect(&chat, cursor, &transcript)
         .unwrap()

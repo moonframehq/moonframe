@@ -5,7 +5,7 @@ mod text;
 
 use {
     herdr_chat_protocol::{Cursor, EndpointId, Entry, EntryId, EntryKind, SessionInfo, Transcript},
-    moonframe_chat_view::auto,
+    moonframe_chat_view::{auto, scheduled},
     secrecy::ExposeSecret,
     sheprd_relay::{Endpoint, client, endpoint::decode_pin},
     sheprd_share::{
@@ -87,6 +87,7 @@ pub struct Source {
     cursor: Cursor,
     session: String,
     after: Option<EntryId>,
+    private_turn: bool,
 }
 
 impl Source {
@@ -98,11 +99,16 @@ impl Source {
 
     pub fn capture(endpoint: &EndpointId, cursor: Cursor, chat: &Transcript) -> Option<Self> {
         let session = Self::session(chat)?;
+        // Starting mid-delivery must not expose the agent's reply either.
+        let private_turn = chat.entries.iter().rev()
+            .take_while(|entry| !matches!(entry.kind, EntryKind::Turn(_)))
+            .any(|entry| matches!(&entry.kind, EntryKind::User { text, .. } if scheduled::is_delivery(text)));
         Some(Self {
             endpoint: endpoint.clone(),
             cursor,
             session: session.to_owned(),
             after: chat.last_entry_id(),
+            private_turn,
         })
     }
 
@@ -126,8 +132,19 @@ impl Source {
             .after
             .map_or(0, |id| chat.entries.partition_point(|entry| entry.id <= id));
         let mut lines = Vec::with_capacity(chat.entries.len() - start);
+        // If truncation lost the start of a turn, wait for a known boundary.
+        let mut private = self.private_turn || (chat.truncated && start == 0);
         for entry in &chat.entries[start..] {
             let line = match &entry.kind {
+                EntryKind::Turn(_) => {
+                    private = false;
+                    continue;
+                },
+                EntryKind::User { text, .. } if scheduled::is_delivery(text) => {
+                    private = true;
+                    continue;
+                },
+                _ if private => continue,
                 // The v0 viewer labels every user entry as Owner.
                 EntryKind::User {
                     text,

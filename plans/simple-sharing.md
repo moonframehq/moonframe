@@ -282,11 +282,15 @@ and a hostile archive is refused.
 
 **Available in the chat provider.** The native `moonframe-share` crate runs
 Sheprd's v0 gateway on a worker thread. It allows one live link at a time
-to a connected local chat owned by the shell. The chat program must
-acknowledge the sharing notice before the host contacts a relay. Guests see
+to a connected local chat owned by the shell. Create Link becomes available
+once pending, held and queued prompts have been sent or removed. The chat
+program must acknowledge the sharing notice before the host contacts a relay.
+If a previously queued prompt arrives during that handshake, setup stops.
+Guests see
 owner and agent text starting at the click, including replies begun during
 setup. The host omits prior entries, Auto and guest prompts, app context,
-attachments, tools and reasoning. Agent components appear as inert code.
+attachments, tools and reasoning. Scheduled prompts and the agent's replies
+in those turns stay private. Agent components appear as inert code.
 Recognized invitation fragments are masked, but other secrets can still
 appear in conversation text. The link lasts up to 12 hours and ends on
 stop, chat disconnect, session replacement or app exit.
@@ -294,7 +298,9 @@ stop, chat disconnect, session replacement or app exit.
 In Simple, open Share beside a local chat's name and choose **Create Link**.
 Once the bar says **Live**, choose **Copy Link**. Anyone with that link can
 read new messages. Simple asks macOS and Windows to exclude the invitation
-from clipboard history and device sync. While running, it tries to clear
+from clipboard history and device sync. On Linux a worker uses Wayland
+data control or X11 and marks the link as private for clipboard managers
+that honor the hint. While running, Simple tries to clear
 the link after a minute if still present. Clipboard managers may keep it.
 **Stop Sharing** disconnects readers. **Cancel** stops a connection in progress.
 

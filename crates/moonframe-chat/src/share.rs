@@ -52,6 +52,17 @@ impl Sharing {
         }
     }
 
+    // The agent removes a queued prompt before publishing its user entry.
+    // If the click fell between those events, the entry precedes SetShared's
+    // ordered ACK. Refuse setup only while that ACK is still outstanding.
+    pub(crate) fn observe_prompt(&mut self, id: &str) {
+        if let Some(active) = &mut self.active
+            && active.chat == id
+        {
+            active.live.acknowledge(false);
+        }
+    }
+
     fn current(&self, id: &str, message: &Value) -> Option<&Active> {
         self.active
             .as_ref()
@@ -60,6 +71,22 @@ impl Sharing {
 }
 
 impl State {
+    /// Only gate creation. New prompts may queue normally once sharing starts.
+    pub(crate) fn can_start_share(&self, chat: &Chat) -> bool {
+        !self.detached
+            && !self.is_warm(&chat.id)
+            && available(chat)
+            && chat.waiting() == 0
+            && chat
+                .transcript
+                .as_ref()
+                .is_some_and(|t| t.queued.is_empty())
+            && !self
+                .pending
+                .values()
+                .any(|p| p.chat == chat.id && matches!(p.action, "prompt" | "send_now"))
+    }
+
     pub(crate) fn stop_sharing(&mut self, id: &str) {
         if self
             .sharing
@@ -190,7 +217,7 @@ impl Chats {
         }
         let source = state
             .chat(id)
-            .filter(|chat| !state.is_warm(id) && !state.detached && available(chat))
+            .filter(|chat| state.can_start_share(chat))
             .and_then(|chat| {
                 Source::capture(
                     chat.endpoint.as_ref()?,
@@ -198,7 +225,7 @@ impl Chats {
                     chat.transcript.as_ref()?,
                 )
             })
-            .ok_or("Choose a connected local chat")?;
+            .ok_or("Choose a connected local chat with no waiting prompts")?;
         if state.sharing.active.is_some() {
             return Err("Stop the current live link first".into());
         }
@@ -351,7 +378,7 @@ mod tests {
         }
         assert_eq!(
             chats.handle(&host, "shell", &ask).unwrap().1.unwrap_err(),
-            "Choose a connected local chat"
+            "Choose a connected local chat with no waiting prompts"
         );
         let _peer = connect(&chats);
         assert_eq!(
@@ -475,6 +502,105 @@ mod tests {
             transcript.truncated = true;
         }
         assert!(!eligible());
+    }
+
+    #[test]
+    fn waiting_prompts_block_creation_but_not_an_existing_share() {
+        let mut chats = provider();
+        chats.copy_link = Some(|_, _| panic!("unexpected copy"));
+        let dir = tempfile::tempdir().unwrap();
+        let (host, seen) = host("{}", dir.path());
+        let mut peer = connect(&chats);
+        let start = || chats.share(&host, "shell", "live_link", &json!({"live_link":"c1"}));
+        let blocked = || {
+            lock(&chats.state).dirty = true;
+            chats.publish(&host);
+            assert_ne!(crate::tests::published(&seen)["live_links"]["c1"], true);
+            assert!(start().is_err());
+        };
+        let prompt = || crate::commands::typed("private".into(), vec![]);
+        let queued = |id| herdr_chat_protocol::Queued {
+            id,
+            text: "private".into(),
+            attachments: vec![],
+            edit_token: None,
+            guest: None,
+            held: false,
+            steered: false,
+        };
+        let held = CommandId::random();
+        assert!(lock(&chats.state).chats[0].hold(held, prompt()));
+        blocked();
+        lock(&chats.state).chats[0].held.clear();
+        chats
+            .command("shell", "c1", prompt(), json!("p"), "prompt")
+            .unwrap();
+        let Some(ClientMessage::Command { id, .. }) = read_frame(&mut peer).unwrap() else {
+            panic!()
+        };
+        blocked();
+        {
+            let mut state = lock(&chats.state);
+            state.pending.remove(&id).unwrap();
+            state.chats[0]
+                .transcript
+                .as_mut()
+                .unwrap()
+                .queued
+                .push(queued(id));
+        }
+        blocked();
+        lock(&chats.state).chats[0]
+            .transcript
+            .as_mut()
+            .unwrap()
+            .queued
+            .clear();
+        start().unwrap();
+        let ticket = notice(&mut peer, true);
+        chats
+            .command("shell", "c1", prompt(), json!("post"), "prompt")
+            .unwrap();
+        let Some(ClientMessage::Command {
+            command: Command::Prompt { .. },
+            ..
+        }) = read_frame(&mut peer).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            lock(&chats.state).sharing.status()["generation"],
+            json!(ticket)
+        );
+        chats
+            .share(
+                &host,
+                "shell",
+                "stop_sharing",
+                &json!({"stop_sharing":"c1","generation":ticket}),
+            )
+            .unwrap();
+        assert_eq!(notice(&mut peer, false), ticket);
+    }
+
+    #[test]
+    fn a_prompt_dispatched_before_the_notice_closes_the_setup_race() {
+        let mut chats = provider();
+        chats.copy_link = Some(|_, _| panic!("unexpected copy"));
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _) = host("{}", dir.path());
+        let mut peer = connect(&chats);
+        chats
+            .share(&host, "shell", "live_link", &json!({"live_link":"c1"}))
+            .unwrap();
+        let ticket = notice(&mut peer, true);
+        {
+            let mut state = lock(&chats.state);
+            state.sharing.observe_prompt("c1");
+            state.sharing.acknowledge("c1", ticket, true);
+        }
+        assert_eq!(notice(&mut peer, false), ticket);
+        assert!(lock(&chats.state).sharing.active.is_none());
     }
 
     #[test]

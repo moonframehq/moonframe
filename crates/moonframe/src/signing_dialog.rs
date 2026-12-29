@@ -4,7 +4,10 @@
 //! The button that approves answers only once the dialog has been up for
 //! [`ARMS`]: a click meant for what was there before signs nothing.
 
+#[cfg(not(target_os = "linux"))]
 mod clipboard;
+#[cfg(target_os = "linux")]
+mod linux;
 
 use {
     futures::{
@@ -29,7 +32,12 @@ use {
 };
 
 static PROMPTS: OnceLock<UnboundedSender<SigningPrompt>> = OnceLock::new();
-static COPIES: OnceLock<UnboundedSender<CopyRequest>> = OnceLock::new();
+static COPIES: OnceLock<CopySender> = OnceLock::new();
+
+#[cfg(target_os = "linux")]
+type CopySender = std::sync::mpsc::Sender<CopyRequest>;
+#[cfg(not(target_os = "linux"))]
+type CopySender = UnboundedSender<CopyRequest>;
 
 struct CopyRequest {
     text: String,
@@ -44,39 +52,34 @@ const CLEARS: Duration = Duration::from_secs(60);
 /// Puts `text`, which the user approved copying, on the clipboard, and
 /// takes it off after [`CLEARS`] if it is still there.
 pub(crate) fn copy(text: String) {
-    if let Some(sender) = COPIES.get() {
-        let _ = sender.unbounded_send(CopyRequest { text, link: None });
-    }
+    enqueue(CopyRequest { text, link: None });
 }
 
 #[cfg(feature = "chat")]
 pub(crate) fn copy_link(text: String, finish: Box<dyn FnOnce(bool) + Send>) {
-    let Some(sender) = COPIES.get() else {
-        return finish(false);
-    };
-    if let Err(error) = sender.unbounded_send(CopyRequest {
+    enqueue(CopyRequest {
         text,
         link: Some(finish),
-    }) && let Some(finish) = error.into_inner().link
-    {
+    });
+}
+
+fn enqueue(request: CopyRequest) {
+    let failed = if let Some(sender) = COPIES.get() {
+        #[cfg(target_os = "linux")]
+        let failed = sender.send(request).err().map(|e| e.0);
+        #[cfg(not(target_os = "linux"))]
+        let failed = sender.unbounded_send(request).err().map(|e| e.into_inner());
+        failed
+    } else {
+        Some(request)
+    };
+    if let Some(finish) = failed.and_then(|copy| copy.link) {
         finish(false);
     }
 }
 
-pub(crate) fn show(prompt: SigningPrompt) {
-    let Some(sender) = PROMPTS.get() else {
-        return (prompt.finish)(false);
-    };
-    if let Err(error) = sender.unbounded_send(prompt) {
-        (error.into_inner().finish)(false);
-    }
-}
-
-pub(crate) fn install(cx: &mut App) {
-    let (sender, mut prompts) = unbounded();
-    if PROMPTS.set(sender).is_err() {
-        return;
-    }
+#[cfg(not(target_os = "linux"))]
+fn install_copies(cx: &mut App) {
     let (sender, mut copies) = unbounded::<CopyRequest>();
     let _ = COPIES.set(sender);
     cx.spawn(async move |cx| {
@@ -104,6 +107,28 @@ pub(crate) fn install(cx: &mut App) {
         }
     })
     .detach();
+}
+
+pub(crate) fn show(prompt: SigningPrompt) {
+    let Some(sender) = PROMPTS.get() else {
+        return (prompt.finish)(false);
+    };
+    if let Err(error) = sender.unbounded_send(prompt) {
+        (error.into_inner().finish)(false);
+    }
+}
+
+pub(crate) fn install(cx: &mut App) {
+    let (sender, mut prompts) = unbounded();
+    if PROMPTS.set(sender).is_err() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(sender) = linux::start(CLEARS) {
+        let _ = COPIES.set(sender);
+    }
+    #[cfg(not(target_os = "linux"))]
+    install_copies(cx);
     cx.spawn(async move |cx| {
         while let Some(SigningPrompt {
             question,
