@@ -387,16 +387,20 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has six pages: how a
-  new chat opens from other apps (macOS), what shows on the left ([the navigation](#the-navigation)) and how open chats show together ([the layout](#the-layout)), the environment of its terminals and
-  agents, how long chats are kept, its connections, and the plugins.
+  Ctrl-, on Linux and Windows) has seven pages. They cover how a
+  new chat opens from other apps (macOS), what shows on the left
+  ([the navigation](#the-navigation)) and how open chats show together
+  ([the layout](#the-layout)), the environment of terminals and agents,
+  the keys made for agents, how long chats are kept, connections, and plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
-  The first four and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
-  `mods/settings-environment`, `mods/settings-chats`,
-  `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
+  The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
+  `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
+  `mods/settings-connections`, with `region = "settings"`). Only you can change
+  Environment and Security. An agent can change the other settings in these
+  mods when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
   app's. Who may read what you do here is yours alone to change, and so is which

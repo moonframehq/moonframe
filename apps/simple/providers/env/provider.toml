@@ -9,6 +9,6 @@ kind         = "native"
 start = "always"
 
 [settings]
-# Who changes them: the Settings page alone, `guarded`, which no agent can
+# Who changes them: these Settings pages alone, `guarded`, which no agent can
 # click.
-env = ["settings-environment"]
+env = ["settings-environment", "settings-security"]
