@@ -35,6 +35,15 @@ pub(crate) fn mark_all_accounts_dirty_on(db: &Connection) -> Result<()> {
 }
 
 impl Archive {
+    /// True when any account has pending Reply Zero dirty work from identity,
+    /// mailbox-role, or `include_cc` changes. Safe on read-only connections.
+    pub fn reply_zero_has_dirty(&self) -> Result<bool> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM reply_zero_dirty)")?
+            .query_row([], |row| row.get(0))?)
+    }
+
     /// Recompute Reply Zero threads for any accounts marked dirty by identity,
     /// mailbox-role, or `include_cc` setting changes. Returns immediately with
     /// `Ok(0)` when no accounts are dirty.

@@ -292,6 +292,32 @@ pub(super) fn handle_action(
 }
 
 impl Mail {
+    /// Refresh the loaded Reply Zero view on background mail publishes, routing
+    /// any pending dirty-account recomputes through `ArchiveWriter` so the
+    /// read-only `self.archive` connection never attempts writes.
+    pub(super) fn refresh_reply_zero_if_loaded(&mut self) {
+        if !self.reply_zero.loaded {
+            return;
+        }
+        let selected = self.selected.as_ref().map(|d| d.summary.id);
+        let dirty = self
+            .archive
+            .as_ref()
+            .is_some_and(|archive| archive.reply_zero_has_dirty().unwrap_or(false));
+        if dirty
+            && let Err(error) = self.write_high("reply_zero_sync_dirty", |archive| {
+                archive.reply_zero_sync_dirty()
+            })
+        {
+            self.error = format!("{error:#}");
+        }
+        if let Some(archive) = self.archive.as_ref()
+            && let Err(error) = self.reply_zero.refresh(archive, selected)
+        {
+            self.error = format!("{error:#}");
+        }
+    }
+
     /// Draft a reply/follow-up for any Reply Zero row's `message_id` without
     /// requiring that message to already be open in the reader.
     pub(super) fn reply_zero_follow_up(&mut self, message_id: MessageId) -> Result<()> {
@@ -639,6 +665,35 @@ mod tests {
         archive.set_mailbox_role(custom, Some(MailboxRole::Trash))?;
         handle_action(&mut state, &mut archive, None, "reply_zero_open", &open)?;
         assert_eq!(state.counts.to_reply, 1);
+
+        // Verify background refresh on `Mail` (read-only `self.archive` + `ArchiveWriter`)
+        // flushes dirty accounts without SQLITE_READONLY errors.
+        let mut mail = Mail::new(dir.path().to_owned(), true);
+        mail.attach_test_archive(archive)?;
+        mail.handle(crate::provider::tests::data(json!({
+            "action": "reply_zero_open",
+        })))?;
+        assert!(mail.reply_zero.loaded);
+        assert_eq!(mail.reply_zero.counts.awaiting_reply, 0);
+
+        mail.write_high("save_identity", move |archive| {
+            archive.save_identity(&moonmail_store::Identity {
+                id: "alias-bg".into(),
+                account: acc.into(),
+                name: "Me Alias".into(),
+                address: "alias@example.org".into(),
+                ..Default::default()
+            })
+        })?;
+        assert!(mail.archive()?.reply_zero_has_dirty()?);
+        mail.refresh_reply_zero_if_loaded();
+        assert!(
+            mail.error.is_empty(),
+            "background Reply Zero refresh must not fail on read-only archive: {}",
+            mail.error
+        );
+        assert!(!mail.archive()?.reply_zero_has_dirty()?);
+        assert_eq!(mail.reply_zero.counts.awaiting_reply, 1);
         Ok(())
     }
 }

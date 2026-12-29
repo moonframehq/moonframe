@@ -366,18 +366,7 @@ impl Mail {
         if self.calendar_slot.is_active() {
             self.last_calendar_mail_publish = Some(std::time::Instant::now());
         }
-        if self.reply_zero.loaded
-            && let Some(archive) = self.archive.as_mut()
-        {
-            let selected = self.selected.as_ref().map(|d| d.summary.id);
-            if let Err(error) = archive
-                .reply_zero_sync_dirty()
-                .map_err(anyhow::Error::from)
-                .and_then(|_| self.reply_zero.refresh(archive, selected))
-            {
-                self.error = format!("{error:#}");
-            }
-        }
+        self.refresh_reply_zero_if_loaded();
         let start = std::time::Instant::now();
         self.related_cache.invalidate();
         self.related_dirty = true;
