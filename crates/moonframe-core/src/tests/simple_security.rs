@@ -57,6 +57,11 @@ fn gpg_key() -> Data {
 /// The page on Linux, where any program can read the keyring, with `keys`.
 fn page(keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
     let (dir, mut ws) = simple(&[]);
+    ws.set_window(crate::WindowState {
+        size: Some((680, 480)),
+        platform: crate::Platform::Linux,
+        ..crate::WindowState::default()
+    });
     show(&mut ws, keys);
     ws.take_outbox();
     (dir, ws)

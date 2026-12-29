@@ -110,10 +110,19 @@ fn each_default_plugin_can_be_switched_off_independently() {
     for &off in &names {
         let enabled: Vec<_> = names.iter().copied().filter(|name| *name != off).collect();
         let (_dir, mut ws) = open_simple(&enabled);
-        let disabled = repo().join("examples/plugins").join(off);
+        let disabled = repo()
+            .join("examples/plugins")
+            .join(off)
+            .canonicalize()
+            .unwrap();
         let expected: Vec<_> = briefs
             .iter()
-            .filter(|(name, _)| all.package_of(name) != Some(disabled.as_path()))
+            .filter(|(name, _)| {
+                all.package_of(name)
+                    .and_then(|path| path.canonicalize().ok())
+                    .as_deref()
+                    != Some(disabled.as_path())
+            })
             .cloned()
             .collect();
         assert_eq!(active_briefs(&mut ws), expected, "without {off}");
