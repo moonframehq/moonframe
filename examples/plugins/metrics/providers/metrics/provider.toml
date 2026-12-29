@@ -5,10 +5,12 @@
 # two months in the app's state folder (metrics-<profile>.sqlite). The agents'
 # logs and the activity log are read only while the page is on screen, and
 # `app.metrics` says only that there is a provider.
+# It starts with the app: the memory has no history but what is looked at.
 # Native: Rust built into the app (crates/moonframe-metrics, the `metrics`
 # feature).
 interval = 60.0
 kind     = "native"
+start    = "always"
 
 [settings]
 # Only the page may ask, named as the shell mounts it.

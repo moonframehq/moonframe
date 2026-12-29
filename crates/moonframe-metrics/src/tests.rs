@@ -74,7 +74,7 @@ fn chat(session: &str) -> Chat {
 fn the_chats_on_this_computer_are_read() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("simple.json");
-    assert_eq!(chats::read(&file), chats::Saved::default());
+    assert_eq!(chats::read(&file, NOW), chats::Saved::default());
     let saved = json!({
         "chats": [
             { "agent": "claude", "session": "a", "created": 5, "pid": 7, "host": null },
@@ -84,12 +84,37 @@ fn the_chats_on_this_computer_are_read() {
         "warm": { "pid": 8 },
     });
     fs::write(&file, saved.to_string()).unwrap();
-    let found = chats::read(&file);
+    let found = chats::read(&file, NOW);
     assert_eq!(found.chats, [Chat {
         since: 5,
         ..chat("a")
     }]);
     assert_eq!(found.programs, HashSet::from([7, 8]));
+
+    // Those no longer loaded are in the history, not all of them here or new.
+    let history = rusqlite::Connection::open(dir.path().join("simple.sqlite")).unwrap();
+    history
+        .execute_batch(&format!(
+            "CREATE TABLE chats (n INTEGER PRIMARY KEY, agent TEXT, session TEXT,
+                created INTEGER, updated INTEGER);
+             CREATE TABLE hosts (chat INTEGER PRIMARY KEY, id TEXT, name TEXT);
+             INSERT INTO chats VALUES (1, 'claude', 'older', 6, {NOW}),
+                (2, 'claude', 'ancient', 1, 2), (3, 'claude', 'far', 6, {NOW}),
+                (4, 'claude', NULL, 6, {NOW});
+             INSERT INTO hosts VALUES (3, 'box', 'Box');"
+        ))
+        .unwrap();
+    let found = chats::read(&file, NOW);
+    assert_eq!(found.chats, [
+        Chat {
+            since: 5,
+            ..chat("a")
+        },
+        Chat {
+            since: 6,
+            ..chat("older")
+        },
+    ]);
 }
 
 #[test]

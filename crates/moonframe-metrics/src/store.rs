@@ -8,7 +8,7 @@ use {
 };
 
 /// Longer than the longest range and the one before it.
-const KEPT: i64 = 62 * 86_400_000;
+pub(crate) const KEPT: i64 = 62 * 86_400_000;
 /// Memory is kept once for each of these: two windows' apps, or the page
 /// opened again, replace what was there.
 const SLOT: i64 = 5 * 60_000;

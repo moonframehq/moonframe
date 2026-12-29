@@ -1,11 +1,15 @@
-//! The app's chats, as the `chat` provider saves them.
+//! The app's chats, as the `chat` provider saves them: those it has loaded in a
+//! file, and all of them, older ones too, in the history beside it.
 
 use {
+    crate::store::KEPT,
+    rusqlite::{Connection, OpenFlags},
     serde_json::Value,
     std::{
         collections::HashSet,
         env, fs,
         path::{Path, PathBuf},
+        time::Duration,
     },
 };
 
@@ -36,8 +40,8 @@ pub(crate) fn file(home: &Path) -> PathBuf {
     state.join("moonframe/chat").join(format!("{profile}.json"))
 }
 
-/// None, without such a file.
-pub(crate) fn read(file: &Path) -> Saved {
+/// None, without such a file. Older ones are those of the time shown by `now`.
+pub(crate) fn read(file: &Path, now: i64) -> Saved {
     let saved: Value = fs::read(file)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -59,7 +63,34 @@ pub(crate) fn read(file: &Path) -> Saved {
     }
     // The one started ahead of the next chat.
     found.programs.extend(program(&saved["warm"]));
+    let history = file.with_extension("sqlite");
+    if history.is_file() {
+        match older(&history, now.saturating_sub(KEPT)) {
+            Ok(older) => found.chats.extend(older),
+            Err(error) => tracing::warn!("metrics: cannot read the chats' history: {error}"),
+        }
+    }
     found
+}
+
+/// The chats on this computer in the history at `path` that changed since
+/// `since`. It is only read, and of a chat only this.
+fn older(path: &Path, since: i64) -> Result<Vec<Chat>, rusqlite::Error> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let history = Connection::open_with_flags(path, flags)?;
+    history.busy_timeout(Duration::from_secs(1))?;
+    let mut query = history.prepare(
+        "SELECT agent, session, created FROM chats
+         WHERE session IS NOT NULL AND updated >= ?1 AND n NOT IN (SELECT chat FROM hosts)",
+    )?;
+    let chats = query.query_map([since], |row| {
+        Ok(Chat {
+            agent: row.get(0)?,
+            session: row.get(1)?,
+            since: row.get(2)?,
+        })
+    })?;
+    chats.collect()
 }
 
 fn program(record: &Value) -> Option<u32> {

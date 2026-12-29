@@ -204,8 +204,8 @@ impl Worker {
     /// Keeps the memory in use now, and which chats there are: one the user
     /// deletes later still counts.
     fn look(&mut self) {
-        let saved = chats::read(&self.chats);
         let now = page::now();
+        let saved = chats::read(&self.chats, now);
         let memory = self.looks.look(&saved.programs);
         let kept = self.store.keep(now, memory.as_ref(), &saved.chats);
         if let Err(error) = kept {
