@@ -37,7 +37,7 @@ pub(super) fn line(bytes: &[u8], events: &mut Events) {
             match message["stopReason"].as_str() {
                 Some("toolUse") => {},
                 Some("aborted") => events.stop(),
-                _ => events.end(at),
+                _ => events.end(at, None),
             }
         },
         _ => {},

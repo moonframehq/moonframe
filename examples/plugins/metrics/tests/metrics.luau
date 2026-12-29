@@ -45,6 +45,15 @@ return {
 		test.equal(app.sent "metrics", { { look = false } })
 	end,
 
+	["it says why it cannot record"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.send("shell", { activity = "metrics" }, "shell")
+		test.has(app.text(PAGE), "Not in this build")
+		app.host("metrics", { available = false, error = "a newer version of the app wrote the metrics" })
+		test.has(app.text(PAGE), "a newer version of the app wrote the metrics")
+		test.lacks(app.text(PAGE), "Not in this build")
+	end,
+
 	["it shows what it was told"] = function(test: PluginTest)
 		local app = opened(test)
 		test.has(app.text(PAGE), "Reading what your chats used")

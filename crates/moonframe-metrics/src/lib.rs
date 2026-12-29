@@ -4,8 +4,9 @@
 //!
 //! `{ look = true, range = "24h" | "7d" | "30d" }` answers `{ metrics = .. }`,
 //! what [`page::write`] makes, and again after each look at the memory, until
-//! `{ look = false }`. Only the mods in `[settings] readers` are answered, and
-//! nothing is published but `{ available }`.
+//! `{ look = false }`, or until its window closes. Only the mods in `[settings]
+//! readers` are answered, and nothing is published but `{ available }`, with an
+//! `error` when it cannot start.
 //!
 //! - Tokens and turns come from the logs Claude Code, Codex and Pi keep, of the
 //!   chats the `chat` provider saved. Only counts, times and models are kept
@@ -76,6 +77,8 @@ enum Heard {
         origin: Origin,
         name: String,
     },
+    /// This window closed, and no mod in it could say so.
+    Closed(Origin),
     Stop,
 }
 
@@ -89,6 +92,57 @@ struct Looker {
 impl Native for Metrics {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.readers = Mods::from_settings(host.settings(), "readers");
+        // The page says why there is nothing: a provider that failed has
+        // nothing published, as one left out of the build.
+        let shared = match self.begin(host) {
+            Ok(()) => json!({ "available": true }),
+            Err(error) => {
+                tracing::warn!("metrics: cannot start: {error}");
+                json!({ "available": false, "error": error })
+            },
+        };
+        host.publish_json(&shared);
+        Ok(())
+    }
+
+    fn needs_tick(&self) -> bool {
+        false
+    }
+
+    fn tick(&mut self, _host: &Handle) {}
+
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        let message = to_json(&message);
+        // From the app itself.
+        if from.is_empty() {
+            if message["closed"] == true {
+                self.tell(Heard::Closed(host.origin()));
+            }
+            return;
+        }
+        let Some(look) = message.get("look").and_then(Value::as_bool) else {
+            return;
+        };
+        if !self.readers.allows(from) {
+            let why = "providers/metrics does not list this mod in `readers`";
+            return send(host, host.origin(), from, &json!({ "error": why }));
+        }
+        let (origin, name) = (host.origin(), owner(from).to_owned());
+        if !look {
+            return self.tell(Heard::Leave { origin, name });
+        }
+        let range = message["range"].as_str().and_then(|name| name.parse().ok());
+        self.tell(Heard::Look(Looker {
+            origin,
+            name,
+            range: range.unwrap_or(Range::Week),
+        }));
+    }
+}
+
+impl Metrics {
+    /// Starts the thread that does it all.
+    fn begin(&mut self, host: &Handle) -> Result<(), String> {
         let home = std::env::home_dir().ok_or("there is no home folder")?;
         let places = self.places.take().ok_or("it was started before")?;
         let store = Store::open(&places.store).map_err(|error| error.to_string())?;
@@ -107,36 +161,10 @@ impl Native for Metrics {
             .spawn(move || worker.serve(&heard))
             .map_err(|error| error.to_string())?;
         self.inbox = Some(inbox);
-        host.publish_json(&json!({ "available": true }));
         Ok(())
     }
 
-    fn needs_tick(&self) -> bool {
-        false
-    }
-
-    fn tick(&mut self, _host: &Handle) {}
-
-    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        let message = to_json(&message);
-        let Some(look) = message.get("look").and_then(Value::as_bool) else {
-            return;
-        };
-        if !self.readers.allows(from) {
-            let why = "providers/metrics does not list this mod in `readers`";
-            return send(host, host.origin(), from, &json!({ "error": why }));
-        }
-        let (origin, name) = (host.origin(), owner(from).to_owned());
-        let heard = if look {
-            let range = message["range"].as_str().and_then(|name| name.parse().ok());
-            Heard::Look(Looker {
-                origin,
-                name,
-                range: range.unwrap_or(Range::Week),
-            })
-        } else {
-            Heard::Leave { origin, name }
-        };
+    fn tell(&self, heard: Heard) {
         if let Some(inbox) = &self.inbox {
             let _ = inbox.send(heard);
         }
@@ -145,9 +173,7 @@ impl Native for Metrics {
 
 impl Drop for Metrics {
     fn drop(&mut self) {
-        if let Some(inbox) = &self.inbox {
-            let _ = inbox.send(Heard::Stop);
-        }
+        self.tell(Heard::Stop);
     }
 }
 
@@ -180,6 +206,7 @@ impl Worker {
                     self.lookers.push(looker);
                 },
                 Ok(Heard::Leave { origin, name }) => self.leave(origin, &name),
+                Ok(Heard::Closed(origin)) => self.lookers.retain(|looker| looker.origin != origin),
                 Err(RecvTimeoutError::Timeout) => {
                     self.look();
                     next = Instant::now() + EVERY;

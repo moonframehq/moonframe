@@ -311,6 +311,8 @@ return mod {
 		-- Only the one the shell shows.
 		if not (props and props.shown) then
 			return ui.column {}
+		elseif app.metrics and app.metrics.error then
+			return empty_state { icon = "chart-column", title = "Nothing can be recorded", message = app.metrics.error }
 		elseif not (app.metrics and app.metrics.available) then
 			return empty_state { icon = "chart-column", title = "Not in this build", message = "This build of Simple cannot measure itself." }
 		end

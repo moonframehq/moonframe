@@ -39,7 +39,7 @@ pub(super) fn line(bytes: &[u8], events: &mut Events) {
     }
     match payload["type"].as_str() {
         Some("task_started") => events.begin(at),
-        Some("task_complete") => events.end(at),
+        Some("task_complete") => events.end(at, None),
         Some("turn_aborted") => events.stop(),
         Some("token_count") => used(&payload["info"]["total_token_usage"], at, events),
         _ => {},

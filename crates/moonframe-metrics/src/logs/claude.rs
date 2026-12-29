@@ -86,7 +86,7 @@ fn assistant(bytes: &[u8], events: &mut Events) {
     if message.model != "<synthetic>" {
         events.reply(Reply {
             at,
-            id: message.id.map(|id| id.into()),
+            id: message.id.as_deref().map(Into::into),
             model: message.model.into(),
             speed: usage.speed.as_deref().map(Speed::from).unwrap_or_default(),
             tokens: Tokens {
@@ -107,7 +107,7 @@ fn assistant(bytes: &[u8], events: &mut Events) {
     if let Some("end_turn" | "stop_sequence" | "max_tokens" | "refusal") =
         message.stop_reason.as_deref()
     {
-        events.end(at);
+        events.end(at, message.id.as_deref());
     }
 }
 

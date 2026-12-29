@@ -1,6 +1,6 @@
 use {
     crate::{
-        Metrics, Worker,
+        Heard, Looker, Metrics, Worker,
         chats::{self, Chat},
         logs::{Agent, Logs},
         memory::{Looks, Memory},
@@ -156,6 +156,8 @@ fn a_week_adds_up_by_day_and_against_the_one_before() {
     );
     assert!(tokens["cost"].as_f64().unwrap() > 0.0);
     assert_eq!(page["turns"]["median"], 4_000);
+    assert_eq!(page["turns"]["count"], 2);
+    assert_eq!(page["turns"]["before"], 1);
     // Claude Code may have deleted what a month is compared with.
     let month = written(dir.path(), Range::Month, &store);
     assert_eq!(month["tokens"]["new"], 300);
@@ -236,6 +238,75 @@ fn a_newer_versions_store_is_left_alone() {
     let newer = rusqlite::Connection::open(&path).unwrap();
     newer.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(Store::open(&path), Err(Error::Newer)));
+}
+
+#[test]
+fn a_store_that_cannot_be_opened_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder is where the database should be.
+    let mut metrics = crate::native(crate::Places {
+        activity: dir.path().join("activity.sqlite"),
+        store: dir.path().to_owned(),
+    });
+    let (shared, told) = mpsc::channel();
+    let host = Handle::new(
+        "metrics",
+        dir.path(),
+        from_json(&json!({})).unwrap(),
+        std::sync::Arc::new(move |event| {
+            if let Event::Published { data, .. } = event {
+                let _ = shared.send(to_json(&data));
+            }
+        }),
+    );
+    metrics.start(&host).unwrap();
+    let said = told.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(said["available"], false);
+    assert!(said["error"].as_str().unwrap().contains("cannot be read"));
+}
+
+#[test]
+fn a_closed_window_is_answered_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Handle::new(
+        "metrics",
+        dir.path(),
+        from_json(&json!({})).unwrap(),
+        std::sync::Arc::new(|_| {}),
+    );
+    let looker = |window: u64| Looker {
+        origin: Some(window).into(),
+        name: "metrics#shown".to_owned(),
+        range: Range::Week,
+    };
+    let mut worker = Worker {
+        host,
+        chats: dir.path().join("simple.json"),
+        activity: dir.path().join("activity.sqlite"),
+        logs: Logs::at(Vec::new()),
+        looks: Looks::new(),
+        store: store(dir.path()),
+        lookers: vec![looker(1), looker(2)],
+    };
+    // The app says so, from no mod, and a mod cannot.
+    let (inbox, heard) = mpsc::channel();
+    let mut metrics = Metrics {
+        places: None,
+        readers: Mods::default(),
+        inbox: Some(inbox),
+    };
+    let closed = || from_json(&json!({ "closed": true })).unwrap();
+    metrics.receive(&worker.host, "metrics#shown", closed());
+    assert!(heard.try_recv().is_err());
+    metrics.receive(&worker.host, "", closed());
+    assert!(matches!(heard.try_recv(), Ok(Heard::Closed(_))));
+
+    let (inbox, heard) = mpsc::channel();
+    inbox.send(Heard::Closed(Some(1).into())).unwrap();
+    drop(inbox);
+    worker.serve(&heard);
+    let left: Vec<_> = worker.lookers.iter().map(|looker| looker.origin).collect();
+    assert!(left == [Some(2).into()]);
 }
 
 #[test]

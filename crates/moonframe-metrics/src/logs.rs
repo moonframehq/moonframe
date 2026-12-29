@@ -96,6 +96,8 @@ pub(crate) struct Events {
     pub(crate) replies: Vec<Reply>,
     pub(crate) turns: Vec<Turn>,
     open: bool,
+    /// The reply that ended the last turn, whose next parts end it later.
+    ended: Option<Box<str>>,
     /// What Codex said last: its model, and all it used so far.
     model: Box<str>,
     total: Option<Tokens>,
@@ -104,19 +106,27 @@ pub(crate) struct Events {
 impl Events {
     fn begin(&mut self, at: i64) {
         self.open = true;
+        self.ended = None;
         self.turns.push(Turn { at, took: None });
     }
 
-    fn end(&mut self, at: i64) {
-        if std::mem::take(&mut self.open)
-            && let Some(turn) = self.turns.last_mut()
-        {
+    /// Ends the turn with the reply `id`, where replies have one: each part of
+    /// it has a line of its own, and all of them say that it ends the turn.
+    fn end(&mut self, at: i64, id: Option<&str>) {
+        let more = id.is_some() && self.ended.as_deref() == id;
+        if std::mem::take(&mut self.open) {
+            self.ended = id.map(Into::into);
+        } else if !more {
+            return;
+        }
+        if let Some(turn) = self.turns.last_mut() {
             turn.took = Some(at.saturating_sub(turn.at).max(0));
         }
     }
 
     fn stop(&mut self) {
         self.open = false;
+        self.ended = None;
     }
 
     fn reply(&mut self, reply: Reply) {

@@ -10,7 +10,10 @@ use {
     chrono::{DateTime, FixedOffset, Local, Utc},
     moonkit_tokens::{Range, Row, Span, Totals, UnixMillis},
     serde_json::{Value, json},
-    std::{collections::HashSet, path::Path},
+    std::{
+        collections::{HashMap, HashSet},
+        path::Path,
+    },
 };
 
 const MINUTE: i64 = 60_000;
@@ -108,8 +111,11 @@ fn used(logs: &Logs, span: &Span, earlier: &Span, clock: Clock) -> Value {
     let mut rows = Vec::new();
     let (mut tokens_before, mut turns_before) = (0_i64, 0_i64);
     let mut took = Vec::new();
-    // A session carried on elsewhere has what came before it again.
+    // A session carried on elsewhere has what came before it again: the same
+    // replies, and turns that began at the same time. One of the two logs may
+    // have been left before the turn ended.
     let mut seen = HashSet::new();
+    let mut began: HashMap<(usize, i64), Option<i64>> = HashMap::new();
 
     for log in logs.iter() {
         let agent = Agent::ALL.iter().position(|agent| *agent == log.agent);
@@ -128,14 +134,18 @@ fn used(logs: &Logs, span: &Span, earlier: &Span, clock: Clock) -> Value {
             }
         }
         for Turn { at, took: length } in log.turns() {
-            if within(earlier, *at) {
-                turns_before += 1;
-            } else if within(span, *at) {
-                if let Some(bucket) = turns.get_mut(place(*at)) {
-                    *bucket += 1;
-                }
-                took.extend(*length);
+            let known = began.entry((agent, *at)).or_default();
+            *known = (*known).max(*length);
+        }
+    }
+    for ((_, at), length) in began {
+        if within(earlier, at) {
+            turns_before += 1;
+        } else if within(span, at) {
+            if let Some(bucket) = turns.get_mut(place(at)) {
+                *bucket += 1;
             }
+            took.extend(length);
         }
     }
 

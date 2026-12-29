@@ -4,7 +4,7 @@
 # While on, it looks at the memory every five minutes and keeps the sums for
 # two months in the app's state folder (metrics-<profile>.sqlite). The agents'
 # logs and the activity log are read only while the page is on screen, and
-# `app.metrics` says only that there is a provider.
+# `app.metrics` says only that there is a provider, or why it cannot start.
 # It starts with the app: the memory has no history but what is looked at.
 # Native: Rust built into the app (crates/moonframe-metrics, the `metrics`
 # feature).

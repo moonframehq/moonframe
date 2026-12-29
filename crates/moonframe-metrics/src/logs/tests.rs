@@ -58,6 +58,8 @@ fn claude_replies_count_once_and_only_prompts_begin_turns() {
         &reply("2026-12-01T10:00:02Z", "a", "tool_use"),
         &reply("2026-12-01T10:00:03Z", "a", "tool_use"),
         r#"{"type":"user","timestamp":"2026-12-01T10:00:04Z","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
+        // What it thought, then what it said: both say the turn ends.
+        &reply("2026-12-01T10:00:07Z", "b", "end_turn"),
         &reply("2026-12-01T10:00:09Z", "b", "end_turn"),
         r#"{"type":"user","isMeta":true,"timestamp":"2026-12-01T10:00:10Z","message":{"content":"a note"}}"#,
         &user("2026-12-01T10:01:00Z", "Go on"),
