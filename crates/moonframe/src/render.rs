@@ -276,8 +276,8 @@ impl Place<'_> {
 
 /// What a drawn frame leaves for the app to do.
 pub(crate) struct Finished {
-    /// A popover or an overlay is open.
-    pub(crate) layered: bool,
+    /// A popover or an overlay takes the clicks beside it.
+    pub(crate) catches: bool,
     /// Something still moves: draw again next frame.
     pub(crate) animating: bool,
     /// The live views that move on by themselves, the rest of the window
@@ -384,8 +384,8 @@ pub(crate) struct Painter<'w, 'm> {
     spots: spots::Wanted,
     /// Where what is drawn is noted, in a window on the desktop.
     solid: Option<solid::Notes>,
-    /// Whether a popover or an overlay was drawn.
-    layer_open: bool,
+    /// Whether a popover or an overlay takes the clicks beside it.
+    catches: bool,
     scrollers: Vec<ScrollHandle>,
     /// The scrolling columns being drawn that keep their first keyed child
     /// in place, innermost last.
@@ -446,7 +446,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             resizing: false,
             spots: Vec::new(),
             solid: None,
-            layer_open: false,
+            catches: false,
             scrollers: Vec::new(),
             anchoring: Vec::new(),
         }
@@ -511,7 +511,7 @@ impl<'w, 'm> Painter<'w, 'm> {
     /// The frame is drawn: what it leaves for the app to do.
     pub(crate) fn finish(self) -> Finished {
         Finished {
-            layered: self.layer_open,
+            catches: self.catches,
             animating: self.animating || self.tweening.get(),
             live_again: self.live_again,
             list_requests: self.list_requests,
@@ -537,7 +537,7 @@ impl<'w, 'm> Painter<'w, 'm> {
     /// popovers and the open overlays.
     fn root(&mut self, name: &'w str, cx: Cx) -> AnyElement {
         let shell = self.slot(name, None, cx);
-        self.layer_open = !(self.backdrops.is_empty() && self.overlays.is_empty());
+        self.catches |= !self.backdrops.is_empty();
         let backdrops: Vec<_> = std::mem::take(&mut self.backdrops)
             .into_iter()
             .enumerate()

@@ -47,8 +47,8 @@ pub(crate) fn is_at(id: WindowId, position: Point<Pixels>) -> bool {
     })
 }
 
-/// Has all of `window` be something to click in this frame: a menu
-/// open there closes on a click beside it.
+/// Has all of `window` be something to click in this frame: a menu open
+/// there closes on a click beside it.
 pub(crate) fn fill(window: &Window) {
     let Some(boxes) = boxes(window.window_handle().window_id()) else {
         return;
@@ -93,6 +93,16 @@ impl<'w> Painter<'w, '_> {
         match &self.solid {
             Some(notes) if is_drawn(node) => notes.noting(child),
             _ => child,
+        }
+    }
+
+    /// A popover's or an overlay's `sheet`, padding and all, its box noted
+    /// in a window on the desktop.
+    pub(super) fn noting_layer(&self, sheet: impl IntoElement) -> AnyElement {
+        let sheet = sheet.into_any_element();
+        match &self.solid {
+            Some(notes) => notes.noting(sheet),
+            None => sheet,
         }
     }
 }

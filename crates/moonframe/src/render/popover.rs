@@ -198,6 +198,7 @@ impl<'w> Draw<'w> for Popover {
                 self.align,
                 self.gap,
             ));
+        let sheet = painter.noting_layer(sheet);
         container
             .child(measure_anchor(room))
             .child(confined::deferred(sheet).with_priority(painter.layer + POPOVER_CONTENT))

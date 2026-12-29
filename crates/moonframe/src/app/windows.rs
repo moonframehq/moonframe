@@ -385,7 +385,7 @@ impl MoonframeApp {
         .in_window(window.window_handle().window_id());
         let content = painter.window(name, cx);
         let frame = painter.finish();
-        let layered = frame.layered;
+        let catches = frame.catches;
         let (pages, retry) = self.browsers.pages();
         self.browsers.schedule_retry(retry, window, cx);
         #[cfg(feature = "terminal")]
@@ -399,7 +399,7 @@ impl MoonframeApp {
         let problems = self.problems_layer(cx);
         // On the desktop, clicks beside what a mod draws are the desktop's,
         // but not while a menu waits for one or the host draws over it.
-        if layered || inspected || !problems.is_empty() {
+        if catches || inspected || !problems.is_empty() {
             crate::render::solid::fill(window);
         }
         let content = div()

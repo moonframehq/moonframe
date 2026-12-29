@@ -143,22 +143,34 @@ return mod {
 }
 "##;
 
-#[gpui_kit::test]
-fn a_window_on_the_desktop_knows_where_it_draws(cx: &mut TestAppContext) {
+/// Whether the meeting window drew something at each of `places`, once open
+/// with the view `source` and drawn as on the desktop.
+fn drawn_at(cx: &mut TestAppContext, source: &str, places: &[(f32, f32)]) -> Vec<bool> {
     let dir = folder(SHELL);
     let meeting = dir.path().join("mods/meeting");
     std::fs::create_dir_all(&meeting).unwrap();
-    std::fs::write(meeting.join("main.luau"), BUBBLES).unwrap();
+    std::fs::write(meeting.join("main.luau"), source).unwrap();
     let mut window = open_in(cx, dir);
     window.click("meet");
-    let handle = window
-        .app
-        .read_with(window.cx, |app, _| app.mod_window_handle("meeting"))
-        .unwrap();
+    let app = window.app.clone();
+    let (handle, error) = app.read_with(window.cx, |app, _| {
+        let error = app
+            .workspace
+            .slot("meeting")
+            .and_then(|slot| slot.error())
+            .map(ToString::to_string);
+        (app.mod_window_handle("meeting").unwrap(), error)
+    });
+    assert_eq!(error, None);
     let id = handle.window_id();
-    let at = |x: f32, y: f32| crate::render::solid::is_at(id, point(px(x), px(y)));
+    let at = || -> Vec<bool> {
+        places
+            .iter()
+            .map(|(x, y)| crate::render::solid::is_at(id, point(px(*x), px(*y))))
+            .collect()
+    };
     // Any other window notes nothing.
-    assert!(!at(50., 20.));
+    assert!(!at().contains(&true));
     // As one does that this system puts on the desktop.
     crate::render::solid::note(id);
     window
@@ -169,56 +181,67 @@ fn a_window_on_the_desktop_knows_where_it_draws(cx: &mut TestAppContext) {
             window.draw(cx).clear(cx);
         })
         .unwrap();
-    assert!(at(50., 20.), "a bubble with a background");
-    assert!(at(50., 100.), "one to click");
-    assert!(!at(50., 60.), "between them");
-    assert!(!at(200., 20.), "beside them");
-    assert!(!at(50., 200.), "under them");
+    let drawn = at();
     crate::render::solid::forget(id);
-    assert!(!at(50., 20.));
+    assert!(!at().contains(&true));
+    drawn
 }
-
-/// A menu open in a `fit` row, which closes on a click beside it.
-const MENU: &str = r##"
-return mod {
-	window = { size = { width = 300, height = 300 }, titlebar = "hidden" },
-	view = function()
-		return ui.column {
-			ui.row {
-				fit = "all",
-				ui.popover { open = true, dismiss = "close", content = ui.text "Menu", ui.text "Chats" },
-			},
-		}
-	end,
-}
-"##;
 
 #[gpui_kit::test]
-fn a_menu_on_the_desktop_takes_the_clicks_beside_it(cx: &mut TestAppContext) {
-    let dir = folder(SHELL);
-    let meeting = dir.path().join("mods/meeting");
-    std::fs::create_dir_all(&meeting).unwrap();
-    std::fs::write(meeting.join("main.luau"), MENU).unwrap();
-    let mut window = open_in(cx, dir);
-    window.click("meet");
-    let app = window.app.clone();
-    let (handle, error) = app.read_with(window.cx, |app, _| {
-        let error = app.workspace.slot("meeting").and_then(|slot| slot.error());
-        let handle = app.mod_window_handle("meeting").unwrap();
-        (handle, error.map(ToString::to_string))
-    });
-    assert_eq!(error, None);
-    let id = handle.window_id();
-    crate::render::solid::note(id);
-    window
-        .cx
-        .cx
-        .update_window(handle.into(), |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-        })
-        .unwrap();
-    let corner = point(px(290.), px(290.));
-    assert!(crate::render::solid::is_at(id, corner));
-    crate::render::solid::forget(id);
+fn a_window_on_the_desktop_knows_where_it_draws(cx: &mut TestAppContext) {
+    let places = [
+        (50., 20.),
+        (50., 100.),
+        (50., 60.),
+        (200., 20.),
+        (50., 200.),
+    ];
+    assert_eq!(
+        drawn_at(cx, BUBBLES, &places),
+        // With a background, and to click; between, beside and under them.
+        [true, true, false, false, false]
+    );
+}
+
+/// A window of 300 by 300 showing `content`.
+fn showing(content: &str) -> String {
+    format!(
+        r#"
+return mod {{
+	window = {{ size = {{ width = 300, height = 300 }}, titlebar = "hidden" }},
+	view = function() return ui.column {{ {content} }} end,
+}}
+"#
+    )
+}
+
+const BESIDE: (f32, f32) = (290., 290.);
+
+#[gpui_kit::test]
+fn a_menu_on_the_desktop_takes_the_clicks_that_close_it(cx: &mut TestAppContext) {
+    // In a `fit` row it draws its own backdrop.
+    let menu = r#"ui.popover { open = true, dismiss = "close", content = ui.text "Menu", ui.text "Chats" }"#;
+    let fits = format!(r#"ui.row {{ fit = "all", {menu} }}"#);
+    let dialog = r#"ui.overlay { open = true, dismiss = "close", content = ui.text "Sure?" }"#;
+    for content in [menu, &fits, dialog] {
+        assert_eq!(
+            drawn_at(cx, &showing(content), &[BESIDE]),
+            [true],
+            "{content}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_layer_on_the_desktop_leaves_the_clicks_beside_it(cx: &mut TestAppContext) {
+    // Its padding is its own, though nothing is drawn in it.
+    let toast = r#"ui.overlay { open = true, backdrop = false, place = "top-start", style = { padding = 40, margin = 0 }, content = ui.text "Saved" }"#;
+    let hint = r#"ui.popover { open = true, side = "bottom", align = "start", style = { padding = 40 }, content = ui.text "Hint", ui.text "Chats" }"#;
+    for content in [toast, hint] {
+        assert_eq!(
+            drawn_at(cx, &showing(content), &[(10., 45.), BESIDE]),
+            [true, false],
+            "{content}"
+        );
+    }
 }
