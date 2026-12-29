@@ -283,10 +283,8 @@ impl Chats {
         }
         let mut state = lock(&self.state);
         let command = typed(poke(by, words), Vec::new());
-        // The program's own answer comes under another name: this one is given
-        // now, as an agent waits for it.
-        send_command(&mut state, from, id, command, (json!("poked"), "poked"))?;
-        Ok(Some(json!({ "chat": id })))
+        let reply = message.get("id").cloned().unwrap_or_else(|| json!("poke"));
+        send_command(&mut state, from, id, command, (reply, "poke"))
     }
 }
 
@@ -376,20 +374,24 @@ mod tests {
         let chat = Chat::starting("a".to_owned(), shell, "claude".to_owned(), cwd);
         lock(&chats.state).chats.push(chat);
         let ask = r#"{ "poke": "a", "text": "Done?", "by": "forum", "id": "p" }"#;
-        let answer = |chats: &mut Chats, from: &str, ask: &str| {
+        let send_poke = |chats: &mut Chats, from: &str, ask: &str| {
+            let before = replies(&seen).len();
             chats.receive(&host, from, message(ask));
-            replies(&seen).pop().unwrap()
+            replies(&seen).split_off(before)
         };
-        // It waits for a chat that starts, and is told from the user's words.
-        assert_eq!(answer(&mut chats, "shell", ask)["ok"], true);
+        // Accepted pokes wait for the chat program's Ack/refusal, preserving id and action.
+        assert!(send_poke(&mut chats, "shell", ask).is_empty());
         {
             let state = lock(&chats.state);
             let (_, Command::Prompt { text, .. }) = &state.chat("a").unwrap().held[0] else {
                 panic!("no prompt is held");
             };
             assert_eq!(poked(text), (Some("forum"), "Done?"));
+            let pending = state.pending.values().next().unwrap();
+            assert_eq!(pending.action, "poke");
+            assert_eq!(pending.reply, json!("p"));
         }
-        let twice = answer(&mut chats, "shell", ask);
+        let twice = send_poke(&mut chats, "shell", ask).pop().unwrap();
         assert!(twice["error"].as_str().unwrap().contains("waits"));
         let mut entries = vec!["Go".to_owned()];
         for _ in 1..MOST {
@@ -399,7 +401,7 @@ mod tests {
             chat.held.clear();
             chat.transcript = Some(said(&entries));
             drop(state);
-            assert_eq!(answer(&mut chats, "shell", ask)["ok"], true);
+            assert!(send_poke(&mut chats, "shell", ask).is_empty());
         }
         entries.push(poke("forum", "Done?"));
         {
@@ -408,11 +410,14 @@ mod tests {
             chat.held.clear();
             chat.transcript = Some(said(&entries));
         }
-        let more = answer(&mut chats, "shell", ask);
+        let more = send_poke(&mut chats, "shell", ask).pop().unwrap();
         assert!(more["error"].as_str().unwrap().contains("5 times"));
 
         // Only the shell passes one on, and never to a chat the user ended.
-        assert_eq!(answer(&mut chats, "window-1", ask)["ok"], false);
+        assert_eq!(
+            send_poke(&mut chats, "window-1", ask).pop().unwrap()["ok"],
+            false
+        );
         {
             let mut state = lock(&chats.state);
             state.pokes.clear();
@@ -420,10 +425,13 @@ mod tests {
             chat.transcript = Some(said(&["Go".to_owned()]));
             chat.phase = Phase::Ended("closed".to_owned());
         }
-        let ended = answer(&mut chats, "shell", ask);
+        let ended = send_poke(&mut chats, "shell", ask).pop().unwrap();
         assert!(ended["error"].as_str().unwrap().contains("has ended"));
         let none = ask.replace("\"a\"", "\"b\"");
-        assert_eq!(answer(&mut chats, "shell", &none)["error"], "no such chat");
+        assert_eq!(
+            send_poke(&mut chats, "shell", &none).pop().unwrap()["error"],
+            "no such chat"
+        );
     }
 
     #[test]
@@ -443,28 +451,33 @@ mod tests {
         chat.transcript = Some(said(&["Go".to_owned()]));
         lock(&chats.state).chats.push(chat);
         let ask = r#"{ "poke": "a", "text": "Done?", "by": "forum", "id": "p" }"#;
-        let answer = |chats: &mut Chats, ask: &str| {
+        let send_poke = |chats: &mut Chats, ask: &str| {
+            let before = replies(&seen).len();
             chats.receive(&host, "shell", message(ask));
-            replies(&seen).pop().unwrap()
+            replies(&seen).split_off(before)
         };
         // First poke goes straight to the writer: held is empty and transcript is still stale.
-        assert_eq!(answer(&mut chats, ask)["ok"], true);
+        assert!(send_poke(&mut chats, ask).is_empty());
         assert!(lock(&chats.state).chat("a").unwrap().held.is_empty());
         // A second poke before the transcript catches up is blocked as waiting.
-        let burst = answer(&mut chats, ask);
+        let burst = send_poke(&mut chats, ask).pop().unwrap();
         assert!(burst["error"].as_str().unwrap().contains("waits"));
-        // Rejecting the in-flight poke frees the slot and restores the count.
+        // Refusing the in-flight poke reports the failure under action "poke" and frees the slot.
         let pending_id = *lock(&chats.state).pending.keys().next().unwrap();
         lock(&chats.state).refuse(&host, pending_id, "busy");
-        let _ = replies(&seen);
-        assert_eq!(answer(&mut chats, ask)["ok"], true);
+        let failed = replies(&seen).pop().unwrap();
+        assert_eq!(failed["action"], "poke");
+        assert_eq!(failed["reply"], "p");
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["error"], "busy");
+        assert!(send_poke(&mut chats, ask).is_empty());
         // Even if the in-flight flag clears while transcript still only shows "Go", count holds.
         for _ in 1..MOST {
             lock(&chats.state).pokes.0.get_mut("a").unwrap().in_flight = None;
-            assert_eq!(answer(&mut chats, ask)["ok"], true);
+            assert!(send_poke(&mut chats, ask).is_empty());
         }
         lock(&chats.state).pokes.0.get_mut("a").unwrap().in_flight = None;
-        let sixth = answer(&mut chats, ask);
+        let sixth = send_poke(&mut chats, ask).pop().unwrap();
         assert!(sixth["error"].as_str().unwrap().contains("5 times"));
         // Once a newer user message lands in the transcript, the streak resets.
         {
@@ -472,6 +485,6 @@ mod tests {
             state.chat_mut("a").unwrap().transcript =
                 Some(said(&["Go".to_owned(), "Next".to_owned()]));
         }
-        assert_eq!(answer(&mut chats, ask)["ok"], true);
+        assert!(send_poke(&mut chats, ask).is_empty());
     }
 }
