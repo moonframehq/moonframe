@@ -158,6 +158,13 @@ tabbench *args:
     cargo build --quiet --release -p moonframe-app --features profiler
     python3 -B scripts/tabbench.py {{args}}
 
+# Simple's frames while several chats answer next to each other, each frame
+# against 120 Hz. `--app DIR` times another checkout's Simple with this build.
+# The window must be on screen, as for tabbench; `-- --help` lists the options.
+layoutbench *args:
+    cargo build --quiet --release -p moonframe-app --features profiler
+    python3 -B scripts/layoutbench.py {{args}}
+
 # What apps cost while nobody touches them: frames, slow frames and CPU of
 # each idle (`app` for the starter, example names, or --all).
 idlebench *args:

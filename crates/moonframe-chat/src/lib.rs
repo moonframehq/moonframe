@@ -77,8 +77,9 @@
 //! - `history`, `search`, `open_past`, `viewing`, `read`, `move`, the folders'
 //!   and `keep_chats`: every chat there was, for an app that keeps them (see
 //!   `history`).
-//! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
-//!   window, are shared whole; the others share their last few entries. With
+//! - `{ focus = chat, wake?, beside? }`: a chat a view shows, `beside` the one
+//!   shown last. The last four, and any more open in a window (see `history`),
+//!   are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
 //! - What `setup` lists: installing an agent here, and signing in to one.
@@ -212,6 +213,8 @@ pub(crate) struct Chat {
     pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
     pub(crate) pid: Option<u32>,
+    /// Only captured at a new local launch. Never persisted.
+    pub(crate) signing_birth: Option<u64>,
     pub(crate) endpoint: Option<EndpointId>,
     pub(crate) session: Option<String>,
     pub(crate) phase: Phase,
@@ -255,6 +258,7 @@ impl Chat {
             host: None,
             created: now_ms(),
             pid: None,
+            signing_birth: None,
             endpoint: None,
             session: None,
             phase: Phase::Starting,
@@ -746,7 +750,11 @@ impl Chats {
         if let Some(chat) = text("focus") {
             {
                 let mut state = lock(&self.state);
-                state.show(chat);
+                if message.get("beside") == Some(&Value::Bool(true)) {
+                    state.show_beside(chat);
+                } else {
+                    state.show(chat);
+                }
                 state.fill(chat);
                 state.copies.unpin(host.origin().window());
             }

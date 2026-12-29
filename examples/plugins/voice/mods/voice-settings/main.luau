@@ -16,6 +16,11 @@ type State = {
 	pause: number?,
 	-- Delete Models was pressed once.
 	sure: boolean,
+	-- A speech server being typed: its address, and its key's variable.
+	address: string,
+	key: string,
+	-- The address last sent to be added, until another is typed.
+	sent: string?,
 }
 
 local PROVIDER = "provider:voice"
@@ -107,6 +112,47 @@ local function models_row(voice: any, state: State): any
 	}
 end
 
+-- The speech servers of the user's own, what each does, and adding one.
+local function servers_part(voice: any, state: State): any
+	local rows: any = { gap = "none" }
+	for _, server in voice.servers or {} do
+		local does = {}
+		if #server.hears > 0 then
+			table.insert(does, `Hears with {table.concat(server.hears, ", ")}`)
+		end
+		if #server.reads > 0 then
+			table.insert(does, `Reads with {table.concat(server.reads, ", ")}`)
+		end
+		table.insert(rows, settings_row {
+			title = server.address,
+			description = table.concat(does, ". "),
+			border = false,
+			ui.button { "Remove", small = true, variant = "outline", msg = { forget = server.address } },
+		})
+	end
+	-- One at a time: Enter waits for a look to end, as the button does.
+	local add = if voice.finding == true or string.match(state.address, "%S") == nil then nil else { add = true }
+	return ui.column {
+		class = "voice-settings-servers",
+		gap = "small",
+		settings_row {
+			title = "Your own servers",
+			description = "Any with OpenAI's speech requests, such as Voxtral on vLLM, Speaches, LocalAI or Kokoro, or a Coqui one. It is asked what it has, and what it has joins the lists above.",
+			reason = voice.server_error,
+			border = false,
+			ui.button { if voice.finding then "Looking…" else "Find on This Computer", icon = "search", small = true, variant = "outline", disabled = voice.finding == true, msg = "find" },
+		},
+		ui.column(rows),
+		ui.row {
+			gap = "small",
+			align = "center",
+			ui.input { id = "server-address", grow = true, value = state.address, placeholder = "localhost:8000 or https://…", change = { typed = "address" }, submit = add },
+			ui.input { id = "server-key", width = 190, value = state.key, placeholder = "VOICE_… key, if any", change = { typed = "key" }, submit = add },
+			ui.button { "Add", small = true, variant = "outline", disabled = add == nil, msg = add },
+		},
+	}
+end
+
 local PICKS = { "listen", "speak", "voice", "language" }
 
 return mod<<State>> {
@@ -115,11 +161,12 @@ return mod<<State>> {
 	guarded = true,
 	styles = {
 		[".voice-settings"] = { padding = { 12, 24 }, gap = 0 },
+		[".voice-settings-servers"] = { padding = { 0, 0, 12, 0 } },
 		[".voice-settings-licence"] = { padding = { 0, 0, 10, 0 } },
 	},
 
 	init = function()
-		return { menu = "", speed = nil, pause = nil, sure = false }, { tell { refresh = true } }
+		return { menu = "", speed = nil, pause = nil, sure = false, address = "", key = "" }, { tell { refresh = true } }
 	end,
 
 	update = function(state, msg)
@@ -127,12 +174,39 @@ return mod<<State>> {
 			return state, { tell { download = true } }
 		elseif msg == "sample" then
 			return state, { tell { sample = true } }
+		elseif msg == "find" then
+			return state, { tell { server = { find = true } } }
 		elseif msg == "remove" then
 			local sure = state.sure
 			state.sure = not sure
 			return state, if sure then { tell { remove = true } } else {}
 		elseif type(msg) ~= "table" then
 			return state
+		elseif msg.forget then
+			return state, { tell { server = { remove = msg.forget } } }
+		elseif msg.typed then
+			if msg.typed == "key" then
+				state.key = msg.value
+				return state
+			end
+			-- The key goes with the address it was sent with, whether that one
+			-- was added, failed or is still asked: never on to another.
+			if state.sent ~= nil and state.sent ~= msg.value then
+				state.key, state.sent = "", nil
+			end
+			state.address = msg.value
+			return state
+		elseif msg.reply == "voice" then
+			if msg.action == "server" and msg.ok and state.sent == msg.add then
+				state.address, state.key, state.sent = "", "", nil
+			end
+			return state
+		elseif msg.add then
+			if string.match(state.address, "%S") == nil then
+				return state
+			end
+			state.sent = state.address
+			return state, { tell { server = { add = state.address, key_env = if state.key ~= "" then state.key else nil } } }
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.interrupt ~= nil then
@@ -205,6 +279,7 @@ return mod<<State>> {
 				description = "Listens while it reads, and stops as you speak. Wear headphones: through the speakers it hears itself.",
 				switch { on = voice.interrupt == true, msg = { interrupt = not voice.interrupt } },
 			},
+			servers_part(voice, state),
 			models_row(voice, state),
 			ui.text { "A service needs its key in Settings, Environment: GROQ_API_KEY, OPENAI_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, MISTRAL_API_KEY, GOOGLE_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY.", size = "small", tone = "muted", wrap = true },
 		}

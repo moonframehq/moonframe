@@ -74,6 +74,12 @@ struct Microphone(Shared<Option<Hears>>);
 
 impl Ear for Microphone {
     fn send_now(&self) {}
+
+    fn finish(&self) {}
+
+    fn finished(&self) -> bool {
+        crate::lock(&self.0).is_none()
+    }
 }
 
 impl Drop for Microphone {
@@ -219,6 +225,10 @@ impl Rig {
         crate::lock(&self.ear).as_ref().unwrap()(heard);
     }
 
+    fn handed_over(&self) {
+        crate::lock(&self.ear).take();
+    }
+
     fn say_aloud(&mut self, words: &'static str) {
         crate::lock(&self.writes).push(words);
         self.hear(Heard::Speaking);
@@ -318,6 +328,167 @@ fn muting_and_stopping_close_the_microphone() {
 }
 
 #[test]
+fn holding_collects_pauses_and_the_last_words_in_one_text_only_on_release() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.tell(CHAT, json!({"start": true, "hold": true}));
+    assert!(rig.open(), "capture starts before the first tick");
+    // The microphone opens even while the local models are warming up.
+    *crate::lock(&rig.talk.session.as_ref().unwrap().loaded) = None;
+    rig.until("held", |rig| rig.open() && rig.state["held"] == true);
+    rig.say_aloud("First part.");
+    rig.until("buffered", |rig| {
+        rig.talk.session.as_ref().unwrap().held_text() == Some("First part.")
+    });
+    assert!(rig.said().is_empty());
+    assert!(!rig.state.to_string().contains("First part."));
+    rig.tell(
+        CHAT,
+        json!({"say":"early","text":"Don't read this.","done":true}),
+    );
+    assert!(!rig.talk.session.as_ref().unwrap().speaking());
+    thread::sleep(crate::HOLD);
+    rig.tell("shell/other", json!({"release":true}));
+    assert_eq!(rig.state["finishing"], false);
+    rig.tell(CHAT, json!({"release":true}));
+    assert_eq!(rig.state["finishing"], true);
+    // A short final word need not be announced by a Speaking event.
+    rig.talk.tick(&rig.host);
+    assert!(rig.open());
+    crate::lock(&rig.writes).push("Second part.");
+    rig.hear(Heard::Utterance(Wav::new(16_000, vec![9000; 6400])));
+    rig.handed_over();
+    rig.until("off", |rig| rig.state["state"] == "off");
+    assert_eq!(rig.said(), ["First part. Second part."]);
+    assert_eq!(
+        rig.told.iter().find(|t| t["said"].is_string()).unwrap()["held"],
+        true
+    );
+    assert!(!rig.open());
+}
+
+#[test]
+fn only_hands_free_needs_a_working_reader() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.talk.voices.clear();
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    assert!(rig.open());
+    assert_eq!(rig.told.last().unwrap()["ok"], true);
+    rig.say_aloud("Write this.");
+    thread::sleep(crate::HOLD);
+    rig.tell(CHAT, json!({"release":true}));
+    rig.handed_over();
+    rig.until("text", |rig| rig.said() == ["Write this."]);
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    rig.tell(CHAT, json!({"release":true}));
+    assert!(!rig.open());
+    let ended = rig.told.last().unwrap();
+    assert_eq!(ended["ended"], true);
+    assert_eq!(ended["error"], "No voice named `reader`");
+}
+
+#[test]
+fn a_quick_release_keeps_listening_and_a_cancel_discards_held_words() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    rig.tell(CHAT, json!({"release":true}));
+    rig.until("hands-free", |rig| rig.open() && rig.state["held"] == false);
+    rig.say_aloud("Hello");
+    rig.until("sent", |rig| rig.said() == ["Hello"]);
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    rig.until("open", Rig::open);
+    rig.say_aloud("Discard this");
+    rig.until("buffered", |rig| {
+        rig.talk.session.as_ref().unwrap().held_text().is_some()
+    });
+    rig.tell(CHAT, json!({"stop":true}));
+    rig.tell(CHAT, json!({"release":true}));
+    assert_eq!(rig.state["state"], "off");
+    assert_eq!(rig.said(), ["Hello"]);
+}
+
+#[test]
+fn finishing_keeps_what_was_being_said() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.hear(Heard::Speaking);
+    rig.until("hearing", |rig| rig.state["state"] == "hearing");
+    rig.tell(CHAT, json!({ "finish": true }));
+    assert_eq!(rig.state["finishing"], true);
+    assert_eq!(rig.state["state"], "transcribing");
+    rig.talk.tick(&rig.host);
+    assert!(rig.open(), "it still hands over what it heard");
+    rig.tell(CHAT, json!({ "say": "a1", "text": "Late.", "done": true }));
+    assert!(
+        crate::lock(&rig.read).is_empty(),
+        "the user is done listening"
+    );
+    rig.say_aloud("Look at the disk");
+    rig.handed_over();
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert_eq!(rig.said(), ["Look at the disk"]);
+    let last = rig.told.last().unwrap();
+    assert_eq!(
+        (&last["ended"], &last["error"]),
+        (&json!(true), &Value::Null)
+    );
+    assert!(!rig.open());
+}
+
+#[test]
+fn finishing_ends_at_once_with_nothing_said_and_never_waits_for_a_stuck_microphone() {
+    let mut rig = Rig::new();
+    rig.begin();
+    // An earlier cough is no reason to complain at the end.
+    rig.say_aloud("Um.");
+    rig.until("missed", |rig| rig.state["missed"] == true);
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.handed_over();
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert_eq!(rig.told.last().unwrap()["error"], Value::Null);
+
+    rig.begin();
+    rig.hear(Heard::Speaking);
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert!(rig.said().is_empty());
+}
+
+#[test]
+fn nothing_heard_is_never_silent() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.hear(Heard::Silent(true));
+    rig.until("silent", |rig| rig.state["silent"] == true);
+    rig.hear(Heard::Silent(false));
+    rig.until("sound", |rig| rig.state["silent"] == false);
+    rig.say_aloud("Um.");
+    rig.until("missed", |rig| rig.state["missed"] == true);
+    rig.hear(Heard::Speaking);
+    rig.until("heard again", |rig| rig.state["missed"] == false);
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.say_aloud("[BLANK_AUDIO]");
+    rig.handed_over();
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    let why = |rig: &Rig| {
+        rig.told.last().unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(why(&rig).contains("No words"));
+
+    rig.begin();
+    rig.hear(Heard::Silent(true));
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.handed_over();
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert!(why(&rig).contains("no sound"));
+}
+
+#[test]
 fn a_speaker_that_stops_is_not_waited_for() {
     let mut rig = Rig::new();
     rig.begin();
@@ -410,6 +581,98 @@ fn nothing_is_fetched_or_heard_before_the_user_says_so() {
     assert_eq!(rig.told.pop().unwrap()["error"], local::NOT_READY);
     assert!(!rig.open());
     assert!(!rig.folder.path().join("models").exists());
+}
+
+#[test]
+fn a_server_is_added_picked_kept_and_taken_off() {
+    let port = servers::tests::serve(|request, _| match request {
+        "GET /v1/models HTTP/1.1" => (200, br#"{"data":[{"id":"whisper-small"}]}"#.to_vec()),
+        _ => (404, Vec::new()),
+    });
+    let mut rig = Rig::new();
+    let address = format!("http://localhost:{port}/v1");
+    let add = json!({ "server": { "add": format!("localhost:{port}") } });
+    // Only from where the user picks.
+    rig.tell("a-window", add.clone());
+    assert_eq!(rig.state["finding"], false);
+    rig.tell("voice-settings", add);
+    assert_eq!(rig.state["finding"], true);
+    // Another meanwhile is told no, not left waiting.
+    rig.tell("voice-settings", json!({ "server": { "add": "gpu" } }));
+    let told = rig.told.pop().unwrap();
+    assert_eq!((&told["add"], &told["ok"]), (&json!("gpu"), &json!(false)));
+    rig.until("found", |rig| rig.state["finding"] == false);
+    let told = rig.told.pop().unwrap();
+    let typed = json!(format!("localhost:{port}"));
+    assert_eq!((&told["add"], &told["ok"]), (&typed, &json!(true)));
+    assert_eq!(
+        rig.state["servers"],
+        json!([
+            { "address": address, "hears": ["whisper-small"], "reads": [] }
+        ])
+    );
+    let engine = format!("{address} whisper-small");
+    rig.until("ready", |rig| {
+        let engines = rig.state["engines"].as_array().unwrap();
+        (engines.iter()).any(|one| one["name"] == engine.as_str() && one["ready"] == true)
+    });
+    let engines = rig.state["engines"].as_array().unwrap();
+    assert!((engines.iter()).any(|one| one["name"] == engine.as_str() && one["remote"] == false));
+    rig.tell("voice-settings", json!({ "use": { "listen": engine } }));
+    assert_eq!(rig.state["listen"], engine);
+    let kept = Choices::load(&rig.folder.path().join("voice.json"));
+    assert_eq!((kept.servers.len(), kept.listen), (1, Some(engine)));
+
+    rig.tell("voice-settings", json!({ "server": { "remove": address } }));
+    assert_eq!(rig.state["servers"], json!([]));
+    assert_eq!(rig.state["listen"], LOCAL);
+    // Taken off while it is looked at again, it stays off.
+    rig.tell("voice-settings", json!({ "server": { "add": address } }));
+    rig.tell("voice-settings", json!({ "server": { "remove": address } }));
+    rig.until("looked", |rig| rig.state["finding"] == false);
+    assert_eq!(rig.state["servers"], json!([]));
+
+    rig.tell(
+        "voice-settings",
+        json!({ "server": { "add": "http://example.com" } }),
+    );
+    rig.until("refused", |rig| rig.state["finding"] == false);
+    let told = rig.told.pop().unwrap();
+    assert_eq!(
+        (&told["ok"], &told["error"]),
+        (&json!(false), &rig.state["server_error"])
+    );
+    assert!(
+        rig.state["server_error"]
+            .as_str()
+            .unwrap()
+            .contains("https")
+    );
+}
+
+#[test]
+fn a_conversation_ends_when_its_server_takes_another_key() {
+    use servers::tests::keyed;
+    let mut rig = Rig::new();
+    let with = |rig: &mut Rig, key| {
+        let next = rig.talk.choices.with_servers(vec![keyed(key)]);
+        rig.talk.keep_servers(&rig.host, next);
+    };
+    rig.begin();
+    with(&mut rig, None);
+    // Not one it uses.
+    with(&mut rig, Some("VOICE_OLD"));
+    assert!(rig.talk.session.is_some());
+    rig.talk.choices.speak = Some("https://example.com/v1 kokoro".into());
+    let known = rig.talk.choices.clone();
+    assert!(!known.asks_otherwise(&known.with_servers(vec![keyed(None)])));
+    assert!(known.asks_otherwise(&known.without("https://example.com/v1")));
+    let next = Choices {
+        speak: known.speak.clone(),
+        ..known.with_servers(vec![keyed(Some("VOICE_NEW"))])
+    };
+    rig.talk.keep_servers(&rig.host, next);
+    assert!(rig.talk.session.is_none());
 }
 
 #[test]

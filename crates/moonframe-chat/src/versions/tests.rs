@@ -62,7 +62,7 @@ impl App {
         let mut chat = Chat::starting(id.into(), "shell".into(), "claude".into(), cwd);
         chat.phase = Phase::Live;
         lock(&self.shared).chats.push(chat);
-        lock(&self.shared).shown.show(id);
+        lock(&self.shared).shown.show(id, |_| false);
     }
 
     fn mods(&self) -> PathBuf {

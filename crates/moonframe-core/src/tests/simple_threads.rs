@@ -148,6 +148,8 @@ fn a_launcher_has_no_sidebar_until_asked() {
     };
     ws.set_window(sized((680, 136)));
     assert!(!sidebar_shows(&ws));
+    // What it asked as it opened.
+    ws.take_requests();
     // Its button asks for the room to show it.
     ws.send(SHELL, SHELL, Data::map([("sidebar", true.into())]));
     let asked = ws.take_requests();

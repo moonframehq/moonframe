@@ -83,17 +83,23 @@ impl PluginsWindow {
     pub(super) fn heading(text: &'static str, total: String, cx: &Context<Self>) -> AnyElement {
         div()
             .flex()
-            .justify_between()
+            .items_center()
             .gap_2()
             .px_3()
-            .pt_3()
+            .pt_4()
             .pb_1()
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(cx.theme().muted_foreground)
-            .child(text)
-            .child(div().font_weight(FontWeight::NORMAL).child(total))
+            .child(Self::heading_name(text))
+            .child(Self::note(total, cx))
             .into_any_element()
+    }
+
+    /// The name in a section's heading, larger than those of its plugins.
+    pub(super) fn heading_name(text: impl Into<SharedString>) -> Div {
+        div()
+            .flex_none()
+            .text_lg()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(text.into())
     }
 
     /// A plugin's icon, name and lines, with `controls` at the end.
@@ -108,7 +114,9 @@ impl PluginsWindow {
             .px_3()
             .py(px(10.))
             .flex()
-            .items_center()
+            // The picture and the controls stay by the name, however many
+            // lines are under it.
+            .items_start()
             .gap(px(14.))
             .child(tile)
             .child(
@@ -135,7 +143,14 @@ impl PluginsWindow {
                     )
                     .children(lines),
             )
-            .child(div().flex_none().child(controls))
+            .child(
+                div()
+                    .flex_none()
+                    .min_h(px(tile::SIDE))
+                    .flex()
+                    .items_center()
+                    .child(controls),
+            )
             .into_any_element()
     }
 
@@ -337,7 +352,7 @@ impl PluginsWindow {
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .children(self.listed_size(index, listing))
+                .children(self.listed_size(index, listing, cx))
                 .child(controls),
         )
     }

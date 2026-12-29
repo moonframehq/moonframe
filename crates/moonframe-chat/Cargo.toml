@@ -48,7 +48,8 @@ ureq.workspace      = true
 windows-sys = { features = ["Win32_System_Pipes", "Win32_System_Threading"], workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+chrono-tz.workspace = true
+tempfile.workspace  = true
 
 # Runs itself as the chat program, with that program's arguments.
 [[test]]
