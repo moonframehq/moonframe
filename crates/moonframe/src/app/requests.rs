@@ -133,6 +133,7 @@ impl MoonframeApp {
             Request::Corner(request) => self.corner_request(from, request, cx),
             Request::StatusItem(request) => self.status_item_request(from, request, cx),
             Request::Hotkey(request) => self.hotkey_request(from, request, cx),
+            Request::Page(request) => self.page_request(from, request, cx),
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             // The workspace answers it before it gets here.
