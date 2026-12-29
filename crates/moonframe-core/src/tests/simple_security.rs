@@ -1,9 +1,8 @@
 //! Settings' Security page in Simple (`components/simple-security`): what it
 //! asks the `env` provider for about the keys made for agents, and what it
 //! does with the answers. The provider decides (crates/moonframe-env).
-use {
-    super::{simple_plugins::simple, *},
-    crate::{Acting, ViewAct},
+use crate::{
+    Acting, Data, Platform, ViewAct, WindowState, Workspace, tests::simple_plugins::simple,
 };
 
 const PAGE: &str = "settings-security";
@@ -57,6 +56,10 @@ fn gpg_key() -> Data {
 /// The page on Linux, where any program can read the keyring, with `keys`.
 fn page(keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
     let (dir, mut ws) = simple(&[]);
+    ws.set_window(WindowState {
+        platform: Platform::Linux,
+        ..WindowState::default()
+    });
     show(&mut ws, keys);
     ws.take_outbox();
     (dir, ws)
@@ -113,6 +116,20 @@ fn click(ws: &mut Workspace, label: &str) {
         panic!("{label} takes no click");
     };
     ws.dispatch(&owner, &action);
+}
+
+#[test]
+fn windows_offers_neither_ssh_setup_nor_commit_signing() {
+    let (_dir, mut ws) = simple(&[]);
+    ws.set_window(WindowState {
+        platform: Platform::Windows,
+        ..WindowState::default()
+    });
+    ws.set_host("env", Data::map([("vars", list(&[]))]));
+    let shown = lines(&ws);
+    assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
+    assert!(shown.contains("Agents' commits can't be signed on this computer."));
+    assert!(!shown.contains("Set up signing"));
 }
 
 #[test]
