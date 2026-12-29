@@ -270,3 +270,59 @@ return mod {
     window.click_at(point(bounds.left() + px(10.0), bounds.center().y));
     assert_eq!(window.log(), "|a");
 }
+
+#[gpui_kit::test]
+fn revision_timeline_lets_what_surrounds_it_scroll_and_click(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '' } end,
+    update = function(state, msg)
+        logged(state, if type(msg) == 'table' then msg.revision else msg)
+    end,
+    view = function(state)
+        return shell(state, ui.column { height = 260, scroll = 'y', gap = 'none',
+            ui.row { height = 228, shrink = false, gap = 'none',
+                ui.revision_timeline {
+                    entries = {
+                        { id = 'a', label = '1/2', summary = string.rep('A long prompt. ', 20) },
+                        { id = 'b', label = '2/2', summary = 'Short.' },
+                    }, select = 'pick', side = 'left', labels = 'hover', dates = false,
+                    preview = true, spread = 0, tick_width = 6, width = 60, height = 228,
+                    inset = 100, card_width = 320, summary_lines = 8, emphasis = 'summary',
+                },
+                ui.row { class = 'beside', msg = 'beside', width = 300, height = 228 },
+            },
+            ui.row { height = 900, shrink = false },
+        })
+    end,
+}
+"#,
+    );
+    let start = window.bounds("revision-timeline");
+    let at = |x, y| point(start.left() + px(x), start.top() + px(y));
+    // The card opens over the row beside the ruler, which keeps its clicks.
+    window
+        .cx
+        .simulate_mouse_move(at(10.0, 107.0), None, Modifiers::none());
+    window.settle();
+    window.click_at(at(200.0, 107.0));
+    assert_eq!(window.log(), "|beside");
+    let mut wheel = |y| {
+        window.cx.simulate_event(ScrollEvent {
+            position: at(10.0, y),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-30.0))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: Default::default(),
+        });
+        window.settle();
+        window.bounds("revision-timeline").top()
+    };
+    assert_eq!(wheel(107.0), start.top(), "the rail keeps the wheel");
+    assert!(
+        wheel(20.0) < start.top(),
+        "the room for the card leaves it to what is around"
+    );
+}

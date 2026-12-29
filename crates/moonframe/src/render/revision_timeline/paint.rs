@@ -4,6 +4,17 @@ use {
     moonframe_core::{RevisionTimeline, TimelineLabels, TimelineSide},
 };
 
+/// The preview card a frame shows, and where the ruler left room for it.
+#[derive(Clone, Copy)]
+pub(super) struct Preview {
+    index: usize,
+    /// The card's edge beside the ticks.
+    anchor: Pixels,
+    y: Pixels,
+    room: f32,
+}
+
+/// Paints the ticks and labels, and returns the card to paint over them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ruler(
     model: &RevisionTimeline,
@@ -14,7 +25,7 @@ pub(super) fn ruler(
     accent: Hsla,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Option<Preview> {
     let muted = cx.theme().muted_foreground;
     let foreground = cx.theme().foreground;
     let alpha = if model.disabled {
@@ -49,7 +60,7 @@ pub(super) fn ruler(
             window,
             cx,
         );
-        return;
+        return None;
     }
     let mut last_label = -100.0;
     let mut preview = None;
@@ -125,7 +136,12 @@ pub(super) fn ruler(
         }
         .opacity(alpha);
         if is_detail && model.preview {
-            preview = Some((tick.index, anchor, y, room));
+            preview = Some(Preview {
+                index: tick.index,
+                anchor,
+                y,
+                room,
+            });
         } else {
             let day = entry.day.as_deref().filter(|_| model.dates);
             if let Some(day) = day {
@@ -163,22 +179,46 @@ pub(super) fn ruler(
         }
         last_label = tick.y;
     }
-    // Cards cover nearby labels, but never the rail or a later-painted tick.
-    if let Some((index, anchor, y, room)) = preview {
-        text::card(
-            &model.entries[index],
-            model.dates,
-            model.summary_lines,
-            model.emphasis,
-            anchor,
-            y,
-            room,
-            left,
-            area,
-            window,
-            cx,
-        );
-    }
+    preview
+}
+
+/// Paints the card. It covers nearby labels, but never the rail. With a
+/// `card_width` it takes that much of the window, whatever the ruler's own
+/// width; else it stays inside the ruler's box.
+pub(super) fn card(
+    model: &RevisionTimeline,
+    preview: Preview,
+    area: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let left = model.side == TimelineSide::Left;
+    let width = match model.card_width {
+        Some(wanted) => {
+            let viewport = window.viewport_size().width;
+            wanted.min(
+                f32::from(if left {
+                    viewport - preview.anchor
+                } else {
+                    preview.anchor
+                }) - 6.0,
+            )
+        },
+        None => preview.room.min(320.0),
+    };
+    text::card(
+        &model.entries[preview.index],
+        model.dates,
+        model.summary_lines,
+        model.emphasis,
+        preview.anchor,
+        preview.y,
+        width,
+        left,
+        area,
+        window,
+        cx,
+    );
 }
 
 /// The longest painted tick: shared by preview placement and rail hit testing.

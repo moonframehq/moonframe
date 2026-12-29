@@ -31,13 +31,28 @@ fn spaces_before_the_cut_are_dropped() {
 }
 
 #[test]
-fn a_first_word_too_long_leaves_the_ellipsis() {
+fn a_first_word_too_long_is_cut_inside() {
     assert_eq!(
         clamp_words("Supercalifragilistic word", within(5)),
-        "\u{2026}"
+        "Supe\u{2026}"
     );
+    // Not even one character.
+    assert_eq!(clamp_words("Super word", within(1)), "\u{2026}");
     // Nothing to cut: an empty summary stays empty.
     assert_eq!(clamp_words("", within(0)), "");
+}
+
+#[test]
+fn text_without_spaces_is_cut_between_characters() {
+    let chinese = "请检查时间线上的卡片为什么没有显示我输入的完整内容".repeat(3);
+    let cut = clamp_words(&chinese, within(20));
+    assert_eq!(cut.chars().count(), 20);
+    assert!(chinese.starts_with(cut.trim_end_matches('\u{2026}')));
+    // A few spaces before it do not cost the rest.
+    let cut = clamp_words(&format!("PR 887 {chinese}"), within(20));
+    assert_eq!(cut.chars().count(), 20);
+    let path = "Read /home/me/.config/app/prompts/a-very-long-file-name.md now";
+    assert_eq!(clamp_words(path, within(20)), "Read /home/me/.conf\u{2026}");
 }
 
 #[test]

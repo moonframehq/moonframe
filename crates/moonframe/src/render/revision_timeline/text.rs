@@ -67,9 +67,14 @@ pub(super) fn label(
     );
 }
 
+/// A word longer than this is cut inside rather than dropped whole: a path, a
+/// URL, or a sentence in a script that puts no spaces between words.
+const LONG_WORD: usize = 24;
+
 /// `text`, or its longest start that `fits` once an ellipsis ends it, cut
-/// between words; just the ellipsis when not even one word does. Searches
-/// the word ends by halves, so a long summary costs a few checks.
+/// between words, or inside a word too long to drop; just the ellipsis when
+/// not even one character does. Searches by halves, so a long summary costs a
+/// few checks.
 pub(super) fn clamp_words(text: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     if fits(text) {
         return text.to_owned();
@@ -80,20 +85,41 @@ pub(super) fn clamp_words(text: &str, mut fits: impl FnMut(&str) -> bool) -> Str
         .map(|(index, _)| index)
         .filter(|&index| index > 0 && !text[..index].trim_end().is_empty())
         .collect();
-    let cut = |end: usize| format!("{}\u{2026}", text[..end].trim_end());
+    let words = longest(text, &ends, &mut fits);
+    let start = words.map_or(0, |count| ends[count - 1]);
+    let word = text[start..].trim_start();
+    let word = word.split(char::is_whitespace).next().unwrap_or(word);
+    if words.is_none() || word.chars().count() > LONG_WORD {
+        let from = text.len() - text[start..].trim_start().len();
+        let inside: Vec<usize> = word
+            .char_indices()
+            .skip(1)
+            .map(|(index, _)| from + index)
+            .collect();
+        if let Some(count) = longest(text, &inside, &mut fits) {
+            return cut(text, inside[count - 1]);
+        }
+    }
+    cut(text, start)
+}
+
+fn cut(text: &str, end: usize) -> String {
+    format!("{}\u{2026}", text[..end].trim_end())
+}
+
+/// How many of `ends`, in order, `text` reaches before its cut no longer
+/// `fits`; none when not even the first does.
+fn longest(text: &str, ends: &[usize], fits: &mut impl FnMut(&str) -> bool) -> Option<usize> {
     let (mut low, mut high) = (0, ends.len());
     while low < high {
         let middle = (low + high).div_ceil(2);
-        if fits(&cut(ends[middle - 1])) {
+        if fits(&cut(text, ends[middle - 1])) {
             low = middle;
         } else {
             high = middle - 1;
         }
     }
-    match low {
-        0 => "\u{2026}".to_owned(),
-        count => cut(ends[count - 1]),
-    }
+    (low > 0).then_some(low)
 }
 
 /// Lines of summary that fit a card in a timeline `height` tall, at most
@@ -125,13 +151,12 @@ pub(super) fn card(
     emphasis: TimelineEmphasis,
     anchor: Pixels,
     y: Pixels,
-    room: f32,
+    width: f32,
     left: bool,
     area: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let width = room.min(320.0);
     if width < 48.0 {
         return;
     }

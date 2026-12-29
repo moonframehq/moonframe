@@ -15,7 +15,7 @@ use {
     },
     crate::color::ThemeColor as _,
     geometry::{Tick, capacity, margin, nearest, position, ticks},
-    gpui_kit::{component::ActiveTheme as _, *},
+    gpui_kit::{component::ActiveTheme as _, prelude::FluentBuilder as _, *},
     moonframe_core::{Part, Resolved, RevisionTimeline, TimelineSide},
     std::{
         cell::{Cell, RefCell},
@@ -179,18 +179,24 @@ impl TimelineView {
         }
     }
 
+    /// Whether `point` is in the room a larger inset leaves for the card, which
+    /// is no more rail to point at or scroll.
+    fn in_inset(&self, point: Point<Pixels>) -> bool {
+        let bounds = self.bounds.get();
+        let y = f32::from(point.y - bounds.top());
+        let height = f32::from(bounds.size.height);
+        let beyond = margin(height, &self.model.metrics) - 20.0;
+        self.model.preview && beyond > 0.0 && !(beyond..=height - beyond).contains(&y)
+    }
+
     fn over_rail(&self, point: Point<Pixels>) -> bool {
         if !self.model.preview {
             return true;
         }
-        let bounds = self.bounds.get();
-        // A larger inset leaves room for the card, not more rail to point at.
-        let y = f32::from(point.y - bounds.top());
-        let height = f32::from(bounds.size.height);
-        let beyond = margin(height, &self.model.metrics) - 20.0;
-        if beyond > 0.0 && !(beyond..=height - beyond).contains(&y) {
+        if self.in_inset(point) {
             return false;
         }
+        let bounds = self.bounds.get();
         let distance = if self.model.side == TimelineSide::Left {
             point.x - bounds.left()
         } else {
@@ -275,7 +281,7 @@ impl TimelineView {
 }
 
 impl Render for TimelineView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last).as_secs_f32();
         self.last = now;
@@ -310,6 +316,27 @@ impl Render for TimelineView {
         let reveal = self.reveal;
         self.reveal = false;
         let accent = self.accent;
+        // Entering and leaving the rail both redraw, so this follows the pointer.
+        let pointing = self.over_rail(window.mouse_position());
+        // A card wider than the box is painted after the window's other
+        // content, outside this box's clip. It stays paint alone: what is
+        // under it keeps the pointer.
+        let card = Rc::new(Cell::new(None));
+        let floating = self.model.card_width.is_some().then(|| {
+            let (card, model) = (card.clone(), self.model.clone());
+            deferred(
+                canvas(
+                    |_, _, _| {},
+                    move |area, (), window, cx| {
+                        if let Some(preview) = card.take() {
+                            paint::card(&model, preview, area, window, cx);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+        });
         let drawing = canvas(
             move |area, _, _| {
                 bounds.set(area);
@@ -335,7 +362,13 @@ impl Render for TimelineView {
                     &model.metrics,
                 );
                 let hover = pointer_y.and_then(|y| nearest(&ticks, y));
-                paint::ruler(&model, &ticks, selected, hover, area, accent, window, cx);
+                let preview =
+                    paint::ruler(&model, &ticks, selected, hover, area, accent, window, cx);
+                if model.card_width.is_some() {
+                    card.set(preview);
+                } else if let Some(preview) = preview {
+                    paint::card(&model, preview, area, window, cx);
+                }
                 *painted.borrow_mut() = ticks;
                 // Keep the viewport chosen after layout, without another redraw.
                 let _ = weak_paint.update(cx, |view, _| view.start = start);
@@ -353,7 +386,7 @@ impl Render for TimelineView {
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus)
-            .cursor_pointer()
+            .when(pointing, |ruler| ruler.cursor_pointer())
             .on_mouse_move(
                 cx.listener(|view, event: &MouseMoveEvent, _, cx| view.point(event.position, cx)),
             )
@@ -382,7 +415,7 @@ impl Render for TimelineView {
             )
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
-                if view.model.disabled {
+                if view.model.disabled || view.in_inset(event.position) {
                     return;
                 }
                 let delta = f32::from(event.delta.pixel_delta(px(18.0)).y);
@@ -410,5 +443,6 @@ impl Render for TimelineView {
                 cx.stop_propagation();
             }))
             .child(drawing)
+            .children(floating)
     }
 }
