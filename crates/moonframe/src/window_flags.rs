@@ -67,19 +67,23 @@ pub(crate) fn grow_on_desktop(window: &mut Window, size: (f32, f32), cx: &mut Ap
 
 /// Where a side of a window from `start` and `length` long goes as it
 /// becomes `wanted` long, on a screen's from `screen.0` and `screen.1` long:
-/// its new start and length. It keeps the end nearest the screen's, and
-/// never shrinks.
+/// its new start and length. It keeps the end nearest the screen's, as far as
+/// it then fits on the screen, and never shrinks. One already long enough
+/// stays where it is, even partly off the screen.
 #[cfg(any(target_os = "macos", test))]
 fn grown(start: f64, length: f64, wanted: f64, screen: (f64, f64)) -> (f64, f64) {
-    let longer = wanted.min(screen.1).max(length);
-    let before = start - screen.0;
-    let after = screen.0 + screen.1 - (start + length);
-    let start = if after < before {
-        start + length - longer
+    let longer = wanted.min(screen.1);
+    if longer <= length {
+        return (start, length);
+    }
+    let end = start + length;
+    let screen_end = screen.0 + screen.1;
+    let kept = if screen_end - end < start - screen.0 {
+        end - longer
     } else {
         start
     };
-    (start, longer)
+    (kept.clamp(screen.0, screen_end - longer), longer)
 }
 
 /// Gives `window` what its mod asked for as it opened.
@@ -206,7 +210,13 @@ mod tests {
         // Near the start of the screen, then near its end.
         assert_eq!(grown(108., 200., 300., screen), (108., 300.));
         assert_eq!(grown(892., 200., 300., screen), (792., 300.));
-        // What is larger stays, and none outgrows the screen.
+        // Dragged to where neither end leaves it room, it moves over.
+        assert_eq!(grown(600., 200., 900., screen), (100., 900.));
+        assert_eq!(grown(300., 200., 900., screen), (200., 900.));
+        // What is larger stays, also partly off the screen, and none
+        // outgrows it.
+        assert_eq!(grown(20., 200., 200., screen), (20., 200.));
+        assert_eq!(grown(20., 200., 300., screen), (100., 300.));
         assert_eq!(grown(892., 200., 150., screen), (892., 200.));
         assert_eq!(grown(900., 200., 5000., screen), (100., 1000.));
     }
