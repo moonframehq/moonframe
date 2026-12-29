@@ -427,6 +427,7 @@ pub(crate) fn offer() {
         crate::agent_access::tools::elsewhere,
         crate::agent_access::tools::call_elsewhere,
     );
+    moonframe_providers::mcp::offer_window_words(crate::agent_access::tools::window_briefs);
     moonframe_providers::mcp::offer_chats(|window| {
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();

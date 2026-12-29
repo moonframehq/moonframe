@@ -1563,6 +1563,20 @@ end,
   (the built-in app, the user's folder, a profile's app package) may open
   a panel: never an installed package's, an embedder's entry or a scratch
   window, since a panel lies over every app and takes the keyboard.
+  `desktop = true` makes the window part of the desktop, for what should be
+  a glance away without taking room (a list of chats): under every app's
+  windows and over the wallpaper and its icons, on every Space, with no
+  title bar, shadow or background, so only what the layout draws is seen.
+  It opens at the bottom right, clear of the Finder's icons, or at the
+  corner it names (`desktop = "bottom-left"`), and moves by a `drag = true`
+  row. A click on it reaches its layout without bringing the app forward or
+  taking the keyboard; one beside it, where a row or column has no
+  background, edge or action, reaches the desktop, and still sends
+  `outside` to a row or column that has it. It stays when the app is
+  hidden. Only as it opens: a window already open elsewhere is raised
+  where it is, so close it first. Not with `panel`,
+  `on_top` or `fullscreen`; macOS, so far (elsewhere it opens as any
+  window), and only the app's own mods may, as for a panel.
   `on_top = true` keeps the window above every other app's, there while
   another app is in front (a meeting's compact window); `private = true`
   leaves it out of screen captures, recordings and screen sharing. Either
@@ -3797,7 +3811,7 @@ seen.
 
 **Listings.** List what has dates, names and titles with `use "listing"`, not
 rows of your own: from its `items`, or from a provider that searches
-(`source = "provider:<name>"`, as `apps/simple/providers/msgvault`).
+(`source = "provider:<name>"`, as `examples/plugins/msgvault/providers/msgvault`).
 A source hears `{ watch = true }`, `{ leave = true }`, `{ open = id }`,
 `{ save | show = { id, file } }`, `{ look = "comfortable" | "console" }`,
 `{ stop = true }` and, from a `listing-card`, `{ window = true }` with its

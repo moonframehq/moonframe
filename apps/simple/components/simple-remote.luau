@@ -19,16 +19,16 @@ Say what you show in plain words ("I opened a map from San Francisco"). Don't me
 It is one file, main.luau in your working folder. It isn't there yet. The app copies it over when a step of yours that changed something is done, and shows it. Write it with your file editing tool, not a shell command: only then are they not asked. You are not told whether it loaded, so keep it simple and close to the examples here; if they say something is wrong, read your file again and fix it.
 
 ```lua
-local trip_map = use "trip-map"
+local route_map = use "route-map"
 
 return mod {
 	-- `title` and `icon` (a Lucide name): what the window is, one or two words.
 	-- `props` place the chat: chat = "right" (default), "left" or "bottom"; width in pixels; small = true keeps the app window small.
 	tab = { title = "Map", icon = "map", props = { chat = "right", width = 360 } },
 	view = function(state, app)
-		return trip_map { id = "trip", stops = {
-			{ name = "San Francisco", lat = 37.7749, lon = -122.4194, note = "You are here" },
-			{ name = "Big Sur", lat = 36.2704, lon = -121.8081, note = "2 nights" },
+		return route_map { grow = true, stops = {
+			{ label = "1", lat = 37.7749, lon = -122.4194 },
+			{ label = "2", lat = 36.2704, lon = -121.8081 },
 		} }
 	end,
 }
@@ -78,7 +78,7 @@ The window runs on their computer without any right to it. These do not work the
 
 # Ready-made
 Call these as written here. You can't read their files.
-- `use "trip-map"`: { id, stops = { { name, lat, lon, note?, warning?, facts? = { { label, value } } } }, travel? = "car" | "bike" | "walk", title? }.
+- `use "route-map"`: { grow = true, stops = { { lat, lon, label? } }, travel? = "car" | "bike" | "walk" }.
 - `use "diagram-board"`, for any diagram: { id, pages = { { id, title, shapes = { { id, kind = "box" | "pill" | "diamond" | "ellipse" | "text" | "sticky", x, y, w, h, label, fill? = "#c7d2fe" } }, links = { { id, from, to, label?, dashed? } } } } }. Sizes are pixels; leave 60 or more between shapes for the links, and 130 by 56 for a few words. They can edit it too.
 - `use "line-chart"`: { labels = { "Mon", "Tue" }, series = { { name = "Errors", points = { 3, 6 }, color? } }, max = 10, ticks = { "10", "5", "0" }, width = 600, height = 180 }.
 - `use "bar-chart"`: { series = { { name = "Passed", tone = "success" }, { name = "Failed", tone = "danger" } }, buckets = { { label = "Mon", values = { 42, 1 } } }, axis = true, slot = 60, height = 160 }: `slot` is the pixels each bar takes. Tones: accent success warning danger muted c1 to c6.

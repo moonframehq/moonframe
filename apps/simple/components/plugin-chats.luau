@@ -1,9 +1,15 @@
--- Passes a plugin's chat requests on to `provider:chat` for Simple's shell
--- (`app/keep-chat`, `app/keepers`, `app/poke-chat`) and publishes poke results
+-- Passes a plugin's chat requests on for Simple's shell (`app/suggested`,
+-- `app/keep-chat`, `app/keepers`, `app/poke-chat`) and publishes poke results
 -- on `simple/poked`. It draws nothing.
 
-local function step(state: any, msg: any): { any }?
-	if msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
+local function step(state: any, msg: any, close_history: (any) -> { any }?): { any }?
+	if msg.topic == "app/suggested" then
+		local last = state.suggested
+		-- Its box shows: a copy, an example or an app of the bar may be over it.
+		state.copy, state.example, state.home, state.app = nil, nil, nil, nil
+		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by } :: any
+		return close_history(state)
+	elseif msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
 		return { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
 	elseif msg.topic == "app/poke-chat" then
 		return { { to = "provider:chat", msg = { poke = msg.value.chat, text = msg.value.text, by = msg.value.by, id = { chat = msg.value.chat, by = msg.value.by } } } }

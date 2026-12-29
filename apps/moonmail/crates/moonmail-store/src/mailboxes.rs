@@ -30,10 +30,28 @@ impl Archive {
     }
 
     pub fn mailbox_server_role(&self, id: i64, role: Option<MailboxRole>) -> Result<()> {
+        let next = role.map(MailboxRole::as_str);
+        let existing: Option<(String, Option<String>)> = self
+            .connection
+            .query_row(
+                "SELECT account,server_role FROM mailboxes WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if existing
+            .as_ref()
+            .is_some_and(|(_, current)| current.as_deref() == next)
+        {
+            return Ok(());
+        }
         self.connection.execute(
             "UPDATE mailboxes SET server_role=?2 WHERE id=?1",
-            params![id, role.map(MailboxRole::as_str)],
+            params![id, next],
         )?;
+        if let Some((account, _)) = existing {
+            crate::reply_zero::mark_account_dirty_on(&self.connection, &account)?;
+        }
         Ok(())
     }
 
@@ -55,6 +73,7 @@ impl Archive {
             "UPDATE mailboxes SET user_role=?2 WHERE id=?1",
             params![id, role.map(MailboxRole::as_str)],
         )?;
+        crate::reply_zero::mark_account_dirty_on(&transaction, &account)?;
         transaction.commit()?;
         Ok(())
     }

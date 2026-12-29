@@ -506,6 +506,7 @@ impl Moonframe {
             .and_then(|_| persist::open(&backends, folders.profile.as_deref()));
         let entries = moonframe_core::entries::Entries::default();
         moonframe_providers::set_entries(entries.clone());
+        crate::briefs::install();
         let mut ui = Ui::open(entries.apply(folders.roots()), store);
         ui.entries = crate::entries::EntryWatch::new(entries);
         self.configure_capture(&mut ui);

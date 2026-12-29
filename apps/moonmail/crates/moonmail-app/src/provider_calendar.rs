@@ -480,6 +480,25 @@ impl CalendarSlot {
         f(&mut guard)
     }
 
+    /// Look up a visible calendar event by its UI selection key (`<revision>/<1-based-index>`).
+    pub(super) fn event_for_key(&self, key: &str) -> Option<(String, String, Event)> {
+        let (revision, index_str) = key.split_once('/')?;
+        let index = index_str.parse::<usize>().ok()?.checked_sub(1)?;
+        self.with(|cal| {
+            let view = cal.view.as_ref()?;
+            if view.revision != revision {
+                return None;
+            }
+            let event = view.events.get(index)?.clone();
+            let calendar_id = view
+                .selected
+                .as_ref()
+                .map(|c| c.id.clone())
+                .unwrap_or_default();
+            Some((view.account.clone(), calendar_id, event))
+        })
+    }
+
     pub(super) fn begin_disconnect(&self, email: &str) -> Result<CalendarDisconnect> {
         self.with(|cal| -> Result<()> {
             ensure!(

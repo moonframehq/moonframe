@@ -176,7 +176,7 @@ fn what_the_brief_teaches_works_in_a_confined_window() {
         .collect();
     assert_eq!(windows.len(), 2);
     let calls = [
-        r#"use "trip-map" { id = "t", travel = "bike", title = "T", stops = { { name = "A", lat = 1, lon = 2, note = "n", warning = "w", facts = { { label = "l", value = "v" } } } } }"#,
+        r#"use "route-map" { grow = true, travel = "bike", stops = { { label = "1", lat = 37.7749, lon = -122.4194 }, { label = "2", lat = 36.2704, lon = -121.8081 } } }"#,
         r##"use "diagram-board" { id = "d", pages = { { id = "p", title = "P", shapes = { { id = "a", kind = "box", x = 0, y = 0, w = 130, h = 56, label = "A", fill = "#c7d2fe" }, { id = "b", kind = "sticky", x = 200, y = 0, w = 130, h = 56, label = "B" } }, links = { { id = "l", from = "a", to = "b", label = "x", dashed = true } } } } }"##,
         r#"use "line-chart" { labels = { "Mon", "Tue" }, series = { { name = "Errors", points = { 3, 6 } } }, max = 10, ticks = { "10", "5", "0" }, width = 600, height = 180 }"#,
         r#"use "bar-chart" { series = { { name = "Passed", tone = "success" }, { name = "Failed", tone = "danger" } }, buckets = { { label = "Mon", values = { 42, 1 } } }, axis = true, slot = 60, height = 160 }"#,
