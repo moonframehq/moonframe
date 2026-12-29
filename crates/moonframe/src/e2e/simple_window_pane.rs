@@ -1,5 +1,8 @@
 //! A chat's window beside the chat in Simple (`chat-stage`): one wider than
-//! its pane is cut there, and is never drawn or clicked over the chat.
+//! its pane is cut there, and is never drawn or clicked over the chat. What
+//! the cut costs a frame, in release:
+//!
+//!   cargo test --release -p moonframe --lib e2e::simple_window_pane -- --ignored --nocapture
 
 use super::{simple_drag::open_simple_with, *};
 
@@ -77,4 +80,84 @@ fn a_window_wider_than_its_pane_is_cut_at_the_chat(cx: &mut TestAppContext) {
 fn a_window_s_view_is_cut_at_the_one_beside_it(cx: &mut TestAppContext) {
     let mut window = open(cx, "{ key = 'pane-list', title = 'List', min = 200 }");
     is_cut_at(&mut window, "other");
+}
+
+/// The median and 95th percentile of 1,000 frames drawn whole.
+fn frames(window: &mut Window<'_>) -> [std::time::Duration; 2] {
+    let app = window.app.clone();
+    let mut frame = || {
+        window.cx.update(|window, cx| {
+            app.update(cx, |_, cx| cx.notify());
+            let start = std::time::Instant::now();
+            window.refresh();
+            window.draw(cx).clear(cx);
+            start.elapsed()
+        })
+    };
+    for _ in 0..50 {
+        frame();
+    }
+    let mut runs: Vec<_> = (0..1000).map(|_| frame()).collect();
+    runs.sort();
+    [runs[500], runs[950]]
+}
+
+#[gpui_kit::test]
+#[ignore = "a benchmark: run it with --ignored in release"]
+fn frames_of_a_window_beside_the_chat(cx: &mut TestAppContext) {
+    // A window of 60 lines, each wider than its pane.
+    let lines = "return mod { view = function(state, app, props)
+        local lines = {}
+        for line = 1, 60 do
+            lines[line] = ui.row { width = 600, shrink = false, ui.text(`Worktree {line}`), ui.spacer(), ui.text(`{line} GiB`) }
+        end
+        return ui.column { grow = true, gap = 'none', table.unpack(lines) } end }";
+    for (name, panes) in [
+        ("one view", ""),
+        (
+            "two views",
+            "{ key = 'pane-list', title = 'List', min = 200 }",
+        ),
+    ] {
+        let mut window = open(cx, panes);
+        let root = window._folder.path().to_owned();
+        std::fs::write(root.join("mods/wide/main.luau"), lines).unwrap();
+        let cut = std::fs::read_to_string(root.join("style.luau")).unwrap();
+        let uncut = cut
+            .replace(
+                "cubic-bezier(0.2, 0, 0, 1)\", clip = true }",
+                "cubic-bezier(0.2, 0, 0, 1)\" }",
+            )
+            .replace(
+                "[\".window-part\"] = { clip = true }",
+                "[\".window-part\"] = {}",
+            );
+        assert_eq!(cut.matches("clip = true").count(), 2);
+        assert!(!uncut.contains("clip = true"));
+        // In turns, so what else the machine does falls on both.
+        let mut medians = [Vec::new(), Vec::new()];
+        for _ in 0..6 {
+            for (style, medians) in [&uncut, &cut].into_iter().zip(&mut medians) {
+                std::fs::write(root.join("style.luau"), style).unwrap();
+                let app = window.app.clone();
+                window.cx.update(|_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.workspace.reload();
+                        let problems = app.workspace.problems();
+                        assert!(problems.is_empty(), "{problems:?}");
+                        cx.notify();
+                    })
+                });
+                window.settle();
+                medians.push(frames(&mut window));
+            }
+        }
+        for (style, runs) in ["not cut", "cut"].into_iter().zip(&mut medians) {
+            runs.sort();
+            println!(
+                "{name}, {style}: median {:?}, p95 {:?}",
+                runs[3][0], runs[3][1]
+            );
+        }
+    }
 }
