@@ -14,7 +14,12 @@
 //!   `{ reply = "voice", interrupted = true }` as the user talks over an
 //!   answer, and `{ reply = "voice", ended = true, error? }` once it is over
 //!   for another reason than `stop`.
-//! - `{ stop = true }`, `{ mute = bool }`, `{ hush = true }` (no more of this
+//! - Add `hold = true` to start on button down, then send `{ release = true }`.
+//!   A tap continues hands-free. A hold sends one `said` with `held = true`
+//!   after release, then ends.
+//! - `{ finish = true }`: the user is done. What they were saying is written
+//!   down and told as `said`, and then the conversation ends.
+//! - `{ stop = true }` (at once, whatever was being said), `{ mute = bool }`, `{ hush = true }` (no more of this
 //!   answer), `{ now = true }` (what I said is done, don't wait).
 //! - `{ say = key, text, done? }`: the answer `key` as it is so far.
 //!
@@ -339,8 +344,13 @@ impl Talk {
         Ok(engine.clone())
     }
 
-    fn begin(&mut self, host: &Handle, from: &str) -> Result<(), String> {
-        let (engine, reader) = (self.engine()?, self.reader()?);
+    fn begin(&mut self, host: &Handle, from: &str, hold: bool) -> Result<(), String> {
+        let engine = self.engine()?;
+        let reader = if hold {
+            None
+        } else {
+            Some(self.reader()?)
+        };
         if let Some(before) = self.session.take()
             && (before.owner != from || before.origin != host.origin())
         {
@@ -349,7 +359,7 @@ impl Talk {
         self.sample = None;
         let waker = host.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waker.wake());
-        let session = Session::new(
+        let mut session = Session::new(
             (from.to_owned(), host.origin()),
             engine,
             reader,
@@ -357,15 +367,32 @@ impl Talk {
             Arc::clone(&self.ear),
             Arc::clone(&wake),
         );
+        if hold {
+            session.press(&self.choices)?;
+        }
         self.load(&session, wake)?;
         self.session = Some(session);
         Ok(())
     }
 
+    /// A hold only needs recognition. Validate the voice when a quick
+    /// release switches to hands-free, using the latest service status.
+    fn start_reader(&mut self, host: &Handle) {
+        let reader = match self.reader() {
+            Ok(reader) => reader,
+            Err(problem) => return self.end(host, Some(problem)),
+        };
+        if let Some(session) = &mut self.session {
+            session.reader = Some(reader);
+        }
+    }
+
     /// Has the models it needs in memory before anybody has spoken.
     fn load(&self, session: &Session, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), String> {
         let hears = session.engine.name == LOCAL;
-        let reads = self.choices.speak.as_deref().unwrap_or(LOCAL) == LOCAL;
+        // A held message needs no synthesis. On a quick tap Local::say
+        // can load the voice on its worker when the first answer arrives.
+        let reads = !session.held() && self.choices.speak.as_deref().unwrap_or(LOCAL) == LOCAL;
         if !hears && !reads {
             *crate::lock(&session.loaded) = Some(Ok(()));
             return Ok(());
@@ -411,9 +438,15 @@ impl Talk {
             self.end(host, None);
             return;
         }
-        let reader = self.reader();
-        if let (Some(session), Ok(reader)) = (&mut self.session, reader) {
-            session.reader = reader;
+        let reader = self
+            .session
+            .as_ref()
+            .filter(|session| !session.held())
+            .and_then(|_| self.reader().ok());
+        if let Some(session) = &mut self.session {
+            if let Some(reader) = reader {
+                session.reader = Some(reader);
+            }
             if pause {
                 session.reopen();
             }
@@ -484,6 +517,10 @@ impl Talk {
             "chosen": self.choices.listen.is_some() && self.choices.speak.is_some(),
             "state": session.map_or("off", Session::state),
             "muted": session.is_some_and(|session| session.muted),
+            "held": session.is_some_and(Session::held),
+            "finishing": session.is_some_and(Session::finishing),
+            "silent": session.is_some_and(Session::silent),
+            "missed": session.is_some_and(Session::missed),
             // In a few steps: each is a frame drawn.
             "level": session.map_or(0.0, |session| (session.level() * 8.0).round() / 8.0),
             "sampling": self.sample.as_ref().is_some_and(Mouth::speaking),
@@ -595,6 +632,18 @@ impl Native for Talk {
                 News::Failed(problem) => self.end(host, Some(problem)),
             }
         }
+        if let Some(session) = &self.session
+            && let Some(problem) = session.finished()
+        {
+            if let Some(text) = session.held_text() {
+                tell(
+                    host,
+                    session,
+                    &json!({ "reply": "voice", "said": text, "held": true }),
+                );
+            }
+            self.end(host, problem.map(str::to_owned));
+        }
         if self.sample.as_ref().is_some_and(|mouth| !mouth.speaking()) {
             let mouth = self.sample.take();
             self.error = mouth
@@ -635,7 +684,7 @@ impl Native for Talk {
         }
         if self.talkers.allows(from) {
             if on("start") {
-                let begun = self.begin(host, from);
+                let begun = self.begin(host, from, on("hold"));
                 self.error = begun.as_ref().err().cloned();
                 let answer = json!({
                     "reply": "voice", "action": "start", "ok": begun.is_ok(), "error": begun.err(),
@@ -657,6 +706,13 @@ impl Native for Talk {
                     session.send_now();
                 } else if let Some(muted) = flag("mute") {
                     session.muted = muted;
+                } else if on("release") {
+                    session.release();
+                    if !session.held() && session.reader.is_none() {
+                        self.start_reader(host);
+                    }
+                } else if on("finish") {
+                    session.finish();
                 } else if on("stop") {
                     self.session = None;
                     self.error = None;

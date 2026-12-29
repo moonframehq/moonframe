@@ -480,6 +480,17 @@ local HEARD: { [string]: string } = {
 	muted = "Muted. Type, or click the mic to end",
 }
 
+local function heard(voice: any): string
+	if voice.state == "listening" and voice.silent then
+		return "No sound from the microphone. Is it allowed?"
+	elseif voice.held and not voice.finishing then
+		return "Listening… Release to send text"
+	elseif voice.state == "listening" and voice.missed then
+		return "No words in that. Say it again, or type"
+	end
+	return HEARD[voice.state] or HEARD.listening
+end
+
 -- The note above while `id`'s mic button (voice-mode) in `window` is on.
 local function aloud(voice: any, id: string, window: number?): string?
 	local owner = voice and voice.state ~= "off" and voice.owner
@@ -569,6 +580,18 @@ local function others_ask(service: any, current: string?): boolean
 	return false
 end
 
+-- What `agent-setup` reads of `app.chat`. The whole of it as a prop would copy
+-- every chat for each word an agent writes.
+local function sign_ins(service: any): any
+	local chats: { any } = {}
+	for _, chat in service.chats or {} do
+		if chat.sign_in then
+			table.insert(chats, { id = chat.id, sign_in = chat.sign_in })
+		end
+	end
+	return { setup = service.setup, hosts = service.hosts, chats = chats }
+end
+
 -- What is right over the message box: what other chats ask, answered without
 -- leaving this one, the chat's sub-agents, once it has had any, and the
 -- sign-in its agent asks for, which a launcher makes room for.
@@ -578,7 +601,7 @@ local function above(props: Props, service: any): { any }
 	local rows: { any } = {}
 	for _, chat in if props.chat and service then service.chats or {} else {} do
 		if chat.id == props.chat and chat.sign_in then
-			table.insert(rows, agent_setup { id = `sign-in-{props.seat}`, service = service, chat = chat.id, room = props.room })
+			table.insert(rows, agent_setup { id = `sign-in-{props.seat}`, service = sign_ins(service), chat = chat.id, room = props.room })
 		end
 	end
 	if props.launcher then
@@ -589,7 +612,7 @@ local function above(props: Props, service: any): { any }
 		if not props.progress or props.progress.data.board.id ~= q.board then table.insert(pending, q) end
 	end
 	if not props.beside and (#pending > 0 or others_ask(service, props.chat)) then
-		table.insert(rows, asks_bar { questions = pending, id = `asks-{props.seat}`, app = props.app, current = props.chat })
+		table.insert(rows, asks_bar { questions = pending, id = `asks-{props.seat}`, current = props.chat })
 	elseif not props.beside and props.chat and #((props.app.regions or {}).chat or {}) > 0 then
 		-- What packages say there waits for that.
 		table.insert(rows, ui.region "chat")
@@ -684,7 +707,7 @@ local function setup_of(service: any, room: any): any
 	elseif setup.sign_in then
 		waits = "Your message is kept: sign in first, or press Not now."
 	end
-	return { card = agent_setup { id = "setup", service = service, room = room }, waits = waits }
+	return { card = agent_setup { id = "setup", service = sign_ins(service), room = room }, waits = waits }
 end
 
 return component {
@@ -743,7 +766,7 @@ return component {
 		elseif props.inside then
 			table.insert(notes, inside(props.inside))
 		end
-		if spoken then
+		if spoken and not app.voice.held then
 			table.insert(notes, spoken)
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
@@ -767,7 +790,7 @@ return component {
 			-- under another name could get the rights a provider grants it.
 			cwd = if tree then tree.path else `user:mods/{window}`,
 			title = title,
-			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
+			placeholder = if spoken then heard(app.voice) elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
