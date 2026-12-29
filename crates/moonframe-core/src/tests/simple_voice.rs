@@ -98,8 +98,27 @@ fn sent(ws: &mut Workspace) -> Vec<(String, serde_json::Value)> {
         .collect()
 }
 
+fn mic_button(ws: &Workspace) -> &crate::Stack {
+    let Node::Stack(row) = ws.slot(MIC).unwrap().view().unwrap() else {
+        panic!("mic row")
+    };
+    let Node::Stack(button) = &row.children[0] else {
+        panic!("mic button")
+    };
+    button
+}
+
+fn activate_mic(ws: &mut Workspace) {
+    let button = mic_button(ws);
+    assert!(!button.accessible_name().is_empty());
+    let Some(Action::Send { to: None, msg }) = &button.action else {
+        panic!("missing accessible mic action")
+    };
+    ws.send(MIC, MIC, msg.clone());
+}
+
 fn on(ws: &mut Workspace) {
-    ws.send(MIC, MIC, "mic".into());
+    activate_mic(ws);
     let asked = sent(ws);
     assert_eq!(asked, [(
         "voice".into(),
@@ -163,6 +182,168 @@ fn what_is_said_is_sent_and_what_is_typed_stays() {
     assert_eq!(waiting.get("prompt"), Some(&"Plan a trip".into()));
     // Typed, a `!` before it would run it as a command.
     assert_eq!(waiting.get("typed"), None);
+}
+
+#[test]
+fn a_tap_that_ends_it_keeps_what_was_said_and_shows_what_went_wrong() {
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    let mut now = json(&voice());
+    now["owner"] = MIC.into();
+    let shown = |ws: &mut Workspace, state: &str, flag: &str| {
+        let mut now = now.clone();
+        now["state"] = state.into();
+        now[flag] = true.into();
+        ws.set_host("voice", data(&now));
+        fine(ws);
+        let mic = format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
+        let chat = format!("{:?}", ws.slot(TALK).unwrap().view().unwrap());
+        (mic, chat)
+    };
+    let tap = |msg: &str| format!("{:?}", Data::from(msg));
+    let (mic, _) = shown(&mut ws, "hearing", "looked");
+    assert!(mic.contains(&tap("finish")), "{mic}");
+    // Another tap drops it.
+    let (mic, chat) = shown(&mut ws, "transcribing", "finishing");
+    assert!(
+        mic.contains(&tap("end")) && !mic.contains(&tap("finish")),
+        "{mic}"
+    );
+    assert!(chat.contains("Writing down what you said"));
+    let (mic, chat) = shown(&mut ws, "listening", "silent");
+    assert!(mic.contains("mic-off"), "{mic}");
+    assert!(chat.contains("No sound from the microphone"));
+    let (_, chat) = shown(&mut ws, "listening", "missed");
+    assert!(chat.contains("No words in that"));
+    ws.take_outbox();
+    activate_mic(&mut ws);
+    assert_eq!(sent(&mut ws), [(
+        "voice".into(),
+        serde_json::json!({ "finish": true })
+    )]);
+}
+
+#[test]
+fn losing_a_press_stops_capture_without_releasing_or_sending() {
+    use crate::{Held, PointerPhase, Travel};
+    let (_dir, mut ws) = talking();
+    let Node::Stack(target) = &mic_button(&ws).children[0] else {
+        panic!("mic target")
+    };
+    let pointer = target.pointer.as_ref().unwrap();
+    let at = Travel {
+        x: 0.5,
+        y: 0.5,
+        dx: 0.,
+        dy: 0.,
+        width: 26.,
+        height: 26.,
+    };
+    let down = pointer
+        .press_message(PointerPhase::Down, &at, "left", 1, Held::default())
+        .unwrap();
+    let cancel = pointer.cancel_message(&at, "left", 1).unwrap();
+    let up = pointer
+        .press_message(PointerPhase::Up, &at, "left", 1, Held::default())
+        .unwrap();
+    ws.send(MIC, MIC, down);
+    assert_eq!(sent(&mut ws), [(
+        "voice".into(),
+        serde_json::json!({"start":true,"hold":true})
+    )]);
+    ws.send(MIC, MIC, cancel);
+    assert_eq!(sent(&mut ws), [(
+        "voice".into(),
+        serde_json::json!({"stop":true})
+    )]);
+    ws.send(MIC, MIC, up);
+    assert!(sent(&mut ws).is_empty());
+    let plain = crate::Pointer {
+        press: Some("drag".into()),
+        ..Default::default()
+    };
+    assert!(plain.cancel_message(&at, "left", 1).is_none());
+}
+
+#[test]
+fn a_hold_sends_text_even_for_a_spoken_stop_and_keeps_the_draft() {
+    let (_dir, mut ws) = talking();
+    use crate::{Held, PointerPhase, Travel};
+    let press = |ws: &mut Workspace, phase: PointerPhase, button: &str| {
+        // As in the renderer, look up the same path after each redraw,
+        // including a release outside the original bounds.
+        let Node::Stack(icon) = &mic_button(ws).children[0] else {
+            panic!("mic target")
+        };
+        assert!(!icon.clickable(), "only the parent has a click action");
+        let travel = Travel {
+            x: if phase == PointerPhase::Down {
+                0.5
+            } else {
+                1.2
+            },
+            y: 0.5,
+            dx: 0.0,
+            dy: 0.0,
+            width: 26.0,
+            height: 26.0,
+        };
+        let msg = icon
+            .pointer
+            .as_ref()
+            .unwrap()
+            .press_message(phase, &travel, button, 1, Held::default())
+            .unwrap();
+        ws.send(MIC, MIC, msg);
+        fine(ws);
+        sent(ws)
+    };
+    let view = |ws: &Workspace| format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
+    assert!(view(&ws).contains("Hold to speak"));
+    assert!(press(&mut ws, PointerPhase::Down, "right").is_empty());
+    assert_eq!(press(&mut ws, PointerPhase::Down, "left"), [(
+        "voice".into(),
+        serde_json::json!({"start":true,"hold":true})
+    )]);
+    assert!(press(&mut ws, PointerPhase::Move, "left").is_empty());
+    assert_eq!(press(&mut ws, PointerPhase::Up, "left"), [(
+        "voice".into(),
+        serde_json::json!({"release":true})
+    )]);
+    hears(
+        &mut ws,
+        MIC,
+        r#"{"reply":"voice","action":"start","ok":true}"#,
+    );
+    let mut now = json(&voice());
+    now["owner"] = MIC.into();
+    now["held"] = true.into();
+    now["state"] = "hearing".into();
+    ws.set_host("voice", data(&now));
+    assert!(view(&ws).contains("Release to send text"));
+    assert!(ws.slot(ANSWERS).is_none());
+    ws.send(
+        TALK,
+        TALK,
+        Data::map([("msg", "draft".into()), ("value", "Keep me".into())]),
+    );
+    ws.take_outbox();
+    let out = hears(
+        &mut ws,
+        MIC,
+        r#"{"reply":"voice","held":true,"said":"Stop!"}"#,
+    );
+    let (_, start) = out
+        .iter()
+        .find(|(_, msg)| msg.get("start").is_some())
+        .unwrap();
+    assert!(!start.to_string().contains("a few short sentences"));
+    let state = ws.slot(TALK).unwrap().state().unwrap().unwrap();
+    assert_eq!(state.get("draft"), Some(&"Keep me".into()));
+    assert_eq!(
+        state.get("waiting").unwrap().get("prompt"),
+        Some(&"Stop!".into())
+    );
 }
 
 #[test]

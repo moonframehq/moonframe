@@ -22,6 +22,7 @@ impl Build for RevisionTimeline {
         "dates",
         "preview",
         "inset",
+        "card_width",
         "summary_lines",
         "emphasis",
     ]];
@@ -64,6 +65,7 @@ impl Build for RevisionTimeline {
             labels: fields.get("labels")?.unwrap_or(TimelineLabels::All),
             dates: fields.get("dates")?.unwrap_or(true),
             preview: fields.get("preview")?.unwrap_or(false),
+            card_width: fields.number("card_width", 48.0..=640.0)?,
             summary_lines: fields
                 .number("summary_lines", 1.0..=12.0)?
                 .map_or(3, |lines| lines as usize),

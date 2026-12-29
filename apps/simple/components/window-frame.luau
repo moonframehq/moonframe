@@ -45,12 +45,13 @@ return component {
 		local main = props.main ~= false and ui.mount { props.mod, id = "shown", props = { shown = true } }
 		local parts: { any } = {}
 		if main then
-			table.insert(parts, ui.pane { min = 200, gap = "none", main })
+			table.insert(parts, ui.pane { class = "window-part", min = 200, gap = "none", main })
 		end
 		local shown: { { key: string, title: string, min: number } } = props.panes or {}
 		for _, pane in shown do
 			local id = string.sub(pane.key, 6)
 			table.insert(parts, ui.pane {
+				class = "window-part",
 				size = pane.min,
 				min = 200,
 				gap = "none",

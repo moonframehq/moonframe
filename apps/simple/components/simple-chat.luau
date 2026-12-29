@@ -481,6 +481,17 @@ local HEARD: { [string]: string } = {
 	muted = "Muted. Type, or click the mic to end",
 }
 
+local function heard(voice: any): string
+	if voice.state == "listening" and voice.silent then
+		return "No sound from the microphone. Is it allowed?"
+	elseif voice.held and not voice.finishing then
+		return "Listening… Release to send text"
+	elseif voice.state == "listening" and voice.missed then
+		return "No words in that. Say it again, or type"
+	end
+	return HEARD[voice.state] or HEARD.listening
+end
+
 -- The note above while `id`'s mic button (voice-mode) in `window` is on.
 local function aloud(voice: any, id: string, window: number?): string?
 	local owner = voice and voice.state ~= "off" and voice.owner
@@ -744,7 +755,7 @@ return component {
 		elseif props.inside then
 			table.insert(notes, inside(props.inside))
 		end
-		if spoken then
+		if spoken and not app.voice.held then
 			table.insert(notes, spoken)
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
@@ -768,7 +779,7 @@ return component {
 			-- under another name could get the rights a provider grants it.
 			cwd = if tree then tree.path else `user:mods/{window}`,
 			title = title,
-			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
+			placeholder = if spoken then heard(app.voice) elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
