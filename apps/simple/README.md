@@ -734,10 +734,11 @@ answers on `simple/arranged`, with columns from left to right:
 | `chats` | the numbers of those in the column; two or more go one over the other |
 | `width` | how wide it is |
 | `strip` | gives it a strip at its left, 24 to 64 wide. As wide as the column, only the strip shows |
-| `full` | how wide the chat is laid out, when the next column covers the end of it |
+| `full` | how wide the chat is laid out, when the next column covers the end of it. Not for the current chat, nor one that asks something |
 
 The current chat gets what the others leave. With less than 280, or left out of
-the answer, it shows alone. A chat left out is still a tab at the top.
+the answer, it shows alone. At most four chats show whole, those in one column
+each counted; past that a column shows its strip, or nothing. A chat left out is still a tab at the top.
 
 ## Keys
 

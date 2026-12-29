@@ -266,6 +266,51 @@ fn a_window_too_narrow_for_the_strips_shows_the_current_chat_alone() {
     assert_eq!(drawn(&ws), [5, 6]);
 }
 
+/// A plugin's own answer for the layout Stacked.
+fn answer(ws: &mut Workspace, columns: Value) {
+    let answer = json!({ "layout": "stacked", "columns": columns });
+    send(ws, json!({ "topic": "simple/arranged", "value": answer }));
+}
+
+/// The provider shares no more than four whole.
+#[test]
+fn at_most_four_show_whole_those_in_one_column_too() {
+    let (_dir, mut ws) = with("stacked", 6);
+    answer(
+        &mut ws,
+        json!([{ "chats": [1, 2, 3, 4, 5, 6], "width": 900 }]),
+    );
+    assert_eq!(drawn(&ws), [1, 2, 3, 6]);
+    let columns = json!([
+        { "chats": [1, 2], "width": 400 }, { "chats": [3, 4, 5, 6], "width": 700 },
+    ]);
+    answer(&mut ws, columns);
+    assert_eq!(drawn(&ws), [1, 2, 3, 6]);
+}
+
+/// What an agent asks is never wider than what shows of it.
+#[test]
+fn the_current_chat_and_one_that_asks_are_laid_out_as_wide_as_they_show() {
+    let (_dir, mut ws) = with("stacked", 2);
+    let columns = json!([
+        { "chats": [1], "width": 400, "full": 7777 }, { "chats": [2], "width": 700, "full": 8888 },
+    ]);
+    answer(&mut ws, columns);
+    assert_eq!(drawn(&ws), [1, 2]);
+    let laid_out = |ws: &Workspace, width| view(ws).contains(&format!("width: Some({width}.0)"));
+    assert!(laid_out(&ws, 7777) && !laid_out(&ws, 8888));
+    let mut chats: Vec<Value> = (1..=8).map(chat).collect();
+    chats[0]["waiting"] = json!(true);
+    let service = json!({
+        "available": true, "default": "claude", "agents": ["claude"], "cwd": "/mods",
+        "chats": chats, "interface": { "layout": "stacked" },
+    });
+    ws.set_host("chat", data(service));
+    fine(&ws);
+    assert_eq!(drawn(&ws), [1, 2]);
+    assert!(!laid_out(&ws, 7777) && laid_out(&ws, 400));
+}
+
 /// What the chat provider was last told the user sees beside the current chat.
 fn beside(ws: &mut Workspace) -> Option<Data> {
     let sent = ws.take_outbox().into_iter().rev();
@@ -282,6 +327,14 @@ fn chats_no_longer_beside_the_current_one_are_no_longer_seen() {
     assert_eq!(beside(&mut ws), one);
     sized(&mut ws, 600, 700);
     assert_eq!(beside(&mut ws), None);
+    // Also when the plugin says no more.
+    let (dir, mut ws) = with("beside", 2);
+    let quiet = "return mod { region = 'layout', view = function() return ui.row {} end }";
+    write(&dir.path().join("user"), "mods/beside/main.luau", quiet);
+    ws.reload();
+    assert_eq!(beside(&mut ws), one);
+    sized(&mut ws, 600, 700);
+    assert_eq!((drawn(&ws), beside(&mut ws)), (vec![2], None));
     // And with the last layout plugin gone.
     let (dir, mut ws) = bare(&[]);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -313,6 +366,18 @@ fn those_beside_the_current_one_are_seen_too() {
     let seen = seen.into_iter().next().expect("what the user sees");
     assert_eq!(seen.get("viewing"), Some(&"c2".into()));
     assert_eq!(seen.get("beside"), Some(&Data::List(vec!["c1".into()])));
+}
+
+#[test]
+fn those_beside_a_new_chat_are_seen_until_something_else_shows() {
+    let (_dir, mut ws) = with("beside", 1);
+    ws.take_outbox();
+    send(&mut ws, json!("new"));
+    sized(&mut ws, 1200, 801);
+    assert_eq!(drawn(&ws).first(), Some(&1));
+    assert_eq!(beside(&mut ws), Some(Data::List(vec!["c1".into()])));
+    send(&mut ws, json!("home"));
+    assert_eq!(beside(&mut ws), None);
 }
 
 #[test]

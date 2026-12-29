@@ -50,7 +50,9 @@ end
 
 -- The columns that show: those last answered for the layout that is on, while
 -- the current chat is in one and has room left beside the others. Nil shows it
--- alone.
+-- alone. Which one is current is told here, as it may be another than when the
+-- plugin answered; it is laid out as wide as it shows, so nothing an agent asks
+-- in it is cut off.
 local function shown(state: any): { any }?
 	local layout = state.layout or {}
 	local ask, arranged = layout.ask, layout.arranged
@@ -60,15 +62,19 @@ local function shown(state: any): { any }?
 	local current = state.current or state.last + 1
 	local left = layout.width - ask.width
 	local has_current = false
+	local columns: { any } = {}
 	for _, column in arranged.columns do
 		if table.find(column.chats, current) and not column.shut then
 			has_current = true
 			left -= column.strip or 0
+			column = table.clone(column)
+			column.current, column.full = true, nil
 		else
 			left -= column.width
 		end
+		table.insert(columns, column)
 	end
-	return if has_current and left >= LEAST then arranged.columns else nil
+	return if has_current and left >= LEAST then columns else nil
 end
 
 -- What the plugin asked answered, kept to what can show; nil when nothing can.
@@ -83,7 +89,8 @@ local function read(state: any, answer: any): any
 	end
 	local current = state.current or state.last + 1
 	local columns: { any } = {}
-	local count = 0
+	-- One place is the current chat's, wherever it comes.
+	local count = 1
 	for _, column in answer.columns do
 		local width = type(column) == "table" and whole(column.width, NARROWEST, 10000)
 		if not width or type(column.chats) ~= "table" then
@@ -107,18 +114,23 @@ local function read(state: any, answer: any): any
 			if shut or width - (strip or 0) < LEAST then
 				return nil
 			end
-		elseif not shut then
-			-- One place is the current chat's, wherever it comes.
-			count += #chats
-			if count > WHOLE - 1 then
-				count -= #chats
-				if not strip then
-					continue
+			-- Those that share its column show as far as there are places.
+			for index = #chats, 1, -1 do
+				if count + #chats - 1 > WHOLE and chats[index] ~= current then
+					table.remove(chats, index)
 				end
+			end
+			count += #chats - 1
+		elseif not shut then
+			if count + #chats <= WHOLE then
+				count += #chats
+			elseif strip then
 				width, shut = strip, true
+			else
+				continue
 			end
 		end
-		table.insert(columns, { chats = chats, width = width, full = if shut then nil else whole(column.full, width, 10000), strip = strip, shut = shut, current = has_current })
+		table.insert(columns, { chats = chats, width = width, full = if shut then nil else whole(column.full, width, 10000), strip = strip, shut = shut })
 	end
 	return { layout = answer.layout, columns = columns }
 end
@@ -226,6 +238,9 @@ end
 -- too, so what they answer is read.
 local function beside(state: any): { string }
 	local ids: { string } = {}
+	if covered(state) then
+		return ids
+	end
 	for _, column in shown(state) or {} do
 		for _, chat in if column.shut then {} else state.chats do
 			if chat.n ~= state.current and table.find(column.chats, chat.n) then

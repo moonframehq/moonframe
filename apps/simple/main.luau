@@ -427,13 +427,14 @@ local function run(state: State, command: string, value: string): (State, { any 
 	return state, nil
 end
 
--- Tells the provider which chat this window shows to a user who is there to see
--- it, and which it has open, seen or not, when either is another now.
+-- Tells the provider which chats this window shows to a user who is there to see
+-- them, and which it has open, seen or not, when any is another now.
 local function viewing(state: State, sends: { any })
 	local chat = current(state)
 	local behind: string | boolean = if chat then chat.chat else false
-	local seen = if state.active and not state.history and not state.app then behind else false
-	local beside = if seen then layouts.beside(state) else {}
+	local visible = state.active and not state.history and not state.app
+	local seen = if visible then behind else false
+	local beside = if visible then layouts.beside(state) else {}
 	local all = table.concat(beside, " ")
 	if seen == state.viewing and behind == state.behind and all == (state.nearby or "") then
 		return
@@ -840,13 +841,12 @@ return mod<<State>> {
 			if msg.progress_front ~= nil then state.progress_front = msg.progress_front; return state end
 		end
 		if type(msg) == "table" and msg.topic == "app/window" then
-			-- Told of every resize too, which changes nothing here.
+			-- Told of every resize too, which may leave no room for the others.
 			local active = msg.value.active ~= false and not msg.value.hidden
 			out = layouts.sized(state, msg.value) or out
-			if active == state.active then
-				return state, out
+			if active ~= state.active then
+				state.active, state.viewing = active, nil
 			end
-			state.active, state.viewing = active, nil
 		else
 			local _, sends = palette.hear(state, msg, { step = step, back = give_back, history = open_history, room = CHAT })
 			shows.tidy(state)

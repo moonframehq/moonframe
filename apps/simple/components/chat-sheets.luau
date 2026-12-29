@@ -83,9 +83,11 @@ return component {
 			local edge = column.strip or 0
 			local wide = if column.current then math.max(props.width - others, edge) else column.width
 			local inner: { any } = {}
+			local waiting = false
 			for _, n in if column.shut then {} else column.chats do
 				local sheet = by_n[n]
 				if sheet and props.talks[n] then
+					waiting = waiting or sheet.waiting == true
 					table.insert(inner, ui.column {
 						key = `talk-{n}`,
 						grow = true,
@@ -111,7 +113,9 @@ return component {
 				align = "stretch",
 				column.strip and strip(first, column.strip),
 				#inner > 0 and ui.column {
-					width = (column.full or wide) - edge,
+					-- One that asks something is laid out as wide as it shows: what
+					-- it asks is read before it is answered.
+					width = (if waiting then wide else column.full or wide) - edge,
 					shrink = false,
 					gap = "none",
 					table.unpack(inner),
