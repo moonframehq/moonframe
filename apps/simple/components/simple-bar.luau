@@ -16,6 +16,7 @@ local learn_year = use "learn-year"
 local simple_ideas = use "simple-ideas"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
+local update_button = use "update-button"
 local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
@@ -192,6 +193,7 @@ return component {
 			props.listed and ui.text { "Earlier Chats", size = "small", tone = "muted" },
 			props.title and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
+			popping("update", app.update ~= nil, update_button { id = "update", update = app.update }),
 			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
 			props.custom and icon_button { icon = "settings-2", size = "small", tooltip = "Change home", msg = "show-saved" },
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },

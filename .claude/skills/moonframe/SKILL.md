@@ -1509,6 +1509,9 @@ end,
   terminal closing (SIGINT, SIGTERM, SIGHUP, SIGQUIT) ask as `quit` does,
   and a second one stops the app at once. Quit from the Dock and logging
   out go around it.
+- `app:update`, `msg` `"draw"`, `"install"`, `"cancel"` or `"later"`: the
+  shell, and only it, draws the newer release in `app.update` in place of the
+  app's own pill, and answers it (docs/updates.md, "Drawing the offer").
 - `app:awake`, `msg` `{ hold = true, display = false, reason = "Scanning" }`
   or `{ hold = false }`: keeps the machine from sleeping when idle until
   this mod lets go (`display` starts on); `app.awake` says `held`, `display`

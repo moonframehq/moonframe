@@ -252,7 +252,7 @@ end
 -- The launcher gives back the room Earlier Chats or Tools grew it by, once
 -- neither shows, unless the user resized it since (`app:grow` keeps that).
 local function give_back(state: State): { any }?
-	if state.history or state.tools or state.roomy or state.current ~= nil then
+	if state.history or state.tools or state.roomy or state.app or state.current ~= nil then
 		return nil
 	end
 	return { { to = "app:grow", msg = "back" } }
@@ -935,7 +935,7 @@ return mod<<State>> {
 		local with_panel = math.max(beside_panel, rail + (if sidebar then SIDEBAR else 0) + CHAT.width) + PANEL
 		-- Over the window and the panel alike.
 		local bar = if open
-			then app_bar { app = open, back = state.from, chats_button = left_side.id ~= "icons", lights = ui.row { align = "center", lights, swap }, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats }
+			then app_bar { app = open, back = state.from, chats_button = left_side.id ~= "icons", lights = ui.row { align = "center", lights, swap }, accounts = app.accounts, chats = state.chats, live = app.chat and app.chat.chats, update = app.update }
 			else simple_bar {
 				app = app, back = state.opened and state.from,
 				left = if framed or not sidebar then ui.row { align = "center", lights, toggle, swap } else swap,
