@@ -1,7 +1,8 @@
 //! What a user waits for in Simple's own window, with a long conversation
-//! shown and 50 kept: each change timed from its start to its finished frame,
-//! split into what Luau and the workspace took (`change`) and what building,
-//! laying out and painting the window took (`frame`). Run in release:
+//! shown and 50 kept: each change timed from its start to the end of the first
+//! frame drawn after it, with the part Luau and the workspace took (`change`).
+//! Markdown is parsed off the main thread, so new text may show a frame or
+//! more later: that wait is not in these times. Run in release:
 //!
 //!   cargo test --release -p moonframe --lib e2e::simple_frame_bench -- --ignored --nocapture
 //!
