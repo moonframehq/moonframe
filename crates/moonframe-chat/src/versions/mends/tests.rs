@@ -290,6 +290,33 @@ fn a_repair_that_breaks_what_worked_is_taken_back_for_good() {
     assert_eq!(look(&app, &kept())["error"], "that was tried already");
 }
 
+/// What was there before the repair draws, but starts the note over.
+#[test]
+fn a_repair_is_not_taken_back_for_what_would_lose_what_the_user_did() {
+    let app = App::new();
+    let clears = LIST.replace(
+        r#"return previous or { ticked = 0, note = "mine" }"#,
+        r#"return { ticked = previous and previous.ticked or 0, note = "" }"#,
+    );
+    app.file("window-1/main.luau", &clears);
+    app.turn(&["Make a list"], 1);
+    let case = look(&app, &kept())["case"].clone();
+    let hasty = GOOD.replace(
+        "(tonumber(state.ticked) or 0)",
+        "(if state.ticked == \"three\" then 3 elseif state.ticked > 5 then nil else state.ticked)",
+    );
+    let keeps = "EDIT main.luau\n<<<<<<<\nreturn { ticked = previous and previous.ticked or 0, note = \"\" }\n\
+                 =======\nreturn previous or { ticked = 0, note = \"\" }\n>>>>>>>\n";
+    let done = attempt(&app, &case, &format!("{keeps}{hasty}"));
+    assert_eq!(done["ok"], true, "{done}");
+    let repaired = app.text("window-1/main.luau");
+    let now = json!({ "#shown": { "ticked": 9, "note": "typed" } });
+    let seen = look(&app, &now);
+    // Another repair is asked for instead.
+    assert!(seen["case"].is_string(), "{seen}");
+    assert_eq!(app.text("window-1/main.luau"), repaired);
+}
+
 #[test]
 fn a_repair_that_does_not_fail_as_told_stays() {
     let app = app();

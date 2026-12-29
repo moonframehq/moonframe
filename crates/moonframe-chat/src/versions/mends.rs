@@ -353,7 +353,7 @@ fn look(
         && let Some((current, before)) = repair
         && job.files_of(&current).is_ok_and(|kept| kept == files)
         && let Ok(earlier) = job.files_of(&before)
-        && try_out(&job.places, &earlier, &it)?.errors.is_empty()
+        && did_better(&job.places, &earlier, &it)?
     {
         drop(held);
         return take_back(shared, job, &chat, &before);
@@ -383,6 +383,25 @@ fn look(
         tries: 0,
     });
     Ok(json!({ "case": id, "ask": ask }))
+}
+
+/// Whether the window can be `earlier` again, where `it` breaks it now: that
+/// draws, and as it goes in keeps all the user did.
+fn did_better(places: &Places, earlier: &Files, it: &Rehearsal) -> Result<bool, String> {
+    let reloaded = Rehearsal {
+        relaunched: false,
+        ..it.clone()
+    };
+    let seen = try_out(places, earlier, &reloaded)?;
+    if !seen.errors.is_empty() || lost(&it.copy, &it.state, &seen.state).is_some() {
+        return Ok(false);
+    }
+    if let Some(after) = &seen.after
+        && dropped(&seen.state, after).is_some()
+    {
+        return Ok(false);
+    }
+    Ok(!it.relaunched || try_out(places, earlier, it)?.errors.is_empty())
 }
 
 /// A repair broke the window: it is again what it was, for good.
