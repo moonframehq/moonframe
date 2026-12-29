@@ -35,7 +35,10 @@ fn simple(entries: &Entries) -> (tempfile::TempDir, Workspace) {
     };
     let roots = Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        [
+            root.join("examples/projects"),
+            root.join("examples/plugins/trip-map"),
+        ],
         Some(app),
         None,
         user.path().to_owned(),

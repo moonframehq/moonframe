@@ -3,8 +3,10 @@
 //! answered to that chat alone.
 use {
     super::*,
-    crate::{AppLayer, Request, Roots, SHELL},
+    crate::{AppLayer, MenuEntry, Request, Roots, SHELL},
 };
+
+const TOOLS: &[&str] = &["show_toast", "show_question", "show_card", "close_popup"];
 
 fn simple(user: &Path) -> Workspace {
     with_plugins(user, &[])
@@ -170,9 +172,62 @@ fn simples_shell_gives_its_chats_the_popup_tools_unasked() {
     let given = ws.agent_tools();
     let shell = given.iter().find(|one| one.name == SHELL).unwrap();
     assert!(shell.unasked);
-    for name in ["show_toast", "show_question", "show_card", "close_popup"] {
+    for &name in TOOLS {
         assert!(shell.tools.iter().any(|tool| tool.name == name), "{name}");
     }
+}
+
+#[test]
+fn muting_popups_dismisses_the_queue_without_answering() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let muted = |ws: &Workspace| {
+        ws.menus()
+            .iter()
+            .flat_map(|menu| &menu.items)
+            .find_map(|entry| match entry {
+                MenuEntry::Item(item) if item.label == "Mute Agent Popups" => Some(item.checked),
+                _ => None,
+            })
+            .expect("View -> Mute Agent Popups")
+    };
+    assert!(!muted(&ws));
+    let toast = [("title", "Build finished".into())];
+    call(&mut ws, "window-2", "show_toast", &toast).unwrap();
+    did(&mut ws, 1, &[("mute", true.into())]);
+    question(&mut ws, "window-1");
+    assert!(draws_any(&ws));
+    ws.take_outbox();
+
+    ws.send(SHELL, SHELL, "mute-popups".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(muted(&ws));
+    assert!(!draws_any(&ws));
+    assert!(
+        call(&mut ws, "window-1", "show_toast", &toast)
+            .unwrap_err()
+            .contains("muted")
+    );
+    let sent = ws.take_outbox();
+    assert!(prompts_in(&sent).is_empty());
+    assert!(
+        sent.iter()
+            .any(|(to, _, msg)| to == "clock" && msg.get("stop") == Some(&"popup-2".into()))
+    );
+
+    ws.send(SHELL, SHELL, "mute-popups".into());
+    assert!(!muted(&ws));
+    assert!(!draws_any(&ws));
+    assert!(
+        call(&mut ws, "window-2", "show_toast", &toast)
+            .unwrap_err()
+            .contains("muted")
+    );
+    question(&mut ws, "window-1");
+    // A click on the previous question cannot answer this one.
+    did(&mut ws, 3, &[("choose", 1.into()), ("chat", "a".into())]);
+    assert!(prompts(&mut ws).is_empty());
+    assert!(draws_any(&ws));
 }
 
 #[test]

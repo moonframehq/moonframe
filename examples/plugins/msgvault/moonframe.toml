@@ -1,0 +1,6 @@
+[plugin]
+access      = "Runs your installed msgvault command (read-only) to search your local mail archive once you allow it"
+description = "Search your local msgvault mail archive from a chat and view results in a window"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"mail","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.65,"ink":"muted-foreground/40"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Mail Archive"

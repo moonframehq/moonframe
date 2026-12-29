@@ -14,7 +14,7 @@ mod windows_tz;
 
 pub use {
     dav::CalDav,
-    event::{Calendar, CalendarApi, Event, Invitation, Window},
+    event::{Calendar, CalendarApi, Event, Invitation, Participant, RsvpStatus, Window},
     folder::{Folder, FolderFingerprint},
     google::Google,
     graph::{DeltaPage, EventPatch, Graph, Rsvp},

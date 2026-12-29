@@ -15,7 +15,9 @@ impl Mail {
             | Action::ForwardAttachment
             | Action::Redirect
             | Action::DraftOpen
-            | Action::OutboxEdit => Some("open"),
+            | Action::OutboxEdit
+            | Action::ReplyZeroFollowUp
+            | Action::SubscriptionsOpenMailto => Some("open"),
             Action::ReaderUnsubscribe
                 if message.get("method").and_then(Data::as_str) == Some("mail") =>
             {

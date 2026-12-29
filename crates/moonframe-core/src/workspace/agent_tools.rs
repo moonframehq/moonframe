@@ -5,7 +5,7 @@
 use {
     super::{SHELL, Slot, Workspace},
     crate::{
-        AgentTool, Data, Grants, InstanceOf, MAX_BRIEF,
+        AgentTool, Brief, Data, Grants, InstanceOf, MAX_BRIEF,
         module::{
             Module,
             agent_tools::{MAX_TOOLS, MAX_WORDS},
@@ -166,31 +166,43 @@ impl Workspace {
 
     /// Keeps what the mod `name` tells new chats from now on, if it may
     /// (`app:brief`); none forgets it. A plugin's mods share one's length.
-    pub fn brief(&mut self, name: &str, text: Option<String>) -> Result<(), String> {
+    pub fn brief(&mut self, name: &str, brief: Option<Brief>) -> Result<(), String> {
         self.may_brief(name)?;
-        let long = |text: &String| text.chars().count();
+        let long = |brief: &Brief| brief.text.chars().count();
         let others: usize = (self.of_its_plugin(name).filter(|other| *other != name))
             .filter_map(|other| self.mods.get(other)?.brief.as_ref().map(long))
             .sum();
-        if text
+        if brief
             .as_ref()
-            .is_some_and(|text| others + long(text) > MAX_BRIEF)
+            .is_some_and(|brief| others + long(brief) > MAX_BRIEF)
         {
             return Err(format!(
                 "the mods of a plugin tell new chats up to {MAX_BRIEF} characters together"
             ));
         }
         if let Some(slot) = self.mods.get_mut(name) {
-            slot.brief = text;
+            slot.brief = brief;
         }
         Ok(())
     }
 
-    /// What each mod that may tells new chats now, by its name.
+    /// What each mod that may tells every new local chat (`window = false`), by name.
     pub fn briefs(&self) -> Vec<(String, String)> {
+        self.briefs_of(false)
+    }
+
+    /// What each mod that may tells window-building chats alone (`window = true`), by name.
+    pub fn window_briefs(&self) -> Vec<(String, String)> {
+        self.briefs_of(true)
+    }
+
+    fn briefs_of(&self, window: bool) -> Vec<(String, String)> {
         self.mods
             .iter()
-            .filter_map(|(name, slot)| Some((name.clone(), slot.brief.clone()?)))
+            .filter_map(|(name, slot)| {
+                let brief = slot.brief.as_ref()?;
+                (brief.window == window).then(|| (name.clone(), brief.text.clone()))
+            })
             .filter(|(name, _)| self.may_brief(name).is_ok())
             .collect()
     }

@@ -40,8 +40,8 @@ impl MoonframeApp {
     }
 
     /// Keeps what the mod `from` tells new chats, if it may.
-    pub(super) fn brief_request(&mut self, from: &str, text: Option<String>) {
-        if let Err(problem) = self.workspace.brief(from, text) {
+    pub(super) fn brief_request(&mut self, from: &str, brief: Option<moonframe_core::Brief>) {
+        if let Err(problem) = self.workspace.brief(from, brief) {
             let problem = Error::new(format!("`app:brief`: {problem}"));
             self.workspace.refuse(from, problem);
         }

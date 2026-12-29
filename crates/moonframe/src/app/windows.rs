@@ -152,13 +152,16 @@ impl MoonframeApp {
                 .map(|min| (min.0.min(size.0), min.1.min(size.1)));
         }
         // A corner is the app's own placing (`app:corner`), and a panel
-        // goes where the pointer is: neither is a mod's choice of screen.
-        if sizing.place.corner.is_none()
+        // goes where the pointer is: neither is a mod's choice of screen. One
+        // on the desktop has a corner too, of the screen the mod chooses.
+        if (sizing.place.corner.is_none() || sizing.place.desktop)
             && (sizing.place.display.is_some() || sizing.place.fullscreen)
             && !self.built_with(name, cfg!(feature = "displays"), "displays")
         {
             sizing.place = moonframe_core::WindowPlace {
+                corner: sizing.place.corner,
                 panel: sizing.place.panel,
+                desktop: sizing.place.desktop,
                 on_top: sizing.place.on_top,
                 private: sizing.place.private,
                 ..moonframe_core::WindowPlace::default()
@@ -178,6 +181,16 @@ impl MoonframeApp {
                 .filter(|handle| is_open(*handle, cx));
             match open {
                 Some(_) if crate::background() => {},
+                // On the desktop it is there already, under what the user
+                // works in, whatever this request says of its place.
+                Some(handle) if crate::render::solid::is_noted(handle.window_id()) => {
+                    let Some(size) = size else {
+                        return;
+                    };
+                    let _ = handle.update(cx, |_, window, cx| {
+                        crate::window_flags::grow_on_desktop(window, size, cx);
+                    });
+                },
                 Some(handle) => {
                     // One that leaves the keyboard where it is still comes
                     // forward: the window that had it then comes back over.
@@ -185,6 +198,9 @@ impl MoonframeApp {
                         .filter(|pane| !pane.focus)
                         .and_then(|_| cx.active_window())
                         .filter(|active| active.window_id() != handle.window_id());
+                    // It opened as any window, though asked for on the
+                    // desktop now.
+                    sizing.place.desktop = false;
                     let barred = crate::mod_window::is_barred(&sizing, &app, cx);
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some((width, mut height)) = size {
@@ -254,10 +270,10 @@ impl MoonframeApp {
         if place.is_some_and(|place| place.special())
             && (matches!(request, WindowRequest::Scratch(_)) || !self.workspace.own_module(from))
         {
-            let what = if place.is_some_and(|place| place.panel) {
-                "panels"
-            } else {
-                "windows on top or private"
+            let what = match place {
+                Some(place) if place.panel => "panels",
+                Some(place) if place.desktop => "windows on the desktop",
+                _ => "windows on top or private",
             };
             self.workspace.refuse(
                 from,
@@ -375,6 +391,7 @@ impl MoonframeApp {
         .in_window(window.window_handle().window_id());
         let content = painter.window(name, cx);
         let frame = painter.finish();
+        let catches = frame.catches;
         let (pages, retry) = self.browsers.pages();
         self.browsers.schedule_retry(retry, window, cx);
         #[cfg(feature = "terminal")]
@@ -385,11 +402,17 @@ impl MoonframeApp {
         } else {
             self.inspector_catcher(id, cx).into_iter().collect()
         };
+        let problems = self.problems_layer(cx);
+        // On the desktop, clicks beside what a mod draws are the desktop's,
+        // but not while a menu waits for one or the host draws over it.
+        if catches || inspected || !problems.is_empty() {
+            crate::render::solid::fill(window);
+        }
         let content = div()
             .relative()
             .size_full()
             .child(content)
-            .children(self.problems_layer(cx))
+            .children(problems)
             .children(inspector)
             .into_any_element();
         (content, animating, pages)
