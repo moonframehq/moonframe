@@ -68,7 +68,7 @@ class ReleasePlan(unittest.TestCase):
     def test_a_change_releases_what_it_reaches(self):
         for files, framework, apps, products in (
             (["apps/simple/main.luau"], False, ["simple"], []),
-            (["apps/simple/moonframe.toml", "apps/simple/providers/places/src/lib.rs"], False, ["simple"], []),
+            (["apps/simple/moonframe.toml", "apps/simple/style.luau"], False, ["simple"], []),
             (["examples/cairn/main.luau", "apps/folio/main.luau"], False, ["cairn", "folio"], []),
             (["crates/moonframe/src/lib.rs"], True, [], []),
             (["scripts/release/make-dmg.sh"], True, [], []),

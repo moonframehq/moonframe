@@ -11,8 +11,6 @@ local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
-local learn_chats = use "learn-chats"
-local learn_year = use "learn-year"
 local simple_ideas = use "simple-ideas"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
@@ -82,9 +80,9 @@ local function schedules_button(schedules: any): Element
 	})
 end
 
--- What the chat `id` has to act on: a first reply to keep, and a reply or a
--- failure to send. Before that, its star and share buttons have nothing to do.
-local function progress(service: any, id: string): (boolean, boolean)
+-- A live link can start before the first answer. A favorite needs a reply,
+-- and a copy needs a reply or a failure.
+local function progress(service: any, id: string): (boolean, boolean, boolean)
 	for _, record in (service and service.chats) or {} do
 		if record.id ~= id then
 			continue
@@ -98,9 +96,10 @@ local function progress(service: any, id: string): (boolean, boolean)
 		local failed = record.status == "failed"
 			or record.status == "ended"
 			or (view ~= nil and (view.status == "failed" or view.status == "exited"))
-		return kept, kept or failed or (view ~= nil and view.ended == true)
+		local local_live = type(service.live_links) == "table" and service.live_links[id] == true
+		return kept, kept or failed or (view ~= nil and view.ended == true), local_live
 	end
-	return false, false
+	return false, false, false
 end
 
 -- The open chats by name, while a layout shows them together. Each is as wide
@@ -153,15 +152,17 @@ return component {
 		local app, chat, star, panel, versions = props.app or {}, props.chat, props.star, props.panel, props.versions
 		local layout = if props.listed or props.home then nil else props.layout
 		local open = layout and layout.tabs
+		local bundled = app.bundled_components or {}
 		local service = app.chat
 		local history = service and service.history
 		local unread = history and history.unread or 0
 		local config = unread > 0 and app.config
 		local schedules = service and service.scheduler
 		local mac = app.window ~= nil and app.window.platform == "macos"
-		local kept, sendable = false, false
+		local kept, sendable, live = false, false, false
 		if chat then
-			kept, sendable = progress(service, chat.id)
+			kept, sendable, live = progress(service, chat.id)
+			sendable = sendable or live or (service and service.sharing and service.sharing.chat == chat.id) == true
 		end
 		-- Once there is a window to keep in the activity bar.
 		local pinnable = chat ~= nil and chat.mod ~= nil and not props.listed
@@ -208,14 +209,15 @@ return component {
 			chat and popping(
 				`sharing-{chat.n}`,
 				not props.listed and sendable,
-				chat_share { id = `share-{chat.n}`, hidden = props.listed, bare = not sendable, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
+				chat_share { id = `share-{chat.n}`, hidden = props.listed, bare = not sendable, can_link = live, sharing = service and service.sharing, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
 				chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac }
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
 			header_plugins { id = "plugins", mods = (app.regions and app.regions.header) or {}, kinds = app.kinds, pinned = PINNED },
-			learn_chats { id = "learn" },
-			learn_year { id = "learn" },
-			schedules and schedules_button(schedules),
+			-- Only the shell may read past chats and run the quiet chats.
+			bundled["learn-chats"] and (use "learn-chats") { id = "learn" },
+			bundled["learn-year"] and (use "learn-year") { id = "learn" },
+			schedules and table.find(app.mods, "schedules") and schedules_button(schedules),
 			layout and #layout.styles > 1 and (chat or open) and layout_button { id = "layout", styles = layout.styles, shown = layout.shown, usual = layout.usual, asked = layout.asked },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },

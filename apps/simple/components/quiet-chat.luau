@@ -1,5 +1,5 @@
 -- How Simple asks an agent something in a chat nobody sees: for ideas
--- (components/simple-ideas), or what to remember (components/learn-chats).
+-- (components/simple-ideas), or what to remember (the Memories plugin).
 -- The `chat` provider answers only the instance that started a chat, so each
 -- starts and ends its own; what they share is how one may run, and when it
 -- has answered.

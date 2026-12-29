@@ -3,8 +3,8 @@
 
 use {
     crate::{
-        Chat, Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program,
-        recording, remote, versions,
+        Chat, Chats, Phase, attach, history::Ask, lock, missing, place, program, recording, remote,
+        versions,
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -270,6 +270,7 @@ impl Chats {
             .iter()
             .position(|chat| chat.id == id && chat.owner == owner)
             .ok_or_else(|| "no such chat".to_owned())?;
+        state.stop_sharing(id);
         let mut chat = state.chats.remove(at);
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
@@ -284,7 +285,7 @@ impl Chats {
         drop(state);
         remote::go_on(&self.state);
         versions::closed(&self.state, &[(chat.id.clone(), chat.cwd.clone())]);
-        end_chat(&mut chat);
+        program::end_chat(&mut chat);
         #[cfg(unix)]
         if let Some(b) = &self.scheduler {
             b.forget(id)

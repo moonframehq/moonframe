@@ -4861,6 +4861,8 @@ export type App = {
 	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
+	-- Components available to the shell from the app's trusted packages.
+	bundled_components: { [string]: boolean },
 	mods: { string },
 	regions: { [string]: { string } },
 	-- Nil until each provider first publishes.
@@ -5263,11 +5265,13 @@ export type AnswerMsg = {
 
 -- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
 -- before the user's first message, until it is sent again: up to 4000
--- characters; no `text` takes it back. The app forgets it as it closes, so
--- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
--- mod the app ships.
+-- characters; no `text` takes it back. With `window = true`, it is given only
+-- to chats that have a window beside them (not worktree or quiet chats). The
+-- app forgets it as it closes, so send it from `init`. Only of a plugin the
+-- user gave `chats.brief`, or of a mod the app ships.
 export type BriefMsg = {
 	text: string?,
+	window: boolean?,
 }
 
 -- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
@@ -5331,6 +5335,11 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `desktop = true`, or the corner it opens at ("bottom-right" when true),
+-- makes it part of the desktop: under every window, on every Space, with no
+-- title bar, shadow or background, so that only what it draws is seen, and
+-- clicks beside that reach the desktop (macOS). Only as it opens: a window
+-- already open elsewhere is raised where it is.
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
 --
@@ -5353,6 +5362,7 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 		panel: boolean?,
+		desktop: (boolean | "top-left" | "top-right" | "bottom-left" | "bottom-right")?,
 		on_top: boolean?,
 		private: boolean?,
 		closed: Data?,
@@ -5906,6 +5916,7 @@ export type MenuItem = {
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
 	hidden: boolean?,
+	mod: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and

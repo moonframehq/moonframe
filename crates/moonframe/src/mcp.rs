@@ -452,6 +452,7 @@ pub(crate) fn offer() {
     moonframe_providers::mcp::offer_words(moonframe_memories::words);
     // What plugins the user allowed tell new chats, and the tools they give.
     moonframe_providers::mcp::offer_words(crate::agent_access::tools::briefs);
+    moonframe_providers::mcp::offer_window_words(crate::agent_access::tools::window_briefs);
     moonframe_providers::mcp::offer_chats(|window| {
         let Ok(exe) = std::env::current_exe() else {
             return Vec::new();

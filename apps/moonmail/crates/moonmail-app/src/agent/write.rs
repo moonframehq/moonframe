@@ -3,7 +3,9 @@ mod drafts;
 mod folders;
 mod hooks;
 mod mail;
+mod reply_zero;
 mod rules;
+mod subscriptions;
 // keep-sorted end
 
 use {
@@ -23,9 +25,11 @@ use {
     },
     moonmail_network::{Account, Auth, Keychain},
     moonmail_store::{Archive, Capability, Draft, FileBlobs, KeywordRule, MoveTarget},
+    reply_zero::*,
     rules::*,
     serde_json::{Value, json},
     std::{collections::BTreeSet, path::Path},
+    subscriptions::*,
 };
 
 /// Result of a write tool: JSON result, activity summary, primary account, and
@@ -96,6 +100,10 @@ pub fn call(
         "hook_summary" => {
             bail!("`hook_summary` is only available inside an active scoped AI hook run")
         },
+        "reply_zero_mark_done" => reply_zero_mark_done(call),
+        "reply_zero_set_state" => reply_zero_set_state(call),
+        "reply_zero_snooze" => reply_zero_snooze(call),
+        "subscription_decide" => decide_subscription(call),
         _ => bail!("Unknown tool `{name}`"),
     }
 }
