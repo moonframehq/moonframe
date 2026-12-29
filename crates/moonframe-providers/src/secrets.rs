@@ -87,6 +87,11 @@ impl Secrets {
         }
     }
 
+    /// Whether they are in the system's keyring, and in no plain file.
+    pub(crate) fn in_keyring(&self) -> bool {
+        self.memory.is_none() && self.store == Store::Keyring
+    }
+
     fn file(&self) -> Result<(PathBuf, CString), String> {
         let dir = self
             .dir

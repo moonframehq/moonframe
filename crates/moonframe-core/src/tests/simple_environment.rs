@@ -216,3 +216,84 @@ fn edit_in_a_rows_menu_never_closes_its_editor() {
     let save = sent[0].get("save").unwrap();
     assert_eq!(save.get("value"), Some(&"typed".into()));
 }
+
+#[test]
+fn a_build_with_no_keychain_says_where_secrets_are() {
+    let (_dir, mut ws) = page();
+    let shown = lines(&ws);
+    assert!(shown.contains("Secrets stay in the Keychain") && !shown.contains("development build"));
+    // Also before anything was added.
+    let env = [("vars", Data::List(Vec::new())), ("in_file", true.into())];
+    ws.set_host("env", Data::map(env));
+    let shown = lines(&ws);
+    assert!(shown.contains("This development build can't use the Keychain"));
+    assert!(shown.contains("Agents can't get an SSH key"));
+    assert!(!shown.contains("stay in the Keychain"));
+}
+
+#[test]
+fn the_agents_ssh_key_is_a_row_to_copy_and_to_limit() {
+    // The largest the provider gives: Luau must neither round nor refuse it.
+    const ID: i64 = (1 << 53) - 1;
+    let (_dir, mut ws) = page();
+    assert!(!lines(&ws).contains("SSH"));
+    let public = "ssh-ed25519 AAAA agents-of-me";
+    let hosts = |names: &[&str]| Data::List(names.iter().map(|name| (*name).into()).collect());
+    let made = Data::map([
+        ("id", Data::Integer(ID)),
+        ("name", "AGENT_SSH_KEY".into()),
+        ("secret", false.into()),
+        ("shown", "/keys/agent".into()),
+        ("scope", Data::map([("kind", "everywhere".into())])),
+        (
+            "ssh",
+            Data::map([
+                ("public", public.into()),
+                ("hosts", hosts(&["me@web1", "db"])),
+                ("waiting", hosts(&["deploy@web1.example"])),
+                ("path", "/keys/agent".into()),
+            ]),
+        ),
+    ]);
+    let env = [
+        ("vars", Data::List(vec![made])),
+        ("open_keyring", true.into()),
+    ];
+    ws.set_host("env", Data::map(env));
+    let shown = lines(&ws);
+    assert!(shown.contains("1 host to confirm") && !shown.contains("/keys/agent"));
+    tell(&mut ws, Data::map([("edit", Data::Integer(ID))]));
+    let shown = lines(&ws);
+    assert!(shown.contains(public) && shown.contains("Copy public key"));
+    assert!(shown.contains("can read the keyring while it is unlocked"));
+    assert!(shown.contains("deploy@web1.example") && shown.contains("Confirm"));
+    // Hosts not touched are not sent: an agent may have noted one since.
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    assert!(sent[0].get("save").unwrap().get("hosts").is_none());
+    let settle = |keep: bool| {
+        Data::map([
+            ("settle", "deploy@web1.example".into()),
+            ("id", Data::Integer(ID)),
+            ("keep", keep.into()),
+        ])
+    };
+    tell(&mut ws, settle(false));
+    let sent = asked(&mut ws);
+    let host = sent[0].get("host").unwrap();
+    assert_eq!(host.get("name"), Some(&"deploy@web1.example".into()));
+    assert_eq!(host.get("keep"), Some(&false.into()));
+    tell(&mut ws, field("hosts", "me@web1, db  db2"));
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    let save = sent[0].get("save").unwrap();
+    assert_eq!(save.get("id"), Some(&Data::Integer(ID)));
+    assert_eq!(save.get("hosts"), Some(&hosts(&["me@web1", "db", "db2"])));
+    assert!(save.get("value").is_none());
+    // Cleared, they are still sent; an empty table is a map to the provider.
+    tell(&mut ws, field("hosts", ""));
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    let save = sent[0].get("save").unwrap();
+    assert_eq!(save.get("hosts"), Some(&Data::Map(Default::default())));
+}

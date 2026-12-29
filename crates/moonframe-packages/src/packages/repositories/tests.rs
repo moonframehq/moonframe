@@ -578,3 +578,17 @@ fn the_list_is_written_from_what_the_plugins_say() {
     assert!(make_index(&root.join("word-count"), &draw).is_err());
     assert!(make_index(&root.join("docs"), &draw).is_err());
 }
+
+#[test]
+fn a_plugin_of_a_repository_is_not_fetched_again_as_one_of_its_own() {
+    let place = Place::new();
+    let listing = place.add().plugins.remove(0);
+    place.install(&listing, true).unwrap();
+    let id = listing.id();
+    let found = plugins::versions(&place.own, &[]).unwrap();
+    assert!(found.by_address.is_empty() && found.newer.is_empty());
+    let ask = |_| panic!("asked");
+    assert!(plugins::update_address(&place.own, &[], &id, &ask).is_err());
+    let folder = place.own.join(super::super::DIR).join(&id);
+    assert!(!folder.join("tally").exists());
+}

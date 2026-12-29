@@ -122,6 +122,11 @@ test-media:
 notes-lockbench:
     cargo test --locked --release -p moonframe-notes --all-features --lib two_apps_bench -- --ignored --nocapture
 
+# What a disk map costs while its folder is measured again: telling it, and
+# drawing it. DISKBENCH_ROOT for a folder of yours, which is only read.
+diskbench:
+    cargo test --locked --release -p moonframe-diskmap diskbench -- --ignored --nocapture
+
 # Measure native listings, previews and real Cabinet Luau selections (100 to 100k files).
 finderbench:
     cargo test --locked --release -p moonframe-fs finderbench -- --ignored --nocapture

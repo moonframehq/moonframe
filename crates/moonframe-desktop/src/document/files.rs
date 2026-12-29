@@ -515,6 +515,13 @@ mod tests {
     #[test]
     fn the_longest_id_keeps_a_draft() {
         let dir = tempfile::tempdir().unwrap();
+        // Drafts are refused where a loose umask lets the group write.
+        #[cfg(unix)]
+        fs::set_permissions(
+            dir.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
         let drafts = FileDrafts::open(dir.path().join("drafts")).unwrap();
         let id = ObjectId::new("Z".repeat(128)).unwrap();
         assert_eq!(drafts.load(&id), Ok(None));
