@@ -113,9 +113,12 @@ Only the shell, or a component it draws, answers it, with `app:update`:
 - `"cancel"`: stops the download and offers it again. Too late once it is all in.
 - `"later"`: puts this version off until a newer one is out.
 
+What asked to draw is sent `"ended"` once nothing is offered any more, as when
+an install fails: close what it opened, or it opens again on the next offer.
+
 `notes` are the bullets of the releases since the running version, newest
-first, without the "by @someone in <link>" GitHub adds: at most 40 lines, as
-plain text. A release with no bullets has none. An app released from
+first, without the "by @someone in <link>" and the new contributors GitHub
+adds: at most 40 lines, as plain text. A release with no bullets has none. An app released from
 Moonframe's repository gets those of the pull requests named for it, as in
 "Simple: a map of your disk" (`scripts/release/app-notes.py`).
 

@@ -162,6 +162,7 @@ mod simple_stack;
 mod simple_tabs;
 mod simple_threads;
 mod simple_tools;
+mod simple_update;
 mod simple_voice;
 mod sketch;
 mod split_resize;

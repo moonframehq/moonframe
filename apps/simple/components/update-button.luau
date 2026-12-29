@@ -1,6 +1,7 @@
 -- A newer Simple, offered beside the bar's other buttons: "What's new" opens
 -- the release's notes and installs it, and the same button then counts the
--- download. Mounted all the time: the app shows its own pill where this isn't.
+-- download. Mounted all the time, in either of Simple's bars: the app shows
+-- its own pill where this isn't.
 
 local progress = use "progress"
 
@@ -21,6 +22,24 @@ local SHOWN = 5
 local WIDTH = 340
 -- What the popover leaves inside its own padding and border.
 local INNER = WIDTH - 34
+
+-- How high the window has to be for the card, each note at its longest: Simple
+-- may be a launcher, only as high as its field.
+local BARE, NOTE = 260, 80
+
+local function room(update: Update): Send
+	local listed = if update.step == "offered" then math.min(#update.notes, SHOWN) else 0
+	return { to = "app:grow", msg = { width = 680, height = BARE + NOTE * listed } }
+end
+
+-- The shell gives back the room the card took.
+local function close(state: State): { any }?
+	if not state.open then
+		return nil
+	end
+	state.open = false
+	return { { to = "parent", msg = "tools-closed" } }
+end
 
 local function face(update: Update): (string, string, string)
 	if update.step == "downloading" then
@@ -121,24 +140,30 @@ return component {
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		if msg == "toggle" then
-			state.open = not state.open
-		elseif msg == "close" then
-			state.open = false
+			if state.open or not props.update then
+				return state, close(state)
+			end
+			state.open = true
+			return state, { { to = "parent", msg = "tools-open" }, room(props.update) }
+		elseif msg == "close" or msg == "ended" then
+			-- "ended" is the app's: nothing is offered any more.
+			return state, close(state)
 		elseif msg == "page" and props.update then
 			return state, { { to = "app:open", msg = props.update.page } }
 		elseif msg == "install" then
 			-- Stays open: it goes on as the download's.
 			return state, { { to = "app:update", msg = "install" } }
 		elseif msg == "later" then
-			state.open = false
-			return state, { { to = "app:update", msg = "later" } }
+			local sends = close(state) or {}
+			table.insert(sends, { to = "app:update", msg = "later" })
+			return state, sends
 		elseif msg == "cancel" then
 			return state, { { to = "app:update", msg = "cancel" } }
-		else
-			return nil, nil
 		end
-		return state, nil
+		return nil, nil
 	end,
+
+	leave = close,
 
 	build = function(props: Props, state: State)
 		local update = props.update

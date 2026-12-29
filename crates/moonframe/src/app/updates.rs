@@ -313,7 +313,7 @@ impl MoonframeApp {
     /// quits and starts again; on a failure, says why and opens the
     /// release's page to download it from.
     #[cfg(feature = "updates")]
-    fn install_update(
+    pub(crate) fn install_update(
         &mut self,
         release: crate::update::Release,
         source: crate::update::Source,
@@ -385,8 +385,11 @@ impl MoonframeApp {
             }
             let staged = staging.await;
             // From here it can no longer be cancelled.
-            let goes = this.update(cx, |this, cx| this.commit_update(&going, cx));
-            if !goes.unwrap_or(false) {
+            // The window it was asked in may have closed since: it goes on.
+            let goes = this
+                .update(cx, |this, cx| this.commit_update(&going, cx))
+                .unwrap_or_else(|_| going.load(Ordering::Relaxed));
+            if !goes {
                 // What was staged goes with it, files and all.
                 cx.background_executor()
                     .spawn(async move { drop(staged) })
@@ -431,9 +434,13 @@ impl MoonframeApp {
     pub(super) fn update_request(
         &mut self,
         from: &str,
-        _: moonframe_core::Update,
+        asked: moonframe_core::Update,
         _: &mut Context<Self>,
     ) {
+        // Asked by a shell as it opens, whatever the build: nothing to draw.
+        if asked == moonframe_core::Update::Draw {
+            return;
+        }
         self.built_with(from, false, "updates");
     }
 

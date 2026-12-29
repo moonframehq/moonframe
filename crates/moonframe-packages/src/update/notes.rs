@@ -9,12 +9,15 @@ const MAX_LINES: usize = 40;
 const MAX_LINE: usize = 160;
 
 /// The bullets of `body`, without the "by @someone in <link>" GitHub ends
-/// each with.
+/// each with, nor those under its "New Contributors".
 pub(super) fn lines(body: &str) -> Vec<String> {
     body.lines()
         .filter_map(|line| {
             let line = line.trim_start();
             let line = line.strip_prefix("* ").or(line.strip_prefix("- "))?;
+            if line.starts_with('@') && line.contains(" made their first contribution in http") {
+                return None;
+            }
             let said = line.rfind(" by @").map_or(line, |at| {
                 let (said, credit) = line.split_at(at);
                 if credit.contains(" in http") {
@@ -76,6 +79,9 @@ mod tests {
         let body = "## What's Changed\n\
             * A map of your disk by @penso in https://github.com/o/r/pull/871\n\
             - Sort by @name in lists\n\
+            \n\
+            ## New Contributors\n\
+            * @someone made their first contribution in https://github.com/o/r/pull/871\n\
             \n\
             **Full Changelog**: https://github.com/o/r/compare/a...b";
         assert_eq!(lines(body), [

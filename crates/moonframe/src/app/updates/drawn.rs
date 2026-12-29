@@ -125,6 +125,13 @@ impl MoonframeApp {
     /// Shares how the update stands with this window's views.
     pub(super) fn tell_update(&mut self, cx: &mut Context<Self>) {
         let data = self.updating.data();
+        // What it opened on the offer is not to open again on the next one.
+        if data == Data::Nil
+            && let Some(drawer) = &self.updating.drawer
+        {
+            self.workspace
+                .send("app:update", drawer, Data::from("ended"));
+        }
         self.published("update", data, cx);
     }
 }

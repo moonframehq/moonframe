@@ -187,3 +187,90 @@ fn a_shell_draws_the_update_in_place_of_the_pill(cx: &mut TestAppContext) {
     window.settle();
     assert!(window.shows("update-pill") && !window.shows("update-button"));
 }
+
+/// Where updates come from, for a copy that can't be replaced: an install
+/// fails before it asks the network for anything.
+fn nowhere(folder: &TempDir) -> crate::update::Source {
+    Folders {
+        builtin: folder.path().to_owned(),
+        host: None,
+        user: None,
+        profile: None,
+        bundled: None,
+    }
+    .updates()
+    .unwrap()
+}
+
+/// The card open as an install fails closes with it: the next check's offer
+/// shows only the button.
+#[gpui_kit::test]
+fn a_failed_install_closes_what_was_open(cx: &mut TestAppContext) {
+    let mut window = open_in(cx, with_simples_button());
+    let app = window.app.clone();
+    let source = nowhere(&window._folder);
+    let mut found = release("9.1.0");
+    found.notes = vec!["Faster".to_owned()];
+    app.update(window.cx, |app, cx| app.offer_update(found.clone(), cx));
+    window.settle();
+    window.click("update-button");
+    assert!(window.shows("update-card"));
+
+    let taken = found.clone();
+    app.update(window.cx, |app, cx| app.install_update(taken, source, cx));
+    window.settle();
+    assert_eq!(window.cx.opened_url().as_deref(), Some(found.page.as_str()));
+    assert!(!window.shows("update-button"));
+
+    app.update(window.cx, |app, cx| app.offer_update(found, cx));
+    window.settle();
+    assert!(window.shows("update-button"), "{}", window.view());
+    // Not by what is drawn: the card may still be fading out.
+    let state = window.cx.read(|cx| {
+        let slot = app.read(cx).workspace.slot("shell/update-button#update");
+        format!("{:?}", slot.and_then(|slot| slot.state()))
+    });
+    assert!(state.contains("Bool(false)"), "{state}");
+}
+
+/// Cancelled for real, it is offered again and nothing of it goes on.
+#[gpui_kit::test]
+fn a_cancelled_install_is_offered_again(cx: &mut TestAppContext) {
+    let mut window = open_in(cx, with_simples_button());
+    let app = window.app.clone();
+    let source = nowhere(&window._folder);
+    app.update(window.cx, |app, cx| {
+        app.install_update(release("9.2.0"), source, cx);
+        app.update_request("shell", moonframe_core::Update::Cancel, cx);
+    });
+    window.settle();
+    assert_eq!(offered(&window), [Some("9.2.0".to_owned())]);
+    assert_eq!(window.cx.opened_url(), None);
+}
+
+/// Closing the window it was asked in doesn't stop an install: this one goes
+/// on to fail, and says so by opening the release's page.
+#[gpui_kit::test]
+fn an_install_goes_on_without_its_window(cx: &mut TestAppContext) {
+    let Window {
+        cx,
+        app,
+        _shutdown,
+        _folder,
+    } = open_in(cx, with_simples_button());
+    let source = nowhere(&_folder);
+    let gone = app.downgrade();
+    app.update(cx, |app, cx| {
+        app.install_update(release("9.3.0"), source, cx)
+    });
+    drop(app);
+    // Threads of the app's wake the executor as they end with it.
+    cx.executor().allow_parking();
+    cx.update(|window, _| window.remove_window());
+    assert!(gone.upgrade().is_none(), "the window's app is still held");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://example.com/release")
+    );
+}
