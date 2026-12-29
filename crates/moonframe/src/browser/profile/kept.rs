@@ -64,11 +64,17 @@ pub(crate) struct Place {
     owner: String,
 }
 
+/// Component paths and instances have distinct stores, but share their
+/// mod's budget and lifetime. Older labels may still include a path.
+fn owning_mod(owner: &str) -> &str {
+    owner.split(['/', '#']).next().unwrap_or(owner)
+}
+
 impl Place {
     pub(in crate::browser) fn new(folder: &Path, owner: &str) -> Self {
         Self {
             folder: folder.to_owned(),
-            owner: owner.split('#').next().unwrap_or(owner).to_owned(),
+            owner: owning_mod(owner).to_owned(),
         }
     }
 }
@@ -332,7 +338,7 @@ fn prepare(place: &Place, identifier: [u8; 16]) -> io::Result<Option<Vec<u8>>> {
     let label = owner(folder, identifier);
     let exists = path.try_exists()?;
     let known = label.try_exists()?;
-    if known && fs::read_to_string(&label)? != place.owner {
+    if known && owning_mod(&fs::read_to_string(&label)?) != place.owner {
         return Err(io::Error::other("the profile owner changed"));
     }
     if exists && known && fs::metadata(&path)?.len() == 0 {
@@ -377,7 +383,7 @@ fn kept_by(place: &Place) -> io::Result<usize> {
     for id in read(folder)? {
         let label = owner(folder, id);
         if label.try_exists()?
-            && fs::read_to_string(label)? == place.owner
+            && owning_mod(&fs::read_to_string(label)?) == place.owner
             && fs::metadata(file(folder, id))?.len() == 0
         {
             count += 1;
@@ -405,7 +411,8 @@ fn mark(folder: &Path, mods: Option<&[String]>) -> io::Result<Vec<[u8; 16]>> {
                 legacy = true;
                 continue;
             }
-            if !mods.contains(&fs::read_to_string(label)?) {
+            let recorded = fs::read_to_string(label)?;
+            if !mods.iter().any(|name| name == owning_mod(&recorded)) {
                 continue;
             }
         }
@@ -464,12 +471,34 @@ mod tests {
             write(&docs, [u8::try_from(one).unwrap() + 1; 16]).unwrap();
         }
         // An instance is its mod's too, and those there are still open.
-        for docs in [&docs, &place(folder, "docs#two")] {
+        for docs in [
+            &docs,
+            &place(folder, "docs#two"),
+            &place(folder, "docs/widget#main"),
+            &place(folder, "docs#two/widget#main"),
+        ] {
             assert!(write(docs, [0xee; 16]).is_err());
             assert!(!write(docs, [1; 16]).unwrap());
         }
         assert_eq!(read(folder).unwrap().len(), MOST);
         assert!(!write(&place(folder, "other"), [0xee; 16]).unwrap());
+    }
+
+    #[test]
+    fn component_labels_share_the_mod_budget_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        let component = place(folder, "docs/widget#main");
+        write(&component, [1; 16]).unwrap();
+        assert_eq!(fs::read_to_string(owner(folder, [1; 16])).unwrap(), "docs");
+        fs::write(owner(folder, [1; 16]), "docs/widget").unwrap();
+        assert!(!write(&component, [1; 16]).unwrap());
+        write(&place(folder, "docs#two/widget"), [2; 16]).unwrap();
+        write(&place(folder, "other/widget"), [3; 16]).unwrap();
+        assert_eq!(kept_by(&place(folder, "docs")).unwrap(), 2);
+        let mut marked = mark(folder, Some(&["docs".into()])).unwrap();
+        marked.sort_unstable();
+        assert_eq!(marked, [[1; 16], [2; 16]]);
     }
 
     #[test]
@@ -497,7 +526,7 @@ mod tests {
             fs::write(file(folder, [id; 16]), []).unwrap();
         }
         mark(folder, Some(&["docs".into()])).unwrap();
-        let docs = place(folder, "docs#two");
+        let docs = place(folder, "docs/widget#two");
         assert!(!write(&place(folder, "other"), [2; 16]).unwrap());
         let pending = prepare(&docs, [1; 16]).unwrap().unwrap();
         assert!(write(&docs, [1; 16]).unwrap());

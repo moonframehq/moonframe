@@ -32,6 +32,7 @@ mod loaded;
 mod made;
 mod managed;
 mod on;
+mod removal;
 mod rivals;
 mod rules;
 mod updates;
@@ -46,6 +47,7 @@ pub use {
     made::{Kind, Made},
     managed::{Agreed, Managed, Parts, managed, package_asks, pick},
     on::{installed_with, set_enabled_with},
+    removal::Removal,
     rivals::{Meets, Rival, rivals},
     updates::{
         Newer, Updated, Versions, any_copied, go_back, set_automatic, update, update_address,
@@ -379,14 +381,6 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
         .collect();
     plugins.sort_by_key(|plugin| plugin.name.to_lowercase());
     Ok(plugins)
-}
-
-/// The names of the mods the packages installed in `own` bring.
-#[must_use]
-pub fn mods(own: &Path) -> BTreeSet<String> {
-    (installed(own).unwrap_or_default().into_iter())
-        .flat_map(|plugin| plugin.mods)
-        .collect()
 }
 
 /// The ids of the packages an app in `own` requires.

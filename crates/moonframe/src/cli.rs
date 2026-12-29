@@ -313,7 +313,16 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             return ExitCode::from(2);
         };
-        let before = packages::plugins::mods(&own);
+        let mut command = words
+            .iter()
+            .map(String::as_str)
+            .filter(|word| !matches!(*word, "--yes" | "-y"));
+        let removal = match (command.next(), command.next(), command.next()) {
+            (Some("remove" | "uninstall"), Some(name), None) => {
+                Some(packages::plugins::Removal::new(&own, name))
+            },
+            _ => None,
+        };
         let done = packages::run(
             &own,
             folders.known_shipped().as_deref(),
@@ -321,13 +330,13 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             &folders.plugins_on(),
             words,
         );
-        let removes = words
-            .iter()
-            .any(|word| matches!(word.as_str(), "remove" | "uninstall"));
-        if removes {
-            let after = packages::plugins::mods(&own);
-            let gone: Vec<_> = before.difference(&after).cloned().collect();
-            crate::browser::to_sign_out(folders.profile.as_deref(), &gone);
+        if done == ExitCode::SUCCESS
+            && let Some(removal) = removal
+        {
+            match removal.and_then(|removed| removed.gone(&own, &folders)) {
+                Ok(gone) => crate::browser::to_sign_out(folders.profile.as_deref(), &gone),
+                Err(error) => eprintln!("Browser profiles were left unchanged: {error}"),
+            }
         }
         return done;
     }
