@@ -1,7 +1,7 @@
 -- A saved snapshot has no need of the live chat or its current window.
 local dialog = use "dialog"
 
-type Props = { saved: string, name: string, updated: string, mac: boolean? }
+type Props = { saved: string, name: string, updated: string, missing_board: boolean?, mac: boolean? }
 type State = { picking: boolean, pending: string?, problem: string?, saved: string?, omitted: boolean? }
 
 local function send(state: State, props: Props, path: string?): (State, { any })
@@ -17,6 +17,7 @@ return component {
 	description = "Saves or shares a .simple file with just the saved window and its data.",
 	when = "Saved UIs only. The parent closes it on dismiss-share.",
 	props = {
+		["missing_board"] = "a shared diagram has no saved contents",
 		["mac"] = "the system has a share menu",
 		["saved"] = "the bookmark id",
 		["name"] = "its name",
@@ -41,7 +42,7 @@ return component {
 				if not msg.ok then
 					state.problem = msg.error or "Could not make a copy."
 				else
-					state.omitted = #(msg.left_out or {}) > 0
+					state.omitted = #(msg.left_out or {}) > (if props.missing_board then 1 else 0)
 					if msg.reply == "share" then
 						return state, { { to = "app:share", msg = { files = { msg.path } } } }
 					end
@@ -86,6 +87,7 @@ return component {
 			},
 			ui.text { "They can open this .simple file in Simple and use their own copy. Your chat stays private.", wrap = true },
 			ui.text { "Check the UI for private information first. The file includes its code, pictures and saved values, including what you typed.", size = "small", tone = "muted", wrap = true },
+			props.missing_board and ui.text { "This copy will leave out shared diagram contents. The saved UI only has a link to the board.", size = "small", tone = "warning", wrap = true },
 			state.pending and ui.text { "Making a copy…", size = "small", tone = "muted" },
 			state.problem and ui.text { state.problem, tone = "danger", wrap = true },
 			state.saved and ui.text { `Saved to {state.saved}`, size = "small", wrap = true },

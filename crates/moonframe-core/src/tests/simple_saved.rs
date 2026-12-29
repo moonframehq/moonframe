@@ -2,6 +2,8 @@
 //! shell hands the chat provider what the window keeps, gives it back as an
 //! earlier version returns, and starts new chats on a saved one.
 
+mod received;
+
 use {
     super::*,
     crate::{AppLayer, Request, Roots, SHELL},
@@ -23,7 +25,10 @@ fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
 }
 
 fn roots(user: &Path) -> Roots {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    roots_at(user, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+fn roots_at(user: &Path, root: &Path) -> Roots {
     let app = AppLayer {
         path: root.join("apps/simple"),
         keep: Vec::new(),
@@ -847,6 +852,7 @@ fn share_from_a_saved_card_never_asks_for_a_live_window_or_chat() {
         ("id", "saved-1".into()),
         ("name", "My/day".into()),
         ("updated", "123".into()),
+        ("missing_board", true.into()),
     ]);
     ws.send(
         SAVED,
@@ -859,6 +865,7 @@ fn share_from_a_saved_card_never_asks_for_a_live_window_or_chat() {
     ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
     ws.send(SAVED, SAVED, map([("act", "share".into())]));
     assert!(text(&ws, SHARE).contains("Your chat stays private"));
+    assert!(text(&ws, SHARE).contains("leave out shared diagram contents"));
     let picked = map([("picked", true.into()), ("path", "/out/day.simple".into())]);
     ws.send(SHARE, SHARE, picked.clone());
     assert!(settle(&mut ws).is_empty());

@@ -550,3 +550,34 @@ fn share_only_the_saved_snapshot_even_after_the_chat_is_gone() {
     assert_eq!(app.ask("send_ui", missing)["ok"], false);
     assert_eq!(crate::copy::Copy::read(&to).unwrap(), copy);
 }
+
+#[test]
+fn sharing_warns_about_referenced_boards_before_writing_and_after_restore() {
+    let app = two_versions();
+    let mut state = json!({
+        "#shown/nested#one/diagram-board#b": {"board":"flow"},
+        "#shown/other#b": {"board":"unrelated"}
+    });
+    app.ask(
+        "save_ui",
+        json!({"save_ui":"a", "name":"Diagram", "state":state}),
+    );
+    let listed = || app.ask("list_ui", json!({"list_ui":true}))["list"][0].clone();
+    assert_eq!(listed()["missing_board"], true);
+    let restored = app.restored();
+    lock(&app.shared).versions = restored;
+    let card = listed();
+    assert_eq!(card["missing_board"], true);
+    let path = app.dir.path().join("diagram.simple");
+    moonframe_providers::grant_save("shell/x#1", &path);
+    let answer = app.ask(
+        "send_ui",
+        json!({"send_ui":card["id"], "updated":card["updated"], "to":path}),
+    );
+    assert_eq!(answer["left_out"], json!(["shared diagram contents"]));
+    state["#shown/nested#one/diagram-board#b"]["sent"] = json!({"board":"other","items":""});
+    assert!(share::missing_board(Some(&state)));
+    state["#shown/nested#one/diagram-board#b"]["sent"]["board"] = json!("flow");
+    app.ask("update_ui", json!({"update_ui":"a", "state":state}));
+    assert_eq!(listed()["missing_board"], false);
+}

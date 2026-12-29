@@ -20,6 +20,9 @@ const MOST: usize = 100;
 pub(super) struct Saved {
     #[serde(skip)]
     pub(super) id: String,
+    /// Derived off the UI thread when the bookmark is made, updated or read.
+    #[serde(skip)]
+    pub(super) missing_board: bool,
     pub(super) name: String,
     pub(super) created: u64,
     pub(super) updated: u64,
@@ -46,6 +49,7 @@ impl Saved {
                 let record = fs::read(entry.path().join(RECORD)).ok()?;
                 let mut saved: Self = serde_json::from_slice(&record).ok()?;
                 saved.id = id;
+                saved.missing_board = super::share::missing_board(saved.state.as_ref());
                 Some(saved)
             })
             .collect();

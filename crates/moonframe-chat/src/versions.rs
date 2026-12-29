@@ -23,7 +23,7 @@
 //! - `{ rename_ui = id, name }`, `{ delete_ui = id }`;
 //! - `{ send_ui = id, updated, to? }` writes a window-only copy, returning `path` and `left_out`;
 //! - `{ list_ui = true }` is answered with `list`, each saved UI as `{ id,
-//!   name, from?, updated, ago, sketch? }`;
+//!   name, from?, updated, ago, sketch?, missing_board }`;
 //! - `{ start = .., seed = id, linked? }` starts a chat on a copy of a saved
 //!   UI, answered with its `state` too. `linked` ones update it.
 //!
@@ -654,6 +654,7 @@ fn list(versions: &Versions) -> Value {
         .map(|saved| {
             json!({
                 "id": saved.id, "name": saved.name, "from": saved.from,
+                "missing_board": saved.missing_board,
                 "updated": saved.updated.to_string(), "ago": ago(saved.updated), "sketch": saved.sketch,
             })
         })
@@ -835,6 +836,7 @@ fn save(
             created: at,
             updated: at,
             from,
+            missing_board: share::missing_board(now.state.as_ref()),
             state: now.state.clone(),
             sketch: now.sketch.clone(),
         }
@@ -852,6 +854,7 @@ fn update(shared: &Shared, job: &Job, now: &Now) -> Result<Value, String> {
         let mut saved = lock(shared).versions.saved(&id)?.clone();
         saved.updated = now_ms();
         saved.state.clone_from(&now.state);
+        saved.missing_board = share::missing_board(saved.state.as_ref());
         saved.sketch.clone_from(&now.sketch);
         files::write(&saved.folder(&job.places.mods), files)?;
         saved.write(&job.places.mods)?;

@@ -8,6 +8,28 @@ use {
     std::{path::PathBuf, sync::PoisonError},
 };
 
+/// A diagram-board can name a live board without containing it. Reading the
+/// board now could include edits made after the bookmark. Only a matching
+/// inline snapshot is portable (see board-data.luau and moonframe-boards).
+pub(super) fn missing_board(state: Option<&Value>) -> bool {
+    let Some(parts) = state.and_then(Value::as_object) else {
+        return false;
+    };
+    parts.iter().any(|(key, part)| {
+        if !key
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.starts_with("diagram-board#"))
+        {
+            return false;
+        }
+        let Some(board) = part["board"].as_str() else {
+            return false;
+        };
+        part["sent"]["board"] != board || !part["sent"]["items"].is_string()
+    })
+}
+
 pub(super) fn write(
     shared: &Shared,
     id: &str,
@@ -45,6 +67,9 @@ pub(super) fn write(
         home: home.as_deref(),
     };
     let mut left_out = source.write_ui(&to, replace)?;
+    if saved.missing_board {
+        left_out.insert(0, "shared diagram contents".to_owned());
+    }
     left_out.truncate(20);
     Ok(json!({ "path": to, "left_out": left_out }))
 }

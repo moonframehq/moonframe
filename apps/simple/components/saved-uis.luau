@@ -18,7 +18,7 @@ type State = {
 	focus: boolean,
 	-- The card whose menu is open, and the one being renamed.
 	menu: string?,
-	sharing: { id: string, name: string, updated: string }?,
+	sharing: { id: string, name: string, updated: string, missing_board: boolean? }?,
 	naming: string?,
 	name: string,
 	-- "When Simple opens" is open.
@@ -162,7 +162,7 @@ return component {
 				for _, saved in state.list or {} do
 					if saved.id == id then
 						if msg.act == "share" then
-							state.sharing = { id = id, name = saved.name, updated = saved.updated }
+							state.sharing = { id = id, name = saved.name, updated = saved.updated, missing_board = saved.missing_board }
 						else
 							state.naming, state.name = id, saved.name
 						end
@@ -251,7 +251,7 @@ return component {
 					query == "" and ui.text { "The bookmark over a chat's window saves it here.", size = "small", tone = "muted" },
 				}
 				else ui.list { id = "saved-uis", grow = true, count = math.ceil(#found / across), row_height = CARD.height + CARD.gap, row = row },
-			sharing and share_ui { id = sharing.id, saved = sharing.id, name = sharing.name, updated = sharing.updated, mac = props.mac },
+			sharing and share_ui { id = sharing.id, saved = sharing.id, name = sharing.name, updated = sharing.updated, missing_board = sharing.missing_board, mac = props.mac },
 		}
 	end,
 }
