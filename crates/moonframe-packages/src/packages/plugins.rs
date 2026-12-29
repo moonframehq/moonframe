@@ -273,7 +273,11 @@ impl Listing {
 /// Other names an app goes by where a plugin says which apps it is for: its
 /// `name`, then the other. Simple is to be called Moonpane, and keeps its
 /// `name`, which its folders, bundle id and releases go by.
-const ALSO_CALLED: &[(&str, &str)] = &[("simple", "moonpane")];
+const ALSO_CALLED: &[(&str, &str)] = &[
+    // keep-sorted start
+    ("simple", "moonpane"),
+    // keep-sorted end
+];
 
 /// Whether `apps`, those a plugin says it is for, has `app`, by its `name`
 /// or by another it goes by.
