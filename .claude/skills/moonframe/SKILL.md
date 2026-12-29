@@ -2852,6 +2852,11 @@ return state, { { to = "app:answer", msg = { call = msg.call, text = "..." } } }
 return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
 ```
 
+An app's own `main.luau` may give tools too: agents use those without asking,
+and each call also says `by`, the chat's window (`window-3`), or "" for no
+chat, as the app knows it. So does a call to a plugin with `pages.control`, which
+has a page beside each chat. No other plugin is told which chat calls.
+
 See "Tools for agents" in docs/plugins.md.
 
 ## Words in the user's language

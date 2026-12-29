@@ -32,9 +32,12 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         crate::presence::still_may_act(who)?;
-        let msg = self
-            .workspace
-            .agent_call((name, tool), args, (id, who), asked)?;
+        let mut msg = self.workspace.agent_call((name, tool), args, id, asked)?;
+        if let Data::Map(fields) = &mut msg
+            && self.workspace.hears_who_calls(name)
+        {
+            fields.insert("by".to_owned(), who.into());
+        }
         self.deliver(name, msg, cx);
         Ok(())
     }

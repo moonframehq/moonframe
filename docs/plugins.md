@@ -507,8 +507,9 @@ return mod {
 - Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
   `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
-- `msg.by` is the window of the chat whose agent calls, such as `window-3`: the `window`
-  of `simple/chats` while that chat shows. An agent that is no chat's has none.
+- With `pages.control`, `msg.by` is the window of the chat whose agent calls, such as
+  `window-3`: the `window` of `simple/chats` while that chat shows, and empty for an
+  agent that is no chat's. No other plugin is told which chat calls it.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it

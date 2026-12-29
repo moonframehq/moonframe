@@ -209,7 +209,7 @@ local KEYS = { enter = true, escape = true, up = true, down = true, left = true,
 
 local function tool(state: State, msg: any): { any }
 	local args, call = msg.args, msg.call
-	local window = msg.by or state.window
+	local window = if msg.by and msg.by ~= "" then msg.by else state.window
 	local function refuse(why: string): { any }
 		return { answer(call, nil, { error = why }) }
 	end
