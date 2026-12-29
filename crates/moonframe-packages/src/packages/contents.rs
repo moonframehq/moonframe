@@ -76,7 +76,9 @@ pub(crate) enum Provider {
     /// with the user's access; the component it builds runs sandboxed.
     Source,
     /// A prebuilt WebAssembly component run sandboxed without Cargo.
-    Prebuilt,
+    Prebuilt {
+        bundled: bool,
+    },
     /// The app's own built-in provider of that name, run with the
     /// package's `[settings]`, which may widen what it does (git's
     /// `writers`).
@@ -212,7 +214,7 @@ impl Contents {
                 Ok(Manifest {
                     kind: Kind::Wasm, ..
                 }) if !dir.join("Cargo.toml").is_file() && dir.join(PREBUILT).is_file() => {
-                    Provider::Prebuilt
+                    Provider::Prebuilt { bundled }
                 },
                 Ok(_) => Provider::Source,
                 Err(problem) => Provider::Broken(problem.to_string()),
@@ -292,7 +294,7 @@ impl Contents {
                     printable(problem)
                 ));
             }
-            if matches!(how, Provider::Prebuilt) {
+            if matches!(how, Provider::Prebuilt { .. }) {
                 validate_prebuilt(folder, name)?;
             }
             #[cfg(feature = "wasm")]
@@ -312,7 +314,7 @@ impl Contents {
             let root = folder.join(relative.unwrap_or_default());
             for (name, how) in &part.providers {
                 match how {
-                    Provider::Prebuilt => validate_prebuilt(&root, name)?,
+                    Provider::Prebuilt { .. } => validate_prebuilt(&root, name)?,
                     Provider::Broken(problem)
                         if declares_wasm(&root.join("providers").join(name)) =>
                     {
@@ -364,6 +366,26 @@ impl Contents {
                 )
             })
             .map(|(name, how)| (name.as_str(), how))
+    }
+
+    /// A third-party binary needs consent even with no capabilities. Keep
+    /// it separate from providers that run with the user's full access.
+    pub(super) fn prebuilt_notices(&self) -> impl Iterator<Item = String> {
+        self.parts().flat_map(|(from, part)| {
+            part.providers.iter().filter_map(move |(name, how)| {
+                if !matches!(how, Provider::Prebuilt { bundled: false }) {
+                    return None;
+                }
+                let name = match from {
+                    Some(from) => format!("{} (in {})", printable(name), printable(from)),
+                    None => printable(name),
+                };
+                Some(format!(
+                    "{name}: runs a precompiled WebAssembly binary in the sandbox. \
+                     The app cannot verify it matches the source. Only allow it if you trust the publisher."
+                ))
+            })
+        })
     }
 
     /// What needs a yes before it is installed, over every part, safe to
@@ -653,7 +675,7 @@ impl fmt::Display for Provider {
             },
             Self::Socket(path) => write!(f, "talks to the socket {}", printable(path)),
             Self::Source => f.write_str("built with Cargo, with your access"),
-            Self::Prebuilt => f.write_str("prebuilt WebAssembly component"),
+            Self::Prebuilt { .. } => f.write_str("prebuilt WebAssembly component"),
             Self::Native(settings) => write!(
                 f,
                 "replaces the app's built-in provider of this name, with settings {}",

@@ -157,7 +157,8 @@ Use the crate's library name for the build output. Keep `target/` outside
 the linked plugin if it has no Git repository. Test the prebuilt plugin in
 Simple, then check that the [publish preview](publish.md) lists
 `providers/next-train/provider.wasm`. Simple checks the interface and runs
-the component in the sandbox. Users still approve its capabilities.
+the component in the sandbox. Users approve the precompiled binary and its
+capabilities. Simple cannot verify that the binary matches published source.
 
 For a source-only release, leave the crate beside `provider.toml` and omit
 `provider.wasm`. Simple then builds it with Cargo after approval on each

@@ -107,6 +107,39 @@ fn prebuilt_publishes_installs_and_runs_without_cargo() {
 }
 
 #[test]
+fn third_party_bytecode_requires_consent_even_without_capabilities() {
+    use crate::packages::plugins::{DECLINED, Meets, install_address_with};
+
+    let temp = tempfile::tempdir().unwrap();
+    let folder = repo(temp.path(), "hello", &[(MANIFEST, "kind = 'wasm'")]);
+    std::fs::write(folder.join(BYTECODE), GUEST).unwrap();
+    run_git(&folder, &["add", "--force", BYTECODE]);
+    run_git(&folder, &["commit", "-m", "Ship bytecode"]);
+    let user = temp.path().join("reader");
+    let error = install_address_with(
+        &user,
+        &[],
+        folder.to_str().unwrap(),
+        &|asks| {
+            let notice = asks
+                .iter()
+                .find(|ask| ask.title == "Run precompiled WebAssembly")
+                .unwrap();
+            assert!(notice.what.contains("hello"));
+            assert!(notice.what.contains("cannot verify"));
+            false
+        },
+        &Meets {
+            on: &[],
+            ask: &|_| true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error, DECLINED);
+    assert!(!user.join("packages/local/hello").exists());
+}
+
+#[test]
 fn invalid_prebuilt_cannot_be_published_or_replace_a_working_install() {
     let temp = tempfile::tempdir().unwrap();
     let folder = repo(temp.path(), "hello", &[("mods/hello/main.luau", MAIN)]);
@@ -120,7 +153,7 @@ fn invalid_prebuilt_cannot_be_published_or_replace_a_working_install() {
     run_git(&folder, &["commit", "-m", "Invalid component"]);
     let results = update(&user, Some("hello"), &[], &|_| Ok(())).unwrap();
     let problem = results[0].1.as_ref().unwrap_err();
-    assert!(problem.contains(BYTECODE), "{problem}");
+    assert!(problem.replace('\\', "/").contains(BYTECODE), "{problem}");
     assert!(!user.join("packages/local/hello").join(BYTECODE).exists());
     assert!(
         user.join("packages/local/hello/mods/hello/main.luau")
@@ -344,7 +377,8 @@ fn failed_validation_and_checkout_preserve_both_approval_files() {
         "-am",
         "Invalid provider with new reach",
     ]);
-    assert!(change().unwrap_err().contains(BYTECODE));
+    let problem = change().unwrap_err();
+    assert!(problem.replace('\\', "/").contains(BYTECODE), "{problem}");
     assert_eq!(permissions(), before);
     fs::write(folder.join(BYTECODE), GUEST).unwrap();
     run_git(&folder, &["commit", "-am", "Valid provider"]);
@@ -408,6 +442,7 @@ fn wasm_builds_only_after_approval_and_a_bad_update_never_goes_live() {
     run_git(&folder, &["add", "providers"]);
     run_git(&folder, &["commit", "-m", "Working provider"]);
     install(true).unwrap();
+    let installed_source = std::fs::read(installed.join(source)).unwrap();
     assert!(!installed.join("providers/hello/provider.wasm").exists());
     assert!(!installed.join("providers/hello/target").exists());
     write(&folder, source, broken);
@@ -421,7 +456,7 @@ fn wasm_builds_only_after_approval_and_a_bad_update_never_goes_live() {
     let error = update_address(&user, &[], "local/hello", &|_| true).unwrap_err();
     assert!(error.contains("Invalid Wasm provider"), "{error}");
     assert_eq!(
-        std::fs::read_to_string(installed.join(source)).unwrap(),
-        wasm_source()
+        std::fs::read(installed.join(source)).unwrap(),
+        installed_source
     );
 }

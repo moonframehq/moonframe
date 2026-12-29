@@ -631,7 +631,10 @@ subfolder if you want to publish it too. A sibling `Cargo.toml` would select
 a source build, so the package cannot have both files side by side.
 Check that the preview lists `provider.wasm`. Simple validates the component
 and its provider interface on publication, installation and update. It runs
-in the Wasm sandbox with the usual capability prompts.
+in the Wasm sandbox. Simple asks before running third-party bytecode, even
+when it needs no capabilities. Approve only publishers you trust. Simple
+cannot verify that the binary matches the source. Capabilities still
+require separate approval.
 
 For source builds, ship the crate and lockfile directly beside the manifest
 and leave out `provider.wasm`. Simple builds it after approval on install and

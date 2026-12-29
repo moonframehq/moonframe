@@ -357,8 +357,12 @@ fn agree(names: &[String], yes: bool) -> Result<bool, String> {
 
 fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), String> {
     let (trusted, writing) = contents.privileged(writers);
-    if (trusted.is_empty() && writing.is_empty()) || yes {
+    let mut binaries = contents.prebuilt_notices().peekable();
+    if yes || (trusted.is_empty() && writing.is_empty() && binaries.peek().is_none()) {
         return Ok(());
+    }
+    for notice in binaries {
+        println!("{notice}");
     }
     if !trusted.is_empty() {
         println!("This package has providers that run code as you:");
