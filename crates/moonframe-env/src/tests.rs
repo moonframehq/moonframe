@@ -15,6 +15,7 @@ fn var(id: u64, name: &str, value: &str, scope: Scope) -> Var {
         value: SecretString::from(value.to_owned()),
         secret: true,
         scope,
+        gpg: None,
         ssh: None,
     }
 }
@@ -309,6 +310,25 @@ mod provider {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn memory_only_settings_do_not_offer_signing() {
+        let _serial = super::CHAT_TEST.lock().unwrap();
+        let mut env = env(&Memory::default());
+        let dir = std::env::temp_dir();
+        let host = moonframe_providers::Handle::new(
+            "env",
+            &dir,
+            moonframe_core::Data::Nil,
+            Arc::new(|_| {}),
+        );
+        env.listen(crate::agents::Listens::start(&host).unwrap());
+        assert!(env.snapshot().get("commit_signing").is_none());
+        let reply = env.manage(&json!({"save":{"gpg":"dev@example.com","scope":{},"acknowledge":true},"request":73})).unwrap();
+        assert!(reply["error"].is_string());
+        assert_eq!(reply["request"], 73);
+    }
+
     fn env(memory: &Memory) -> Env {
         let mut env = Env::new(Some(Box::new(memory.clone())));
         env.load();
@@ -522,8 +542,14 @@ mod provider {
     }
 }
 
-#[cfg(feature = "provider")]
-mod ssh;
+#[cfg(all(unix, feature = "provider"))]
+static CHAT_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+// keep-sorted start
+#[cfg(all(unix, feature = "provider"))]
+mod gpg;
 #[cfg(all(unix, feature = "provider"))]
 mod signer;
+#[cfg(feature = "provider")]
+mod ssh;
+// keep-sorted end

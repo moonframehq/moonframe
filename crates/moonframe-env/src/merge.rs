@@ -19,7 +19,7 @@ pub(crate) fn merge(base: &[Var], ours: Vec<Var>, theirs: Vec<Var>) -> Vec<Var> 
         }
         let at = was.and_then(|_| find(&merged, var.id));
         // A key deleted there has no file any more.
-        if at.is_none() && was.is_some() && var.ssh.is_some() {
+        if at.is_none() && was.is_some() && var.is_key() {
             continue;
         }
         if let (Some(at), Some(was)) = (at, was) {
@@ -73,12 +73,9 @@ fn join(was: &Var, ours: &mut Var, theirs: &Var) {
         ours.name.clone_from(&theirs.name);
     }
     // A key's folder goes with the scope that names it.
-    let within = |var: &Var| var.ssh.as_ref().and_then(|ssh| ssh.within.clone());
-    if ours.scope == was.scope && within(ours) == within(was) {
+    if ours.scope == was.scope && ours.within() == was.within() {
         ours.scope = theirs.scope.clone();
-        if let Some(ssh) = &mut ours.ssh {
-            ssh.within = within(theirs);
-        }
+        ours.set_within(theirs.within().map(str::to_owned));
     }
     // A value and whether it is secret go together: every mod reads a plain
     // one, so only who typed it may have made it so.
