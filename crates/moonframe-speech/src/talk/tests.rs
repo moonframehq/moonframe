@@ -645,6 +645,12 @@ fn each_model_comes_and_goes_alone() {
     assert_eq!(rig.listed("engines", "tiny")["ready"], true);
     assert_eq!(rig.listed("engines", "parakeet")["ready"], false);
 
+    // One it does not offer is not another's to delete.
+    let unknown = json!({ "remove": { "listen": "tiny", "language": "ja" } });
+    rig.tell("voice-settings", unknown);
+    assert!(rig.state["error"].as_str().unwrap().contains("`ja`"));
+    assert!(french.iter().all(|file| file.exists()));
+
     let asked = json!({ "remove": { "listen": "tiny", "language": "fr" } });
     rig.tell("shell-impostor", asked.clone());
     assert!(french.iter().all(|file| file.exists()));
@@ -823,7 +829,7 @@ fn the_local_voice_is_understood_by_the_local_recognizers() {
     let mut engines = Engines::read_with(&from_json(&settings).unwrap(), &[], &place);
     let mut needed = vec![store.voice_files()];
     for language in ["en", "fr"] {
-        engines.speak(language);
+        engines.speak(&[language]);
         needed.extend(
             engines
                 .all
@@ -869,7 +875,7 @@ fn the_local_voice_is_understood_by_the_local_recognizers() {
             .unwrap();
         let rate = speech_engine::SAMPLE_RATE;
         let audio = crate::Audio { samples, rate };
-        engines.speak(language);
+        engines.speak(&[language]);
         for engine in &engines.all {
             let start = Instant::now();
             engine.local().unwrap().load().unwrap();

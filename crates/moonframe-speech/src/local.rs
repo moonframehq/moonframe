@@ -329,16 +329,17 @@ impl Recognizer {
         }
     }
 
-    /// Hears `language` from now on, if it has to be told and has it.
-    pub(crate) fn speak(&mut self, language: &str) {
+    /// Hears the first of `languages` it has from now on, or its usual one,
+    /// if it has to be told. False when it has none of them.
+    pub(crate) fn speak(&mut self, languages: &[&str]) -> bool {
+        #[cfg(not(feature = "tinyasr"))]
+        let _ = languages;
         match &mut self.hears {
             #[cfg(feature = "parakeet")]
-            Hears::Parakeet => {},
+            Hears::Parakeet => true,
             #[cfg(feature = "tinyasr")]
-            Hears::Tiny(tiny) => tiny.speak(language),
+            Hears::Tiny(tiny) => tiny.speak(languages),
         }
-        #[cfg(not(feature = "tinyasr"))]
-        let _ = language;
     }
 
     /// The language it was told, if it has to be.

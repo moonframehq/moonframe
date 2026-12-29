@@ -251,7 +251,7 @@ impl Speech {
         let mut engines = self.engines.clone();
         #[cfg(feature = "recognizers")]
         if let Some(language) = language {
-            engines.speak(language);
+            engines.speak(&[language]);
         }
         let statuses = engines.current(&statuses);
         let engine = match wanted {

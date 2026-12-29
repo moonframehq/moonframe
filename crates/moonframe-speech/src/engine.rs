@@ -213,14 +213,6 @@ impl Engine {
         }
     }
 
-    /// Has it hear `language`, a code or a locale, if it must be told.
-    #[cfg(feature = "recognizers")]
-    pub(crate) fn speak(&mut self, language: &str) {
-        if let Kind::Local(local) = &mut self.kind {
-            local.speak(language);
-        }
-    }
-
     /// May take a moment: it can ask the login shell for a key.
     pub(crate) fn check(&self) -> Status {
         let problem = match &self.kind {
@@ -433,11 +425,14 @@ impl Engines {
             .collect()
     }
 
-    /// Has those that must be told hear `language`.
+    /// Has those that must be told hear the first of `languages` they have,
+    /// codes or locales, or their usual one.
     #[cfg(feature = "recognizers")]
-    pub(crate) fn speak(&mut self, language: &str) {
+    pub(crate) fn speak(&mut self, languages: &[&str]) {
         for engine in &mut self.all {
-            engine.speak(language);
+            if let Kind::Local(local) = &mut engine.kind {
+                local.speak(languages);
+            }
         }
     }
 
@@ -460,8 +455,10 @@ impl Engines {
             .and_then(Engine::local)
             .cloned()
             .ok_or_else(|| format!("`{name}` has no model to download"))?;
-        if let Some(language) = text("language") {
-            local.speak(language);
+        if let Some(language) = text("language")
+            && !local.speak(&[language])
+        {
+            return Err(format!("`{name}` does not hear `{language}`"));
         }
         if fetch {
             local.store.download(who, &local.files());

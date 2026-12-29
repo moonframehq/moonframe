@@ -26,6 +26,8 @@ const MAX_FILE: u64 = 1 << 28;
 #[derive(Clone, Debug)]
 pub(crate) struct Tiny {
     offered: Vec<&'static Language>,
+    /// The one spoken until another is picked.
+    usual: &'static Language,
     spoken: &'static Language,
 }
 
@@ -56,20 +58,26 @@ impl Tiny {
         if !offered.contains(&spoken) {
             return Err(format!("`language` {} is not in `languages`", spoken.id));
         }
-        Ok(Self { offered, spoken })
+        Ok(Self {
+            offered,
+            usual: spoken,
+            spoken,
+        })
     }
 
-    /// Hears `id` from now on, a code or a locale such as "fr-FR"; one it
-    /// does not offer changes nothing.
-    pub(super) fn speak(&mut self, id: &str) {
-        let base = id.split(['-', '_']).next().unwrap_or(id);
+    /// Hears the first of `ids` it offers from now on, each a code or a
+    /// locale such as "fr-FR", or its usual one. Whether it offers any.
+    pub(super) fn speak(&mut self, ids: &[&str]) -> bool {
         let offered = |id: &str| {
             let mut all = self.offered.iter();
             all.find(|language| language.id == id).copied()
         };
-        if let Some(language) = offered(id).or_else(|| offered(base)) {
-            self.spoken = language;
-        }
+        let found = ids.iter().find_map(|id| {
+            let base = id.split(['-', '_']).next().unwrap_or(id);
+            offered(id).or_else(|| offered(base))
+        });
+        self.spoken = found.unwrap_or(self.usual);
+        found.is_some()
     }
 
     pub(super) fn pack(&self) -> &'static str {
@@ -212,10 +220,12 @@ mod tests {
     fn an_app_offers_the_languages_it_names() {
         let mut tiny = Tiny::read(&json!({ "languages": ["fr", "de", "ja"] })).unwrap();
         assert_eq!(tiny.spoken.id, "fr");
-        tiny.speak("ja-JP");
+        assert!(tiny.speak(&["ja-JP", "de"]));
         assert_eq!(tiny.spoken.id, "ja");
-        tiny.speak("en");
-        assert_eq!(tiny.spoken.id, "ja", "English is not offered");
+        assert!(tiny.speak(&["en", "de"]), "English is not offered");
+        assert_eq!(tiny.spoken.id, "de");
+        assert!(!tiny.speak(&["en"]));
+        assert_eq!(tiny.spoken.id, "fr");
         assert_eq!(Tiny::read(&json!({})).unwrap().spoken.id, "en");
         for wrong in [
             json!({ "languages": ["xx"] }),

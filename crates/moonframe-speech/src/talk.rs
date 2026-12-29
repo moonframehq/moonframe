@@ -189,10 +189,12 @@ impl Talk {
     fn speak(&mut self) {
         #[cfg(feature = "recognizers")]
         {
-            self.engines.speak(&self.choices.language);
-            if let Some(hears) = &self.choices.hears {
-                self.engines.speak(hears);
-            }
+            let picked = self.choices.hears.as_deref();
+            let languages: Vec<&str> = picked
+                .into_iter()
+                .chain([&*self.choices.language])
+                .collect();
+            self.engines.speak(&languages);
         }
     }
 
