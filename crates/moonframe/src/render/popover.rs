@@ -59,12 +59,22 @@ fn noted(shown: Rc<Cell<bool>>) -> impl IntoElement {
         .size_full()
 }
 
+impl Painter<'_, '_> {
+    /// Nested deferred paint must run after this sheet has painted its children.
+    fn in_popover<R>(&mut self, draw: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = std::mem::replace(&mut self.popover_priority, self.layer + POPOVER_CONTENT);
+        let content = self.lifted(draw);
+        self.popover_priority = outer;
+        content
+    }
+}
+
 impl<'w> Draw<'w> for Popover {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
         // Above the click-outside layer, the anchor takes its own clicks.
         let lifted = self.open && self.anchor_clicks && self.dismiss.is_some();
         let anchor = if lifted {
-            painter.lifted(|painter| painter.children(&self.anchor, place, Direction::Row, cx))
+            painter.in_popover(|painter| painter.children(&self.anchor, place, Direction::Row, cx))
         } else {
             painter.children(&self.anchor, place, Direction::Row, cx)
         };
@@ -137,7 +147,7 @@ impl<'w> Draw<'w> for Popover {
         } else {
             self.align
         };
-        let content = painter.lifted(|painter| {
+        let content = painter.in_popover(|painter| {
             self.content
                 .draw(painter, &content_place.child(0, Direction::Column), cx)
         });

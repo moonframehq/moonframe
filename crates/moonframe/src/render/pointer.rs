@@ -38,6 +38,67 @@ struct Drag {
     /// The `range` as it was at the press: a relative drag counts from
     /// the value it had then, not from what each move already set.
     range: Option<Range>,
+    cancel: Option<Box<Cancel>>,
+}
+
+/// Saved at button-down: a redraw may have changed the action or owner.
+struct Cancel {
+    sender: Sender,
+    window: AnyWindowHandle,
+    msg: Data,
+    _blur: Subscription,
+}
+
+impl Cancel {
+    fn watch(sender: &Sender, msg: Data, window: &mut Window, cx: &mut App) -> Option<Box<Self>> {
+        let blur = sender
+            .app
+            .update(cx, |_, cx| {
+                cx.observe_window_activation(window, |app, window, cx| {
+                    if window.is_window_active() {
+                        return;
+                    }
+                    let id = window.window_handle().window_id();
+                    let Some(cancel) = DRAG.with_borrow_mut(|slot| {
+                        slot.take_if(|drag| drag.window == id && drag.cancel.is_some())?
+                            .cancel
+                    }) else {
+                        return;
+                    };
+                    app.dispatch_via(
+                        &cancel.sender.owner,
+                        &Action::Send {
+                            to: cancel.sender.to,
+                            msg: cancel.msg,
+                        },
+                        moonframe_activity::Via::Drag,
+                        None,
+                        window,
+                        cx,
+                    );
+                })
+            })
+            .ok()?;
+        Some(Box::new(Self {
+            sender: sender.clone(),
+            window: window.window_handle(),
+            msg,
+            _blur: blur,
+        }))
+    }
+}
+
+fn cancel_previous(window: &mut Window, cx: &mut App) {
+    let Some(cancel) = DRAG.take().and_then(|drag| drag.cancel) else {
+        return;
+    };
+    if cancel.window.window_id() == window.window_handle().window_id() {
+        cancel.sender.send(cancel.msg, window, cx);
+        return;
+    }
+    let _ = cancel.window.update(cx, |_, original, cx| {
+        cancel.sender.send(cancel.msg, original, cx);
+    });
 }
 
 thread_local! {
@@ -170,7 +231,8 @@ fn measure(
     canvas(
         move |laid, _, _| bounds.set(laid),
         move |_, (), window, _| {
-            if pointer.press.is_none() || !pressed(&path, window) {
+            // A quick release can arrive before the first redraw after down.
+            if pointer.press.is_none() || (!pressed(&path, window) && !pointer.cancel_on_loss()) {
                 return;
             }
             let (moved, released) = (pointer.clone(), pointer);
@@ -182,7 +244,7 @@ fn measure(
                 // No button held: the release went unseen (the element was
                 // gone for a frame), so the press is over.
                 if event.pressed_button.is_none() {
-                    DRAG.set(None);
+                    cancel_previous(window, cx);
                     return;
                 }
                 let Some((travel, button, clicks, range)) = DRAG.with_borrow_mut(|drag| {
@@ -281,7 +343,12 @@ fn press(
         element = element.on_mouse_down(button, move |event, window, cx| {
             // The innermost element with `pointer` takes the press.
             cx.stop_propagation();
+            cancel_previous(window, cx);
             let laid = bounds.get();
+            let at = travel(laid, event.position, event.position);
+            let cancel = pointer
+                .cancel_message(&at, name(event.button), event.click_count)
+                .and_then(|msg| Cancel::watch(&sender, msg, window, cx));
             DRAG.set(Some(Drag {
                 window: window.window_handle().window_id(),
                 path: path.clone(),
@@ -291,8 +358,8 @@ fn press(
                 button: event.button,
                 clicks: event.click_count,
                 range: pointer.range,
+                cancel,
             }));
-            let at = travel(laid, event.position, event.position);
             if let Some(msg) = pointer.press_message(
                 PointerPhase::Down,
                 &at,

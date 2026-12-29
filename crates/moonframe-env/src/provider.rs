@@ -2,6 +2,14 @@
 //! starts, on its own thread, shares them for launches, publishes what may
 //! be shown of them, and takes the page's changes.
 
+// keep-sorted start
+mod changes;
+mod commits;
+mod consent;
+mod signing_store;
+// keep-sorted end
+
+pub use consent::{Question, SigningPrompt};
 use {
     crate::{
         SshKey,
@@ -35,7 +43,7 @@ const KEY: &str = "AGENT_SSH_KEY";
 
 /// Most bytes the record takes as the secrets store keeps it, a JSON string
 /// in an object: the store keeps 64 KiB a provider, its name and braces in.
-/// The private halves of the SSH keys are beside it there.
+/// The private halves of the keys are beside it there.
 const MAX_KEPT: usize = 63 * 1024;
 
 /// Tells provider instances apart, so one stopping never takes back what a
@@ -46,14 +54,25 @@ pub fn native() -> Box<dyn Native> {
     Box::new(Env::new(None))
 }
 
+/// Only an embedding host can provide this confirmation channel.
+pub fn native_with_signing(show: fn(SigningPrompt), copy: fn(String)) -> Box<dyn Native> {
+    let mut env = Env::new(None);
+    (env.show, env.copy) = (Some(show), Some(copy));
+    Box::new(env)
+}
+
 /// Where the record is.
 pub(crate) trait Keep: Send {
     fn load(&self) -> Result<Option<SecretString>, String>;
     fn save(&self, record: &SecretString) -> Result<(), String>;
-    /// The private half of an SSH key, by its [`key::name`].
+    /// An agent key, by its public identifier.
     fn private(&self, name: &str) -> Result<Option<SecretString>, String>;
     /// Keeps one, or forgets it. Refused where it would be in a plain file.
     fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String>;
+    /// Signing always requires a persistent system keyring.
+    fn keyring(&self) -> bool {
+        false
+    }
     /// Whether all this is in a plain file, as this build has no keyring.
     fn in_file(&self) -> bool {
         false
@@ -84,6 +103,10 @@ impl Secrets {
 }
 
 impl Keep for Secrets {
+    fn keyring(&self) -> bool {
+        self.0.secrets_in_keyring()
+    }
+
     fn load(&self) -> Result<Option<SecretString>, String> {
         self.get(NAME)
     }
@@ -129,6 +152,12 @@ pub(crate) struct Env {
     listens: Option<Listens>,
     /// The chats that may log in with one now.
     opens: Vec<Open>,
+    grants: Vec<commits::Grant>,
+    pending: Vec<commits::Pending>,
+    pub(crate) show: Option<fn(SigningPrompt)>,
+    /// Puts what the user approved copying on the clipboard.
+    pub(crate) copy: Option<fn(String)>,
+    waiting: Option<consent::Waiting>,
     pub(crate) vars: Vec<Var>,
     /// The variables as last read or saved: what differs is not saved yet.
     base: Vec<Var>,
@@ -150,6 +179,11 @@ impl Env {
             lock: None,
             listens: None,
             opens: Vec::new(),
+            grants: Vec::new(),
+            pending: Vec::new(),
+            show: None,
+            copy: None,
+            waiting: None,
             vars: Vec::new(),
             base: Vec::new(),
             unread: None,
@@ -172,19 +206,27 @@ impl Env {
             },
         };
         self.unread = None;
-        let Some(kept) = kept else {
-            return;
-        };
+        let kept = kept.unwrap_or_else(|| SecretString::from("{}".to_owned()));
         let Ok(kept) = serde_json::from_str::<Value>(kept.expose_secret()) else {
             self.unread = Some("the saved variables can't be read".to_owned());
             return;
         };
-        let theirs: Vec<Var> = kept["vars"]
+        let mut theirs: Vec<Var> = kept["vars"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Var::from_kept)
+            // Signing permissions can only come from the dedicated keyring entry.
+            .filter(|var| var.gpg.is_none())
             .collect();
+        match signing_store::load(keep.as_ref()) {
+            Ok(Some(row)) => theirs.push(row),
+            Ok(None) => {},
+            Err(error) => {
+                self.unread = Some(error);
+                return;
+            },
+        }
         let base = std::mem::replace(&mut self.base, theirs.clone());
         self.vars = merge(&base, std::mem::take(&mut self.vars), theirs);
     }
@@ -240,7 +282,13 @@ impl Env {
         let Some(keep) = &self.keep else {
             return Ok(());
         };
-        keep.save(&SecretString::from(self.record()))?;
+        let vars: Vec<Value> = self
+            .vars
+            .iter()
+            .filter(|v| v.gpg.is_none())
+            .map(Var::to_kept)
+            .collect();
+        keep.save(&SecretString::from(json!({"vars":vars}).to_string()))?;
         self.base.clone_from(&self.vars);
         Ok(())
     }
@@ -269,11 +317,21 @@ impl Env {
     pub(crate) fn snapshot(&self) -> Value {
         let vars: Vec<Value> = self.vars.iter().map(Var::shown).collect();
         let mut shown = json!({ "vars": vars });
+        if let Some(pending) = self.pending.first() {
+            shown["pending_commit"] = json!(pending.id);
+        }
         if let Some(error) = &self.unsaved {
             shown["unsaved"] = json!(error);
         }
         if let Some(error) = &self.unread {
             shown["unread"] = json!(error);
+        }
+        if cfg!(unix)
+            && self.show.is_some()
+            && self.listens.is_some()
+            && self.keep.as_ref().is_some_and(|keep| keep.keyring())
+        {
+            shown["commit_signing"] = json!(true);
         }
         if self.keep.as_ref().is_some_and(|keep| keep.in_file()) {
             shown["in_file"] = json!(true);
@@ -293,7 +351,11 @@ impl Env {
     }
 
     /// What the page asked; the answer for the mod that asked.
-    pub(crate) fn manage(&mut self, message: &Value) -> Option<Value> {
+    fn process(&mut self, message: &Value, gate: &mut consent::Gate) -> Option<Value> {
+        if let Some(id) = message["review_commit"].as_u64() {
+            self.review_commit(id, gate);
+            return None;
+        }
         let _turn = match self.turn() {
             Ok(turn) => turn,
             Err(error) => {
@@ -310,22 +372,20 @@ impl Env {
         // would write over it once it can.
         if let Some(unread) = &self.unread {
             let error = format!("{unread}; unlock the keyring and press Try again");
-            if message["import"].is_string() {
-                return Some(answer_to(message, json!({ "error": error })));
-            }
-            return message["save"]
-                .is_object()
-                .then(|| json!({ "error": error }));
+            return Some(answer_to(message, json!({"error":error})));
+        }
+        if let Some(id) = message["export_revocation"].as_u64() {
+            return Some(
+                self.export_revocation(id, gate)
+                    .unwrap_or_else(|error| answer_to(message, json!({"error":error}))),
+            );
         }
         if message["save"].is_object() {
-            let before = self.vars.clone();
-            let saved = self
-                .save_one(&message["save"])
-                .and_then(|id| self.commit(before).map(|()| id));
-            return Some(match saved {
-                Ok(id) => json!({ "saved": id }),
-                Err(error) => json!({ "error": error }),
-            });
+            let answer = match self.save_row(&message["save"], gate) {
+                Ok(id) => json!({"saved":id}),
+                Err(error) => json!({"error":error}),
+            };
+            return Some(answer_to(message, answer));
         }
         if message["host"].is_object() {
             return self
@@ -335,6 +395,16 @@ impl Env {
         }
         if let Some(id) = message["delete"].as_u64() {
             let at = self.vars.iter().position(|var| var.id == id)?;
+            if let Some(key) = &self.vars[at].gpg {
+                let question = Question::key(
+                    "Delete signing key",
+                    "This permanently deletes the private key and its revocation certificate. Save a backup first and remove the public key from your Git host.",
+                    key,
+                );
+                if let Err(error) = gate.check(question) {
+                    return Some(json!({"error":error}));
+                }
+            }
             // First: a key the user deleted must log in nowhere any more, so
             // its row stays until that is so.
             if let Err(error) = self.forget_key(at) {
@@ -375,7 +445,7 @@ impl Env {
         self.refresh();
         if let Some(unread) = &self.unread {
             return Err(format!(
-                "the app can't read what it keeps: {unread}. Ask the user to unlock the keyring, then press Try again in Settings, Environment"
+                "the app can't read what it keeps: {unread}. Ask the user to unlock the keyring, then press Try again in Settings, Security"
             ));
         }
         let worked = ssh::hosts(hosts)?;
@@ -388,7 +458,7 @@ impl Env {
         let id = match given {
             Some(id) => id,
             None if self.vars.iter().any(|var| var.ssh.is_some()) => {
-                return Err("the user keeps an SSH key for agents, but not for you in this folder: ask them, they change that in Settings, Environment".to_owned());
+                return Err("the user keeps an SSH key for agents, but not for you in this folder: ask them, they change that in Settings, Security".to_owned());
             },
             None => self.make_key()?,
         };
@@ -398,7 +468,7 @@ impl Env {
         let public = key.public.clone();
         if self.private(&public)?.is_none() {
             return Err(format!(
-                "the keyring no longer has the private half of {0}: ask the user to delete {0} in Settings, Environment, then ask for a new one",
+                "the keyring no longer has the private half of {0}: ask the user to delete {0} in Settings, Security, then ask for a new one",
                 var.name
             ));
         }
@@ -414,7 +484,7 @@ impl Env {
         let mut told = ssh::told(&path, key.ok_or("the key is gone")?, &socket);
         if noted {
             told.push_str(
-                "\n\nNoted. The user confirms it in Settings, Environment before later chats are told.",
+                "\n\nNoted. The user confirms it in Settings, Security before later chats are told.",
             );
         }
         Ok(told)
@@ -478,11 +548,23 @@ impl Env {
         Ok(private.ok_or("the keyring has no such key")?.sign(data))
     }
 
-    /// Removes the SSH key of the variable `at`, if it is one, for good.
+    /// Removes the key of the variable `at`, if it is one, for good.
     fn forget_key(&mut self, at: usize) -> Result<(), String> {
         let Some(var) = self.vars.get(at) else {
             return Ok(());
         };
+        if let Some(key) = &var.gpg {
+            self.keep
+                .as_ref()
+                .ok_or("No keyring")?
+                .set_private(&key.name(), None)?;
+            self.keep
+                .as_ref()
+                .ok_or("No keyring")?
+                .set_private(signing_store::META, None)?;
+            self.cancel_signing();
+            return Ok(());
+        }
         let Some(ssh) = &var.ssh else {
             return Ok(());
         };
@@ -599,13 +681,28 @@ impl Env {
 
     /// Answers the agents, and their logins, that asked since.
     pub(crate) fn answer_agents(&mut self) {
-        while let Some((asker, ask)) = self
+        self.expire_review();
+        // Return to the provider mailbox between requests so that even a
+        // busy signing socket cannot starve scope changes or deletion.
+        if let Some((asker, ask)) = self
             .listens
             .as_ref()
             .and_then(|on| Some((on.asker.clone(), on.asks.try_recv().ok()?)))
         {
-            // One that stopped waiting has gone.
+            asker.wake();
             match ask {
+                Ask::Commit {
+                    chat,
+                    request,
+                    tell,
+                } => {
+                    if let Err(error) = self.submit_commit(&chat, &request, tell.clone()) {
+                        let _ = tell.send(Err(error));
+                    }
+                },
+                Ask::Gpg { chat, tell } => {
+                    let _ = tell.send(self.grant(&chat));
+                },
                 Ask::Key { chat, hosts, tell } => {
                     let told =
                         self.key_for(&chat, &hosts, |env, public| env.open(&chat, public, asker));
@@ -665,20 +762,22 @@ impl Env {
                     .iter_mut()
                     .find(|var| var.id == id)
                     .ok_or_else(|| "that variable is gone".to_owned())?;
-                // Its value stays the file that was made for it.
-                if let Some(ssh) = &mut var.ssh {
+                // Keep its public file path or fingerprint.
+                if var.is_key() {
                     let within = match &scope {
                         // Not looked up again as its hosts, say, change.
-                        Scope::Folder(_) if scope == var.scope && ssh.within.is_some() => {
-                            ssh.within.clone()
+                        Scope::Folder(_) if scope == var.scope && var.within().is_some() => {
+                            var.within().map(str::to_owned)
                         },
                         Scope::Folder(folder) => Some(real_folder(folder)?),
                         _ => None,
                     };
-                    if !asked["hosts"].is_null() {
+                    if let Some(ssh) = &mut var.ssh
+                        && !asked["hosts"].is_null()
+                    {
                         ssh.set(ssh::hosts(&asked["hosts"])?);
                     }
-                    ssh.within = within;
+                    var.set_within(within);
                     var.name = name;
                     var.scope = scope;
                     return Ok(id);
@@ -720,6 +819,7 @@ impl Env {
             value: SecretString::from(value.to_owned()),
             secret,
             scope,
+            gpg: None,
             ssh: None,
         });
         Ok(id)
@@ -766,8 +866,8 @@ impl Env {
                 .iter_mut()
                 .find(|var| var.name == name && var.scope == scope)
             {
-                if var.ssh.is_some() {
-                    errors.push(format!("{name}: an SSH key made here; delete it first"));
+                if var.is_key() {
+                    errors.push(format!("{name}: a key made here; delete it first"));
                     continue;
                 }
                 // Kept as a secret, as every imported value is: the line may
@@ -800,11 +900,12 @@ fn new_id() -> Result<u64, String> {
     Ok(u64::from_le_bytes(bytes) >> 11)
 }
 
-/// `answer` with the `request` of the message it is for: the page may have
-/// moved on to another import since.
+/// Match an answer to the save, import or export that requested it.
 fn answer_to(message: &Value, mut answer: Value) -> Value {
-    if !message["request"].is_null() {
-        answer["request"] = message["request"].clone();
+    for field in ["request", "export_revocation"] {
+        if !message[field].is_null() {
+            answer[field] = message[field].clone();
+        }
     }
     answer
 }
@@ -835,7 +936,7 @@ impl Native for Env {
         // Without it, no agent is told of a key either.
         match Listens::start(host) {
             Ok(listens) => self.listens = Some(listens),
-            Err(error) => tracing::info!("env: agents can't ask for an SSH key: {error}"),
+            Err(error) => tracing::info!("env: agents cannot request keys: {error}"),
         }
         // Read or not, launches waiting for it go on.
         share(self.owner, &self.vars);
@@ -843,16 +944,22 @@ impl Native for Env {
         Ok(())
     }
 
-    /// Only to close what a chat no longer uses.
+    /// Close idle sockets and expire unanswered reviews.
     fn needs_tick(&self) -> bool {
-        !self.opens.is_empty()
+        !self.opens.is_empty() || !self.pending.is_empty() || self.waiting.is_some()
     }
 
     fn next_tick(&self) -> Option<Duration> {
-        self.opens.iter().map(Open::left).min()
+        self.opens
+            .iter()
+            .map(Open::left)
+            .chain(self.pending.iter().map(commits::Pending::left))
+            .chain(self.waiting.iter().map(consent::Waiting::left))
+            .min()
     }
 
     fn tick(&mut self, host: &Handle) {
+        self.finish_prompt(host);
         self.answer_agents();
         self.publish(host);
     }
@@ -861,7 +968,7 @@ impl Native for Env {
         if !self.editors.allows(from) {
             return;
         }
-        if let Some(answer) = self.manage(&to_json(&message))
+        if let Some(answer) = self.request(host, from, to_json(&message))
             && let Ok(answer) = moonframe_providers::from_json(&answer)
         {
             host.send(from, answer);

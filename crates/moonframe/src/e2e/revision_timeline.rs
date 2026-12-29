@@ -211,3 +211,309 @@ fn revision_timeline_left_preview_card_excludes_selection(cx: &mut TestAppContex
 fn revision_timeline_right_preview_card_excludes_selection(cx: &mut TestAppContext) {
     preview_card_clicks("right", cx);
 }
+
+#[gpui_kit::test]
+fn revision_timeline_inset_leaves_room_without_extending_the_rail(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '', selected = 'a' } end,
+    update = function(state, msg)
+        state.selected = msg.revision
+        logged(state, msg.revision)
+    end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            entries = {
+                { id = 'a', label = '1/2', summary = string.rep('A long prompt. ', 20) },
+                { id = 'b', label = '2/2', summary = 'Short.' },
+            }, selected = state.selected, select = 'pick', side = 'left', labels = 'hover',
+            dates = false, preview = true, spread = 0, tick_width = 6, width = 300,
+            height = 228, inset = 100, summary_lines = 8, emphasis = 'summary',
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    let at = |y| point(bounds.left() + px(10.0), bounds.top() + px(y));
+    // Two 14px slots in the middle: 100 to 114, and 114 to 128.
+    window.click_at(at(40.0));
+    window.click_at(at(190.0));
+    assert_eq!(window.log(), "", "the room for the card is not the rail");
+    window.click_at(at(121.0));
+    assert_eq!(window.log(), "|b");
+    window.click_at(at(107.0));
+    assert_eq!(window.log(), "|b|a");
+}
+
+#[gpui_kit::test]
+fn revision_timeline_inset_taller_than_the_box_still_selects(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '' } end,
+    update = function(state, msg) logged(state, msg.revision) end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            entries = { { id = 'a', label = 'Only', summary = string.rep('line\n', 12) } },
+            select = 'pick', side = 'left', labels = 'hover', dates = false, preview = true,
+            width = 300, height = 220, inset = 150, summary_lines = 12,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.center().y));
+    assert_eq!(window.log(), "|a");
+}
+
+#[gpui_kit::test]
+fn revision_timeline_lets_what_surrounds_it_scroll_and_click(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '' } end,
+    update = function(state, msg)
+        logged(state, if type(msg) == 'table' then msg.revision else msg)
+    end,
+    view = function(state)
+        return shell(state, ui.column { height = 260, scroll = 'y', gap = 'none',
+            ui.row { height = 228, shrink = false, gap = 'none',
+                ui.revision_timeline {
+                    entries = {
+                        { id = 'a', label = '1/2', summary = string.rep('A long prompt. ', 20) },
+                        { id = 'b', label = '2/2', summary = 'Short.' },
+                    }, select = 'pick', side = 'left', labels = 'hover', dates = false,
+                    preview = true, spread = 0, tick_width = 6, width = 60, height = 228,
+                    inset = 100, card_width = 320, summary_lines = 8, emphasis = 'summary',
+                },
+                ui.row { class = 'beside', msg = 'beside', width = 300, height = 228 },
+            },
+            ui.row { height = 900, shrink = false },
+        })
+    end,
+}
+"#,
+    );
+    let start = window.bounds("revision-timeline");
+    let at = |x, y| point(start.left() + px(x), start.top() + px(y));
+    // The card opens over the row beside the ruler, which keeps its clicks.
+    window
+        .cx
+        .simulate_mouse_move(at(10.0, 107.0), None, Modifiers::none());
+    window.settle();
+    let card = visible_card(&mut window, 320.0).expect("floating preview");
+    assert!(card.right() > start.right());
+    window.click_at(at(200.0, 107.0));
+    assert_eq!(window.log(), "|beside");
+    let mut wheel = |y| {
+        window.cx.simulate_event(ScrollEvent {
+            position: at(10.0, y),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-30.0))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: Default::default(),
+        });
+        window.settle();
+        window.bounds("revision-timeline").top()
+    };
+    assert_eq!(wheel(107.0), start.top(), "the rail keeps the wheel");
+    assert!(
+        wheel(20.0) < start.top(),
+        "the room for the card leaves it to what is around"
+    );
+}
+
+/// Measure the visible part of a card with the requested width.
+fn visible_card(window: &mut Window<'_>, width: f32) -> Option<Bounds<Pixels>> {
+    window.cx.update(|window, _| {
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|q| q.bounds.size.width.0 == width * scale && q.border_widths.top.0 > 0.0)
+            .map(|q| {
+                q.bounds
+                    .intersect(&q.content_mask.bounds)
+                    .map(|v| px(v.0 / scale))
+            })
+            .reduce(|a, b| a.union(&b))
+    })
+}
+
+#[gpui_kit::test]
+fn revision_timeline_floating_preview_respects_a_scrolling_parent(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '' } end,
+    update = function() end,
+    view = function(state)
+        return shell(state, ui.column { height = 48, scroll = 'y', gap = 'none',
+            ui.revision_timeline {
+                entries = { { id = 'a', label = 'First', summary = 'No room for this.' } },
+                selected = 'a', side = 'left', labels = 'active', dates = false,
+                preview = true, width = 60, height = 80, card_width = 240,
+            },
+            ui.row { height = 900, shrink = false },
+        })
+    end,
+}
+"#,
+    );
+    window.settle();
+    let start = window.bounds("revision-timeline");
+    let card = visible_card(&mut window, 240.0).expect("visible tick has a card");
+    assert_eq!(card.size.height, px(34.0), "only the header fits");
+    assert!(card.top() >= start.top() && card.bottom() <= start.top() + px(48.0));
+    window.cx.simulate_event(ScrollEvent {
+        position: start.origin + point(px(120.0), px(20.0)),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-50.0))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: Default::default(),
+    });
+    window.settle();
+    assert!(window.bounds("revision-timeline").center().y < start.top());
+    assert!(visible_card(&mut window, 240.0).is_none());
+}
+
+#[gpui_kit::test]
+fn revision_timeline_clearing_entries_drops_painted_ticks(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '', entries = { { id = 'a', day = 'Today', label = 'First' } } } end,
+    update = function(state, msg)
+        state.entries = {}
+        logged(state, msg.revision)
+    end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            id = 'rail', entries = state.entries, select = 'pick', side = 'left',
+            preview = true, width = 160, height = 180,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    let tick = point(bounds.left() + px(10.0), bounds.center().y);
+    window.click_at(tick);
+    window.click_at(tick);
+    assert_eq!(window.log(), "|a");
+}
+
+fn floating_rail(container: &str) -> String {
+    r#"
+return mod {
+    view = function()
+        local rail = ui.revision_timeline {
+            entries = { { id = 'a', label = 'First', summary = 'A preview.' } },
+            selected = 'a', labels = 'active', side = 'left', tick_width = 6,
+            preview = true, width = 60, height = 160, card_width = 200,
+        }
+        return CONTAINER
+    end,
+}
+"#
+    .replace("CONTAINER", container)
+}
+
+#[gpui_kit::test]
+fn revision_timeline_floating_card_paints_after_its_layer(cx: &mut TestAppContext) {
+    // Make the sheet holding the rail red and the later overlay green. Both
+    // must cover the card's center for the paint order check to be meaningful.
+    let popover = "ui.popover { open = true, width = 280, side = 'bottom', style = { background = '#ff0000' }, ui.text 'Here', content = rail }";
+    let overlay = "ui.overlay { open = true, width = 300, height = 220, style = { background = '#ff0000' }, content = rail }";
+    let nested =
+        format!("ui.overlay {{ open = true, width = 340, height = 320, content = {popover} }}");
+    for host in [popover, overlay, &nested] {
+        let scene = format!(
+            "ui.column {{ {host}, ui.overlay {{ open = true, width = 2000, height = 2000,
+                style = {{ background = '#00ff00' }}, content = ui.text 'Later' }} }}"
+        );
+        let dir = folder(&floating_rail(&scene));
+        std::fs::write(
+            dir.path().join("style.luau"),
+            "return style { animation_speed = 0 }",
+        )
+        .unwrap();
+        let mut window = open_in(cx, dir);
+        let bounds = visible_card(&mut window, 200.0).expect("floating card");
+        window.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let at = bounds.center().scale(scale);
+            // GPUI returns quads in draw order, including quads batched at
+            // the same priority. Ignore any clipped away at this point.
+            let quads: Vec<_> = window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| q.bounds.contains(&at) && q.content_mask.bounds.contains(&at))
+                .collect();
+            let sheet = |rgb| {
+                quads
+                    .iter()
+                    .position(|q| q.background.as_solid() == Some(gpui_kit::rgb(rgb).into()))
+            };
+            let below = sheet(0xff0000).expect("host under the card");
+            // GPUI can split the border from the fill. The center belongs
+            // to the fill, which keeps the full bounds of the card.
+            let card = quads
+                .iter()
+                .position(|q| q.bounds == bounds.scale(scale))
+                .expect("card at its center");
+            let above = sheet(0x00ff00).expect("later overlay over the card");
+            assert!(
+                below < card && card < above,
+                "{host}: host {below}, card {card}, later overlay {above}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn revision_timeline_card_respects_host_bounds_and_menus(cx: &mut TestAppContext) {
+    use gpui_kit::{Context, IntoElement, ParentElement as _, Render, Styled as _, div};
+
+    struct Host(Entity<crate::app::MainWindow>);
+    impl Render for Host {
+        fn render(&mut self, _: &mut gpui_kit::Window, _: &mut Context<Self>) -> impl IntoElement {
+            crate::render::confine(
+                div()
+                    .w(px(150.))
+                    .h(px(220.))
+                    .child(self.0.clone())
+                    .into_any_element(),
+            )
+        }
+    }
+
+    let dir = folder(&floating_rail("rail"));
+    let mut window = open_with_root(
+        cx,
+        Workspace::open(dir.path(), false),
+        dir,
+        Registry::default(),
+        Natives::default(),
+        |main, win, cx| Root::new(cx.new(|_| Host(main)), win, cx),
+    );
+    window.settle();
+    let (id, area) = window
+        .cx
+        .update(|win, _| (win.window_handle().window_id(), crate::render::area(win)));
+    // 150 minus the 36px anchor (8 + 16 + 12) and 6px outer gap.
+    let card = visible_card(&mut window, 108.0).expect("fit the host, not the entire window");
+    assert_eq!(card.right(), area.right() - px(6.));
+    crate::render::flatten(id, true);
+    window.settle();
+    assert!(visible_card(&mut window, 108.0).is_none());
+    crate::render::unconfine(id);
+}

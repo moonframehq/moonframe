@@ -2,6 +2,7 @@
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
 local chat_history = use "chat-history"
+local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local received_chat = use "received-chat"
@@ -31,6 +32,8 @@ type Props = {
 	taken: { width: number, height: number, wanted: number },
 	roomy: Size,
 	size: Size,
+	-- What components/simple-layout returned: with `columns`, several show.
+	layout: any?,
 }
 
 -- Earlier Chats folds its folders away in less than this.
@@ -64,6 +67,7 @@ return component {
 		["taken"] = "what packages show around it takes, as `chat-stage` has it",
 		["roomy"] = "what the app's window grows to for a chat's window",
 		["size"] = "how large a chat alone is",
+		["layout"] = "what `simple-layout` returned: with `columns`, the open chats show in them",
 	},
 	example = {
 		app = { window = {}, kinds = {} },
@@ -103,8 +107,10 @@ return component {
 		elseif props.custom then
 			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
-			return simple_home { id = "home", start = state.start, questions = state.questions, service = service, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
+			return simple_home { id = "home", start = state.start, questions = state.questions, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
 		end
+		local layout = props.layout
+		local columns: { any }? = layout and layout.columns
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
 			seat, talk = `copy-{copy.id}`, received_chat { copy = copy, link = "link" }
@@ -136,6 +142,33 @@ return component {
 				warm = not (state.opened and state.from and state.from.asked),
 			}
 		end
-		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
+		local function stage(taken: any): any
+			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
+		end
+		if not columns then
+			return stage(props.taken)
+		end
+		-- Several at once: the others with their chat alone, on the same stage,
+		-- so one stays as it is as it becomes the current one.
+		local talks: { [number]: any } = {}
+		local by_n = {}
+		for _, sheet in layout.sheets do
+			by_n[sheet.n] = sheet
+		end
+		local around = { width = 0, height = 0, wanted = 0 }
+		for _, column in columns do
+			for _, at in if column.shut then {} else column.chats do
+				local sheet = by_n[at]
+				if at == n then
+					local taken = table.clone(props.taken)
+					taken.width = (app.window.width or props.roomy.width) - math.min(column.width - (column.strip or 0), width)
+					talks[at] = stage(taken)
+				elseif sheet and sheet.chat then
+					local other = simple_chat { app = app, seat = at, window = sheet.chat.window, chat = sheet.chat.chat, room = "room", started = { started = at }, link = "link", beside = true }
+					talks[at] = chat_stage { app = app, n = at, talk = other, there = false, shown = false, place = {}, taken = around, roomy = props.roomy, chat = props.size }
+				end
+			end
+		end
+		return chat_sheets { columns = columns, width = width, sheets = layout.sheets, talks = talks }
 	end,
 }

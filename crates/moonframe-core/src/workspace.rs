@@ -98,9 +98,8 @@ pub const SHELL: &str = "shell";
 /// that answer each other cannot hang the window.
 const MAX_MESSAGES: usize = 64;
 
-/// Every message one click may cause, including those to providers and
-/// topics, which do not run an `update` here but still cost: a provider's
-/// queue fills, a topic is saved.
+/// Every message one click may cause, those to providers and topics too: they
+/// run no `update` here, but fill a provider's queue or save a topic.
 const MAX_SENDS: usize = 1024;
 
 /// The most messages one `update` may send.
@@ -196,8 +195,7 @@ pub struct Workspace {
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
     app: Rc<AppData>,
-    /// When each key of `app` last changed, for views to tell whether
-    /// what they read is still current.
+    /// When each key of `app` last changed, which tells what views are stale.
     versions: Versions,
     unsaved_topics: BTreeSet<String>, // cleared on disk: see `Module::is_saved`
     /// As `app`, for modules that may not read the user's chats.

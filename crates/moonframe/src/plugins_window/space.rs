@@ -133,13 +133,18 @@ impl PluginsWindow {
     pub(super) fn installed_size(&self, plugin: &Plugin, cx: &Context<Self>) -> Option<Div> {
         let space = self.spaces.by_id.get(&plugin.id)?;
         let data = (space.data > 0).then(|| format!("+ {} of data", in_words(space.data)));
-        Some(size(space.made.size()).children(data.map(|data| small(cx).child(data))))
+        Some(size(space.made.size(), cx).children(data.map(|data| small(cx).child(data))))
     }
 
     /// How big one to install is, if it ships with the app.
-    pub(super) fn listed_size(&self, index: usize, listing: &Listing) -> Option<Div> {
+    pub(super) fn listed_size(
+        &self,
+        index: usize,
+        listing: &Listing,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let made = self.spaces.shipped.get(&listing.id())?;
-        Some(size(made.size()).debug_selector(move || format!("plugin-size-{index}")))
+        Some(size(made.size(), cx).debug_selector(move || format!("plugin-size-{index}")))
     }
 
     /// How many the installed `shown` are, and how big together.
@@ -170,8 +175,10 @@ fn small(cx: &App) -> Div {
     div().text_xs().text_color(cx.theme().muted_foreground)
 }
 
-fn size(bytes: Option<u64>) -> Div {
+fn size(bytes: Option<u64>, cx: &App) -> Div {
     div()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
         .flex_none()
         .flex()
         .flex_col()
