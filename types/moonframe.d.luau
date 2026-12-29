@@ -4674,6 +4674,11 @@ export type Voice = {
 	pause: number,
 	-- Listens while it reads.
 	interrupt: boolean,
+	-- The speech servers the user added, with the models of each that hear and
+	-- read; whether one is being looked for, and why the last look failed.
+	servers: { { address: string, hears: { string }, reads: { string } } },
+	finding: boolean,
+	server_error: string?,
 	-- A voice is being tried.
 	sampling: boolean,
 	-- The models of `local`; `size` in bytes.

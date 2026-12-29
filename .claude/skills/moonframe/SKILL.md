@@ -3710,11 +3710,12 @@ reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 `{ cancel = true }` (answered as a transcript with `cancelled = true`). Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
 engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "remote" "host"),
+}`, each engine `{ name, title, kind ("apple" "command" "host" "remote" "sherpa"),
 remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
-its output is the text), `"remote"` (`provider`: openai, groq, deepgram,
+its output is the text), `"sherpa"` (`model`, the folder of a sherpa-onnx
+model; `command` when it is not `sherpa-onnx-offline`), `"remote"` (`provider`: openai, groq, deepgram,
 elevenlabs, mistral or google, with its own address and default `model`; or
 without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
 request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`

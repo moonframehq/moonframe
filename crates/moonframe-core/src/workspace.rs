@@ -194,8 +194,7 @@ pub struct Workspace {
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
     app: Rc<AppData>,
-    /// When each key of `app` last changed, for views to tell whether
-    /// what they read is still current.
+    /// When each key of `app` last changed, which tells what views are stale.
     versions: Versions,
     unsaved_topics: BTreeSet<String>, // cleared on disk: see `Module::is_saved`
     /// As `app`, for modules that may not read the user's chats.
