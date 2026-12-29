@@ -168,6 +168,8 @@ pub(super) fn ruler(
         text::card(
             &model.entries[index],
             model.dates,
+            model.summary_lines,
+            model.emphasis,
             anchor,
             y,
             room,

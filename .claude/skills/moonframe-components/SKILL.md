@@ -105,13 +105,16 @@ the selected tick); respects `animation_speed`, including 0. Use `revision-timel
 
 The same element supports compact chat rails: `side = "left"`, `dates = false`,
 `labels = "hover"`, `preview = true`. Entries need only `id` and `label`; optional `day`
-groups revisions, and `summary` adds up to three lines to the preview card.
+groups revisions, and `summary` adds a few lines to the preview card.
 `labels` is `all` (day groups and active label), `active` (hover or selection), `hover`, or `none`.
 `width` includes room for labels/cards; `tick_width` (default 12, 1–128 px) controls the rail itself.
 Also configurable: `tick_height` (2, 0.5–16 px), `spacing` (9, 4–64 px),
 `magnification` (4.5, 1–10; 1 disables it), `radius` (4.5, 1–20 neighbours), and
 `spread` (1.8, 0–5; 0 keeps centers fixed). `side` defaults to `right`, `dates` to true,
 and `preview` to false. Preview cards are noninteractive and stay inside the component's box.
+For cards about their `summary`, `summary_lines` (3, 1–12) allows more of it, `emphasis = "summary"`
+draws it brighter than the label, and `inset` (20, 0–1000 px above and below the ticks) makes room
+for a card taller than the ticks.
 
 | Element | Use it for | Keys |
 | --- | --- | --- |
@@ -9625,10 +9628,12 @@ A whole mod using it, with state: `app/components/demos/rail.luau`.
 | `class` | extra stylesheet classes; revision-timeline's color sets the selected tick |
 | `dates` | show day labels and longer day markers, default true; dates can also be omitted from entries |
 | `disabled` | show the ruler without accepting selection |
+| `emphasis` | which card text is brighter: 'label' (default) or 'summary' |
 | `entries` | ordered { id, label, day?, summary? } records, top to bottom; day and summary are optional; up to 10000 unique ids |
 | `grow` | fill the available height |
 | `height` | height in pixels, default 420; long histories scroll |
 | `id` | stable identity when the ruler moves in a view |
+| `inset` | pixels above the first tick and below the last, 0–1000, default 20; makes room for a card taller than the ticks |
 | `labels` | 'all' (default): day groups plus active label; 'active': hover/selection; 'hover': only while hovered; 'none': ticks alone |
 | `magnification` | ordinary tick's peak width multiplier, 1–10, default 4.5; 1 disables magnification |
 | `preview` | show the active label/summary in a noninteractive card, default false; use labels='hover' for chat-style previews |
@@ -9639,6 +9644,7 @@ A whole mod using it, with state: `app/components/demos/rail.luau`.
 | `spacing` | minimum resting slot height in pixels, 4–64, default 9; controls how many entries fit |
 | `spread` | vertical expansion strength, 0–5, default 1.8; 0 keeps tick centers fixed |
 | `style` | inline host styles, including color and background |
+| `summary_lines` | lines of summary the preview card shows at most, 1–12, default 3 |
 | `tick_height` | ordinary tick thickness in pixels, 0.5–16, default 2; clamped to its slot |
 | `tick_width` | ordinary tick width in pixels, 1–128, default 12; day and selected markers are longer |
 | `to` | recipient mod; defaults to the drawing mod |
