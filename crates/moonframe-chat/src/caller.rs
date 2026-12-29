@@ -47,11 +47,28 @@ fn running(state: &State) -> Vec<moonframe_env::Chat> {
         .filter_map(|chat| {
             Some(moonframe_env::Chat {
                 pid: chat.pid?,
+                signing_birth: signing_birth(chat, state.is_warm(&chat.id)),
                 agent: chat.agent.clone(),
                 folder: chat.folder.clone(),
             })
         })
         .collect()
+}
+
+/// A writer alone is insufficient. Restored sessions have no launch
+/// identity, and a prewarmed program has no active conversation yet.
+fn signing_birth(chat: &crate::Chat, warm: bool) -> Option<u64> {
+    if warm
+        || chat.closing
+        || chat.phase != crate::Phase::Live
+        || !chat
+            .given
+            .iter()
+            .any(|server| server == moonframe_env::SERVER)
+    {
+        return None;
+    }
+    chat.signing_birth
 }
 
 /// Who made `call` in the chat whose folder is `window`.
@@ -101,6 +118,22 @@ mod tests {
         herdr_chat_protocol::Transcript,
         serde_json::json,
     };
+
+    #[test]
+    fn only_a_fresh_listed_chat_given_the_server_can_request_signing() {
+        let chats = provider();
+        let mut state = lock(&chats.state);
+        let chat = &mut state.chats[0];
+        chat.phase = crate::Phase::Live;
+        chat.given = vec![moonframe_env::SERVER.into()];
+        chat.pid = Some(std::process::id());
+        assert_eq!(super::signing_birth(chat, false), None);
+        chat.signing_birth = Some(42);
+        assert_eq!(super::signing_birth(chat, true), None);
+        assert_eq!(super::signing_birth(chat, false), Some(42));
+        chat.given.clear();
+        assert_eq!(super::signing_birth(chat, false), None);
+    }
 
     #[test]
     fn a_call_is_by_the_sub_agent_it_is_a_step_of() {

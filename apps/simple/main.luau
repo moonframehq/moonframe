@@ -18,6 +18,7 @@ local icon_button = use "icon-button"
 local navigation_asks = use "navigation-asks"
 local palette_asks = use "palette-asks"
 local app_bar = use "app-bar"
+local popup_desk = use "popup-desk"
 local new_worktree = use "new-worktree"
 local plugin_show = use "plugin-show"
 local simple_apps = use "simple-apps"
@@ -36,12 +37,14 @@ local tree_asks = use "tree-asks"
 local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
+local popups: any = popup_desk { data = true }
 local shows: any = plugin_show { data = true }
 local palette: any = palette_asks { data = true }
 local navigating: any = navigation_asks { data = true }
 local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
 local entry, kind_of, records, title_of = look.entry, look.kind_of, look.records, look.title_of
+local all_chats = look.all_chats
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -134,6 +137,7 @@ type State = {
 	suggested: { n: number, seat: number, text: string, by: string, key: string? }?,
 	-- Which chat works on which item of a list (components/work-chats).
 	work: { any }?,
+	popups: any, -- what agents show over it all (components/popup-desk)
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -169,23 +173,6 @@ end
 
 local function record(app: any, id: string): any
 	return entry(app.chat and app.chat.chats, id)
-end
-
--- Every chat there is: this window's, then those another of the app's
--- windows started, whose own list went with it. Those have no `n` yet.
-local function all_chats(state: State, app: any): { any }
-	local chats: { any } = table.clone(state.chats)
-	local listed = {}
-	for _, chat in state.chats do
-		listed[chat.chat] = true
-	end
-	for _, chat in (app.chat and app.chat.chats) or {} do
-		local number = look.window_number(chat.cwd)
-		if number and chat.owner == "shell" and not listed[chat.id] then
-			table.insert(chats, { window = number, chat = chat.id })
-		end
-	end
-	return chats
 end
 
 -- What the provider keeps of a chat's window.
@@ -333,6 +320,7 @@ local function open(state: State, chat: any, wake: boolean): { any }
 		table.insert(state.chats, chat)
 	end
 	fresh(state)
+	popups.opened(state, `window-{chat.window}`)
 	state.current = chat.n
 	state.history = false
 	-- It shows in the room Earlier Chats made, or makes some.
@@ -386,6 +374,7 @@ local function forget(state: State, id: string, window: number?): (State, { any 
 	end
 	local sends: { any } = { { to = "provider:chat", msg = { close = id } }, { to = "topic:shell/closed-chat", msg = id }, { to = PLACES, msg = { forget = id } } }
 	if work.forget(state, id) then table.insert(sends, work.told(state) :: any) end
+	if window then popups.forget(state, `window-{window}`) end
 	return state, revoke(sends, window, true)
 end
 
@@ -745,7 +734,7 @@ return mod<<State>> {
 	-- not: those can't message it or its chat.
 	guarded = true,
 
-	agents = { commands = OFFERS.commands, plugins = true, tells = tells, question = question },
+	agents = { commands = OFFERS.commands, tools = popups.tools, plugins = true, tells = tells, question = question },
 
 	window = { titlebar = "hidden", traffic_lights = { x = 14, y = 14 }, size = { width = LAUNCHER.width, height = LAUNCHER.height }, min_size = { width = 640, height = LAUNCHER.height }, remember = "first", stay_open = true },
 
@@ -771,6 +760,7 @@ return mod<<State>> {
 		end
 		state.reopens = true
 		state.refused = nil
+		if restored then popups.restore(state) end
 		state.chats = state.chats or {}
 		for _, chat in state.chats do
 			chat.window = chat.window or chat.n
@@ -831,6 +821,8 @@ return mod<<State>> {
 			if msg.progress_snapshot then state.progress = msg.progress_snapshot; return state end
 			if msg.progress_questions then state.questions = msg.progress_questions; return state end
 			if msg.progress_front ~= nil then state.progress_front = msg.progress_front; return state end
+			local mine, sends = popups.hear(state, msg)
+			if mine then return state, sends end
 		end
 		if type(msg) == "table" and msg.topic == "app/window" then
 			-- Told of every resize too, which changes nothing here.
@@ -947,6 +939,7 @@ return mod<<State>> {
 				listed = state.history,
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
 				topics = state.chats,
+				muted = if chat and popups.muted(state, `window-{chat.window}`) then `window-{chat.window}` else nil,
 				panel = if has_panel then { open = panel, width = with_panel, lit = agent_tabs } else nil,
 			}
 		local main = ui.column {
@@ -973,6 +966,7 @@ return mod<<State>> {
 		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil, progress = progress, agents = agents, front = state.front and state.front.at == state.current and state.front or nil }
 		return simple_frame {
 			framed = framed,
+			popups = popups.view(state, if chat and not open and not state.history then `window-{chat.window}` else nil, app.window.height, function() return look.named(state, app) end),
 			bar = bar,
 			chats = chats,
 			apps = apps,

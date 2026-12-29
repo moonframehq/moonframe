@@ -102,6 +102,7 @@ mod regressions;
 ))]
 mod relay;
 mod revision_timeline;
+mod revision_timeline_bench;
 mod scratch_window;
 mod scroll_end;
 mod scroll_sync;
