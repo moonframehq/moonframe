@@ -580,7 +580,11 @@ return mod {
 			return state, { { to = "provider:mail", msg = { action = "partition_close" } } }
 		elseif msg == "lists" then
 			state.pane = msg; state.zen_folders = false; state.zen_palette = false
-			return state, { { to = "provider:mail", msg = { action = "partition_close" } }, { to = "provider:mail", msg = { action = "mailing_lists" } } }
+			local list_action = if state.lists_tab == "subscriptions" then "subscriptions_refresh" else "mailing_lists"
+			return state, { { to = "provider:mail", msg = { action = "partition_close" } }, { to = "provider:mail", msg = { action = list_action } } }
+		elseif msg == "reply-zero" then
+			state.pane = msg; state.zen_folders = false; state.zen_palette = false
+			return state, { { to = "provider:mail", msg = { action = "partition_close" } }, { to = "provider:mail", msg = { action = "reply_zero_open" } } }
 		elseif msg == "mailbox-style" then state.pane = msg
 		elseif msg == "ops-clear-checked" then state.ops_checked = {}
 		elseif msg == "people" then
@@ -752,7 +756,13 @@ return mod {
 			elseif msg.calendar_day then
 				state.calendar_pending = { mode = "day", revision = msg.revision or "" }
 				return state, { { to = "provider:calendar", msg = { action = "calendar_jump", mode = "day", anchor = msg.calendar_day } } }
-			elseif msg.calendar_event then state.calendar_event = msg.calendar_event
+			elseif msg.lists_tab then
+				state.lists_tab = msg.lists_tab
+				local list_action = if msg.lists_tab == "subscriptions" then "subscriptions_refresh" else "mailing_lists"
+				return state, { { to = "provider:mail", msg = { action = list_action } } }
+			elseif msg.calendar_event then
+				state.calendar_event = msg.calendar_event
+				return state, { { to = "provider:mail", msg = { action = "meeting_brief_load", calendar_event = msg.calendar_event } } }
 			elseif msg.calendar_field and state.calendar_compose then state.calendar_compose[msg.calendar_field] = msg.value
 			elseif msg.rule_edit then state.rule_edit = table.clone(msg.rule_edit)
 			elseif msg.rule_folder and state.rule_edit then state.rule_edit.mailbox = msg.rule_folder; state.rule_edit.destination = nil
@@ -826,6 +836,16 @@ return mod {
 				if msg.action == "outbox_sent" then state.pane = "mail" end
 				if msg.action == "reader_images" or msg.action == "reader_remote_images" then state.rich = true end
 				if msg.action == "attachments" then state.pane = "attachments" end
+				if msg.action == "meeting_brief_summarize" then
+					state.agent_open = true
+					state.brief_summarize_seq = (state.brief_summarize_seq or 0) + 1
+					local mail_msg = table.clone(msg)
+					mail_msg.summarize_seq = state.brief_summarize_seq
+					return state, {
+						{ to = "provider:mail", msg = mail_msg },
+						{ to = "mail-agent", msg = { meeting_brief_summarize = state.brief_summarize_seq } },
+					}
+				end
 				if msg.action == "reader_unsubscribe" and msg.method ~= "one_click" then state.unsubscribe_open = nil end
 				if msg.action == "draft_discard" then state.pane = "drafts" end
 				if msg.action == "layout" then

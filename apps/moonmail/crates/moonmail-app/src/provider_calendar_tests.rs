@@ -128,6 +128,9 @@ fn moved_occurrence_replaces_its_old_date_and_preserves_siblings() -> Result<()>
         pending: false,
         own_attendee: String::new(),
         accepted_guests: Vec::new(),
+        participants: Vec::new(),
+        location: String::new(),
+        notes_preview: String::new(),
     };
     let mut cache = CachedRange::default();
     cache.merge(
