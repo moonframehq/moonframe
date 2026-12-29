@@ -113,15 +113,17 @@ so and offers XWayland, as Sheprd does.
 
 ## What the plugin needs from the host
 
-0. **Before the tools**: Moonkit's one-time actions, so a click that ran late is
-   never made twice. Two `profile`s open at once tried on Windows, where a page with
-   another one waits for now (`browser/apart.rs`).
-1. **`ui.browser { agent = true }`**: a page with its own profile that a mod may
-   drive with messages (`page:read`, `page:click`, ...), under a new permission,
-   `pages.control`. Without it, any plugin could read a page you are signed in to.
-2. **Pictures in answers.** `app:answer` takes text only (32 KB), and
-   `mcp/stdio.rs` always answers with text. Add an image the host itself took,
-   named by an id, never bytes from Luau.
+0. **Actions and profiles.** Moonkit prevents a timed-out click from running
+   later. On Windows, a page with a different profile waits until the first
+   is off screen (`browser/apart.rs`). Concurrent profiles still need testing
+   on Windows. On macOS, each mod can keep up to eight profiles. Removing a
+   plugin signs out profiles belonging only to its mods.
+1. **Working a page** (written): `app:page` reads, clicks, fills, presses, scrolls,
+   takes a picture and pauses, in a `ui.browser` with a `profile`, under a new
+   permission, `pages.control`. Without it, any plugin could read a page you are
+   signed in to.
+2. **Pictures in answers** (written): `app:answer` takes the path of a picture
+   `app:page` took for that mod, never bytes or another file from Luau.
 3. **A place for C.** The panel stops at 640 px. The page goes where the chat's
    own window goes, which a plugin can't ask for yet: a new `region`, beside
    `right` and the others in `apps/simple/README.md`.
@@ -146,8 +148,9 @@ Each is a pull request of its own.
 2. **The macOS page.** `Page` for today's `browser/native.rs`; scripts in a world
    of their own, pictures, and `ui.browser { profile = "name" }`. A page without
    a `profile` is as before.
-3. **The component and the plugin.** Layout C, the tools, the agent's pointer, Pause, the row of
-   steps. Pictures in answers.
+3. **The component and the plugin**, once the host can work a page (`app:page`,
+   written). Layout C, the tools, the agent's pointer, Pause, the row of
+   steps.
 4. **Notes.** The picker and the list in the message box. The picker posts through
    `window.ipc`, which wry gives only the page's own world: give ours a message
    handler of its own, which the page then can't post to either.
