@@ -13,8 +13,8 @@ use {
 const RUN: usize = 12;
 /// The most of an error that is told, in characters.
 const MOST: usize = 2_000;
-/// What begins the name of something out of the window.
-const REACHES: &[&str] = &["app:", "http", "provider"];
+/// What begins the name of something out of the window, in a string.
+const REACHES: &[&str] = &["app:", "http://", "https://", "provider:"];
 
 type Run = [char; RUN];
 
@@ -78,15 +78,11 @@ pub(super) fn redacted(error: &str, files: &Files, it: &Rehearsal) -> String {
     kept
 }
 
-/// Something out of the window that `after` names and `before` does not, by
-/// its longest name (`provider:http`, not the `http` in it). It reads only
-/// what the source says: a name put together from parts is not seen.
+/// Something out of the window that `after` names and `before` does not. It
+/// reads only what the source says: a name put together from parts is not seen.
 pub(super) fn reaches(before: &Files, after: &Files) -> Option<String> {
     let known = named(before);
-    named(after)
-        .into_iter()
-        .filter(|name| !known.contains(name))
-        .max_by_key(String::len)
+    named(after).into_iter().find(|name| !known.contains(name))
 }
 
 fn named(files: &Files) -> BTreeSet<String> {
@@ -95,6 +91,10 @@ fn named(files: &Files) -> BTreeSet<String> {
         let source = String::from_utf8_lossy(bytes);
         for prefix in REACHES {
             for (at, _) in source.match_indices(prefix) {
+                // `app: any` and `provider:start()` are of a local by that name.
+                if !prefix.ends_with('/') && !source[..at].ends_with(['"', '\'', '`', '[']) {
+                    continue;
+                }
                 let rest = &source[at..];
                 let end = rest.find(|c: char| c.is_whitespace() || "\"'`{}()[],;\\".contains(c));
                 names.insert(rest[..end.unwrap_or(rest.len())].to_owned());
@@ -158,6 +158,18 @@ mod tests {
     }
 
     #[test]
+    fn a_local_named_as_what_is_out_of_the_window_is_not_that() {
+        let before = files("string.upper(provider.naem)");
+        for fixed in [
+            "string.upper(provider.name)",
+            "local function of(app: any, provider: any) return provider:name() end",
+            "local http = state.http_status",
+        ] {
+            assert_eq!(reaches(&before, &files(fixed)), None, "{fixed}");
+        }
+    }
+
+    #[test]
     fn edits_may_name_nothing_new_out_of_the_window() {
         let before = files("to = \"provider:feeds\", msg = { url = `https://a.example/{id}` }");
         let same = files("to = \"provider:feeds\", msg = { url = `https://a.example/{id or 1}` }");
@@ -169,7 +181,7 @@ mod tests {
                 "url = \"https://b.example/x?y=1\"",
                 "https://b.example/x?y=1",
             ),
-            ("{ to = \"provider\" .. \":http\" }", "provider"),
+            ("{ to = [[provider:git]] }", "provider:git"),
         ] {
             let after = files(&format!(
                 "{}\n{new}",
