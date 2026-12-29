@@ -33,6 +33,7 @@ local simple_helpers = use "simple-helpers"
 local simple_layout = use "simple-layout"
 local simple_navigation = use "simple-navigation"
 local simple_palette = use "simple-palette"
+local palette_told = use "palette-told"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
@@ -989,7 +990,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			palette = state.palette and simple_palette { id = "palette", app = app, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
+			palette = state.palette and simple_palette { id = "palette", app = palette_told { app = app }, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
 			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,

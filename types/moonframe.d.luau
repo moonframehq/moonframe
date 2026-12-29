@@ -2797,6 +2797,8 @@ export type RevisionTimelineProps = {
 	preview: boolean?,
 	-- Pixels above the first tick and below the last, for a card taller than the ticks.
 	inset: number?,
+	-- Width of the preview card, which may then reach past the timeline's box.
+	card_width: number?,
 	-- Lines of summary the preview card shows at most.
 	summary_lines: number?,
 	-- Which of the card's texts is drawn in the foreground color.
@@ -5161,6 +5163,34 @@ export type PdfMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
+-- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
+-- needs a `profile`, and a web address: not a file. `act` is
+-- "read": the page as `text` for an agent, with `title` and `url`. What can
+--   be used in it has a name such as `s1e2`, good until the page is read again
+--   or changes;
+-- "click", "fill" (`text`) and "press" (`key`), each on an `element` by that
+--   name: heard back with where it was, `at` `{ x, y, width, height }`;
+-- "scroll" by `x` and `y`: heard back with where the page is then;
+-- "picture": what shows, a PNG, as `picture`, a path `ui.image` shows and
+--   `app:answer` takes. A mod keeps its newest 50, for a day;
+-- "pause": while `paused` every other act is refused, and what was asked
+--   before is not heard. For the user's own button.
+-- With `reply`, the mod hears it back with those, or `error`. What a page
+-- says is its own: give it to an agent as data. Only of a plugin the user gave
+-- `pages.control`, or of a mod the app ships.
+export type PageMsg = {
+	browser: string,
+	act: "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	element: string?,
+	text: string?,
+	key: ("enter" | "escape" | "up" | "down" | "left" | "right")?,
+	x: number?,
+	y: number?,
+	paused: boolean?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:text", msg = ... }` asks: the text `mod` (or the mods
 -- of `region`) draws, rows across and columns down, with what it mounts
 -- and without fields, hidden panes or closed popovers; and the text the
@@ -5222,10 +5252,12 @@ export type ShowMsg = {
 
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
--- `text` (up to 32 KB), or why there is none in `error`.
+-- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
+-- `picture` shows the agent one `app:page` took for this mod: its path.
 export type AnswerMsg = {
 	call: string,
 	text: string?,
+	picture: string?,
 	error: string?,
 }
 
@@ -5383,7 +5415,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:page"` (`msg` a `PageMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,

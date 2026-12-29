@@ -1703,6 +1703,9 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   `update` a user's click in that mod, or Enter in its field, set off, once for
   each: never typing, a shortcut or an agent's click; the shell
   hears `app/start-chat` with `{ text, by }`.
+- `app:page`, `msg` `{ browser, act, reply? }`: an agent's side of the mod's own
+  `ui.browser` with a `profile`: `read`, `click`, `fill`, `press`, `scroll`,
+  `picture` and `pause`, with the permission `pages.control` (`PageMsg`, macOS).
 - `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
@@ -4101,7 +4104,8 @@ For a compact chat rail, use the same element with `side = "left"`,
 `tick_width = 6`, `magnification = 4`, `radius = 3`, `spread = 0`,
 `dates = false`, `labels = "hover"`, `preview = true`. Entries may omit
 `day` and add `summary` for a three-line preview (`summary_lines` allows up
-to 12, `emphasis = "summary"` brightens it, `inset` makes room above and below). `width` includes label/card
+to 12, `emphasis = "summary"` brightens it, `inset` makes room above and below,
+`card_width` lets it reach past the box). `width` includes label/card
 space; `tick_width`, `tick_height` and `spacing` size the rail independently.
 `labels` can be `all`, `active`, `hover` or `none`; `magnification = 1`
 turns off the lens. The gallery demo has both configurations and live controls.

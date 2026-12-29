@@ -77,6 +77,8 @@ pub struct Grants {
     /// Wakes a chat with a message that is not the user's, with
     /// `app:poke-chat`.
     pub poke_chats: bool,
+    /// Works the pages of its own `ui.browser`s, with `app:page`.
+    pub pages: bool,
 }
 
 impl Grants {
@@ -90,6 +92,7 @@ impl Grants {
             start_chats,
             keep_chats,
             poke_chats,
+            pages,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -98,6 +101,7 @@ impl Grants {
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
             && self.poke_chats >= poke_chats
+            && self.pages >= pages
     }
 }
 
