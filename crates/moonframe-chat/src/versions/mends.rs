@@ -61,6 +61,8 @@ const MOST_TRIES: u8 = 2;
 const TITLE: &str = "Repaired by Simple";
 /// Edits in one answer.
 const MAX_EDITS: usize = 12;
+/// Actions that start a turn of a chat's agent.
+const STARTS: &[&str] = &["prompt", "send_now"];
 /// How much of its lines a window may lose, as one in this many: taking out
 /// what fails would end any error.
 const MOST_CUT: usize = 10;
@@ -79,6 +81,18 @@ pub(crate) struct Mends {
     started: VecDeque<u64>,
     case: Option<Case>,
     cases: u64,
+    /// The chat whose window is being written: see [`Writing`].
+    writing: Option<String>,
+}
+
+/// While it is there, what starts a turn of the chat waits (see `hold`), as
+/// its agent would change the files being written.
+struct Writing<'a>(&'a Shared);
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        lock(self.0).versions.mends.writing = None;
+    }
 }
 
 /// A window being repaired.
@@ -115,6 +129,10 @@ impl Mends {
             started: list("started").filter_map(Value::as_u64).collect(),
             ..Self::default()
         }
+    }
+
+    pub(super) fn writes(&self, chat: &str) -> bool {
+        self.writing.as_deref() == Some(chat)
     }
 
     pub(crate) fn on(&self) -> bool {
@@ -279,16 +297,20 @@ fn job(shared: &Shared, id: &str, owner: &str) -> Result<Job, String> {
 }
 
 /// Whether the window of `id` may still be written: trying a repair takes a
-/// while, in which its agent may have begun, or the user turned this off.
-fn still(shared: &Shared, id: &str) -> Result<(), String> {
-    let state = lock(shared);
+/// while, in which its agent may have begun, or the user turned this off. No
+/// turn starts until what is returned is dropped, which takes the state's lock.
+fn still<'a>(shared: &'a Shared, id: &str) -> Result<Writing<'a>, String> {
+    let mut state = lock(shared);
     if state.versions.mends.off {
         return Err("windows are not repaired: it is off in Settings".to_owned());
     }
-    if state.chat(id).is_none_or(working) {
+    // One sent is not under way until the chat's program says so.
+    let sent = |pending: &crate::Pending| pending.chat == id && STARTS.contains(&pending.action);
+    if state.chat(id).is_none_or(working) || state.pending.values().any(sent) {
         return Err("the agent is changing the window again".to_owned());
     }
-    Ok(())
+    state.versions.mends.writing = Some(id.to_owned());
+    Ok(Writing(shared))
 }
 
 /// What `message` says of the copy that broke, one of the window's own.
@@ -424,13 +446,14 @@ fn did_better(places: &Places, earlier: &Files, it: &Rehearsal) -> Result<bool, 
 
 /// A repair broke the window: it is again what it was, for good.
 fn take_back(shared: &Shared, job: &Job, chat: &str, before: &str) -> Result<Value, String> {
+    let mut writing = None;
     let kept = change(shared, job, &super::Now::default(), |job, window, files| {
         let current = window.list.iter().find(|v| v.id == window.current);
         if current.and_then(|v| v.mended.as_deref()) != Some(before) {
             return Err("the window changed meanwhile".to_owned());
         }
         let earlier = job.files_of(before)?;
-        still(shared, chat)?;
+        writing = Some(still(shared, chat)?);
         files::write(&job.folder(), &earlier)?;
         before.clone_into(&mut window.current);
         Ok([fault(files, None), fault(&earlier, None)])
@@ -585,11 +608,13 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
         state: Some(to_json(&Data::Map(case.it.state.clone()))),
         sketch: None,
     };
+    // Until the agent's next prompt says that the files are others.
+    let mut writing = None;
     let replaced = change(shared, job, &now, |job, window, current| {
         if *current != case.files {
             return Err("the window changed meanwhile".to_owned());
         }
-        still(shared, &case.chat)?;
+        writing = Some(still(shared, &case.chat)?);
         let replaced = window.current.clone();
         job.add(window, &files, TITLE, &super::Now::default())?;
         if let Some(version) = window.list.last_mut() {

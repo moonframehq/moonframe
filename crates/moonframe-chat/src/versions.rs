@@ -355,7 +355,8 @@ impl Versions {
         }
         let last = chat.transcript.as_ref().and_then(|t| t.entries.last());
         let unseen = last.is_some_and(|last| self.looked.get(&chat.id) != Some(&last.id.0));
-        self.keeping.contains_key(&chat.id) || (unseen && !working(chat))
+        let kept = self.keeping.contains_key(&chat.id) || self.mends.writes(&chat.id);
+        kept || (unseen && !working(chat))
     }
 
     fn job(&self, chat: &Chat) -> Result<Job, String> {

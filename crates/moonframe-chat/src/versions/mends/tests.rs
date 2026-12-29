@@ -187,6 +187,38 @@ fn a_repair_is_not_written_once_the_agent_works_again() {
     assert_eq!(app.versions().len(), 1);
 }
 
+/// Its agent would change the files being written.
+#[test]
+fn no_turn_starts_while_a_repair_is_written_nor_is_one_written_as_a_turn_starts() {
+    let app = app();
+    let waits = || {
+        let state = lock(&app.shared);
+        state.versions.waits(&state.chats[0])
+    };
+    assert!(!waits());
+    let writing = still(&app.shared, "a").ok().unwrap();
+    assert!(waits());
+    drop(writing);
+    assert!(!waits());
+    // One was sent, and its program has not said yet that it is under way.
+    let seen = look(&app, &kept());
+    let sent = herdr_chat_protocol::CommandId::random();
+    let prompt = crate::Pending {
+        chat: "a".into(),
+        to: "shell".into(),
+        reply: json!(1),
+        action: "prompt",
+    };
+    lock(&app.shared).pending.insert(sent, prompt);
+    let done = attempt(&app, &seen["case"], GOOD);
+    assert!(done["error"].as_str().unwrap().contains("again"), "{done}");
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    assert!(!waits());
+    lock(&app.shared).pending.clear();
+    assert_eq!(attempt(&app, &seen["case"], GOOD)["ok"], true);
+    assert!(!waits());
+}
+
 #[test]
 fn a_repair_that_empties_what_was_there_is_refused() {
     let app = App::new();
