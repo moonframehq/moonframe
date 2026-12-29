@@ -13,7 +13,7 @@ use {
     block2::RcBlock,
     gpui_kit::{WindowId, point, px},
     objc2::{rc::Retained, runtime::AnyObject},
-    objc2_app_kit::{NSEvent, NSEventMask, NSWindow},
+    objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow},
     std::{cell::Cell, ptr::NonNull, rc::Rc},
 };
 
@@ -34,9 +34,25 @@ impl Pointer {
     /// Has the window take the mouse where it drew something at the pointer,
     /// and ignore it elsewhere.
     fn look(&self) {
+        self.look_past(0);
+    }
+
+    /// The same, as `event` says the pointer moved or let a button go.
+    fn hear(&self, event: &NSEvent) {
+        let released = match event.r#type() {
+            NSEventType::LeftMouseUp => 1,
+            NSEventType::RightMouseUp => 1 << 1,
+            _ => 0,
+        };
+        self.look_past(released);
+    }
+
+    /// The same, the buttons in the bits of `released` being up, whatever
+    /// AppKit still says of them.
+    fn look_past(&self, released: usize) {
         // A press keeps going where it began: a window dragged trails the
         // pointer, which may be off it for a moment.
-        if NSEvent::pressedMouseButtons() != 0 {
+        if NSEvent::pressedMouseButtons() & !released != 0 {
             return;
         }
         let (at, frame) = (NSEvent::mouseLocation(), self.native.frame());
@@ -59,32 +75,31 @@ impl Through {
             id,
             over: Cell::new(false),
         });
-        // Moves over other apps come to the one, those over this app to the
+        // What the press did may have changed what is under the pointer, such
+        // as a menu it closed: the button is heard coming up too.
+        let heard = NSEventMask::MouseMoved | NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp;
+        // Events over other apps come to the one, those over this app to the
         // other.
         let elsewhere = RcBlock::new({
             let pointer = pointer.clone();
-            move |_: NonNull<NSEvent>| pointer.look()
+            move |event: NonNull<NSEvent>| {
+                // SAFETY: AppKit passes a valid event that outlives this call.
+                pointer.hear(unsafe { event.as_ref() });
+            }
         });
         let here = RcBlock::new({
             let pointer = pointer.clone();
             move |event: NonNull<NSEvent>| {
-                pointer.look();
+                // SAFETY: as above.
+                pointer.hear(unsafe { event.as_ref() });
                 event.as_ptr()
             }
         });
         let monitors = [
-            NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
-                NSEventMask::MouseMoved,
-                &elsewhere,
-            ),
+            NSEvent::addGlobalMonitorForEventsMatchingMask_handler(heard, &elsewhere),
             // SAFETY: the handler always returns the event AppKit gave it,
             // which AppKit keeps alive.
-            unsafe {
-                NSEvent::addLocalMonitorForEventsMatchingMask_handler(
-                    NSEventMask::MouseMoved,
-                    &here,
-                )
-            },
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(heard, &here) },
         ];
         Self {
             pointer,

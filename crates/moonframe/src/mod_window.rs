@@ -193,6 +193,9 @@ impl ModWindow {
                             cx.notify();
                         }),
                         cx.observe_window_bounds(window, |this, window, cx| {
+                            if let Some(on_desktop) = &this.on_desktop {
+                                on_desktop.drawn();
+                            }
                             this.sync_window(window, cx);
                         }),
                         cx.observe_window_activation(window, |this, window, cx| {

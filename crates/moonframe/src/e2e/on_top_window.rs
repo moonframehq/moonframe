@@ -245,3 +245,30 @@ fn a_layer_on_the_desktop_leaves_the_clicks_beside_it(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui_kit::test]
+fn a_window_on_the_desktop_stays_there_when_asked_for_plainly(cx: &mut TestAppContext) {
+    let dir = folder(SHELL);
+    let meeting = dir.path().join("mods/meeting");
+    std::fs::create_dir_all(&meeting).unwrap();
+    std::fs::write(meeting.join("main.luau"), MEETING).unwrap();
+    let mut window = open_in(cx, dir);
+    let app = window.app.clone();
+    window.click("meet");
+    let id = app
+        .read_with(window.cx, |app, _| app.mod_window_handle("meeting"))
+        .unwrap()
+        .window_id();
+    // Whether asking again, with no word of the desktop, brings it forward.
+    let mut comes_forward = || {
+        window.cx.update(|window, _| window.activate_window());
+        window.click("meet");
+        let front = window.cx.update(|_, cx| cx.active_window());
+        front.is_some_and(|front| front.window_id() == id)
+    };
+    assert!(comes_forward(), "as any window");
+    crate::render::solid::note(id);
+    let came = comes_forward();
+    crate::render::solid::forget(id);
+    assert!(!came, "one on the desktop");
+}

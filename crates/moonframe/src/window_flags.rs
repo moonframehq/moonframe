@@ -32,7 +32,7 @@ impl OnDesktop {
         }
     }
 
-    /// The window was laid out anew.
+    /// The window was laid out anew, or moved.
     pub(crate) fn drawn(&self) {
         #[cfg(target_os = "macos")]
         if let Some(through) = &self.through {

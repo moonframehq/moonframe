@@ -179,8 +179,9 @@ impl MoonframeApp {
                 .filter(|handle| is_open(*handle, cx));
             match open {
                 Some(_) if crate::background() => {},
-                // It is there already, under what the user works in.
-                Some(handle) if crate::window_flags::on_desktop(&sizing.place) => {
+                // On the desktop it is there already, under what the user
+                // works in, whatever this request says of its place.
+                Some(handle) if crate::render::solid::is_noted(handle.window_id()) => {
                     let Some(size) = size else {
                         return;
                     };
