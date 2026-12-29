@@ -302,6 +302,11 @@ fn history_pages_and_stable_source_versions() -> Result<()> {
         query["cursor"] = page["next_cursor"].clone();
     }
     assert!(query["cursor"].is_null());
+    // A list says when each last ran, and leaves no cursor behind for it.
+    let kept = s.rows("cursor")?.len();
+    let listed = s.call("g", "", "schedule_list", &json!({}))?;
+    assert_eq!(listed["items"][0]["last_at"], timestamp(NOW));
+    assert_eq!(s.rows("cursor")?.len(), kept);
     let first = json!({"id":"inbox","version":1,"result":{"count":3}});
     s.admin("publish", &first)?;
     s.admin("withdraw", &first)?;
