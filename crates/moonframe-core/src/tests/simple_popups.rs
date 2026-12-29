@@ -125,7 +125,7 @@ fn prompts_in(out: &[(String, String, Data)]) -> Vec<(String, String)> {
 }
 
 #[test]
-fn clicking_an_inbox_alert_returns_to_the_calling_chat() {
+fn clicking_an_inbox_alert_loads_its_chat_but_a_later_activity_wins() {
     const INBOX: &str = "agent-inbox";
     const HEADER: &str = "shell/header-plugins#plugins";
     fn link(node: &Node) -> Option<&Action> {
@@ -139,7 +139,7 @@ fn clicking_an_inbox_alert_returns_to_the_calling_chat() {
     }
 
     let user = tempfile::tempdir().unwrap();
-    let mut ws = with_plugins(user.path(), &[INBOX]);
+    let mut ws = with_plugins(user.path(), &[INBOX, "agents"]);
     let tool = ws.agent_tool(INBOX, "notify").unwrap();
     let args = Data::map([("title", "Build".into()), ("body", "Finished.".into())]);
     let msg = ws
@@ -159,10 +159,31 @@ fn clicking_an_inbox_alert_returns_to_the_calling_chat() {
     ws.dispatch(INBOX, &row);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let out = ws.take_outbox();
-    assert!(out.iter().any(|(provider, _, msg)| provider == "chat"
-        && msg.get("open_past") == Some(&"b".into())
-        && msg.get("wake") == Some(&false.into())));
+    let (_, _, load) = out
+        .iter()
+        .find(|(provider, _, msg)| provider == "chat" && msg.get("open_past") == Some(&"b".into()))
+        .unwrap();
+    assert_eq!(load.get("wake"), Some(&false.into()));
     assert!(prompts_in(&out).is_empty());
+
+    // The isolated Luau test app has no other activities installed. Exercise
+    // a real activity here, including the shell's loaded-mod check.
+    ws.send(SHELL, SHELL, Data::map([("activity", "agents".into())]));
+    let reply = Data::map([
+        ("reply", load.get("id").unwrap().clone()),
+        ("ok", true.into()),
+        ("chat", "b".into()),
+    ]);
+    ws.send("provider:chat", SHELL, reply);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    assert_eq!(state.get("app"), Some(&"agents".into()));
+    assert!(state.get("opening").is_none());
+    let inbox = ws.slot(INBOX).unwrap().state().unwrap().unwrap();
+    let Some(Data::List(alerts)) = inbox.get("alerts") else {
+        panic!("expected inbox alerts");
+    };
+    assert_eq!(alerts[0].get("read"), Some(&false.into()));
 }
 
 #[test]
