@@ -30,6 +30,8 @@ app you are in.
   app always asks first. The address of a
   [plugin repository](#plugin-repositories) adds all it lists.
 - The app changes as soon as a plugin does; nothing restarts.
+- A newer version shows what is new and an **Update** button. See
+  [Newer versions](#newer-versions).
 
 A reviewed plugin that only draws in the app's window installs at once. One that runs a
 program, builds a provider, uses a capability such as web requests, or takes
@@ -44,6 +46,28 @@ asked about too (see [Your chats](#your-chats)).
 replaces a plugin that came with the app with the one the app ships now, asking
 first about anything new it wants to do; edits made to the installed copy are lost.
 An app built sealed has no Plugins… item.
+
+## Newer versions
+
+An installed app looks for them by itself: after it starts, at the plugins it
+ships, as a new version of the app may bring new ones of them, and once a day at
+the reviewed list. A run from source looks only when you open **Plugins…**.
+
+- With **Update automatically** on, as it is at first, a newer version is put in
+  place and a note says so. Not one that asks for more than you allowed, nor
+  over files you or an agent changed: those wait for you to press **Update**,
+  and what is new to allow is asked first.
+- **Go Back to…**, in a plugin's **…** menu, returns to the version before, with
+  any changes that were made to it. The one you left is still offered, but is
+  not put in place by itself again.
+- One added from Git is never looked at by itself. Use **Check for Update** in
+  its **…** menu. Nobody reviewed the new version either, so the app always asks.
+- One from a [plugin repository](#plugin-repositories) is updated by
+  `moonframe mod update`, not from here.
+- A linked folder is yours, and always current.
+
+A plugin installed by a Moonframe without this counts as changed until its first
+**Update**: the app can't tell whether it was.
 
 ## Plugin repositories
 
@@ -318,6 +342,15 @@ return mod {
 [Memories](../examples/plugins/memories) is one. To replace it, turn it off and
 install yours: while it is on, no plugin takes the place of its mod.
 
+## What an app keeps to itself
+
+A provider whose data has `private = true` at its top, such as one that shares
+the clipboard, is kept from installed plugins whole, and no permission changes
+it. A plugin gets `app.<name>` as `{ private = true }`, hears nothing on
+`provider/<name>`, and can't read what the app draws of it. In such an app no
+plugin reads conversations either, `chats.read` or not. The app's own mods and
+yours, in `~/.config/moonframe`, see it all.
+
 ## Your chats
 
 In an app with chats, such as Simple, a plugin sees the list of them: titles,
@@ -524,6 +557,24 @@ has no network, and knows only what its mod tells it, so it needs no
 permission. [Excalidraw](../examples/plugins/excalidraw) is one, and the
 moonframe skill's "A page of your own" has how the two talk.
 
+## Its version
+
+```toml
+[plugin]
+version = "1.2.0"
+news = "Timers survive a restart."
+moonframe = "1.12.0"
+```
+
+| Field | Holds |
+|---|---|
+| `version` | its version: one to three numbers. Raise it with each one you publish |
+| `news` | what is new in it, up to 300 characters, shown beside **Update** |
+| `moonframe` | the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why |
+
+All are optional. Moonframe 1.11.0 and older refuse a `moonframe.toml` with any
+of them.
+
 ## Testing it
 
 Put tests in `tests/`, Luau files that each return a table of functions by what
@@ -580,16 +631,17 @@ Moonframe's whole suite.
    | `title` | up to 40 characters |
    | `description` | what it does, up to 160 characters |
    | `access` | what it reaches outside the app's window, up to 160 characters; leave it out if nothing |
+   | `version`, `news`, `moonframe` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version)); leave out what it does not have |
    | `icon` or `miniature` | what `moonframe mod icon` prints (see [Its icon](#its-icon)); a plug if left out |
 
 3. Check it: `python3 website/tools/plugins.py --fetch`. To see your entry in
    the app, start it with `MOONFRAME_PLUGINS=/path/to/plugins.json`.
 4. Open a pull request.
 
-To publish a new version, send another pull request with its commit, and its
-icon if that changed. People
-who have the plugin keep the version they installed; to move to the new one,
-they remove it and install it again.
+To publish a new version, send another pull request with its commit, `version`
+and `news`, and its icon if that changed. People who have the plugin get it
+within a day, or when they press **Update** (see
+[Newer versions](#newer-versions)).
 
 ## Its icon
 

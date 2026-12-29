@@ -12,6 +12,7 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
+chrono.workspace              = true
 disktree-core.workspace       = true
 disktree-scanner.workspace    = true
 moonframe-core.workspace      = true

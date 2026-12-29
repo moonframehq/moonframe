@@ -13,6 +13,7 @@ plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-talk",
   "../../examples/plugins/caffeine",
+  "../../examples/plugins/chat-list",
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
@@ -60,6 +61,7 @@ components = [
   "account-mail",
   "account-work",
   "clip-editor",
+  "disk-window",
   "feed-reader",
   "folder-window",
   "listing",
@@ -72,6 +74,7 @@ providers = [
   "calendars",
   "chat",
   "connections",
+  "diskmap",
   "feeds",
   "folders",
   "location",

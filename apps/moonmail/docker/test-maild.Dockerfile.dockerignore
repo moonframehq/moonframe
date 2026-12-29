@@ -3,6 +3,8 @@
 !Cargo.toml
 !rust-toolchain.toml
 !apps/*/crates/**
+!apps/mooncast/Cargo.toml
+!apps/mooncast/src/**
 !apps/moonmux/Cargo.toml
 !apps/moonmux/src/**
 !crates/**

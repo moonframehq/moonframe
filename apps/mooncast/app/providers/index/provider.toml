@@ -1,0 +1,7 @@
+# What the launcher searches: the apps installed and the text copied while
+# it runs, shared as `app.index` (Rust built into the app, src/index.rs).
+# The interval is how often the clipboard is looked at: macOS tells no one
+# when it changes.
+interval = 0.5
+kind     = "native"
+start    = "always"

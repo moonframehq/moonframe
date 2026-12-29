@@ -110,6 +110,15 @@ CREATE TABLE IF NOT EXISTS hosts (
 );
 ";
 
+/// The real folder of each chat, from before its agent first ran (see
+/// [`Chat::folder`]). As the hosts, no part of [`VERSION`].
+const PINNED: &str = "
+CREATE TABLE IF NOT EXISTS pinned (
+    chat INTEGER PRIMARY KEY REFERENCES chats (n) ON DELETE CASCADE,
+    folder TEXT NOT NULL
+);
+";
+
 /// What is kept of a chat beside its words.
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
@@ -117,6 +126,8 @@ pub(crate) struct Record {
     pub(super) owner: String,
     pub(super) agent: String,
     pub(super) cwd: String,
+    /// The chat's own `folder`: `cwd` as it was, with no link left in it.
+    pub(super) folder: Option<String>,
     /// The computer it runs on when that is another: its id and name.
     pub(super) host: Option<(String, String)>,
     pub(super) created: u64,
@@ -134,6 +145,7 @@ impl Record {
             owner: chat.owner.clone(),
             agent: chat.agent.clone(),
             cwd: chat.cwd.clone(),
+            folder: (chat.folder.as_ref()).and_then(|folder| folder.to_str().map(str::to_owned)),
             host: (chat.host.as_ref()).map(|host| (host.id.clone(), host.name.clone())),
             created: chat.created,
             session: chat.session.clone(),
@@ -180,6 +192,7 @@ impl Db {
             change.commit()?;
         }
         sqlite.execute_batch(HOSTS)?;
+        sqlite.execute_batch(PINNED)?;
         Ok(Self { sqlite })
     }
 
@@ -264,6 +277,14 @@ impl Db {
                  ON CONFLICT (chat) DO UPDATE SET id = ?2, name = ?3
                  WHERE (id, name) IS NOT (?2, ?3)",
                 params![record.id, id, name],
+            )?;
+        }
+        if let Some(folder) = &record.folder {
+            self.run(
+                "INSERT INTO pinned (chat, folder)
+                 SELECT n, ?2 FROM chats WHERE id = ?1
+                 ON CONFLICT (chat) DO UPDATE SET folder = ?2 WHERE folder IS NOT ?2",
+                params![record.id, folder],
             )?;
         }
         Ok(changed > 0)

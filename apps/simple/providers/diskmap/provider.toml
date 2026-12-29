@@ -1,0 +1,12 @@
+# What takes the space on the user's disk, for `disk-window` to show them. Only
+# the map (mods/disk-map) may ask, and only it hears: `app.diskmap` says no
+# more than that it is there, as the windows agents write read all of `app` and
+# can show a web page. Nothing is measured until a window places a map, and
+# nothing is changed. What was measured is kept in `~/.cache/moonframe`, to show at once
+# the next time. Native: Rust built into the app (crates/moonframe-diskmap, the
+# `diskmap` feature), over disktree-scanner and disktree-core.
+interval = 0.15
+kind     = "native"
+
+[settings]
+readers = ["disk-map"]

@@ -1,0 +1,35 @@
+# The small agent behind Tab (Moonframe's `acp` provider), and Make it yours.
+# The launcher (`shell`) asks before every tool the agent wants to use.
+interval = 0.1
+kind     = "native"
+
+[settings]
+agent = "claude"
+allow = { feedback = "app", shell = "ask" }
+# Its answers may hold anything of yours: no plugin gets them.
+private  = true
+starters = ["feedback", "shell"]
+
+# Small and quick: a fast model that answers without thinking first, and none
+# of Claude Code's own MCP servers, hooks and settings, which every session
+# otherwise loads and waits for. Make it yours keeps them all.
+[settings.session.shell.claude]
+# Every tool asks. Left out, Claude picks a mode that approves some by itself.
+mode = "default"
+
+[settings.session.shell.claude.claudeCode.options]
+model           = "haiku"
+settingSources  = []
+strictMcpConfig = true
+thinking        = { type = "disabled" }
+
+# The MCP servers set up in Sheprd, the ones the launcher's own tools are from.
+# Of the commands, the first that is there; without any, the agent has none.
+[settings.session.shell.claude.claudeCode.options.mcpServers.sheprd]
+args = ["mcp", "gateway"]
+command = [
+  "/Applications/Sheprd.app/Contents/MacOS/sheprd",
+  "~/Applications/Sheprd.app/Contents/MacOS/sheprd",
+  "sheprd",
+]
+type = "stdio"

@@ -74,7 +74,7 @@ Save what they tick, pick or type under an `id` of its own, and keep every `id` 
 You may put parts in `components/<name>.luau` beside it. Only `.luau` files there and in the folder itself reach the app: names of letters, digits, `-` and `_`, at most 64 files.
 
 # What it can't do
-The window runs on their computer without any right to it. These do not work there, so don't use them and don't promise them: a terminal, a web page or browser, a picture or video from a file or an address, a file or folder of theirs or of this computer, their calendars, mail, feeds, accounts or other chats, `project-window`, `folder-window`, `agents = true`, and `app` beyond `app.window`. Nothing in the window reaches this computer either: to show new figures, write the file again.
+The window runs on their computer without any right to it. These do not work there, so don't use them and don't promise them: a terminal, a web page or browser, a picture or video from a file or an address, a file or folder of theirs or of this computer, their calendars, mail, feeds, accounts or other chats, `project-window`, `folder-window`, `disk-window`, `agents = true`, and `app` beyond `app.window`. Nothing in the window reaches this computer either: to show new figures, write the file again.
 
 # Ready-made
 Call these as written here. You can't read their files.

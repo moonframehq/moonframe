@@ -6,6 +6,17 @@ use {
     serde_json::{Value, json},
 };
 
+/// What a page of settings may change, without driving chats.
+pub(crate) const SETTINGS: &[&str] = &[
+    // keep-sorted start
+    "hide_examples",
+    "interface",
+    "keep_chats",
+    "menu_bar",
+    "new_chat_keys",
+    // keep-sorted end
+];
+
 /// Chats kept when `keep` is not set.
 pub(super) const DEFAULT: usize = 24;
 /// The most `keep` may ask for, and the most favorites beside those: every
