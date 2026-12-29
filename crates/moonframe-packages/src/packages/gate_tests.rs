@@ -82,6 +82,43 @@ fn every_setting_that_names_a_mod_is_a_gate() {
     assert!(missing.is_empty(), "add to GATE_KEYS: {missing:#?}");
 }
 
+#[test]
+fn the_schedules_page_is_protected_even_when_the_plugin_is_off() {
+    let repo = repository();
+    let user = tempfile::tempdir().unwrap();
+    let folders = crate::paths::Folders {
+        builtin: repo.join("app"),
+        host: None,
+        user: Some(user.path().to_owned()),
+        profile: Some("simple".into()),
+        bundled: None,
+    };
+    let own = folders.own().unwrap();
+    // A package installed before Simple shipped the protected activity.
+    let other = user.path().join("other");
+    tests::write(&other, "mods/schedules/main.luau", "return mod {}");
+    link(&own, other.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let app = repo.join("apps/simple");
+    link(&own, app.to_str().unwrap(), &|_| Ok(())).unwrap();
+    let writers = writers_over(&own, &folders.shipped());
+    assert!(writers.iter().any(|name| name == "schedules"));
+    let page = || {
+        folders
+            .roots()
+            .folders("mods", "main.luau")
+            .remove("schedules")
+    };
+    let shipped = repo
+        .join("examples/plugins/schedules/mods/schedules")
+        .canonicalize()
+        .unwrap();
+    assert_eq!(page(), Some(shipped.clone()));
+    plugins::set_enabled_with(&own, &folders.plugins_on(), "schedules", false).unwrap();
+    assert_eq!(page(), None);
+    plugins::set_enabled_with(&own, &folders.plugins_on(), "schedules", true).unwrap();
+    assert_eq!(page(), Some(shipped));
+}
+
 /// The starter's command, given the profile of an app bundled elsewhere,
 /// can't read which mods that app trusts.
 #[test]
@@ -142,8 +179,11 @@ fn a_reader_that_replaces_simple_s_is_named() {
     fs::create_dir_all(reader.parent().unwrap()).unwrap();
     fs::write(reader, "return component {}").unwrap();
     let news = Contents::read(&dir.path().join("news"), "news").unwrap();
-    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
-    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let trusted = writers_over(&dir.path().join("user"), &[
+        root.join("apps/simple"),
+        root.join("examples/plugins/feeds"),
+    ]);
     let asked = plugins::asks(&news, &trusted);
     assert!(
         asked
@@ -199,8 +239,11 @@ fn a_component_that_replaces_one_the_app_draws_is_named() {
 #[test]
 fn a_mod_that_takes_the_place_of_a_trusted_instance_is_named() {
     let dir = tempfile::tempdir().unwrap();
-    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
-    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let trusted = writers_over(&dir.path().join("user"), &[
+        root.join("apps/simple"),
+        root.join("examples/plugins/agents"),
+    ]);
     for name in ["agents", "agent-talk"] {
         let own = dir.path().join(name);
         let main = own.join("mods").join(name).join("main.luau");

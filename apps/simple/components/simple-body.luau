@@ -2,12 +2,14 @@
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
 local chat_history = use "chat-history"
+local chat_lookup = use "chat-lookup"
 local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local received_chat = use "received-chat"
 local simple_chat = use "simple-chat"
 local simple_home = use "simple-home"
+local look: any = chat_lookup {}
 
 type Size = { width: number, height: number }
 type Props = {
@@ -90,7 +92,7 @@ return component {
 			return chat_history {
 				id = "list",
 				history = service and service.history,
-				examples = service and service.examples,
+				examples = look.examples(service, app),
 				copies = service and service.copies,
 				shown = if chat then chat.chat elseif copy then copy.id else nil,
 				start = state.place,
@@ -107,7 +109,7 @@ return component {
 		elseif props.custom then
 			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
-			return simple_home { id = "home", start = state.start, questions = state.questions, service = service, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
+			return simple_home { id = "home", start = state.start, questions = state.questions, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
 		end
 		local layout = props.layout
 		local columns: { any }? = layout and layout.columns
@@ -128,7 +130,6 @@ return component {
 				room = "room",
 				seat = n,
 				window = chat and chat.window,
-				locates = app.location ~= nil and app.location.available == true,
 				chat = chat and chat.chat,
 				started = { started = n },
 				link = "link",

@@ -428,6 +428,19 @@ fn what_is_chosen_often_comes_before_its_like() {
 }
 
 #[test]
+fn the_palette_offers_to_unmute_after_muting_agent_popups() {
+    let (_dir, mut ws) = with_chats(three());
+    for (label, muted) in [("Mute Agent Popups", true), ("Unmute Agent Popups", false)] {
+        tell(&mut ws, "palette".into());
+        typed(&mut ws, "agent popups");
+        assert_eq!(drawn(&ws).0[0], label);
+        run(&mut ws);
+        assert!(!open(&ws));
+        assert_eq!(shell(&ws).get("mute_popups"), Some(&muted.into()));
+    }
+}
+
+#[test]
 fn every_menu_action_is_offered_and_the_launcher_gets_its_room_back() {
     let (_dir, mut ws) = with_chats(three());
     let open_chat = Data::map([("chat", "a".into()), ("window", Data::Integer(1))]);
@@ -437,6 +450,9 @@ fn every_menu_action_is_offered_and_the_launcher_gets_its_room_back() {
         let crate::MenuEntry::Item(item) = item else {
             continue;
         };
+        if !item.available {
+            continue;
+        }
         let label = item.label.clone();
         if label.starts_with("Command Palette") {
             continue;

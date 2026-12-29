@@ -112,6 +112,7 @@ impl Archive {
                 outcome.marked_read += 1;
             }
         }
+        crate::reply_zero::recompute_message_on(&transaction, "", id)?;
         transaction.commit()?;
         Ok(outcome)
     }

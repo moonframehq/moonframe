@@ -1,0 +1,6 @@
+[plugin]
+access      = "Reads and saves files you edit in your local git project folders, and opens a shell in the project folder"
+description = "Project files, a code editor that saves on leave, and a live shell, ready for any chat's window"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"code","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.25,"ink":"muted-foreground/40"}},{"bar":{"width":0.5,"ink":"muted-foreground/50"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Project Editor"
