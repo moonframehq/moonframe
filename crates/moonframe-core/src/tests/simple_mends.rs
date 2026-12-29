@@ -9,6 +9,9 @@ use {
 
 const WINDOW: &str = "window-1#shown";
 const MENDER: &str = "shell/window-mender#mender";
+const FIXING: &str = "Something broke here. Fixing it";
+const TESTING: &str = "Testing the fix";
+const FAILED: &str = "This could not be fixed";
 
 /// Fails to draw once told to.
 const LIST: &str = r#"return mod {
@@ -163,11 +166,15 @@ impl App {
     fn asked(&mut self) {
         let sent = self.breaks();
         assert_eq!(sent.len(), 1, "{sent:?}");
+        // Not said before the provider took it up: it may have been undone.
+        assert!(!self.says().contains(FIXING));
         let started = self.reply("mend-look", true, [
             ("case", "c1".into()),
             ("ask", "The error".into()),
         ]);
         assert_eq!(started.len(), 1, "{started:?}");
+        // At once, not when an agent has started.
+        assert!(self.says().contains(FIXING));
         // Where it can only answer, and away from any window.
         assert_eq!(started[0].get("mode"), Some(&"plan".into()));
         assert_eq!(started[0].get("cwd"), Some(&"user:mends".into()));
@@ -178,7 +185,9 @@ impl App {
     }
 
     fn says(&self) -> String {
-        format!("{:?}", self.ws.slot(SHELL).unwrap().view())
+        [SHELL, MENDER]
+            .map(|key| format!("{:?}", self.ws.slot(key).unwrap().view()))
+            .concat()
     }
 }
 
@@ -204,12 +213,14 @@ fn a_window_that_breaks_is_repaired_with_no_click() {
     assert_eq!(tried[0].get("mend_try"), Some(&"c1".into()));
     assert_eq!(tried[0].get("by"), Some(&"q".into()));
     assert_eq!(tried[1].get("close"), Some(&"q".into()));
+    assert!(app.says().contains(TESTING));
     // It still fails: another is asked, with what it says of that.
     let more = app.reply("mend-try", false, [
         ("error", "still fails".into()),
         ("ask", "Once more".into()),
     ]);
     assert_eq!(more[0].get("cwd"), Some(&"user:mends".into()), "{more:?}");
+    assert!(app.says().contains(FIXING));
     app.quiet = None;
     app.publish();
     let asked = app.reply("mend-start", true, [("chat", "q".into())]);
@@ -225,7 +236,9 @@ fn a_window_that_breaks_is_repaired_with_no_click() {
     ]);
     assert!(ended.is_empty(), "{ended:?}");
     app.publish();
-    assert!(app.says().contains("Fixed a problem in this window"));
+    let says = app.says();
+    assert!(says.contains("Fixed a problem in this window"));
+    assert!(!says.contains(FIXING) && !says.contains(TESTING) && !says.contains(FAILED));
     // Until the window is another.
     app.current = "v3";
     app.publish();
@@ -259,6 +272,81 @@ fn an_agent_that_can_not_answer_ends_it() {
     let ended = app.quiet("failed", &[]);
     assert_eq!(ended.len(), 1, "{ended:?}");
     assert_eq!(ended[0].get("close"), Some(&"q".into()));
+    assert!(app.says().contains(FAILED));
+    // Until the window draws again, however it came to.
+    app.ws.send(WINDOW, WINDOW, map([("tick", 4.into())]));
+    app.settle();
+    assert!(!app.says().contains(FAILED));
+}
+
+#[test]
+fn a_hidden_chat_that_vanished_ends_it_and_the_next_is_seen_to() {
+    let mut app = App::new();
+    app.asked();
+    app.quiet = None;
+    app.publish();
+    app.settle();
+    assert!(app.says().contains(FAILED));
+    // Another error of the same window.
+    app.ws.send(WINDOW, WINDOW, map([("tick", 4.into())]));
+    app.settle();
+    app.ws.send(WINDOW, WINDOW, map([("tick", true.into())]));
+    let sent = app.settle();
+    assert!(
+        sent.iter().any(|msg| msg.get("mend_look").is_some()),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn stop_ends_it_and_what_comes_after_is_not_heard() {
+    let mut app = App::new();
+    app.asked();
+    app.ws
+        .send(MENDER, MENDER, map([("mend_stop", true.into())]));
+    let ended = app.settle();
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert_eq!(ended[0].get("close"), Some(&"q".into()));
+    assert!(app.quiet("idle", &["EDIT"]).is_empty());
+    let says = app.says();
+    assert!(!says.contains(FIXING) && !says.contains(FAILED));
+}
+
+#[test]
+fn stopped_before_its_chat_is_there_that_is_closed_once_it_is() {
+    let mut app = App::new();
+    assert_eq!(app.breaks().len(), 1);
+    app.reply("mend-look", true, [
+        ("case", "c1".into()),
+        ("ask", "The error".into()),
+    ]);
+    app.ws
+        .send(MENDER, MENDER, map([("mend_stop", true.into())]));
+    assert!(app.settle().is_empty());
+    assert!(!app.says().contains(FIXING));
+    let ended = app.reply("mend-start", true, [("chat", "q".into())]);
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert_eq!(ended[0].get("close"), Some(&"q".into()));
+    assert!(!app.says().contains(FAILED));
+}
+
+#[test]
+fn a_repair_being_tried_is_not_stopped_so_what_it_wrote_is_said() {
+    let mut app = App::new();
+    app.asked();
+    assert_eq!(app.quiet("idle", &["EDIT"]).len(), 2);
+    app.ws
+        .send(MENDER, MENDER, map([("mend_stop", true.into())]));
+    assert!(app.settle().is_empty());
+    app.current = "v2";
+    app.reply("mend-try", true, [
+        ("chat", "a".into()),
+        ("title", "Repaired by Simple".into()),
+        ("version", "v2".into()),
+        ("replaced", "v1".into()),
+    ]);
+    app.publish();
+    assert!(app.says().contains("Fixed a problem in this window"));
 }
 
 #[test]

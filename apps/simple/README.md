@@ -96,7 +96,8 @@ whose agent is signed out offers the same sign-in over its message box.
   confirmation, as the window it replaces is a version too, and **Undo** brings
   it back. The newest 30 are kept, and go with their chat.
 - A chat's window that breaks repairs itself, with no click from you. Simple sees
-  the error again on a copy, asks an agent for a fix in a chat no list shows
+  the error again on a copy, says in the window that it is being fixed (with
+  **Stop**), asks an agent for a fix in a chat no list shows
   (`~/.config/moonframe/profiles/simple/mends`), and tries the fix on the copy. The
   agent gets the window's code and the error, which may quote a value from the
   window, and can only answer. A fix that draws and

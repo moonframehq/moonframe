@@ -961,7 +961,7 @@ return mod<<State>> {
 			body,
 			state.adding and new_worktree { id = `new-worktree-{state.adding.n}`, repo = state.adding.repo, projects = app.projects },
 			simple_helpers {
-				service = service, chats = state.chats, broken = state.broken, hidden = app.window.hidden,
+				service = service, chats = state.chats, broken = state.broken, shown = not state.history and chat and chat.chat or nil, hidden = app.window.hidden,
 				fresh = not chat and not state.history and not home,
 				begin = state.begin ~= nil,
 				tight = (app.window.width or ROOM.width) - taken.width <= CHAT.width,
