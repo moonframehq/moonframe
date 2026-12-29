@@ -1,9 +1,13 @@
 //! The pictures `app:page` takes of a mod's pages: PNGs in the image cache,
 //! where its `ui.image` shows them, in a folder for each mod. An agent is
 //! given one only of the mod it asked ([`read`]).
+//!
+//! A mod may have a program that writes in the image cache, so its folder is
+//! opened step by step, never through a link ([`dir`]), and pictures are
+//! written, read and removed in the folder that opened.
 
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime},
@@ -28,8 +32,6 @@ fn folder(images: &Path, owner: &str) -> PathBuf {
 /// Keeps `png` for the mod `owner`, and lets go of its oldest.
 pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let folder = folder(images, owner);
-    private(&folder)?;
     let now = SystemTime::now();
     let since = now
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -42,50 +44,120 @@ pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<PathBuf
         since.as_millis(),
         std::process::id()
     );
-    let path = folder.join(name);
-    fs::write(&path, png)?;
-    trim(&folder, now);
-    Ok(path)
+    dir::write(images, owner, &name, png, |names| gone(names, since))?;
+    Ok(folder(images, owner).join(name))
 }
 
-#[cfg(unix)]
-fn private(folder: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)
-}
-
-#[cfg(not(unix))]
-fn private(folder: &Path) -> io::Result<()> {
-    fs::create_dir_all(folder)
-}
-
-fn trim(folder: &Path, now: SystemTime) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
-    };
-    let mut kept: Vec<(SystemTime, PathBuf)> = entries
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            Some((entry.metadata().ok()?.modified().ok()?, entry.path()))
+/// Which of the files `names` go as another is kept at `now`: only pictures,
+/// by what [`keep`] called them.
+fn gone(names: Vec<String>, now: Duration) -> Vec<String> {
+    let mut kept: Vec<(u128, String)> = names
+        .into_iter()
+        .filter_map(|name| {
+            let (at, rest) = name.strip_suffix(".png")?.split_once('-')?;
+            let ours = at.len() == 13 && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+            Some((at.parse().ok().filter(|_| ours)?, name))
         })
         .collect();
     kept.sort();
     let many = kept.len().saturating_sub(MOST);
-    for (index, (at, path)) in kept.iter().enumerate() {
-        let old = now.duration_since(*at).is_ok_and(|age| age > AGE);
-        if index < many || old {
-            // Another copy of the app may have done it already.
-            let _ = fs::remove_file(path);
+    let old = now.saturating_sub(AGE).as_millis();
+    (kept.into_iter().enumerate())
+        .filter(|(index, (at, _))| *index < many || *at < old)
+        .map(|(_, (_, name))| name)
+        .collect()
+}
+
+#[cfg(unix)]
+mod dir {
+    use {
+        rustix::fs::{AtFlags, Dir, Mode, OFlags, mkdirat, openat, unlinkat},
+        std::{
+            fs::{self, File},
+            io::{self, Write as _},
+            path::{Component, Path},
+        },
+    };
+
+    const STEP: OFlags = OFlags::RDONLY
+        .union(OFlags::CLOEXEC)
+        .union(OFlags::NOFOLLOW);
+
+    /// The folder of the mod `owner`, each one opened from the one before.
+    fn open(images: &Path, owner: &str, make: bool) -> io::Result<File> {
+        let mut parts = Path::new(owner).components();
+        let (Some(Component::Normal(owner)), None) = (parts.next(), parts.next()) else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
+        if make {
+            fs::create_dir_all(images)?;
         }
+        let mut at = File::open(images)?;
+        for name in ["pages".as_ref(), owner] {
+            if make {
+                match mkdirat(&at, name, Mode::RWXU) {
+                    Ok(()) | Err(rustix::io::Errno::EXIST) => {},
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            at = openat(&at, name, STEP | OFlags::DIRECTORY, Mode::empty())?.into();
+        }
+        Ok(at)
+    }
+
+    /// Writes the new file `name`, then removes those `gone` picks.
+    pub(super) fn write(
+        images: &Path,
+        owner: &str,
+        name: &str,
+        bytes: &[u8],
+        gone: impl FnOnce(Vec<String>) -> Vec<String>,
+    ) -> io::Result<()> {
+        let folder = open(images, owner, true)?;
+        let new = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
+        let mut file = File::from(openat(&folder, name, new, Mode::RUSR | Mode::WUSR)?);
+        file.write_all(bytes)?;
+        let names = Dir::read_from(&folder)?
+            .filter_map(|entry| Some(entry.ok()?.file_name().to_str().ok()?.to_owned()))
+            .collect();
+        for name in gone(names) {
+            // Another copy of the app may have done it already.
+            let _ = unlinkat(&folder, name, AtFlags::empty());
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "acp", feature = "chat", test))]
+    pub(super) fn read(images: &Path, owner: &str, name: &std::ffi::OsStr) -> io::Result<File> {
+        let folder = open(images, owner, false)?;
+        // A pipe put there would hold the open until someone writes to it.
+        Ok(openat(&folder, name, STEP | OFlags::NONBLOCK, Mode::empty())?.into())
     }
 }
 
-/// The picture at `path`, if it is one of the mod `owner`'s. The mod names
-/// it and may have a program that writes there, so no link is followed on the
-/// way, and only a PNG is read.
+/// No page is worked there yet, so there are no pictures.
+#[cfg(not(unix))]
+mod dir {
+    use std::{fs::File, io, path::Path};
+
+    pub(super) fn write(
+        _: &Path,
+        _: &str,
+        _: &str,
+        _: &[u8],
+        _: impl FnOnce(Vec<String>) -> Vec<String>,
+    ) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    #[cfg(any(feature = "acp", feature = "chat", test))]
+    pub(super) fn read(_: &Path, _: &str, _: &std::ffi::OsStr) -> io::Result<File> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// The picture at `path`, if it is one of the mod `owner`'s, which
+/// names it: only a PNG is read.
 #[cfg(any(feature = "acp", feature = "chat", test))]
 pub(crate) fn read(images: &Path, owner: &str, path: &str) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
@@ -95,7 +167,7 @@ pub(crate) fn read(images: &Path, owner: &str, path: &str) -> Result<Vec<u8>, St
         .filter(|_| path.parent() == Some(&folder(images, owner)))
         .ok_or("`picture` is not one `app:page` took for this mod")?;
     let gone = |error: io::Error| format!("the picture cannot be read: {error}");
-    let file = open(images, owner, name).map_err(gone)?;
+    let file = dir::read(images, owner, name).map_err(gone)?;
     if !file.metadata().map_err(gone)?.is_file() {
         return Err("`picture` is not a file".to_owned());
     }
@@ -111,34 +183,10 @@ pub(crate) fn read(images: &Path, owner: &str, path: &str) -> Result<Vec<u8>, St
     Ok(png)
 }
 
-/// Opens the file `name` of the mod `owner`, each folder from the one before.
-#[cfg(all(unix, any(feature = "acp", feature = "chat", test)))]
-fn open(images: &Path, owner: &str, name: &std::ffi::OsStr) -> io::Result<fs::File> {
-    use rustix::fs::{Mode, OFlags, openat};
-    let folder = folder(images, owner);
-    let owner = folder.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    let step = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-    let pages = openat(
-        fs::File::open(images)?,
-        "pages",
-        step | OFlags::DIRECTORY,
-        Mode::empty(),
-    )?;
-    let own = openat(pages, owner, step | OFlags::DIRECTORY, Mode::empty())?;
-    // A pipe put there would hold the open until someone writes to it.
-    Ok(openat(own, name, step | OFlags::NONBLOCK, Mode::empty())?.into())
-}
-
-/// No page is worked there yet, so there is no picture to read.
-#[cfg(all(not(unix), any(feature = "acp", feature = "chat", test)))]
-fn open(_: &Path, _: &str, _: &std::ffi::OsStr) -> io::Result<fs::File> {
-    Err(io::ErrorKind::Unsupported.into())
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use {super::*, std::fs};
 
     #[cfg(unix)]
     #[test]
@@ -167,6 +215,46 @@ mod tests {
         assert!(read("linked", &images.join("pages/linked/other.png")).is_err());
     }
 
+    /// A link in place of a folder has nothing written, or removed, past it.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_kept_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let (images, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let old = home.path().join("0000000000001-1-1.png");
+        fs::write(&old, "theirs").unwrap();
+        fs::create_dir(images.path().join("pages")).unwrap();
+        symlink(home.path(), images.path().join("pages/browser")).unwrap();
+        assert!(keep(images.path(), "browser", PNG).is_err());
+        fs::remove_dir_all(images.path().join("pages")).unwrap();
+        symlink(home.path(), images.path().join("pages")).unwrap();
+        assert!(keep(images.path(), "browser", PNG).is_err());
+        assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
+        assert!(old.exists());
+        for owner in ["..", "a/b", "/", ""] {
+            assert!(keep(home.path(), owner, PNG).is_err(), "{owner}");
+        }
+    }
+
+    #[test]
+    fn only_old_pictures_go() {
+        let day = AGE.as_millis();
+        let now = Duration::from_millis(1_800_000_000_000);
+        let named = |at: u128| format!("{at:013}-7-1.png");
+        let (old, new) = (
+            named(now.as_millis() - day - 1),
+            named(now.as_millis() - day),
+        );
+        let names = vec![
+            old.clone(),
+            new,
+            "authorized_keys".into(),
+            "1-notes.png".into(),
+        ];
+        assert_eq!(gone(names, now), [old]);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn the_oldest_go() {
         let images = tempfile::tempdir().unwrap();
