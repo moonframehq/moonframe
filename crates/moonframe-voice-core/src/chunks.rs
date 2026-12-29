@@ -1,6 +1,9 @@
 //! Avoid rescanning a whole reply while Moonkit is gathering a short paragraph.
 
-use moonkit_voice::{GATHER, LONGEST};
+use {
+    crate::tts::MAX_TEXT,
+    moonkit_voice::{GATHER, LONGEST},
+};
 
 /// Stream one reply as successive snapshots, including edits to earlier text.
 #[derive(Debug, Default)]
@@ -45,7 +48,7 @@ impl SpeechChunks {
             };
         self.started |= !pieces.is_empty();
         self.latest = len;
-        pieces
+        fit_requests(pieces)
     }
 
     /// Flush all remaining text, even a partial sentence.
@@ -55,8 +58,38 @@ impl SpeechChunks {
         self.started |= !pieces.is_empty();
         self.latest = answer.chars().count();
         self.earliest = self.latest;
-        pieces
+        fit_requests(pieces)
     }
+}
+
+// Moonkit keeps links intact until formatting, so even a single spoken
+// label can exceed a request. Leave ordinary chunks and their storage alone.
+fn fit_requests(pieces: Vec<String>) -> Vec<String> {
+    if pieces.iter().all(|piece| piece.len() <= MAX_TEXT) {
+        return pieces;
+    }
+    let mut fitted = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        if piece.len() <= MAX_TEXT {
+            fitted.push(piece);
+            continue;
+        }
+        let mut rest = piece.as_str();
+        while rest.len() > MAX_TEXT {
+            let limit = rest.floor_char_boundary(MAX_TEXT);
+            let end = if rest[limit..].starts_with(char::is_whitespace) {
+                limit
+            } else {
+                rest[..limit].rfind(char::is_whitespace).unwrap_or(limit)
+            };
+            fitted.push(rest[..end].to_owned());
+            rest = rest[end..].trim_start();
+        }
+        if !rest.is_empty() {
+            fitted.push(rest.to_owned());
+        }
+    }
+    fitted
 }
 
 // Moonkit drains through blank lines. An edit can put the cursor between

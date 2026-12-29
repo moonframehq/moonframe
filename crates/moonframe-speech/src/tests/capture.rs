@@ -249,6 +249,20 @@ fn sending_now_during_the_warm_up_keeps_what_was_said() {
 }
 
 #[test]
+fn invalid_frame_lengths_do_not_advance_the_detector() {
+    let mut detector = Vad::default();
+    let quiet = vec![0.01; FRAME * (WARMUP_FRAMES - 1)];
+    assert!(steps(&mut detector, &quiet).is_empty());
+    for samples in [&quiet[..0], &quiet[..FRAME - 1], &quiet[..FRAME + 1]] {
+        assert_eq!(detector.frame(samples, 0.0), None);
+        assert_eq!(detector.floor(), None);
+    }
+    let frame = &quiet[..FRAME];
+    assert_eq!(detector.frame(frame, rms(frame)), None);
+    assert!(detector.floor().is_some_and(|floor| floor > 0.0));
+}
+
+#[test]
 fn the_first_frames_are_replayed_once_after_half_a_second() {
     let mut detector = Vad::with_pause(12);
     let mut frames = vec![0.2; FRAME * 16];

@@ -49,7 +49,7 @@ pub fn sheprd(program: &str) -> Option<PathBuf> {
     environment(None).exact(Policy::Moonframe).resolve(program)
 }
 
-/// Look only on the supplied PATH, which may exclude writable roots.
+/// Look up a bare name only on the supplied PATH, which may exclude writable roots.
 pub fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
     Environment {
         path: Some(path.to_owned()),
@@ -57,6 +57,31 @@ pub fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
     }
     .exact(Policy::Moonframe)
     .find(program)
+}
+
+/// Speech and ACP settings also allow paths like `./tool` or `bin/tool`
+/// relative to each PATH entry. Restricted provider execution uses [`find`].
+pub fn find_configured(program: &str, path: &OsStr) -> Option<PathBuf> {
+    if !program.contains(['/', '\\']) {
+        return find(program, path);
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::split_paths(path)
+            .map(|dir| dir.join(program))
+            .find(|file| moonkit_host::is_executable(file))
+    }
+    #[cfg(windows)]
+    {
+        // Keep Moonkit's extension order within each directory.
+        let program = Path::new(program);
+        let parent = program.parent()?;
+        let dirs = std::env::split_paths(path).map(|dir| dir.join(parent));
+        find(
+            program.file_name()?.to_str()?,
+            &std::env::join_paths(dirs).ok()?,
+        )
+    }
 }
 
 /// Resolve alternatives in order, including absolute and home-relative paths.
@@ -164,6 +189,43 @@ mod tests {
         assert_eq!(first([other.to_str().unwrap(), "tool"], &path), Some(other));
     }
 
+    #[test]
+    fn only_configured_commands_search_relative_to_path_entries() {
+        let root = tempfile::tempdir().unwrap();
+        let first_dir = root.path().join("one");
+        let second_dir = root.path().join("two");
+        let path = std::env::join_paths([&first_dir, &second_dir]).unwrap();
+        for dir in [&first_dir, &second_dir] {
+            std::fs::create_dir_all(dir.join("tools")).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("/bin/sh", dir.join("tools/run")).unwrap();
+            #[cfg(windows)]
+            std::fs::write(dir.join("tools/run.cmd"), "@exit /b 0").unwrap();
+        }
+        let expected = first_dir.join(if cfg!(windows) {
+            "tools/run.cmd"
+        } else {
+            "tools/run"
+        });
+        for command in ["tools/run", "./tools/run"] {
+            assert_eq!(
+                crate::program::find_configured(command, &path),
+                Some(expected.clone())
+            );
+            assert_eq!(find(command, &path), None);
+            assert_eq!(first([command], &path), None);
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            crate::program::find_configured(r"tools\run", &path),
+            Some(expected)
+        );
+        assert_eq!(
+            crate::program::find_configured("tools/missing", &path),
+            None
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn directory_precedence_comes_before_windows_extension_preference() {
@@ -196,5 +258,15 @@ mod tests {
             std::hint::black_box(first(["moonframe-missing-tool"], &expanded));
         }
         eprintln!("expand and miss: {:?}/lookup", start.elapsed() / 5000);
+
+        #[cfg(unix)]
+        {
+            let path = OsStr::new("one:two:three:/bin");
+            let start = std::time::Instant::now();
+            for _ in 0..5000 {
+                std::hint::black_box(crate::program::find_configured("./sh", path));
+            }
+            eprintln!("configured command: {:?}/lookup", start.elapsed() / 5000);
+        }
     }
 }

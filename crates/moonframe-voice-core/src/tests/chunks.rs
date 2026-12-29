@@ -262,6 +262,45 @@ fn sentence_and_run_on_limits_match_moonkit_after_replacing_the_prefix() {
 }
 
 #[test]
+fn oversized_link_labels_and_unclosed_brackets_fit_speech_requests() {
+    use crate::tts::{MAX_TEXT, SpeechAccount, SpeechProvider, request};
+
+    let account = SpeechAccount::new(SpeechProvider::OpenAI, "key");
+    let label = "read this aloud ".repeat(1200);
+    for (text, waits_for_finish) in [
+        (format!("[{label}](https://example.org).\n\nAfter."), false),
+        (format!("[{label}"), true),
+    ] {
+        let expected = moonkit_voice::SpeechChunks::default().finish(&text);
+        assert!(expected[0].len() > MAX_TEXT);
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&text);
+        assert_eq!(pieces.is_empty(), waits_for_finish);
+        pieces.extend(chunks.finish(&text));
+        assert!(pieces.iter().all(|piece| request(&account, piece).is_ok()));
+        assert_eq!(pieces.join(" "), expected.join(" "));
+        assert!(!pieces.join(" ").contains("example.org"));
+    }
+}
+
+#[test]
+fn one_long_word_splits_only_at_utf8_boundaries() {
+    use crate::tts::MAX_TEXT;
+
+    for word in ["x".repeat(MAX_TEXT), "界".repeat(MAX_TEXT)] {
+        let text = format!("[{word}](https://example.org)");
+        let pieces = SpeechChunks::default().finish(&text);
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| !piece.is_empty() && piece.len() <= MAX_TEXT)
+        );
+        assert_eq!(pieces.concat(), word);
+        assert_eq!(pieces.len() == 1, word.len() == MAX_TEXT);
+    }
+}
+
+#[test]
 #[ignore = "run optimized with --ignored --nocapture"]
 fn measure_speech_chunks() {
     use std::{hint::black_box, time::Instant};
