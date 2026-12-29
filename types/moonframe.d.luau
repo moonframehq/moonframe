@@ -6223,6 +6223,7 @@ type UseAgentChatProps = {
 	read suggestions: { any }?,
 	read start: any,
 	read chip: { read icon: string?, read label: string, read msg: any }?,
+	read pin: { read id: string?, read icon: string?, read label: string, read text: string, read by: string?, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
 	read setup: { read card: any, read waits: string? }?,
@@ -6231,6 +6232,8 @@ type UseAgentChatProps = {
 	read voice: any,
 	read no_agents: boolean?,
 	read title: string?,
+	read subtitle: string?,
+	read icon: string?,
 	read started: any,
 	read link: any,
 	read to: string?,
@@ -6703,13 +6706,16 @@ type UseChatCopyProps = {
 type UseChatEmptySuggestion = any
 type UseChatEmptyProps = {
 	read title: string?,
+	read subtitle: string?,
 	read icon: IconName?,
+	read hero: boolean?,
 	read reason: string?,
 	read suggestions: { UseChatEmptySuggestion }?,
 	read compact: boolean?,
 }
 type UseChatFilesChip = any
-type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip? }
+type UseChatFilesPin = any
+type UseChatFilesProps = { read files: { string }, read start: UseChatFilesChip?, read pin: UseChatFilesPin?, read pin_open: boolean? }
 type UseChatMachineProps = {
 	read hosts: { any }?,
 	read picked: string?,

@@ -475,16 +475,29 @@ shows once there is one, and the top bar and status line join it as a frame.
   (components/app-go).
 - An app can have a chat beside it, the shell's own: a window publishes
   `{ n = heard + 1, app = "<its mod>", key, show = "side" | "full" | false,
-  context? = { title?, text } }` on `simple/app-chat`, and hears
-  `{ heard, app, show, refused? }` on `simple/app-chat-shown`. The panel opens
-  beside the app, or over it with a **Back to …** button, and closes from its
-  ✕ too. `context` puts words in its box, marked with the app's name, as
-  **Copy scenario** would: you read them, change them and send them. The
-  window never sends a prompt or starts an agent: the panel's chat is the
-  app's own chat, or one the first message you send starts
-  (components/app-chat). `key` is the app's `props.chat_key`, which no other
-  window sees, so none can pass its words off as the app's; it changes after
-  each ask, and as another app is shown.
+  agent? = "<persona>", context? = { title?, text },
+  pin? = { id?, icon?, label, text } | false }` on `simple/app-chat`, and hears
+  `{ heard, app, show, agent, pin, refused? }` on `simple/app-chat-shown`. The
+  panel opens beside the app, or over it with a **Back to …** button, and closes
+  from its ✕ too. When the app declares named personas in `tab.props.agents`
+  (`{ { id, name, icon?, about?, brief?, starters? } }`), the panel header
+  offers a persona switcher with live status dots, an inspect popover for each
+  persona's role instructions, a session history switcher, and `+` for a new
+  session under that persona. `context` puts words in its box, marked with the
+  app's name, as **Copy scenario** would: you read them, change them and send
+  them. `pin` keeps a live, removable context pill over the box that updates in
+  place without touching what you typed (or reopening a closed panel), can be
+  clicked to inspect its full text, and goes with your next message only when
+  you send (`pin = false` clears it). The window never sends a prompt or starts
+  an agent: the panel's chat is the app's own chat, or one the first message you
+  send starts (components/app-chat). `key` is the app's `props.chat_key`, which
+  no other window sees, so none can pass its words off as the app's; it changes
+  after each ask, and as another app is shown.
+- An app with workspace tabs of its own can draw into the middle of Simple's
+  top bar by setting `topbar = "own"` in `tab.props`: `view(state, app, props)`
+  draws the strip when `props.topbar` is true (communicating with the main view
+  over a topic, like `navigation = "own"`), while Simple keeps the traffic
+  lights, back/Chats button, pin, link and chat controls on either side.
 - Simple claims `simple:` links. The link button of an app's top bar copies
   `simple://app/<id>`, and **Copy Link** in a saved UI's menu
   `simple://saved/<id>`; opened in a browser, a note or a terminal

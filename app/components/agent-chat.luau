@@ -31,6 +31,7 @@ type Props = {
 	suggestions: { any }?,
 	start: any,
 	chip: { icon: string?, label: string, msg: any }?,
+	pin: { id: string?, icon: string?, label: string, text: string, by: string?, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
 	setup: { card: any, waits: string? }?,
@@ -39,6 +40,8 @@ type Props = {
 	voice: any,
 	no_agents: boolean?,
 	title: string?,
+	subtitle: string?,
+	icon: string?,
 	started: any,
 	link: any,
 	to: string?,
@@ -60,7 +63,7 @@ type State = {
 	files: { string },
 	sent: { string },
 	-- A prompt waiting for the chat `start` makes.
-	waiting: { prompt: string, files: { string }, typed: boolean? }?,
+	waiting: { prompt: string, files: { string }, typed: boolean?, context: string? }?,
 	folds: { [string]: boolean },
 	copied: string?, -- the message copied last, by key
 	output: any,
@@ -80,6 +83,8 @@ type State = {
 	from: string?,
 	said: { string }?,
 	offer: any,
+	-- A pinned context chip dismissed locally (when `pin.msg` is not set).
+	unpinned: string?,
 	-- Long pastes still being saved, which what is sent waits for.
 	saving: number?,
 }
@@ -95,6 +100,7 @@ local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
 local chat_commands: any = use "chat-commands" {}
+local chat_context: any = use "chat-context" {}
 local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
 local chat_drops: any = use "chat-drops" {}
@@ -245,19 +251,6 @@ local function chat_warm_id(props: Props, state: State): string
 	return `warm-{chat_picks.stamp(start.settings, new_agent(props, state), start.mode or "", tostring(start.auto_accept == true), tostring(state.draft ~= ""))}`
 end
 
--- A package's words in the message box, after what is there; the user sends
--- them, or not.
-local function add_suggested(state: State, suggested: any)
-	state.draft = if state.draft == "" then suggested.text else `{state.draft}\n{suggested.text}`
-	state.said = if state.from then state.said or {} else {}
-	table.insert(state.said :: { string }, suggested.text)
-	state.borrowed = true
-	state.from = if state.from and state.from ~= suggested.by then `{state.from} and {suggested.by}` else suggested.by
-	-- One that starts with `/` is no command to complete.
-	state.open = "no-complete"
-	state.seq += 1
-end
-
 -- What stands in a new chat's way here, which another computer is not in.
 local function setup_of(props: Props, state: State): any
 	return if chat_id(props, state) == nil and host_of(props, state) == nil then props.setup else nil
@@ -280,6 +273,7 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	end
 	local sends: { any } = {}
 	local files = state.files
+	local context = chat_context.merge(props.context, chat_context.active(props.pin, state.unpinned))
 	local recalled = prompt ~= "" and (typed == true or string.sub(prompt, 1, 1) ~= "!")
 	if recalled and state.sent[#state.sent] ~= prompt then
 		table.insert(state.sent, prompt)
@@ -295,11 +289,11 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 			typed = typed,
 			chat = id,
 			files = if #files > 0 then files else nil,
-			context = props.context,
+			context = context,
 			id = "agent-chat",
 		}))
 	else
-		state.waiting = { prompt = prompt, files = files, typed = typed }
+		state.waiting = { prompt = prompt, files = files, typed = typed, context = context }
 		local start = start_of(props, state)
 		for key, value in props.start or {} do
 			start[key] = value
@@ -374,16 +368,6 @@ local function row_element(row: any, state: State, props: Props, diagrams: { any
 		return chat_mark { row = row }
 	end
 	return nil
-end
-
-local function empty_state(props: Props, service: any): any
-	return chat_empty {
-		title = props.title,
-		icon = agent_icon(props.agent),
-		reason = service and service.available == false and service.reason or nil,
-		suggestions = props.suggestions,
-		compact = props.compact,
-	}
 end
 
 -- Whether more shows than the empty field on its line: a menu, files, an
@@ -517,7 +501,8 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	end
 	local completed = chat_commands.popover(found, state.pick, completing, box)
 	local bang = chat_commands.bang(state.draft, service and service.runs and not state.borrowed)
-	local files = (props.chip or #state.files > 0) and chat_files { files = state.files, start = props.chip }
+	local pin = chat_context.active(props.pin, state.unpinned)
+	local files = (props.chip or pin or #state.files > 0) and chat_files { files = state.files, start = props.chip, pin = pin, pin_open = state.open == "pin" and pin ~= nil }
 	if compact then
 		return ui.column { gap = "small", files, completed, bang }
 	end
@@ -568,6 +553,7 @@ return component {
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = \"parent\" } sends the mod `msg` instead",
 		["start"] = "more for the `start` a first prompt sends (such as `seed`), but not for `warm`",
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
+		["pin"] = "live surface context chip over the field: { id?, icon?, label, text, by?, msg? }; inspectable on click, removable with ×, merged into context when the user sends",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
 		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
@@ -576,6 +562,8 @@ return component {
 		["voice"] = "with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
+		["subtitle"] = "optional muted line under the empty chat's heading",
+		["icon"] = "optional Lucide icon shown over the empty chat's heading",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
 		["to"] = "where its commands go (default \"provider:chat\"; \"parent\" sends them to the mod, as a demo does)",
@@ -692,6 +680,11 @@ end
 			table.insert(sends, { to = "app:pick", msg = { kind = "open", multiple = true, prompt = "Add", reply = { drop = true } } })
 		elseif type(msg) == "table" and msg.unfile then
 			state.draft = chat_drops.remove(state.files, msg.unfile, state.draft)
+		elseif type(msg) == "table" and type(msg.unpin) == "string" then
+			state.unpinned = msg.unpin
+			if state.open == "pin" then
+				state.open = ""
+			end
 		elseif type(msg) == "table" and msg.suggest and not state.saving then
 			-- Gone at once, so a second click sends nothing.
 			state.put_away = if msg.entry then `{id}/{msg.entry}` else state.put_away
@@ -709,7 +702,7 @@ end
 			-- The user's own words stay as they are.
 			local fits = suggested and (msg.add or not composing(state) and state.waiting == nil)
 			if fits then
-				add_suggested(state, suggested)
+				chat_context.add_suggested(state, suggested)
 			end
 			-- Asked for again while it is still in the box: it is there already.
 			local there = suggested and string.find(state.draft or "", suggested.text, 1, true)
@@ -833,12 +826,13 @@ end
 				local waiting = state.waiting
 				state.waiting = nil
 				if waiting then
+					local context = waiting.context or chat_context.merge(props.context, chat_context.active(props.pin, state.unpinned))
 					table.insert(sends, tell(props, {
 						prompt = waiting.prompt,
 						typed = waiting.typed,
 						chat = msg.chat,
 						files = if #waiting.files > 0 then waiting.files else nil,
-						context = props.context,
+						context = context,
 						id = "agent-chat",
 					}))
 				end
@@ -868,7 +862,7 @@ end
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
 			-- A suggestion may need all the room there is to show whole.
-			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
+			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else chat_empty { title = props.title, subtitle = props.subtitle, icon = (props.icon or agent_icon(props.agent)) :: any, hero = props.icon ~= nil or props.subtitle ~= nil, reason = service and service.available == false and service.reason or nil, suggestions = props.suggestions, compact = props.compact }
 		else
 			-- What stands in the conversation, in order: an element, or a
 			-- row to build once it is near the screen.
@@ -913,7 +907,7 @@ end
 				end
 			end
 			if state.waiting then
-				table.insert(entries, { element = chat_prompt { key = "waiting", text = state.waiting.prompt, context = props.context ~= nil } })
+				table.insert(entries, { element = chat_prompt { key = "waiting", text = state.waiting.prompt, context = state.waiting.context ~= nil } })
 			end
 			local status = chat and chat_status { chat = chat, no_agents = props.no_agents, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
 			if status then

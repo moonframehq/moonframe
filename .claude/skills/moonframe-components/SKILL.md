@@ -488,6 +488,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
+| [`chat-context`](#chat-context) | Data | Inside `agent-chat` only. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
 | [`chat-drops`](#chat-drops) | Data | Inside `agent-chat` only, or a composer of your own whose field takes dropped files (`ui.input`'s `drop`). |
@@ -2344,11 +2345,13 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `icon` | optional Lucide icon shown over the empty chat's heading |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
+| `pin` | live surface context chip over the field: { id?, icon?, label, text, by?, msg? }; inspectable on click, removable with ×, merged into context when the user sends |
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
@@ -2356,6 +2359,7 @@ activity_timeline {
 | `setup` | { card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
+| `subtitle` | optional muted line under the empty chat's heading |
 | `suggested` | what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends |
 | `suggestions` | chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = "parent" } sends the mod `msg` instead |
 | `title` | the empty chat's heading (default "Ask the agent") |
@@ -2656,6 +2660,18 @@ local chat_commands = use "chat-commands"
 chat_commands { shows = true }
 ```
 
+#### `chat-context`
+
+**Chat Context.** Functions that combine pinned surface context chips and suggested messages for `agent-chat`; draws nothing.
+
+**When:** Inside `agent-chat` only.
+
+```lua
+local chat_context = use "chat-context"
+
+chat_context { shows = true }
+```
+
 #### `chat-controls`
 
 **Chat Controls.** What an agent's chat runs with: dropdowns for its mode, model, effort and other settings, and a button for whether it asks before acting. Works on a running chat and on one not started yet.
@@ -2735,15 +2751,17 @@ chat_earlier { shows = true }
 
 #### `chat-empty`
 
-**Chat Empty.** An agent chat before its first prompt: its title, why none can start, and prompts to pick; centered, or just over the field when `compact`.
+**Chat Empty.** An agent chat before its first prompt: its title, optional subtitle, why none can start, and prompts to pick; centered, or just over the field when `compact`.
 
 **When:** `agent-chat` draws it; use it over a composer of your own.
 
 | Prop | Meaning |
 | --- | --- |
 | `compact` | at the bottom left, for a small window |
-| `icon` | over the heading, unless `compact` |
+| `hero` | show `icon` over the heading even in `compact` mode |
+| `icon` | over the heading, unless `compact` without `hero` |
 | `reason` | why no chat can start |
+| `subtitle` | optional muted line under the heading, such as a persona's role |
 | `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead |
 | `title` | the heading (default "Ask the agent"); "" for none |
 
@@ -2757,19 +2775,23 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 
 #### `chat-files`
 
-**Chat Files.** The files attached to a message being written, as chips with an × each, after the one a new chat starts from.
+**Chat Files.** The files and pinned context chips attached to a message being written, with an × each, after the one a new chat starts from.
 
 **When:** Over a chat's box; `agent-chat` draws it already. Its messages go to the module that draws it.
 
 | Prop | Meaning |
 | --- | --- |
 | `files` | their paths; the × of the one at `index` sends `{ unfile = index }` |
+| `pin` | live surface context chip, { id?, icon?, label, text, by?, msg? }; clicking opens an inspect popover, × removes it |
+| `pin_open` | true while the pinned context popover is open |
 | `start` | one more chip before them, { icon?, label, msg }; its × sends `msg` to the parent of the module that draws it |
+
+**Styles:** `.agent-chat-pin` `.chat-pin-popover`
 
 ```lua
 local chat_files = use "chat-files"
 
-chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" } }
+chat_files { files = { "/tmp/route.gpx", "/tmp/photo.png" }, pin = { by = "Studio", icon = "film", id = "cut-5", label = "Cut 05 · 0:44:07", text = "Film: JD · Film\nCut: Cut 05\nTimecode: 0:44:07" } }
 ```
 
 #### `chat-machine`

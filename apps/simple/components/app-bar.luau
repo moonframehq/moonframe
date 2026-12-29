@@ -40,6 +40,25 @@ return component {
 
 	build = function(props: Props)
 		local found = props.app
+		local middle: any
+		if found.topbar and type(found.id) == "string" then
+			middle = ui.row {
+				class = "app-bar-slot",
+				grow = true,
+				height = 40,
+				align = "center",
+				gap = "none",
+				style = { clip = true },
+				ui.mount { found.id, id = "topbar", props = { topbar = true, app = found.id, title = found.title } },
+			}
+		else
+			middle = ui.row {
+				grow = true,
+				align = "center",
+				justify = "center",
+				ui.text { found.title, size = "small", tone = "muted", truncate = true },
+			}
+		end
 		return ui.row {
 			class = "simple-bar",
 			drag = true,
@@ -49,9 +68,7 @@ return component {
 			props.lights or false,
 			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
 			props.chats_button and not (props.back and props.back.title) and ui.button { "Chats", icon = "arrow-left", small = true, variant = "ghost", tooltip = "Back to the chats", msg = { activity = false } },
-			ui.spacer(),
-			ui.text { found.title, size = "small", tone = "muted", truncate = true },
-			ui.spacer(),
+			middle,
 			props.accounts and account_asks { accounts = props.accounts, chats = props.chats or {}, live = props.live or {} },
 			app_pin { mod = found.id, on = found.kept },
 			copy_link { kind = "app", target = found.id },
