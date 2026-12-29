@@ -20,6 +20,7 @@ const NONE: Grants = Grants {
     brief: false,
     start_chats: false,
     keep_chats: false,
+    pages: false,
 };
 const READS: Grants = Grants {
     read_chats: true,
@@ -290,6 +291,7 @@ fn a_plugin_s_provider_reaches_its_own_views_and_no_chat() {
 const MAY: Grants = Grants {
     start_chats: true,
     keep_chats: true,
+    pages: false,
     ..NONE
 };
 

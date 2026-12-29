@@ -10287,7 +10287,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -10298,7 +10298,7 @@ dependencies = [
 [[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
@@ -10307,7 +10307,7 @@ dependencies = [
 [[package]]
 name = "moonkit-page"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "serde",
  "serde_json",
@@ -10318,7 +10318,7 @@ dependencies = [
 [[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -10330,7 +10330,7 @@ dependencies = [
 [[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "serde",
 ]

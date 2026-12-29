@@ -63,6 +63,7 @@ fn page_on(platform: Platform, keys: Vec<Data>) -> (tempfile::TempDir, Workspace
     let (dir, mut ws) = simple(&[]);
     ws.set_window(WindowState {
         platform,
+        size: Some((680, 480)),
         ..WindowState::default()
     });
     show(&mut ws, keys);
@@ -123,15 +124,6 @@ fn click(ws: &mut Workspace, label: &str) {
     ws.dispatch(&owner, &action);
 }
 
-/// No agent logs in to a host with a key of its own there yet.
-#[test]
-fn windows_has_the_signing_card_alone() {
-    let (_dir, ws) = page_on(Platform::Windows, vec![]);
-    let shown = lines(&ws);
-    assert!(shown.contains("Set up signing"), "{shown}");
-    assert!(!shown.contains("No key yet"), "{shown}");
-}
-
 #[test]
 fn before_any_key_each_card_says_what_makes_one() {
     let (_dir, mut ws) = page(vec![]);
@@ -144,6 +136,14 @@ fn before_any_key_each_card_says_what_makes_one() {
     let shown = lines(&ws);
     assert!(shown.contains("can't be read: locked") && shown.contains("Try again"));
     assert!(!shown.contains("No key yet") && !shown.contains("Commit signing"));
+}
+
+#[test]
+fn windows_omits_the_empty_ssh_card_but_keeps_signing_setup() {
+    let (_dir, ws) = page_on(Platform::Windows, vec![]);
+    let shown = lines(&ws);
+    assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
+    assert!(shown.contains("Set up signing"));
 }
 
 #[test]
