@@ -47,7 +47,10 @@ pub(super) fn answer(msg: &Data) -> Result<ToolAnswer, Error> {
     };
     let picture = match fields.get("picture") {
         None | Some(Data::Nil) => None,
-        Some(Data::String(picture)) if told.is_ok() => Some(picture.clone()),
+        // One beside a text that was too long goes with it.
+        Some(Data::String(picture)) if fields.contains_key("text") => {
+            told.is_ok().then(|| picture.clone())
+        },
         Some(_) => return Err(shape()),
     };
     Ok(ToolAnswer {
@@ -124,6 +127,13 @@ mod tests {
         };
         assert_eq!(seen("text").unwrap().picture.as_deref(), Some("/p.png"));
         assert!(seen("error").is_err());
+        let long = answer(&Data::map([
+            ("call", "c1".into()),
+            ("text", "a".repeat(MAX_ANSWER + 1).into()),
+            ("picture", "/p.png".into()),
+        ]))
+        .unwrap();
+        assert!(long.told.is_err() && long.picture.is_none());
         assert!(answer(&Data::map([("text", "x".into())])).is_err());
     }
 

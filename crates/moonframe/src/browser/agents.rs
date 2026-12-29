@@ -6,7 +6,11 @@ use {
     super::Browsers,
     futures::future::LocalBoxFuture,
     moonframe_core::{Data, PageAct},
-    std::collections::{BTreeMap, HashMap},
+    std::{
+        cell::Cell,
+        collections::{BTreeMap, HashMap},
+        rc::Rc,
+    },
 };
 
 /// What came of it, as the mod hears it.
@@ -36,11 +40,13 @@ pub(super) struct Agents(HashMap<String, Side>);
 impl Agents {
     /// Lets go of what closed pages leave, but that they are paused.
     fn trim(&mut self, open: impl Fn(&str) -> bool) {
+        // One with an answer still to come would forget it was paused since.
+        let waits = |side: &Side| Rc::strong_count(&side.pauses) > 1;
         self.0
-            .retain(|key, side| side.paused.is_some() || open(key));
+            .retain(|key, side| side.paused.is_some() || waits(side) || open(key));
         let mut closed = Vec::new();
         for (key, side) in &mut self.0 {
-            if !open(key) {
+            if !open(key) && !waits(side) {
                 #[cfg(all(feature = "browser", target_os = "macos"))]
                 {
                     side.reader = moonkit_page::Reader::default();
@@ -60,14 +66,14 @@ struct Side {
     /// Since when, while it is.
     paused: Option<std::time::Instant>,
     /// How often it was paused: an answer asked for before does not count.
-    pauses: u64,
+    pauses: Rc<Cell<u64>>,
     #[cfg(all(feature = "browser", target_os = "macos"))]
     reader: moonkit_page::Reader,
 }
 
 impl Browsers {
     /// Does `act` in the browser `id` of the mod `owner`. The answer comes
-    /// later; [`Self::still`] says whether it may still be passed on.
+    /// later; [`Self::asked`] says whether it may still be passed on.
     pub(crate) fn work(&mut self, owner: &str, id: &str, act: PageAct) -> Answer {
         let key = format!("{owner}/{id}");
         let refuse = |why: &str| -> Answer { Box::pin(std::future::ready(Err(why.to_owned()))) };
@@ -78,7 +84,9 @@ impl Browsers {
         (self.agents).trim(|key| self.pages.contains_key(key));
         let side = self.agents.0.entry(key).or_default();
         if let PageAct::Pause(paused) = act {
-            side.pauses += u64::from(paused && side.paused.is_none());
+            if paused && side.paused.is_none() {
+                side.pauses.set(side.pauses.get() + 1);
+            }
             side.paused = paused.then(|| side.paused.unwrap_or_else(std::time::Instant::now));
             let heard = BTreeMap::from([("paused".to_owned(), paused.into())]);
             return Box::pin(std::future::ready(Ok(Told::Heard(heard))));
@@ -95,15 +103,27 @@ impl Browsers {
         }
     }
 
-    /// How often the page was paused: to give [`Self::still`].
-    pub(crate) fn pauses(&self, owner: &str, id: &str) -> u64 {
+    /// Kept with the answer [`Self::work`] just gave, to know of a pause since.
+    pub(crate) fn asked(&self, owner: &str, id: &str) -> Asked {
         let side = self.agents.0.get(&format!("{owner}/{id}"));
-        side.map_or(0, |side| side.pauses)
+        let pauses = side.map(|side| side.pauses.clone()).unwrap_or_default();
+        Asked {
+            at: pauses.get(),
+            pauses,
+        }
     }
+}
 
-    /// An error when the person paused the page since `pauses`.
-    pub(crate) fn still(&self, owner: &str, id: &str, pauses: u64) -> Result<(), String> {
-        if self.pauses(owner, id) == pauses {
+/// What was asked of a page, and how often it was paused before.
+pub(crate) struct Asked {
+    pauses: Rc<Cell<u64>>,
+    at: u64,
+}
+
+impl Asked {
+    /// An error when the person paused the page since.
+    pub(crate) fn still(&self) -> Result<(), String> {
+        if self.pauses.get() == self.at {
             Ok(())
         } else {
             Err(PAUSED.to_owned())
@@ -230,18 +250,19 @@ mod tests {
         let mut page = element("a", Some("https://a.test/"));
         page.profile = Some("agent".to_owned());
         browsers.open("docs", &page).unwrap();
-        let asked = browsers.pauses("docs", "a");
+        assert!(now(browsers.work("docs", "a", PageAct::Pause(false))).is_ok());
+        let asked = browsers.asked("docs", "a");
         assert!(now(browsers.work("docs", "a", PageAct::Pause(true))).is_ok());
         // What was asked before is not passed on, nor once it goes on.
-        assert!(browsers.still("docs", "a", asked).is_err());
+        assert!(asked.still().is_err());
         let refused = now(browsers.work("docs", "a", PageAct::Read))
             .err()
             .unwrap();
         assert!(refused.contains("paused"), "{refused}");
         assert!(now(browsers.work("docs", "a", PageAct::Pause(false))).is_ok());
-        assert!(browsers.still("docs", "a", asked).is_err());
-        let asked = browsers.pauses("docs", "a");
-        assert!(browsers.still("docs", "a", asked).is_ok());
+        assert!(asked.still().is_err());
+        let asked = browsers.asked("docs", "a");
+        assert!(asked.still().is_ok());
     }
 
     #[test]
@@ -258,6 +279,22 @@ mod tests {
         assert!(agents.0.contains_key("docs/open"));
         assert!(!agents.0.contains_key("docs/closed"));
         assert!(!agents.0.contains_key("docs/000"));
+    }
+
+    #[test]
+    fn a_closed_page_is_not_forgotten_before_its_answers() {
+        let mut browsers = Browsers::new(Arc::new(|| {}));
+        let side = browsers.agents.0.entry("docs/a".to_owned()).or_default();
+        side.pauses.set(1);
+        let asked = browsers.asked("docs", "a");
+        browsers.agents.trim(|_| false);
+        // Open again, it is the same one that pauses.
+        let side = browsers.agents.0.entry("docs/a".to_owned()).or_default();
+        side.pauses.set(2);
+        assert!(asked.still().is_err());
+        drop(asked);
+        browsers.agents.trim(|_| false);
+        assert!(browsers.agents.0.is_empty());
     }
 
     /// Without a profile it is the person's own page.

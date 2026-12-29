@@ -15,19 +15,27 @@ impl MoonframeApp {
         request: PageRequest,
         cx: &mut Context<Self>,
     ) {
-        if let Err(problem) = self.workspace.may_work_pages(from) {
-            let problem = Error::new(format!("`app:page`: {problem}"));
-            self.workspace.refuse(from, problem);
-            return;
-        }
+        let owner = match self.workspace.may_work_pages(from) {
+            Ok(owner) => owner,
+            Err(problem) => {
+                // An agent may wait for what the mod hears.
+                match request.answer(Err(problem.clone())) {
+                    Some(answer) => self.deliver(from, answer, cx),
+                    None => {
+                        let problem = Error::new(format!("`app:page`: {problem}"));
+                        self.workspace.refuse(from, problem);
+                    },
+                }
+                return;
+            },
+        };
         let working = (self.browsers).work(from, &request.browser, request.act.clone());
-        let pauses = self.browsers.pauses(from, &request.browser);
+        let asked = self.browsers.asked(from, &request.browser);
         let from = from.to_owned();
         cx.spawn(async move |this, cx| {
             let told = match working.await {
                 Ok(Told::Heard(heard)) => Ok(heard),
                 Ok(Told::Picture(png)) => {
-                    let owner = from.clone();
                     cx.background_spawn(async move {
                         page_pictures::keep(&paths::images(), &owner, &png)
                             .map(|path| {
@@ -41,8 +49,7 @@ impl MoonframeApp {
                 Err(problem) => Err(problem),
             };
             let _ = this.update(cx, |app, cx| {
-                let still = app.browsers.still(&from, &request.browser, pauses);
-                if let Some(answer) = request.answer(still.and(told)) {
+                if let Some(answer) = request.answer(asked.still().and(told)) {
                     app.deliver(&from, answer, cx);
                 }
             });

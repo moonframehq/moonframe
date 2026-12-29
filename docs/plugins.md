@@ -581,6 +581,9 @@ return state, { { to = "app:page", msg = {
 - `pause` stops the agent for the user. While a page is paused, every other act is
   refused, and what was asked before is not heard.
 - What a page says is its own. Give it to the agent as data, as `read` words it.
+- A copy of your mod that a panel shows has pages of its own, and works them if all
+  that draw it may. An agent's call comes to the mod itself, so put a page it works
+  where the app draws the mod.
 
 `PageMsg` in the types lists all of it.
 

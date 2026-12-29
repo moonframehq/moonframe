@@ -3,9 +3,9 @@
 //! user's folder, where agents write windows of their own.
 
 use {
-    super::Workspace,
+    super::{Slot, Workspace},
     crate::{
-        AgentTool, Data, Grants, MAX_BRIEF,
+        AgentTool, Data, Grants, InstanceOf, MAX_BRIEF,
         module::{
             Module,
             agent_tools::{MAX_TOOLS, MAX_WORDS},
@@ -13,6 +13,9 @@ use {
     },
     std::path::Path,
 };
+
+/// How far up what draws a copy is looked.
+const MAX_OWNERS: usize = 64;
 
 /// The tools of one mod.
 #[derive(Clone, Debug, PartialEq)]
@@ -118,9 +121,23 @@ impl Workspace {
             .collect()
     }
 
-    /// Whether the mod `name` may work the pages it shows (`app:page`).
-    pub fn may_work_pages(&self, name: &str) -> Result<(), String> {
-        self.speaks(name, |grants| grants.pages, "pages.control")
+    /// Whether the module `key` may work the pages it shows (`app:page`), and
+    /// the mod it is, or is of. All that draw it must be allowed too, so none
+    /// borrows another's leave through a copy it mounts.
+    pub fn may_work_pages(&self, key: &str) -> Result<String, String> {
+        let mut of = None;
+        let mut at = key;
+        for _ in 0..MAX_OWNERS {
+            self.leave(at, self.slot(at), |grants| grants.pages, "pages.control")?;
+            let Some(mounted) = self.instances.get(at) else {
+                return Ok(of.unwrap_or(at).to_owned());
+            };
+            if let InstanceOf::Mod(name) = &mounted.of {
+                of.get_or_insert(name.as_str());
+            }
+            at = &mounted.owner;
+        }
+        Err("it is drawn too deep".to_owned())
     }
 
     fn may_brief(&self, name: &str) -> Result<(), String> {
@@ -165,10 +182,20 @@ impl Workspace {
         permission: &str,
     ) -> Result<(), String> {
         // A copy of a mod runs with what mounted it says.
-        let source = self
-            .mods
-            .get(name)
-            .and_then(|slot| slot.source())
+        self.leave(name, self.mods.get(name), granted, permission)
+    }
+
+    /// Whether the user allowed the package `slot` is from what `granted`
+    /// says, or the app ships it.
+    fn leave(
+        &self,
+        name: &str,
+        slot: Option<&Slot>,
+        granted: fn(&Grants) -> bool,
+        permission: &str,
+    ) -> Result<(), String> {
+        let source = slot
+            .and_then(Slot::source)
             .ok_or_else(|| format!("no mod named `{name}`"))?;
         match self.roots.plugin(source) {
             Some(plugin) if granted(&plugin.grants) => Ok(()),

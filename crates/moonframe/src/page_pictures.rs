@@ -22,7 +22,6 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Where the pictures of the mod `owner` are, whose name is a folder's.
 fn folder(images: &Path, owner: &str) -> PathBuf {
-    let owner = owner.split('#').next().unwrap_or(owner);
     images.join("pages").join(owner)
 }
 
@@ -147,7 +146,7 @@ mod tests {
         use std::os::unix::fs::symlink;
         let images = tempfile::tempdir().unwrap();
         let images = images.path();
-        let own = keep(images, "browser#2", PNG).unwrap();
+        let own = keep(images, "browser", PNG).unwrap();
         let read = |owner: &str, path: &Path| read(images, owner, path.to_str().unwrap());
         assert_eq!(read("browser", &own).unwrap(), PNG);
         assert!(read("other", &own).is_err());
