@@ -260,6 +260,14 @@ whose agent is signed out offers the same sign-in over its message box.
   file you pick, open it in its own app. It is live, and changes no file. What is
   in your folders is for you alone: the agent and the windows it writes can't
   see it (`providers/folders`), unless you let the agent look for itself.
+- Ask "what's taking the most space on this computer?" and the window is a map
+  of your disk (`disk-window`): a box for each folder and file, as large as the
+  room it takes, in the color of the folder it is in, under a bar of the whole
+  disk. Click a box, then again to go into it, or switch to a list.
+  What could be freed, such as build output and caches, is pointed out; nothing
+  is deleted. It is Cabinet's Storage Map, measured by Tobi Lütke's
+  [disktree](https://github.com/tobi/disktree), and as with your folders, the
+  agent and the windows it writes can't see it (`providers/diskmap`).
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
   (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
@@ -375,15 +383,15 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has five pages: how a
-  new chat opens from other apps (macOS), the environment of its terminals and
+  Ctrl-, on Linux and Windows) has six pages: how a
+  new chat opens from other apps (macOS), what shows on the left ([the navigation](#the-navigation)), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command. X takes an app of your own: its row says how to
   make one, and signs in with its client ID, for all X lets an app do.
-  The first three and what Add shows are Simple's own (`mods/settings-general`,
+  The first four and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
   `mods/settings-environment`, `mods/settings-chats`,
   `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
@@ -396,9 +404,12 @@ whose agent is signed out offers the same sign-in over its message box.
 ## Accounts
 
 Settings, under Connections, signs in to services, for now Fastmail (an API
-token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
-API key). A chat can then show your inbox or your pull requests, or a window
-can ask Claude.
+token), GitHub (a classic token with `repo` and `read:org`), Linear (a personal
+key) and Anthropic (an API key). A chat can then show your inbox or your pull
+requests, or a window can ask Claude. The
+[Linear plugin](../../examples/plugins/linear) shows your issues as a list or a
+board in the activity bar; you allow it once, and what you click in it is then
+changed without another question. Any chat that changes Linear still asks.
 
 - The `accounts` provider keeps the tokens in the Keychain (in a
   build of your own, a private file) and makes the
@@ -482,6 +493,25 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 What is kept, and what you took off, is the same in every window of Simple.
 
+## The navigation
+
+The activity bar is one way to have the left of the window. **Settings,
+Interface** picks which shows, for every window:
+
+| Navigation | What shows on the left |
+| --- | --- |
+| Icons | the activity bar, once there is an app |
+| None | nothing; an app then has a **Chats** button back |
+| a plugin's | what the plugin draws ([A navigation](#a-navigation)) |
+
+A chat's agent can pick another for its own chat, or draw one, with
+`navigation` in its window's `tab.props`. It shows only while that chat, or the
+app it is, does. The compass at the top left, or **View, Switch to My Usual
+Navigation and Back**, goes back to yours there, and stays so. An agent can make
+one yours everywhere only by asking you first (`set_navigation`). One that is no
+longer there, or whose file does not load at launch, gives way to the icons; one
+that breaks while it shows keeps its last view, with the error over it.
+
 ## Plugins
 
 A package can add to Simple in these places, without changing it. A mod names
@@ -491,6 +521,7 @@ its own with `region`:
 | --- | --- |
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
 | `sidebar` | on the left, 240 wide |
+| `navigation` | all of the left, in place of the activity bar, once picked in Settings |
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
 | `home` | at the top of Home, unless a saved UI is your Home |
@@ -518,6 +549,9 @@ its own with `region`:
   [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
+- A plugin you turn on can open where it is, Home for Crew, with a note that
+  says so and leads back to your chat (components/plugin-show). After that only
+  your click in it can ([Plugins](../../docs/plugins.md#showing-itself)).
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 - An agent can write one. A chat's own agent knows how; Claude Code, Codex and
@@ -613,8 +647,36 @@ To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
 `{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
 deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
-on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
-can ask: only the shell starts, prompts or deletes chats.
+on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
+`folder = <path>` the new chat is to work in that git worktree, one of those in
+`app.projects`; its name shows over the box, and no agent starts before the user
+sends. `{ n = heard + 1, worktree = <repository> }` has Simple ask the user for a
+new worktree's branch. While a new chat has a folder, `simple/chats` says which in
+`folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
+or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
+
+### A navigation
+
+A mod with `region = "navigation"` is one more choice in **Settings,
+Interface**. Its `tab` names it: `title`, and in `props` `about` (a line under
+it, which agents read too) and `width` (48 to 400, 240 unless set). While it
+shows, its `view(state, app, props)` gets in `props`:
+
+| | |
+| --- | --- |
+| `apps`, `recent` | the apps kept, and those just made: `{ id, title, icon, kept, dot }` |
+| `app` | the `id` of the app shown, if one is |
+| `chat` | the `id` of the chat shown, if one is |
+| `heard` | the `n` of the last ask on `simple/open` |
+
+The chats are in `app.chat.chats`, as for a sidebar. It asks as a sidebar does:
+on `simple/open`, `{ n = heard + 1, chat, window }`, `new = true`, `home = true`
+or `earlier = true` (Earlier Chats), and on `simple/go`, `{ app = <id> }` or
+`{ chats = true }`, from an app back to the chats. The top bar, its buttons and
+Settings stay Simple's, so there is always a way out.
+
+[Chat List](../../examples/plugins/chat-list) is one, to turn on in **Plugins…** or
+to start your own from.
 
 ## Keys
 

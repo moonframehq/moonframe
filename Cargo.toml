@@ -145,6 +145,8 @@ dispatch2 = { default-features = false, features = ["block2", "objc2", "std"], v
 # Headless filesystem scanner and squarified treemap layout (moonframe-diskmap).
 disktree-core    = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
 disktree-scanner = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
+# Signs in to hosts with the agents' SSH key, inside the app (moonframe-env).
+ed25519-dalek = { default-features = false, features = ["std", "zeroize"], version = "2.2" }
 # Speech to text (Parakeet) and text to speech (Supertonic) on this computer's
 # processor, with no key and no service (moonframe-speech's `talk`).
 speech-engine = { git = "https://github.com/badlogic/pi-roam-voice", rev = "3f6ba0f8657dcfe75f9c5135968b4db49070acfe" }
@@ -251,7 +253,8 @@ moonframe-torrent     = { path = "crates/moonframe-torrent" }
 moonframe-transcripts = { path = "crates/moonframe-transcripts" }
 moonframe-usage       = { path = "crates/moonframe-usage" }
 moonframe-voice-core  = { path = "crates/moonframe-voice-core" }
-# The interface index a Riptide search is bound to (moonframe-torrent).
+# The interface index a Riptide search is bound to (moonframe-torrent), and
+# which program connected to a socket (moonframe-env).
 nix                        = { default-features = false, features = ["net"], version = "0.31" }
 notify                     = "9"
 objc2                      = "0.6"

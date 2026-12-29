@@ -18,6 +18,7 @@ local MENUS: { { title: string, items: { any } } } = {
 		{ label = "Agents", msg = { activity = "agents" } },
 		{ label = "Schedules", msg = { activity = "schedules" } },
 		{ label = "Show Only the Chat", msg = "alone", shortcut = "secondary-\\", checked = { alone = true } },
+		{ label = "Switch to My Usual Navigation and Back", msg = "usual-navigation" },
 	} },
 	{ title = "Window", items = {
 		{ label = "Minimize", command = "minimize", shortcut = "secondary-m" },
@@ -51,6 +52,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "set_effort", about = "Change how hard a chat's model thinks.", msg = "set-effort", value = "a chat's `id`, a space, and a choice's `id` in `effort.choices`", asks = true },
 	{ name = "keep_app", about = "Keep a window as an app in the activity bar, on the left of the app's window.", msg = "keep-app", value = "a chat's `window` in `chats`, such as window-3, or an app's `id` in `apps`", asks = true },
 	{ name = "remove_app", about = "Take an app off the activity bar. Its files stay.", msg = "remove-app", value = "an app's `id` in `apps`", asks = true },
+	{ name = "set_navigation", about = "Make a navigation the user's own everywhere: what shows on the left in every chat. For this chat alone, set `navigation` in its window's `props` instead.", msg = "set-navigation", value = "an `id` in `navigation.styles`, or a chat's `window` that draws its own, such as window-3", asks = true },
 	{ name = "show_tools", about = "Open the panel of the user's MCP servers under the message box, to sign in or turn one on or off for the chat shown, or, on Home, the page of Settings that lists them. Not for a chat on another computer, which has its own.", msg = "show-tools" },
 	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL. Not one with `user_adds_in_settings`: tell them to add it in Settings, Connections", asks = true },
 }

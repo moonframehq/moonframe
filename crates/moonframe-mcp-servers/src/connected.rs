@@ -4,12 +4,12 @@
 
 use {
     crate::{
-        edit, own,
+        edit, look, own,
         sign_in::SignIns,
         state::{Known, Tools},
         view,
     },
-    herdr_mcp::gateway::{Auth, Config},
+    herdr_mcp::gateway::{Auth, Config, PRESETS},
     moonframe_connections::{Act, Connection, Fact, Service, State},
     moonframe_providers::Handle,
     serde_json::Value,
@@ -137,19 +137,29 @@ fn connection(server: &Value) -> Connection {
     if let Some(tools) = server["tools"].as_u64() {
         facts.push(Fact::new("Tools", tools.to_string()));
     }
-    Connection {
-        icon: if http {
+    let look = look::look(text("preset"));
+    let icon = look.map_or(
+        if http {
             "globe"
         } else {
             "terminal"
-        }
-        .to_owned(),
+        },
+        |look| look.icon,
+    );
+    // Added as its preset is. One the user named, or a second, keeps its own.
+    let preset = PRESETS
+        .iter()
+        .find(|preset| preset.id == text("preset") && preset.id == text("name"));
+    let title = preset.map_or(text("name"), |preset| preset.name);
+    Connection {
+        icon: icon.to_owned(),
+        color: look.map(|look| look.color.to_owned()),
         on: Some(server["enabled"] == true),
         // A key is typed on the app's own page.
         form: text("auth") != "oauth",
         everyone: true,
         state,
         facts,
-        ..Connection::new(text("name"), SERVICE, text("name"))
+        ..Connection::new(text("name"), SERVICE, title)
     }
 }

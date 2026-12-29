@@ -191,6 +191,9 @@ pub(crate) struct Accounts {
     taken: BTreeMap<(String, String), u64>,
     serial: u64,
     signers: Mods,
+    /// Our own apps, as the shell mounts them (`linear#shown`): each uses the
+    /// accounts as its mod, and may make a change on the user's click.
+    apps: Vec<String>,
     /// The same mods, by name, to tell what a change would send.
     shells: Vec<String>,
     untold: bool,
@@ -226,6 +229,7 @@ impl Accounts {
             taken: BTreeMap::new(),
             serial: 0,
             signers: Mods::default(),
+            apps: Vec::new(),
             shells: Vec::new(),
             untold: false,
             sender,
@@ -315,20 +319,32 @@ impl Accounts {
     }
 
     /// What `party` asked, once: made now, or waiting on the user.
-    fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker) {
-        match self.read(party, request) {
+    /// `clicked` when one of our apps asks, which does on the user's click.
+    fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker, clicked: bool) {
+        match self.read(party, request, clicked) {
             Err(error) => Self::answer(host, asker, Err(error)),
             Ok((service, call, _)) if request["stored"] == true => {
                 Self::answer(host, asker, self.stored(party, service, &call));
             },
             Ok((service, call, need)) => {
+                // Held to what it may use at all, as a reading is.
+                let need = if clicked && service.by_click {
+                    Need::Read
+                } else {
+                    need
+                };
                 let last = Instant::now() + LONGEST;
                 self.route(host, party, service, call, need, asker, last);
             },
         }
     }
 
-    fn read(&self, party: &str, request: &Value) -> Result<(&'static Service, Call, Need), String> {
+    fn read(
+        &self,
+        party: &str,
+        request: &Value,
+        clicked: bool,
+    ) -> Result<(&'static Service, Call, Need), String> {
         let id = request["account"].as_str().unwrap_or_default();
         let service = find(id).ok_or_else(|| {
             let ids: Vec<&str> = ALL.iter().map(|service| service.id).collect();
@@ -363,13 +379,29 @@ impl Accounts {
         if waiting + self.busy.get(party).copied().unwrap_or_default() >= MAX_AT_ONCE {
             return Err("too many requests at once; wait for their answers".to_owned());
         }
-        if matches!(need, Need::Change(_)) && shown(&call).len() > MAX_SHOWN {
+        // What the user clicked in our own app they wrote there, and are not
+        // asked about: nothing has to fit in a question.
+        let unasked = clicked && service.by_click && self.is_ready(party, service);
+        if matches!(need, Need::Change(_)) && !unasked && shown(&call).len() > MAX_SHOWN {
             return Err(
                 "the user has to read what a change sends, and this is too long to show; send less at once"
                     .to_owned(),
             );
         }
         Ok((service, call, need))
+    }
+
+    /// The mod of ours that `from` is the shown app of, if it is one.
+    fn app(&self, from: &str) -> Option<String> {
+        let shown = from.split('/').next().unwrap_or(from);
+        let (name, _) = shown.split_once('#')?;
+        (self.apps.iter().any(|app| app == shown)).then(|| name.to_owned())
+    }
+
+    /// Whether the user let `party` use the account, and is signed in to it.
+    fn is_ready(&self, party: &str, service: &Service) -> bool {
+        let grant = (party.to_owned(), service.id.to_owned());
+        self.record.grants.contains(&grant) && self.record.accounts.contains_key(service.id)
     }
 
     fn is_denied(&self, party: &str, service: &Service) -> bool {
@@ -389,11 +421,7 @@ impl Accounts {
         asker: Asker,
         last: Instant,
     ) {
-        let granted = self
-            .record
-            .grants
-            .contains(&(party.to_owned(), service.id.to_owned()));
-        let ready = granted && self.record.accounts.contains_key(service.id);
+        let ready = self.is_ready(party, service);
         let change = match need {
             Need::Read if ready => {
                 self.request(host, party, service, call, asker);
@@ -722,12 +750,15 @@ pub(crate) fn party(from: &str) -> Option<&str> {
 impl Native for Accounts {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.signers = Mods::from_settings(host.settings(), "accounts");
-        self.shells = to_json(host.settings())["accounts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect();
+        let settings = to_json(host.settings());
+        let names = |key: &str| {
+            let names = settings[key].as_array().into_iter().flatten();
+            names
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        };
+        self.shells = names("accounts");
+        self.apps = names("apps");
         if self.keep.is_none() {
             self.keep = Some(Box::new(Secrets(host.clone())));
         }
@@ -772,8 +803,11 @@ impl Native for Accounts {
                 id: from_json(&message["id"]).unwrap_or(Data::Nil),
                 origin: host.origin(),
             };
-            match party(from) {
-                Some(party) => self.take(host, party, &message["request"], asker),
+            let app = self.app(from);
+            match app.as_deref().or_else(|| party(from)) {
+                Some(party) => {
+                    self.take(host, party, &message["request"], asker, app.is_some());
+                },
                 None => {
                     let error = "a mounted copy of a mod can't use accounts; ask from the mod";
                     Self::answer(host, asker, Err(error.to_owned()));

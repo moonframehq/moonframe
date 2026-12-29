@@ -263,6 +263,26 @@ fn cabinet_storage_map_mod_renders_diskmap_snapshot_without_errors() {
 }
 
 #[test]
+fn cabinet_says_when_a_refresh_was_canceled_or_failed() {
+    let mut app = cabinet();
+    app.set_host("fs", Data::map([("path", "/home/me".into())]));
+    app.send("shell", "shell", Data::map([("tool", "storage".into())]));
+    let mut line = |freshness: &str| {
+        let told = json!({
+            "state": "ready", "freshness": freshness, "root": "/home/me", "root_name": "me",
+            "scanned_label": "Dec 25 at 14:06",
+            "total": { "items": 12, "files": 10, "allocated_label": "1 GiB", "apparent_label": "1 GiB" },
+        });
+        app.set_host("diskmap", moonframe_providers::from_json(&told).unwrap());
+        assert!(app.problems().is_empty(), "{:?}", app.problems());
+        format!("{:?}", app.slot("diskmap").unwrap().view().unwrap())
+    };
+    assert!(line("live").contains("12 items"));
+    assert!(line("cached").contains("Refresh canceled · sizes from Dec 25 at 14:06"));
+    assert!(line("error").contains("Could not refresh · sizes from Dec 25 at 14:06"));
+}
+
+#[test]
 fn scanning_a_selected_folder_replaces_the_previous_map_root() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

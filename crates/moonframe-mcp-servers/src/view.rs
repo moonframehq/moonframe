@@ -20,7 +20,7 @@
 //!   new one does: those whose `new_chats` is not false.
 
 use {
-    crate::{chats, edit, own_app, sign_in::Stage, state::Known},
+    crate::{chats, edit, look, own_app, sign_in::Stage, state::Known},
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
     std::{
@@ -100,6 +100,10 @@ pub(crate) fn view(
                 "target": preset.target_display(),
                 "added": records.iter().any(|record| preset.matches_server(&record.server)),
             });
+            if let Some(look) = look::look(preset.id) {
+                row["icon"] = look.icon.into();
+                row["about"] = look.about.into();
+            }
             if preset.uses_npx() && !npx {
                 row["needs"] = "npx".into();
             }

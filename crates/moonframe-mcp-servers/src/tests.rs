@@ -406,6 +406,9 @@ fn settings_lists_turns_off_and_removes_a_server() {
     harness.send("shell", json!({ "add": "linear" }));
     let key = json!({ "url": "https://mcp.example.com", "auth": "bearer" });
     harness.send("shell", json!({ "add": key }));
+    let one = settings.connections().unwrap().remove(0);
+    assert_eq!((one.id.as_str(), one.title.as_str()), ("linear", "Linear"));
+    assert!(one.color.is_some());
     let forms: Vec<_> = (settings.connections().unwrap().into_iter())
         .map(|one| (one.id, one.state, one.form))
         .collect();
@@ -414,6 +417,23 @@ fn settings_lists_turns_off_and_removes_a_server() {
         ("example".to_owned(), State::SignIn, true),
     ]);
     assert!(settings.act("example", Act::SignIn).is_err());
+}
+
+/// Named by the user, it keeps that name and still looks like Linear.
+#[test]
+fn a_server_with_a_preset_shows_as_itself() {
+    use moonframe_connections::Service as _;
+    let mut harness = Harness::new();
+    let add = json!({ "add": { "name": "work-issues", "url": "https://mcp.linear.app/mcp" } });
+    let view = harness.send("shell", add);
+    let linear = (view["presets"].as_array().unwrap().iter())
+        .find(|preset| preset["id"] == "linear")
+        .unwrap();
+    assert!(linear["about"].as_str().unwrap().contains("issues"));
+    let settings = harness.provider.servers(&harness.host);
+    let one = settings.connections().unwrap().remove(0);
+    assert_eq!(one.title, "work-issues");
+    assert_eq!(linear["icon"], one.icon.as_str());
 }
 
 #[test]

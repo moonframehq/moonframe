@@ -20,7 +20,8 @@ impl Workspace {
     fn forgets(&self, name: &str, slot: &Slot) -> Option<bool> {
         let source = slot.module.as_ref()?.capture_source.clone()?;
         let first = slot.state()?.ok()?;
-        let module = Module::stage(name, &source, &first, &slot.props, &self.library).ok()?;
+        let module =
+            Module::stage(name, &source, &first, &slot.props, self.library_for(name)).ok()?;
         module.forgets(&first).ok()
     }
 }

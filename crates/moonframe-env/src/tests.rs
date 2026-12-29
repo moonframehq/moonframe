@@ -1,5 +1,5 @@
 use {
-    super::{Scope, Shared, Var, pick, var},
+    super::{Scope, Shared, Var, closest, pair, var},
     secrecy::SecretString,
     std::path::{Path, PathBuf},
 };
@@ -15,7 +15,19 @@ fn var(id: u64, name: &str, value: &str, scope: Scope) -> Var {
         value: SecretString::from(value.to_owned()),
         secret: true,
         scope,
+        ssh: None,
     }
+}
+
+fn pick(
+    vars: &[Var],
+    cwd: Option<&Path>,
+    agent: Option<&str>,
+    home: Option<&Path>,
+    resolve: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Vec<(String, String)> {
+    let picked = closest(vars, cwd, agent, home, resolve);
+    picked.into_iter().map(pair).collect()
 }
 
 fn get<'a>(picked: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -287,6 +299,14 @@ mod provider {
             *self.0.lock().unwrap() = Some(record.expose_secret().to_owned());
             Ok(())
         }
+
+        fn private(&self, _: &str) -> Result<Option<SecretString>, String> {
+            Ok(None)
+        }
+
+        fn set_private(&self, _: &str, _: Option<&SecretString>) -> Result<(), String> {
+            Err("none here".to_owned())
+        }
     }
 
     fn env(memory: &Memory) -> Env {
@@ -468,6 +488,14 @@ mod provider {
         fn save(&self, record: &SecretString) -> Result<(), String> {
             self.0.save(record)
         }
+
+        fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+            self.0.private(name)
+        }
+
+        fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+            self.0.set_private(name, private)
+        }
     }
 
     #[test]
@@ -493,3 +521,9 @@ mod provider {
         assert!(answer["saved"].is_u64());
     }
 }
+
+#[cfg(feature = "provider")]
+mod ssh;
+
+#[cfg(all(unix, feature = "provider"))]
+mod signer;

@@ -9,9 +9,13 @@
 //! insights. Switching focus inside the scanned root, toggling allocated vs.
 //! logical bytes vs. file count, or changing nesting depth runs instantaneously
 //! in memory without re-scanning disk.
+//!
+//! With `[settings] readers`, each of those mods gets a map of its own that no
+//! other mod sees (`maps`).
 
 // keep-sorted start
 mod layout;
+mod maps;
 #[cfg(test)]
 mod tests;
 // keep-sorted end
@@ -35,13 +39,22 @@ use {
     std::{
         collections::BTreeSet,
         path::{Path, PathBuf},
-        time::Instant,
+        time::{Duration, Instant},
     },
 };
 
+/// How often the count of a scan is told while an earlier map still shows:
+/// each telling carries the whole map, which has not changed.
+const COUNT_EVERY: Duration = Duration::from_secs(1);
+
 /// Build a native `diskmap` provider for Moonframe's provider registry.
 pub fn native() -> Box<dyn Native> {
-    Box::new(Provider::default())
+    Box::new(maps::Maps::new(None))
+}
+
+/// The same, in an app that can show a path in the system's file browser.
+pub fn native_with_reveal(reveal: fn(&Path)) -> Box<dyn Native> {
+    Box::new(maps::Maps::new(Some(reveal)))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,6 +83,7 @@ struct ActiveScan {
     handle: ScanHandle,
     started: Instant,
     last_progress: ScanSnapshot,
+    counted: Instant,
 }
 
 #[derive(Default)]
@@ -83,6 +97,8 @@ struct Provider {
     requested_root: Option<PathBuf>,
     root: Option<PathBuf>,
     focus: Option<PathBuf>,
+    /// Where to look once there is a tree to find it in.
+    focus_later: Option<PathBuf>,
     tree: Option<Tree>,
     volume: Option<SpaceInfo>,
     active: Option<ActiveScan>,
@@ -115,6 +131,7 @@ impl Native for Provider {
             return;
         }
         if self.poll_active() {
+            self.settle_focus();
             self.publish(host);
         }
     }
@@ -194,6 +211,20 @@ impl Provider {
             changed = true;
         }
 
+        if let Some(groups) = obj.get("groups").and_then(Value::as_bool)
+            && groups != self.config.groups
+        {
+            self.config.groups = groups;
+            changed = true;
+        }
+
+        if let Some(only) = obj.get("reclaimable").and_then(Value::as_bool)
+            && only != self.config.reclaimable
+        {
+            self.config.reclaimable = only;
+            changed = true;
+        }
+
         if let Some(hidden) = obj.get("include_hidden").and_then(Value::as_bool)
             && hidden != self.config.include_hidden
         {
@@ -255,6 +286,9 @@ impl Provider {
                 .or_else(|| self.root.clone());
             if let Some(path) = target {
                 self.start_scan(path, true);
+                // With `focus`, it goes back there once that is measured.
+                self.focus_later = obj.get("focus").and_then(Value::as_str).map(PathBuf::from);
+                self.settle_focus();
                 return true;
             }
         }
@@ -289,7 +323,10 @@ impl Provider {
         let Some(canonical) = validate_dir(&raw_path) else {
             self.error = Some(format!("Not a readable folder: {}", raw_path.display()));
             self.state = State::Error;
-            self.freshness = "error";
+            // A map that still shows is as fresh as it was.
+            if self.tree.is_none() {
+                self.freshness = "error";
+            }
             return;
         };
 
@@ -300,6 +337,13 @@ impl Provider {
         {
             self.focus = Some(canonical.clone());
             self.error = None;
+            if self.state == State::Error {
+                self.state = if self.active.is_some() {
+                    State::Scanning
+                } else {
+                    State::Ready
+                };
+            }
             if let Some(active) = &self.active {
                 active.handle.prioritize(&canonical);
             }
@@ -309,14 +353,31 @@ impl Provider {
         self.start_scan(canonical, false);
     }
 
+    /// Goes back to the folder looked at before, once it is known to be there.
+    fn settle_focus(&mut self) {
+        let (Some(root), Some(tree)) = (&self.root, &self.tree) else {
+            return;
+        };
+        if let Some(focus) = self.focus_later.take()
+            && layout::resolve_crumbs(tree, root, &focus).is_some()
+        {
+            self.focus = Some(focus);
+        }
+    }
+
     fn start_scan(&mut self, raw_path: PathBuf, force_refresh: bool) {
         if let Some(active) = self.active.take() {
             active.handle.cancel();
         }
-        self.tree = None;
-        self.scanned_at = None;
-        self.scan_errors = 0;
-        self.error_samples.clear();
+        // Measuring the same folder again keeps what was known until it is done,
+        // or for good when it is stopped.
+        let known = (
+            self.tree.take(),
+            self.scanned_at.take(),
+            std::mem::take(&mut self.scan_errors),
+            std::mem::take(&mut self.error_samples),
+        );
+        self.focus_later = None;
         self.elapsed_ms = None;
         let Some(canonical) = validate_dir(&raw_path) else {
             self.requested_root = None;
@@ -330,6 +391,14 @@ impl Provider {
         };
 
         self.error = None;
+        if force_refresh && self.root.as_ref() == Some(&canonical) {
+            (
+                self.tree,
+                self.scanned_at,
+                self.scan_errors,
+                self.error_samples,
+            ) = known;
+        }
         if !force_refresh || self.root.as_ref() != Some(&canonical) {
             self.requested_root = Some(raw_path);
         }
@@ -374,6 +443,7 @@ impl Provider {
             handle,
             started: Instant::now(),
             last_progress: ScanSnapshot::default(),
+            counted: Instant::now(),
         });
 
         // Drain any immediate cached snapshot so warm cache hits appear right away.
@@ -403,7 +473,12 @@ impl Provider {
             let Some(update) = update else {
                 break;
             };
-            changed = true;
+            // Only a tree or an end is news: a scan says which folder it is in
+            // many times a second.
+            changed |= !matches!(
+                update,
+                ScanUpdate::SubtreeUpdating { .. } | ScanUpdate::SubtreeRefreshed { .. }
+            );
             match update {
                 ScanUpdate::Cached {
                     mut tree,
@@ -466,6 +541,7 @@ impl Provider {
                         );
                     }
                     self.tree = Some(tree);
+                    self.error = None;
                     self.scanned_at = Some(unix_now());
                     self.freshness = "live";
                     self.state = State::Ready;
@@ -519,7 +595,9 @@ impl Provider {
 
         if let Some(active) = &mut self.active
             && self.state == State::Scanning
+            && (self.tree.is_none() || active.counted.elapsed() >= COUNT_EVERY)
         {
+            active.counted = Instant::now();
             let snap = active.handle.progress.snapshot();
             if snap.files != active.last_progress.files
                 || snap.dirs != active.last_progress.dirs
@@ -638,6 +716,7 @@ impl Provider {
             "findings": findings,
             "progress": progress,
             "scanned_at": self.scanned_at,
+            "scanned_label": self.scanned_at.and_then(moment),
             "elapsed_ms": self.elapsed_ms,
             "errors": self.scan_errors,
             "error_samples": self.error_samples,
@@ -661,6 +740,14 @@ fn validate_dir(path: &Path) -> Option<PathBuf> {
         return None;
     }
     Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// "Dec 28 at 10:28", here: a date, as an age would be wrong by the time it is
+/// read, and mods have no clock.
+fn moment(unix: u64) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp(i64::try_from(unix).ok()?, 0)?;
+    let here = at.with_timezone(&chrono::Local);
+    Some(here.format("%b %-d at %H:%M").to_string())
 }
 
 fn default_storage_mode() -> StorageMode {

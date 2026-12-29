@@ -42,6 +42,7 @@ local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: 
 	["Schedules"] = { icon = "calendar-clock", first = true, words = "jobs automations" },
 	["Send a Copy…"] = { icon = "share", words = "share export", chat = true },
 	["Show Only the Chat"] = { icon = "panel-left", words = "hide window", chat = true },
+	["Switch to My Usual Navigation and Back"] = { icon = "compass", words = "left side bar", chat = true },
 	["Zoom"] = { icon = "maximize", words = "window" },
 	-- keep-sorted end
 }
@@ -50,6 +51,7 @@ local SETTINGS: { { mod: string, open: string?, label: string, words: string, sh
 	{ mod = "settings-general", label = "Settings…", words = "general preferences shortcut menu bar", shortcut = "secondary-,", first = true },
 	{ mod = "settings-chats", label = "Chat Settings", words = "keep delete old" },
 	{ mod = "settings-connections", open = "settings/connections", label = "Connections", words = "settings accounts tools mcp servers" },
+	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar" },
 	{ mod = "settings-environment", label = "Environment", words = "settings variables" },
 }
 

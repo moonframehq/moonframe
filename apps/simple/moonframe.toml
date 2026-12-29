@@ -13,12 +13,14 @@ plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-talk",
   "../../examples/plugins/caffeine",
+  "../../examples/plugins/chat-list",
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
   "../../examples/plugins/crew",
   "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
+  "../../examples/plugins/linear",
   "../../examples/plugins/machines",
   "../../examples/plugins/memories",
   "../../examples/plugins/memory-usage",
@@ -27,6 +29,7 @@ plugins = [
   "../../examples/plugins/usage",
   "../../examples/plugins/voice",
   "../../examples/plugins/weather",
+  "../../examples/plugins/worktrees",
   "../../examples/simple-threads",
   # keep-sorted end
 ]
@@ -58,6 +61,7 @@ components = [
   "account-mail",
   "account-work",
   "clip-editor",
+  "disk-window",
   "feed-reader",
   "folder-window",
   "listing",
@@ -70,6 +74,7 @@ providers = [
   "calendars",
   "chat",
   "connections",
+  "diskmap",
   "feeds",
   "folders",
   "location",
