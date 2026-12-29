@@ -620,8 +620,12 @@ The preview lists the files and prints a review code. Check their contents
 for secrets and personal information. Use the plugin's own `.gitignore` to
 exclude private files. The preview includes the root mod, style, manifest,
 README, license and changelog, plus files in `mods/`, `components/`,
-`providers/`, `tests/` and `assets/`. Hidden files and common build outputs
-are skipped. Check that any scripts and assets it needs appear in the list.
+`providers/`, `tests/`, `assets/` and `web/`. Hidden files and common build
+outputs are skipped. Put a `ui.web_view` page and its runtime files in
+`web/`. Review its `index.html`, scripts, styles, licenses and assets in
+the preview. The preview lists pages outside the published folders separately
+and stops if it would leave every page out. Check that the excluded pages
+are build inputs or private files.
 The repository name becomes the installed name of a single root mod.
 
 **To let people install without Rust**, build your Wasm provider for

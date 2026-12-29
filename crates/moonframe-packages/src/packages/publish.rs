@@ -68,6 +68,12 @@ pub(super) fn run(user: &Path, args: &[&str]) -> Result<(), String> {
         for file in git(dir, &["ls-files", "-z"])?.split_terminator('\0') {
             println!("  {}", printable(file));
         }
+        if !snapshot.omitted_pages.is_empty() {
+            println!("Pages excluded from publication. Check that no web view needs them:");
+            for page in &snapshot.omitted_pages {
+                println!("  {}", printable(page));
+            }
+        }
         if let Some(parent) = parent {
             println!("Changes from {parent}:");
             println!(
@@ -105,6 +111,7 @@ pub(super) fn run(user: &Path, args: &[&str]) -> Result<(), String> {
 struct Snapshot {
     temp: TempDir,
     tree: String,
+    omitted_pages: Vec<String>,
 }
 
 impl Snapshot {
@@ -139,10 +146,22 @@ impl Snapshot {
         } else {
             git_with(dir, &[("GIT_WORK_TREE", folder.as_os_str())], &list)?
         };
-        for file in files
-            .split_terminator('\0')
-            .filter(|file| publishable(file))
-        {
+        // A web view loads index.html. Its build inputs can also include
+        // pages, so review omissions separately from the runtime bundle.
+        let mut omitted_pages = Vec::new();
+        let mut has_page = false;
+        for file in files.split_terminator('\0') {
+            if excluded(file) {
+                continue;
+            }
+            let page = package_name(file) == "index.html";
+            if !publishable(file) {
+                if page {
+                    omitted_pages.push(file.to_owned());
+                }
+                continue;
+            }
+            has_page |= page;
             let from = folder.join(file);
             let to = dir.join(file);
             let problem = |e: std::io::Error| format!("{}: {e}", printable(file));
@@ -159,6 +178,15 @@ impl Snapshot {
             }
             fs::copy(from, to).map_err(problem)?;
         }
+        if folder.join("web/index.html").is_file() && !dir.join("web/index.html").is_file() {
+            return Err("The plugin's web/index.html is excluded. Check your Git ignore rules before publishing.".into());
+        }
+        if !has_page && let Some(page) = omitted_pages.first() {
+            return Err(format!(
+                "{} would be omitted. Move the page under web/ and update its ui.web_view folder, or ignore it in Git if it is private.",
+                printable(page)
+            ));
+        }
         git(dir, &["add", "--force", "--all"])?;
         let contents = Contents::read(dir, name)?;
         if contents.app.is_some() {
@@ -166,15 +194,20 @@ impl Snapshot {
         }
         contents.check_publication(dir)?;
         let tree = git(dir, &["write-tree"])?;
-        Ok(Self { temp, tree })
+        Ok(Self {
+            temp,
+            tree,
+            omitted_pages,
+        })
     }
 
     fn review(&self, id: &str, repo: &str, branch: Option<&str>, parent: Option<&str>) -> String {
         let input = format!(
-            "{id}\0{repo}\0{}\0{}\0{}",
+            "{id}\0{repo}\0{}\0{}\0{}\0{}",
             branch.unwrap_or_default(),
             parent.unwrap_or_default(),
-            self.tree
+            self.tree,
+            self.omitted_pages.join("\0")
         );
         Sha256::digest(input)
             .iter()
@@ -223,12 +256,13 @@ impl Snapshot {
     }
 }
 
-fn publishable(file: &str) -> bool {
-    if file.split('/').any(|part| {
+fn excluded(file: &str) -> bool {
+    file.split('/').any(|part| {
         part.starts_with('.') || matches!(part, "target" | "node_modules" | "__pycache__")
-    }) {
-        return false;
-    }
+    })
+}
+
+fn publishable(file: &str) -> bool {
     match file.split_once('/') {
         None => matches!(
             file,
@@ -241,7 +275,7 @@ fn publishable(file: &str) -> bool {
                 | "LICENSE.txt"
                 | "CHANGELOG.md"
         ),
-        Some(("mods" | "components" | "providers" | "tests" | "assets", _)) => {
+        Some(("mods" | "components" | "providers" | "tests" | "assets" | "web", _)) => {
             let name = package_name(file).to_ascii_lowercase();
             if name.ends_with(".wasm") {
                 return crate::packages::contents::prebuilt_path(Path::new(file));

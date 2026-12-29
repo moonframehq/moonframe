@@ -232,6 +232,72 @@ fn preview_of_a_plain_link_is_local_and_bound_to_the_files_and_destination() {
 }
 
 #[test]
+fn publishing_excalidraw_installs_the_complete_editor_without_its_build_tree() {
+    use std::{fs, path::Path};
+
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/excalidraw");
+    let snapshot = Snapshot::new(&folder, "excalidraw").unwrap();
+    assert!(
+        snapshot
+            .omitted_pages
+            .iter()
+            .any(|page| page == "page/src/index.html")
+    );
+    let temp = tempfile::tempdir().unwrap();
+    let remote = temp.path().join("excalidraw");
+    fs::create_dir(&remote).unwrap();
+    run_git(&remote, &["init", "--bare"]);
+    let url = remote.to_str().unwrap();
+    snapshot
+        .push(url, "main", "local/excalidraw", None, "123+alice")
+        .unwrap();
+    let user = temp.path().join("reader");
+    install(&user, url, &|_| Ok(())).unwrap();
+    let installed = user.join("packages/local/excalidraw");
+    assert!(installed.join("components/excalidraw.luau").is_file());
+    assert!(installed.join("web/index.html").is_file());
+    assert!(!installed.join("page").exists());
+    for file in fs::read_dir(folder.join("web")).unwrap() {
+        let file = file.unwrap();
+        let shipped = installed.join("web").join(file.file_name());
+        // The author's checkout and a fresh clone may use different line endings.
+        let text = |path| fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        assert!(text(file.path()) == text(shipped), "{:?}", file.file_name());
+    }
+}
+
+#[test]
+fn web_pages_cannot_silently_disappear_from_the_reviewed_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path();
+    write(folder, "main.luau", MAIN);
+    write(folder, "editor/index.html", "editor");
+    let error = Snapshot::new(folder, "hello").err().unwrap();
+    assert!(error.contains("editor/index.html"), "{error}");
+    write(folder, ".gitignore", "editor/\nweb/index.html\n");
+    write(folder, "web/index.html", "editor");
+    let error = Snapshot::new(folder, "hello").err().unwrap();
+    assert!(error.contains("web/index.html"), "{error}");
+    write(folder, ".gitignore", "editor/\nweb/private.js\n");
+    write(folder, "web/private.js", "private");
+    write(folder, "web/.env", "private");
+    write(folder, "web/credentials.json", "private");
+    let first = Snapshot::new(folder, "hello").unwrap();
+    let files = git(first.temp.path(), &["ls-files"]).unwrap();
+    assert_eq!(files, "main.luau\nweb/index.html");
+    write(folder, "web/editor.js", "updated");
+    let next = Snapshot::new(folder, "hello").unwrap();
+    assert_ne!(first.tree, next.tree);
+    write(folder, "another/index.html", "source");
+    let changed = Snapshot::new(folder, "hello").unwrap();
+    assert_eq!(changed.tree, next.tree);
+    assert_ne!(
+        changed.review("local/hello", "owner/hello", None, None),
+        next.review("local/hello", "owner/hello", None, None)
+    );
+}
+
+#[test]
 fn published_snapshots_install_and_update_without_exposing_private_history() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

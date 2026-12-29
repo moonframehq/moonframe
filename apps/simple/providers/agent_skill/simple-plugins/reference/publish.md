@@ -15,6 +15,9 @@
    if publishing both. Check that the preview includes the component.
    A source-only release requires Rust with `wasm32-wasip2` on every
    computer. The preview never runs Cargo.
+   For a `ui.web_view` page, keep its runtime bundle in `web/`. Check that
+   the preview includes its `index.html`, scripts, styles, licenses and assets.
+   Keep private files and build inputs outside the published folders.
 3. Preview with `simple mod publish local/next-train owner/next-train`.
    This works with a plain folder. For an existing empty public repository
    or an update to a plugin published this way, append `--existing`.
