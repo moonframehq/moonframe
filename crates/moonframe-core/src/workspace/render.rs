@@ -28,7 +28,8 @@ impl Workspace {
     /// window (`app/window`), and settling after that.
     pub(super) fn redraw(&mut self) {
         self.render();
-        let moved: VecDeque<_> = self.rehomed().into();
+        let mut moved: VecDeque<_> = self.rehomed().into();
+        moved.extend(self.told_broken());
         if !moved.is_empty() || self.listeners().any(|(_, slot)| slot.fresh) {
             self.process(moved);
             self.settle();
@@ -81,6 +82,7 @@ impl Workspace {
                 .collect();
             // What modules sent from `init`, after the catch-up.
             catch_up.extend(self.rehomed());
+            catch_up.extend(self.told_broken());
             catch_up.extend(self.take_pending());
             if catch_up.is_empty() {
                 break;

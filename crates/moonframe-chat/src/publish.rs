@@ -41,6 +41,7 @@ impl Chats {
             "menu_bar": state.quick.menu_bar,
             "new_chat_keys": state.quick.keys,
             "versions": versions::shared(&state),
+            "mends": state.versions.mends.on(),
             "auto": auto::shared(&state),
         });
         #[cfg(unix)]

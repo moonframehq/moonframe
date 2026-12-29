@@ -11,7 +11,7 @@
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
 //! it; those in `keepers` may send only `keep_chats`, `hide_examples`,
-//! `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
+//! `mend_windows`, `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
 //! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
@@ -578,6 +578,7 @@ impl Native for Chats {
             });
             state.versions =
                 versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
+            state.versions.mends = versions::mends::Mends::restore(&saved["mends"]);
         }
         #[cfg(unix)]
         if scheduler_enabled && let Some(store) = &self.store {
@@ -698,7 +699,13 @@ impl Drop for Chats {
 }
 
 /// What a page of settings may change, without driving chats.
-const KEEPS: &[&str] = &["hide_examples", "keep_chats", "menu_bar", "new_chat_keys"];
+const KEEPS: &[&str] = &[
+    "hide_examples",
+    "keep_chats",
+    "mend_windows",
+    "menu_bar",
+    "new_chat_keys",
+];
 
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 

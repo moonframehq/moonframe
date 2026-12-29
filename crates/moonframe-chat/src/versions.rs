@@ -32,6 +32,7 @@
 //! with, `list` (`{ id, title }`, the newest first) for the one shown last.
 
 pub(crate) mod files;
+pub(crate) mod mends;
 mod saved;
 
 use {
@@ -57,6 +58,9 @@ pub(crate) const ACTIONS: &[&str] = &[
     "delete_ui",
     "keep_state",
     "list_ui",
+    "mend_look",
+    "mend_try",
+    "mend_windows",
     "rename_ui",
     "save_ui",
     "update_ui",
@@ -91,12 +95,14 @@ pub(crate) struct Versions {
     /// Held while files are read and written, never with the state's lock
     /// already taken.
     work: Arc<Mutex<()>>,
+    pub(crate) mends: mends::Mends,
 }
 
 #[derive(Clone)]
 struct Places {
     mods: PathBuf,
     kept: PathBuf,
+    layers: Vec<PathBuf>,
 }
 
 /// What is known of one window's versions: `<kept>/<window>/index.json`.
@@ -124,6 +130,9 @@ struct Version {
     /// The UI saved from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved: Option<String>,
+    /// The version it is a repair of (`mends`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mended: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sketch: Option<Value>,
 }
@@ -294,7 +303,8 @@ impl Versions {
     ) -> Self {
         let places = kept.and_then(|kept| {
             let mods = place::user(editable?)?.join("mods");
-            Some(Places { mods, kept })
+            let layers = mends::layers(editable?);
+            Some(Places { mods, kept, layers })
         });
         let Some(places) = places else {
             return Self::default();
@@ -570,6 +580,9 @@ pub(crate) fn handle(
     action: &'static str,
     message: &Value,
 ) -> Result<Option<Value>, String> {
+    if mends::ACTIONS.contains(&action) {
+        return mends::handle(shared, host, (from, owner), action, message);
+    }
     let text = |key: &str| message.get(key).and_then(Value::as_str);
     let named = text(action).unwrap_or_default().to_owned();
     let name = text("name").map(title).unwrap_or_default();
@@ -747,11 +760,7 @@ fn go_back(
     if let Some(name) = saved.and_then(|id| Some(state.versions.saved(&id).ok()?.name.clone())) {
         answer["title"] = json!(name);
     }
-    tell_agent(
-        &mut state,
-        chat,
-        answer["title"].as_str().unwrap_or_default(),
-    );
+    went_back(&mut state, chat, &answer["title"]);
     Ok(answer)
 }
 
@@ -785,26 +794,30 @@ fn use_saved(shared: &Shared, job: &Job, now: &Now, chat: &str) -> Result<Value,
             "version": window.current, "replaced": replaced,
         }))
     })?;
-    let title = answer["title"].as_str().unwrap_or_default();
-    tell_agent(&mut lock(shared), chat, title);
+    went_back(&mut lock(shared), chat, &answer["title"]);
     Ok(answer)
 }
 
 /// Has the agent of `chat` hear, with the next prompt, that the file it wrote
 /// is another now.
-fn tell_agent(state: &mut State, chat: &str, title: &str) {
-    let Some(chat) = state.chat_mut(chat) else {
-        return;
-    };
+fn went_back(state: &mut State, chat: &str, title: &Value) {
+    let title = title.as_str().unwrap_or_default();
     let told = format!(
         "The user went back to an earlier version of their window (\"{title}\"), so the files in \
          your working folder are not as you last wrote them. Read them again before you change \
          them, and go on from what they are now."
     );
+    tell_agent(state, chat, &told);
+}
+
+fn tell_agent(state: &mut State, chat: &str, told: &str) {
+    let Some(chat) = state.chat_mut(chat) else {
+        return;
+    };
     chat.context = Some(match chat.context.take() {
-        Some(context) if context.contains(&told) => context,
+        Some(context) if context.contains(told) => context,
         Some(context) => format!("{context}\n\n{told}"),
-        None => told,
+        None => told.to_owned(),
     });
 }
 

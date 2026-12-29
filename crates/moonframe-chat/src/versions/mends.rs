@@ -1,0 +1,562 @@
+//! Repairing a chat's window that broke, with nobody asked. The shell says
+//! what broke (`app/broken`) and asks an agent that can only answer; what it
+//! answers is tried here, away from the window, before the window gets it.
+//!
+//! - `{ mend_look = chat, copy, key, error, props?, msg?, state? }` sees the
+//!   error again from the window's own files and what it keeps (`state`, from
+//!   `app:window-state`). Answered with `case` and `ask`, the prompt for the
+//!   agent; or with `reverted = true` where the last repair broke the window,
+//!   as what was there before draws: that is back, and left as it is;
+//! - `{ mend_try = case, by = chat }` takes the edits the agent of the chat
+//!   `by` answered with (all of it: the view of a chat not shown is cut short),
+//!   and draws a copy that has them. Where the error is gone, nothing else
+//!   broke, and all that the window kept is still there, the window gets them
+//!   as a version of its own, which the user can undo. Answered with `mod`,
+//!   `title`, `version` and `replaced`; else with `error`, and `ask` where
+//!   another agent may be asked, told what became of these;
+//! - `{ mend_windows = bool }` turns it off and on: `app.chat.mends`.
+//!
+//! The limits are kept here, where neither the agent nor a window reaches
+//! them: the same files with the same error are tried once, no more than
+//! [`A_DAY`] repairs start in a day, and one rewrites little ([`MOST_CUT`]).
+
+use {
+    super::{Job, Places, change, files, tell_agent, working},
+    crate::{Shared, lock, now_ms, send},
+    files::Files,
+    herdr_chat_protocol::EntryKind,
+    moonframe_core::{
+        Data,
+        entries::{Rehearsal, Rehearsed, rehearse},
+    },
+    moonframe_providers::{Handle, from_json},
+    serde_json::{Map, Value, json},
+    std::{
+        collections::{BTreeMap, VecDeque, hash_map::DefaultHasher},
+        fmt::Write as _,
+        fs,
+        hash::{Hash, Hasher},
+        path::PathBuf,
+        sync::{Arc, PoisonError},
+        thread,
+    },
+};
+
+pub(super) const ACTIONS: &[&str] = &["mend_look", "mend_try", "mend_windows"];
+
+/// Repairs started in 24 hours.
+const A_DAY: usize = 8;
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+/// Faults remembered as tried.
+const REMEMBERED: usize = 200;
+/// The most Luau sent to the agent, in bytes.
+const MAX_SOURCE: usize = 120_000;
+/// Answers tried for one fault.
+const MOST_TRIES: u8 = 2;
+/// What a repaired version is called.
+const TITLE: &str = "Repaired by Simple";
+/// Edits in one answer.
+const MAX_EDITS: usize = 12;
+/// How much of its lines a window may lose, as one in this many: taking out
+/// what fails would end any error.
+const MOST_CUT: usize = 10;
+/// Where a copy is drawn, beside the versions.
+const STAGE: &str = ".rehearsal";
+
+#[derive(Default)]
+pub(crate) struct Mends {
+    off: bool,
+    /// Faults seen to, the oldest first: see [`fault`].
+    tried: VecDeque<String>,
+    /// When each repair of the last day started (Unix ms).
+    started: VecDeque<u64>,
+    case: Option<Case>,
+    cases: u64,
+}
+
+/// A window being repaired.
+#[derive(Clone)]
+struct Case {
+    id: String,
+    chat: String,
+    files: Files,
+    it: Rehearsal,
+    ask: String,
+    tries: u8,
+}
+
+impl Mends {
+    pub(crate) fn record(&self) -> Value {
+        json!({ "off": self.off, "tried": self.tried, "started": self.started })
+    }
+
+    pub(crate) fn restore(record: &Value) -> Self {
+        let list = |key: &str| record[key].as_array().into_iter().flatten();
+        Self {
+            off: record["off"] == true,
+            tried: list("tried")
+                .filter_map(|one| Some(one.as_str()?.to_owned()))
+                .collect(),
+            started: list("started").filter_map(Value::as_u64).collect(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn on(&self) -> bool {
+        !self.off
+    }
+
+    fn seen_to(&mut self, fault: String) {
+        if !self.tried.contains(&fault) {
+            self.tried.push_back(fault);
+        }
+        while self.tried.len() > REMEMBERED {
+            self.tried.pop_front();
+        }
+    }
+
+    /// Whether a repair may start `now`: the day may have had its share.
+    fn may_start(&mut self, now: u64) -> Result<(), String> {
+        self.started.retain(|at| *at <= now && now - *at < DAY_MS);
+        if self.started.len() >= A_DAY {
+            return Err("enough windows were repaired today".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// `files`, broken by `error`; without one, however they break.
+fn fault(files: &Files, error: Option<&str>) -> String {
+    let mut hasher = DefaultHasher::new();
+    (files, error).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// One of [`ACTIONS`], sent by `from` of the mod `owner`.
+pub(super) fn handle(
+    shared: &Shared,
+    host: &Handle,
+    (from, owner): (&str, &str),
+    action: &'static str,
+    message: &Value,
+) -> Result<Option<Value>, String> {
+    if action == "mend_windows" {
+        let on = message[action]
+            .as_bool()
+            .ok_or("`mend_windows` is true or false")?;
+        let mut state = lock(shared);
+        state.versions.mends.off = !on;
+        state.unsaved = true;
+        state.dirty = true;
+        return Ok(Some(json!({})));
+    }
+    if lock(shared).versions.mends.off {
+        return Err("windows are not repaired: it is off in Settings".to_owned());
+    }
+    let named = message[action].as_str().unwrap_or_default();
+    let work: Box<dyn FnOnce(&Shared) -> Value + Send> = if action == "mend_look" {
+        let job = job(shared, named, owner)?;
+        let (chat, it, error) = (
+            named.to_owned(),
+            asked(&job, message)?,
+            text(message, "error"),
+        );
+        Box::new(move |shared| match look(shared, &job, chat, it, &error) {
+            Ok(answer) => answer,
+            Err(error) => json!({ "ok": false, "error": error }),
+        })
+    } else {
+        let case = lock(shared).versions.mends.case.clone();
+        let mut case = case
+            .filter(|case| case.id == named && case.tries < MOST_TRIES)
+            .ok_or("no such repair")?;
+        let job = job(shared, &case.chat, owner)?;
+        let answer = answer_of(shared, message["by"].as_str().unwrap_or_default(), owner)?;
+        case.tries += 1;
+        let more = case.tries < MOST_TRIES;
+        lock(shared).versions.mends.case = Some(case.clone());
+        Box::new(move |shared| match attempt(shared, &job, &case, &answer) {
+            Ok(answer) => answer,
+            Err(Refused { why, again }) => {
+                let mut told = json!({ "ok": false, "error": why });
+                if again && more {
+                    told["ask"] = json!(format!(
+                        "{}\nEdits tried before:\n{answer}\n\nWhat came of them:\n{why}\nThe files are as \
+                         above, without them.\n",
+                        case.ask
+                    ));
+                }
+                told
+            },
+        })
+    };
+    let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+    let (shared, host, from) = (Arc::clone(shared), host.clone(), from.to_owned());
+    thread::Builder::new()
+        .name("chat-mends".to_owned())
+        .spawn(move || {
+            let mut answer = work(&shared);
+            if answer.get("ok").is_none() {
+                answer["ok"] = json!(true);
+            }
+            // Nobody sees one that came to nothing: this says why.
+            match answer["error"].as_str() {
+                Some(error) => tracing::info!("{action}: {error}"),
+                None => tracing::info!("{action}: done"),
+            }
+            answer["action"] = json!(action);
+            answer["reply"] = reply;
+            host.wake();
+            send(&host, &from, &answer);
+        })
+        .map_err(|error| error.to_string())?;
+    Ok(None)
+}
+
+fn text(message: &Value, key: &str) -> String {
+    message[key].as_str().unwrap_or_default().to_owned()
+}
+
+/// All that the agent of `owner`'s chat `id` said to its last prompt.
+fn answer_of(shared: &Shared, id: &str, owner: &str) -> Result<String, String> {
+    let state = lock(shared);
+    let chat = state.chat(id).filter(|chat| chat.owner == owner);
+    let entries = chat
+        .and_then(|chat| chat.transcript.as_ref())
+        .map(|transcript| &transcript.entries)
+        .ok_or("no such chat")?;
+    let since = entries
+        .iter()
+        .rposition(|entry| matches!(entry.kind, EntryKind::User { .. }));
+    let said = entries.iter().skip(since.map_or(0, |at| at + 1));
+    let said: Vec<&str> = said
+        .filter_map(|entry| match &entry.kind {
+            EntryKind::Agent { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    Ok(said.join("\n"))
+}
+
+/// The window of `owner`'s chat `id`, while nobody else is changing it.
+fn job(shared: &Shared, id: &str, owner: &str) -> Result<Job, String> {
+    let state = lock(shared);
+    let chat = state
+        .chat(id)
+        .filter(|chat| chat.owner == owner && chat.host.is_none())
+        .ok_or("no such chat")?;
+    if working(chat) {
+        return Err("the agent is still changing the window".to_owned());
+    }
+    state.versions.job(chat)
+}
+
+/// What `message` says of the copy that broke, one of the window's own.
+fn asked(job: &Job, message: &Value) -> Result<Rehearsal, String> {
+    let (copy, key) = (text(message, "copy"), text(message, "key"));
+    let data = |key: &str| from_json(&message[key]).map_err(|error| error.to_string());
+    let whole = format!("{}#{copy}", job.window);
+    let within = key
+        .strip_prefix(&whole)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    if copy.is_empty() || !within {
+        return Err("that is no part of the chat's window".to_owned());
+    }
+    Ok(Rehearsal {
+        of: job.window.clone(),
+        copy,
+        props: data("props")?,
+        state: match data("state")? {
+            Data::Map(state) => state,
+            _ => BTreeMap::new(),
+        },
+        msg: match message.get("msg") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some((key, data("msg")?)),
+        },
+    })
+}
+
+/// Draws `files` as the window `it` is of, away from it.
+fn try_out(places: &Places, files: &Files, it: &Rehearsal) -> Result<Rehearsed, String> {
+    let stage = places.kept.join(STAGE);
+    let _ = fs::remove_dir_all(&stage);
+    let done = files::write(&stage.join("mods").join(&it.of), files).and_then(|()| {
+        rehearse(&places.layers, &stage, it)
+            .map_err(|error| format!("{}: {error}", stage.display()))
+    });
+    let _ = fs::remove_dir_all(&stage);
+    done
+}
+
+fn look(
+    shared: &Shared,
+    job: &Job,
+    chat: String,
+    it: Rehearsal,
+    error: &str,
+) -> Result<Value, String> {
+    let work = Arc::clone(&lock(shared).versions.work);
+    let held = work.lock().unwrap_or_else(PoisonError::into_inner);
+    let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
+    let (whole, this) = (fault(&files, None), fault(&files, Some(error)));
+    let repair = {
+        let mut state = lock(shared);
+        let tried = &state.versions.mends.tried;
+        if tried.contains(&whole) || tried.contains(&this) {
+            return Err("that was tried already".to_owned());
+        }
+        state.versions.mends.may_start(now_ms())?;
+        let window = state.versions.windows.get(&job.window);
+        window.and_then(|window| {
+            let current = window.list.iter().find(|v| v.id == window.current)?;
+            Some((current.id.clone(), current.mended.clone()?))
+        })
+    };
+    // The repair is to blame only for what did not fail before it.
+    if let Some((current, before)) = repair
+        && job.files_of(&current).is_ok_and(|kept| kept == files)
+        && let Ok(earlier) = job.files_of(&before)
+        && try_out(&job.places, &earlier, &it)?.errors.is_empty()
+    {
+        drop(held);
+        return take_back(shared, job, &chat, &before);
+    }
+    let seen = try_out(&job.places, &files, &it)?;
+    // Whatever comes of it, once is enough.
+    let mut state = lock(shared);
+    state.versions.mends.seen_to(this);
+    state.unsaved = true;
+    if !seen.errors.iter().any(|seen| seen == error) {
+        return Err("it does not break that way on its own".to_owned());
+    }
+    let ask = prompt(&files, error, it.msg.is_some())?;
+    let mends = &mut state.versions.mends;
+    mends.started.push_back(now_ms());
+    mends.cases += 1;
+    let id = format!("{:x}-{}", now_ms(), mends.cases);
+    mends.case = Some(Case {
+        id: id.clone(),
+        chat,
+        files,
+        it,
+        ask: ask.clone(),
+        tries: 0,
+    });
+    Ok(json!({ "case": id, "ask": ask }))
+}
+
+/// A repair broke the window: it is again what it was, for good.
+fn take_back(shared: &Shared, job: &Job, chat: &str, before: &str) -> Result<Value, String> {
+    let kept = change(shared, job, &super::Now::default(), |job, window, files| {
+        let current = window.list.iter().find(|v| v.id == window.current);
+        if current.and_then(|v| v.mended.as_deref()) != Some(before) {
+            return Err("the window changed meanwhile".to_owned());
+        }
+        let earlier = job.files_of(before)?;
+        files::write(&job.folder(), &earlier)?;
+        before.clone_into(&mut window.current);
+        Ok([fault(files, None), fault(&earlier, None)])
+    })?;
+    let mut state = lock(shared);
+    for fault in kept {
+        state.versions.mends.seen_to(fault);
+    }
+    state.unsaved = true;
+    tell_agent(
+        &mut state,
+        chat,
+        "The app took back a repair it had made to your window, so its files are as they were \
+         before it.",
+    );
+    Ok(json!({ "reverted": true }))
+}
+
+/// What the agent is asked. What the window keeps is not in it.
+fn prompt(files: &Files, error: &str, on_message: bool) -> Result<String, String> {
+    let mut ask = String::from("A window of the app stopped working");
+    ask.push_str(if on_message {
+        ", as the user did something in it.\n\n"
+    } else {
+        ".\n\n"
+    });
+    let _ = write!(ask, "The error:\n{error}\n");
+    let mut size = 0;
+    for (name, bytes) in files.iter().filter(|(name, _)| is_luau(name)) {
+        let source = std::str::from_utf8(bytes).map_err(|_| format!("{name} is not text"))?;
+        size += source.len();
+        if size > MAX_SOURCE {
+            return Err("the window is too large to repair".to_owned());
+        }
+        let _ = write!(ask, "\n===== {name} =====\n{source}\n");
+    }
+    Ok(ask)
+}
+
+fn is_luau(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, end)| end == "luau")
+}
+
+/// Why an answer is not used, and whether another may be.
+struct Refused {
+    why: String,
+    again: bool,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Self { why, again: false }
+    }
+}
+
+fn again(why: impl Into<String>) -> Refused {
+    Refused {
+        why: why.into(),
+        again: true,
+    }
+}
+
+fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Value, Refused> {
+    let files = edited(&case.files, answer).map_err(again)?;
+    {
+        let work = Arc::clone(&lock(shared).versions.work);
+        let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = &case.it.state;
+        let done = try_out(&job.places, &files, &case.it)?;
+        if !done.errors.is_empty() {
+            let errors = done.errors.join("\n");
+            return Err(again(format!("With those edits it still fails:\n{errors}")));
+        }
+        if let Some(lost) = lost(before, &done.state) {
+            return Err(again(format!(
+                "With those edits it forgets what the user did: `{lost}` is gone from its state."
+            )));
+        }
+    }
+    let now = super::Now {
+        state: serde_json::to_value(to_json(&case.it.state)).ok(),
+        sketch: None,
+    };
+    let replaced = change(shared, job, &now, |job, window, current| {
+        if *current != case.files {
+            return Err("the window changed meanwhile".to_owned());
+        }
+        let replaced = window.current.clone();
+        job.add(window, &files, TITLE, &super::Now::default())?;
+        if let Some(version) = window.list.last_mut() {
+            version.mended = Some(replaced.clone());
+        }
+        files::write(&job.folder(), &files)?;
+        Ok(replaced)
+    })?;
+    let mut state = lock(shared);
+    state.versions.mends.case = None;
+    tell_agent(
+        &mut state,
+        &case.chat,
+        "The app repaired an error in your window by itself, so the files in your working folder \
+         are not as you last wrote them. Read them again before you change them.",
+    );
+    let version = state.versions.windows.get(&job.window);
+    Ok(json!({
+        "chat": case.chat, "mod": job.window, "title": TITLE,
+        "version": version.map(|window| &window.current), "replaced": replaced,
+    }))
+}
+
+fn to_json(state: &BTreeMap<String, Data>) -> Map<String, Value> {
+    state
+        .iter()
+        .map(|(part, kept)| (part.clone(), moonframe_providers::to_json(kept)))
+        .collect()
+}
+
+/// A field that a part kept `before` and has no more.
+fn lost(before: &BTreeMap<String, Data>, after: &BTreeMap<String, Data>) -> Option<String> {
+    before.iter().find_map(|(part, kept)| {
+        // A part it does not draw now keeps what it had, saved.
+        let (Data::Map(kept), Some(now)) = (kept, after.get(part)) else {
+            return None;
+        };
+        kept.iter()
+            .find(|(key, value)| **value != Data::Nil && now.get(key).is_none())
+            .map(|(key, _)| key.clone())
+    })
+}
+
+/// `files` with the edits in `answer`, each
+/// ```text
+/// EDIT main.luau
+/// <<<<<<<
+/// lines there now
+/// =======
+/// what replaces them
+/// >>>>>>>
+/// ```
+fn edited(files: &Files, answer: &str) -> Result<Files, String> {
+    let mut files = files.clone();
+    let mut lines = answer.lines();
+    let mut count = 0;
+    let whole = |files: &Files| -> usize {
+        let sources = files.iter().filter(|(name, _)| is_luau(name));
+        sources
+            .map(|(_, bytes)| bytes.split(|byte| *byte == b'\n').count())
+            .sum()
+    };
+    let before = whole(&files);
+    while let Some(line) = lines.next() {
+        let Some(name) = line.trim().strip_prefix("EDIT ") else {
+            continue;
+        };
+        let name = name.trim().trim_matches('`');
+        if lines.next().map(str::trim_end) != Some("<<<<<<<") {
+            return Err(format!("`EDIT {name}` needs a line of <<<<<<< after it"));
+        }
+        let mut until = |mark: &str| -> Result<String, String> {
+            let mut part = Vec::new();
+            for line in lines.by_ref() {
+                if line.trim_end() == mark {
+                    return Ok(part.join("\n"));
+                }
+                part.push(line);
+            }
+            Err(format!("an edit of `{name}` has no line of {mark}"))
+        };
+        let (old, new) = (until("=======")?, until(">>>>>>>")?);
+        let bytes = files
+            .get(name)
+            .filter(|_| is_luau(name))
+            .ok_or_else(|| format!("there is no file `{name}`"))?;
+        let source = String::from_utf8_lossy(bytes).into_owned();
+        if old.trim().is_empty() || source.matches(&old).count() != 1 {
+            return Err(format!(
+                "the lines an edit of `{name}` replaces must be in it, exactly and once:\n{old}"
+            ));
+        }
+        files.insert(name.to_owned(), source.replacen(&old, &new, 1).into_bytes());
+        count += 1;
+        if count > MAX_EDITS {
+            return Err(format!("more than {MAX_EDITS} edits"));
+        }
+    }
+    if count == 0 {
+        return Err("there is no edit in that answer".to_owned());
+    }
+    if whole(&files) + before / MOST_CUT < before {
+        return Err("those edits take out too much of the window: repair it instead".to_owned());
+    }
+    Ok(files)
+}
+
+/// The folders the app runs on, the lowest first.
+pub(super) fn layers(editable: &moonframe_providers::Editable) -> Vec<PathBuf> {
+    let layers = editable.layers.iter();
+    layers
+        .filter(|(role, _)| !role.starts_with("entry:"))
+        .map(|(_, folder)| folder.clone())
+        .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

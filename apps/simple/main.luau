@@ -55,7 +55,8 @@ type State = {
 	start: string, -- `last`, `new`, `home` or a saved UI's id
 	home_choice: number?, -- the last launch choice requested
 	-- The version the window of the chat `n` went back to, and from which.
-	back: { title: string, version: string, replaced: string, n: number }?,
+	back: { title: string, version: string, replaced: string, n: number, mended: boolean? }?,
+	broken: { any }?, -- what of the windows fails now (components/window-mender)
 	-- The last `n` given out.
 	last: number,
 	-- Started chats, newest first.
@@ -604,7 +605,15 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.seed = msg.seed or nil
 		return state, close_history(state)
 	elseif msg.went_back ~= nil then
-		state.back = msg.went_back and state.current and { title = msg.went_back.title, version = msg.went_back.version, replaced = msg.went_back.replaced, n = state.current } or nil
+		state.back = msg.went_back and state.current and { title = msg.went_back.title, version = msg.went_back.version, replaced = msg.went_back.replaced, n = state.current } :: any or nil
+	elseif msg.mended then
+		-- Only said of the window shown; the bookmark of any other lists it.
+		local chat, done = current(state), msg.mended
+		if chat and chat.chat == done.chat then
+			state.back = { title = done.title, version = done.version, replaced = done.replaced, n = chat.n, mended = true } :: any
+		end
+	elseif msg.topic == "app/broken" then
+		state.broken = if #msg.value > 0 then msg.value else nil
 	elseif msg.undo then
 		return state, { { to = `ui-bookmark#versions-{state.current or 0}`, msg = { use = msg.undo, undo = true } } }
 	elseif msg.seeded then
@@ -769,6 +778,7 @@ return mod<<State>> {
 		state.start = state.start or "last"
 		-- The files that come back start the shell over: not only a launch does.
 		state.back = if restored then nil else state.back
+		state.broken = nil -- told again
 		if restored and state.start ~= "last" then
 			fresh(state)
 			state.last += 1
@@ -807,7 +817,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/start-chat", "app/keep-chat", "app/keepers", "work/ask" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/start-chat", "app/keep-chat", "app/keepers", "app/broken", "work/ask" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.
@@ -938,7 +948,7 @@ return mod<<State>> {
 			state.refused and ui.row { class = "simple-refused", shrink = false, justify = "center", ui.text { state.refused, size = "small", tone = "warning", wrap = true } },
 			body,
 			simple_helpers {
-				service = service, hidden = app.window.hidden,
+				service = service, chats = state.chats, broken = state.broken, hidden = app.window.hidden,
 				fresh = not chat and not state.history and not home,
 				begin = state.begin ~= nil,
 				tight = (app.window.width or ROOM.width) - taken.width <= CHAT.width,

@@ -13,6 +13,7 @@
 mod agent_tools;
 mod agents;
 mod ahead;
+mod breaks;
 mod capture;
 mod cause;
 mod commands;
@@ -111,12 +112,12 @@ pub struct Workspace {
     view_diagnostics: Option<ViewDiagnostics>,
     /// What was told of each module's view problems.
     told: BTreeMap<String, diagnose::Told>,
+    breaks: breaks::Breaks,
     /// Set while reloading, which reports every entry at its end.
     reloading: bool,
     /// Whether views are read strictly, as a check reads them.
     strict: bool,
-    /// Where entries' views are published as they draw, and the draw each
-    /// was published at.
+    /// Where entries' views are published, and the draw each was published at.
     shared: Option<(crate::entries::Entries, BTreeMap<String, u64>)>,
     roots: Roots,
     /// A static checked shell must stay isolated even when a host
@@ -463,6 +464,7 @@ impl Workspace {
             entry_statuses: None,
             view_diagnostics: None,
             told: BTreeMap::new(),
+            breaks: breaks::Breaks::default(),
             reloading: false,
             strict: false,
             shared: None,

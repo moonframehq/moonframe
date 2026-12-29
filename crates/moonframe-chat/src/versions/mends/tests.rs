@@ -1,0 +1,293 @@
+use {
+    super::*,
+    crate::{
+        Chat, commands, setup,
+        versions::{
+            self,
+            tests::{App, state as ticks, transcript},
+        },
+    },
+};
+
+/// Fails to draw once `ticked` is a word.
+const LIST: &str = r#"return mod {
+  init = function(previous) return previous or { ticked = 0, note = "mine" } end,
+  update = function(state, msg)
+    if msg.tick then state.ticked = msg.tick end
+    return state
+  end,
+  view = function(state) return ui.text(`{state.ticked + 1} done`) end,
+}
+"#;
+
+const GOOD: &str = "\
+Here is the repair.
+
+EDIT main.luau
+<<<<<<<
+  view = function(state) return ui.text(`{state.ticked + 1} done`) end,
+=======
+  view = function(state) return ui.text(`{(tonumber(state.ticked) or 0) + 1} done`) end,
+>>>>>>>
+";
+
+fn app() -> App {
+    let app = App::new();
+    app.file("window-1/main.luau", LIST);
+    app.turn(&["Make a list"], 1);
+    app
+}
+
+fn kept() -> Value {
+    json!({ "#shown": { "ticked": "three", "note": "mine" } })
+}
+
+/// How the window's files fail from `state`, as the shell is told.
+fn error(app: &App, state: &Value) -> String {
+    let job = job(&app.shared, "a", "shell").unwrap();
+    let it = asked(&job, &broke(state, "")).unwrap();
+    let files = files::read(&job.folder()).unwrap().unwrap();
+    let done = try_out(&job.places, &files, &it).unwrap();
+    done.errors.first().cloned().unwrap_or_default()
+}
+
+fn broke(state: &Value, error: &str) -> Value {
+    json!({
+        "mend_look": "a", "copy": "shown", "key": "window-1#shown", "error": error,
+        "props": { "shown": true }, "state": state,
+    })
+}
+
+fn look(app: &App, state: &Value) -> Value {
+    app.ask("mend_look", broke(state, &error(app, state)))
+}
+
+/// The hidden chat, whose agent said `answer`.
+fn said(app: &App, answer: &str) {
+    let mut chat = Chat::starting("q".into(), "shell".into(), "claude".into(), "/mends".into());
+    let mut whole = serde_json::to_value(transcript("idle", &["Repair it"])).unwrap();
+    let mut entries = whole["entries"].as_array().unwrap().clone();
+    // As where it thought between two.
+    let (first, rest) = answer.split_once('\n').unwrap_or((answer, ""));
+    for (id, text) in [(2, first), (3, rest)] {
+        entries.push(json!({ "id": id, "kind": { "type": "agent", "text": text } }));
+    }
+    whole["entries"] = json!(entries);
+    chat.transcript = Some(serde_json::from_value(whole).unwrap());
+    let mut state = lock(&app.shared);
+    state.chats.retain(|chat| chat.id != "q");
+    state.chats.push(chat);
+}
+
+fn attempt(app: &App, case: &Value, answer: &str) -> Value {
+    said(app, answer);
+    app.ask("mend_try", json!({ "mend_try": case, "by": "q" }))
+}
+
+/// A field named as another action would have the message taken for that one.
+#[test]
+fn what_is_sent_for_a_repair_is_taken_for_nothing_else() {
+    for message in [
+        json!({
+            "mend_look": "a", "copy": "shown", "key": "k", "error": "e", "props": {},
+            "msg": {}, "state": {}, "id": "mend-look",
+        }),
+        json!({ "mend_try": "c", "by": "q", "id": "mend-try" }),
+        json!({ "mend_windows": true, "id": "settings:mends" }),
+    ] {
+        let named = ["focus"]
+            .iter()
+            .chain(commands::ACTIONS)
+            .chain(setup::ACTIONS)
+            .chain(versions::ACTIONS)
+            .find(|key| message.get(**key).is_some())
+            .unwrap();
+        assert!(ACTIONS.contains(named), "{named} in {message}");
+    }
+}
+
+#[test]
+fn a_window_that_broke_is_repaired_as_a_version_that_can_be_undone() {
+    let app = app();
+    let seen = look(&app, &kept());
+    assert_eq!(seen["ok"], true, "{seen}");
+    let ask = seen["ask"].as_str().unwrap();
+    assert!(ask.contains("===== main.luau ====="), "{ask}");
+    // What the user has in it is theirs.
+    assert!(!ask.contains("three"), "{ask}");
+
+    let done = attempt(&app, &seen["case"], GOOD);
+    assert_eq!(done["ok"], true, "{done}");
+    assert!(app.text("window-1/main.luau").contains("tonumber"));
+    assert_eq!(app.titles(), [TITLE, "Make a list"]);
+    assert_eq!(app.versions()[0]["id"], done["version"]);
+    assert!(
+        lock(&app.shared).chats[0]
+            .context
+            .as_deref()
+            .is_some_and(|told| told.contains("repaired an error"))
+    );
+    // Nothing of the rehearsal is left.
+    assert!(!app.mods().join("../../kept").join(STAGE).exists());
+
+    // Undone, it is broken again, and stays as the user wants it.
+    let back = app.ask(
+        "use_version",
+        json!({ "use_version": "a", "version": done["replaced"] }),
+    );
+    assert_eq!(back["ok"], true, "{back}");
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    let seen = look(&app, &kept());
+    assert_eq!(seen["error"], "that was tried already");
+}
+
+#[test]
+fn an_answer_that_does_not_repair_it_never_reaches_the_window() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    let same = GOOD.replace("(tonumber(state.ticked) or 0)", "(state.ticked)");
+    let done = attempt(&app, &case, &same);
+    assert_eq!(done["ok"], false, "{done}");
+    // Another is told what became of it.
+    let ask = done["ask"].as_str().unwrap();
+    for told in ["===== main.luau =====", "(state.ticked) + 1", "still fails"] {
+        assert!(ask.contains(told), "{told} in {ask}");
+    }
+    // The second is the last.
+    let forgets = "EDIT main.luau\n<<<<<<<\nreturn previous or { ticked = 0, note = \"mine\" }\n\
+                   =======\nreturn { ticked = 0 }\n>>>>>>>\n";
+    let done = attempt(&app, &case, forgets);
+    assert!(
+        done["error"].as_str().unwrap().contains("forgets"),
+        "{done}"
+    );
+    assert!(done["ask"].is_null());
+    assert!(
+        app.tell("mend_try", &json!({ "mend_try": case, "by": "q" }))
+            .is_err()
+    );
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    assert_eq!(app.versions().len(), 1);
+}
+
+#[test]
+fn a_window_changed_meanwhile_is_left_alone() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    let newer = LIST.replace("done", "ticked");
+    app.file("window-1/main.luau", &newer);
+    let done = attempt(&app, &case, GOOD);
+    assert_eq!(done["error"], "the window changed meanwhile");
+    assert_eq!(app.text("window-1/main.luau"), newer);
+    // Nor is one looked at while its agent works.
+    lock(&app.shared).chats[0].transcript = Some(transcript("working", &["More"]));
+    assert!(app.tell("mend_look", &broke(&kept(), "x")).is_err());
+}
+
+#[test]
+fn a_repair_that_breaks_what_worked_is_taken_back_for_good() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    // Good for a word, and fails for more than five.
+    let hasty = GOOD.replace(
+        "(tonumber(state.ticked) or 0)",
+        "(if state.ticked == \"three\" then 3 elseif state.ticked > 5 then nil else state.ticked)",
+    );
+    assert_eq!(attempt(&app, &case, &hasty)["ok"], true);
+    let seen = look(&app, &ticks(9));
+    assert_eq!(seen["reverted"], true, "{seen}");
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    assert_eq!(look(&app, &kept())["error"], "that was tried already");
+}
+
+#[test]
+fn a_fault_the_repair_did_not_cause_keeps_the_repair() {
+    let app = App::new();
+    let two = LIST
+        .replace("if msg.tick", "local _ = 1\n    if msg.tick")
+        .replace(
+            "return ui.text(",
+            "local _ = #state.note\n    return ui.text(",
+        );
+    app.file("window-1/main.luau", &two);
+    app.turn(&["Make a list"], 1);
+    let case = look(&app, &kept())["case"].clone();
+    let good = "EDIT main.luau\n<<<<<<<\nstate.ticked + 1\n=======\n\
+                (tonumber(state.ticked) or 0) + 1\n>>>>>>>\n";
+    assert_eq!(attempt(&app, &case, good)["ok"], true);
+    let seen = look(&app, &json!({ "#shown": { "ticked": 1, "note": 4 } }));
+    assert!(seen["case"].is_string(), "{seen}");
+    assert!(app.text("window-1/main.luau").contains("tonumber"));
+}
+
+#[test]
+fn it_can_be_off_and_does_so_much_in_a_day() {
+    let app = app();
+    // One that does not fail when tried is not touched.
+    let seen = app.ask("mend_look", broke(&ticks(1), "a hiccup"));
+    assert_eq!(seen["error"], "it does not break that way on its own");
+    assert!(lock(&app.shared).versions.mends.started.is_empty());
+
+    lock(&app.shared)
+        .versions
+        .mends
+        .started
+        .extend([now_ms(); A_DAY]);
+    let seen = look(&app, &kept());
+    assert_eq!(seen["error"], "enough windows were repaired today");
+    // A day later there is room, and that one was not given up.
+    for at in &mut lock(&app.shared).versions.mends.started {
+        *at -= DAY_MS;
+    }
+    assert_eq!(look(&app, &kept())["ok"], true);
+
+    app.tell("mend_windows", &json!({ "mend_windows": false }))
+        .unwrap();
+    assert!(app.tell("mend_look", &broke(&kept(), "x")).is_err());
+    // As the next launch has it.
+    let record = lock(&app.shared).versions.mends.record();
+    let next = Mends::restore(&record);
+    assert!(!next.on());
+    assert_eq!(next.record(), record);
+}
+
+#[test]
+fn only_a_part_of_the_chats_own_window_is_looked_at() {
+    let app = app();
+    for (copy, key) in [
+        ("shown", "window-2#shown"),
+        ("shown", "window-1#shown-2"),
+        ("", "window-1#"),
+    ] {
+        let mut message = broke(&kept(), "x");
+        message["copy"] = json!(copy);
+        message["key"] = json!(key);
+        assert!(app.tell("mend_look", &message).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn edits_replace_what_is_there_once_and_take_out_little() {
+    let files = Files::from([
+        ("main.luau".to_owned(), "a\nb\nb\nc\nd".into()),
+        ("moonframe.toml".to_owned(), "name = 1".into()),
+    ]);
+    let edit = |name: &str, old: &str, new: &str| {
+        edited(
+            &files,
+            &format!("EDIT {name}\n<<<<<<<\n{old}\n=======\n{new}\n>>>>>>>"),
+        )
+    };
+    assert_eq!(
+        edit("main.luau", "a\nb", "a\nx").unwrap()["main.luau"],
+        b"a\nx\nb\nc\nd"
+    );
+    assert!(edit("main.luau", "b", "x").is_err());
+    assert!(edit("main.luau", "z", "x").is_err());
+    assert!(edit("main.luau", "b\nb\nc", "x").is_err());
+    assert!(edit("other.luau", "a", "x").is_err());
+    // What a window may do is not the agent's to change.
+    assert!(edit("moonframe.toml", "name = 1", "name = 2").is_err());
+    assert!(edited(&files, "I would rewrite it.").is_err());
+    assert!(edited(&files, "EDIT main.luau\n<<<<<<<\na\n=======\nx").is_err());
+}

@@ -1699,6 +1699,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
 - `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
   mounted copy starts again from what `app:window-state` answered, as when a
   window goes back to an earlier version. Without a `state` it starts as new.
+- `app/broken`, a topic only the shell hears (`subscribe = { "app/broken" }`):
+  the list of what fails now of the mods it draws, each `{ mod, copy, key,
+  error, phase, props?, msg?, loads }`, when that changes, and `{}` once all
+  draws. `phase` is `load`, `update` (`msg` is what it failed on) or `view`.
+  Simple repairs its chats' windows from it (`window-mender`).
 - `app:pdf`, `msg` `{ html | html_file | url, pdf, paper?, reply? }`: a page
   made into a PDF file, as a reader saves an article (macOS, with the
   `browser` feature). The page is `html` (text, up to 1 MiB), `html_file`

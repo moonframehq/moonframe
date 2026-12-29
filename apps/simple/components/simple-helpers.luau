@@ -9,15 +9,18 @@ local quick_chat = use "quick-chat"
 local room_check = use "room-check"
 local state_keeper = use "state-keeper"
 local went_back = use "went-back"
+local window_mender = use "window-mender"
 
 type Props = {
 	service: any,
+	chats: { any }?,
+	broken: { any }?,
 	hidden: boolean?,
 	fresh: boolean?,
 	begin: boolean?,
 	tight: boolean,
 	keeper: { id: string, chat: string, mod: string, version: string }?,
-	back: { title: string, replaced: string }?,
+	back: { title: string, replaced: string, mended: boolean? }?,
 	asked: { id: string, width: number, height: number }?,
 	tabs: { id: string, width: number, height: number }?,
 }
@@ -26,10 +29,12 @@ return component {
 	title = "Simple Helpers",
 	category = "Simple",
 	icon = "wrench",
-	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, going back a version, and a new chat from any app.",
-	when = "Simple's shell only: it hears what those send, `new`, `begun` and `{ stale_favorites = true }`.",
+	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, going back a version, repairing a window that broke, and a new chat from any app.",
+	when = "Simple's shell only: it hears what those send, `new`, `begun`, `{ mended = .. }` and `{ stale_favorites = true }`.",
 	props = {
 		["service"] = "`app.chat`",
+		["chats"] = "the shell's chats",
+		["broken"] = "what of their windows is broken, from `app/broken`",
 		["hidden"] = "`app.window.hidden`",
 		["fresh"] = "a new chat shows, which offers favorites",
 		["begin"] = "a new chat waits to be asked something as it is drawn",
@@ -49,6 +54,7 @@ return component {
 			gap = "none",
 			props.keeper and state_keeper(props.keeper),
 			props.back and went_back(props.back),
+			window_mender { id = "mender", service = service, chats = props.chats or {}, broken = props.broken },
 			open_copy { id = "open" },
 			-- A few ids, taken in turn: each is kept as saved state.
 			props.fresh and history and history.revision and history_watch { id = `favorites-{history.revision % 97}`, msg = { stale_favorites = true } },
