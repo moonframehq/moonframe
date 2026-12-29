@@ -50,6 +50,10 @@ impl Chats {
         let shared = Arc::clone(&self.state);
         let host = host.clone();
         let launched = id;
+        let fresh = {
+            let state = lock(&shared);
+            state.is_warm(id) || state.chat(id).is_some_and(|chat| chat.fresh)
+        };
         let (id, agent, cwd, path) = (
             id.to_owned(),
             agent.to_owned(),
@@ -106,6 +110,7 @@ impl Chats {
                     }
                     servers
                 };
+                let mut birth = None;
                 let started = program::spawn(
                     &program::Spawn {
                         program: &program,
@@ -121,6 +126,12 @@ impl Chats {
                         mcp_servers: &servers,
                     },
                     |pid| {
+                        if fresh
+                            && !scripted
+                            && servers.iter().any(|s| s["name"] == moonframe_env::SERVER)
+                        {
+                            birth = moonframe_env::signing_birth(pid);
+                        }
                         if !lock(&shared).is_warm(&id) {
                             return;
                         }
@@ -159,6 +170,7 @@ impl Chats {
                         endpoint,
                         given,
                     }) => {
+                        chat.signing_birth = birth;
                         chat.given = given;
                         chat.pid = Some(pid);
                         chat.endpoint = Some(endpoint.clone());
@@ -219,6 +231,8 @@ impl Chats {
             if keeps {
                 chat.hold_words();
             }
+            chat.signing_birth = None;
+            chat.fresh = false;
             chat.phase = Phase::Starting;
             chat.cursor = None;
             (
@@ -301,6 +315,7 @@ mod tests {
             folder: None,
             created: 0,
             pid: None,
+            signing_birth: None,
             endpoint: None,
             session: None,
             phase: Phase::Starting,

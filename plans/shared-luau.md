@@ -1,9 +1,12 @@
 # One Luau for Moonframe and Sheprd
 
-Status (2026-12-29): step 1 is three pull requests, moonkit#10 first. Making the
-Moonframe window Sheprd's default is in progress. The plan comes from reading Moonframe at
-`2c67da5d43` (Simple 1.11.164), Sheprd at `2011686c0b` and Moonkit at
-`8a0bf17`. Check the code again before starting a step.
+Status (2026-12-29): step 1 is in review, starting with
+[moonkit#10](https://github.com/moonframehq/moonkit/pull/10). Making the
+Moonframe window Sheprd's default has started.
+
+The plan comes from reading Moonframe at `2c67da5d43` (Simple 1.11.164), Sheprd
+at `2011686c0b` and Moonkit at `8a0bf17`. Check the code again before starting
+a step.
 
 Sheprd has a Luau of its own for chat blocks and mods: a sandbox, a set of
 elements and the code that draws them. Moonframe has all three too. This plan

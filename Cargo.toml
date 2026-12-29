@@ -66,6 +66,7 @@ members = [
   "crates/moonframe-rune",
   "crates/moonframe-runs",
   "crates/moonframe-scheduler",
+  "crates/moonframe-shared-page",
   "crates/moonframe-shell",
   "crates/moonframe-speech",
   "crates/moonframe-store",
@@ -122,12 +123,15 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
-# What agents say to each other (moonframe-runs, moonframe-agent-map) and when
-# jobs run (moonframe-scheduler), shared with Moltis and Sheprd. To work on them
-# beside this app, patch them to a local checkout as below.
-moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7" }
-moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7" }
-moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7" }
+# What agents say to each other (moonframe-runs, moonframe-agent-map), a page
+# an agent works (moonframe-shared-page), the sandbox Luau runs in
+# (moonframe-core) and when jobs run (moonframe-scheduler), shared with Moltis
+# and Sheprd. To work on them beside this app, patch them to a local checkout
+# as below.
+moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
+moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
+moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
+moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"
@@ -246,6 +250,7 @@ moonframe-providers   = { path = "crates/moonframe-providers" }
 moonframe-reach       = { path = "crates/moonframe-reach" }
 moonframe-rune        = { path = "crates/moonframe-rune" }
 moonframe-runs        = { path = "crates/moonframe-runs" }
+moonframe-shared-page = { path = "crates/moonframe-shared-page" }
 moonframe-shell       = { path = "crates/moonframe-shell" }
 moonframe-speech      = { path = "crates/moonframe-speech" }
 moonframe-store       = { path = "crates/moonframe-store" }
@@ -274,11 +279,13 @@ objc2-speech               = { default-features = false, version = "0.3" }
 objc2-user-notifications   = { default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNUserNotificationCenter", "block2", "std"], version = "0.3" }
 objc2-vision               = { default-features = false, features = ["VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "std"], version = "0.3" }
 objc2-web-kit              = { default-features = false, features = ["WKWebView", "objc2-app-kit", "std"], version = "0.3" }
+pgp                        = { default-features = false, version = "0.23.1" }
 pkg-config                 = "0.3"
 png                        = "0.18"
 portable-pty               = "0.9"
 # Checks the qr-code component's Luau encoder in tests (moonframe-core).
 qrcode            = { default-features = false, version = "0.15" }
+rand              = "0.10"
 raw-window-handle = "0.6"
 regex             = "1"
 # Parses app folder SVGs so only safe shape elements and attributes pass (moonframe-core).

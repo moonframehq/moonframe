@@ -42,7 +42,10 @@ use {
 };
 
 #[cfg(unix)]
-pub use transport::connect;
+pub use {
+    clock::{ttl as wake_seconds, upcoming},
+    transport::connect,
+};
 
 #[cfg(unix)]
 fn id() -> String {

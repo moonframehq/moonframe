@@ -591,8 +591,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   the next launch, so a reader stays signed in across launches and updates.
   Each is kept 400 days from when it was first seen; one tied to a storage
   partition is left as WebKit holds it. `command = "forget-sign-ins"` asks the
-  user whether to sign pages out of them and forget them: give the user a
-  control for it.
+  user whether to sign pages out of them and forget them, with all that
+  pages with a `profile` keep: give the user a control for it.
 - **`url`:** the page goes there when the mod passes an address different
   from the last one it passed. Links the user follows stand until then.
   To load the same address again, use `browser-reload`. Only `http://`,
@@ -2848,6 +2848,10 @@ return state, { { to = "app:answer", msg = { call = msg.call, text = "..." } } }
 -- from `init`, as the app forgets it when it closes:
 return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
 ```
+
+An app's own `main.luau` may give tools too: agents use those without asking,
+and each call also says `by`, the chat's window (`window-3`), or "" for no
+chat, as the app knows it. A plugin is not told which chat calls.
 
 See "Tools for agents" in docs/plugins.md.
 
