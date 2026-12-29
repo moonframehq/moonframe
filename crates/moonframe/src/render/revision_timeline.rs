@@ -14,7 +14,7 @@ use {
         styling::{LookExt as _, StyleExt as _},
     },
     crate::color::ThemeColor as _,
-    geometry::{Tick, capacity, nearest, position, ticks},
+    geometry::{Tick, capacity, margin, nearest, position, ticks},
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_core::{Part, Resolved, RevisionTimeline, TimelineSide},
     std::{
@@ -186,8 +186,9 @@ impl TimelineView {
         let bounds = self.bounds.get();
         // A larger inset leaves room for the card, not more rail to point at.
         let y = f32::from(point.y - bounds.top());
-        let beyond = self.model.metrics.inset - 20.0;
-        if beyond > 0.0 && !(beyond..=f32::from(bounds.size.height) - beyond).contains(&y) {
+        let height = f32::from(bounds.size.height);
+        let beyond = margin(height, &self.model.metrics) - 20.0;
+        if beyond > 0.0 && !(beyond..=height - beyond).contains(&y) {
             return false;
         }
         let distance = if self.model.side == TimelineSide::Left {

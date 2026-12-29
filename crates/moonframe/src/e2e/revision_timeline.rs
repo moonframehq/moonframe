@@ -247,3 +247,26 @@ return mod {
     window.click_at(at(107.0));
     assert_eq!(window.log(), "|b|a");
 }
+
+#[gpui_kit::test]
+fn revision_timeline_inset_taller_than_the_box_still_selects(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '' } end,
+    update = function(state, msg) logged(state, msg.revision) end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            entries = { { id = 'a', label = 'Only', summary = string.rep('line\n', 12) } },
+            select = 'pick', side = 'left', labels = 'hover', dates = false, preview = true,
+            width = 300, height = 220, inset = 150, summary_lines = 12,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.center().y));
+    assert_eq!(window.log(), "|a");
+}

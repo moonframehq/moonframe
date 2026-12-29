@@ -96,6 +96,19 @@ pub(super) fn clamp_words(text: &str, mut fits: impl FnMut(&str) -> bool) -> Str
     }
 }
 
+/// Lines of summary that fit a card in a timeline `height` tall, at most
+/// `wanted`.
+fn fitting_lines(height: f32, day: bool, wanted: usize) -> usize {
+    let bare = 8.0
+        + 34.0
+        + if day {
+            17.0
+        } else {
+            0.0
+        };
+    wanted.min(((height - bare) / 17.0).max(0.0) as usize)
+}
+
 /// How many lines `lines` take once wrapped.
 fn wrapped_lines(lines: &[WrappedLine]) -> usize {
     lines
@@ -146,9 +159,9 @@ pub(super) fn card(
     };
     // A clamp would leave the rest of the text unwrapped on its last line,
     // past the card's edge: the summary is cut to the lines instead.
-    let summary = clamp_words(entry.summary.as_deref().unwrap_or(""), |text| {
-        wrapped_lines(&shape(text, window)) <= summary_lines
-    });
+    let most = fitting_lines(f32::from(area.size.height), day.is_some(), summary_lines);
+    let summary = entry.summary.as_deref().filter(|_| most > 0).unwrap_or("");
+    let summary = clamp_words(summary, |text| wrapped_lines(&shape(text, window)) <= most);
     let lines = shape(&summary, window);
     let body_height: Pixels = lines.iter().map(|line| line.size(px(17.0)).height).sum();
     let height = px(34.0
