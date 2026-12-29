@@ -246,7 +246,7 @@ fn identity(line: &str) -> Option<&str> {
 
 pub(crate) fn instructions(key: &GpgKey, token: &str, socket: &Path, exe: &Path) -> String {
     format!(
-        "Tell the user to open Settings → Environment and review the pending commit when Git waits (3 minutes). Start this command within 10 minutes, adding your commit arguments:\n\
+        "Tell the user to open Settings → Security and review the pending commit when Git waits (3 minutes). Start this command within 10 minutes, adding your commit arguments:\n\
         MOONFRAME_GPG_SOCKET={} MOONFRAME_GPG_TOKEN={token} git -c gpg.format=openpgp -c gpg.openpgp.program={} commit -S{}\n\
         The Git committer email must already be {}. If it differs or signing fails, stop and tell the user. Never bypass signing or change their identity. Call gpg_key again for another commit.",
         quoted(socket),

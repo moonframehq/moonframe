@@ -1,6 +1,7 @@
 //! How the user has an app with chats laid out, the same for every window of
 //! the app and at every launch: `{ interface = { navigation = "none" } }`
-//! picks a style for one of [`PARTS`], and `false` goes back to the app's own.
+//! picks a style for one of [`PARTS`] (what shows on the left, and how open
+//! chats show together), and `false` goes back to the app's own.
 //! `app.chat.interface` is what was picked. Which styles there are, and what
 //! shows when one is gone, is the shell's to say.
 use {
@@ -9,7 +10,7 @@ use {
 };
 
 /// What a style may be picked for.
-const PARTS: &[&str] = &["navigation"];
+const PARTS: &[&str] = &["layout", "navigation"];
 
 #[derive(Default)]
 pub(crate) struct Interface(Map<String, Value>);
@@ -80,7 +81,10 @@ mod tests {
         assert_eq!(interface.shared(), json!({ "navigation": "none" }));
         let again = Interface::restore(&interface.shared());
         assert_eq!(again.shared(), interface.shared());
+        interface.pick("layout", &json!("stacked")).unwrap();
         interface.pick("navigation", &json!(false)).unwrap();
+        assert_eq!(interface.shared(), json!({ "layout": "stacked" }));
+        interface.pick("layout", &json!(false)).unwrap();
         assert_eq!(interface.shared(), json!({}));
     }
 

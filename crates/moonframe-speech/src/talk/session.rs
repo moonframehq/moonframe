@@ -29,14 +29,29 @@ use {
 /// microphone never waits on a chat that went away.
 const STALLED: Duration = Duration::from_secs(4);
 
+/// How long the microphone may take to hand over what was being said.
+const HANDING_OVER: Duration = Duration::from_secs(1);
+const NO_SOUND: &str = "The microphone gave no sound. Allow it in your system's privacy settings, and check which one is picked.";
+const NO_WORDS: &str = "No words were heard in what you said. Try again, closer to the microphone.";
+
 /// Something that listens until dropped: the microphone, or a test's.
 pub(super) trait Ear: Send {
     fn send_now(&self);
+    fn finish(&self);
+    fn finished(&self) -> bool;
 }
 
 impl Ear for Listener {
     fn send_now(&self) {
         Listener::send_now(self);
+    }
+
+    fn finish(&self) {
+        Listener::finish(self);
+    }
+
+    fn finished(&self) -> bool {
+        Listener::finished(self)
     }
 }
 
@@ -71,7 +86,7 @@ pub(super) struct Session {
     pub(super) owner: String,
     pub(super) origin: Origin,
     pub(super) engine: Engine,
-    pub(super) reader: Reader,
+    pub(super) reader: Option<Reader>,
     pub(super) muted: bool,
     pub(super) mouth: Mouth,
     /// The models are in memory, or why they can't be.
@@ -87,6 +102,16 @@ pub(super) struct Session {
     /// The microphone is to be opened again, once nobody is talking.
     stale: bool,
     level: f32,
+    /// The user is done: what they said is written down, and that is all.
+    finishing: Option<Instant>,
+    /// A button press holds the words across pauses until release.
+    pressed: Option<Instant>,
+    words: String,
+    /// The microphone gave no sound yet, not even a room's.
+    silent: bool,
+    sound: bool,
+    /// The last thing said had no words in it.
+    missed: bool,
     waiting: VecDeque<Wav>,
     writing: Option<Writing>,
     reading: Option<Reading>,
@@ -96,7 +121,7 @@ impl Session {
     pub(super) fn new(
         (owner, origin): (String, Origin),
         engine: Engine,
-        reader: Reader,
+        reader: Option<Reader>,
         mouth: Mouth,
         open: OpenEar,
         wake: Arc<dyn Fn() + Send + Sync>,
@@ -119,14 +144,46 @@ impl Session {
             hearing: false,
             stale: false,
             level: 0.0,
+            finishing: None,
+            pressed: None,
+            words: String::new(),
+            silent: false,
+            sound: false,
+            missed: false,
             waiting: VecDeque::new(),
             writing: None,
             reading: None,
         }
     }
 
+    pub(super) fn press(&mut self, choices: &Choices) -> Result<(), String> {
+        self.pressed = Some(Instant::now());
+        self.open_ear(choices)
+    }
+
+    pub(super) fn held(&self) -> bool {
+        self.pressed.is_some()
+    }
+
+    pub(super) fn release(&mut self) {
+        let Some(start) = self.pressed else {
+            return;
+        };
+        if self.finishing() {
+            return;
+        }
+        if start.elapsed() < crate::HOLD {
+            self.pressed = None;
+            return;
+        }
+        self.finish();
+    }
+
     /// The answer `key` as it is so far. Each is read once.
     pub(super) fn say(&mut self, key: &str, text: &str, done: bool) {
+        if self.finishing() || self.held() {
+            return;
+        }
         if self.reading.as_ref().is_none_or(|now| now.key != key) {
             self.reading = Some(Reading {
                 key: key.to_owned(),
@@ -146,8 +203,10 @@ impl Session {
         } else {
             reading.chunks.next(text)
         };
-        if !reading.hushed {
-            self.mouth.say(pieces, &self.reader);
+        if !reading.hushed
+            && let Some(reader) = &self.reader
+        {
+            self.mouth.say(pieces, reader);
         }
     }
 
@@ -174,8 +233,52 @@ impl Session {
         }
     }
 
+    /// Closes the microphone once what is being said now is in, for the
+    /// conversation to end when it is written down.
+    pub(super) fn finish(&mut self) {
+        self.hush();
+        self.missed = false;
+        self.finishing.get_or_insert_with(Instant::now);
+        if let Some(ear) = &self.ear {
+            ear.finish();
+        }
+    }
+
+    pub(super) fn finishing(&self) -> bool {
+        self.finishing.is_some()
+    }
+
+    /// Once all there was to write down is, why nothing came of it, if
+    /// something should have.
+    pub(super) fn finished(&self) -> Option<Option<&'static str>> {
+        let done = self.finishing()
+            && self.ear.is_none()
+            && self.writing.is_none()
+            && self.waiting.is_empty();
+        done.then_some(match (self.silent, self.missed) {
+            (true, _) => Some(NO_SOUND),
+            _ if self.held() && self.words.is_empty() => Some(NO_WORDS),
+            (_, true) if !self.held() => Some(NO_WORDS),
+            _ => None,
+        })
+    }
+
+    pub(super) fn held_text(&self) -> Option<&str> {
+        (!self.words.is_empty()).then_some(&self.words)
+    }
+
+    pub(super) fn silent(&self) -> bool {
+        self.silent
+    }
+
+    pub(super) fn missed(&self) -> bool {
+        self.missed
+    }
+
     pub(super) fn state(&self) -> &'static str {
-        if crate::lock(&self.loaded).is_none() {
+        if self.finishing() {
+            "transcribing"
+        } else if self.ear.is_none() && crate::lock(&self.loaded).is_none() {
             "starting"
         } else if self.speaking() {
             "speaking"
@@ -206,11 +309,32 @@ impl Session {
     /// would hear as it would an answer.
     pub(super) fn look(&mut self, choices: &Choices, sampling: bool) -> Vec<News> {
         let mut news = Vec::new();
+        // A quick tap switches to hands-free. Deliver even a very early
+        // result before any later words.
+        if !self.held() && !self.words.is_empty() {
+            news.push(News::Said(std::mem::take(&mut self.words)));
+        }
+        // Close before draining events: a worker that finished between
+        // ticks may have queued audio without ever reporting Speaking.
+        if let Some(since) = self.finishing
+            && (self.ear.as_ref().is_some_and(|ear| ear.finished())
+                || since.elapsed() >= HANDING_OVER)
+        {
+            self.ear = None;
+            self.hearing = false;
+        }
         self.take_in(choices, &mut news);
         self.write_down(&mut news);
+        if self.finishing() {
+            return news;
+        }
         let ready = matches!(*crate::lock(&self.loaded), Some(Ok(())));
         let aloud = sampling || self.speaking();
-        let wanted = ready && !self.muted && (choices.interrupt || !aloud);
+        // Capture from button down, even during cold model startup.
+        // Transcription waits for the recognizer on its own worker.
+        let wanted = (ready || self.held() || self.ear.is_some())
+            && !self.muted
+            && (choices.interrupt || !aloud);
         if self.stale && !self.hearing {
             self.ear = None;
         }
@@ -220,27 +344,32 @@ impl Session {
                 self.level = 0.0;
                 self.opening += 1;
             }
-        } else if self.ear.is_none() {
-            self.opening += 1;
-            self.stale = false;
-            let (opening, hears, wake) = (self.opening, self.hears.clone(), Arc::clone(&self.wake));
-            let frames = (choices.pause * 50.0).round() as usize;
-            let opened = (self.open)(
-                frames,
-                Box::new(move |heard| {
-                    // Levels wait for the next look; the rest is news now.
-                    let quiet = matches!(heard, Heard::Level(_));
-                    if hears.send((opening, heard)).is_ok() && !quiet {
-                        wake();
-                    }
-                }),
-            );
-            match opened {
-                Ok(ear) => self.ear = Some(ear),
-                Err(problem) => news.push(News::Failed(problem)),
-            }
+        } else if self.ear.is_none()
+            && let Err(problem) = self.open_ear(choices)
+        {
+            news.push(News::Failed(problem));
         }
         news
+    }
+
+    // Starting the worker here lets button-down capture immediately,
+    // without waiting for the provider's next tick or loading the models.
+    fn open_ear(&mut self, choices: &Choices) -> Result<(), String> {
+        self.opening += 1;
+        self.stale = false;
+        let (opening, hears, wake) = (self.opening, self.hears.clone(), Arc::clone(&self.wake));
+        let frames = (choices.pause * 50.0).round() as usize;
+        self.ear = Some((self.open)(
+            frames,
+            Box::new(move |heard| {
+                // Levels wait for the next look; the rest is news now.
+                let quiet = matches!(heard, Heard::Level(_));
+                if hears.send((opening, heard)).is_ok() && !quiet {
+                    wake();
+                }
+            }),
+        )?);
+        Ok(())
     }
 
     /// Closes the microphone, to open again as `look` finds it wanted: with
@@ -256,8 +385,16 @@ impl Session {
             }
             match heard {
                 Heard::Level(level) => self.level = level,
+                Heard::Silent(silent) => {
+                    // A later opening's silence is a gate's, not a refusal.
+                    self.silent = silent && !self.sound;
+                    self.sound |= !silent;
+                },
                 Heard::Speaking => {
                     self.hearing = true;
+                    self.sound = true;
+                    self.silent = false;
+                    self.missed = false;
                     if choices.interrupt && self.speaking() {
                         self.hush();
                         news.push(News::Interrupted);
@@ -283,8 +420,18 @@ impl Session {
             };
             self.writing = None;
             match result {
-                Ok(text) if meaningful(&text) => news.push(News::Said(text)),
-                Ok(_) => {},
+                Ok(text) if meaningful(&text) => {
+                    self.missed = false;
+                    if self.held() {
+                        if !self.words.is_empty() {
+                            self.words.push(' ');
+                        }
+                        self.words.push_str(text.trim());
+                    } else {
+                        news.push(News::Said(text));
+                    }
+                },
+                Ok(_) => self.missed = true,
                 Err(problem) => news.push(News::Failed(problem)),
             }
         }
