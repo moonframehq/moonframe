@@ -435,3 +435,29 @@ fn simple_hides_missing_plugin_entries_and_examples() {
     assert!(history.contains("Find any chat you had"), "{history}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn shell_reload_keeps_missing_mod_menus_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.luau");
+    let source = |label: &str| {
+        format!(
+            r#"return mod {{
+                menus = {{ {{ title = "View", items = {{
+                    {{ label = "Agents", msg = "agents", mod = "agents" }},
+                    {{ label = "{label}", msg = "always" }},
+                }} }} }},
+                view = function() return ui.text "{label}" end,
+            }}"#
+        )
+    };
+    fs::write(&main, source("One")).unwrap();
+    let mut ws = Workspace::open(dir.path(), false);
+    assert_eq!(agents_menu(&ws), (false, false));
+
+    let loader = ws.shell_loader();
+    fs::write(&main, source("Two")).unwrap();
+    let prepared = loader.prepare(&main).unwrap();
+    assert_eq!(ws.apply_shell_reload(prepared), crate::ShellReload::Applied);
+    assert_eq!(agents_menu(&ws), (false, false));
+}

@@ -299,6 +299,7 @@ impl Workspace {
         }
         self.shell
             .load_source(SHELL, &prepared.source, Some(&prepared.path), &self.library);
+        self.sync_menu_mods();
         self.settle();
         ShellReload::Applied
     }
