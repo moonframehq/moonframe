@@ -1,0 +1,4 @@
+[plugin]
+description = "The chats you have open as sheets that slide over each other"
+miniature   = '{"mark":[{"icon":{"name":"gallery-horizontal-end","ink":"accent"}}]}'
+title       = "Stacked"

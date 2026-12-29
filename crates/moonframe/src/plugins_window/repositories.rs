@@ -275,18 +275,13 @@ impl PluginsWindow {
         let muted = cx.theme().muted_foreground;
         div()
             .px_3()
-            .pt_3()
+            .pt_4()
             .flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_sm()
             .text_color(muted)
-            .child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(name),
-            )
+            .child(Self::heading_name(name).text_color(cx.theme().foreground))
             .child(div().flex_1().min_w_0().truncate().child(id))
             .children(shown.fetching.then(|| Spinner::new().small()))
             .child(menu)
