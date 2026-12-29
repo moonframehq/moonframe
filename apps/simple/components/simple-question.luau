@@ -42,6 +42,10 @@ local function question(props: Props): string?
 		local name = if props.kind then props.kind.title else value
 		return `Show the navigation “{name}” on the left in every chat?`
 	end
+	if command == "set_layout" then
+		local name = if props.kind then props.kind.title elseif value == "single" then "One Chat" else value
+		return `Show the chats you have open as “{name}” everywhere?`
+	end
 	local id, choice = string.match(value, "^(%S+)%s*(.*)$")
 	local title = id and props.titles and props.titles[id]
 	if not title then

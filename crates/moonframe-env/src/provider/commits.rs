@@ -101,7 +101,7 @@ impl Env {
         }
         given_to(&self.vars, chat.folder.as_deref(), Some(&chat.agent), |vars| {
             vars.iter().find_map(|var| var.gpg.clone())
-        }).ok_or_else(|| "No agent signing key is enabled for this chat. The user can set one up in Settings, Environment.".into())
+        }).ok_or_else(|| "No agent signing key is enabled for this chat. The user can set one up in Settings, Security.".into())
     }
 
     pub(super) fn grant(&mut self, chat: &Chat) -> Result<String, String> {
@@ -162,11 +162,11 @@ impl Env {
         }
         if self.pending.iter().any(|p| p.grant.chat.pid == chat.pid) {
             return Err(
-                "A commit of this chat is already awaiting review in Settings, Environment".into(),
+                "A commit of this chat is already awaiting review in Settings, Security".into(),
             );
         }
         if self.pending.len() >= MAX_PENDING {
-            return Err("Too many commits are awaiting review in Settings, Environment".into());
+            return Err("Too many commits are awaiting review in Settings, Security".into());
         }
         let (tree, parents) = gpg::objects(&data).ok_or("Invalid commit")?;
         self.pending.push(Pending {

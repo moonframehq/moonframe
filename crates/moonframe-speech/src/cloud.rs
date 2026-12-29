@@ -27,7 +27,7 @@ const MAX_ANSWER: u64 = 1024 * 1024;
 /// The most of a refusal read.
 const MAX_REFUSAL: u64 = 16 * 1024;
 /// The most of a speech answer read: minutes of MP3, or of PCM at 24 kHz.
-const MAX_SPEECH: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_SPEECH: u64 = 32 * 1024 * 1024;
 
 /// Why a cloud request gave nothing.
 #[derive(Debug, thiserror::Error)]
@@ -62,11 +62,21 @@ struct Answer(Vec<u8>);
 /// Sends `request` with an agent of its own that `cancel` shuts down, and
 /// reads at most `limit` bytes of a successful answer.
 fn send(request: &HttpRequest, cancel: &Cancel, limit: u64) -> Result<Answer, CloudError> {
+    fetch(request, cancel, limit, TIMEOUT).map(Answer)
+}
+
+/// The body of the answer to `request`, given up on after `timeout`.
+pub(crate) fn fetch(
+    request: &HttpRequest,
+    cancel: &Cancel,
+    limit: u64,
+    timeout: Duration,
+) -> Result<Vec<u8>, CloudError> {
     if cancel.is_set() {
         return Err(CloudError::Cancelled);
     }
     let agent: Agent = Agent::config_builder()
-        .timeout_global(Some(TIMEOUT))
+        .timeout_global(Some(timeout))
         .http_status_as_error(false)
         // A redirect would carry the key elsewhere.
         .max_redirects(0)
@@ -111,7 +121,7 @@ fn send(request: &HttpRequest, cancel: &Cancel, limit: u64) -> Result<Answer, Cl
             message: body.ok().and_then(|body| voice::refusal_message(&body)),
         });
     }
-    Ok(Answer(body?))
+    body
 }
 
 /// A failure that was the user cancelling reads as that.
@@ -124,7 +134,7 @@ fn stopped(cancel: &Cancel, error: CloudError) -> CloudError {
 }
 
 /// A multipart boundary no take is likely to hold.
-fn boundary() -> String {
+pub(crate) fn boundary() -> String {
     let random: Vec<u8> = (0..2)
         .flat_map(|_| {
             RandomState::new()

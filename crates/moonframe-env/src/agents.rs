@@ -295,7 +295,7 @@ pub fn serve(socket: &Path, input: impl BufRead, output: impl Write) -> std::io:
 pub(crate) fn tools() -> Value {
     json!([{
         "name": "gpg_key",
-        "description": "Get a command to request approval for one Git commit with the dedicated agent GPG key the user enabled in Settings, Environment. Call before each authorized commit. Tell the user to review the pending commit in Settings, Environment while Git waits. The request code expires after ten minutes. Never use personal keys or bypass signing.",
+        "description": "Get a command to request approval for one Git commit with the dedicated agent GPG key the user enabled in Settings, Security. Call before each authorized commit. Tell the user to review the pending commit in Settings, Security while Git waits. The request code expires after ten minutes. Never use personal keys or bypass signing.",
         "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
     }, {

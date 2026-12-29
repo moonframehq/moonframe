@@ -56,7 +56,7 @@ impl SshKey {
         if self.waiting.len() > before.max(MAX_HOSTS) {
             self.waiting.truncate(before);
             return Err(format!(
-                "{MAX_HOSTS} hosts wait for the user already, in Settings, Environment"
+                "{MAX_HOSTS} hosts wait for the user already, in Settings, Security"
             ));
         }
         Ok(self.waiting.len() > before)

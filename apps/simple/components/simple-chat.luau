@@ -13,13 +13,14 @@ local sheprds_servers = use "sheprds-servers"
 local skill_offer = use "skill-offer"
 local helper_team = use "helper-team"
 local subagents_pill = use "subagents-pill"
+local simple_layout = use "simple-layout"
 local simple_navigation = use "simple-navigation"
 local voice_mode = use "voice-mode"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -218,7 +219,7 @@ return mod {
 }
 ```
 It keeps a `state` of its own, so tell the window what was picked on a topic, as here, named after your window. `props` has `apps` and `recent` ({ id, title, icon, dot }), `app` (the one shown) and `chat`. Always give a way to the chats and to their apps. They can go back to their usual one with a button at the top left; don't undo that. To make one theirs in every chat, only when they ask, run `set_navigation`: it asks them.
-
+{layouts}
 {machines}# Ready-made
 Call these as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
@@ -360,21 +361,42 @@ A window is this chat's. When they ask for a plugin, or for something every chat
 
 ]==]
 
+-- With a layout to pick only.
+local LAYOUTS = [[
+# The chats they have open
+Several can show together, in a layout. The user has one everywhere, told as `layout` in `look`; leave it be unless this chat is better off with another, such as one to read next to the chat they came from, or a window that wants all the room. Then say which in your window's `props`: it holds while this chat is the current one, and what they pick by hand comes first. `set_layout` makes one theirs everywhere, only when they ask: it asks them.
+- `layout = "single"`: this chat alone, with its window.]]
+
 -- Whether the window is there yet: a chat may start on a copy of a saved UI.
 local EMPTY = "It isn't there yet, and its folder is empty: write it straight away. While it is missing, only the chat shows."
 local SEEDED = [[It is there already: a copy of a window they saved earlier, "{saved}", with what they ticked and typed in it. Read it first. Then fit it to what they ask here: keep its layout and how it works, and change what it is about. The saved one stays as it is.]]
 local OPENED = [[It is there already: a window they saved earlier, "{saved}", as they left it. They see it beside this chat and ask about it. Read it first, and go on from it: change only what they ask for.]]
+
+-- One a package adds, for a chat's window to pick from. Their words are the
+-- package's: a line of them, and no more.
+local function choice_of(prop: string, style: any): string
+	local about = string.gsub(`{style.title}. {style.about or ""}`, "%c", " ")
+	local cut = utf8.offset(about, 161)
+	return `\n- \`{prop} = "{style.id}"\`: {if cut then string.sub(about, 1, cut - 1) else about}`
+end
+
+-- The layouts packages add. Without one there is nothing to pick, or to say.
+local function layouts(app: any): string
+	local out = ""
+	for _, style in (simple_layout { app = app } :: any).styles do
+		if style.id ~= "single" then
+			out ..= choice_of("layout", style)
+		end
+	end
+	return if out == "" then "" else `{LAYOUTS}{out}\n`
+end
 
 -- The navigations packages add, for a chat's window to pick from.
 local function navigations(app: any): string
 	local out = ""
 	for _, style in (simple_navigation { app = app } :: any).styles do
 		if style.id ~= "icons" and style.id ~= "none" and not string.match(style.id, "^window%-") then
-			-- Their words are a package's: a line of them, and no more.
-			local about = string.gsub(`{style.title}. {style.about or ""}`, "%c", " ")
-			local cut = utf8.offset(about, 161)
-			about = if cut then string.sub(about, 1, cut - 1) else about
-			out ..= `\n- \`navigation = "{style.id}"\`: {about}`
+			out ..= choice_of("navigation", style)
 		end
 	end
 	return out
@@ -417,6 +439,7 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 		diagrams = if app.boards and app.boards.available then BOARDS else PAGES,
 		sketches = if sketches then SKETCHES else "",
 		plugins = plugins,
+		layouts = layouts(app),
 		navigations = navigations(app),
 		machines = if app.machines and app.machines.available then MACHINES else "",
 		there = EMPTY,
@@ -457,6 +480,17 @@ local HEARD: { [string]: string } = {
 	speaking = "Answering. Click the mic to stop",
 	muted = "Muted. Type, or click the mic to end",
 }
+
+local function heard(voice: any): string
+	if voice.state == "listening" and voice.silent then
+		return "No sound from the microphone. Is it allowed?"
+	elseif voice.held and not voice.finishing then
+		return "Listening… Release to send text"
+	elseif voice.state == "listening" and voice.missed then
+		return "No words in that. Say it again, or type"
+	end
+	return HEARD[voice.state] or HEARD.listening
+end
 
 -- The note above while `id`'s mic button (voice-mode) in `window` is on.
 local function aloud(voice: any, id: string, window: number?): string?
@@ -569,9 +603,9 @@ local function above(props: Props, service: any): { any }
 	for _, q in props.questions or {} do
 		if not props.progress or props.progress.data.board.id ~= q.board then table.insert(pending, q) end
 	end
-	if #pending > 0 or others_ask(service, props.chat) then
+	if not props.beside and (#pending > 0 or others_ask(service, props.chat)) then
 		table.insert(rows, asks_bar { questions = pending, id = `asks-{props.seat}`, app = props.app, current = props.chat })
-	elseif props.chat and #((props.app.regions or {}).chat or {}) > 0 then
+	elseif not props.beside and props.chat and #((props.app.regions or {}).chat or {}) > 0 then
 		-- What packages say there waits for that.
 		table.insert(rows, ui.region "chat")
 	end
@@ -695,6 +729,7 @@ return component {
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
 		["folder"] = "the worktree a new chat is to work in, { path, sure }: it writes no window (components/tree-chat)",
+		["beside"] = "it shows with the current chat, which keeps the keyboard and what other chats ask",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
 	example = { seat = 1 },
@@ -723,7 +758,7 @@ return component {
 		elseif props.inside then
 			table.insert(notes, inside(props.inside))
 		end
-		if spoken then
+		if spoken and not app.voice.held then
 			table.insert(notes, spoken)
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
@@ -747,13 +782,15 @@ return component {
 			-- under another name could get the rights a provider grants it.
 			cwd = if tree then tree.path else `user:mods/{window}`,
 			title = title,
-			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
+			placeholder = if spoken then heard(app.voice) elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
+			focus = not props.beside,
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
-			brief = (if tree then tree.brief else brief(app, window, props.locates, props.seed)) .. if #notes > 0 and not (blank or props.chat) then `\n\n{together(notes)}` else "",
+			-- One started has had it: it is long, and this runs with each word of an answer.
+			brief = if props.chat then nil else (if tree then tree.brief else brief(app, window, props.locates, props.seed)) .. if #notes > 0 and not blank then `\n\n{together(notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank and tree == nil,
 			remote_brief = REMOTE,
