@@ -51,20 +51,33 @@ pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<PathBuf
 /// Which of the files `names` go as another is kept at `now`: only pictures,
 /// by what [`keep`] called them.
 fn gone(names: Vec<String>, now: Duration) -> Vec<String> {
-    let mut kept: Vec<(u128, String)> = names
+    let mut kept: Vec<(u128, u32, u64, String)> = names
         .into_iter()
         .filter_map(|name| {
             let (at, rest) = name.strip_suffix(".png")?.split_once('-')?;
-            let ours = at.len() == 13 && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-');
-            Some((at.parse().ok().filter(|_| ours)?, name))
+            let (pid, next) = rest.split_once('-')?;
+            if at.len() != 13
+                || ![at, pid, next]
+                    .iter()
+                    .all(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return None;
+            }
+            // Within one millisecond the same process can write both 2 and 10.
+            Some((
+                at.parse().ok()?,
+                pid.parse().ok()?,
+                next.parse().ok()?,
+                name,
+            ))
         })
         .collect();
     kept.sort();
     let many = kept.len().saturating_sub(MOST);
     let old = now.saturating_sub(AGE).as_millis();
     (kept.into_iter().enumerate())
-        .filter(|(index, (at, _))| *index < many || *at < old)
-        .map(|(_, (_, name))| name)
+        .filter(|(index, (at, ..))| *index < many || *at < old)
+        .map(|(_, (.., name))| name)
         .collect()
 }
 
@@ -252,8 +265,17 @@ mod tests {
             new,
             "authorized_keys".into(),
             "1-notes.png".into(),
+            "0000000000001-7-1-2.png".into(),
         ];
         assert_eq!(gone(names, now), [old]);
+    }
+
+    #[test]
+    fn pictures_in_one_millisecond_follow_capture_order() {
+        let now = Duration::from_millis(1_800_000_000_000);
+        let named = |next: usize| format!("{}-7-{next}.png", now.as_millis());
+        let names = (2..=MOST + 2).rev().map(named).collect();
+        assert_eq!(gone(names, now), [named(2)]);
     }
 
     #[cfg(unix)]
