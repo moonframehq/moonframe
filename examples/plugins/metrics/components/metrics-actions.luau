@@ -1,5 +1,7 @@
 -- The actions taken most as bars, by what the user would call them.
 
+local MOST = 5
+
 type Action = { module: string, name: string, count: number }
 type Row = { text: string, count: number }
 type Props = { actions: { Action }, width: number, color: string }
@@ -32,16 +34,17 @@ return component {
 	title = "Metrics Actions",
 	category = "Data",
 	icon = "chart-column",
-	description = "Actions as bars, the most used on top, each with its count.",
+	description = "The five most used actions as bars, each with its count.",
 	when = "Only in the Metrics plugin's page.",
 	props = {
-		["actions"] = "list of { module, name, count }, the most used first",
+		["actions"] = "list of { module, name, count }, every one",
 		["width"] = "pixels for a whole row",
 		["color"] = "the bars' colour",
 	},
 	example = { width = 400, color = "#257de0", actions = { { module = "shell", name = "new", count = 12 }, { module = "shell", name = "find", count = 5 } } },
 	build = function(props: Props): Element
-		-- Two messages may do the same: they are one row.
+		-- Two messages may do the same: they are one row, before the most used
+		-- are picked.
 		local rows: { Row } = {}
 		local at: { [string]: number } = {}
 		for _, action in props.actions do
@@ -58,7 +61,10 @@ return component {
 		end)
 		local most = if rows[1] then rows[1].count else 1
 		local out: { Element } = {}
-		for _, row in rows do
+		for index, row in rows do
+			if index > MOST then
+				break
+			end
 			table.insert(out, ui.row {
 				align = "center", height = 32, shrink = false, style = { gap = 10 },
 				ui.row { width = 130, shrink = false, ui.text { row.text, size = "small", truncate = true } },

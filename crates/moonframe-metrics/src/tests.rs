@@ -2,7 +2,7 @@ use {
     crate::{
         Metrics, Worker,
         chats::{self, Chat},
-        logs::Logs,
+        logs::{Agent, Logs},
         memory::{Looks, Memory},
         page,
         store::{Error, Store},
@@ -32,7 +32,7 @@ fn memory(agents: i64, app: i64) -> Memory {
 
 fn written(dir: &Path, range: Range, store: &Store) -> Value {
     let at = |name: &str| dir.join(name);
-    let mut logs = Logs::at(at("claude"), at("codex"), at("pi"));
+    let mut logs = Logs::at(vec![(Agent::Claude, at("claude"))]);
     page::write(range, NOW, 0, &mut logs, store, &at("activity.sqlite")).unwrap()
 }
 
@@ -96,11 +96,11 @@ fn the_chats_on_this_computer_are_read() {
     history
         .execute_batch(&format!(
             "CREATE TABLE chats (n INTEGER PRIMARY KEY, agent TEXT, session TEXT,
-                created INTEGER, updated INTEGER);
+                created INTEGER, updated INTEGER, cwd TEXT);
              CREATE TABLE hosts (chat INTEGER PRIMARY KEY, id TEXT, name TEXT);
-             INSERT INTO chats VALUES (1, 'claude', 'older', 6, {NOW}),
-                (2, 'claude', 'ancient', 1, 2), (3, 'claude', 'far', 6, {NOW}),
-                (4, 'claude', NULL, 6, {NOW});
+             INSERT INTO chats VALUES (1, 'claude', 'older', 6, {NOW}, '/work'),
+                (2, 'claude', 'ancient', 1, 2, '/old'), (3, 'claude', 'far', 6, {NOW}, '/far'),
+                (4, 'claude', NULL, 6, {NOW}, '/new');
              INSERT INTO hosts VALUES (3, 'box', 'Box');"
         ))
         .unwrap();
@@ -115,6 +115,8 @@ fn the_chats_on_this_computer_are_read() {
             ..chat("older")
         },
     ]);
+    let folders = HashSet::from([("claude".to_owned(), "/work".into())]);
+    assert_eq!(found.folders, folders);
 }
 
 #[test]
@@ -256,7 +258,7 @@ fn only_the_page_is_answered_and_only_while_it_shows() {
         host: host.clone(),
         chats: at("simple.json"),
         activity: at("activity.sqlite"),
-        logs: Logs::at(at("claude"), at("codex"), at("pi")),
+        logs: Logs::at(vec![(Agent::Claude, at("claude"))]),
         looks: Looks::new(),
         store: store(dir.path()),
         lookers: Vec::new(),

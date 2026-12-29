@@ -54,6 +54,16 @@ impl Agent {
     fn of(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|agent| agent.id() == id)
     }
+
+    /// The variable that moves its folder, where that is otherwise, in the
+    /// user's own, and the folder in it with the logs.
+    fn folder(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Claude => ("CLAUDE_CONFIG_DIR", ".claude", "projects"),
+            Self::Codex => ("CODEX_HOME", ".codex", "sessions"),
+            Self::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent", "sessions"),
+        }
+    }
 }
 
 agents! {
@@ -160,9 +170,8 @@ impl Log {
 }
 
 pub(crate) struct Logs {
-    claude: PathBuf,
-    codex: PathBuf,
-    pi: PathBuf,
+    /// The folders each agent's logs are in.
+    roots: Vec<(Agent, PathBuf)>,
     /// Where each session's own log is.
     places: HashMap<(Agent, String), PathBuf>,
     logs: HashMap<PathBuf, Log>,
@@ -170,24 +179,39 @@ pub(crate) struct Logs {
 
 impl Logs {
     pub(crate) fn new(home: &Path) -> Self {
-        let folder = |variable: &str, usual: &str| {
+        let roots = Agent::ALL.iter().map(|agent| {
+            let (variable, usual, logs) = agent.folder();
             let set = env::var_os(variable).filter(|set| !set.is_empty());
-            set.map_or_else(|| home.join(usual), PathBuf::from)
-        };
-        Self::at(
-            folder("CLAUDE_CONFIG_DIR", ".claude").join("projects"),
-            folder("CODEX_HOME", ".codex").join("sessions"),
-            folder("PI_CODING_AGENT_DIR", ".pi/agent").join("sessions"),
-        )
+            let folder = set.map_or_else(|| home.join(usual), PathBuf::from);
+            (*agent, folder.join(logs))
+        });
+        Self::at(roots.collect())
     }
 
-    pub(crate) fn at(claude: PathBuf, codex: PathBuf, pi: PathBuf) -> Self {
+    pub(crate) fn at(roots: Vec<(Agent, PathBuf)>) -> Self {
         Self {
-            claude,
-            codex,
-            pi,
+            roots,
             places: HashMap::new(),
             logs: HashMap::new(),
+        }
+    }
+
+    /// Looks too where the variables `set` for `agent` in the folder `cwd` have
+    /// it keep its logs. Those before stay: older chats have theirs there.
+    pub(crate) fn also(&mut self, agent: &str, cwd: &Path, set: &[(String, String)]) {
+        let Some(agent) = Agent::of(agent) else {
+            return;
+        };
+        let (variable, _, logs) = agent.folder();
+        let Some((_, folder)) = set
+            .iter()
+            .find(|(name, value)| name == variable && !value.is_empty())
+        else {
+            return;
+        };
+        let root = (agent, cwd.join(folder).join(logs));
+        if !self.roots.contains(&root) {
+            self.roots.push(root);
         }
     }
 
@@ -244,12 +268,12 @@ impl Logs {
                 continue;
             }
             // How many folders deep the logs are.
-            let (root, depth) = match agent {
-                Agent::Claude => (&self.claude, 1),
-                Agent::Codex => (&self.codex, 3),
-                Agent::Pi => (&self.pi, 1),
+            let depth = match agent {
+                Agent::Codex => 3,
+                Agent::Claude | Agent::Pi => 1,
             };
-            let mut dirs = vec![root.clone()];
+            let roots = self.roots.iter().filter(|(of, _)| of == agent);
+            let mut dirs: Vec<PathBuf> = roots.map(|(_, root)| root.clone()).collect();
             for _ in 0..depth {
                 dirs = dirs.iter().flat_map(|dir| folders(dir)).collect();
             }

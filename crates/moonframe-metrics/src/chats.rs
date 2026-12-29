@@ -28,6 +28,8 @@ pub(crate) struct Chat {
 pub(crate) struct Saved {
     /// Those on this computer that began.
     pub(crate) chats: Vec<Chat>,
+    /// The agents and the folders they work in, each pair once.
+    pub(crate) folders: HashSet<(String, PathBuf)>,
     /// The process ids their programs had, which others may have since.
     pub(crate) programs: HashSet<u32>,
 }
@@ -59,6 +61,9 @@ pub(crate) fn read(file: &Path, now: i64) -> Saved {
                 since: chat["created"].as_i64().unwrap_or_default(),
             });
         }
+        if let (Some(agent), Some(cwd)) = (chat["agent"].as_str(), chat["cwd"].as_str()) {
+            found.folders.insert((agent.to_owned(), cwd.into()));
+        }
         found.programs.extend(program(chat));
     }
     // The one started ahead of the next chat.
@@ -66,7 +71,12 @@ pub(crate) fn read(file: &Path, now: i64) -> Saved {
     let history = file.with_extension("sqlite");
     if history.is_file() {
         match older(&history, now.saturating_sub(KEPT)) {
-            Ok(older) => found.chats.extend(older),
+            Ok(older) => {
+                for (chat, cwd) in older {
+                    found.folders.insert((chat.agent.clone(), cwd));
+                    found.chats.push(chat);
+                }
+            },
             Err(error) => tracing::warn!("metrics: cannot read the chats' history: {error}"),
         }
     }
@@ -74,21 +84,23 @@ pub(crate) fn read(file: &Path, now: i64) -> Saved {
 }
 
 /// The chats on this computer in the history at `path` that changed since
-/// `since`. It is only read, and of a chat only this.
-fn older(path: &Path, since: i64) -> Result<Vec<Chat>, rusqlite::Error> {
+/// `since`. It is only read, and of a chat only this. With each, the
+/// folder it works in.
+fn older(path: &Path, since: i64) -> Result<Vec<(Chat, PathBuf)>, rusqlite::Error> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let history = Connection::open_with_flags(path, flags)?;
     history.busy_timeout(Duration::from_secs(1))?;
     let mut query = history.prepare(
-        "SELECT agent, session, created FROM chats
+        "SELECT agent, session, created, cwd FROM chats
          WHERE session IS NOT NULL AND updated >= ?1 AND n NOT IN (SELECT chat FROM hosts)",
     )?;
     let chats = query.query_map([since], |row| {
-        Ok(Chat {
+        let chat = Chat {
             agent: row.get(0)?,
             session: row.get(1)?,
             since: row.get(2)?,
-        })
+        };
+        Ok((chat, row.get::<_, String>(3)?.into()))
     })?;
     chats.collect()
 }

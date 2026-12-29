@@ -13,14 +13,10 @@ pub struct ActionCount {
     pub count: i64,
 }
 
-/// The `most` actions the user took most since `since_ms`, from the activity
+/// The actions the user took since `since_ms`, the most used first, from the activity
 /// log at `path`, which is only read: clicks, keys, menus and the palette, not
 /// typing or scrolling. None without a log.
-pub fn most_used(
-    path: &Path,
-    since_ms: i64,
-    most: usize,
-) -> Result<Vec<ActionCount>, rusqlite::Error> {
+pub fn most_used(path: &Path, since_ms: i64) -> Result<Vec<ActionCount>, rusqlite::Error> {
     if !path.is_file() {
         return Ok(Vec::new());
     }
@@ -30,11 +26,10 @@ pub fn most_used(
     let mut query = connection.prepare(
         "SELECT module, msg_name, SUM(count) AS times FROM events
          WHERE time_ms >= ?1 AND via IN ('click', 'key', 'menu', 'palette')
-         GROUP BY module, msg_name ORDER BY times DESC, module, msg_name LIMIT ?2",
+         GROUP BY module, msg_name ORDER BY times DESC, module, msg_name",
     )?;
-    let most = i64::try_from(most).unwrap_or(i64::MAX);
     query
-        .query_map([since_ms, most], |row| {
+        .query_map([since_ms], |row| {
             Ok(ActionCount {
                 module: row.get(0)?,
                 name: row.get(1)?,
@@ -56,7 +51,7 @@ mod tests {
     fn the_most_used_come_first_and_typing_does_not_count() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("activity.sqlite");
-        assert_eq!(most_used(&path, 0, 5).unwrap(), []);
+        assert_eq!(most_used(&path, 0).unwrap(), []);
         let log = ActivityLog::open(&path, "simple", false).unwrap();
         let now = now_ms();
         for (name, via, ago) in [
@@ -71,9 +66,9 @@ mod tests {
             assert!(log.record(event));
         }
         log.flush();
-        let found = most_used(&path, now - 60_000, 5).unwrap();
+        let found = most_used(&path, now - 60_000).unwrap();
         let found: Vec<_> = found.iter().map(|one| (&*one.name, one.count)).collect();
         assert_eq!(found, [("new", 2), ("find", 1)]);
-        assert_eq!(most_used(&path, 0, 1).unwrap().len(), 1);
+        assert_eq!(most_used(&path, 0).unwrap().len(), 3);
     }
 }

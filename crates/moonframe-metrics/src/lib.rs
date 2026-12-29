@@ -206,6 +206,12 @@ impl Worker {
     fn look(&mut self) {
         let now = page::now();
         let saved = chats::read(&self.chats, now);
+        for (agent, folder) in &saved.folders {
+            // What the user set for the agents it starts: only where its logs
+            // are is looked at.
+            let set = moonframe_env::for_launch(Some(folder), Some(agent));
+            self.logs.also(agent, folder, &set);
+        }
         let memory = self.looks.look(&saved.programs);
         let kept = self.store.keep(now, memory.as_ref(), &saved.chats);
         if let Err(error) = kept {

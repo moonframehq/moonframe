@@ -9506,6 +9506,7 @@ dependencies = [
  "memchr",
  "moonframe-activity",
  "moonframe-core",
+ "moonframe-env",
  "moonframe-past",
  "moonframe-providers",
  "moonkit-tokens",

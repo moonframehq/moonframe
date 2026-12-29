@@ -12,7 +12,11 @@ fn chat(agent: &str, since: i64) -> Chat {
 
 fn logs(root: &TempDir) -> Logs {
     let at = |name: &str| root.path().join(name);
-    Logs::at(at("claude"), at("codex"), at("pi"))
+    Logs::at(vec![
+        (Agent::Claude, at("claude")),
+        (Agent::Codex, at("codex")),
+        (Agent::Pi, at("pi")),
+    ])
 }
 
 fn write(root: &TempDir, path: &str, lines: &[&str]) {
@@ -172,4 +176,27 @@ fn pi_counts_each_reply() {
     let log = logs.iter().next().unwrap();
     assert_eq!(log.replies().next().unwrap().tokens.processed(), 31);
     assert_eq!(log.turns().next().unwrap().took, Some(4_000));
+}
+
+#[test]
+fn logs_are_found_where_the_user_had_the_agent_keep_them() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        &root,
+        &format!("work/own/projects/-tmp/{SESSION}.jsonl"),
+        &[&reply("2026-12-01T10:00:02Z", "a", "end_turn")],
+    );
+    let mut logs = logs(&root);
+    logs.read(&[chat("claude", 0)], 0);
+    assert_eq!(logs.iter().count(), 0);
+    let set = [("OTHER", "x"), ("CLAUDE_CONFIG_DIR", "own")];
+    let set = set.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let usual = logs.roots.len();
+    // Another agent's variable says nothing of Codex, and once is enough.
+    for agent in ["codex", "claude", "claude", "gemini"] {
+        logs.also(agent, &root.path().join("work"), &set);
+    }
+    assert_eq!(logs.roots.len(), usual + 1);
+    logs.read(&[chat("claude", 0)], 0);
+    assert_eq!(logs.iter().flat_map(Log::replies).count(), 1);
 }

@@ -17,8 +17,6 @@ const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 const MB: i64 = 1_000_000;
-/// How many of the actions are listed.
-const ACTIONS: usize = 5;
 
 pub(crate) fn now() -> i64 {
     Utc::now().timestamp_millis()
@@ -37,7 +35,7 @@ pub(crate) fn offset() -> i64 {
 ///   turns = { count, before?, median? },
 ///   memory = { now?, parts? = { agents, app, helpers }, peak?, at?, points = { agents, app, helpers }, titles,
 ///              labels = { { index, text } }, bands = { { from, to } } },
-///   actions = { { module, name, count } } }
+///   actions = { { module, name, count } } }, every one, the most used first
 /// ```
 ///
 /// `before` is what the span just before had, `median` milliseconds, and
@@ -56,7 +54,7 @@ pub(crate) fn write(
     let clock = Clock::new(offset);
     let used = used(logs, &span, &earlier, clock);
     let memory = memory(store, &span, clock)?;
-    let actions = moonframe_activity::most_used(activity, span.since().0, ACTIONS);
+    let actions = moonframe_activity::most_used(activity, span.since().0);
     let actions = actions.unwrap_or_else(|error| {
         tracing::warn!("metrics: cannot read the activity log: {error}");
         Vec::new()

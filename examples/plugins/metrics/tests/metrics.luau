@@ -59,6 +59,22 @@ return {
 		test.lacks(text, "Codex")
 	end,
 
+	["actions are put together before the most used are picked"] = function(test: PluginTest)
+		local app = opened(test)
+		local all = told("7d", 7)
+		local actions: { any } = {}
+		for index, name in { "one", "two", "three", "four", "five" } do
+			table.insert(actions, { module = "notes", name = name, count = 20 - index })
+		end
+		table.insert(actions, { module = "shell", name = "activity", count = 10 })
+		table.insert(actions, { module = "shell/app-rail", name = "pick", count = 11 })
+		all.metrics.actions = actions
+		app.answer("metrics", all, PAGE)
+		local text = app.text(PAGE)
+		test.has(text, "Switch app | 21 | Notes: one | 19")
+		test.lacks(text, "Notes: five")
+	end,
+
 	["an answer for another range is not shown"] = function(test: PluginTest)
 		local app = opened(test)
 		test.equal(#app.sent "metrics", 1)
