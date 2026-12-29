@@ -9215,6 +9215,7 @@ dependencies = [
  "icu_locale_core",
  "intl-memoizer",
  "mlua",
+ "moonkit-luau",
  "qrcode",
  "roxmltree 0.21.2",
  "serde",
@@ -9969,7 +9970,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7#09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -9978,9 +9979,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-luau"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7#09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7"
+dependencies = [
+ "mlua",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7#09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -9992,7 +10002,7 @@ dependencies = [
 [[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7#09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7"
 dependencies = [
  "serde",
 ]

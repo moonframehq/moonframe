@@ -125,8 +125,9 @@ gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gp
 # What agents say to each other (moonframe-runs, moonframe-agent-map) and when
 # jobs run (moonframe-scheduler), shared with Moltis and Sheprd. To work on them
 # beside this app, patch them to a local checkout as below.
-moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "e714124ee4219fd56588f8d3ff52392400dbe700" }
-moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "e714124ee4219fd56588f8d3ff52392400dbe700" }
+moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7" }
+moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7" }
+moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "09a91e265cf86b7a805e5c9b600d0d8d14dd5cc7" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"
