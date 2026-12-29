@@ -216,6 +216,39 @@ fn keyed(name: Option<&str>) -> Server {
 }
 
 #[test]
+fn what_was_picked_goes_with_the_model_a_server_no_longer_has() {
+    let server = |hears: &str, reads: &str| Server {
+        hears: vec![hears.to_owned()],
+        reads: vec![Reads {
+            model: reads.to_owned(),
+            voices: Vec::new(),
+        }],
+        ..keyed(None)
+    };
+    let known = Choices {
+        listen: Some("https://example.com/v1 whisper".to_owned()),
+        speak: Some("https://example.com/v1 kokoro".to_owned()),
+        ..Choices::default()
+    }
+    .with_servers(vec![server("whisper", "kokoro")]);
+    let picked = |hears: &str, reads: &str| {
+        let next = known.with_servers(vec![server(hears, reads)]);
+        (next.listen.is_some(), next.speak.is_some())
+    };
+    assert_eq!(picked("whisper", "kokoro"), (true, true));
+    assert_eq!(picked("voxtral", "kokoro"), (false, true));
+    // It has one of that name, which now does the other thing.
+    assert_eq!(picked("whisper", "whisper"), (true, false));
+    assert_eq!(picked("kokoro", "kokoro"), (false, true));
+    let local = Choices {
+        listen: Some("local".to_owned()),
+        ..Choices::default()
+    };
+    let next = local.with_servers(vec![server("whisper", "kokoro")]);
+    assert_eq!(next.listen.as_deref(), Some("local"));
+}
+
+#[test]
 fn a_server_found_again_keeps_its_key() {
     let known = Choices::default().with_servers(vec![keyed(Some("VOICE_OLD"))]);
     let again = |name| known.with_servers(vec![keyed(name)]).servers;

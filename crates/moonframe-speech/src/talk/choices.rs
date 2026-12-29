@@ -80,10 +80,13 @@ impl Choices {
         next
     }
 
-    /// With the servers `found`, each in place of what was known of it.
+    /// With the servers `found`, each in place of what was known of it, and
+    /// without what was picked of one that no longer has it.
     pub(super) fn with_servers(&self, found: Vec<Server>) -> Self {
         let mut next = self.clone();
         for server in found {
+            (next.listen).take_if(|name| server.has(name) && !server.hears_with(name));
+            (next.speak).take_if(|name| server.has(name) && !server.reads_with(name));
             match next.servers.iter_mut().find(|known| known.same(&server)) {
                 Some(known) => *known = server.in_place_of(known),
                 None => next.servers.push(server),

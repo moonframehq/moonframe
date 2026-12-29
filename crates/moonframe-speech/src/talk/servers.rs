@@ -236,6 +236,18 @@ impl Server {
             .is_some_and(|rest| rest.starts_with(' '))
     }
 
+    /// Whether it still has the engine `name`.
+    pub(super) fn hears_with(&self, name: &str) -> bool {
+        self.hears.iter().any(|model| self.name(model) == name)
+    }
+
+    /// Whether it still has the voice `name`.
+    pub(super) fn reads_with(&self, name: &str) -> bool {
+        self.reads
+            .iter()
+            .any(|reads| self.name(&reads.model) == name)
+    }
+
     fn name(&self, model: &str) -> String {
         format!("{} {model}", self.address)
     }

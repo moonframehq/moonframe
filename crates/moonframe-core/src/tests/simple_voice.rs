@@ -352,8 +352,24 @@ fn a_server_is_added_from_the_settings_page_and_listed_there() {
     assert!(shown.contains("Hears with voxtral-mini"), "{shown}");
     // Added, both fields are empty: neither goes to the next server.
     assert_eq!(add(&mut ws, "", ""), []);
-    typed(&mut ws, "address", "localhost:8000", true);
-    let asked = add(&mut ws, "localhost:8000", "");
-    let server = serde_json::json!({ "server": { "add": "localhost:8000" } });
+    typed(&mut ws, "address", "https://a", true);
+    typed(&mut ws, "key", "VOICE_A", false);
+    add(&mut ws, "https://a", "VOICE_A");
+    // Typed while that one is still asked, the next has no key either.
+    now["finding"] = true.into();
+    ws.set_host("voice", data(&now));
+    typed(&mut ws, "address", "https://b", true);
+    now["finding"] = false.into();
+    ws.set_host("voice", data(&now));
+    let asked = add(&mut ws, "https://b", "");
+    let server = serde_json::json!({ "server": { "add": "https://b" } });
     assert_eq!(asked, [("voice".into(), server)]);
+    // One that failed stays with its key, to be mended.
+    typed(&mut ws, "key", "VOICE_B", true);
+    typed(&mut ws, "address", "https://b.example", false);
+    add(&mut ws, "https://b.example", "VOICE_B");
+    now["server_error"] = "Nothing answers".into();
+    ws.set_host("voice", data(&now));
+    typed(&mut ws, "address", "https://b.example.com", false);
+    assert_eq!(add(&mut ws, "https://b.example.com", "VOICE_B").len(), 1);
 }
