@@ -92,7 +92,7 @@ return component {
 						key = `talk-{n}`,
 						grow = true,
 						gap = "none",
-						-- As the button goes down, so what is under it is also clicked.
+						-- The shell hears it as the button comes up (layout-asks).
 						pointer = if sheet.current then nil else { sheet = n },
 						head(sheet),
 						props.talks[n],

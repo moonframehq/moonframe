@@ -630,7 +630,8 @@ end
 		end
 		local id = props.chat or state.chat
 		if id and not props.view then
-			local sends = { tell(props, { focus = id }) }
+			-- One of several, it goes behind the one that has the keyboard.
+			local sends = { tell(props, { focus = id, beside = if props.focus == false then true else nil }) }
 			state.held = nil -- A new provider was not told.
 			hold(props, state, sends)
 			return state, sends

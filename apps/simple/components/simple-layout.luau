@@ -138,8 +138,10 @@ return component {
 		end
 		local taken = props.taken or { width = 0, height = 0 }
 		local on = shown ~= SINGLE and not props.alone
-		mark ..= ` {taken.width} {taken.height} {on}`
-		out.ask = { id = stamp(mark), msg = { arrange = { layout = if on then shown else SINGLE, chats = told, width = taken.width, height = taken.height } } }
+		-- Another than the user's own, which goes on in a chat clicked in it.
+		local other = shown ~= usual
+		mark ..= ` {taken.width} {taken.height} {on} {other}`
+		out.ask = { id = stamp(mark), msg = { arrange = { layout = if on then shown else SINGLE, chats = told, other = other, width = taken.width, height = taken.height } } }
 
 		if on and kept.ask and kept.ask.layout == shown then
 			out.columns = asks.shown(state)

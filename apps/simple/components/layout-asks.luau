@@ -1,7 +1,7 @@
 -- What Simple's shell keeps of the chats open together, and what it asks the
 -- layout plugin that shows (components/simple-layout says which).
 --
--- The plugin hears `simple/layout`, `{ layout, width, height, chats }`, and
+-- The plugin hears `simple/layout`, `{ layout, width, height, whole, chats }`, and
 -- answers on `simple/arranged` with columns, left to right:
 --
 --   { layout, columns = { { chats = { 3 }, width = 420, full = 640?, strip = 38? } } }
@@ -41,7 +41,7 @@ local function asks(layout: any): any
 	if not ask or ask.layout == "single" or not layout.width then
 		return nil
 	end
-	return { to = "topic:simple/layout", msg = { layout = ask.layout, chats = ask.chats, width = math.max(layout.width - ask.width, 0), height = math.max((layout.height or 0) - ask.height - BAR, 0) } }
+	return { to = "topic:simple/layout", msg = { layout = ask.layout, chats = ask.chats, whole = WHOLE, width = math.max(layout.width - ask.width, 0), height = math.max((layout.height or 0) - ask.height - BAR, 0) } }
 end
 
 local function whole(value: any, least: number, most: number): number?
@@ -141,6 +141,11 @@ local function hears(msg: any): boolean
 	return type(msg) == "table" and (msg.sheet ~= nil or msg.shut ~= nil or msg.arrange ~= nil or msg.pick_layout ~= nil or msg.layout_everywhere ~= nil or msg.topic == "simple/arranged")
 end
 
+-- Those the user did not send: the view's ask, and the plugin's answer to it.
+local function own(msg: any): boolean
+	return type(msg) == "table" and (msg.arrange ~= nil or msg.topic == "simple/arranged")
+end
+
 local function hear(state: any, msg: any, open: (state: any, chat: any, wake: boolean) -> { any }): { any }?
 	local layout = kept(state)
 	local current = state.current or state.last + 1
@@ -175,7 +180,9 @@ local function hear(state: any, msg: any, open: (state: any, chat: any, wake: bo
 		-- The one beside it takes its place.
 		local beside = layout.open[math.min(at or 1, #layout.open)]
 		return if beside then hear(state, { sheet = beside }, open) else nil
-	elseif msg.sheet and msg.sheet ~= current and (msg.phase == nil or msg.phase == "down") then
+	elseif msg.sheet and msg.sheet ~= current and (msg.phase == nil or msg.phase == "up") then
+		-- A press ends before its chat gets the room of the current one: what is
+		-- under the pointer would move, and an answer pressed be lost.
 		for _, chat in state.chats do
 			if chat.n == msg.sheet then
 				layout.stays = true
@@ -205,10 +212,14 @@ local function follow(state: any)
 		return
 	end
 	local current = state.current or state.last + 1
+	-- Only another than the user's own is held: theirs may change.
+	local ask = layout.ask
+	local other = ask and ask.other and ask.layout ~= "single" and ask.layout
 	if layout.current ~= current then
 		layout.current = current
-		local on = layout.ask and layout.ask.layout ~= "single" and layout.ask.layout
-		layout.held = if on and (layout.stays or not state.current) then on else nil
+		layout.held = if other and (layout.stays or not state.current) then other else nil
+	elseif ask and not ask.other then
+		layout.held = nil
 	end
 	layout.stays = nil
 	local there = {}
@@ -251,7 +262,23 @@ local function beside(state: any): { string }
 	return ids
 end
 
-local all = { beside = beside, covered = covered, follow = follow, hear = hear, hears = hears, shown = shown, sized = sized }
+-- What the chat provider is told of the chats in this window: `viewing` and
+-- `beside`, those the user sees while they are `visible`, and all that are
+-- `open`, seen or not. With it, a word for the neighbours, to tell a change.
+local function told(state: any, visible: boolean, current: string | boolean): (any, string)
+	local ids = beside(state)
+	local open: any = current
+	if #ids > 0 then
+		open = table.clone(ids)
+		if current then
+			table.insert(open, 1, current)
+		end
+	end
+	local msg = { viewing = if visible then current else false, open = open, beside = if visible and #ids > 0 then ids else nil }
+	return msg, if #ids > 0 then `{visible} {table.concat(ids, " ")}` else ""
+end
+
+local all = { beside = beside, covered = covered, follow = follow, hear = hear, hears = hears, own = own, shown = shown, sized = sized, told = told }
 
 return component {
 	title = "Layout Asks",

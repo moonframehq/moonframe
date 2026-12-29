@@ -528,7 +528,7 @@ Six are open at most, and four show whole at once.
 
 - Two chats can have different layouts. The current one's holds: what you picked
   for it, else what its agent asked for, else the one you were in as you clicked
-  it or started it there, else yours everywhere.
+  it or started it there, if not your usual one, else yours everywhere.
 - A chat's agent can ask for one for its own chat, with `layout` in its window's
   `tab.props`. It can make one yours everywhere only by asking you first
   (`set_layout`).
@@ -715,12 +715,13 @@ While its layout is picked, it hears the topic `simple/layout` each time the
 chats or the room for them change:
 
 ```lua
-{ layout = "stacked", width = 1180, height = 720, chats = { { chat = 3 }, { chat = 5, current = true, window = true } } }
+{ layout = "stacked", width = 1180, height = 720, whole = 4, chats = { { chat = 3 }, { chat = 5, current = true, window = true } } }
 ```
 
 `layout` is the mod's own name: leave the ask of another alone. `window` is true
-for the current chat while its own window shows, which needs more room. It
-answers on `simple/arranged`, with columns from left to right:
+for the current chat while its own window shows, which needs more room.
+`whole` is how many chats may show whole. It answers on `simple/arranged`, with
+columns from left to right:
 
 ```lua
 { layout = "stacked", columns = {

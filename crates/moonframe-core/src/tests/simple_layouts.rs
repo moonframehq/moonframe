@@ -133,6 +133,18 @@ fn beside_shows_as_many_as_fit_and_always_the_current_one() {
 }
 
 /// The one that shows no more is still a chat of the list.
+/// What is under the pointer stays there until the press on it ends.
+#[test]
+fn a_press_in_another_chat_makes_it_the_current_one_as_it_ends() {
+    let (_dir, mut ws) = with("stacked", 3);
+    for phase in ["down", "move"] {
+        send(&mut ws, json!({ "sheet": 1, "phase": phase }));
+        assert_eq!(drawn(&ws), [2, 3], "{phase}");
+    }
+    send(&mut ws, json!({ "sheet": 1, "phase": "up" }));
+    assert_eq!(drawn(&ws), [1, 2]);
+}
+
 #[test]
 fn a_tab_closes_and_the_one_beside_it_takes_its_place() {
     let (_dir, mut ws) = with("beside", 3);
@@ -428,4 +440,88 @@ fn settings_offers_what_there_is() {
     let pick = data(json!({ "layout": "single" }));
     ws.send("settings-interface", "settings-interface", pick);
     assert!(format!("{:?}", ws.take_outbox()).contains("interface"));
+}
+
+/// Theirs may change while a chat clicked in it, or a new one, shows.
+#[test]
+fn the_user_s_own_layout_changes_where_it_shows() {
+    for msg in [json!({ "sheet": 1 }), json!("new")] {
+        let (_dir, mut ws) = with("stacked", 3);
+        send(&mut ws, msg);
+        assert_eq!(told(&ws).0, "stacked");
+        publish(&mut ws, Some("single"));
+        assert_eq!(told(&ws), ("single".into(), "single".into()));
+        assert!(sheets(&ws).is_empty());
+    }
+}
+
+/// Simple shows four whole: those opened last, all as wide.
+#[test]
+fn beside_keeps_to_four_in_a_wide_window() {
+    let (_dir, mut ws) = with("beside", 6);
+    for width in [1900, 2300, 2560] {
+        sized(&mut ws, width, 900);
+        assert_eq!(drawn(&ws), [3, 4, 5, 6], "{width}");
+        let layout = state(&ws, "layout").unwrap();
+        let Some(Data::List(columns)) = layout.get("arranged").and_then(|a| a.get("columns"))
+        else {
+            panic!("no columns");
+        };
+        let wide = |column: &Data| column.get("width").and_then(Data::as_f64).unwrap();
+        let widths: Vec<f64> = columns.iter().map(wide).collect();
+        assert!(
+            widths.iter().all(|w| (w - widths[0]).abs() < 4.0),
+            "{widths:?}"
+        );
+    }
+}
+
+/// The provider takes the last one in focus for the one the user is in.
+#[test]
+fn those_beside_the_current_one_do_not_take_its_focus() {
+    let (_dir, mut ws) = with("beside", 5);
+    ws.take_outbox();
+    send(&mut ws, json!({ "sheet": 1 }));
+    let sent = ws.take_outbox().into_iter().map(|(_, _, msg)| msg);
+    let focus: Vec<Data> = sent.filter(|msg| msg.get("focus").is_some()).collect();
+    assert!(
+        focus
+            .iter()
+            .any(|msg| msg.get("focus") == Some(&"c2".into()))
+    );
+    for msg in focus {
+        let current = msg.get("focus") == Some(&"c1".into());
+        assert_eq!(msg.get("beside").is_none(), current, "{msg:?}");
+    }
+}
+
+/// So none of them is deleted for being old.
+#[test]
+fn those_beside_the_current_one_stay_open_behind_another_window() {
+    let (_dir, mut ws) = with("beside", 2);
+    ws.take_outbox();
+    ws.set_window(crate::WindowState {
+        size: Some((1200, 800)),
+        active: false,
+        ..Default::default()
+    });
+    fine(&ws);
+    let sent = ws.take_outbox().into_iter().rev().map(|(_, _, msg)| msg);
+    let mut told = sent.filter(|msg| msg.get("viewing").is_some());
+    let told = told.next().expect("what the user sees");
+    assert_eq!(told.get("viewing"), Some(&Data::Bool(false)));
+    assert_eq!(told.get("beside"), None);
+    let open = Data::List(vec!["c2".into(), "c1".into()]);
+    assert_eq!(told.get("open"), Some(&open));
+}
+
+#[test]
+fn a_resize_leaves_what_went_wrong_to_read() {
+    let (_dir, mut ws) = with("beside", 2);
+    let failed = json!({ "reply": "agent-add", "ok": false, "error": "No such server." });
+    send(&mut ws, failed);
+    let refused = state(&ws, "refused");
+    assert!(refused.is_some());
+    sized(&mut ws, 1300, 800);
+    assert_eq!(state(&ws, "refused"), refused);
 }

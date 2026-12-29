@@ -6,7 +6,7 @@ local LEAST = 360 -- the narrowest a chat is of use
 local WINDOW = 760 -- and one with the window its agent made
 
 type Chat = { chat: number, current: boolean?, window: boolean? }
-type Ask = { layout: string, width: number, height: number, chats: { Chat } }
+type Ask = { layout: string, width: number, height: number, whole: number, chats: { Chat } }
 
 local function columns(ask: Ask): { any }
 	local at = 1
@@ -16,7 +16,8 @@ local function columns(ask: Ask): { any }
 	local current = ask.chats[at]
 	local least = if current and current.window then WINDOW else LEAST
 	local others = math.max(math.floor((ask.width - least) / LEAST), 0)
-	local count = math.min(others + 1, #ask.chats)
+	-- Simple shows no more than `whole` of them.
+	local count = math.min(others + 1, #ask.chats, ask.whole)
 	-- The ones opened last, or those up to the current one when it is older.
 	local first = math.min(#ask.chats - count + 1, at)
 	local each = math.floor(ask.width / math.max(count, 1))

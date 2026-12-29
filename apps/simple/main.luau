@@ -434,13 +434,12 @@ local function viewing(state: State, sends: { any })
 	local behind: string | boolean = if chat then chat.chat else false
 	local visible = state.active and not state.history and not state.app
 	local seen = if visible then behind else false
-	local beside = if visible then layouts.beside(state) else {}
-	local all = table.concat(beside, " ")
+	local told, all = layouts.told(state, visible, behind)
 	if seen == state.viewing and behind == state.behind and all == (state.nearby or "") then
 		return
 	end
 	state.viewing, state.behind, state.nearby = seen, behind, all
-	table.insert(sends, { to = "provider:chat", msg = { viewing = seen, open = behind, beside = if #beside > 0 then beside else nil } })
+	table.insert(sends, { to = "provider:chat", msg = told })
 	if not chat or not state.progress or state.progress.window ~= `window-{chat.window}` then state.progress = nil end
 	table.insert(sends, { to = "provider:boards", msg = { progress = if not state.active then "hide" else { show = if seen and chat then `window-{chat.window}` else "" } } })
 end
@@ -448,7 +447,7 @@ end
 local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, sidebar = SIDEBAR, panel = PANEL }
 local OVER_CHATS = { "alone", "export-debug", "hide-window", "open-copy", "send-copy", "show-tools", "show-window" }
 local function step(state: State, msg: any): (State?, { any }?)
-	state.refused = nil
+	if not layouts.own(msg) then state.refused = nil end
 	state.app = if table.find(OVER_CHATS, msg) then nil else state.app
 	if msg == "new" then
 		local had_copy = state.copy ~= nil

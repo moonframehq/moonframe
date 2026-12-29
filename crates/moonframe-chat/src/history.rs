@@ -10,9 +10,9 @@
 //!   (moonframe-providers' `said`);
 //! - `{ open_past = chat, wake? }` loads one, as `focus` shows one that is;
 //! - `{ viewing = chat | false, open?, beside? }` says what the user sees in the
-//!   window, which is read, `beside` listing the chats that show next to it, and
-//!   with `open` the chat it has open behind another window or a list, which is
-//!   not read: none of them is deleted for being old;
+//!   window, which is read, `beside` the chats that show next to it, and
+//!   `open` the chat, or list of chats, it has open, also behind another window
+//!   or a list, where they are not read: none of them is deleted for being old;
 //! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
 //!   `keep_chats`, as `folders` and `retention` have them.
 //!
@@ -159,7 +159,7 @@ struct Wake {
     chat: String,
 }
 
-/// The most chats taken as seen beside the one viewed.
+/// The most chats taken as seen, or open, beside the one viewed.
 const MAX_BESIDE: usize = 8;
 
 #[derive(Default)]
@@ -267,12 +267,11 @@ impl History {
         self.open.retain(|((at, _), _)| *at != window);
     }
 
-    /// The mod of a window has `chat` open now, or none.
-    fn opens(&mut self, window: (Origin, String), chat: Option<&str>) {
-        self.open.retain(|(at, _)| *at != window);
-        if let Some(id) = chat {
-            self.open.push((window, id.to_owned()));
-        }
+    /// The mod of a window has these `chats` open now, and no other.
+    fn opens<'a>(&mut self, window: &(Origin, String), chats: impl Iterator<Item = &'a str>) {
+        self.open.retain(|(at, _)| at != window);
+        let chats = chats.map(|id| (window.clone(), id.to_owned()));
+        self.open.extend(chats);
     }
 
     /// Whether the user sees the chat `id` in a window.
@@ -564,8 +563,10 @@ impl Chats {
         }
         if action == "viewing" {
             let window = (host.origin(), from.to_owned());
-            let open = message.get("open").and_then(Value::as_str);
-            state.history.opens(window.clone(), open);
+            let open = message.get("open");
+            let several = open.and_then(Value::as_array).into_iter().flatten();
+            let open = open.into_iter().chain(several).filter_map(Value::as_str);
+            state.history.opens(&window, open.take(MAX_BESIDE + 1));
             let beside = message.get("beside").and_then(Value::as_array);
             let beside = beside.into_iter().flatten().filter_map(Value::as_str);
             let chats = named.into_iter().chain(beside.take(MAX_BESIDE));
@@ -594,7 +595,13 @@ impl Chats {
 impl State {
     /// A view shows the chat `id` now, and the next launch opens on it.
     pub(crate) fn show(&mut self, id: &str) {
-        self.unsaved |= self.shown.show(id);
+        self.unsaved |= self.shown.show(id, |id| self.history.is_open(id));
+    }
+
+    /// A view shows the chat `id` next to the one shown last.
+    pub(crate) fn show_beside(&mut self, id: &str) {
+        let open = |id: &str| self.history.is_open(id);
+        self.unsaved |= self.shown.show_beside(id, open);
     }
 
     /// Shows in `chat`, back from the last launch, what was read of it as the
