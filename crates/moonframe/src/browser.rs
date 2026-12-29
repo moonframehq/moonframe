@@ -16,6 +16,7 @@
 //! `loading` messages it asked for.
 
 // keep-sorted start
+mod apart;
 mod app_keys;
 mod blocking;
 mod document;
@@ -46,6 +47,7 @@ pub use web_document::{WebDocumentPages, WebDocumentSlot, WebDocumentView};
 pub(crate) use {
     popups::web_window,
     presenter::{cover, presenter, snap},
+    profile::{to_sign_out, uninstalled},
 };
 
 use {
@@ -81,7 +83,7 @@ pub(crate) enum Build {
         store: profile::Store,
         /// Where a store that is kept is written down.
         #[cfg(all(feature = "browser", target_os = "macos"))]
-        kept: Option<PathBuf>,
+        kept: Option<profile::kept::Place>,
     },
     /// A `ui.document`'s sealed HTML.
     Sealed,
@@ -732,8 +734,10 @@ impl Browsers {
                 return Ok(page.clone());
             }
             self.room.can_create(owner)?;
+            self.keep_apart(owner, element)?;
             self.close(&key);
         } else {
+            self.keep_apart(owner, element)?;
             self.make_room(owner)?;
         }
         let folder = element.folder.as_ref().map(|root| {

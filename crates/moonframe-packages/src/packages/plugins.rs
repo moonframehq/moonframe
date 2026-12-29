@@ -381,6 +381,14 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
     Ok(plugins)
 }
 
+/// The names of the mods the packages installed in `own` bring.
+#[must_use]
+pub fn mods(own: &Path) -> BTreeSet<String> {
+    (installed(own).unwrap_or_default().into_iter())
+        .flat_map(|plugin| plugin.mods)
+        .collect()
+}
+
 /// The ids of the packages an app in `own` requires.
 fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
     let list = List::read(own)?;

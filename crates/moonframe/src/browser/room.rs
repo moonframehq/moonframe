@@ -66,6 +66,9 @@ pub(super) struct Room {
     /// Owners refused at [`TOTAL`] during this draw (may clear next draw if
     /// any page was not drawn this frame).
     refused_total: HashSet<String>,
+    /// Pages refused during this draw for the profile of another (see
+    /// `Browsers::keep_apart`): their mods and profiles.
+    pub(super) refused_apart: Vec<(String, String)>,
     /// Earliest instant a rate-limited refusal from this draw can clear.
     rate_wake: Option<Instant>,
     /// Single scheduled timer waiting for a rate-limit window to expire, and
@@ -232,7 +235,7 @@ impl Browsers {
 
     /// The page that was asked for longest ago among those `mine` picks,
     /// if no window shows it any more.
-    fn idle(&self, mine: impl Fn(&Page) -> bool) -> Option<String> {
+    pub(super) fn idle(&self, mine: impl Fn(&Page) -> bool) -> Option<String> {
         self.pages
             .iter()
             .filter(|(_, page)| mine(page) && !self.room.shows(page.asked.get()))
@@ -284,7 +287,7 @@ impl Browsers {
         let refused_mod: Vec<_> = self.room.refused_mod.drain().collect();
         let refused_total: Vec<_> = self.room.refused_total.drain().collect();
         let mut rate_wake = self.room.rate_wake.take();
-        let mut next_frame = false;
+        let mut next_frame = self.may_part();
         for owner in &refused_mod {
             if self.idle(|page| page.owner == *owner).is_some() {
                 match self.room.budget_ready_at(owner) {

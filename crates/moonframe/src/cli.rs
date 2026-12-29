@@ -309,13 +309,23 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             return ExitCode::from(2);
         };
-        return packages::run(
+        let before = packages::plugins::mods(&own);
+        let done = packages::run(
             &own,
             folders.known_shipped().as_deref(),
             &folders.bundled_plugins(),
             &folders.plugins_on(),
             words,
         );
+        let removes = words
+            .iter()
+            .any(|word| matches!(word.as_str(), "remove" | "uninstall"));
+        if removes {
+            let after = packages::plugins::mods(&own);
+            let gone: Vec<_> = before.difference(&after).cloned().collect();
+            crate::browser::to_sign_out(folders.profile.as_deref(), &gone);
+        }
+        return done;
     }
     if cfg!(feature = "studio")
         && let Some(Command::History(words)) = &args.command

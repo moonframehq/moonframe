@@ -610,11 +610,14 @@ impl PluginsWindow {
             ),
             Question::Remove { title, link, .. } => (
                 format!("Remove {title}?"),
-                if *link {
-                    "Its folder stays where it is.".to_owned()
-                } else {
-                    "Its files are deleted, with any changes made to them.".to_owned()
-                },
+                format!(
+                    "{} Browser profiles of its own are signed out.",
+                    if *link {
+                        "Its folder stays where it is."
+                    } else {
+                        "Its files are deleted, with any changes made to them."
+                    }
+                ),
                 &[][..],
                 "Remove",
             ),

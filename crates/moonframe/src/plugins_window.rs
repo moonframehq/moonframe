@@ -433,9 +433,32 @@ impl PluginsWindow {
     }
 
     fn remove(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        let mods = self.only_in(&id);
+        let profile = self.folders.profile.clone();
+        let (removed, hears) = oneshot::channel();
         self.change(id.clone(), title, None, cx, move |own, _| {
-            plugins::remove(own, &id)
+            plugins::remove(own, &id)?;
+            let _ = removed.send(());
+            Ok(())
         });
+        // Dropped unsent when it was not removed.
+        cx.spawn(async move |_, cx| {
+            if hears.await.is_ok() {
+                cx.update(|cx| crate::browser::uninstalled(profile.as_deref(), mods, cx))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    /// The mods the plugin `id` brings and no other installed one does.
+    fn only_in(&self, id: &str) -> Vec<String> {
+        let (gone, stay): (Vec<_>, Vec<_>) =
+            (self.installed.iter()).partition(|plugin| plugin.id == id);
+        (gone.iter().flat_map(|plugin| &plugin.mods))
+            .filter(|name| !stay.iter().any(|plugin| plugin.mods.contains(name)))
+            .cloned()
+            .collect()
     }
 
     fn turn(&mut self, id: String, title: String, on: bool, cx: &mut Context<Self>) {
