@@ -9,22 +9,36 @@ use {
     moonframe_shared_page::{WebKitPage, refuse},
     moonkit_page::{Abilities, Done, Error, Rect, Scripts},
     objc2::MainThreadMarker,
-    std::{cell::OnceCell, rc::Rc, sync::atomic::Ordering},
+    std::{
+        cell::{Cell, OnceCell},
+        rc::Rc,
+        sync::atomic::Ordering,
+    },
 };
 
 /// The page's view as agents work it, made the first time one does.
 #[derive(Default)]
-pub(crate) struct Shared(Rc<OnceCell<WebKitPage>>);
+pub(crate) struct Shared(Rc<View>);
+
+#[derive(Default)]
+struct View {
+    page: OnceCell<WebKitPage>,
+    /// Whether the document it shows is a file. `Page::local` says where the
+    /// page is sent, before it gets there.
+    file: Cell<bool>,
+}
 
 impl Shared {
-    /// To call as the view shows another document. The view keeps it, so it
-    /// keeps nothing of the view.
-    pub(super) fn leaving(&self) -> impl Fn() + 'static {
-        let page = Rc::downgrade(&self.0);
-        move || {
-            if let Some(page) = page.upgrade()
-                && let Some(page) = page.get()
-            {
+    /// To call with the address of another document as the view shows it. The
+    /// view keeps it, so it keeps nothing of the view.
+    pub(super) fn leaving(&self) -> impl Fn(&str) + 'static {
+        let view = Rc::downgrade(&self.0);
+        move |url| {
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            view.file.set(moonframe_core::is_file_url(url));
+            if let Some(page) = view.page.get() {
                 page.left();
             }
         }
@@ -36,7 +50,9 @@ impl super::Page {
         self.folder.is_none()
             && self.document.is_none()
             && !self.profile.store.shared()
+            // Neither the document it is sent to nor the one it shows.
             && !self.local.load(Ordering::Relaxed)
+            && !(self.native.borrow().as_ref()).is_some_and(|native| native.shared.0.file.get())
     }
 
     /// Asks the page's view, or answers why there is none to ask.
@@ -51,6 +67,7 @@ impl super::Page {
         let page = native
             .shared
             .0
+            .page
             .get_or_init(|| WebKitPage::new(native.web_view(), main));
         ask(page, done);
     }
@@ -130,9 +147,19 @@ mod tests {
     fn a_view_that_is_gone_is_not_kept_to_hear_of_leaving() {
         let shared = Shared::default();
         let leaving = shared.leaving();
-        leaving();
+        leaving("https://a.test/");
         assert_eq!(Rc::strong_count(&shared.0), 1);
         drop(shared);
-        leaving();
+        leaving("https://b.test/");
+    }
+
+    #[test]
+    fn a_file_is_one_until_another_document_shows() {
+        let shared = Shared::default();
+        let shows = shared.leaving();
+        for (url, file) in [("file:///tmp/a.html", true), ("https://a.test/", false)] {
+            shows(url);
+            assert_eq!(shared.0.file.get(), file, "{url}");
+        }
     }
 }

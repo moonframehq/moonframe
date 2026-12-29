@@ -28,7 +28,7 @@ mod writer;
 use {
     futures::{
         FutureExt as _,
-        future::{Either, LocalBoxFuture, Shared, select},
+        future::{Either, LocalBoxFuture, OptionFuture, Shared, select},
     },
     gpui_kit::{App, BackgroundExecutor, PromptLevel, Window},
     objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject},
@@ -204,10 +204,10 @@ pub(crate) fn ask_to_forget(profiles: Option<PathBuf>, window: &mut Window, cx: 
             let agreed = answer.await.ok() == Some(0);
             ASKING.store(false, Ordering::SeqCst);
             if agreed {
-                if let Some(folder) = profiles {
-                    super::profile::kept::sign_out(folder, &executor).await;
-                }
-                forget(&executor).await;
+                // Together, as each begins what quitting waits for.
+                let profiles =
+                    profiles.map(|folder| super::profile::kept::sign_out(folder, &executor));
+                futures::join!(forget(&executor), OptionFuture::from(profiles));
             }
         })
         .detach();
@@ -240,8 +240,10 @@ fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, ()> {
     .boxed_local()
 }
 
-/// Waits a moment for the last kept sign-ins to be saved, as the app quits.
+/// Waits a moment for the last kept sign-ins to be saved, and a sign-out to
+/// be written down, as the app quits.
 pub(crate) fn flush() {
+    super::profile::kept::flush();
     KEEPER.with(|keeper| {
         if let Some(writer) = keeper.get().and_then(|keeper| keeper.writer.as_ref()) {
             writer.flush();

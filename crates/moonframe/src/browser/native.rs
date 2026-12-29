@@ -78,7 +78,7 @@ mod platform {
         outbox: Outbox,
         local: Arc<AtomicBool>,
         popups: super::super::popups::Popups,
-        left: impl Fn() + 'static,
+        left: impl Fn(&str) + 'static,
     ) -> WebViewBuilder<'static> {
         let (title, load, open) = (outbox.clone(), outbox.clone(), outbox);
         let (opens, loaded) = (popups.clone(), popups);
@@ -116,7 +116,7 @@ mod platform {
                 // At once, not as a report: what is asked of the page before
                 // the app hears of it is asked of the new document.
                 if matches!(event, PageLoadEvent::Started) {
-                    left();
+                    left(&url);
                 }
                 load.report(match event {
                     PageLoadEvent::Started => Event::Started(url),
@@ -373,7 +373,7 @@ mod platform {
                 local,
                 popups,
                 store,
-            } => store.apply(builder(url, outbox, local, popups, || {})),
+            } => store.apply(builder(url, outbox, local, popups, |_| {})),
             Build::Folder(serve) => folder_builder(serve, outbox),
         };
         window
