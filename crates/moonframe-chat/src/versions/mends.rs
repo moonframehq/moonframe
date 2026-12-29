@@ -299,6 +299,7 @@ fn asked(job: &Job, message: &Value) -> Result<Rehearsal, String> {
             None | Some(Value::Null) => None,
             Some(_) => Some((key, data(message, "msg")?)),
         },
+        relaunched: false,
     })
 }
 
@@ -318,7 +319,7 @@ fn look(
     shared: &Shared,
     job: &Job,
     chat: String,
-    it: Rehearsal,
+    mut it: Rehearsal,
     error: &str,
 ) -> Result<Value, String> {
     let work = Arc::clone(&lock(shared).versions.work);
@@ -337,8 +338,16 @@ fn look(
             Some((current.id.clone(), current.mended.clone()?))
         })
     };
-    let seen = try_out(&job.places, &files, &it)?;
-    let fails = seen.errors.iter().any(|seen| seen == error);
+    let sees = |it: &Rehearsal| -> Result<bool, String> {
+        let seen = try_out(&job.places, &files, it)?;
+        Ok(seen.errors.iter().any(|seen| seen == error))
+    };
+    let mut fails = sees(&it)?;
+    if !fails {
+        // It may break only as the app starts.
+        it.relaunched = true;
+        fails = sees(&it)?;
+    }
     // The repair is to blame only for what fails with it, and did not before.
     if fails
         && let Some((current, before)) = repair
@@ -471,12 +480,21 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
     {
         let work = Arc::clone(&lock(shared).versions.work);
         let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
-        let done = try_out(&job.places, &files, &case.it)?;
-        if !done.errors.is_empty() {
-            let errors = done.errors.join("\n");
+        // As the window gets it: its files change while it is drawn.
+        let reloaded = Rehearsal {
+            relaunched: false,
+            ..case.it.clone()
+        };
+        let done = try_out(&job.places, &files, &reloaded)?;
+        let mut errors = done.errors.clone();
+        if errors.is_empty() && case.it.relaunched {
+            errors = try_out(&job.places, &files, &case.it)?.errors;
+        }
+        if !errors.is_empty() {
+            let errors = errors.join("\n");
             return Err(again(format!("With those edits it still fails:\n{errors}")));
         }
-        if let Some(lost) = lost(&case.it.state, &done.state) {
+        if let Some(lost) = lost(&case.it, &done.state) {
             return Err(again(format!(
                 "With those edits it forgets what the user did: `{lost}` of its state is gone or \
                  another."
@@ -522,11 +540,18 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
     }))
 }
 
-/// Where what the parts kept `before` is not all there `after`.
-fn lost(before: &BTreeMap<String, Data>, after: &BTreeMap<String, Data>) -> Option<String> {
+/// Where what the parts of the copy `it` kept is not all there `after`. The
+/// mod's other parts are not drawn away from the window, and start as new.
+fn lost(it: &Rehearsal, after: &BTreeMap<String, Data>) -> Option<String> {
+    let copy = format!("#{}", it.copy);
+    let own = |part: &str| {
+        part.strip_prefix(&copy)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
     // A part it does not draw now keeps what it had, saved.
-    before
+    it.state
         .iter()
+        .filter(|(part, _)| own(part))
         .find_map(|(part, kept)| missing(kept, after.get(part)?, ""))
 }
 

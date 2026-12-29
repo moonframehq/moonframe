@@ -30,6 +30,9 @@ pub struct Rehearsal {
     pub state: BTreeMap<String, Data>,
     /// A message to send once it is drawn, and the part that hears it.
     pub msg: Option<(String, Data)>,
+    /// Starts it as a launch does, with its state from an earlier run; else as
+    /// where its files change while it is drawn. `init` is told which.
+    pub relaunched: bool,
 }
 
 /// What came of one.
@@ -60,7 +63,11 @@ pub fn rehearse(layers: &[PathBuf], stage: &Path, it: &Rehearsal) -> io::Result<
         ]),
     );
     let copy = format!("{}#{}", it.of, it.copy);
-    workspace.restore_window(&it.of, &it.copy, it.state.clone());
+    if it.relaunched {
+        workspace.restore_window(&it.of, &it.copy, it.state.clone());
+    } else {
+        workspace.reload_window(&it.of, &it.copy, it.state.clone());
+    }
     let mut errors = workspace.broken_in(&copy);
     if workspace.slot(&copy).is_none() {
         errors.push("it was not drawn".to_owned());

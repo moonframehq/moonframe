@@ -365,6 +365,63 @@ fn a_window_that_starts_over_is_not_repaired_until_it_does_not() {
 }
 
 #[test]
+fn what_other_parts_of_the_mod_keep_stops_no_repair() {
+    let app = app();
+    let mut kept = kept();
+    kept[""] = json!({ "ticked": 5, "note": "of the mod itself" });
+    let case = look(&app, &kept)["case"].clone();
+    assert_eq!(attempt(&app, &case, GOOD)["ok"], true);
+}
+
+/// A repair goes in as a live reload, which `init` can tell from a launch.
+#[test]
+fn a_repair_that_keeps_all_only_after_a_launch_is_refused() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    let edit = "EDIT main.luau\n<<<<<<<\n  init = function(previous) return previous or\n=======\n  \
+                init = function(previous, _, restored) return restored and previous or\n>>>>>>>\n";
+    let refused = attempt(&app, &case, &format!("{edit}{GOOD}"));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+}
+
+#[test]
+fn a_window_that_breaks_only_as_the_app_starts_is_repaired() {
+    let app = App::new();
+    let starts = r#"return mod {
+  init = function(previous, _, restored)
+    if restored then string.uper("a") end
+    return previous or { note = "" }
+  end,
+  view = function(state) return ui.text(state.note) end,
+}
+"#;
+    app.file("window-1/main.luau", starts);
+    app.turn(&["Make a note"], 1);
+    let kept = json!({ "#shown": { "note": "typed" } });
+    // A live reload does not see it.
+    assert_eq!(error(&app, &kept), "");
+    let job = job(&app.shared, "a", "shell").unwrap();
+    let mut it = asked(&job, &broke(&kept, "")).unwrap();
+    it.relaunched = true;
+    let files = files::read(&job.folder()).unwrap().unwrap();
+    let error = try_out(&job.places, &files, &it).unwrap().errors[0].clone();
+    let case = app.ask("mend_look", broke(&kept, &error))["case"].clone();
+    let edit = |new: &str| {
+        format!("EDIT main.luau\n<<<<<<<\nstring.uper(\"a\")\n=======\n{new}\n>>>>>>>\n")
+    };
+    let still = attempt(&app, &case, &edit("string.uppr(\"a\")"));
+    assert!(
+        still["error"].as_str().unwrap().contains("still fails"),
+        "{still}"
+    );
+    assert_eq!(
+        attempt(&app, &case, &edit("string.upper(\"a\")"))["ok"],
+        true
+    );
+}
+
+#[test]
 fn a_fault_the_repair_did_not_cause_keeps_the_repair() {
     let app = App::new();
     let two = LIST

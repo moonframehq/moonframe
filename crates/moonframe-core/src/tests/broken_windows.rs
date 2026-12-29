@@ -7,7 +7,7 @@ use {
         Roots, SHELL,
         entries::{Rehearsal, rehearse},
     },
-    std::path::PathBuf,
+    std::{collections::BTreeMap, path::PathBuf},
 };
 
 const HEARS: &str = r#"return mod {
@@ -75,6 +75,7 @@ fn seen(ws: &Workspace, part: &Data) -> Rehearsal {
         props: part.get("props").cloned().unwrap_or(Data::Nil),
         state,
         msg: part.get("msg").map(|msg| (COPY.to_owned(), msg.clone())),
+        relaunched: false,
     }
 }
 
@@ -144,6 +145,31 @@ fn a_rehearsal_fails_as_the_window_did_and_a_repair_does_not() {
     );
     let good = rehearse(&layers, staged(&mended).path(), &it).unwrap();
     assert!(good.errors.is_empty(), "{:?}", good.errors);
+}
+
+/// `init` hears which of the two it is, and may do another thing.
+#[test]
+fn a_rehearsal_starts_as_a_live_reload_does_unless_told() {
+    const TELLS: &str = r#"return mod {
+  init = function(previous, _, restored)
+    return { count = previous and previous.count, restored = restored }
+  end,
+  view = function(state) return ui.text(tostring(state.restored)) end,
+}"#;
+    let (dir, mut ws) = app(HEARS);
+    ws.send(COPY, COPY, Data::map([("set", Data::Integer(7))]));
+    let mut it = seen(&ws, &Data::Nil);
+    write(dir.path(), "mods/window-1/main.luau", TELLS);
+    ws.reload();
+    let live = ws.window_state("window-1", Some("shown")).unwrap();
+    assert_eq!(it.state["#shown"].get("count"), Some(&Data::Integer(7)));
+    let away = rehearse(&[], staged(TELLS).path(), &it).unwrap();
+    assert_eq!(away.state.get("#shown"), live.get("#shown"));
+    let part = |state: &BTreeMap<String, Data>, key| state["#shown"].get(key).cloned();
+    it.relaunched = true;
+    let launched = rehearse(&[], staged(TELLS).path(), &it).unwrap();
+    assert_eq!(part(&launched.state, "restored"), Some(true.into()));
+    assert_eq!(part(&launched.state, "count"), Some(Data::Integer(7)));
 }
 
 #[test]

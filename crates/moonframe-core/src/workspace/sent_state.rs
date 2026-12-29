@@ -72,6 +72,8 @@ pub(super) struct Returned {
     /// The parts of each copy that started since it was put back. What is
     /// saved for any other is from before, as saves are queued.
     started: BTreeMap<String, BTreeSet<String>>,
+    /// They start as if their files changed while they were drawn.
+    pub(super) reloads: bool,
 }
 
 impl Returned {
@@ -255,6 +257,13 @@ impl Workspace {
         self.returned.put_back(copy, starts);
         // Its own files may have changed with it, before the app hears so.
         self.settle();
+    }
+
+    /// [`Self::restore_window`] of a workspace that draws nothing else, where
+    /// `init` is told what a live reload tells it.
+    pub(crate) fn reload_window(&mut self, name: &str, id: &str, states: BTreeMap<String, Data>) {
+        self.returned.reloads = true;
+        self.restore_window(name, id, states);
     }
 
     /// The state the received `module` was sent with, from its preloaded entry.

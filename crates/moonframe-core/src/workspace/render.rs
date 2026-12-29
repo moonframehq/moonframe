@@ -644,6 +644,7 @@ impl Workspace {
                 };
                 let slot = Slot {
                     restored,
+                    reloaded: self.returned.reloads,
                     props: instance.props.clone(),
                     ..Slot::default()
                 };

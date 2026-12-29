@@ -383,6 +383,8 @@ pub struct Slot {
     reads: Reads,
     /// The state saved from an earlier run, for its first load.
     restored: Option<Data>,
+    /// That state is not from an earlier run: it starts as if reloaded.
+    reloaded: bool,
     /// The state last saved, so an unchanged one is not saved again.
     saved: Option<Data>,
     /// What an instance is drawn with; nil for a mod in its own place.
