@@ -4,7 +4,7 @@
 local key_values = use "key-values"
 local schedule_parts = use "schedule-parts"
 
-type Props = { review: any, zone: string?, days: { any }, chat: string?, color: string?, open: boolean? }
+type Props = { review: any, zone: string?, days: { any }, chat: string?, color: string?, open: boolean?, ends: any? }
 
 local ASKS: { [string]: string } = {
 	create = "New schedule",
@@ -65,6 +65,7 @@ return component {
 		["chat"] = "the title of the chat it is for",
 		["color"] = "its own, as in the week",
 		["open"] = "its details show",
+		["ends"] = "when the schedule it changes ends, if it does",
 	},
 	styles = {
 		[".schedule-request"] = { background = "accent/8", border = "all", border_color = "accent/35", radius = 14, padding = 18, gap = 14 },
@@ -97,7 +98,12 @@ return component {
 		end
 		local facts: { any } = {}
 		if r.next then table.insert(facts, (parts.fact("clock", if r.operation == "create" then "First run" else "Next run", parts.stamp(r.next, props.days)))) end
-		if plan.delivery.expires_in then table.insert(facts, (parts.fact("calendar", "Lasts", `{parts.term(plan.delivery.expires_in)} from your approval`))) end
+		-- Only these start its time anew: any other leaves the end it has.
+		if plan.delivery.expires_in and (r.operation == "create" or r.operation == "edit") then
+			table.insert(facts, (parts.fact("calendar", "Lasts", `{parts.term(plan.delivery.expires_in)} from your approval`)))
+		elseif props.ends and r.operation ~= "delete" then
+			table.insert(facts, (parts.fact("calendar", "Ends", parts.stamp(props.ends, props.days))))
+		end
 		if pin and pin.agent then
 			table.insert(facts, (parts.fact("bot", "Agent", string.upper(string.sub(pin.agent, 1, 1)) .. string.sub(pin.agent, 2) .. (if pin.mode and pin.mode ~= "" then `, in {pin.mode} mode` else ""))))
 		end

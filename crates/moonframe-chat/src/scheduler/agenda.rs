@@ -3,7 +3,7 @@
 //! before midnight, when the page asks for the new day's.
 use {
     super::*,
-    chrono::{DateTime, Days, Local, NaiveTime, TimeZone, Utc},
+    chrono::{DateTime, Days, Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc},
 };
 
 const WEEK: u64 = 7;
@@ -33,6 +33,16 @@ fn local(time: &V) -> V {
     parsed(time).map_or(V::Null, |at| moment(at, &Local))
 }
 
+/// When a day starts, in seconds. Where the clocks go forward at midnight
+/// itself, it starts later.
+fn start<Z: TimeZone>(day: NaiveDate, zone: &Z) -> Option<i64> {
+    let midnight = day.and_time(NaiveTime::MIN);
+    (0..4).find_map(|half| {
+        let at = midnight + TimeDelta::minutes(30 * half);
+        Some(zone.from_local_datetime(&at).earliest()?.timestamp())
+    })
+}
+
 /// Today and the six days after it.
 fn days<Z: TimeZone>(now: &DateTime<Z>) -> Vec<V> {
     (0..WEEK)
@@ -57,17 +67,10 @@ where
     let Some(first) = parsed(&job["next_at"]) else {
         return vec![];
     };
-    let Some(end) = now
-        .date_naive()
-        .checked_add_days(Days::new(WEEK))
-        .and_then(|day| {
-            zone.from_local_datetime(&day.and_time(NaiveTime::MIN))
-                .earliest()
-        })
-    else {
+    let after = now.date_naive().checked_add_days(Days::new(WEEK));
+    let Some(mut until) = after.and_then(|day| start(day, &zone)) else {
         return vec![];
     };
-    let mut until = end.timestamp();
     if let Some(expires) = parsed(&job["expires_at"]) {
         until = until.min(expires.timestamp() + 1);
     }
@@ -79,9 +82,8 @@ where
             .take(WEEK as usize)
             .take_while(|day| {
                 // The day's first run, which may come after the last there is.
-                let start = zone.from_local_datetime(&day.and_time(NaiveTime::MIN));
-                start.earliest().is_some_and(|start| {
-                    let before = (start.timestamp() - first.timestamp()).max(0);
+                start(*day, &zone).is_some_and(|start| {
+                    let before = (start - first.timestamp()).max(0);
                     let runs = (before + seconds - 1) / seconds;
                     first.timestamp() + runs * seconds < until
                 })
@@ -95,6 +97,16 @@ where
         .filter_map(|at| DateTime::from_timestamp(at, 0))
         .map(|at| moment(at, &zone))
         .collect()
+}
+
+/// The job a review would make, were it approved now.
+fn proposed<Z: TimeZone>(r: &V, now: &DateTime<Z>) -> V {
+    let mut job = json!({"next_at":r["next_times"][0],"plan":r["plan"]});
+    if let Ok(Some(ttl)) = moonframe_scheduler::wake_seconds(&r["plan"]["delivery"]) {
+        let end = now.with_timezone(&Utc) + TimeDelta::seconds(ttl);
+        job["expires_at"] = json!(end.to_rfc3339());
+    }
+    job
 }
 
 impl Worker {
@@ -118,14 +130,16 @@ impl Worker {
             job["next"] = local(&job["next_at"]);
             job["ends"] = local(&job["expires_at"]);
             job["week"] = json!(week(job, &now));
+            // Resuming it would run nothing.
+            let once = parsed(&job["plan"]["trigger"]["at"]);
+            job["spent"] = json!(once.is_some_and(|at| at <= now));
         }
         for r in data["reviews"].as_array_mut().into_iter().flatten() {
             r["expires"] = local(&r["expires_at"]);
             r["next"] = local(&r["next_times"][0]);
             // Where it would go, for a week that shows it before it is approved.
             if r["operation"] == "create" {
-                let job = json!({"next_at":r["next_times"][0],"plan":r["plan"]});
-                r["week"] = json!(week(&job, &now));
+                r["week"] = json!(week(&proposed(r, &now), &now));
             }
         }
         for item in data["runs"].as_array_mut().into_iter().flatten() {
@@ -196,6 +210,40 @@ mod tests {
         assert_eq!(of(&week(&daily, &now)), ["2026-12-28", "2026-12-29"]);
         daily["next_at"] = V::Null;
         assert!(week(&daily, &now).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_proposal_shows_no_run_after_its_end() -> Result<()> {
+        let now = pacific("2026-12-27T19:00:00-08:00")?;
+        let mut review = json!({"next_times":["2026-12-28T03:30:00Z"],"plan":{
+            "trigger":{"kind":"every","seconds":1800},
+            "delivery":{"kind":"wake_conversation","expires_in":"2h"}}});
+        assert_eq!(week(&proposed(&review, &now), &now).len(), 1);
+        review["plan"]["delivery"] = json!({"kind":"notify"});
+        let runs = week(&proposed(&review, &now), &now);
+        assert_eq!(runs.len() as u64, WEEK);
+        Ok(())
+    }
+
+    #[test]
+    fn a_day_without_a_midnight_starts_later() -> Result<()> {
+        // Cairo's clocks go from 23:59 on April 29 to 1:00 on April 30, 2027.
+        let zone = chrono_tz::Africa::Cairo;
+        let missing = NaiveDate::from_ymd_opt(2027, 4, 30).context("day")?;
+        let first = start(missing, &zone).context("start")?;
+        assert_eq!(first, pacific("2027-04-30T01:00:00+03:00")?.timestamp());
+        // The week that ends there, and the one that has it inside.
+        for from in ["2027-04-23T12:00:00+02:00", "2027-04-27T12:00:00+02:00"] {
+            let now = pacific(from)?.with_timezone(&zone);
+            let next = (now + TimeDelta::minutes(5)).to_rfc3339();
+            let often = json!({"kind":"every","seconds":600});
+            assert_eq!(week(&job(&next, often), &now).len() as u64, WEEK, "{from}");
+            let daily =
+                json!({"kind":"calendar","days":"daily","time":"13:00","zone":"Africa/Cairo"});
+            let next = (now + TimeDelta::hours(1)).to_rfc3339();
+            assert_eq!(week(&job(&next, daily), &now).len() as u64, WEEK, "{from}");
+        }
         Ok(())
     }
 

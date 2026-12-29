@@ -9,7 +9,8 @@ pub(super) fn instant(s: &str) -> Result<i64> {
     Ok(t.timestamp() + i64::from(t.timestamp_subsec_nanos() > 0))
 }
 
-pub(super) fn ttl(delivery: &V) -> Result<Option<i64>> {
+/// How long a wake lasts from its approval, in seconds. Others have no end.
+pub fn ttl(delivery: &V) -> Result<Option<i64>> {
     if delivery["kind"] != "wake_conversation" {
         return Ok(None);
     }

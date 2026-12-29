@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used)]
+mod clicks;
+
 use {
     super::*,
     crate::{Chat, Phase, State, wake},

@@ -20,15 +20,18 @@ type Props = {
 local STATES: { [string]: string } = { paused = "Paused", expired = "Ended", disarmed = "Done", attention = "Needs attention" }
 
 -- What a run came to, in a few words, and the color of its dot.
-local function outcome(item: any, kind: string, chat: string?): (string, string, string?)
-	local run, sent = item.run, item.deliveries[1]
-	if run.state == "failed" then return "Could not check", "danger", nil end
-	if not sent then return "Nothing new", "muted-foreground", nil end
+local function outcome(item: any, delivery: any, chat: string?): (string, string, string?)
+	local kind, sent = delivery.kind, item.deliveries[1]
+	local failed = item.run.state == "failed"
+	if not sent then
+		if failed then return "Could not check", "danger", nil end
+		return if delivery.when == "failure" then "Checked, no trouble" else "Nothing new", "muted-foreground", nil
+	end
 	local s = sent.state
 	if s == "completed" then
 		local where = if chat then `“{chat}”` else "a chat that is gone"
 		-- Only a wake runs the chat's agent.
-		return if kind == "notify" then "Told you" elseif kind == "wake_conversation" then `Woke {where}` else `Posted in {where}`, "success", nil
+		return if kind == "notify" then "Told you" elseif kind == "wake_conversation" then `Woke {where}` else `Posted in {where}`, "success", if failed then "The check failed" else nil
 	end
 	if s == "pending" then return "Waits for the chat", "accent", sent.reason end
 	if s == "claimed" or s == "accepted" or s == "authorized" or s == "started" then return "At work", "accent", nil end
@@ -41,7 +44,7 @@ end
 local function history(parts: any, props: Props): Element
 	local rows: { any } = {}
 	for _, item in props.runs or {} do
-		local text, tone, why = outcome(item, props.job.plan.delivery.kind, props.chat)
+		local text, tone, why = outcome(item, props.job.plan.delivery, props.chat)
 		table.insert(rows, ui.row {
 			shrink = false, align = "center", style = { gap = 12, padding = { 5, 0 } },
 			ui.row { width = 7, height = 7, shrink = false, style = { background = tone, radius = 99 } },
@@ -75,7 +78,7 @@ local function actions(props: Props): Element
 		shrink = false, align = "center",
 		j.state == "active" and ui.button { "Run now", small = true, variant = "outline", icon = "play", disabled = props.busy, msg = send "run_now" },
 		j.state == "active" and ui.button { "Pause", small = true, variant = "outline", icon = "pause", disabled = props.busy, msg = send "pause" },
-		j.state == "paused" and ui.button { "Resume", small = true, variant = "outline", icon = "play", disabled = props.busy, msg = send "resume" },
+		j.state == "paused" and not j.spent and ui.button { "Resume", small = true, variant = "outline", icon = "play", disabled = props.busy, msg = send "resume" },
 		ui.spacer(),
 		icon_button { icon = "trash-2", size = "small", tooltip = "Delete", disabled = props.busy, msg = { ask_delete = j.job_id } },
 	}
@@ -113,7 +116,7 @@ return component {
 	description = "A schedule: when it runs next and what it does, opening onto its words, its history, and Run now, Pause and Delete.",
 	when = "Simple's Schedules page only. It hears `{ open = job_id }`, `{ ask_delete = job_id | false }` and `{ scheduler = \"run_now\" | \"pause\" | \"resume\" | \"delete\", job_id, revision }`.",
 	props = {
-		["job"] = "the job, with its `plan`, `next`, `last` and `ends`",
+		["job"] = "the job, with its `plan`, `next`, `last` and `ends`, and whether it is `spent`: no run is left",
 		["zone"] = "the user's time zone",
 		["days"] = "the seven days from today",
 		["chat"] = "the title of the chat it goes to",

@@ -55,7 +55,7 @@ const JOBS: &str = r#"{ schedules = {
                    action = { id = "reminder", input = { message = "Look." } }, delivery = { kind = "notify", when = "success" } } },
     },
     reviews = { {
-        review_id = "r", operation = "create", warnings = {}, identity = { chat = "1-1", agent = "claude", mode = "default", model = "" },
+        review_id = "r", operation = "create", warnings = {}, next_times = {}, permissions = {}, expires_at = "2026-12-27T20:00:00Z", identity = { chat = "1-1", agent = "claude", mode = "default", model = "" },
         next = { day = "2026-12-28", date = "Dec 28", weekday = "Mon", time = "9:00", half = "AM" },
         week = { { day = "2026-12-28", date = "Dec 28", weekday = "Mon", time = "9:00", half = "AM" } },
         plan = { title = "NASA news", trigger = { kind = "calendar", days = "daily", time = "09:00", zone = "UTC" },
@@ -179,4 +179,159 @@ fn history_says_an_agent_ran_only_where_one_did() {
         "{ kind = 'wake_conversation', target = 'b', when = 'success', instruction = 'Look.', expires_in = '30d', limits = { turns = 1, wall_seconds = 300 } }",
     );
     assert!(page.contains("Woke"), "{page}");
+}
+
+#[test]
+fn history_shows_what_a_failed_check_sent() {
+    let (_dir, mut ws) = open();
+    tell(&mut ws, "{ open = 'a' }");
+    let mut told = |state: &str, sent: &str| {
+        let jobs = JOBS.replacen("when = \"success\"", "when = \"failure\"", 1);
+        let runs = format!(
+            "enabled = true, detail = {{ job = {{ job_id = 'a' }} }}, runs = {{ {{ run = {{ state = '{state}' }}, deliveries = {{ {sent} }} }} }},"
+        );
+        tell(&mut ws, &jobs.replacen("enabled = true,", &runs, 1));
+        drawn(&ws)
+    };
+    let page = told("failed", "{ state = 'completed' }");
+    assert!(
+        page.contains("Told you") && page.contains("The check failed"),
+        "{page}"
+    );
+    let page = told("failed", "{ state = 'failed', reason = 'Chat is gone' }");
+    assert!(
+        page.contains("Did not work") && page.contains("Chat is gone"),
+        "{page}"
+    );
+    assert!(told("failed", "").contains("Could not check"));
+    assert!(told("unchanged", "").contains("no trouble"));
+}
+
+#[test]
+fn only_a_new_or_edited_schedule_says_its_time_starts_anew() {
+    let (_dir, mut ws) = open();
+    let resume = JOBS
+        .replacen("operation = \"create\"", "operation = \"resume\", job_id = \"b\"", 1)
+        .replacen(
+            "job_id = \"b\",",
+            "job_id = \"b\", ends = { day = \"2026-12-28\", date = \"Dec 28\", weekday = \"Mon\", time = \"6:15\", half = \"PM\" },",
+            1,
+        );
+    tell(&mut ws, &resume);
+    let page = drawn(&ws);
+    assert!(!page.contains("from your approval"), "{page}");
+    assert!(page.contains("Tomorrow at 6:15 PM"), "{page}");
+}
+
+#[test]
+fn a_schedule_with_no_runs_left_is_not_one_run_by_hand() {
+    let (_dir, mut ws) = open();
+    let next = "next = { day = \"2026-12-28\", date = \"Dec 28\", weekday = \"Mon\", time = \"3:00\", half = \"PM\" },\n          week";
+    let ending = JOBS.replacen(next, "week", 1);
+    assert_ne!(ending, JOBS);
+    tell(&mut ws, &ending);
+    let page = drawn(&ws);
+    assert!(
+        page.contains("Ending") && !page.contains("When you run it"),
+        "{page}"
+    );
+    let manual = ending.replacen("kind = \"calendar\"", "kind = \"manual\"", 1);
+    tell(&mut ws, &manual);
+    let page = drawn(&ws);
+    assert!(
+        page.contains("When you run it") && !page.contains("Ending"),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_schedule_shows_whatever_its_state() {
+    let (_dir, mut ws) = open();
+    for (state, group) in [
+        ("attention", "Needs attention"),
+        ("disarmed", "Finished"),
+        ("expired", "Finished"),
+        ("paused", "Paused"),
+    ] {
+        let state = format!("state = \"{state}\"");
+        tell(&mut ws, &JOBS.replacen("state = \"active\"", &state, 1));
+        let page = drawn(&ws);
+        assert!(
+            page.contains(group) && page.contains("Take a break"),
+            "{page}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_click_can_be_dismissed_and_a_spent_schedule_not_resumed() {
+    let (_dir, mut ws) = open();
+    tell(&mut ws, "{ open = 'b' }");
+    assert!(drawn(&ws).contains("Resume"));
+    let refused = JOBS
+        .replacen(
+            "enabled = true,",
+            "enabled = true, error = 'It changed.', refused = true,",
+            1,
+        )
+        .replacen(
+            "state = \"paused\",",
+            "state = \"paused\", spent = true,",
+            1,
+        );
+    tell(&mut ws, &refused);
+    let page = drawn(&ws);
+    assert!(
+        page.contains("It changed.") && page.contains("Dismiss"),
+        "{page}"
+    );
+    assert!(!page.contains("Resume"), "{page}");
+}
+
+/// What an answer from the scheduler costs the page, with many schedules. Run
+/// by hand: `cargo test --release -p moonframe-core schedules_page_cost --
+/// --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn schedules_page_cost() {
+    const ROUNDS: usize = 300;
+    let job = |n: usize, round: usize| {
+        let at =
+            "{ day = '2026-12-28', date = 'Dec 28', weekday = 'Mon', time = '3:00', half = 'PM' }";
+        format!(
+            "{{ job_id = 'j{n}', revision = 1, title = 'Schedule {n}, {}', state = 'active', next_at = '2026-12-28T15:00:00Z', next = {at}, week = {{ {at} }},
+               plan = {{ trigger = {{ kind = 'calendar', days = 'daily', time = '15:00', zone = 'UTC' }},
+                         action = {{ id = 'reminder', input = {{ message = 'Stand up.' }} }}, delivery = {{ kind = 'notify', when = 'success' }} }} }}",
+            if n == 0 { round % 2 } else { 0 }
+        )
+    };
+    for count in [10, 100] {
+        for shows in ["agenda", "week"] {
+            let (_dir, mut ws) = open();
+            ws.send(PAGE, PAGE, data(&format!("{{ select = '{shows}' }}")));
+            let answers = [0, 1].map(|round| {
+                let jobs: Vec<_> = (0..count).map(|n| job(n, round)).collect();
+                data(&format!(
+                    "{{ schedules = {{ enabled = true, zone = 'UTC', holds = {{}}, inbox = {{}}, reviews = {{}}, days = {{ {{ id = '2026-12-27', label = 'Sunday', short = 'Sun', number = '27' }}, {{ id = '2026-12-28', label = 'Monday', short = 'Mon', number = '28' }} }}, jobs = {{ {} }} }} }}",
+                    jobs.join(",")
+                ))
+            });
+            let mut took = Vec::new();
+            for round in 0..ROUNDS + 50 {
+                let answer = answers[round % 2].clone();
+                let started = std::time::Instant::now();
+                ws.send(PAGE, PAGE, answer);
+                ws.view_tree(PAGE, &|_| true, &|_, _| None).unwrap();
+                if round >= 50 {
+                    took.push(started.elapsed());
+                }
+            }
+            took.sort();
+            println!(
+                "{count} schedules, {shows}: p50 {:?}, p95 {:?}",
+                took[ROUNDS / 2],
+                took[ROUNDS * 95 / 100]
+            );
+        }
+    }
 }

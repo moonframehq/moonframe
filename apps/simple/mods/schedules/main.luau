@@ -128,7 +128,7 @@ local function group(title: string, detail: string?, rows: { any }): Element
 		table.insert(lines, row)
 	end
 	return ui.column {
-		key = `group-{title}`, shrink = false, style = { gap = 8 },
+		key = `group-{(string.gsub(title, " ", "-"))}`, shrink = false, style = { gap = 8 },
 		ui.row { shrink = false, style = { gap = 8 }, ui.text { title, size = "small", tone = "muted", weight = "semibold" }, detail and note(detail) },
 		ui.column { class = "schedule-card", shrink = false, table.unpack(lines) },
 	}
@@ -151,7 +151,7 @@ end
 local function agenda(state: any, inks: { [string]: string }): { Element }
 	local days = state.data.days or {}
 	local today, tomorrow = days[1] and days[1].id, days[2] and days[2].id
-	local first, second, later, manual, paused, attention, over = {}, {}, {}, {}, {}, {}, {}
+	local first, second, later, ending, manual, paused, attention, over = {}, {}, {}, {}, {}, {}, {}, {}
 	local jobs = table.clone(state.data.jobs or {})
 	table.sort(jobs, function(a: any, b: any)
 		local x, y = a.next_at or "~", b.next_at or "~"
@@ -167,7 +167,8 @@ local function agenda(state: any, inks: { [string]: string }): { Element }
 		elseif job.state ~= "active" then
 			table.insert(over, row(state, inks, job))
 		elseif not on then
-			table.insert(manual, row(state, inks, job))
+			-- One that runs by itself, but not again before it ends.
+			table.insert(if job.plan.trigger.kind == "manual" then manual else ending, row(state, inks, job))
 		elseif on <= (today or "") then
 			table.insert(first, row(state, inks, job, "time"))
 		elseif on == tomorrow then
@@ -184,6 +185,7 @@ local function agenda(state: any, inks: { [string]: string }): { Element }
 	add("Today", days[1] and days[1].label, first)
 	add("Tomorrow", days[2] and days[2].label, second)
 	add("Later", nil, later)
+	add("Ending", "no more runs before the end", ending)
 	add("When you run it", nil, manual)
 	add("Paused", nil, paused)
 	add("Finished", nil, over)
@@ -385,11 +387,14 @@ return mod {
 		local weekly = state.shows == "week"
 		local rows: { Element } = {}
 		local inks = state.inks or {}
+		local ends: { [string]: any } = {}
+		for _, job in data.jobs or {} do ends[job.job_id] = job.ends end
 		for _, r in data.reviews or {} do
 			local chat = r.identity and r.identity.chat
 			table.insert(rows, schedule_request {
 				review = r, zone = data.zone, days = data.days or {}, open = state.details == r.review_id, color = inks[r.job_id or r.review_id],
 				chat = chat and (state.shell.titles or {})[chat],
+				ends = r.job_id and ends[r.job_id],
 			})
 		end
 		for _, hold in data.holds or {} do table.insert(rows, hold_card(state, hold)) end
@@ -428,7 +433,7 @@ return mod {
 					shrink = false, align = "center",
 					ui.column { style = { gap = 2 }, ui.text { "Schedules", size = "title", weight = "semibold" }, count and note(count) },
 					ui.spacer(),
-					data.error and ui.button { "Try again", small = true, variant = "ghost", msg = { scheduler = "refresh" } },
+					data.error and ui.button { if data.refused then "Dismiss" else "Try again", small = true, variant = "ghost", msg = { scheduler = "dismiss" } },
 					data.enabled and not empty and segmented { small = true, selected = if weekly then "week" else "agenda", options = { { id = "agenda", label = "Agenda" }, { id = "week", label = "Week" } } },
 					data.enabled and not state.edit and not empty and ui.button { "New", small = true, icon = "plus", msg = "new" },
 				},

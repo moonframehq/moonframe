@@ -66,7 +66,7 @@ command `scheduler_admin guards` returns the receiver handles with a saved
 hold or an authorized or started delivery. Once this check succeeds,
 unaffected conversations regain their normal settings.
 Check the conversation, then use
-**Review hold** to release future work. An ambiguous turn is never resent.
+**Go on…**, then **I looked at it, go on**, to release future work. An ambiguous turn is never resent.
 
 The native provider setting is `scheduler = "schedules"`. The directory
 beside the profile chat store (normally

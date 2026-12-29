@@ -3,6 +3,7 @@
 //! Only a small badge goes to app.chat. Plans and results go to the guarded mod.
 // keep-sorted start
 mod agenda;
+mod clicks;
 mod client;
 mod delivery;
 mod elsewhere;
@@ -186,7 +187,9 @@ impl Worker {
             };
             let data = self.update(&message).unwrap_or_else(|error| {
                 let mut data = previous.clone();
-                data["error"] = json!(error.to_string());
+                let op = message["scheduler"].as_str().unwrap_or_default();
+                data["error"] = json!(clicks::plainly(op, &error));
+                data["refused"] = json!(false);
                 data["connected"] = json!(self.listener.is_some());
                 data
             });
@@ -299,7 +302,8 @@ impl Worker {
             self.refused = None;
         }
         match op {
-            "refresh" | "enable" | "read" => {},
+            // `dismiss` is a refresh that also forgets why a click was refused.
+            "refresh" | "enable" | "read" | "dismiss" => {},
             "feeds" => {
                 let mut items = Vec::new();
                 for item in m["items"].as_array().into_iter().flatten().take(10) {
@@ -341,14 +345,10 @@ impl Worker {
                     "trigger":{"kind":"calendar","days":"daily","time":m["time"],"zone":m["zone"]},"delivery":delivery}}))?;
             },
             "pause" | "resume" | "run_now" | "delete" => {
-                self.refused = self.act(&mut rpc, op, m).err().map(|e| {
-                    let why = e.to_string();
-                    // The click was on what the page showed before a change.
-                    if why.ends_with("conflict") {
-                        return "This schedule has just changed. Look at it and try again.".into();
-                    }
-                    why
-                });
+                self.refused = match self.act(&mut rpc, op, m) {
+                    Ok(notice) => notice.map(str::to_owned),
+                    Err(e) => Some(clicks::plainly(op, &e)),
+                };
             },
             _ => bail!("Unknown scheduler operation"),
         }
@@ -410,6 +410,7 @@ impl Worker {
         }
         data["inbox"] = inbox;
         self.agenda(&mut rpc, &mut data)?;
+        data["refused"] = json!(self.refused.is_some());
         if let Some(problem) = self.refused.clone().or(problem.map(|e| e.to_string())) {
             data["error"] = json!(problem);
         }
@@ -460,44 +461,6 @@ impl Worker {
             );
         }
         self.settle(&r, pin)
-    }
-
-    /// A click on the guarded page is the person's own decision, so it needs no
-    /// second one. What an agent asks for never comes this way.
-    fn act(&self, rpc: &mut Rpc, op: &str, m: &V) -> Result<()> {
-        let r = rpc.call(
-            &format!("schedule_{op}"),
-            json!({"request_id":request(),"job_id":m["job_id"],"if_revision":m["revision"]}),
-        )?;
-        let done = self.pin(&r).and_then(|pin| {
-            // Resuming approves the chat's agent, model and mode anew. If they
-            // are not those approved before, the review stays, to be read.
-            if op == "resume" && pin.is_some() && !self.as_approved(&r) {
-                return Ok(());
-            }
-            self.settle(&r, pin)
-        });
-        if done.is_err() {
-            let _ = self.home.admin("decline", json!({"id":r["review_id"]}));
-        }
-        done
-    }
-
-    /// Whether the chat a paused job wakes is still as it was approved, which
-    /// was for the revision before the pause.
-    fn as_approved(&self, r: &V) -> bool {
-        let Some(before) = r["revision"].as_u64().and_then(|n| n.checked_sub(1)) else {
-            return false;
-        };
-        let path = self.pin_path(&json!({"job_id":r["job_id"],"revision":before}));
-        let Ok(pin) = path.and_then(|path| read(&path)) else {
-            return false;
-        };
-        let Some(chat) = pin["chat"].as_str() else {
-            return false;
-        };
-        pin["kind"] != "wake_conversation"
-            || turn::identity(&lock(&self.shared), chat, Some(&pin)).is_ok()
     }
 
     fn settle(&self, r: &V, pin: Option<V>) -> Result<()> {
