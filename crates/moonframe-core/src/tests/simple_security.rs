@@ -3,7 +3,7 @@
 //! does with the answers. The provider decides (crates/moonframe-env).
 use {
     super::{simple_plugins::simple, *},
-    crate::{Acting, ViewAct},
+    crate::{Acting, Platform, ViewAct, WindowState},
 };
 
 const PAGE: &str = "settings-security";
@@ -57,6 +57,10 @@ fn gpg_key() -> Data {
 /// The page on Linux, where any program can read the keyring, with `keys`.
 fn page(keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
     let (dir, mut ws) = simple(&[]);
+    ws.set_window(WindowState {
+        platform: Platform::Linux,
+        ..WindowState::default()
+    });
     show(&mut ws, keys);
     ws.take_outbox();
     (dir, ws)
