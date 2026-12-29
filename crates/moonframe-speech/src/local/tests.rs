@@ -18,3 +18,28 @@ pub(crate) fn stand_in(store: &Store, pack: &str) -> Vec<PathBuf> {
         })
         .collect()
 }
+
+struct Deaf;
+
+impl speech_engine::Stt for Deaf {
+    fn transcribe(
+        &self,
+        _: &[f32],
+        _: &std::sync::atomic::AtomicBool,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn deleting_a_model_leaves_the_others_in_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().into());
+    let parakeet = store.parakeet_files();
+    *store.parakeet.lock().unwrap() = Some(std::sync::Arc::new(Deaf));
+    store.remove(&store.pack_files("fr-de")).unwrap();
+    store.remove(&store.voice_files()).unwrap();
+    assert!(store.loaded());
+    store.remove(&parakeet).unwrap();
+    assert!(!store.loaded());
+}

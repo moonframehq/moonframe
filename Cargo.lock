@@ -10235,6 +10235,7 @@ dependencies = [
 name = "moonframe-speech"
 version = "1.11.0"
 dependencies = [
+ "anyhow",
  "block2 0.6.2",
  "cpal",
  "flate2",

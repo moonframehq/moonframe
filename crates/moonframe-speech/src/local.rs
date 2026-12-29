@@ -173,9 +173,9 @@ impl Store {
         models.download(who, move || store.changed());
     }
 
-    /// Deletes the files of `models`, from the memory too.
+    /// Deletes the files of `models`, from the memory too: the others stay.
     pub(crate) fn remove(&self, models: &Models) -> Result<(), String> {
-        self.unload();
+        self.forget(models);
         let removed = models.remove();
         self.changed();
         removed
@@ -244,6 +244,26 @@ impl Store {
         crate::lock(&self.supertonic).take();
         #[cfg(feature = "tinyasr")]
         crate::lock(&self.tiny).take();
+    }
+
+    /// Lets the one with the files `models` go.
+    fn forget(&self, models: &Models) {
+        let name = crate::lock(&self.files)
+            .iter()
+            .find(|(_, known)| std::ptr::eq(&***known, models))
+            .map(|(name, _)| name.clone());
+        match name.as_deref() {
+            #[cfg(feature = "parakeet")]
+            Some("parakeet") => drop(crate::lock(&self.parakeet).take()),
+            #[cfg(feature = "talk")]
+            Some("supertonic") => drop(crate::lock(&self.supertonic).take()),
+            #[cfg(feature = "tinyasr")]
+            Some(name) => {
+                let pack = name.strip_prefix("tinyasr/");
+                crate::lock(&self.tiny).take_if(|(held, _)| Some(*held) == pack);
+            },
+            _ => {},
+        }
     }
 
     /// They are in use, or about to be.

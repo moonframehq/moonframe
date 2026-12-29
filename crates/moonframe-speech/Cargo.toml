@@ -50,4 +50,5 @@ objc2-foundation = { features = ["NSError", "NSLocale", "NSOperation", "NSURL"],
 objc2-speech     = { features = ["SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription", "SFTranscriptionSegment", "block2", "std"], workspace = true }
 
 [dev-dependencies]
-toml.workspace = true
+anyhow.workspace = true
+toml.workspace   = true
