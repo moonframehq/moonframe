@@ -245,7 +245,7 @@ return mod<<State>> {
 		state.viewing = nil
 		-- Loaded, not mounted: nothing to show; tell new chats how to place it.
 		if props == nil then
-			return state, { { to = "app:brief", msg = { text = BRIEF } } }
+			return state, { { to = "app:brief", msg = { text = BRIEF, window = true } } }
 		end
 		if props.path == nil then
 			return state

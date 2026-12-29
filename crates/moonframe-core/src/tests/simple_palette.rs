@@ -437,6 +437,9 @@ fn every_menu_action_is_offered_and_the_launcher_gets_its_room_back() {
         let crate::MenuEntry::Item(item) = item else {
             continue;
         };
+        if !item.available {
+            continue;
+        }
         let label = item.label.clone();
         if label.starts_with("Command Palette") {
             continue;

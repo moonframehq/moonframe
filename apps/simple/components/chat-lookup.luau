@@ -52,6 +52,33 @@ local function window_number(cwd: string?): number?
 	return tonumber(string.match(path, "/mods/window%-(%d+)$") or string.match(path, "/moonframe/chats/[^/]+/window%-(%d+)$") or "")
 end
 
+-- Examples whose required plugin mod is loaded (or that need none), with
+-- `following` and `unread` adjusted to the kept list.
+local function examples(service: any, app: any): any
+	local raw = service and service.examples
+	if not raw then
+		return nil
+	end
+	local mods = app and app.mods
+	local list: { any } = {}
+	local unread = 0
+	for _, one in raw.list or {} do
+		local need = one.needs or one.mod
+		if need and (not mods or table.find(mods, need) == nil) then
+			continue
+		end
+		local copy = table.clone(one)
+		table.insert(list, copy)
+		if copy.unread then
+			unread += 1
+		end
+	end
+	for index, one in list do
+		one.following = if #list > 1 then list[(index % #list) + 1].id else nil
+	end
+	return { hidden = raw.hidden or #list == 0, unread = unread, list = list }
+end
+
 return component {
 	title = "Chat Lookup",
 	category = "Simple",
@@ -65,6 +92,6 @@ return component {
 		if props.shows then
 			return ui.text { "Finds chats and their windows", tone = "muted" }
 		end
-		return { entry = entry, first_line = first_line, kind_of = kind_of, records = records, title_of = title_of, window_number = window_number }
+		return { entry = entry, examples = examples, first_line = first_line, kind_of = kind_of, records = records, title_of = title_of, window_number = window_number }
 	end,
 }

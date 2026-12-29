@@ -9,7 +9,7 @@ local UNAVAILABLE = [==[You can't read their calendar here: ask them, and don't 
 type State = { available: boolean }
 
 local function tell(available: boolean): { any }
-	return { { to = "app:brief", msg = { text = if available then AVAILABLE else UNAVAILABLE } } }
+	return { { to = "app:brief", msg = { text = if available then AVAILABLE else UNAVAILABLE, window = true } } }
 end
 
 return mod<<State>> {

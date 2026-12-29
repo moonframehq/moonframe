@@ -138,6 +138,7 @@ mod simple_asks;
 mod simple_calendars;
 mod simple_chats_window;
 mod simple_copies;
+mod simple_default_plugins;
 mod simple_disk;
 mod simple_environment;
 mod simple_examples;

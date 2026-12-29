@@ -62,7 +62,7 @@ impl Ui {
                     MenuEntry::Separator => {
                         items.push(MenuItem::separator().menu(menu.title.clone()));
                     },
-                    MenuEntry::Item(item) => {
+                    MenuEntry::Item(item) if entry.listed() => {
                         let Some(slot) = FIRE.get(actions.len()) else {
                             tracing::warn!("the menus have more than {SLOTS} items");
                             continue;
@@ -74,6 +74,7 @@ impl Ui {
                         );
                         actions.push(item.action.clone());
                     },
+                    MenuEntry::Item(_) => {},
                 }
             }
         }

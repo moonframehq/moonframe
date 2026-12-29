@@ -5180,11 +5180,13 @@ export type AnswerMsg = {
 
 -- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
 -- before the user's first message, until it is sent again: up to 4000
--- characters; no `text` takes it back. The app forgets it as it closes, so
--- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
--- mod the app ships.
+-- characters; no `text` takes it back. With `window = true`, it is given only
+-- to chats that have a window beside them (not worktree or quiet chats). The
+-- app forgets it as it closes, so send it from `init`. Only of a plugin the
+-- user gave `chats.brief`, or of a mod the app ships.
 export type BriefMsg = {
 	text: string?,
+	window: boolean?,
 }
 
 -- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
@@ -5823,6 +5825,7 @@ export type MenuItem = {
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
 	hidden: boolean?,
+	mod: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and

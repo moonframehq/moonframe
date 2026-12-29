@@ -3782,7 +3782,7 @@ seen.
 
 **Listings.** List what has dates, names and titles with `use "listing"`, not
 rows of your own: from its `items`, or from a provider that searches
-(`source = "provider:<name>"`, as `apps/simple/providers/msgvault`).
+(`source = "provider:<name>"`, as `examples/plugins/msgvault/providers/msgvault`).
 A source hears `{ watch = true }`, `{ leave = true }`, `{ open = id }`,
 `{ save | show = { id, file } }`, `{ look = "comfortable" | "console" }`,
 `{ stop = true }` and, from a `listing-card`, `{ window = true }` with its

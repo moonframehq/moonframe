@@ -6,7 +6,7 @@ local NOT_HERE = [==[You can't read their location. For a map that starts where 
 type State = { available: boolean }
 
 local function tell(available: boolean): { any }
-	return { { to = "app:brief", msg = { text = if available then HERE else NOT_HERE } } }
+	return { { to = "app:brief", msg = { text = if available then HERE else NOT_HERE, window = true } } }
 end
 
 return mod<<State>> {

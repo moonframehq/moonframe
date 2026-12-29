@@ -19,7 +19,7 @@ return mod<<State>> {
 	init = function(previous: State?, props: any?)
 		local state = previous or { look = "console" }
 		if props == nil then
-			return state, { { to = "app:brief", msg = { text = BRIEF } } }
+			return state, { { to = "app:brief", msg = { text = BRIEF, window = true } } }
 		end
 		return state
 	end,

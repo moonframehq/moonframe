@@ -12,3 +12,5 @@ disable the `agents` app and its `runs` provider.
 - `mods/agents`: guarded `activity` mod driving `ui.agent_map`.
 - `components/agents-found.luau`: search results sidebar for the map.
 - `providers/runs`: starts the native `runs` provider (`crates/moonframe-runs`).
+- `providers/past`: starts the native `past` provider (`crates/moonframe-past`)
+  for **Carry On Here** even when Past Chats is turned off.

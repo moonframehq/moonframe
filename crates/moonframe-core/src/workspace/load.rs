@@ -148,6 +148,16 @@ impl Workspace {
             }
             keep
         });
+        if let Some(menus) = self.shell.module.as_mut().and_then(Module::menus_mut) {
+            for entry in menus.iter_mut().flat_map(|menu| &mut menu.items) {
+                if let crate::MenuEntry::Item(item) = entry {
+                    item.available = item
+                        .requires_mod
+                        .as_deref()
+                        .is_none_or(|name| self.mods.contains_key(name));
+                }
+            }
+        }
         self.recheck_tabs();
         // Instances run the new source too, keeping their state.
         let keys: Vec<String> = self.instances.keys().cloned().collect();

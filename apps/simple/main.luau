@@ -436,6 +436,7 @@ local function viewing(state: State, sends: { any })
 end
 
 local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, sidebar = SIDEBAR, panel = PANEL }
+local loaded_mods: { string }? = nil
 local OVER_CHATS = { "alone", "export-debug", "hide-window", "open-copy", "send-copy", "show-tools", "show-window" }
 local function step(state: State, msg: any): (State?, { any }?)
 	state.refused = nil
@@ -525,6 +526,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg) ~= "table" then
 		return nil, nil
 	elseif msg.activity ~= nil then
+		if type(msg.activity) == "string" and loaded_mods and not table.find(loaded_mods, msg.activity) then
+			return nil, nil
+		end
 		state.app, state.from = msg.activity or nil, msg.from
 		if state.app then
 			state.seen[state.app], state.history = true, false
@@ -846,6 +850,7 @@ return mod<<State>> {
 	end,
 
 	view = function(state, app)
+		loaded_mods = app.mods
 		local n = state.current or state.last + 1
 		local chat = current(state)
 		local home = state.home and not state.history
@@ -853,7 +858,7 @@ return mod<<State>> {
 		local saved = home and not state.plain and entry(service and service.saved, state.start)
 		local custom = if saved and table.find(app.mods, saved.id) then saved else nil
 		local copy = entry(service and service.copies, state.copy)
-		local example = entry(service and service.examples and service.examples.list, state.example)
+		local example = if state.example then entry((look.examples(service, app) or {}).list, state.example) else nil
 		-- A new chat may start from a saved UI, beside it or to copy, unless
 		-- that was deleted since.
 		local empty = not chat and not copy and not example and not state.home

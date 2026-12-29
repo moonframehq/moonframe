@@ -5,8 +5,9 @@ and other coding agents on this computer (Claude Code, Codex, Copilot, Gemini,
 OpenCode, and Pi) inside any chat's window via `chats-window`.
 
 It comes with Simple, turned on. Turn it off in **Settings… → Plugins** to
-disable the `past` provider, `chats-window` components, `own-chats` example mod,
-and agent brief.
+disable `chats-window`, the `own-chats` example mod, and its agent brief
+(`providers/past` also stays available to the `agents` app while the Agents
+plugin is on).
 
 - `mods/own-chats`: guarded mod for the "Find any chat you had" example and the
   `chats-window` agent brief.

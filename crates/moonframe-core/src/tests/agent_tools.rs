@@ -1,7 +1,7 @@
 //! The tools plugins give agents (`agents.tools`), and which may.
 use {
     super::*,
-    crate::{AgentTool, Grants, Request, Roots},
+    crate::{AgentTool, Brief, Grants, Request, Roots},
 };
 
 const BRAIN: &str = r#"return mod {
@@ -117,7 +117,10 @@ fn a_call_reaches_the_mod_and_is_answered() {
     let (roots, plugin) = app(dir.path());
     let mut ws = Workspace::open(roots.granting(&plugin, ALL), false);
     let first = ws.take_requests();
-    let brief = Request::Brief(Some("Likes tea.".to_owned()));
+    let brief = Request::Brief(Some(Brief {
+        text: "Likes tea.".to_owned(),
+        window: false,
+    }));
     assert!(first.contains(&("brain".to_owned(), brief)), "{first:?}");
 
     let args = Data::map([("query", "drinks".into()), ("most", 3.into())]);
@@ -195,27 +198,61 @@ fn each_window_s_mods_tell_chats_their_own_words() {
     write(dir.path(), "brain/mods/second/main.luau", BRAIN);
     let open = || Workspace::open(roots.clone().granting(&plugin, ALL), false);
     let mut ws = open();
-    let say = |ws: &mut Workspace, name: &str, text: &str| ws.brief(name, Some(text.to_owned()));
+    let say = |ws: &mut Workspace, name: &str, text: &str| {
+        ws.brief(
+            name,
+            Some(Brief {
+                text: text.to_owned(),
+                window: false,
+            }),
+        )
+    };
+    let say_window = |ws: &mut Workspace, name: &str, text: &str| {
+        ws.brief(
+            name,
+            Some(Brief {
+                text: text.to_owned(),
+                window: true,
+            }),
+        )
+    };
     say(&mut ws, "brain", "Likes tea.").unwrap();
     // Another window starts from its own first words.
     let mut other = open();
     say(&mut other, "brain", "Nothing yet.").unwrap();
     let told = |ws: &Workspace| ws.briefs();
     assert_eq!(told(&ws), [("brain".to_owned(), "Likes tea.".to_owned())]);
+    assert!(ws.window_briefs().is_empty());
+
+    // Window-only briefs stay separate from general chat briefs, while sharing the budget.
+    say_window(&mut ws, "second", "Use trip-map.").unwrap();
+    assert_eq!(told(&ws), [("brain".to_owned(), "Likes tea.".to_owned())]);
+    assert_eq!(ws.window_briefs(), [(
+        "second".to_owned(),
+        "Use trip-map.".to_owned()
+    )]);
 
     // The mods of one plugin share its length; saying it again is no more.
     let long = "a".repeat(crate::MAX_BRIEF - 10);
+    assert!(
+        say(&mut ws, "brain", &long)
+            .unwrap_err()
+            .contains("together")
+    );
+    ws.brief("second", None).unwrap();
     say(&mut ws, "brain", &long).unwrap();
     say(&mut ws, "brain", &long).unwrap();
     let refused = say(&mut ws, "second", &long).unwrap_err();
     assert!(refused.contains("together"), "{refused}");
     say(&mut ws, "second", "Short.").unwrap();
     assert_eq!(told(&ws).len(), 2);
+    assert!(ws.window_briefs().is_empty());
     ws.brief("brain", None).unwrap();
     assert_eq!(told(&ws), [("second".to_owned(), "Short.".to_owned())]);
     // Taken back with the permission.
     ws.set_roots(roots.clone());
     assert!(told(&ws).is_empty());
+    assert!(ws.window_briefs().is_empty());
 }
 
 /// Splitting them over many mods gives a plugin no more.

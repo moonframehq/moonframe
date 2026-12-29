@@ -51,8 +51,13 @@ local function showing(app: any, state: any): string?
 	end
 	if there(state.app) then
 		return state.app
-	elseif state.home or state.history or entry(service.examples and service.examples.list, state.example) then
+	elseif state.home or state.history then
 		return nil
+	elseif state.example then
+		local examples = if app then look.examples(service, app) else service.examples
+		if entry(examples and examples.list, state.example) then
+			return nil
+		end
 	end
 	local copy = entry(service.copies, state.copy)
 	if copy and copy.window then

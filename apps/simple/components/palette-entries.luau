@@ -116,7 +116,7 @@ local function rest_of(app: any, apps: any, shown: string?): { Entry }
 	for _, menu in OFFERS.menus do
 		for _, item in menu.items do
 			local known = ITEMS[item.label]
-			if not known or (known.chat and not shown) then
+			if not known or (known.chat and not shown) or (item.mod and not table.find(app.mods, item.mod)) then
 				continue
 			end
 			table.insert(out, {

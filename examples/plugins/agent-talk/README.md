@@ -25,4 +25,4 @@ moonframe --profile simple mod link examples/plugins/agent-talk
 
 It reads the logs Claude Code and Codex keep on this computer, only while it is
 on screen. Nothing is copied, sent or saved, and no other plugin may ask for it
-(`readers` in `apps/simple/providers/runs`).
+(`readers` in `examples/plugins/agent-talk/providers/runs`).

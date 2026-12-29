@@ -6,7 +6,9 @@
 local agent_chat = use "agent-chat"
 local agent_setup = use "agent-setup"
 local asks_bar = use "asks-bar"
+local chat_lookup = use "chat-lookup"
 local listing_card = use "listing-card"
+local look: any = chat_lookup {}
 local mcp_servers = use "mcp-servers"
 local progress_board = use "progress-board"
 local skill_offer = use "skill-offer"
@@ -460,10 +462,10 @@ local function offered(props: Props, service: any): { any }
 		return {}
 	end
 	local out: { any } = {}
-	local examples = service and service.examples
-	if examples and not examples.hidden then
-		local count = #examples.list
-		if count > 0 and examples.unread == count and not has_own(service) then
+	if service and service.examples and not service.examples.hidden and not has_own(service) then
+		local examples = look.examples(service, props.app)
+		local count = if examples then #examples.list else 0
+		if count > 0 and examples.unread == count then
 			table.insert(out, { label = `See {count} examples`, icon = "sparkles", msg = "examples", to = "parent" })
 		end
 	end

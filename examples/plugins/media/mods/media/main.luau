@@ -8,7 +8,7 @@ return mod {
 	guarded = true,
 
 	init = function()
-		return {}, { { to = "app:brief", msg = { text = BRIEF } } }
+		return {}, { { to = "app:brief", msg = { text = BRIEF, window = true } } }
 	end,
 
 	view = function()

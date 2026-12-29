@@ -48,11 +48,25 @@ pub(super) fn answer(msg: &Data) -> Result<ToolAnswer, Error> {
     })
 }
 
-/// `{ text = "<words>" }`; `{}` takes them back.
-pub(super) fn brief(msg: &Data) -> Result<Option<String>, Error> {
+/// What `app:brief` tells the agent of each new chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Brief {
+    /// Instructions appended before the user's first prompt.
+    pub text: String,
+    /// Only for chats that write a window beside them (never worktree or quiet chats).
+    pub window: bool,
+}
+
+/// `{ text = "<words>", window? = true }`; `{}` takes them back.
+pub(super) fn brief(msg: &Data) -> Result<Option<Brief>, Error> {
     let fail = |problem: String| Error::new(format!("`{APP}brief`: {problem}"));
-    let fields =
-        only(msg, &["text"]).ok_or_else(|| fail("takes { text = \"<words>\" }".to_owned()))?;
+    let fields = only(msg, &["text", "window"])
+        .ok_or_else(|| fail("takes { text = \"<words>\", window? = true }".to_owned()))?;
+    let window = match fields.get("window") {
+        None | Some(Data::Nil) => false,
+        Some(Data::Bool(window)) => *window,
+        Some(_) => return Err(fail("`window` is not a boolean".to_owned())),
+    };
     let text = match fields.get("text") {
         None | Some(Data::Nil) => return Ok(None),
         Some(Data::String(text)) => text.trim(),
@@ -69,7 +83,10 @@ pub(super) fn brief(msg: &Data) -> Result<Option<String>, Error> {
             c.escape_unicode()
         )));
     }
-    Ok((!text.is_empty()).then(|| text.to_owned()))
+    Ok((!text.is_empty()).then(|| Brief {
+        text: text.to_owned(),
+        window,
+    }))
 }
 
 /// The fields of `msg`, if it has no other than `keys`.
@@ -113,9 +130,24 @@ mod tests {
     fn a_brief_is_short_and_can_be_seen() {
         let read = |text: &str| brief(&Data::map([("text", text.into())]));
         assert_eq!(
-            read(" Likes tea.\n").unwrap().as_deref(),
-            Some("Likes tea.")
+            read(" Likes tea.\n").unwrap(),
+            Some(Brief {
+                text: "Likes tea.".to_owned(),
+                window: false,
+            })
         );
+        assert_eq!(
+            brief(&Data::map([
+                ("text", "Use map.".into()),
+                ("window", true.into())
+            ]))
+            .unwrap(),
+            Some(Brief {
+                text: "Use map.".to_owned(),
+                window: true,
+            })
+        );
+        assert!(brief(&Data::map([("text", "x".into()), ("window", "yes".into())])).is_err());
         assert_eq!(read("  ").unwrap(), None);
         assert_eq!(brief(&Data::Map(BTreeMap::new())).unwrap(), None);
         assert!(read(&"a".repeat(MAX_BRIEF + 1)).is_err());
