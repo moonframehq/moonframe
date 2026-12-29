@@ -135,14 +135,14 @@ local function list_view(props)
 				layout = layout, label = "To Reply", icon = "reply",
 				variant = if tab == "to_reply" then "primary" else "ghost",
 				chip = if to_count > 0 then tostring(to_count) else nil,
-				chip_danger = to_overdue > 0,
+				chip_danger = tab ~= "to_reply" and to_overdue > 0,
 				msg = { action = "reply_zero_tab", tab = "to_reply" }, to = "provider:mail",
 			},
 			layout_button {
 				layout = layout, label = "Awaiting Reply", icon = "hourglass",
 				variant = if tab == "awaiting_reply" then "primary" else "ghost",
 				chip = if awaiting_count > 0 then tostring(awaiting_count) else nil,
-				chip_danger = awaiting_overdue > 0,
+				chip_danger = tab ~= "awaiting_reply" and awaiting_overdue > 0,
 				msg = { action = "reply_zero_tab", tab = "awaiting_reply" }, to = "provider:mail",
 			},
 			layout_button {
@@ -206,7 +206,7 @@ local function list_view(props)
 				}
 			end,
 		} else ui.column { grow = true, padding = "large", align = "center", justify = "center", gap = "small",
-			ui.icon { name = "check-circle-2", size = "large", tone = "muted" },
+			ui.icon { name = "circle-check", size = "large", tone = "muted" },
 			ui.text {
 				if tab == "to_reply" then "All caught up: no messages waiting on your reply"
 				else "No threads waiting on an external reply",

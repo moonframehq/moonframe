@@ -212,7 +212,7 @@ local function row_actions(item, layout)
 	if item.status ~= nil then
 		local meta = STATUS_META[item.status] or { label = item.status, class = "ops-pill ops-pill-muted" }
 		return ui.row {
-			width = 250,
+			width = 296,
 			shrink = false,
 			align = "center",
 			justify = "end",
@@ -239,7 +239,7 @@ local function row_actions(item, layout)
 	else nil
 
 	return ui.row {
-		width = 250,
+		width = 296,
 		shrink = false,
 		align = "center",
 		justify = "end",
@@ -440,7 +440,7 @@ local function build(props)
 			heading_cell("Method", 88, false),
 			heading_cell("Messages", 82, false),
 			heading_cell("Read rate", 112, false),
-			heading_cell("Actions", 250, true),
+			heading_cell("Actions", 296, true),
 		},
 		-- Virtualized sender list.
 		if #items > 0 then
