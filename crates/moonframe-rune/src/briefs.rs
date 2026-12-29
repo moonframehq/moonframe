@@ -73,6 +73,7 @@ fn told_by(briefs: &[(String, String)]) -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use {
         super::*,
