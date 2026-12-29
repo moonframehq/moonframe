@@ -41,7 +41,7 @@ fn open_project(cx: &mut TestAppContext) -> Window<'_> {
     )
     .unwrap();
     copy(
-        root.join("apps/simple/mods/project-editor"),
+        root.join("examples/plugins/project-editor/mods/project-editor"),
         &dir.path().join("mods/project-editor"),
     );
     let mut window = open_in(cx, dir);
