@@ -2,24 +2,75 @@
 
 use {
     super::{AppLayer, Roots, Workspace},
-    serde::Deserialize,
     std::{fs, path::Path},
 };
 
-#[derive(Deserialize)]
-struct Manifest {
-    app: App,
-}
-
-#[derive(Deserialize)]
 struct App {
     plugins_on: Vec<String>,
     requires: Vec<String>,
 }
 
+/// Parses a TOML string array `key = [...]` (single-line or multi-line) inside
+/// `[section]` without pulling `toml` into `moonframe-core`'s dev-dependencies.
+fn string_list(text: &str, section: &str, key: &str) -> Result<Vec<String>, String> {
+    let mut in_section = false;
+    let mut collecting = false;
+    let mut raw = String::new();
+    for line in text.lines() {
+        let code = line.split('#').next().unwrap_or("").trim();
+        if code.is_empty() {
+            continue;
+        }
+        if !collecting && code.starts_with('[') && code.ends_with(']') {
+            in_section = code == format!("[{section}]");
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let chunk = if collecting {
+            code
+        } else {
+            let Some((lhs, rhs)) = code.split_once('=') else {
+                continue;
+            };
+            if lhs.trim() != key {
+                continue;
+            }
+            let rhs = rhs.trim();
+            let Some(after) = rhs.strip_prefix('[') else {
+                return Err(format!("`{key}` is not a TOML array"));
+            };
+            collecting = true;
+            after
+        };
+        if let Some((before, _)) = chunk.split_once(']') {
+            raw.push_str(before);
+            let mut items = Vec::new();
+            for part in raw.split(',') {
+                let item = part.trim();
+                if item.is_empty() {
+                    continue;
+                }
+                let Some(value) = item.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+                    return Err(format!("`{key}` entry `{item}` is not a quoted string"));
+                };
+                items.push(value.to_owned());
+            }
+            return Ok(items);
+        }
+        raw.push_str(chunk);
+        raw.push(',');
+    }
+    Err(format!("missing `[{section}] {key}`"))
+}
+
 fn manifest(repo: &Path) -> Result<App, Box<dyn std::error::Error>> {
     let text = fs::read_to_string(repo.join("apps/simple/moonframe.toml"))?;
-    Ok(toml::from_str::<Manifest>(&text)?.app)
+    Ok(App {
+        plugins_on: string_list(&text, "app", "plugins_on")?,
+        requires: string_list(&text, "app", "requires")?,
+    })
 }
 
 /// Read each checkout's own defaults, including when benchmarking main.
