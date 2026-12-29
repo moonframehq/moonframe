@@ -34,11 +34,37 @@ What you said still goes to the chat's agent, as any message does.
 
 Voice's gear in **Settings… → Plugins** also lists speech services, with your own key from
 **Settings… → Environment**: to hear, OpenAI, Groq, Deepgram, ElevenLabs, Mistral
-and Google; to read, ElevenLabs, OpenAI, Gemini, Deepgram and OpenRouter. Your
-voice, or the answers, then go to that service.
+and Google; to read, ElevenLabs, OpenAI, Gemini, Google Cloud, Deepgram and
+OpenRouter. Your voice, or the answers, then go to that service.
 
-A program of yours can do either: Whisper is there as an example, and Piper in a
-comment, in [`providers/voice/provider.toml`](providers/voice/provider.toml).
+These programs run on your computer, once you install them:
+
+| | To | Needs |
+| --- | --- | --- |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | hear | `sherpa-onnx-offline`, and a model unpacked in `~/.local/share/sherpa-onnx` |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | hear | `whisper-cli`, and `~/.local/share/whisper/ggml-base.bin` |
+| [Piper](https://github.com/OHF-Voice/piper1-gpl) | read | `piper`, and voices (`.onnx` with `.onnx.json`) in `~/.local/share/piper` |
+
+To add another, see [`providers/voice/provider.toml`](providers/voice/provider.toml).
+
+## Your own servers
+
+Under **Your own servers**, **Find on This Computer** adds the speech servers
+already running, on ports 8000, 8080, 8880 and 5002. Or type an address: `https`,
+or one on this computer. If it wants a key, put it in **Settings… → Environment**
+under a name that begins with `VOICE_`, and give that name. No other key is ever
+sent to a server you add.
+
+Voice asks the server which models and voices it has, and adds those that hear or
+read to the two lists. It works with:
+
+- any server with OpenAI's speech requests: [vLLM](https://docs.vllm.ai) running
+  Voxtral, Speaches (Whisper), LocalAI, Kokoro-FastAPI;
+- `whisper-server` of whisper.cpp, started with
+  `--inference-path /v1/audio/transcriptions`;
+- a [Coqui](https://github.com/idiap/coqui-ai-TTS) `tts-server`.
+
+Add a server again to have it looked at again, as after it got a new model.
 
 It has two parts: `mods/voice-settings`, the page in Settings, and
 `providers/voice`, which starts the Rust provider built into Moonframe

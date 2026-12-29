@@ -86,6 +86,31 @@ impl Wav {
         Err(Error::Wav("no data chunk"))
     }
 
+    /// This in pieces of at most `seconds`, each cut where it is quietest in
+    /// its last third, so no word is halved.
+    pub fn pieces(self, seconds: u32) -> Vec<Self> {
+        let rate = self.rate.max(1) as usize;
+        let most = rate * seconds.max(3) as usize;
+        // A quiet moment, and how closely one is looked for.
+        let (moment, step) = ((rate / 4).max(1), (rate / 20).max(1));
+        let mut left = self.samples.as_slice();
+        let mut pieces = Vec::new();
+        while left.len() > most {
+            // No last piece too short to hear anything in.
+            let end = most.min(left.len() - rate);
+            let loud = |at: &usize| -> u64 {
+                let heard = left[*at..].iter().take(moment);
+                heard.map(|sample| u64::from(sample.unsigned_abs())).sum()
+            };
+            let quiet = (most * 2 / 3..end - moment).step_by(step).min_by_key(loud);
+            let (piece, rest) = left.split_at(quiet.map_or(end, |at| at + moment / 2));
+            pieces.push(Self::new(self.rate, piece.to_vec()));
+            left = rest;
+        }
+        pieces.push(Self::new(self.rate, left.to_vec()));
+        pieces
+    }
+
     pub fn seconds(&self) -> f64 {
         self.samples.len() as f64 / f64::from(self.rate.max(1))
     }
