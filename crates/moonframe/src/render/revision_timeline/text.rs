@@ -1,8 +1,9 @@
-//! Labels and optional, noninteractive preview cards inside the ruler's box.
+//! Labels and optional, noninteractive preview cards next to the ticks.
 
 use {
     gpui_kit::{component::ActiveTheme as _, *},
     moonframe_core::{Revision, TimelineEmphasis},
+    unicode_segmentation::UnicodeSegmentation as _,
 };
 
 fn run(text: &str, color: Hsla, cx: &App) -> TextRun {
@@ -67,9 +68,14 @@ pub(super) fn label(
     );
 }
 
+/// A word longer than this is cut inside rather than dropped whole: a path, a
+/// URL, or a sentence in a script that puts no spaces between words.
+const LONG_WORD: usize = 24;
+
 /// `text`, or its longest start that `fits` once an ellipsis ends it, cut
-/// between words; just the ellipsis when not even one word does. Searches
-/// the word ends by halves, so a long summary costs a few checks.
+/// between words, or inside a word too long to drop; just the ellipsis when
+/// not even one character does. Searches by halves, so a long summary costs a
+/// few checks.
 pub(super) fn clamp_words(text: &str, mut fits: impl FnMut(&str) -> bool) -> String {
     if fits(text) {
         return text.to_owned();
@@ -80,33 +86,56 @@ pub(super) fn clamp_words(text: &str, mut fits: impl FnMut(&str) -> bool) -> Str
         .map(|(index, _)| index)
         .filter(|&index| index > 0 && !text[..index].trim_end().is_empty())
         .collect();
-    let cut = |end: usize| format!("{}\u{2026}", text[..end].trim_end());
+    let words = longest(text, &ends, &mut fits);
+    let start = words.map_or(0, |count| ends[count - 1]);
+    let word = text[start..].trim_start();
+    let word = word.split(char::is_whitespace).next().unwrap_or(word);
+    if words.is_none() || word.graphemes(true).nth(LONG_WORD).is_some() {
+        let from = text.len() - text[start..].trim_start().len();
+        let inside: Vec<usize> = word
+            .grapheme_indices(true)
+            .skip(1)
+            .map(|(index, _)| from + index)
+            .collect();
+        if let Some(count) = longest(text, &inside, &mut fits) {
+            return cut(text, inside[count - 1]);
+        }
+    }
+    cut(text, start)
+}
+
+fn cut(text: &str, end: usize) -> String {
+    format!("{}\u{2026}", text[..end].trim_end())
+}
+
+/// How many of `ends`, in order, `text` reaches before its cut no longer
+/// `fits`; none when not even the first does.
+fn longest(text: &str, ends: &[usize], fits: &mut impl FnMut(&str) -> bool) -> Option<usize> {
     let (mut low, mut high) = (0, ends.len());
     while low < high {
         let middle = (low + high).div_ceil(2);
-        if fits(&cut(ends[middle - 1])) {
+        if fits(&cut(text, ends[middle - 1])) {
             low = middle;
         } else {
             high = middle - 1;
         }
     }
-    match low {
-        0 => "\u{2026}".to_owned(),
-        count => cut(ends[count - 1]),
-    }
+    (low > 0).then_some(low)
 }
 
-/// Lines of summary that fit a card in a timeline `height` tall, at most
-/// `wanted`.
-fn fitting_lines(height: f32, day: bool, wanted: usize) -> usize {
-    let bare = 8.0
-        + 34.0
-        + if day {
-            17.0
-        } else {
-            0.0
-        };
-    wanted.min(((height - bare) / 17.0).max(0.0) as usize)
+/// The header height and the number of summary lines that fit below it.
+/// Keep four pixels free at each edge when adding body lines.
+fn card_layout(height: f32, day: bool, wanted: usize) -> Option<(f32, usize)> {
+    let header = if day {
+        51.0
+    } else {
+        34.0
+    };
+    if height < header {
+        return None;
+    }
+    let available = ((height - header - 8.0) / 17.0).max(0.0) as usize;
+    Some((header, wanted.min(available)))
 }
 
 /// How many lines `lines` take once wrapped.
@@ -125,13 +154,12 @@ pub(super) fn card(
     emphasis: TimelineEmphasis,
     anchor: Pixels,
     y: Pixels,
-    room: f32,
+    width: f32,
     left: bool,
     area: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let width = room.min(320.0);
     if width < 48.0 {
         return;
     }
@@ -145,6 +173,11 @@ pub(super) fn card(
     let background = theme.popover;
     let border = theme.border;
     let day = entry.day.as_deref().filter(|_| dates);
+    let Some((header, most)) =
+        card_layout(f32::from(area.size.height), day.is_some(), summary_lines)
+    else {
+        return;
+    };
     let shape = |text: &str, window: &mut Window| {
         window
             .text_system()
@@ -159,18 +192,15 @@ pub(super) fn card(
     };
     // A clamp would leave the rest of the text unwrapped on its last line,
     // past the card's edge: the summary is cut to the lines instead.
-    let most = fitting_lines(f32::from(area.size.height), day.is_some(), summary_lines);
-    let summary = entry.summary.as_deref().filter(|_| most > 0).unwrap_or("");
-    let summary = clamp_words(summary, |text| wrapped_lines(&shape(text, window)) <= most);
-    let lines = shape(&summary, window);
+    let lines = if let Some(summary) = entry.summary.as_deref().filter(|_| most > 0) {
+        let summary = clamp_words(summary, |text| wrapped_lines(&shape(text, window)) <= most);
+        shape(&summary, window)
+    } else {
+        // Shaping even an empty string creates one line in GPUI.
+        Default::default()
+    };
     let body_height: Pixels = lines.iter().map(|line| line.size(px(17.0)).height).sum();
-    let height = px(34.0
-        + if day.is_some() {
-            17.0
-        } else {
-            0.0
-        })
-        + body_height;
+    let height = px(header) + body_height;
     let x = if left {
         anchor
     } else {

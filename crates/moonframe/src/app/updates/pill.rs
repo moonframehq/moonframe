@@ -28,12 +28,18 @@ impl MoonframeApp {
         // An hourly check reads fewer releases than the daily one, and may
         // miss the newest that one found. The same version again may have
         // more to it: its builds are uploaded after it is published.
-        if let Some(held) = &self.updating.offer
-            && (held == &release || held.newer_than(&release))
-        {
-            return;
+        // It may have read fewer notes too: the longer list stays.
+        let mut release = release;
+        if let Some(held) = &self.updating.offer {
+            if held.version == release.version && held.notes.len() > release.notes.len() {
+                release.notes.clone_from(&held.notes);
+            }
+            if held == &release || held.newer_than(&release) {
+                return;
+            }
         }
         self.updating.offer = Some(release);
+        self.tell_update(cx);
         cx.notify();
     }
 
@@ -65,6 +71,7 @@ impl MoonframeApp {
         let taken =
             (self.updating.offer).take_if(|held| every || crate::update::put_off(&held.version));
         if taken.is_some() {
+            self.tell_update(cx);
             cx.notify();
         }
     }
@@ -82,6 +89,9 @@ impl MoonframeApp {
         lower: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.updating.drawer.is_some() {
+            return None;
+        }
         let release = self.updating.offer.as_ref()?;
         let source = crate::update::source();
         let theme = cx.theme();

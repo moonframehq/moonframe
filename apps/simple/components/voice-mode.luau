@@ -1,7 +1,8 @@
 -- The mic beside Send in a chat's message box, with the Voice plugin on: a tap
--- and the user talks with the agent. What they say is sent as a message, and
+-- and the user talks with the agent. Hold and release to send one text instead.
+-- What they say is sent as a message, and
 -- the answer is read to them. While it is on, the mic is lit in a color that
--- shows who talks, and a tap ends it. The first tap asks what hears and reads:
+-- shows who talks, and a tap ends it, sending what was being said. The first tap asks what hears and reads:
 -- open models on this computer, once downloaded, or the Mac's own; Settings has
 -- the services.
 --
@@ -24,6 +25,7 @@ type State = {
 	open: boolean,
 	-- A start was asked for, and not answered yet.
 	pending: boolean,
+	pressing: boolean?,
 	-- Counts the conversations, so each hears only its own answers.
 	talks: number,
 	problem: string?,
@@ -41,11 +43,15 @@ local STOPS = { ["stop"] = true, ["stop it"] = true, ["be quiet"] = true, ["quie
 local LOOKS: { [string]: { look: string, tip: string } } = {
 	starting = { look = "starting", tip = "Getting ready…" },
 	listening = { look = "listening", tip = "Listening. Click to end" },
-	hearing = { look = "hearing", tip = "Hearing you. Click to end" },
-	transcribing = { look = "working", tip = "Writing down what you said. Click to end" },
+	hearing = { look = "hearing", tip = "Hearing you. Click to send it and end" },
+	transcribing = { look = "working", tip = "Writing down what you said" },
 	speaking = { look = "speaking", tip = "Answering. Click to stop this answer" },
 	muted = { look = "muted", tip = "Muted. Click to end" },
 }
+
+-- The microphone gives nothing, not even a room's noise.
+local SILENT = { look = "muted", tip = "No sound from the microphone: allow it in your system's privacy settings. Click to end" }
+local FINISHING = { look = "working", tip = "Writing down what you said. Click to drop it" }
 
 local function tell(msg: any): any
 	return { to = PROVIDER, msg = msg }
@@ -69,10 +75,10 @@ local function closed(state: State): any
 	return { to = "shell", msg = "tools-closed" }
 end
 
-local function begin(state: State): any
+local function begin(state: State, hold: boolean?): any
 	state.pending, state.problem = true, nil
 	state.talks += 1
-	return tell { start = true }
+	return tell { start = true, hold = hold }
 end
 
 local function plain(text: string): string
@@ -132,27 +138,47 @@ local function panel(voice: any, state: State, mac: boolean): any
 	}
 end
 
-local function lit(voice: any): any
-	local look = (LOOKS[voice.state] or LOOKS.listening).look
+-- Keep the pointer on the same row through startup and every redraw.
+-- The release belongs to the original press even outside the button.
+local function mic(voice: any, active: boolean, pending: boolean): any
+	local now = LOOKS[voice.state] or LOOKS.listening
+	if not active then
+		now = { look = "idle", tip = "Hold to speak and release to send text. Click for hands-free voice" }
+	elseif voice.finishing then
+		now = FINISHING
+	elseif voice.silent and voice.state == "listening" then
+		now = SILENT
+	elseif voice.held then
+		now = { look = "hearing", tip = "Release to send text" }
+	end
+	local look = now.look
 	-- The light behind the mic swells with whoever talks.
-	local side = 20 + math.floor(6 * math.clamp(voice.level or 0, 0, 1))
+	local side = if not active then 26 else 20 + math.floor(6 * math.clamp(voice.level or 0, 0, 1))
+	local action = if pending then nil elseif not active then "mic" elseif voice.finishing then "end" elseif voice.state == "speaking" then "hush" else "finish"
+	-- VoiceOver activates the named button directly. Its full-size child
+	-- takes mouse-down and stops it before the button can arm a click.
 	return ui.row {
-		width = 26,
-		height = 26,
+		msg = action,
+		tooltip = now.tip,
 		shrink = false,
-		align = "center",
-		justify = "center",
-		msg = if voice.state == "speaking" then "hush" else "end",
-		tooltip = (LOOKS[voice.state] or LOOKS.listening).tip,
 		ui.row {
-			class = "voice-mic",
-			state = look,
-			width = side,
-			height = side,
+			width = 26,
+			height = 26,
 			shrink = false,
 			align = "center",
 			justify = "center",
-			ui.icon { class = "voice-mic-icon", state = look, name = if look == "muted" then "mic-off" else "mic", size = "small" },
+			cursor = "pointer",
+			pointer = { press = action or "wait", cancel_on_loss = true },
+			ui.row {
+				class = if active then "voice-mic" else "voice-idle",
+				state = look,
+				width = side,
+				height = side,
+				shrink = false,
+				align = "center",
+				justify = "center",
+				ui.icon { class = if active then "voice-mic-icon" else nil, state = look, name = if look == "muted" then "mic-off" else "mic", size = "small" },
+			},
 		},
 	}
 end
@@ -173,6 +199,8 @@ return component {
 	},
 	styles = {
 		[".voice-mic"] = { radius = 13, transition = "fast ease-out" },
+		[".voice-idle"] = { radius = 6, color = "muted-foreground" },
+		[".voice-idle:hover"] = { background = "list-hover" },
 		[".voice-mic:listening"] = { background = "accent/18" },
 		[".voice-mic:starting"] = { background = "muted-foreground/15" },
 		[".voice-mic:hearing"] = { background = "danger" },
@@ -206,6 +234,23 @@ return component {
 	end,
 
 	update = function(state: State, msg: any, _props: Props): (State?, { any }?)
+		if type(msg) == "table" and msg.press then
+			if msg.button ~= "left" then
+				return nil, nil
+			elseif msg.phase == "up" then
+				if not state.pressing then
+					return nil, nil
+				end
+				state.pressing = false
+				return state, { tell(if msg.cancelled then { stop = true } else { release = true }) }
+			elseif msg.phase ~= "down" or msg.press == "wait" then
+				return nil, nil
+			elseif msg.press == "mic" then
+				state.pressing = true
+				return state, { begin(state, true) }
+			end
+			msg = msg.press
+		end
 		if msg == "mic" then
 			return state, { begin(state) }
 		elseif msg == "setup" then
@@ -223,6 +268,8 @@ return component {
 			return state, { tell { use = { listen = "local", speak = "local" } }, begin(state) }
 		elseif msg == "use-mac" then
 			return state, { tell { use = { listen = "apple", speak = "system" } }, begin(state) }
+		elseif msg == "finish" then
+			return state, { tell { finish = true } }
 		elseif msg == "end" then
 			return state, { tell { stop = true } }
 		elseif msg == "hush" then
@@ -236,15 +283,20 @@ return component {
 		elseif msg.action == "start" then
 			state.pending = false
 			if not msg.ok then
+				state.pressing = false
 				state.problem = msg.error or "The voice could not start."
 				return state, if state.open then {} else opened(state)
 			end
 			return state, if state.open then { closed(state) } else {}
-		elseif msg.ended and msg.error then
+		elseif msg.ended then
+			state.pressing = false
+			if not msg.error then
+				return state, nil
+			end
 			state.problem = msg.error
 			return state, opened(state)
 		elseif type(msg.said) == "string" then
-			if STOPS[plain(msg.said)] then
+			if not msg.held and STOPS[plain(msg.said)] then
 				return state, { tell { hush = true }, { to = "parent", msg = "stop" } }
 			end
 			return state, { { to = "parent", msg = { spoken = msg.said } } }
@@ -258,15 +310,16 @@ return component {
 		if not voice then
 			return ui.row { float = "top-left", width = 0, shrink = false }
 		end
-		if mine(voice, props.id, props.window) then
+		local open = state.open or props.open == true
+		local active = mine(voice, props.id, props.window)
+		if active or (voice.chosen and not open) then
 			return ui.row {
 				align = "center",
 				shrink = false,
-				lit(voice),
-				voice_answers { id = `answers-{props.id}-{state.talks}`, chat = props.chat },
+				mic(voice, active, state.pending),
+				active and not voice.held and voice_answers { id = `answers-{props.id}-{state.talks}`, chat = props.chat },
 			}
 		end
-		local open = state.open or props.open == true
 		return ui.popover {
 			open = open,
 			dismiss = "close",
@@ -282,7 +335,7 @@ return component {
 				variant = "ghost",
 				tooltip = "Talk with this chat",
 				disabled = state.pending,
-				msg = if open then "close" elseif voice.chosen then "mic" else "setup",
+				msg = if open then "close" else "setup",
 			},
 		}
 	end,

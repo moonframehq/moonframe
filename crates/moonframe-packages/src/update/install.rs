@@ -20,6 +20,7 @@ use {
         io::{self, Read as _},
         path::{Path, PathBuf},
         process::Command,
+        sync::atomic::{AtomicBool, Ordering},
         time::{Duration, SystemTime},
     },
 };
@@ -128,9 +129,11 @@ impl Drop for Lock {
 /// Downloads `release`'s build, checks it against `SHA256SUMS` and platform
 /// signatures, and stages it for relaunch. Blocks while downloading, telling
 /// `progress` each new whole percent, if the server says how much is coming.
+/// Gives up, leaving nothing behind, once `going` is false.
 pub fn stage(
     release: &Release,
     source: &Source,
+    going: &AtomicBool,
     mut progress: impl FnMut(u8),
 ) -> Result<Staged, String> {
     let target = source
@@ -155,7 +158,7 @@ pub fn stage(
         .map_err(|error| format!("cannot make a download folder: {error}"))?;
     let file = work.path().join(&asset.name);
     tracing::info!("downloading {} to {}", asset.url, file.display());
-    download(&asset.url, &file, &mut progress)?;
+    download(&asset.url, &file, going, &mut progress)?;
     verify(sums, &asset.name, &file)?;
     match target {
         Target::MacApp(bundle) => macos::stage(&file, &asset.name, work.path(), bundle),
@@ -202,7 +205,12 @@ pub(super) fn ensure(dir: PathBuf) -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))
 }
 
-fn download(url: &str, to: &Path, progress: &mut dyn FnMut(u8)) -> Result<(), String> {
+fn download(
+    url: &str,
+    to: &Path,
+    going: &AtomicBool,
+    progress: &mut dyn FnMut(u8),
+) -> Result<(), String> {
     let response = agent(DOWNLOAD)
         .get(url)
         .call()
@@ -211,7 +219,7 @@ fn download(url: &str, to: &Path, progress: &mut dyn FnMut(u8)) -> Result<(), St
     let mut reader = response.into_body().into_reader();
     let mut file =
         fs::File::create(to).map_err(|error| format!("cannot write the update: {error}"))?;
-    copy_telling(&mut reader, &mut file, total, progress)
+    copy_telling(&mut reader, &mut file, total, going, progress)
         .map_err(|error| format!("the download failed: {error}"))
 }
 
@@ -221,6 +229,7 @@ fn copy_telling(
     from: &mut dyn io::Read,
     to: &mut dyn io::Write,
     total: Option<u64>,
+    going: &AtomicBool,
     progress: &mut dyn FnMut(u8),
 ) -> io::Result<()> {
     let total = total.filter(|total| *total > 0);
@@ -228,6 +237,9 @@ fn copy_telling(
     let mut done = 0u64;
     let mut told = None;
     loop {
+        if !going.load(Ordering::Relaxed) {
+            return Err(io::Error::other("it was cancelled"));
+        }
         let n = match from.read(&mut buf) {
             Ok(0) => return to.flush(),
             Ok(n) => n,
@@ -393,11 +405,18 @@ mod tests {
     fn tells_each_new_percent_once() {
         let bytes = vec![7u8; 1024 * 1024];
         let total = Some(bytes.len() as u64);
+        let going = AtomicBool::new(true);
         let mut told = Vec::new();
         let mut out = Vec::new();
-        copy_telling(&mut bytes.as_slice(), &mut out, total, &mut |percent| {
-            told.push(percent);
-        })
+        copy_telling(
+            &mut bytes.as_slice(),
+            &mut out,
+            total,
+            &going,
+            &mut |percent| {
+                told.push(percent);
+            },
+        )
         .expect("copies");
         assert_eq!(out, bytes);
         assert_eq!(told.last(), Some(&100));
@@ -408,11 +427,22 @@ mod tests {
             &mut bytes.as_slice(),
             &mut io::sink(),
             None,
+            &going,
             &mut |percent| {
                 unsized_told.push(percent);
             },
         )
         .expect("copies");
+        // Cancelled: it stops at the next piece.
+        going.store(false, Ordering::Relaxed);
+        copy_telling(
+            &mut bytes.as_slice(),
+            &mut io::sink(),
+            None,
+            &going,
+            &mut |_| {},
+        )
+        .expect_err("stops");
         assert!(unsized_told.is_empty());
     }
 
@@ -451,9 +481,11 @@ mod tests {
                 url: "https://example.com/app.tar.gz".to_owned(),
             }),
             sums: None,
+            notes: Vec::new(),
         };
         assert!(!release.installable(&source));
-        let err = stage(&release, &source, |_| {}).expect_err("must refuse without SHA256SUMS");
+        let err = stage(&release, &source, &AtomicBool::new(true), |_| {})
+            .expect_err("must refuse without SHA256SUMS");
         assert!(err.contains("SHA256SUMS"), "{err}");
     }
 }
