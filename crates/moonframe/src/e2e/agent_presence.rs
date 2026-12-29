@@ -386,3 +386,33 @@ return mod {
         assert_eq!(plan.shown(Some("enter")), Some(shown));
     }
 }
+
+/// Hears a tool's call as Simple's shell does.
+const TOOLED: &str = r##"
+return mod {
+	agents = { tools = { { name = "note", about = "Shows a note." } } },
+	init = function() return { log = "" } end,
+	update = function(state, msg) logged(state, `{msg.tool} by {msg.by}`) end,
+	view = function(state) return shell(state, ui.text "Notes") end,
+}
+"##;
+
+#[gpui_kit::test]
+fn the_shell_hears_whose_agent_calls_its_tool(cx: &mut TestAppContext) {
+    let mut window = open(cx, TOOLED);
+    let app = window.app.clone();
+    window.cx.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            let tool = app.agent_tool(SHELL, "note").unwrap();
+            let call = (Data::Nil, "c1");
+            app.call_for_agent("window-3", (SHELL, &tool), call, false, cx)
+                .unwrap();
+        });
+    });
+    window.settle();
+    assert!(
+        window.log().ends_with("note by window-3"),
+        "{}",
+        window.log()
+    );
+}

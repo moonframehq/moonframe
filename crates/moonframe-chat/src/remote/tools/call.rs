@@ -9,7 +9,8 @@ use {
 
 /// The most of a window one call answers, in bytes.
 const MAX_LOOK: usize = 32 * 1024;
-/// The most of what a plugin is handed that the user is shown, in bytes.
+/// The most of what a plugin is handed that the user can be asked to approve,
+/// in bytes: never ask for a yes to arguments the user could not read whole.
 const MAX_WORDS: usize = 2000;
 
 /// The tools there are. None of the app's own writes or runs anything.
@@ -144,23 +145,32 @@ impl Want {
         }
     }
 
-    /// What it hands a plugin, for the user.
+    /// What it hands a plugin, whole, for the user. Never truncated: calls
+    /// past [`MAX_WORDS`] are refused when approval is needed.
     fn words(&self) -> Option<String> {
         let Self::Plugin(_, args) = self else {
             return None;
         };
-        let given = args.as_object()?.iter().map(|(key, value)| {
-            let value = value
-                .as_str()
-                .map_or_else(|| value.to_string(), str::to_owned);
-            format!("{key}: {value}")
-        });
-        let mut words = given.collect::<Vec<_>>().join("\n");
-        if words.len() > MAX_WORDS {
-            words.truncate(words.floor_char_boundary(MAX_WORDS));
-            words.push('…');
-        }
+        let words = match args {
+            Value::Null => String::new(),
+            Value::Object(map) => map
+                .iter()
+                .map(|(key, value)| {
+                    let value = value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_owned);
+                    format!("{key}: {value}")
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            other => other.to_string(),
+        };
         (!words.is_empty()).then_some(words)
+    }
+
+    /// Whether what this passes a plugin is too long to show the user whole.
+    pub(super) fn too_long(&self) -> bool {
+        self.words().is_some_and(|words| words.len() > MAX_WORDS)
     }
 
     /// Does it, for the chat `from`. `shown` is the mod of its window. It reads

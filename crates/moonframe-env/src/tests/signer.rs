@@ -201,6 +201,7 @@ fn a_key_no_longer_given_signs_no_more() {
 /// login of the real `ssh` to the real `sshd`, where there is one.
 #[test]
 fn a_chat_is_let_in_and_logs_in() {
+    let _serial = super::CHAT_TEST.lock().unwrap();
     let mut own = Fixture::new("server");
     let host = handle(&own.root);
     let listens = Listens::start(&host).unwrap();
@@ -216,7 +217,7 @@ fn a_chat_is_let_in_and_logs_in() {
     };
     // No chat runs it.
     offer_chats(Vec::new);
-    assert!(ask().contains("only a chat this app started"));
+    assert!(ask().contains("Only a chat this app started"));
     let running = Chat {
         folder: Some(own.root.clone()),
         ..chat("codex")

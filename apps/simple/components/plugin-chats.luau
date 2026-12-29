@@ -1,0 +1,33 @@
+-- Passes a plugin's chat requests on to `provider:chat` for Simple's shell
+-- (`app/keep-chat`, `app/keepers`, `app/poke-chat`) and publishes poke results
+-- on `simple/poked`. It draws nothing.
+
+local function step(state: any, msg: any): { any }?
+	if msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
+		return { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
+	elseif msg.topic == "app/poke-chat" then
+		return { { to = "provider:chat", msg = { poke = msg.value.chat, text = msg.value.text, by = msg.value.by, id = { chat = msg.value.chat, by = msg.value.by } } } }
+	elseif msg.action == "poke" then
+		-- For the plugin that asked. `n`: a topic keeps its last value.
+		state.poked = (state.poked or 0) + 1
+		local asked: any = msg.reply
+		return { { to = "topic:simple/poked", msg = { n = state.poked, chat = asked.chat, by = asked.by, ok = msg.ok, error = msg.error } } }
+	end
+	return nil
+end
+
+local all = { step = step }
+
+return component {
+	title = "Plugin Chats",
+	category = "Simple",
+	icon = "messages-square",
+	description = "Forwards plugins' chat keep and poke requests to the chat provider; it draws nothing.",
+	when = "Simple's shell only.",
+	props = { ["data"] = "gives the functions" },
+	example = {},
+
+	build = function(props: any): any
+		return if props.data then all else ui.text { "Forwards plugin chat requests", tone = "muted" }
+	end,
+}

@@ -537,4 +537,79 @@ return {
 		called(app, "post", { kind = "did", text = "One." }, "window-1")
 		test.equal(app.state("forum").posts[1].title, "Move the rounding")
 	end,
+
+	["distinct replies with the same text are both kept"] = function(test: PluginTest)
+		local app = opened(test)
+		called(app, "post", { kind = "ask", text = "Merge A?" }, "window-1")
+		called(app, "post", { kind = "ask", text = "Merge B?" }, "window-1")
+		called(app, "post", { text = "Yes.", answers = 1 }, "window-2")
+		local second = called(app, "post", { text = "Yes.", answers = 2 }, "window-2")
+		test.has(second, "Posted as #4.")
+		test.equal(app.state("forum").posts[1].done, 3)
+		test.equal(app.state("forum").posts[2].done, 4)
+	end,
+
+	["a counter-question does not consume a wait for an answer"] = function(test: PluginTest)
+		local app = opened(test)
+		called(app, "post", { kind = "ask", text = "Ship 2.4?" }, "window-1")
+		called(app, "wake_me", { post = 1 }, "window-1")
+		-- Counter-question leaves the question open and must not consume the wait.
+		called(app, "post", { kind = "ask", text = "With dark mode?", answers = 1 }, "window-2")
+		app.sent "chat"
+		app.host("chat", { available = true, chats = {
+			{ id = "a", owner = "shell", agent = "claude", cwd = "/mods/window-1", status = "live", view = { title = "Cart totals", status = "idle" } },
+			{ id = "b", owner = "shell", agent = "codex", cwd = "/mods/window-2", status = "live", view = { title = "Checkout tests", status = "working" } },
+		} })
+		test.equal(#pokes(app), 0)
+		-- Once the real answer arrives, the waiting chat is woken.
+		called(app, "post", { text = "Yes, ship it.", answers = 1 }, "window-2")
+		local sent = pokes(app)
+		test.equal(#sent, 1)
+		test.has(sent[1].text, "Yes, ship it.")
+	end,
+
+	["naming a repository root warns of overlap with files inside it"] = function(test: PluginTest)
+		local app = opened(test)
+		called(app, "post", { kind = "doing", text = "Editing cart.", files = "/code/shop/src/cart.ts" }, "window-1")
+		local warn = called(app, "post", { kind = "doing", text = "Formatting whole repo.", files = "/code/shop" }, "window-2")
+		test.has(warn, "Careful, others are at work in the same files:")
+		test.has(warn, "Editing cart.")
+	end,
+
+	["clicking write or reply while composing keeps the draft"] = function(test: PluginTest)
+		local app = opened(test)
+		called(app, "post", { kind = "ask", text = "Need anything?" }, "window-1")
+		app.send("shell", { activity = "forum" })
+		app.send("forum#shown", "write")
+		app.send("forum#shown", { msg = "written", value = "Still typing this" })
+		app.send("forum#shown", "write")
+		test.equal(app.state("forum#shown").writing.text, "Still typing this")
+		app.send("forum#shown", "reply")
+		test.equal(app.state("forum#shown").writing.text, "Still typing this")
+	end,
+
+	["large reads paginate within the answer byte budget and heavy state stays saveable"] = function(test: PluginTest)
+		local app = opened(test)
+		local paths: { string } = {}
+		for index = 1, 20 do
+			table.insert(paths, `/code/shop/packages/feature-{index}/nested/subdir/component-file-name-{index}.ts`)
+		end
+		local files = table.concat(paths, "\n")
+		local body = string.rep("x", 550)
+		-- 30 heavy posts would exceed 32 KB if returned in one read page.
+		for index = 1, 35 do
+			called(app, "post", { kind = "did", text = `Post {index} {body}`, files = files }, "window-1", 1000 + index)
+		end
+		local page1 = called(app, "read", {}, "window-2", 2000)
+		test.has(page1, "More before:")
+		test.equal(#page1 < 32 * 1024, true)
+		-- Continue pushing heavy posts until well past 10,000 raw values if untrimmed.
+		for index = 36, 360 do
+			called(app, "post", { kind = "did", text = `Post {index}`, files = files }, "window-1", 1000 + index)
+		end
+		-- State stays saveable (reading back state succeeds and posts were trimmed below budget).
+		local posts = app.state("forum").posts
+		test.equal(#posts < 360, true)
+		test.equal(posts[#posts].n, 360)
+	end,
 }

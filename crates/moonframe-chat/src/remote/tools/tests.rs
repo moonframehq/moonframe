@@ -375,6 +375,35 @@ fn a_plugin_s_tool_is_asked_for_and_called_for_the_chat_it_is_of() {
     });
     let text = run[0].1.answer(&[], None, &studio());
     assert_eq!(text.unwrap(), r#"Posted "Done.""#);
+
+    // Never ask the user to approve arguments too long to show whole.
+    let huge = "a".repeat(2500);
+    let long_line = request(
+        &json!(2),
+        "forum__post",
+        &json!({ "files": huge, "text": "Hidden." }),
+    );
+    let mut asked_long = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    asked_long
+        .calls
+        .push(Call::read((2, "7-2"), &long_line, &[], || vec![post(false)]).unwrap());
+    assert_eq!(asked_long.shared(true)["asks"], json!([]));
+    assert!(asked_long.turn(true).is_empty());
+    assert!(matches!(&asked_long.calls[0].stands, Stands::Done(said) if said.contains("Too long")));
+    // Already allowed unasked, it runs without showing a prompt.
+    let mut free_long = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    free_long
+        .calls
+        .push(Call::read((3, "7-3"), &long_line, &[], || vec![post(true)]).unwrap());
+    assert_eq!(free_long.turn(true).len(), 1);
 }
 
 #[test]

@@ -106,12 +106,17 @@ local function place(text: any, known: { any }, host: string?): (any, string?)
 	return of, nil
 end
 
+local function relative(path: string): boolean
+	return not starts(path, "/") and not starts(path, "~/")
+end
+
 -- Whether the paths are one, or one is a folder the other is in. `loose`: the
 -- same end is enough, as on two computers a checkout's folder may differ.
-local function meet(a: string, b: string, loose: boolean): boolean
+-- `in_project`: both posts are in the same project, so `"."` is the whole of it.
+local function meet(a: string, b: string, loose: boolean, in_project: boolean): boolean
 	a, b = string.gsub(a, "/+$", ""), string.gsub(b, "/+$", "")
 	if a == "." or b == "." then
-		return false
+		return in_project and ((a == "." and relative(b)) or (b == "." and relative(a)))
 	elseif a == b or starts(a, `{b}/`) or starts(b, `{a}/`) then
 		return true
 	end
@@ -125,9 +130,10 @@ local function shared(a: any, b: any): { string }
 	if a.project ~= b.project or (not a.project and a.host ~= b.host) then
 		return both
 	end
+	local in_project = a.project ~= nil
 	for _, file in a.files or {} do
 		for _, other in b.files or {} do
-			if meet(file, other, a.host ~= b.host) then
+			if meet(file, other, a.host ~= b.host, in_project) then
 				table.insert(both, file)
 				break
 			end

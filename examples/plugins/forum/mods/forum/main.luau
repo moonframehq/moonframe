@@ -244,8 +244,9 @@ local function clicked(state: State, msg: string): { any }?
 	elseif msg == "write" or msg == "reply" then
 		local post = msg == "reply" and topics.about((topics.at(topics.rows(listed(state), state), state.at)))
 		if msg == "write" or post then
-			-- What was begun is not lost by a wrong key.
-			state.writing = { to = post and post.n or nil, text = state.draft or "" }
+			-- What was begun is not lost by a wrong key or another click.
+			local text = if state.writing then state.writing.text else state.draft or ""
+			state.writing = { to = post and post.n or nil, text = text }
 			state.finding = false
 		end
 	elseif msg == "slash" then

@@ -27,6 +27,7 @@ fn frames_with_and_without_an_offer(cx: &mut TestAppContext) {
         page: "https://example.com/release".to_owned(),
         asset: None,
         sums: None,
+        notes: Vec::new(),
     };
     let app = window.app.clone();
     app.update(window.cx, |app, cx| app.offer_update(release, cx));

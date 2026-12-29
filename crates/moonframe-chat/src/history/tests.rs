@@ -455,6 +455,55 @@ fn a_chat_is_unread_until_a_window_shows_it() {
     assert!(!listed(&app, &other) && !listed(&app, &seen));
 }
 
+#[test]
+fn chats_that_show_beside_the_one_viewed_are_read_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let (seen, next, other) = (app.start(), app.start(), app.start());
+    app.ask(json!({ "viewing": seen, "beside": [next, 7] }));
+    for id in [&seen, &next, &other] {
+        app.turn(id, "Hi", "Done");
+    }
+    let unread = |app: &mut App| [&seen, &next, &other].map(|id| app.row(id)["unread"] == true);
+    assert_eq!(unread(&mut app), [false, false, true]);
+    app.ask(json!({ "viewing": seen }));
+    app.turn(&next, "More", "Done");
+    assert_eq!(unread(&mut app), [false, true, true]);
+}
+
+#[test]
+fn chats_open_behind_another_window_are_not_read_and_stay_shared_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let ids: Vec<String> = (0..6).map(|_| app.start()).collect();
+    app.ask(json!({ "viewing": false, "open": ids[..5] }));
+    app.send(&json!({ "focus": ids[0] }));
+    for id in &ids[1..5] {
+        app.send(&json!({ "focus": id, "beside": true }));
+    }
+    app.turn(&ids[1], "Hi", "Done");
+    assert_eq!(app.row(&ids[1])["unread"], true);
+    {
+        let state = lock(&app.chats.state);
+        assert_eq!(state.shown.rank(&ids[0]), Some(0), "the current one");
+        for id in &ids[..5] {
+            assert!(state.is_busy(id) && state.shown.rank(id).is_some());
+        }
+        assert!(!state.history.is_open(&ids[5]));
+    }
+    // As tabs they are kept, and make room for others that are drawn.
+    app.ask(json!({ "viewing": ids[0], "open": ids[0], "tabs": ids[1..5] }));
+    app.send(&json!({ "focus": ids[5] }));
+    {
+        let state = lock(&app.chats.state);
+        assert_eq!(state.shown.ids().len(), 4);
+        assert!(ids[..5].iter().all(|id| state.history.is_open(id)));
+        assert!(!state.history.sees(&ids[1]));
+    }
+    app.ask(json!({ "viewing": ids[0], "open": ids[0] }));
+    assert!(!lock(&app.chats.state).history.is_open(&ids[1]));
+}
+
 /// Such as the one that thinks of what to ask next, in `user:ideas`.
 #[test]
 fn a_chat_the_app_runs_for_itself_is_not_in_it() {

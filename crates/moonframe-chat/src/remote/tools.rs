@@ -142,7 +142,14 @@ impl Tools {
             .map(|folder| json!({ "name": folder.name, "path": folder.path }))
             .collect();
         let asks = self.calls.iter();
-        let asks = asks.filter(|call| self.on && working && call.stands == Stands::Waiting);
+        let asks = asks.filter(|call| {
+            self.on
+                && working
+                && call.stands == Stands::Waiting
+                && !call.once
+                && !self.allowed.contains(&call.want.tool())
+                && !call.want.too_long()
+        });
         json!({
             "on": self.on, "busy": self.restarts != Restarts::No, "error": self.error,
             "folders": folders, "allowed": self.allowed(),
@@ -203,6 +210,12 @@ impl Tools {
             } else if working && (call.once || self.allowed.contains(&call.want.tool())) {
                 call.stands = Stands::Running;
                 run.push((call.id, call.want.clone()));
+            } else if !call.once
+                && !self.allowed.contains(&call.want.tool())
+                && call.want.too_long()
+            {
+                let why = "Too long to show the user for approval: pass shorter arguments.";
+                call.done(Err(why.to_owned()));
             } else if !working && call.since.elapsed() > SETTLES {
                 let why = "These tools only answer while you work on something they asked.";
                 call.done(Err(why.to_owned()));
@@ -324,6 +337,14 @@ fn heard(shared: &Shared, id: &str, said: &str) {
     if tools.calls.len() >= MAX_CALLS {
         call.done(Err(
             "Too many calls at once: wait for their answers.".to_owned()
+        ));
+    } else if call.stands == Stands::Waiting
+        && !call.once
+        && !tools.allowed.contains(&call.want.tool())
+        && call.want.too_long()
+    {
+        call.done(Err(
+            "Too long to show the user for approval: pass shorter arguments.".to_owned(),
         ));
     }
     tools.count += 1;

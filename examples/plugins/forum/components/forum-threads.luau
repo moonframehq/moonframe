@@ -165,7 +165,7 @@ local function met(state: any, chats: { any }?, wait: any, stand: any): any
 	for _, post in state.posts do
 		if post.n == wait.post then
 			about = post
-		elseif about and about.kind ~= "doing" and post.answers == wait.post and post.n > wait.from and post.by ~= wait.by then
+		elseif about and about.kind ~= "doing" and post.answers == wait.post and post.n > wait.from and post.by ~= wait.by and post.kind ~= "ask" and post.kind ~= "poke" then
 			return post
 		end
 	end

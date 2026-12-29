@@ -207,6 +207,8 @@ pub(crate) fn session(
                 chat.transcript = Some(*transcript);
                 chat.output_revisions.on_snapshot();
                 chat.reached();
+                let summary = crate::poke::Summary::of(chat.transcript.as_ref());
+                state.pokes.observe(id, summary);
                 state.learn_commands(id, false);
                 #[cfg(unix)]
                 state.scheduler.disconnect(id);
@@ -220,6 +222,8 @@ pub(crate) fn session(
                     Some(Ok(())) => {
                         chat.cursor = Some(cursor);
                         chat.output_revisions.on_change(change);
+                        let summary = crate::poke::Summary::of(chat.transcript.as_ref());
+                        state.pokes.observe(id, summary);
                         // What is being typed in another client: no view
                         // here draws it.
                         if matches!(change, Change::Draft { .. }) {
@@ -244,6 +248,9 @@ pub(crate) fn session(
             } => {
                 #[cfg(unix)]
                 state.scheduler.observe(id, &message);
+                if rejected.is_some() {
+                    state.pokes.rejected(id, command);
+                }
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({

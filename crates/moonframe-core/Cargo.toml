@@ -59,6 +59,10 @@ name    = "plugins_bench"
 
 [[bench]]
 harness = false
+name    = "simple_layouts_bench"
+
+[[bench]]
+harness = false
 name    = "simple_shell_bench"
 
 [[bench]]
