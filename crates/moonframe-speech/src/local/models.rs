@@ -6,11 +6,12 @@ use {
     crate::Shared,
     sha2::{Digest, Sha256},
     std::{
+        collections::BTreeSet,
         fs::{self, File, OpenOptions},
         io::{Read, Write},
         path::{Path, PathBuf},
         sync::{
-            Arc,
+            Arc, Mutex,
             atomic::{AtomicBool, Ordering},
         },
         thread,
@@ -53,7 +54,9 @@ pub(crate) struct Models {
     dir: PathBuf,
     files: Vec<ModelFile>,
     progress: Shared<Progress>,
-    /// Set as the voice provider ends, so a download stops with it.
+    /// The providers that asked for the download.
+    askers: Mutex<BTreeSet<&'static str>>,
+    /// Set once the last of them ends, so a download stops with it.
     stopped: AtomicBool,
 }
 
@@ -69,6 +72,7 @@ impl Models {
                 }
                 .into(),
             ),
+            askers: Mutex::default(),
             stopped: AtomicBool::new(false),
         };
         models.look();
@@ -103,16 +107,26 @@ impl Models {
         (crate::lock(&self.progress).done, total)
     }
 
-    /// Fetches what is missing on a thread of its own; nothing to do while
-    /// it runs, or once all is there. `changed` runs as it ends.
-    pub(crate) fn download(self: &Arc<Self>, changed: impl FnOnce() + Send + 'static) {
+    /// Fetches what is missing for `who` on a thread of its own; nothing to
+    /// do while it runs, or once all is there. `changed` runs as it ends.
+    pub(crate) fn download(
+        self: &Arc<Self>,
+        who: &'static str,
+        changed: impl FnOnce() + Send + 'static,
+    ) {
         {
             let mut progress = crate::lock(&self.progress);
-            // One told to stop that has not yet goes on.
-            self.stopped.store(false, Ordering::Release);
-            if matches!(progress.state, State::Downloading | State::Ready) {
+            if progress.state == State::Ready {
                 return;
             }
+            let mut askers = crate::lock(&self.askers);
+            // One told to stop that has not yet goes on.
+            self.stopped.store(false, Ordering::Release);
+            if progress.state == State::Downloading {
+                askers.insert(who);
+                return;
+            }
+            *askers = BTreeSet::from([who]);
             progress.state = State::Downloading;
         }
         let models = Arc::clone(self);
@@ -135,9 +149,12 @@ impl Models {
         }
     }
 
-    #[cfg(feature = "talk")]
-    pub(crate) fn stop(&self) {
-        self.stopped.store(true, Ordering::Release);
+    /// `who` no longer needs it: the download stops unless another does.
+    pub(crate) fn stop(&self, who: &'static str) {
+        let mut askers = crate::lock(&self.askers);
+        if askers.remove(who) && askers.is_empty() {
+            self.stopped.store(true, Ordering::Release);
+        }
     }
 
     /// Deletes every file, whole or not. Only these: the folder may hold
@@ -403,6 +420,25 @@ mod tests {
         assert!(models.fetch_all().unwrap_err().contains("damaged"));
         models.count();
         assert_eq!(models.amount().0, 0);
+    }
+
+    #[test]
+    fn a_download_stops_with_the_last_provider_that_asked() {
+        // A server that never answers.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/model", listener.local_addr().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let models = Models::new(dir.path().into(), vec![file(url, &[1; 1000], None)]);
+        let stopped = || models.stopped.load(Ordering::Acquire);
+        models.download("speech", || {});
+        models.stop("voice");
+        assert!(!stopped());
+        models.download("voice", || {});
+        models.stop("speech");
+        assert!(!stopped());
+        models.stop("voice");
+        assert!(stopped());
+        drop(listener);
     }
 
     #[test]

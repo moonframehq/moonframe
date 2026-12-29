@@ -100,9 +100,9 @@ local function rows(props: Props): { Row }
 				add { key = `{engine.name} {now}`, title = `{name}: {sharing(engine.languages, now)}`, kind = engine.kind, model = engine.model, ask = { listen = engine.name, language = engine.language }, picked = mine }
 			end
 			for _, language in engine.languages do
-				if language.ready and not seen[language.pack] then
+				if (language.ready or language.model) and not seen[language.pack] then
 					seen[language.pack] = true
-					add { key = `{engine.name} {language.pack}`, title = `{name}: {sharing(engine.languages, language.pack)}`, kind = engine.kind, model = { state = "ready", size = language.size }, ask = { listen = engine.name, language = language.id }, picked = false }
+					add { key = `{engine.name} {language.pack}`, title = `{name}: {sharing(engine.languages, language.pack)}`, kind = engine.kind, model = language.model or { state = "ready", size = language.size }, ask = { listen = engine.name, language = language.id }, picked = false }
 				end
 			end
 		end

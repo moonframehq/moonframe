@@ -4,7 +4,7 @@
 
 use {
     super::{
-        ModelFile, Store,
+        ModelFile, State, Store,
         packs::{self, LANGUAGES, Language, PACKS},
     },
     crate::Cancel,
@@ -76,6 +76,11 @@ impl Tiny {
         self.spoken.pack
     }
 
+    #[cfg(feature = "talk")]
+    pub(super) fn spoken(&self) -> &'static str {
+        self.spoken.id
+    }
+
     pub(super) fn publish(&self, store: &Store, value: &mut Value) {
         value["language"] = json!(self.spoken.id);
         value["languages"] = self
@@ -83,13 +88,18 @@ impl Tiny {
             .iter()
             .map(|language| {
                 let files = store.pack_files(language.pack);
-                json!({
+                let mut one = json!({
                     "id": language.id,
                     "name": language.name,
                     "pack": language.pack,
                     "ready": files.ready(),
                     "size": files.amount().1,
-                })
+                });
+                // Its download goes on when another language is picked.
+                if matches!(files.state(), State::Downloading | State::Failed(_)) {
+                    one["model"] = super::publish(&files);
+                }
+                one
             })
             .collect();
     }

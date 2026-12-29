@@ -219,6 +219,18 @@ fn the_settings_page_picks_a_language_and_deletes_a_model_only_when_sure() {
         "{shown}"
     );
     assert!(!shown.contains("Parakeet"), "{shown}");
+    // One under way goes on in sight once another language is picked.
+    let english = now["engines"][1]["languages"][0].clone();
+    now["engines"][1]["languages"][0]["ready"] = false.into();
+    now["engines"][1]["languages"][0]["model"] =
+        serde_json::json!({ "state": "downloading", "percent": 40, "size": 35300000 });
+    ws.set_host("voice", data(&now));
+    let shown = models(&ws);
+    assert!(
+        shown.contains("TinyASR: English") && shown.contains("Downloading"),
+        "{shown}"
+    );
+    now["engines"][1]["languages"][0] = english;
     // A download that failed says why.
     now["engines"][1]["model"]["error"] = "No room on the disk.".into();
     ws.set_host("voice", data(&now));

@@ -4643,8 +4643,9 @@ export type SpeechModel = {
 }
 
 -- A language of an engine that hears one at a time. Those with one `pack`
--- share a model: `ready` once it is there, `size` in bytes.
-export type SpeechLanguage = { id: string, name: string, pack: string, ready: boolean, size: number }
+-- share a model: `ready` once it is there, `size` in bytes, and `model` while
+-- it downloads or once that failed.
+export type SpeechLanguage = { id: string, name: string, pack: string, ready: boolean, size: number, model: SpeechModel? }
 
 -- `app.speech`, from providers/speech: dictation, for `use "dictation"`.
 export type SpeechEngine = {

@@ -166,10 +166,11 @@ impl Store {
         Ok(models)
     }
 
-    /// Fetches `models`, waking whoever watches once it ends.
-    pub(crate) fn download(self: &Arc<Self>, models: &Arc<Models>) {
+    /// Fetches `models` for the provider `who`, waking whoever watches once
+    /// it ends.
+    pub(crate) fn download(self: &Arc<Self>, who: &'static str, models: &Arc<Models>) {
         let store = Arc::clone(self);
-        models.download(move || store.changed());
+        models.download(who, move || store.changed());
     }
 
     /// Deletes the files of `models`, from the memory too.
@@ -211,10 +212,10 @@ impl Store {
             .any(|models| models.state() == State::Downloading)
     }
 
-    #[cfg(feature = "talk")]
-    pub(crate) fn stop_downloads(&self) {
+    /// The provider `who` ends: so does what it alone was fetching.
+    pub(crate) fn stop_downloads(&self, who: &'static str) {
         for models in crate::lock(&self.files).values() {
-            models.stop();
+            models.stop(who);
         }
     }
 
@@ -338,6 +339,17 @@ impl Recognizer {
         }
         #[cfg(not(feature = "tinyasr"))]
         let _ = language;
+    }
+
+    /// The language it was told, if it has to be.
+    #[cfg(feature = "talk")]
+    pub(crate) fn spoken(&self) -> Option<&'static str> {
+        match &self.hears {
+            #[cfg(feature = "parakeet")]
+            Hears::Parakeet => None,
+            #[cfg(feature = "tinyasr")]
+            Hears::Tiny(tiny) => Some(tiny.spoken()),
+        }
     }
 
     /// The files it needs, for the language spoken.

@@ -384,15 +384,31 @@ impl Engines {
         engines
     }
 
-    /// The one used until the user picks: the first of `prefer`, then of the
-    /// models that run here, then of all.
+    /// The one used until the user picks, never one of `added`, theirs to
+    /// pick: the first of `prefer`, then of the models that run here, then
+    /// of those that keep the voice on this computer.
     #[cfg(feature = "talk")]
-    pub(crate) fn first(&self) -> Option<&Engine> {
-        let preferred = self.prefer.iter().find_map(|name| self.named(name));
+    pub(crate) fn first(&self, added: &[String]) -> Option<&Engine> {
+        let ours = |engine: &&Engine| !added.contains(&engine.name);
+        let mut preferred = self.prefer.iter().filter_map(|name| self.named(name));
+        preferred
+            .find(ours)
+            .or_else(|| self.here())
+            .or_else(|| self.all.iter().filter(ours).find(|engine| !engine.remote()))
+    }
+
+    /// The first of the models that run here, those in `prefer` before.
+    #[cfg(feature = "talk")]
+    pub(crate) fn here(&self) -> Option<&Engine> {
         #[cfg(feature = "recognizers")]
-        let preferred =
-            preferred.or_else(|| self.all.iter().find(|engine| engine.local().is_some()));
-        preferred.or(self.all.first())
+        {
+            let preferred = self.prefer.iter().filter_map(|name| self.named(name));
+            preferred
+                .chain(&self.all)
+                .find(|engine| engine.local().is_some())
+        }
+        #[cfg(not(feature = "recognizers"))]
+        None
     }
 
     pub(crate) fn named(&self, name: &str) -> Option<&Engine> {
@@ -427,8 +443,14 @@ impl Engines {
 
     /// Fetches the model of the engine a mod names in `listen`, or deletes
     /// it, for `language` when it hears one at a time. Nothing without a name.
+    /// `who` is the provider asked.
     #[cfg(feature = "recognizers")]
-    pub(crate) fn manage(&self, asked: &Value, fetch: bool) -> Result<(), String> {
+    pub(crate) fn manage(
+        &self,
+        who: &'static str,
+        asked: &Value,
+        fetch: bool,
+    ) -> Result<(), String> {
         let text = |key: &str| asked.get(key).and_then(Value::as_str);
         let Some(name) = text("listen") else {
             return Ok(());
@@ -442,7 +464,7 @@ impl Engines {
             local.speak(language);
         }
         if fetch {
-            local.store.download(&local.files());
+            local.store.download(who, &local.files());
             return Ok(());
         }
         local.store.remove(&local.files())

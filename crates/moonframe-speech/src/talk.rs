@@ -114,6 +114,8 @@ struct Talk {
     managers: Mods,
     choices: Choices,
     engines: Engines,
+    /// The names of those on the user's own servers.
+    served: Vec<String>,
     voices: Vec<Voice>,
     store: Arc<Store>,
     checked: Shared<Option<Checked>>,
@@ -146,6 +148,7 @@ impl Talk {
             managers: Mods::default(),
             choices: Choices::default(),
             engines: Engines::default(),
+            served: Vec::new(),
             voices: Vec::new(),
             checked: Shared::default(),
             checking: Arc::default(),
@@ -166,6 +169,7 @@ impl Talk {
     fn read_engines(&mut self, host: &Handle) {
         let servers = &self.choices.servers;
         let hosts: Vec<HostEngine> = servers.iter().flat_map(Server::engines).collect();
+        self.served = hosts.iter().map(|host| host.name.clone()).collect();
         let place = Place {
             #[cfg(feature = "recognizers")]
             store: Arc::clone(&self.store),
@@ -192,13 +196,24 @@ impl Talk {
         }
     }
 
-    /// The name of what hears: the user's pick while there is one by it.
+    /// The name of what hears: the user's pick, or the app's until there is
+    /// one. A server the user added is only ever used once picked, and what
+    /// was picked to hear on this computer only gives way to what does.
     fn listen(&self) -> &str {
-        let picked = self.choices.listen.as_deref();
-        match picked.filter(|name| *name != LOCAL || self.engines.named(LOCAL).is_some()) {
-            Some(name) => name,
-            None => self.engines.first().map_or("", |engine| &engine.name),
-        }
+        let instead = match self.choices.listen.as_deref() {
+            Some(LOCAL) if self.engines.named(LOCAL).is_none() => self.engines.here(),
+            Some(name) => return name,
+            None => self.engines.first(&self.served),
+        };
+        instead.map_or("", |engine| &engine.name)
+    }
+
+    /// The language what hears was told, if it has to be.
+    fn told(&self) -> Option<&'static str> {
+        #[cfg(feature = "recognizers")]
+        return self.engines.named(self.listen())?.local()?.spoken();
+        #[cfg(not(feature = "recognizers"))]
+        None
     }
 
     /// Fetches or deletes the models a mod names: what hears in `listen`,
@@ -210,7 +225,7 @@ impl Talk {
             self.sample = None;
         }
         #[cfg(feature = "recognizers")]
-        if let Err(problem) = self.engines.manage(asked, fetch) {
+        if let Err(problem) = self.engines.manage("voice", asked, fetch) {
             self.error = Some(problem);
         }
         let speak = asked.get("speak").and_then(Value::as_str);
@@ -219,7 +234,7 @@ impl Talk {
             return;
         };
         if fetch {
-            self.store.download(&files);
+            self.store.download("voice", &files);
         } else if let Err(problem) = self.store.remove(&files) {
             self.error = Some(problem);
         }
@@ -377,6 +392,9 @@ impl Talk {
 
     fn engine(&self) -> Result<Engine, String> {
         let name = self.listen();
+        if name.is_empty() {
+            return Err("Pick what hears you in the voice settings".into());
+        }
         let engine = self
             .engines
             .named(name)
@@ -482,15 +500,15 @@ impl Talk {
         if next == self.choices {
             return;
         }
-        let engines = next.listen != self.choices.listen
-            || next.speak != self.choices.speak
-            || next.hears != self.choices.hears;
+        let engines = next.listen != self.choices.listen || next.speak != self.choices.speak;
+        let told = self.told();
         let pause = next.pause != self.choices.pause;
         self.choices = next;
         self.error = self.choices.save(&self.file).err();
         self.speak();
-        // Another engine is another conversation: this one ends, and says so.
-        if engines {
+        // Another engine, or language told to it, is another conversation:
+        // this one ends, and says so.
+        if engines || told != self.told() {
             self.end(host, None);
             return;
         }
@@ -758,7 +776,7 @@ impl Native for Talk {
 
 impl Drop for Talk {
     fn drop(&mut self) {
-        self.store.stop_downloads();
+        self.store.stop_downloads("voice");
         self.store.unload();
     }
 }

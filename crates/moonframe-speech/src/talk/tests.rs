@@ -659,6 +659,26 @@ fn each_model_comes_and_goes_alone() {
 }
 
 #[test]
+fn a_conversation_ends_when_what_hears_is_told_another_language() {
+    let mut rig = Rig::new();
+    crate::local::tests::stand_in(&rig.talk.store, "fr-de");
+    rig.tell("voice-settings", json!({ "refresh": true }));
+    let picked = json!({ "use": { "listen": "tiny", "language": "fr" } });
+    rig.tell("voice-settings", picked);
+    let hold = json!({ "start": true, "hold": true });
+    rig.tell(CHAT, hold.clone());
+    assert!(rig.open(), "{:?}", rig.told);
+    rig.tell("voice-settings", json!({ "use": { "language": "de" } }));
+    assert_eq!(rig.told.pop().unwrap()["ended"], true);
+    assert!(!rig.open());
+    // Told German itself, it goes on whatever it is answered in.
+    rig.tell("voice-settings", json!({ "use": { "hears": "de" } }));
+    rig.tell(CHAT, hold);
+    rig.tell("voice-settings", json!({ "use": { "language": "fr" } }));
+    assert!(rig.open());
+}
+
+#[test]
 fn what_was_picked_before_there_were_two_recognizers_is_parakeet() {
     let mut rig = Rig::new();
     rig.tell("voice-settings", json!({ "refresh": true }));
@@ -701,6 +721,17 @@ fn a_server_is_added_picked_kept_and_taken_off() {
     });
     let engines = rig.state["engines"].as_array().unwrap();
     assert!((engines.iter()).any(|one| one["name"] == engine.as_str() && one["remote"] == false));
+    // It hears nothing before it is picked, whatever was picked before.
+    assert_eq!(rig.state["listen"], "parakeet");
+    rig.tell("voice-settings", json!({ "use": { "listen": "local" } }));
+    assert_eq!(rig.state["listen"], "parakeet");
+    let all = rig.talk.engines.all.clone();
+    rig.talk.engines.all.retain(|one| one.name == engine);
+    assert_eq!(rig.talk.listen(), "");
+    rig.talk.choices.listen = None;
+    assert_eq!(rig.talk.listen(), "");
+    assert!(rig.talk.engine().is_err());
+    rig.talk.engines.all = all;
     rig.tell("voice-settings", json!({ "use": { "listen": engine } }));
     assert_eq!(rig.state["listen"], engine);
     let kept = Choices::load(&rig.folder.path().join("voice.json"));
@@ -801,7 +832,9 @@ fn the_local_voice_is_understood_by_the_local_recognizers() {
                 .map(|one| one.files()),
         );
     }
-    needed.iter().for_each(|files| store.download(files));
+    needed
+        .iter()
+        .for_each(|files| store.download("voice", files));
     while store.downloading() {
         thread::sleep(Duration::from_millis(200));
     }

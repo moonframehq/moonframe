@@ -545,7 +545,7 @@ impl Native for Speech {
             if self.managers.allows(from) {
                 for (key, fetch) in [("download", true), ("remove", false)] {
                     if let Some(asked) = message.get(key) {
-                        self.problem = self.engines.manage(asked, fetch).err();
+                        self.problem = self.engines.manage("speech", asked, fetch).err();
                     }
                 }
             }
@@ -563,6 +563,8 @@ impl Drop for Speech {
         if let Phase::Transcribing { cancel, .. } = &self.phase {
             cancel.set();
         }
+        #[cfg(feature = "recognizers")]
+        self.place.store.stop_downloads("speech");
     }
 }
 
