@@ -128,10 +128,10 @@ gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gp
 # (moonframe-core) and when jobs run (moonframe-scheduler), shared with Moltis
 # and Sheprd. To work on them beside this app, patch them to a local checkout
 # as below.
-moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
-moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
-moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
-moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "d0410a8531b213353691bda871a9aa1a8e0740ad" }
+moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
+moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
+moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
+moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "a8bb064f2d2e62f3dd088ac261c5338e5e99f90b" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"

@@ -13,6 +13,7 @@ use {
     std::{
         cell::{Cell, RefCell},
         collections::{HashMap, VecDeque},
+        num::NonZeroUsize,
         rc::Rc,
         sync::Arc,
         time::{Duration, Instant},
@@ -82,9 +83,12 @@ pub(crate) fn open_with_log(
     memory: usize,
     log_name: Option<&str>,
 ) -> mlua::Result<Lua> {
+    let Some(limit) = NonZeroUsize::new(memory) else {
+        return Err(mlua::Error::runtime("a state needs a memory limit"));
+    };
     let limits = Limits {
         interrupts: meter.limit(),
-        memory,
+        memory: limit,
     };
     let lua = moonkit_luau::open(limits, Policy::Interactive, &meter.0)?;
     // Disable Luau fastcalls that handle userdata inline without bailing out
