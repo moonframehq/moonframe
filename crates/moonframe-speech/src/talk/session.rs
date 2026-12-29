@@ -5,15 +5,15 @@
 //! over it with headphones on: without them it would hear the answer.
 
 use {
-    super::{
-        choices::Choices,
-        mouth::{Mouth, Reader},
-    },
     crate::{
         Cancel, Shared,
         audio::Audio,
         capture::{Heard, Listener},
         engine::Engine,
+        talk::{
+            choices::Choices,
+            mouth::{Mouth, Reader},
+        },
         voice::{SpeechChunks, Wav},
     },
     moonframe_providers::Origin,
@@ -198,14 +198,15 @@ impl Session {
         };
         reading.at = Instant::now();
         reading.done = done;
+        if reading.hushed {
+            return;
+        }
         let pieces = if done {
             reading.chunks.finish(text)
         } else {
             reading.chunks.next(text)
         };
-        if !reading.hushed
-            && let Some(reader) = &self.reader
-        {
+        if let Some(reader) = &self.reader {
             self.mouth.say(pieces, reader);
         }
     }
@@ -494,7 +495,7 @@ fn meaningful(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::meaningful;
+    use crate::talk::session::meaningful;
 
     #[test]
     fn a_breath_or_a_named_sound_is_no_message() {

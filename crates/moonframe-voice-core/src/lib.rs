@@ -14,6 +14,7 @@
 
 // keep-sorted start
 mod address;
+mod chunks;
 pub mod discover;
 mod error;
 mod http;
@@ -30,12 +31,13 @@ mod tests;
 pub use url;
 pub use {
     address::{LocalHttp, local_host, loopback_host, service_base},
+    chunks::SpeechChunks,
     error::Error,
     http::{HttpRequest, Method, Multipart, boundary, error_detail, refusal, refusal_message},
     key::ApiKey,
     moonkit_voice::{
-        GATHER, LINK_WORDS, LONGEST, SpeechChunks, Wav, remove_code_fences, remove_tables,
-        speakable, speakable_with, wav,
+        GATHER, LINK_WORDS, LONGEST, Wav, remove_code_fences, remove_tables, speakable,
+        speakable_with, wav,
     },
 };
 
