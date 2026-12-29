@@ -90,7 +90,7 @@ return {
 			app.send("browser", { tool = "read", args = {}, call = "x", by = by or nil })
 			local said = asked()
 			test.has(said, "Only the agent of a chat")
-			test.lacks(said, "app:page")
+			test.lacks(said, "PageRequest")
 		end
 	end,
 
@@ -125,5 +125,74 @@ return {
 		asked()
 		ask("read", nil, "window-2")
 		test.lacks(asked(), "No page is open")
+	end,
+
+	["a page behind another chat goes on, unless the app let go of it"] = function(test: PluginTest)
+		local app, ask, asked, loads, show = open(test)
+		-- One put away with nowhere to go was never made.
+		app.topic("browser/toggle", { n = 1, window = "window-1" })
+		show "window-2"
+		asked()
+		ask("open", { url = "example.com" })
+		test.has(asked(), "another chat open")
+		show "window-1"
+		ask("open", { url = "example.com" })
+		loads(true)
+		loads(false)
+		show "window-2"
+		asked()
+		local call = ask("open", { url = "localhost:3000" })
+		test.has(asked(), 'Go("http://localhost:3000")')
+		-- Its address stays, or it would load a second time as it shows.
+		test.equal(app.state("browser").pages["window-1"].url, "https://example.com")
+		app.send("browser", { opens = "http://localhost:3000", window = "window-1", call = call, error = "the page is not open" })
+		test.has(asked(), "another chat open")
+		test.equal(app.state("browser").waits[call], nil)
+		test.equal(step(app, "window-1", 2).failed, true)
+		test.equal(app.state("browser").pages["window-1"].url, "http://localhost:3000")
+		-- Beside its own chat it is made again, and the agent waits for it.
+		show "window-1"
+		call = ask("open", { url = "example.com" })
+		-- Simple has no chat here, and says so as the page opens.
+		show "window-1"
+		app.send("browser", { opens = "https://example.com", window = "window-1", call = call, error = "the page is not open" })
+		test.equal(app.state("browser").pages["window-1"].url, "https://example.com")
+		asked()
+		loads(true)
+		loads(false)
+		test.has(asked(), "has loaded")
+		-- What else is asked of one let go of says so too.
+		show "window-2"
+		asked()
+		local read = ask "read"
+		app.send("browser", { did = read, window = "window-1", read = true, error = "the page is not open" })
+		test.has(asked(), "another chat open")
+	end,
+
+	["a page put away goes where the agent sends it"] = function(test: PluginTest)
+		local app, ask, asked, _, show = open(test)
+		ask("open", { url = "example.com" })
+		-- Simple has no chat here, and says so as the page opens.
+		show "window-1"
+		app.send("browser", { close = true })
+		show "window-1"
+		asked()
+		ask("open", { url = "localhost:3000" })
+		test.has(asked(), 'Go("http://localhost:3000")')
+		test.equal(app.state("browser").pages["window-1"].open, true)
+	end,
+
+	["a click that already loads a page waits until it has"] = function(test: PluginTest)
+		local app, ask, asked, loads = open(test)
+		ask("open", { url = "localhost:3000" })
+		loads(true)
+		loads(false)
+		local click = ask("click", { element = "s1e2" })
+		loads(true)
+		app.sent "clock"
+		app.send("browser", { did = click, window = "window-1", step = step(app, "window-1", 2).n, leaves = true })
+		test.equal(app.sent("clock")[1].seconds, 20)
+		loads(false)
+		test.has(asked(), "has loaded")
 	end,
 }

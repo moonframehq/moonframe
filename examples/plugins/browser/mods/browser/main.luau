@@ -10,7 +10,8 @@ local shared_page = use "shared-page"
 type Step = { n: number, label: string, icon: string, picture: string?, busy: boolean?, failed: boolean? }
 
 type Page = {
-	-- Where it is sent first; nil until there is somewhere to go.
+	-- Where one that has to be made starts; nil until there is somewhere to
+	-- go. The app may have let go of one that does not show.
 	url: string?,
 	open: boolean,
 	paused: boolean?,
@@ -42,7 +43,7 @@ local MOST_STEPS = 50
 local MOST_WAIT = 20
 local DONE = "Done. Use `read` to see what changed; the names of before are gone once it did."
 local PAUSED = "The user paused you in the browser. Stop using it, and wait until they let you go on."
-local AWAY = "The user has another chat open, and a page first opens beside its own. Ask them to come back to this chat."
+local AWAY = "The user has another chat open, and a page only opens beside its own. Ask them to come back to this chat."
 
 local function page_of(state: State, window: string): Page
 	local known = state.pages[window]
@@ -163,21 +164,53 @@ local function tell(state: State, window: string, text: string?, why: string?, l
 	return out
 end
 
-local function open(state: State, window: string, url: string): { any }
+-- Whether the app said it has no page to do that in: it never showed, or was
+-- let go of behind others.
+local function gone(why: any): boolean
+	return type(why) == "string" and string.find(why, "page is not open", 1, true) ~= nil
+end
+
+-- Sends the page of `window` to `url`, for the agent's `call` if one asked.
+local function open(state: State, window: string, url: string, call: string?): { any }
 	local page = page_of(state, window)
 	local out: { any } = {}
-	-- One that shows goes there itself, even to where it is. One put away may
-	-- be gone: then `url` has it made there.
-	if page.url and (page.open or page.url == url) then
-		table.insert(out, act(window, { act = "go", url = url }))
-	end
-	if not page.open or not page.url then
+	-- One made before goes there itself, shown or not, even to where it is;
+	-- `opened` hears when there is none. A new one is made at `url`.
+	if page.url then
+		table.insert(out, act(window, { act = "go", url = url, reply = { opens = url, window = window, call = call } }))
+	else
 		page.url = url
 	end
 	page.open = true
 	page.names, page.at = {}, nil
 	table.insert(out, stage(state))
 	return out
+end
+
+-- What came of sending a page somewhere.
+local function opened(state: State, msg: any): { any }?
+	if not msg.error then
+		return nil
+	end
+	local page = page_of(state, msg.window)
+	local none = gone(msg.error)
+	if none then
+		-- It is made there as it shows, which is now for the chat that does.
+		page.url = msg.opens
+		if msg.window == state.window then
+			return nil
+		end
+	end
+	local waits = msg.call and state.waits[msg.call]
+	if not waits then
+		return nil
+	end
+	state.waits[msg.call] = nil
+	finish(msg.window, page, waits.step, true)
+	return {
+		{ to = "provider:clock", msg = { stop = timer(msg.call) } },
+		answer(msg.call, nil, { error = if none then AWAY else msg.error }),
+	}
 end
 
 -- What a tool does in a page that is open, and what its step says.
@@ -225,11 +258,11 @@ local function tool(state: State, msg: any): { any }
 		local url = address(args.url)
 		if not url then
 			return refuse "That is not a web address. Give one such as https://example.com or localhost:3000."
-		elseif window ~= state.window and not page.open then
+		elseif window ~= state.window and not (page.open and page.url) then
 			return refuse(AWAY)
 		end
 		local n = step(state, page, `Opened {short(url)}`, "globe")
-		local out = open(state, window, url)
+		local out = open(state, window, url, call)
 		table.insert(out, wait(state, window, call, MOST_WAIT, n))
 		return out
 	elseif not page.open or not page.url then
@@ -261,7 +294,12 @@ local function did(state: State, msg: any): { any }
 	local page = page_of(state, msg.window)
 	if msg.error then
 		finish(msg.window, page, msg.step, true)
-		return { answer(msg.did, nil, { error = msg.error }) }
+		local why = msg.error
+		if gone(why) then
+			page.url = address(page.page and page.page.url) or page.url
+			why = if msg.window == state.window then "The page is opening again. Use `wait` with a few seconds, then `read`." else AWAY
+		end
+		return { answer(msg.did, nil, { error = why }) }
 	elseif msg.read then
 		page.names = {}
 		for id, name in string.gmatch(msg.text, '%[(s%d+e%d+)%] %S+ "([^"\n]*)"') do
@@ -279,7 +317,9 @@ local function did(state: State, msg: any): { any }
 		page.at = { x = msg.at.x + msg.at.width / 2, y = msg.at.y + msg.at.height / 2 }
 	end
 	if msg.leaves then
-		local out = wait(state, msg.window, msg.did, 1, msg.step)
+		-- What it began to load may have said so before this came.
+		local loading = page.page and page.page.loading
+		local out = wait(state, msg.window, msg.did, if loading then MOST_WAIT else 1, msg.step)
 		state.waits[msg.did].settles = true
 		return { out }
 	end
@@ -346,6 +386,8 @@ return mod<<State>> {
 			return state, { stage(state) }
 		elseif msg.tool then
 			return state, tool(state, msg)
+		elseif msg.opens then
+			return state, opened(state, msg)
 		elseif msg.did then
 			return state, did(state, msg)
 		elseif msg.shot then
