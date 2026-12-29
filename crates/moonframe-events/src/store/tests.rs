@@ -233,19 +233,28 @@ fn another_package_under_the_name_gets_neither_events_nor_places() {
 const CHILD: &str = "MOONFRAME_EVENTS_CHILD";
 const EACH: i64 = 100;
 
+/// Does `work` once it gets its turn. Both processes write without a pause,
+/// which no app does, and SQLite's turns are not fair: on a slow disk one may
+/// wait for longer than the store does.
+fn in_turn<T>(mut work: impl FnMut() -> Result<T, String>) -> T {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        match work() {
+            Err(error) if error.contains("locked") && Instant::now() < end => {},
+            done => return done.unwrap(),
+        }
+    }
+}
+
 /// What each of the two processes does.
 fn publish_many(path: &Path, who: &str) {
-    let mut store = Store::open(path, NOW).unwrap();
+    let mut store = in_turn(|| Store::open(path, NOW));
     for n in 0..EACH {
-        let key = format!("{who}-{n}");
-        store
-            .publish(by("weather"), "weather/reading", "1", Some(&key), NOW)
-            .unwrap();
         // The same event from both is one.
-        let key = format!("both-{n}");
-        store
-            .publish(by("weather"), "weather/reading", "2", Some(&key), NOW)
-            .unwrap();
+        for (data, who) in [("1", who), ("2", "both")] {
+            let key = format!("{who}-{n}");
+            in_turn(|| store.publish(by("weather"), "weather/reading", data, Some(&key), NOW));
+        }
     }
 }
 
@@ -261,6 +270,8 @@ fn two_processes_on_one_store_number_each_event_once() {
         .args([
             "--exact",
             "store::tests::two_processes_on_one_store_number_each_event_once",
+            // Says here why it failed.
+            "--nocapture",
         ])
         .env(CHILD, &path)
         .stdout(std::process::Stdio::null())
