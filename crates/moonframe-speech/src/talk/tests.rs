@@ -318,6 +318,62 @@ fn muting_and_stopping_close_the_microphone() {
 }
 
 #[test]
+fn holding_collects_pauses_and_the_last_words_in_one_text_only_on_release() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.tell(CHAT, json!({"start": true, "hold": true}));
+    // The microphone opens even while the local models are warming up.
+    *crate::lock(&rig.talk.session.as_ref().unwrap().loaded) = None;
+    rig.until("held", |rig| rig.open() && rig.state["held"] == true);
+    rig.say_aloud("First part.");
+    rig.until("buffered", |rig| {
+        rig.talk.session.as_ref().unwrap().held_text() == Some("First part.")
+    });
+    assert!(rig.said().is_empty());
+    assert!(!rig.state.to_string().contains("First part."));
+    rig.tell(
+        CHAT,
+        json!({"say":"early","text":"Don't read this.","done":true}),
+    );
+    assert!(!rig.talk.session.as_ref().unwrap().speaking());
+    rig.hear(Heard::Speaking);
+    thread::sleep(crate::HOLD);
+    rig.tell("shell/other", json!({"release":true}));
+    assert_eq!(rig.state["finishing"], false);
+    rig.tell(CHAT, json!({"release":true}));
+    assert_eq!(rig.state["finishing"], true);
+    rig.say_aloud("Second part.");
+    rig.until("off", |rig| rig.state["state"] == "off");
+    assert_eq!(rig.said(), ["First part. Second part."]);
+    assert_eq!(
+        rig.told.iter().find(|t| t["said"].is_string()).unwrap()["held"],
+        true
+    );
+    assert!(!rig.open());
+}
+
+#[test]
+fn a_quick_release_keeps_listening_and_a_cancel_discards_held_words() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    rig.tell(CHAT, json!({"release":true}));
+    rig.until("hands-free", |rig| rig.open() && rig.state["held"] == false);
+    rig.say_aloud("Hello");
+    rig.until("sent", |rig| rig.said() == ["Hello"]);
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    rig.until("open", Rig::open);
+    rig.say_aloud("Discard this");
+    rig.until("buffered", |rig| {
+        rig.talk.session.as_ref().unwrap().held_text().is_some()
+    });
+    rig.tell(CHAT, json!({"stop":true}));
+    rig.tell(CHAT, json!({"release":true}));
+    assert_eq!(rig.state["state"], "off");
+    assert_eq!(rig.said(), ["Hello"]);
+}
+
+#[test]
 fn finishing_keeps_what_was_being_said() {
     let mut rig = Rig::new();
     rig.begin();

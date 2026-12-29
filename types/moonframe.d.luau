@@ -4653,6 +4653,8 @@ export type Voice = {
 	chosen: boolean,
 	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
 	muted: boolean,
+	-- A press is collecting one text message, including while it finishes.
+	held: boolean,
 	-- The user is done, and what they said last is being written down.
 	finishing: boolean,
 	-- The microphone gave no sound at all: refused, or switched off.

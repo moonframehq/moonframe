@@ -460,6 +460,8 @@ local HEARD: { [string]: string } = {
 local function heard(voice: any): string
 	if voice.state == "listening" and voice.silent then
 		return "No sound from the microphone. Is it allowed?"
+	elseif voice.held and not voice.finishing then
+		return "Listening… Release to send text"
 	elseif voice.state == "listening" and voice.missed then
 		return "No words in that. Say it again, or type"
 	end
@@ -728,7 +730,7 @@ return component {
 		elseif props.inside then
 			table.insert(notes, inside(props.inside))
 		end
-		if spoken then
+		if spoken and not app.voice.held then
 			table.insert(notes, spoken)
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)

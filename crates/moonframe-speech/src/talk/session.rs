@@ -94,6 +94,9 @@ pub(super) struct Session {
     level: f32,
     /// The user is done: what they said is written down, and that is all.
     finishing: Option<Instant>,
+    /// A button press holds the words across pauses until release.
+    pressed: Option<Instant>,
+    words: String,
     /// The microphone gave no sound yet, not even a room's.
     silent: bool,
     sound: bool,
@@ -132,6 +135,8 @@ impl Session {
             stale: false,
             level: 0.0,
             finishing: None,
+            pressed: None,
+            words: String::new(),
             silent: false,
             sound: false,
             missed: false,
@@ -141,9 +146,31 @@ impl Session {
         }
     }
 
+    pub(super) fn press(&mut self) {
+        self.pressed = Some(Instant::now());
+    }
+
+    pub(super) fn held(&self) -> bool {
+        self.pressed.is_some()
+    }
+
+    pub(super) fn release(&mut self) {
+        let Some(start) = self.pressed else {
+            return;
+        };
+        if self.finishing() {
+            return;
+        }
+        if start.elapsed() < crate::HOLD {
+            self.pressed = None;
+            return;
+        }
+        self.finish();
+    }
+
     /// The answer `key` as it is so far. Each is read once.
     pub(super) fn say(&mut self, key: &str, text: &str, done: bool) {
-        if self.finishing() {
+        if self.finishing() || self.held() {
             return;
         }
         if self.reading.as_ref().is_none_or(|now| now.key != key) {
@@ -215,9 +242,14 @@ impl Session {
             && self.waiting.is_empty();
         done.then_some(match (self.silent, self.missed) {
             (true, _) => Some(NO_SOUND),
-            (_, true) => Some(NO_WORDS),
+            _ if self.held() && self.words.is_empty() => Some(NO_WORDS),
+            (_, true) if !self.held() => Some(NO_WORDS),
             _ => None,
         })
+    }
+
+    pub(super) fn held_text(&self) -> Option<&str> {
+        (!self.words.is_empty()).then_some(&self.words)
     }
 
     pub(super) fn silent(&self) -> bool {
@@ -231,7 +263,7 @@ impl Session {
     pub(super) fn state(&self) -> &'static str {
         if self.finishing() {
             "transcribing"
-        } else if crate::lock(&self.loaded).is_none() {
+        } else if self.ear.is_none() && crate::lock(&self.loaded).is_none() {
             "starting"
         } else if self.speaking() {
             "speaking"
@@ -262,6 +294,11 @@ impl Session {
     /// would hear as it would an answer.
     pub(super) fn look(&mut self, choices: &Choices, sampling: bool) -> Vec<News> {
         let mut news = Vec::new();
+        // A quick tap switches to hands-free. Deliver even a very early
+        // result before any later words.
+        if !self.held() && !self.words.is_empty() {
+            news.push(News::Said(std::mem::take(&mut self.words)));
+        }
         self.take_in(choices, &mut news);
         self.write_down(&mut news);
         let ready = matches!(*crate::lock(&self.loaded), Some(Ok(())));
@@ -277,7 +314,11 @@ impl Session {
             self.send_now();
             return news;
         }
-        let wanted = ready && !self.muted && (choices.interrupt || !aloud);
+        // Capture from button down, even during cold model startup.
+        // Transcription waits for the recognizer on its own worker.
+        let wanted = (ready || self.held() || self.ear.is_some())
+            && !self.muted
+            && (choices.interrupt || !aloud);
         if self.stale && !self.hearing {
             self.ear = None;
         }
@@ -360,7 +401,14 @@ impl Session {
             match result {
                 Ok(text) if meaningful(&text) => {
                     self.missed = false;
-                    news.push(News::Said(text));
+                    if self.held() {
+                        if !self.words.is_empty() {
+                            self.words.push(' ');
+                        }
+                        self.words.push_str(text.trim());
+                    } else {
+                        news.push(News::Said(text));
+                    }
                 },
                 Ok(_) => self.missed = true,
                 Err(problem) => news.push(News::Failed(problem)),

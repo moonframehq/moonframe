@@ -3,7 +3,9 @@
 Talk with a chat in [Simple](../../../apps/simple), and hear its agent answer.
 Turn it on in **Settings… → Plugins**: each message box gets a mic beside Send.
 
-- Click the mic and talk. A pause ends what you say, which is sent as a message,
+- **Hold the mic to speak, then release to send one text message.** Pause as
+  often as you like. The answer stays in text and your typed draft stays put.
+- **Click for hands-free conversation.** A pause ends what you say, which is sent as a message,
   and the answer is read to you sentence by sentence while it is still written.
   The mic lights up meanwhile: blue as it listens, red as it hears you, amber as
   it writes down what you said, violet as it answers.
