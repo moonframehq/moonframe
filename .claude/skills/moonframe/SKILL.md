@@ -591,8 +591,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   the next launch, so a reader stays signed in across launches and updates.
   Each is kept 400 days from when it was first seen; one tied to a storage
   partition is left as WebKit holds it. `command = "forget-sign-ins"` asks the
-  user whether to sign pages out of them and forget them: give the user a
-  control for it.
+  user whether to sign pages out of them and forget them, with all that
+  pages with a `profile` keep: give the user a control for it.
 - **`url`:** the page goes there when the mod passes an address different
   from the last one it passed. Links the user follows stand until then.
   To load the same address again, use `browser-reload`. Only `http://`,
@@ -2553,6 +2553,33 @@ for _, note in state.notes do
 end
 -- style: [".note"] = { transition = "slide-fade fast ease-out" }
 ```
+
+**Flying to a new place.** A `ui.row` or `ui.column` with `fly = "<name>"`,
+unique in all the mod draws, travels when the view draws it in another
+container or at another position among its siblings: a card that changes
+columns lifts over the board and crosses it, and the cards that make way
+slide along. The view only says where each thing is now. Its `transition`
+gives the duration and curve (one that goes a little past 1 lands with a
+bounce), and an inline `delay` has several set out one after another. A
+divider dragged or a window resized is not a move. `landed = msg` is sent
+once it has arrived in a new place, its first included (after the same time
+when motion is reduced or it was hidden), so a view can start its next move
+with no timer. A thing that flies inside another that does goes along with
+it. Lifted by a `carry` (its own, or one of a row in it, with no
+`carry_label`), it follows the pointer itself instead of a box of its size,
+leaves a faint place behind, and once let go sets out from there: to where
+the view draws it next, or back. In the GPUI window; Rune draws it in its new
+place and sends no `landed`.
+
+```lua
+for _, card in lane.cards do
+	ui.column { fly = `card-{card.id}`, class = "card", ui.text { card.title } }
+end
+-- style: [".card"] = { transition = "600ms cubic-bezier(0.3, 1.15, 0.45, 1)" }
+```
+
+Simple's factory example (`apps/simple/examples/factory`) plays a day this way.
+On a board of `kanban-column`s, give each its cards' names: `fly = ids`.
 
 **Colors.**
 - `#rgb`, `#rrggbb` or `#rrggbbaa`.

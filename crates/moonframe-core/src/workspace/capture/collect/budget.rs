@@ -64,6 +64,7 @@ impl Budget {
         extras: count_extras,
         drag: boolean,
         key: option,
+        fly: option,
         keys: debug,
         keys_to: option,
         pointer: option,

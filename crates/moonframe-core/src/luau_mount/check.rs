@@ -136,6 +136,10 @@ fn on_its_own(node: &Node) -> Option<&'static str> {
             [
                 (stack.measure.is_some(), "measure"),
                 (stack.outside.is_some(), "outside"),
+                (
+                    stack.fly.as_ref().is_some_and(|fly| fly.landed.is_some()),
+                    "landed",
+                ),
                 (stack.ends.is_some(), "at_end, scroll_end or reach_end"),
                 (!stack.keys.0.is_empty(), "keys"),
                 (pointer.is_some_and(|p| p.wheel.is_some()), "wheel"),

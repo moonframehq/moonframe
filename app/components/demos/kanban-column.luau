@@ -125,6 +125,7 @@ return mod<<State>> {
 				marker = if target and here then target.index else nil,
 				add = { add = column.id },
 				width = 236,
+				fly = state.board[column.id],
 				table.unpack(cards),
 			})
 		end
