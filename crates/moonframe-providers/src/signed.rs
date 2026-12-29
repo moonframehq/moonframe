@@ -7,7 +7,12 @@
 
 use {
     secrecy::{ExposeSecret, SecretString},
-    std::{ffi::CStr, fmt::Display, fs::File, path::Path},
+    std::{
+        ffi::CStr,
+        fmt::Display,
+        fs::File,
+        path::{Path, PathBuf},
+    },
 };
 
 /// Set by the release workflow alone, where it signs the app afterwards
@@ -42,6 +47,21 @@ fn left(folder: &Path, file: &CStr) -> bool {
         .is_ok_and(|file| folder.join(file).symlink_metadata().is_ok())
 }
 
+/// Where a sign-out notes that this app is done with the private file: what is
+/// in it from then on is an unsigned build's own.
+fn done(folder: &Path, file: &CStr) -> Option<PathBuf> {
+    Some(folder.join(format!("{}.moved", file.to_str().ok()?)))
+}
+
+fn is_done(folder: &Path, file: &CStr) -> bool {
+    done(folder, file).is_some_and(|note| note.exists())
+}
+
+/// Whether it could be noted.
+fn note_done(folder: &Path, file: &CStr) -> bool {
+    done(folder, file).is_some_and(|note| File::create(note).is_ok())
+}
+
 /// What the Keychain has (`kept`), or else what `read` finds in the private
 /// `file` of `folder`, moved: `keep` saves it in the Keychain, and only then
 /// `drop` removes the file. One that could not be saved is still answered, and
@@ -49,7 +69,8 @@ fn left(folder: &Path, file: &CStr) -> bool {
 ///
 /// A file that could not be removed is tried again on the next read, while it
 /// holds what the Keychain does. One that differs is left alone: an unsigned
-/// build of the same app keeps its own sign-ins there.
+/// build of the same app keeps its own sign-ins there. After a sign-out
+/// ([`change`]) the file is never read again.
 pub fn adopt<E: Display>(
     (folder, file): (&Path, &CStr),
     kept: impl FnOnce() -> Result<Option<SecretString>, E>,
@@ -61,6 +82,9 @@ pub fn adopt<E: Display>(
         return kept();
     }
     let turn = turn(folder, file);
+    if is_done(folder, file) {
+        return kept();
+    }
     if let Some(kept) = kept()? {
         let moved =
             matches!(read(), Ok(Some(left)) if left.expose_secret() == kept.expose_secret());
@@ -83,24 +107,43 @@ pub fn adopt<E: Display>(
 }
 
 /// Changes the Keychain with `save`, never in the middle of a move by
-/// [`adopt`]. With nothing left to keep (`forgets`), `drop` then removes the
-/// private `file` too, which would bring it all back.
+/// [`adopt`]. With nothing left to keep (`forgets`), `drop` then removes what
+/// the private `file` still has of it, which would bring it all back.
+///
+/// A file that holds something else than the Keychain (`kept`, `read`) is an
+/// unsigned build's own. It stays, and is noted so that no later read moves it.
 pub fn change<E>(
     (folder, file): (&Path, &CStr),
     forgets: bool,
+    kept: impl FnOnce() -> Result<Option<SecretString>, E>,
+    read: impl FnOnce() -> Result<Option<SecretString>, E>,
     save: impl FnOnce() -> Result<(), E>,
     drop: impl FnOnce() -> Result<(), E>,
 ) -> Result<(), E> {
     if !left(folder, file) {
-        return save();
+        save()?;
+        if forgets {
+            note_done(folder, file);
+        }
+        return Ok(());
     }
     let _turn = turn(folder, file);
-    save()?;
-    if forgets {
-        drop()
-    } else {
-        Ok(())
+    if !forgets || is_done(folder, file) {
+        return save();
     }
+    let others = match (kept()?, read()) {
+        (Some(kept), Ok(Some(left))) => left.expose_secret() != kept.expose_secret(),
+        _ => false,
+    };
+    // Noted before the Keychain is emptied, or the next read would sign in
+    // with the file. When it can't be, signing out matters more than the file.
+    if others && note_done(folder, file) {
+        return save();
+    }
+    save()?;
+    drop()?;
+    note_done(folder, file);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -223,7 +266,16 @@ mod tests {
                 *keychain.lock().unwrap() = None;
                 Ok::<_, &str>(())
             };
-            change(place, true, forget, || Ok(())).unwrap();
+            let kept = || Ok(keychain.lock().unwrap().clone().map(Into::into));
+            change(
+                place,
+                true,
+                kept,
+                || Ok(Some("old".into())),
+                forget,
+                || Ok(()),
+            )
+            .unwrap();
         });
         assert_eq!(keychain.into_inner().unwrap(), None);
     }
@@ -240,7 +292,78 @@ mod tests {
             || panic!("removed"),
         );
         assert_eq!(kept.unwrap().unwrap().expose_secret(), "new");
-        change(place, true, || Ok::<_, &str>(()), || panic!("removed")).unwrap();
         assert_eq!(folder.path().read_dir().unwrap().count(), 0);
+        let save = || Ok::<_, &str>(());
+        change(
+            place,
+            true,
+            || panic!("kept"),
+            || panic!("read"),
+            save,
+            || panic!("removed"),
+        )
+        .unwrap();
+        // An unsigned build signs in after that: it is not this app's.
+        std::fs::write(folder.path().join("sign-in.json"), "").unwrap();
+        assert!(next_read(folder.path()).is_none());
+    }
+
+    /// What a read answers with an empty Keychain and `theirs` in the file.
+    fn next_read(folder: &Path) -> Option<SecretString> {
+        adopt(
+            (folder, FILE),
+            || Ok::<_, &str>(None),
+            || Ok(Some("theirs".into())),
+            |_| Ok(()),
+            || Ok(()),
+        )
+        .unwrap()
+    }
+
+    /// Signs out with these in the Keychain and the file: whether the file was
+    /// removed, and what the next read finds if it was not.
+    fn sign_out(folder: &Path, keychain: Option<&str>, file: &str) -> (bool, Option<String>) {
+        let removed = RefCell::new(false);
+        change(
+            (folder, FILE),
+            true,
+            || Ok::<_, &str>(keychain.map(Into::into)),
+            || Ok(Some(file.into())),
+            || Ok(()),
+            || {
+                *removed.borrow_mut() = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        let next = next_read(folder).map(|text| text.expose_secret().to_owned());
+        (removed.into_inner(), next)
+    }
+
+    #[test]
+    fn a_sign_out_leaves_an_unsigned_build_s_file_and_never_uses_it() {
+        assert_eq!(
+            sign_out(folder().path(), Some("mine"), "theirs"),
+            (false, None)
+        );
+        // A copy of its own goes, moved or not.
+        assert_eq!(
+            sign_out(folder().path(), Some("mine"), "mine"),
+            (true, None)
+        );
+        assert_eq!(sign_out(folder().path(), None, "mine"), (true, None));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sign_out_that_cannot_be_noted_removes_the_file() {
+        let folder = folder();
+        // No file can be made in the note's place.
+        std::os::unix::fs::symlink(
+            folder.path().join("none/none"),
+            folder.path().join("sign-in.json.moved"),
+        )
+        .unwrap();
+        assert!(sign_out(folder.path(), Some("mine"), "theirs").0);
     }
 }

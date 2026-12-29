@@ -187,18 +187,17 @@ impl Saved {
         if self.store == Store::File {
             create_private(&self.directory)?;
         }
-        let read = |store| herdr_credentials::read_entry(store, self.entry(), &self.directory);
         let record = if self.moves() {
             // A release from before kept it in the private file.
             signed::adopt(
                 (&self.directory, self.entry().file),
-                || read(self.store),
-                || read(Store::File),
+                || self.read_entry(self.store),
+                || self.read_entry(Store::File),
                 |record| self.save_entry(Some(record)),
                 || self.forget_file(),
             )?
         } else {
-            read(self.store)?
+            self.read_entry(self.store)?
         };
         Ok(record
             .and_then(|record| serde_json::from_str::<Value>(record.expose_secret()).ok())
@@ -221,9 +220,15 @@ impl Saved {
         signed::change(
             (&self.directory, self.entry().file),
             record.is_none(),
+            || self.read_entry(self.store),
+            || self.read_entry(Store::File),
             || self.save_entry(record.as_ref()),
             || self.forget_file(),
         )
+    }
+
+    fn read_entry(&self, store: Store) -> Result<Option<SecretString>, StoreError> {
+        herdr_credentials::read_entry(store, self.entry(), &self.directory)
     }
 
     fn save_entry(&self, record: Option<&SecretString>) -> Result<(), StoreError> {

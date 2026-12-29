@@ -168,8 +168,15 @@ impl Secrets {
                 let Some((dir, name)) = self.file().ok().filter(|_| signed::ADOPTS) else {
                     return save().map_err(unwritable);
                 };
-                let drop = || file::store_checked(&dir, &name, None, true, validate);
-                signed::change((&dir, &name), record.is_none(), save, drop).map_err(unwritable)
+                signed::change(
+                    (&dir, &name),
+                    record.is_none(),
+                    || keyring_read(SERVICE, &self.slot),
+                    || file::read_checked(&dir, &name, validate),
+                    save,
+                    || file::store_checked(&dir, &name, None, true, validate),
+                )
+                .map_err(unwritable)
             },
             Store::File => {
                 let (dir, name) = self.file()?;

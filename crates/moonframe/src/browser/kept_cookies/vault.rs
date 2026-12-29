@@ -144,8 +144,14 @@ impl Vault {
             Store::Keyring => {
                 let save = || keyring_save(SERVICE, SERVICE, text.as_ref(), &self.account);
                 let saved = if signed::ADOPTS {
-                    let place = (self.folder.as_path(), &*Self::name());
-                    signed::change(place, text.is_none(), save, || self.forget_file())
+                    signed::change(
+                        (&self.folder, &Self::name()),
+                        text.is_none(),
+                        || keyring_read(SERVICE, &self.account),
+                        || file::read_checked(&self.folder, &Self::name(), validate),
+                        save,
+                        || self.forget_file(),
+                    )
                 } else {
                     save()
                 };
