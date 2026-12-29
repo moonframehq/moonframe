@@ -28,7 +28,7 @@ mod writer;
 use {
     futures::{
         FutureExt as _,
-        future::{Either, LocalBoxFuture, Shared, select},
+        future::{Either, LocalBoxFuture, OptionFuture, Shared, select},
     },
     gpui_kit::{App, BackgroundExecutor, PromptLevel, Window},
     objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject},
@@ -184,8 +184,9 @@ pub(crate) fn settled(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, 
 }
 
 /// Asks the user, once at a time, whether to sign pages out of their
-/// session sign-ins and forget the kept ones, and does so when they agree.
-pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
+/// session sign-ins and forget the kept ones, with all that the profiles
+/// written down in `profiles` keep, and does so when they agree.
+pub(crate) fn ask_to_forget(profiles: Option<PathBuf>, window: &mut Window, cx: &mut App) {
     static ASKING: AtomicBool = AtomicBool::new(false);
     if ASKING.swap(true, Ordering::SeqCst) {
         return;
@@ -193,7 +194,7 @@ pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
     let answer = window.prompt(
         PromptLevel::Warning,
         "Sign out of the sites kept across launches?",
-        Some("Pages are signed out of the sign-ins this app kept, and they are forgotten."),
+        Some("Pages are signed out of the sign-ins this app kept, and they are forgotten. What pages with a profile of their own keep is deleted."),
         &["Sign Out", "Cancel"],
         cx,
     );
@@ -203,7 +204,13 @@ pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
             let agreed = answer.await.ok() == Some(0);
             ASKING.store(false, Ordering::SeqCst);
             if agreed {
-                forget(&executor).await;
+                if let Some(main) = MainThreadMarker::new() {
+                    super::profile::kept::sign_out_open(main);
+                }
+                // Together, as each begins what quitting waits for.
+                let profiles =
+                    profiles.map(|folder| super::profile::kept::sign_out(folder, &executor));
+                futures::join!(forget(&executor), OptionFuture::from(profiles));
             }
         })
         .detach();
@@ -236,8 +243,10 @@ fn forget(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, ()> {
     .boxed_local()
 }
 
-/// Waits a moment for the last kept sign-ins to be saved, as the app quits.
+/// Waits a moment for the last kept sign-ins to be saved, and a sign-out to
+/// be written down, as the app quits.
 pub(crate) fn flush() {
+    super::profile::kept::flush();
     KEEPER.with(|keeper| {
         if let Some(writer) = keeper.get().and_then(|keeper| keeper.writer.as_ref()) {
             writer.flush();
