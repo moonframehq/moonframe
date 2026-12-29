@@ -4,7 +4,7 @@ use {
     crate::{Chats, auto, lock, missing, now_ms, project, room, versions},
     moonframe_core::Data,
     moonframe_providers::Handle,
-    serde_json::json,
+    serde_json::{Value, json},
 };
 
 impl Chats {
@@ -50,6 +50,16 @@ impl Chats {
         #[cfg(unix)]
         if self.scheduler.is_some() {
             published["scheduler"] = state.scheduler.badge.clone();
+        }
+        if self.copy_link.is_some() {
+            let eligible = state
+                .chats
+                .iter()
+                .filter(|chat| !state.detached && crate::share::available(chat))
+                .map(|chat| (chat.id.clone(), Value::Bool(true)))
+                .collect();
+            published["live_links"] = Value::Object(eligible);
+            published["sharing"] = state.sharing.status();
         }
         if !helpers.is_empty() {
             published["helpers"] = json!(helpers);

@@ -23,7 +23,7 @@
 //! rewrites little ([`MOST_CUT`]).
 
 use {
-    super::{Job, Places, change, files, tell_agent, working},
+    super::{Job, Places, Versions, change, files, tell_agent, working},
     crate::{Shared, lock, now_ms, send},
     files::Files,
     herdr_chat_protocol::EntryKind,
@@ -90,6 +90,14 @@ struct Case {
     it: Rehearsal,
     ask: String,
     tries: u8,
+}
+
+/// The versions kept in `kept` (see [`Versions::restore`]), with the repairs
+/// `saved` at an earlier launch.
+pub(crate) fn restored(saved: &Value, kept: Option<PathBuf>, cwds: Option<&[String]>) -> Versions {
+    let mut versions = Versions::restore(kept, moonframe_providers::editable(), cwds);
+    versions.mends = Mends::restore(saved);
+    versions
 }
 
 impl Mends {
