@@ -9,9 +9,10 @@
 //! - `{ read_chat = chat, words?, at? }` for a page of what was said in one
 //!   (moonframe-providers' `said`);
 //! - `{ open_past = chat, wake? }` loads one, as `focus` shows one that is;
-//! - `{ viewing = chat | false, open? }` says what the user sees in the window,
-//!   which is read, and with `open` the chat it has open behind another window
-//!   or a list, which is not: neither is deleted for being old;
+//! - `{ viewing = chat | false, open?, beside? }` says what the user sees in the
+//!   window, which is read, `beside` listing the chats that show next to it, and
+//!   with `open` the chat it has open behind another window or a list, which is
+//!   not read: none of them is deleted for being old;
 //! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
 //!   `keep_chats`, as `folders` and `retention` have them.
 //!
@@ -158,6 +159,9 @@ struct Wake {
     chat: String,
 }
 
+/// The most chats taken as seen beside the one viewed.
+const MAX_BESIDE: usize = 8;
+
 #[derive(Default)]
 pub(crate) struct History {
     /// None without a history.
@@ -218,11 +222,12 @@ impl History {
         self.send(Job::Ask(ask));
     }
 
-    /// The mod of a window shows `chat` now, or none.
-    fn view(&mut self, window: (Origin, String), chat: Option<&str>) {
+    /// The mod of a window shows these `chats` now, and no other.
+    fn view(&mut self, window: (Origin, String), chats: impl IntoIterator<Item: AsRef<str>>) {
         self.viewing.retain(|(at, _)| *at != window);
-        if let Some(id) = chat {
-            self.viewing.push((window, id.to_owned()));
+        for id in chats {
+            let id = id.as_ref();
+            self.viewing.push((window.clone(), id.to_owned()));
             self.unseen.retain(|unseen| unseen != id);
             self.send(Job::Seen(id.to_owned()));
         }
@@ -561,7 +566,10 @@ impl Chats {
             let window = (host.origin(), from.to_owned());
             let open = message.get("open").and_then(Value::as_str);
             state.history.opens(window.clone(), open);
-            state.history.view(window, named);
+            let beside = message.get("beside").and_then(Value::as_array);
+            let beside = beside.into_iter().flatten().filter_map(Value::as_str);
+            let chats = named.into_iter().chain(beside.take(MAX_BESIDE));
+            state.history.view(window, chats);
             return Ok(Some(json!({})));
         }
         if action == "open_past"

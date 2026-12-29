@@ -455,6 +455,22 @@ fn a_chat_is_unread_until_a_window_shows_it() {
     assert!(!listed(&app, &other) && !listed(&app, &seen));
 }
 
+#[test]
+fn chats_that_show_beside_the_one_viewed_are_read_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let (seen, next, other) = (app.start(), app.start(), app.start());
+    app.ask(json!({ "viewing": seen, "beside": [next, 7] }));
+    for id in [&seen, &next, &other] {
+        app.turn(id, "Hi", "Done");
+    }
+    let unread = |app: &mut App| [&seen, &next, &other].map(|id| app.row(id)["unread"] == true);
+    assert_eq!(unread(&mut app), [false, false, true]);
+    app.ask(json!({ "viewing": seen }));
+    app.turn(&next, "More", "Done");
+    assert_eq!(unread(&mut app), [false, true, true]);
+}
+
 /// Such as the one that thinks of what to ask next, in `user:ideas`.
 #[test]
 fn a_chat_the_app_runs_for_itself_is_not_in_it() {

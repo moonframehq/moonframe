@@ -2340,6 +2340,7 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |

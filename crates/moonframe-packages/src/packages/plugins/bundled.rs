@@ -688,6 +688,7 @@ access = "Web requests to Open-Meteo"
         let names: Vec<&str> = simple_plugins.iter().map(|p| p.title.as_str()).collect();
         for title in [
             "Agent Talk",
+            "Beside",
             "Caffeine",
             "Chat List",
             "Checklist",
@@ -702,6 +703,7 @@ access = "Web requests to Open-Meteo"
             "Notes",
             "Report Issue",
             "Simple Threads",
+            "Stacked",
             "Usage",
             "VMs",
             "Voice",

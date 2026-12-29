@@ -1,0 +1,229 @@
+-- What Simple's shell keeps of the chats open together, and what it asks the
+-- layout plugin that shows (components/simple-layout says which).
+--
+-- The plugin hears `simple/layout`, `{ layout, width, height, chats }`, and
+-- answers on `simple/arranged` with columns, left to right:
+--
+--   { layout, columns = { { chats = { 3 }, width = 420, full = 640?, strip = 38? } } }
+--
+-- Chats are numbers. It draws nothing and is told nothing said in them, so it
+-- can neither read one nor cover what an agent asks. `layout_asks { data =
+-- true }` gives the functions; each takes the shell's state, whose `layout`
+-- they keep.
+
+-- The most chats open at once: the one opened first goes, and is still in the
+-- list of chats.
+local OPEN = 6
+-- The most shown whole at once, as the chat provider shares no more so
+-- (crates/moonframe-chat/src/shown.rs).
+local WHOLE = 4
+-- The least the current chat gets: with less, it shows alone.
+local LEAST = 280
+-- The narrowest a column is, and how wide a strip may be.
+local NARROWEST, STRIP = 24, 64
+local BAR = 40 -- the bar over the chats
+
+local function kept(state: any): any
+	local layout = state.layout or {}
+	layout.open, layout.picked = layout.open or {}, layout.picked or {}
+	state.layout = layout
+	return layout
+end
+
+-- Something else than a chat of the user's shows.
+local function covered(state: any): boolean
+	return state.home or state.history or state.copy ~= nil or state.example ~= nil or state.opened ~= nil
+end
+
+-- What the plugin is asked, once the size of the app's window is known.
+local function asks(layout: any): any
+	local ask = layout.ask
+	if not ask or ask.layout == "single" or not layout.width then
+		return nil
+	end
+	return { to = "topic:simple/layout", msg = { layout = ask.layout, chats = ask.chats, width = math.max(layout.width - ask.width, 0), height = math.max((layout.height or 0) - ask.height - BAR, 0) } }
+end
+
+local function whole(value: any, least: number, most: number): number?
+	return if type(value) == "number" and value == value then math.clamp(math.floor(value), least, most) else nil
+end
+
+-- What a plugin answered, kept to what can show; nil when it can't.
+local function read(state: any, answer: any): any
+	local layout = kept(state)
+	if type(answer) ~= "table" or type(answer.columns) ~= "table" or not layout.ask or answer.layout ~= layout.ask.layout then
+		return nil
+	end
+	local there: { [number]: boolean } = {}
+	for _, chat in layout.ask.chats do
+		there[chat.chat] = true
+	end
+	local current = state.current or state.last + 1
+	local columns: { any } = {}
+	local room = 0
+	local count = 0
+	for _, column in answer.columns do
+		local width = type(column) == "table" and whole(column.width, NARROWEST, 10000)
+		if not width or type(column.chats) ~= "table" then
+			continue
+		end
+		local strip = whole(column.strip, NARROWEST, STRIP)
+		local chats: { number } = {}
+		local has_current = false
+		for _, n in column.chats do
+			if there[n] then
+				there[n] = nil -- each once
+				table.insert(chats, n)
+				has_current = has_current or n == current
+			end
+		end
+		if #chats == 0 then
+			continue
+		end
+		local shut = strip ~= nil and width <= strip
+		if has_current then
+			if shut or width - (strip or 0) < LEAST then
+				return nil
+			end
+			room = 1
+		elseif not shut then
+			-- One place is the current chat's, wherever it comes.
+			count += #chats
+			if count > WHOLE - 1 then
+				count -= #chats
+				if not strip then
+					continue
+				end
+				width, shut = strip, true
+			end
+		end
+		table.insert(columns, { chats = chats, width = width, full = if shut then nil else whole(column.full, width, 10000), strip = strip, shut = shut, current = has_current })
+	end
+	return if room > 0 then { layout = answer.layout, columns = columns } else nil
+end
+
+-- What of a message is about the chats open together: the click on one, the
+-- plugin's answer, or what was picked. `open` and `fresh` are the shell's.
+local function hears(msg: any): boolean
+	return type(msg) == "table" and (msg.sheet ~= nil or msg.shut ~= nil or msg.arrange ~= nil or msg.pick_layout ~= nil or msg.layout_everywhere ~= nil or msg.topic == "simple/arranged")
+end
+
+local function hear(state: any, msg: any, open: (state: any, chat: any, wake: boolean) -> { any }): { any }?
+	local layout = kept(state)
+	local current = state.current or state.last + 1
+	if msg.topic then
+		layout.arranged = read(state, msg.value) or layout.arranged
+	elseif msg.arrange then
+		layout.ask = msg.arrange
+		if msg.arrange.layout == "single" then
+			layout.arranged = nil
+			return nil
+		end
+		return { asks(layout) }
+	elseif msg.pick_layout then
+		layout.picked[tostring(current)] = msg.pick_layout
+	elseif msg.layout_everywhere then
+		return { { to = "provider:chat", msg = { interface = { layout = msg.layout_everywhere } } } }
+	elseif msg.shut then
+		-- A tab names itself in words.
+		local shut = tonumber(msg.shut)
+		local at = table.find(layout.open, shut)
+		if at then
+			table.remove(layout.open, at)
+		end
+		if shut ~= current then
+			return nil
+		end
+		-- The one beside it takes its place.
+		local beside = layout.open[math.min(at or 1, #layout.open)]
+		return if beside then hear(state, { sheet = beside }, open) else nil
+	elseif msg.sheet and msg.sheet ~= current and (msg.phase == nil or msg.phase == "down") then
+		for _, chat in state.chats do
+			if chat.n == msg.sheet then
+				layout.stays = true
+				return open(state, chat, true)
+			end
+		end
+	end
+	return nil
+end
+
+-- The app's window has another size.
+local function sized(state: any, window: any): { any }?
+	local layout = kept(state)
+	if window.width == layout.width and window.height == layout.height then
+		return nil
+	end
+	layout.width, layout.height = window.width, window.height
+	local ask = asks(layout)
+	return if ask then { ask } else nil
+end
+
+-- After each message: the chat that shows is an open one, and those deleted
+-- are not. One picked in a layout, or a new one, stays in it.
+local function follow(state: any)
+	local layout = kept(state)
+	if covered(state) then
+		return
+	end
+	local current = state.current or state.last + 1
+	if layout.current ~= current then
+		layout.current = current
+		local on = layout.ask and layout.ask.layout ~= "single" and layout.ask.layout
+		layout.held = if on and (layout.stays or not state.current) then on else nil
+	end
+	layout.stays = nil
+	local there = {}
+	for _, chat in state.chats do
+		there[chat.n] = true
+	end
+	for index = #layout.open, 1, -1 do
+		if not there[layout.open[index]] then
+			table.remove(layout.open, index)
+		end
+	end
+	for n in table.clone(layout.picked) do
+		local number = tonumber(n)
+		if not number or (not there[number] and number ~= current) then
+			layout.picked[n] = nil
+		end
+	end
+	if state.current and not table.find(layout.open, current) then
+		table.insert(layout.open, current)
+		if #layout.open > OPEN then
+			table.remove(layout.open, 1)
+		end
+	end
+end
+
+-- The chats that show whole beside the current one, by id: the user sees those
+-- too, so what they answer is read.
+local function beside(state: any): { string }
+	local layout = kept(state)
+	local ids: { string } = {}
+	local columns = layout.arranged and layout.ask and layout.ask.layout == layout.arranged.layout and layout.arranged.columns or {}
+	for _, column in columns do
+		for _, chat in if column.shut then {} else state.chats do
+			if chat.n ~= state.current and table.find(column.chats, chat.n) then
+				table.insert(ids, chat.chat)
+			end
+		end
+	end
+	return ids
+end
+
+local all = { beside = beside, covered = covered, follow = follow, hear = hear, hears = hears, sized = sized }
+
+return component {
+	title = "Layout Asks",
+	category = "Simple",
+	icon = "columns-2",
+	description = "Keeps which chats are open together, and asks a layout plugin where each goes; it draws nothing.",
+	when = "Simple's shell only.",
+	props = { ["data"] = "gives the functions" },
+	example = {},
+
+	build = function(props: any): any
+		return if props.data then all else ui.text { "Where the open chats go", tone = "muted" }
+	end,
+}

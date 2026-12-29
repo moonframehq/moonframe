@@ -43,6 +43,7 @@ type Props = {
 	link: any,
 	to: string?,
 	view: any,
+	focus: boolean?,
 }
 
 type State = {
@@ -470,7 +471,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		drop = "drop-in", -- in the text; beside it, `drop` below
 		marks = chat_drops.marks(state.draft, state.files),
 		keys = keys,
-		focus = true,
+		focus = props.focus ~= false,
 		grow = true,
 		disabled = not accepts,
 		class = "agent-chat-field",
@@ -574,6 +575,7 @@ return component {
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
 		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
 		["voice"] = "with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays",
+		["focus"] = "false leaves the keyboard where it is as it appears, for one of several that show (default true)",
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",

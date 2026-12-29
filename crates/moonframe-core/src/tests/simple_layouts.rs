@@ -1,0 +1,310 @@
+//! How Simple's open chats show together (`apps/simple/components/simple-layout`,
+//! `layout-asks` and `chat-sheets`), with the plugins Stacked and Beside, which
+//! say where each goes.
+use {
+    super::{
+        plugin_packages::{Opened, data, simple as open},
+        simple_plugins::{simple as bare, simple_kept, sized},
+        *,
+    },
+    crate::SHELL,
+    serde_json::{Value, json},
+};
+
+fn chat(number: usize) -> Value {
+    json!({
+        "id": format!("c{number}"), "owner": SHELL, "cwd": format!("/mods/window-{number}"),
+        "status": "live",
+        "view": { "title": format!("Secret {number}"), "status": "idle", "rows": [] },
+    })
+}
+
+fn publish(ws: &mut Workspace, layout: Option<&str>) {
+    let chats: Vec<Value> = (1..=8).map(chat).collect();
+    let service = json!({
+        "available": true, "default": "claude", "agents": ["claude"], "cwd": "/mods",
+        "chats": chats, "interface": { "layout": layout },
+    });
+    ws.set_host("chat", data(service));
+    fine(ws);
+}
+
+fn fine(ws: &Workspace) {
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+fn send(ws: &mut Workspace, msg: Value) {
+    ws.send(SHELL, SHELL, data(msg));
+    fine(ws);
+}
+
+/// Shows the chat `number`, as a click in a list of chats does.
+fn show(ws: &mut Workspace, number: usize) {
+    let heard = state(ws, "heard").and_then(|n| n.as_f64()).unwrap_or(0.0);
+    let ask = json!({ "n": heard + 1.0, "chat": format!("c{number}"), "window": number });
+    send(ws, json!({ "topic": "simple/open", "value": ask }));
+}
+
+/// Simple with the plugin `layout` picked, 1200 wide, and the first chats open.
+fn with(layout: &str, chats: usize) -> Opened {
+    let (dir, mut ws) = open(layout);
+    publish(&mut ws, Some(layout));
+    sized(&mut ws, 1200, 800);
+    for number in 1..=chats {
+        show(&mut ws, number);
+    }
+    sized(&mut ws, 1200, 800);
+    (dir, ws)
+}
+
+fn state(ws: &Workspace, key: &str) -> Option<Data> {
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    state.get(key).cloned()
+}
+
+fn view(ws: &Workspace) -> String {
+    format!("{:?}", ws.slot(SHELL).unwrap().view())
+}
+
+/// The chats whose words show, each a live one, by number.
+fn drawn(ws: &Workspace) -> Vec<usize> {
+    let shows = |n: &usize| ws.slot(&format!("shell/agent-chat#talk-{n}")).is_some();
+    (1..=9).filter(shows).collect()
+}
+
+/// The chats with a sheet or a strip.
+fn sheets(ws: &Workspace) -> Vec<usize> {
+    let view = view(ws);
+    let there = |n: &usize| view.contains(&format!("\"sheet-{n}\""));
+    (1..=9).filter(there).collect()
+}
+
+/// The layout agents are told shows, and the user's.
+fn told(ws: &Workspace) -> (String, String) {
+    let look = ws.agent_offers().remove(0).tells.unwrap();
+    let layout = look.get("layout").expect("the layout");
+    let named = |key| layout.get(key).and_then(Data::as_str).unwrap().to_owned();
+    (named("shown"), named("usual"))
+}
+
+/// The window of the chat `number`, whose agent asks for `layout`.
+fn asks_for(dir: &tempfile::TempDir, ws: &mut Workspace, number: usize, layout: &str) {
+    let source = format!(
+        "return mod {{ tab = {{ title = 'Desk', props = {{ layout = '{layout}', window = false }} }},
+            view = function() return ui.row {{}} end }}"
+    );
+    let file = format!("mods/window-{number}/main.luau");
+    write(&dir.path().join("user"), &file, &source);
+    ws.reload();
+    sized(ws, 1200, 800);
+}
+
+#[test]
+fn one_chat_shows_until_a_layout_is_picked() {
+    let (_dir, mut ws) = with("beside", 2);
+    assert_eq!(drawn(&ws), [1, 2]);
+    publish(&mut ws, None);
+    assert_eq!((drawn(&ws), sheets(&ws)), (vec![2], vec![]));
+    // Nor with one that is gone.
+    publish(&mut ws, Some("gone"));
+    assert_eq!((drawn(&ws), sheets(&ws)), (vec![2], vec![]));
+}
+
+#[test]
+fn stacked_shows_the_current_the_one_before_and_strips() {
+    let (_dir, mut ws) = with("stacked", 4);
+    assert_eq!((drawn(&ws), sheets(&ws)), (vec![3, 4], vec![1, 2, 3, 4]));
+    // The first has none before it: the next one shows.
+    send(&mut ws, json!({ "sheet": 1 }));
+    assert_eq!((drawn(&ws), sheets(&ws)), (vec![1, 2], vec![1, 2, 3, 4]));
+    // With no room for another, the current one and the strips.
+    sized(&mut ws, 700, 700);
+    assert_eq!((drawn(&ws), sheets(&ws)), (vec![1], vec![1, 2, 3, 4]));
+}
+
+#[test]
+fn beside_shows_as_many_as_fit_and_always_the_current_one() {
+    let (_dir, mut ws) = with("beside", 4);
+    assert_eq!(drawn(&ws), [2, 3, 4]);
+    send(&mut ws, json!({ "sheet": 1 }));
+    assert_eq!(drawn(&ws), [1, 2, 3]);
+    sized(&mut ws, 600, 700);
+    assert_eq!(drawn(&ws), [1]);
+}
+
+/// The one that shows no more is still a chat of the list.
+#[test]
+fn a_tab_closes_and_the_one_beside_it_takes_its_place() {
+    let (_dir, mut ws) = with("beside", 3);
+    send(&mut ws, json!({ "shut": "3" }));
+    assert_eq!(drawn(&ws), [1, 2]);
+    assert_eq!(state(&ws, "current"), Some(Data::Integer(2)));
+    let Some(Data::List(chats)) = state(&ws, "chats") else {
+        panic!("no chats");
+    };
+    assert!(
+        chats
+            .iter()
+            .any(|chat| chat.get("chat") == Some(&"c3".into()))
+    );
+}
+
+#[test]
+fn the_oldest_goes_once_too_many_are_open() {
+    let (_dir, ws) = with("stacked", 7);
+    assert_eq!(sheets(&ws), [2, 3, 4, 5, 6, 7]);
+}
+
+#[test]
+fn a_chat_s_own_holds_while_it_is_current_and_by_hand_comes_first() {
+    let (dir, mut ws) = open("stacked");
+    publish(&mut ws, None);
+    sized(&mut ws, 1200, 800);
+    show(&mut ws, 1);
+    show(&mut ws, 2);
+    asks_for(&dir, &mut ws, 2, "stacked");
+    let shown = |ws: &Workspace| told(ws).0;
+    assert_eq!((shown(&ws).as_str(), drawn(&ws)), ("stacked", vec![1, 2]));
+    // Picked from the list, another is back to the user's.
+    show(&mut ws, 1);
+    assert_eq!((shown(&ws).as_str(), drawn(&ws)), ("single", vec![1]));
+    // Clicked in the layout, it stays in it.
+    show(&mut ws, 2);
+    send(&mut ws, json!({ "sheet": 1 }));
+    assert_eq!((shown(&ws).as_str(), drawn(&ws)), ("stacked", vec![1, 2]));
+    show(&mut ws, 2);
+    send(&mut ws, json!({ "pick_layout": "single" }));
+    assert_eq!((shown(&ws).as_str(), drawn(&ws)), ("single", vec![2]));
+}
+
+/// Words not sent yet stay as another layout hides their chat.
+#[test]
+fn a_draft_is_there_again_once_its_chat_shows() {
+    let (dir, mut ws) = simple_kept(&[], &[], Some(Box::new(Memory::default())));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("examples/plugins/beside/mods/beside/main.luau");
+    let source = fs::read_to_string(source).unwrap();
+    write(&dir.path().join("user"), "mods/beside/main.luau", &source);
+    ws.reload();
+    publish(&mut ws, Some("beside"));
+    sized(&mut ws, 1200, 800);
+    show(&mut ws, 1);
+    show(&mut ws, 2);
+    let first = "shell/agent-chat#talk-1";
+    ws.send(
+        first,
+        first,
+        data(json!({ "msg": "draft", "value": "half a thought" })),
+    );
+    send(&mut ws, json!({ "pick_layout": "single" }));
+    assert_eq!(drawn(&ws), [2]);
+    send(&mut ws, json!({ "pick_layout": "beside" }));
+    assert_eq!(drawn(&ws), [1, 2]);
+    let state = ws.slot(first).unwrap().state().unwrap().unwrap();
+    assert_eq!(state.get("draft"), Some(&"half a thought".into()));
+}
+
+/// The plugin places numbers: no name, and nothing said, reaches it.
+#[test]
+fn a_layout_is_told_numbers_alone() {
+    let (_dir, ws) = with("stacked", 3);
+    let asked = state(&ws, "layout").and_then(|layout| layout.get("ask").cloned());
+    let asked = format!("{asked:?}");
+    assert!(asked.contains("chats"), "{asked}");
+    for word in ["Secret", "c1", "window-"] {
+        assert!(!asked.contains(word), "{word}: {asked}");
+    }
+}
+
+#[test]
+fn an_answer_that_leaves_no_room_for_the_current_chat_is_not_taken() {
+    let (_dir, mut ws) = with("stacked", 3);
+    let before = drawn(&ws);
+    for columns in [
+        json!([{ "chats": [3], "width": 100 }]),
+        json!([{ "chats": [1], "width": 900 }]),
+        json!([{ "chats": [3], "width": "wide" }, 7]),
+        json!("none"),
+        json!([{ "chats": [3], "width": 38, "strip": 38 }]),
+    ] {
+        let answer = json!({ "layout": "stacked", "columns": columns });
+        send(
+            &mut ws,
+            json!({ "topic": "simple/arranged", "value": answer }),
+        );
+        assert_eq!(drawn(&ws), before, "{columns}");
+    }
+    // One that names chats twice, or that are not there, shows each once.
+    let columns = json!([
+        { "chats": [2, 2, 40], "width": 400 }, { "chats": [3, 2], "width": 700 },
+    ]);
+    let answer = json!({ "layout": "stacked", "columns": columns });
+    send(
+        &mut ws,
+        json!({ "topic": "simple/arranged", "value": answer }),
+    );
+    assert_eq!((drawn(&ws), sheets(&ws)), (vec![2, 3], vec![2, 3]));
+}
+
+#[test]
+fn those_beside_the_current_one_are_seen_too() {
+    let (_dir, mut ws) = with("beside", 1);
+    ws.take_outbox();
+    show(&mut ws, 2);
+    sized(&mut ws, 1200, 801);
+    let last = ws.take_outbox().into_iter().rev();
+    let seen = last.filter_map(|(_, _, msg)| msg.get("viewing").is_some().then_some(msg));
+    let seen = seen.into_iter().next().expect("what the user sees");
+    assert_eq!(seen.get("viewing"), Some(&"c2".into()));
+    assert_eq!(seen.get("beside"), Some(&Data::List(vec!["c1".into()])));
+}
+
+#[test]
+fn an_agent_makes_one_the_user_s_only_by_asking() {
+    let (_dir, mut ws) = with("stacked", 1);
+    let ask = |ws: &mut Workspace, value| ws.agent_question(SHELL, "set_layout", Some(value));
+    let words = ask(&mut ws, "stacked").unwrap().0;
+    assert_eq!(
+        words,
+        "Show the chats you have open as “Stacked” everywhere?"
+    );
+    let words = ask(&mut ws, "single").unwrap().0;
+    assert_eq!(
+        words,
+        "Show the chats you have open as “One Chat” everywhere?"
+    );
+    let (to, msg) = ws
+        .agent_command(SHELL, "set_layout", Some("single"), true)
+        .unwrap();
+    ws.take_outbox();
+    ws.send(&to, &to, msg);
+    let sent = format!("{:?}", ws.take_outbox());
+    assert!(
+        sent.contains("interface") && sent.contains("layout"),
+        "{sent}"
+    );
+}
+
+/// A chat's agent writes its window: that is no plugin the user turned on.
+#[test]
+fn a_chat_s_window_is_no_layout() {
+    let (dir, mut ws) = bare(&[]);
+    let source = "return mod { region = 'layout', view = function() return ui.row {} end }";
+    write(&dir.path().join("user"), "mods/window-1/main.luau", source);
+    ws.reload();
+    publish(&mut ws, Some("window-1"));
+    assert_eq!(told(&ws), ("single".into(), "single".into()));
+}
+
+#[test]
+fn settings_offers_what_there_is() {
+    let (_dir, mut ws) = with("stacked", 1);
+    let page = format!("{:?}", ws.slot("settings-interface").unwrap().view());
+    for title in ["One Chat", "Stacked"] {
+        assert!(page.contains(title), "{title}: {page}");
+    }
+    ws.take_outbox();
+    let pick = data(json!({ "layout": "single" }));
+    ws.send("settings-interface", "settings-interface", pick);
+    assert!(format!("{:?}", ws.take_outbox()).contains("interface"));
+}
