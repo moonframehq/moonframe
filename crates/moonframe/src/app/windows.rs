@@ -152,12 +152,14 @@ impl MoonframeApp {
                 .map(|min| (min.0.min(size.0), min.1.min(size.1)));
         }
         // A corner is the app's own placing (`app:corner`), and a panel
-        // goes where the pointer is: neither is a mod's choice of screen.
-        if sizing.place.corner.is_none()
+        // goes where the pointer is: neither is a mod's choice of screen. One
+        // on the desktop has a corner too, of the screen the mod chooses.
+        if (sizing.place.corner.is_none() || sizing.place.desktop)
             && (sizing.place.display.is_some() || sizing.place.fullscreen)
             && !self.built_with(name, cfg!(feature = "displays"), "displays")
         {
             sizing.place = moonframe_core::WindowPlace {
+                corner: sizing.place.corner,
                 panel: sizing.place.panel,
                 desktop: sizing.place.desktop,
                 on_top: sizing.place.on_top,
@@ -196,6 +198,9 @@ impl MoonframeApp {
                         .filter(|pane| !pane.focus)
                         .and_then(|_| cx.active_window())
                         .filter(|active| active.window_id() != handle.window_id());
+                    // It opened as any window, though asked for on the
+                    // desktop now.
+                    sizing.place.desktop = false;
                     let barred = crate::mod_window::is_barred(&sizing, &app, cx);
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some((width, mut height)) = size {

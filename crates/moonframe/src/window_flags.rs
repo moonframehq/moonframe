@@ -22,13 +22,15 @@ pub(crate) struct OnDesktop {
 
 impl OnDesktop {
     /// Before the window first draws.
-    pub(crate) fn new(window: &Window) -> Self {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub(crate) fn new(window: &Window, cx: &App) -> Self {
         let id = window.window_handle().window_id();
         crate::render::solid::note(id);
         Self {
             id,
             #[cfg(target_os = "macos")]
-            through: macos::native(window).map(|native| through::Through::watch(native, id)),
+            through: macos::native(window)
+                .map(|native| through::Through::watch(native, window.window_handle(), cx)),
         }
     }
 
@@ -149,6 +151,8 @@ mod macos {
         native.setHasShadow(false);
         // A panel's default is to go with its app.
         native.setHidesOnDeactivate(false);
+        // Nor does the desktop go as the app is hidden (⌘H, Hide Others).
+        native.setCanHide(false);
         if let Some(panel) = native.downcast_ref::<NSPanel>() {
             // A click on it leaves the keyboard in the app in front.
             panel.setBecomesKeyOnlyIfNeeded(true);

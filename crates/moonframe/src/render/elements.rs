@@ -209,8 +209,8 @@ impl<'w> Draw<'w> for Stack {
         let element = super::anchor::wrap(element, anchoring, &handle, painter, place);
         // Inside what flies, so that its box is where it is on its way.
         let element = match &painter.solid {
-            Some(notes) if super::solid::has_surface(self, &look, theme) => notes.noting(element),
-            _ => element,
+            Some(notes) => notes.noting_stack(element, self, &look, place, cx),
+            None => element,
         };
         painter.flier = flier;
         super::fly::wrap(element, fly, &look.base, painter, place, cx)

@@ -5251,7 +5251,8 @@ export type EditMsg = {
 -- `desktop = true`, or the corner it opens at ("bottom-right" when true),
 -- makes it part of the desktop: under every window, on every Space, with no
 -- title bar, shadow or background, so that only what it draws is seen, and
--- clicks beside that reach the desktop (macOS).
+-- clicks beside that reach the desktop (macOS). Only as it opens: a window
+-- already open elsewhere is raised where it is.
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
 --

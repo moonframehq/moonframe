@@ -236,7 +236,7 @@ impl ModWindow {
                         panel,
                         keyed: window.is_window_active(),
                         dismissed: pane.is_none() && !desktop,
-                        on_desktop: desktop.then(|| Rc::new(OnDesktop::new(window))),
+                        on_desktop: desktop.then(|| Rc::new(OnDesktop::new(window, cx))),
                         material,
                         backdrop: (sizing.material).filter(|_| material && !desktop).and_then(
                             |material| {

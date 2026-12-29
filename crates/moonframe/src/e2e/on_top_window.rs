@@ -138,6 +138,7 @@ return mod {
 			ui.row { width = 100, height = 40, style = { background = "#ffffff" } },
 			ui.row { width = 100, height = 40 },
 			ui.row { width = 100, height = 40, msg = "open" },
+			ui.row { width = 100, height = 40, copy = "copied" },
 		}
 	end,
 }
@@ -146,6 +147,16 @@ return mod {
 /// Whether the meeting window drew something at each of `places`, once open
 /// with the view `source` and drawn as on the desktop.
 fn drawn_at(cx: &mut TestAppContext, source: &str, places: &[(f32, f32)]) -> Vec<bool> {
+    on_desktop(cx, source, places, |_, _| {})
+}
+
+/// The same, `then` told of the window while it is as on the desktop.
+fn on_desktop(
+    cx: &mut TestAppContext,
+    source: &str,
+    places: &[(f32, f32)],
+    then: impl FnOnce(&mut Window<'_>, gpui_kit::AnyWindowHandle),
+) -> Vec<bool> {
     let dir = folder(SHELL);
     let meeting = dir.path().join("mods/meeting");
     std::fs::create_dir_all(&meeting).unwrap();
@@ -182,6 +193,7 @@ fn drawn_at(cx: &mut TestAppContext, source: &str, places: &[(f32, f32)]) -> Vec
         })
         .unwrap();
     let drawn = at();
+    then(&mut window, handle.into());
     crate::render::solid::forget(id);
     assert!(!at().contains(&true));
     drawn
@@ -194,12 +206,14 @@ fn a_window_on_the_desktop_knows_where_it_draws(cx: &mut TestAppContext) {
         (50., 100.),
         (50., 60.),
         (200., 20.),
+        (50., 165.),
         (50., 200.),
     ];
     assert_eq!(
         drawn_at(cx, BUBBLES, &places),
-        // With a background, and to click; between, beside and under them.
-        [true, true, false, false, false]
+        // With a background, and to click; between and beside them; to copy;
+        // and under them.
+        [true, true, false, false, true, false]
     );
 }
 
@@ -271,4 +285,78 @@ fn a_window_on_the_desktop_stays_there_when_asked_for_plainly(cx: &mut TestAppCo
     let came = comes_forward();
     crate::render::solid::forget(id);
     assert!(!came, "one on the desktop");
+}
+
+#[gpui_kit::test]
+fn a_click_beside_a_window_on_the_desktop_is_outside_its_rows(cx: &mut TestAppContext) {
+    let source = r##"
+return mod {
+	window = { size = { width = 300, height = 300 }, titlebar = "hidden" },
+	init = function() return { clicks = 0 } end,
+	update = function(state, msg)
+		if msg == "outside" then return { clicks = state.clicks + 1 } end
+	end,
+	view = function(state)
+		return ui.column {
+			ui.row { width = 100, height = 40, outside = "outside",
+				ui.row { width = 40, height = 40, style = { background = "#ffffff" } } },
+			ui.text(`clicks {state.clicks}`),
+		}
+	end,
+}
+"##;
+    on_desktop(cx, source, &[], |window, handle| {
+        let mut click = |down: (f32, f32), up: (f32, f32)| {
+            let at = |(x, y): (f32, f32)| point(px(x), px(y));
+            let sends = crate::render::solid::outsides(handle.window_id(), at(down), at(up));
+            let heard = sends.len();
+            window
+                .cx
+                .cx
+                .update_window(handle, |_, window, cx| {
+                    for send in sends {
+                        send(window, cx);
+                    }
+                })
+                .unwrap();
+            heard
+        };
+        assert_eq!(click(BESIDE, BESIDE), 1);
+        // On what it draws, in its own empty part, and dragged out of it.
+        assert_eq!(click((20., 20.), (20., 20.)), 0);
+        assert_eq!(click((80., 20.), (80., 20.)), 0);
+        assert_eq!(click((80., 20.), BESIDE), 0);
+        window.settle();
+        let state = window.app.read_with(window.cx, |app, _| {
+            let slot = app.workspace.slot("meeting").unwrap();
+            slot.state().unwrap().unwrap()
+        });
+        assert_eq!(state.get("clicks"), Some(&moonframe_core::Data::Integer(1)));
+    });
+}
+
+#[cfg(not(feature = "displays"))]
+#[gpui_kit::test]
+fn a_window_on_the_desktop_of_another_screen_needs_the_displays_feature(cx: &mut TestAppContext) {
+    let dir = folder(&SHELL.replace(
+        r#"desktop = "bottom-left""#,
+        r#"desktop = "bottom-left", display = "external""#,
+    ));
+    let meeting = dir.path().join("mods/meeting");
+    std::fs::create_dir_all(&meeting).unwrap();
+    std::fs::write(meeting.join("main.luau"), MEETING).unwrap();
+    let mut window = open_in(cx, dir);
+    window.click("pin");
+    let error = window.app.read_with(window.cx, |app, _| {
+        app.workspace
+            .slot("meeting")
+            .and_then(|slot| slot.error())
+            .map(ToString::to_string)
+    });
+    assert!(
+        error
+            .as_ref()
+            .is_some_and(|error| error.contains("`displays` feature")),
+        "{error:?}"
+    );
 }
