@@ -79,9 +79,10 @@ return mod {
 	view = function(state, app)
 		local columns, done = {}, 0
 		for _, column in COLUMNS do
-			local cards = {}
+			local cards, ids = {}, {}
 			for _, task in TASKS do
 				if (state.at[task.id] or task.at) == column.id then
+					table.insert(ids, task.id)
 					table.insert(cards, board_card {
 						title = task.title, subtitle = task.subtitle, date = task.date, labels = task.labels,
 						owner = task.owner, owner_color = PEOPLE[task.owner],
@@ -95,7 +96,7 @@ return mod {
 			end
 			table.insert(columns, kanban_column {
 				title = column.title, color = column.color, count = #cards, width = 244,
-				accept = { into = column.id }, over = state.over == column.id,
+				accept = { into = column.id }, over = state.over == column.id, fly = ids,
 				table.unpack(cards),
 			})
 		end
