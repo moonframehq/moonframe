@@ -8972,6 +8972,7 @@ dependencies = [
  "moonframe-providers",
  "moonframe-runs",
  "moonframe-scheduler",
+ "moonframe-shared-page",
  "moonframe-shell",
  "moonframe-speech",
  "moonframe-store",
@@ -8981,6 +8982,7 @@ dependencies = [
  "moonframe-torrent",
  "moonframe-transcripts",
  "moonframe-usage",
+ "moonkit-page",
  "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -9161,6 +9163,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "chrono",
+ "chrono-tz",
  "iana-time-zone",
  "libc",
  "moonframe-chat-view",
@@ -9821,6 +9824,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-shared-page"
+version = "1.11.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "moonkit-page",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-web-kit",
+]
+
+[[package]]
 name = "moonframe-shell"
 version = "1.11.0"
 dependencies = [
@@ -9969,7 +9986,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=ec3f285689b378782916564878040d6d6fabc405#ec3f285689b378782916564878040d6d6fabc405"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -9978,9 +9995,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-page"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=ec3f285689b378782916564878040d6d6fabc405#ec3f285689b378782916564878040d6d6fabc405"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=ec3f285689b378782916564878040d6d6fabc405#ec3f285689b378782916564878040d6d6fabc405"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -9992,7 +10020,7 @@ dependencies = [
 [[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=e714124ee4219fd56588f8d3ff52392400dbe700#e714124ee4219fd56588f8d3ff52392400dbe700"
+source = "git+https://github.com/moonframehq/moonkit?rev=ec3f285689b378782916564878040d6d6fabc405#ec3f285689b378782916564878040d6d6fabc405"
 dependencies = [
  "serde",
 ]

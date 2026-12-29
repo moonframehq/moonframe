@@ -28,11 +28,15 @@ with a wake on success. For a reminder without an agent, choose **New**
 and leave the wake option off.
 
 Reviews expire in ten minutes. Only the guarded Schedules activity can
-enable or approve in Simple. A job expands to show its last twenty
-runs and delivery outcomes. **Run now**, **Pause**, **Resume** and
-**Delete** also go through review. **Run now** checks the same approved
-conversation settings as the recurring job. If the model or permission
-mode has changed, restore it or review an updated schedule before running.
+enable or approve in Simple. **Agenda** lists schedules by when they run next, and **Week** lays out the
+seven days from today, both in your own time zone. A job expands to show its
+plan, its last twenty runs and their outcomes. **Run now**, **Pause**,
+**Resume** and **Delete** there apply at once, as the click is your decision;
+**Delete** asks first. The same asked by an agent waits for your review.
+**Run now** checks the same approved conversation settings as the recurring
+job. If the model or permission mode has changed, restore it or review an
+updated schedule before running. **Resume** after such a change waits for
+your review.
 The inbox combines local notifications
 and passive chat results labeled with their destination. A new result
 while open requests a generic desktop notification without its contents.
@@ -62,7 +66,7 @@ command `scheduler_admin guards` returns the receiver handles with a saved
 hold or an authorized or started delivery. Once this check succeeds,
 unaffected conversations regain their normal settings.
 Check the conversation, then use
-**Review hold** to release future work. An ambiguous turn is never resent.
+**Go on…**, then **I looked at it, go on**, to release future work. An ambiguous turn is never resent.
 
 The native provider setting is `scheduler = "schedules"`. The directory
 beside the profile chat store (normally
