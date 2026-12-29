@@ -213,9 +213,7 @@ pub(crate) fn watch_edits(ui: &Ui, wake: Waker, single_mod: bool) -> Option<Watc
             let reload = if mixed {
                 Reload::Full
             } else if single_mod {
-                Reload::edit(&loader, path, || {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                })
+                Reload::edit(&loader, path, || replaced(path))
             } else {
                 loader.prepare(path).map_or(Reload::Full, Reload::Prepared)
             };
@@ -256,6 +254,18 @@ pub(crate) fn watch_edits(ui: &Ui, wake: Waker, single_mod: bool) -> Option<Watc
         modules,
         providers,
     })
+}
+
+/// Waits for a reviewed save to put its file back at `path`. How long the
+/// name stays absent is up to the machine: a busy one takes well over 20 ms.
+/// Gives up after half a second, when the file was deleted instead.
+fn replaced(path: &Path) {
+    for _ in 0..25 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if path.exists() {
+            return;
+        }
+    }
 }
 
 /// What a change at `path` touched.
