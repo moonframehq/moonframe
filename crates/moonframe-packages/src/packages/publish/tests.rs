@@ -2,7 +2,11 @@ use crate::packages::{
     git::git,
     install, link,
     publish::{Snapshot, checked_branch, previous, run},
-    tests::{WASM_CRATE, repo, run_git, write},
+    tests::{
+        repo, run_git,
+        wasm::{WASM_CRATE, WASM_LOCK, WASM_MANIFEST, WIT, wasm_source},
+        write,
+    },
     update,
 };
 
@@ -122,6 +126,29 @@ fn invalid_prebuilt_cannot_be_published_or_replace_a_working_install() {
         user.join("packages/local/hello/mods/hello/main.luau")
             .exists()
     );
+}
+
+#[test]
+fn publishing_respects_parent_and_private_exclusions_even_for_tracked_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = repo(temp.path(), "private", &[
+        ("plugin/main.luau", MAIN),
+        ("plugin/tests/tracked.luau", "private"),
+        ("plugin/tests/public.luau", "public"),
+    ]);
+    let plugin = parent.join("plugin");
+    write(&parent, ".gitignore", "/plugin/tests/tracked.luau\n");
+    write(&parent, ".git/info/exclude", "plugin/tests/token.txt\n");
+    write(&plugin, ".gitignore", "tests/local.txt\n");
+    write(&plugin, "tests/local.txt", "private");
+    write(&plugin, "tests/token.txt", "private");
+    let before = git(&parent, &["ls-files", "--stage"]).unwrap();
+    let snapshot = Snapshot::new(&plugin, "plugin").unwrap();
+    assert_eq!(
+        git(snapshot.temp.path(), &["ls-files"]).unwrap(),
+        "main.luau\ntests/public.luau"
+    );
+    assert_eq!(git(&parent, &["ls-files", "--stage"]).unwrap(), before);
 }
 
 #[test]
@@ -252,13 +279,10 @@ fn a_source_publication_includes_the_crate_and_lockfile() {
     write(folder, "providers/hello/provider.wasm", "\0asm");
     assert!(Snapshot::new(folder, "hello").is_err());
     std::fs::remove_file(folder.join("providers/hello/provider.wasm")).unwrap();
-    write(folder, "providers/hello/Cargo.toml", WASM_CRATE);
-    write(folder, "providers/hello/src/lib.rs", "");
-    write(
-        folder,
-        "providers/hello/Cargo.lock",
-        "version = 4\n[[package]]\nname = 'test-provider'\nversion = '0.1.0'\n",
-    );
+    write(folder, "providers/hello/Cargo.toml", WASM_MANIFEST);
+    write(folder, "providers/hello/Cargo.lock", WASM_LOCK);
+    write(folder, "providers/hello/provider.wit", WIT);
+    write(folder, "providers/hello/src/lib.rs", &wasm_source());
     let published = Snapshot::new(folder, "hello").unwrap();
     let files = git(published.temp.path(), &["ls-files"]).unwrap();
     assert!(files.contains("providers/hello/Cargo.lock"));
@@ -273,6 +297,75 @@ fn a_source_publication_includes_the_crate_and_lockfile() {
         .push(url, "main", "local/hello", None, "123+alice")
         .unwrap();
     install(&user.path().join("profile"), url, &|_| Ok(())).unwrap();
+}
+
+#[cfg(feature = "wasm")]
+#[test]
+fn failed_validation_and_checkout_preserve_both_approval_files() {
+    use {
+        crate::packages::{Contents, approve},
+        std::fs,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let folder = repo(temp.path(), "hello", &[
+        ("mods/hello/main.luau", MAIN),
+        ("components/dialog.luau", "return {}"),
+        (
+            MANIFEST,
+            "kind = 'wasm'\ncapabilities = ['http']\n[http]\nhosts = ['old.example.com']",
+        ),
+    ]);
+    fs::write(folder.join(BYTECODE), GUEST).unwrap();
+    run_git(&folder, &["add", "--force", BYTECODE]);
+    run_git(&folder, &["commit", "-m", "Initial guest"]);
+    let user = temp.path().join("reader");
+    let allow = |contents: &Contents| approve(contents, &["drawn/dialog".into()], true, &user);
+    install(&user, folder.to_str().unwrap(), &allow).unwrap();
+    let permissions =
+        || ["capabilities.toml", "replaces.toml"].map(|file| fs::read(user.join(file)).unwrap());
+    let before = permissions();
+    let installed = user.join("packages/local/hello");
+    let change = || {
+        update(&user, Some("hello"), &[], &allow)
+            .unwrap()
+            .remove(0)
+            .1
+    };
+    write(
+        &folder,
+        MANIFEST,
+        "kind = 'wasm'\ncapabilities = ['http']\n[http]\nhosts = ['new.example.com']",
+    );
+    fs::remove_file(folder.join("components/dialog.luau")).unwrap();
+    fs::write(folder.join(BYTECODE), b"\0asm\x0d\0\x01\0").unwrap();
+    run_git(&folder, &[
+        "commit",
+        "-am",
+        "Invalid provider with new reach",
+    ]);
+    assert!(change().unwrap_err().contains(BYTECODE));
+    assert_eq!(permissions(), before);
+    fs::write(folder.join(BYTECODE), GUEST).unwrap();
+    run_git(&folder, &["commit", "-am", "Valid provider"]);
+    // A real local edit makes Git reject the final checkout after approval.
+    write(
+        &installed,
+        "components/dialog.luau",
+        "return { local_edit = true }",
+    );
+    assert!(change().unwrap_err().contains("cannot check out"));
+    assert_eq!(permissions(), before);
+    write(&installed, "components/dialog.luau", "return {}");
+    change().unwrap();
+    let after = permissions();
+    assert_ne!(after[0], before[0]);
+    assert_ne!(after[1], before[1]);
+    assert!(
+        String::from_utf8(after[0].clone())
+            .unwrap()
+            .contains("new.example.com")
+    );
 }
 
 #[cfg(feature = "wasm")]
@@ -302,8 +395,18 @@ fn wasm_builds_only_after_approval_and_a_bad_update_never_goes_live() {
     let error = install(true).unwrap_err();
     assert!(error.contains("broken guest"), "{error}");
     assert!(!installed.exists());
+    assert!(!user.join("capabilities.toml").exists());
     write(&folder, source, "");
     run_git(&folder, &["commit", "-am", "Buildable"]);
+    let problem = install(true).unwrap_err();
+    assert!(problem.contains("Invalid Wasm provider"), "{problem}");
+    assert!(!installed.exists());
+    write(&folder, source, &wasm_source());
+    write(&folder, "providers/hello/Cargo.toml", WASM_MANIFEST);
+    write(&folder, "providers/hello/Cargo.lock", WASM_LOCK);
+    write(&folder, "providers/hello/provider.wit", WIT);
+    run_git(&folder, &["add", "providers"]);
+    run_git(&folder, &["commit", "-m", "Working provider"]);
     install(true).unwrap();
     assert!(!installed.join("providers/hello/provider.wasm").exists());
     assert!(!installed.join("providers/hello/target").exists());
@@ -313,5 +416,12 @@ fn wasm_builds_only_after_approval_and_a_bad_update_never_goes_live() {
     assert!(error.contains("broken guest"), "{error}");
     let results = update(&user, Some("hello"), &[], &|_| Ok(())).unwrap();
     assert!(results[0].1.as_ref().unwrap_err().contains("broken guest"));
-    assert_eq!(std::fs::read_to_string(installed.join(source)).unwrap(), "");
+    write(&folder, source, "");
+    run_git(&folder, &["commit", "-am", "Missing exports"]);
+    let error = update_address(&user, &[], "local/hello", &|_| true).unwrap_err();
+    assert!(error.contains("Invalid Wasm provider"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(installed.join(source)).unwrap(),
+        wasm_source()
+    );
 }

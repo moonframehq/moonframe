@@ -122,6 +122,7 @@ type State = {
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
+	opening: { id: string, chat: string, window: number }?,
 	-- The window reopens as it was. Not set by a version that didn't.
 	reopens: boolean,
 	-- Why the chat provider would not mark one more favorite, until the user
@@ -270,6 +271,7 @@ end
 
 -- Leaves what shows for an empty new chat, which starts from nothing yet.
 local function fresh(state: State)
+	state.opening = nil
 	state.home, state.plain = nil, nil
 	state.app = nil
 	state.current = nil
@@ -308,7 +310,7 @@ end
 -- one's list, and asks for all of it: its view may be one already there, which
 -- another chat was in, and that asks only as it starts. `room_check` answers
 -- where there is no room for its window.
-local function open(state: State, chat: any, wake: boolean): { any }
+local function open(state: State, chat: any, wake: boolean, loaded: boolean?): { any }
 	for _, kept in state.chats do
 		if kept.chat == chat.chat then
 			chat = kept
@@ -325,12 +327,13 @@ local function open(state: State, chat: any, wake: boolean): { any }
 	state.history = false
 	-- It shows in the room Earlier Chats made, or makes some.
 	state.roomy = true
-	return {
+	local sends: { any } = {
 		{ to = "provider:chat", msg = { focus = chat.chat } },
-		loading(state, chat.chat, wake),
 		{ to = "app:grow", msg = CHAT },
 		{ to = "room-check#room", msg = "open" },
 	}
+	if not loaded then table.insert(sends, 2, loading(state, chat.chat, wake)) end
+	return sends
 end
 
 -- Shows a `copy` someone sent or an `example`, which reads it.
@@ -548,6 +551,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.reply == "favorites" then
 		state.favorites = if msg.ok then msg.rows or {} else state.favorites
 		return state, nil
+	elseif type(msg.reply) == "string" and string.match(msg.reply, "^open%-link:") then
+		return state, navigating.loaded(state, msg, open)
 	elseif type(msg.reply) == "string" and string.match(msg.reply, "^open%-past:") then
 		-- One for a chat the user has left since says nothing of this one.
 		if state.loading and msg.reply == `open-past:{state.loading}` then
@@ -683,6 +688,13 @@ local function step(state: State, msg: any): (State?, { any }?)
 			chat.room = (chat.room or 0) + 1
 		end
 		return state, nil
+	elseif type(msg.deleted_chats) == "table" then
+		local sends = {}
+		for _, id in msg.deleted_chats do
+			if state.opening and state.opening.chat == id then state.opening = nil end
+			table.insert(sends, { to = "topic:shell/closed-chat", msg = id })
+		end
+		return state, sends
 	elseif msg.action == "keep_chat" then
 		-- What a plugin asked to keep was deleted while it was off.
 		return state, if msg.gone then { { to = "topic:shell/closed-chat", msg = msg.chat } } else nil
@@ -778,7 +790,7 @@ return mod<<State>> {
 		state.usual = state.usual or {}
 		state.favorites = state.favorites or {}
 		state.begin = nil
-		state.loading = nil
+		state.loading, state.opening = nil, nil
 		state.active = true
 		state.viewing, state.behind = nil, nil
 		state.alone = state.alone == true

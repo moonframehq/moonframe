@@ -14,7 +14,9 @@ calling chat's current agent, so an alert from Codex still says Codex after
 you switch that chat to Claude Code. An unidentified sender shows as **Agent**.
 Older alerts keep the details they had when saved. Plugin events and alerts
 without a known chat have no link. Deleting a chat leaves its alerts in the
-inbox and removes their links.
+inbox and removes their links, including when history retention deletes old
+chats. If a chat fails to open, the alert stays unread and you stay in your
+current chat.
 
 The plugin starts on. You can unpin it in the header menu or turn it off in
 **Plugins…**. New local chats get one tool, `notify`, with `title` and `body`.

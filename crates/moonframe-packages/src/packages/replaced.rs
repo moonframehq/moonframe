@@ -26,15 +26,15 @@ use {
 pub const REPLACES_FILE: &str = "replaces.toml";
 
 /// Component names, and mods as `mods/<name>`, by where the package is ([`moonframe_providers::place`]).
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Answers {
+pub(super) struct Answers {
     #[serde(default)]
     replaces: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Answers {
-    fn read(user: &Path) -> Result<Self, String> {
+    pub(super) fn read(user: &Path) -> Result<Self, String> {
         let path = user.join(REPLACES_FILE);
         match fs::read_to_string(&path) {
             Ok(text) => {
@@ -45,7 +45,7 @@ impl Answers {
         }
     }
 
-    fn write(&self, user: &Path) -> Result<(), String> {
+    pub(super) fn write(&self, user: &Path) -> Result<(), String> {
         let path = user.join(REPLACES_FILE);
         let failed = |error: std::io::Error| format!("{}: {error}", path.display());
         let text = toml::to_string(self).map_err(|error| error.to_string())?;
@@ -84,6 +84,7 @@ fn replacing(part: &Contents, writers: &[String]) -> BTreeSet<String> {
 /// Keeps that the user agreed to all `contents` replaces, and to no more.
 pub(super) fn keep(contents: &Contents, user: &Path, writers: &[String]) -> Result<(), String> {
     let mut answers = Answers::read(user)?;
+    let before = answers.clone();
     let mut changed = false;
     for (_, part) in contents.parts() {
         let place = moonframe_providers::place(user, &part.at);
@@ -96,6 +97,12 @@ pub(super) fn keep(contents: &Contents, user: &Path, writers: &[String]) -> Resu
         changed |= before.as_ref() != answers.replaces.get(&place);
     }
     if changed {
+        if let Some(pending) = &contents.pending {
+            return pending
+                .replacements
+                .set(crate::packages::consent::Change::new(user, before, answers))
+                .map_err(|_| "already approved replacements".into());
+        }
         answers.write(user)?;
     }
     Ok(())

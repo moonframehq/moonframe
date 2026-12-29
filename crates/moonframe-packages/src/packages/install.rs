@@ -79,12 +79,20 @@ pub(super) fn put(
         let mut contents = Contents::read(&incoming, name)?;
         contents.asking = super::contents::Asking::Fresh;
         contents.placed(&target);
-        approve(&contents)?;
+        let pending = contents.prepare(approve)?;
         contents.build_providers(&incoming)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
         }
-        fs::rename(&incoming, &target).map_err(|error| format!("{}: {error}", target.display()))?;
+        pending.apply(|| {
+            fs::rename(&incoming, &target)
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+            list.package.insert(id.to_owned(), entry.clone());
+            list.write(user).inspect_err(|_| {
+                // Unlisted, the folder would only block the next install.
+                let _ = fs::remove_dir_all(&target);
+            })
+        })?;
         Ok(contents)
     })();
     let contents = match installed {
@@ -94,12 +102,6 @@ pub(super) fn put(
             return Err(problem);
         },
     };
-    list.package.insert(id.to_owned(), entry.clone());
-    // Unlisted, the folder would only block the next install.
-    if let Err(problem) = list.write(user) {
-        let _ = fs::remove_dir_all(&target);
-        return Err(problem);
-    }
     Ok(contents)
 }
 
@@ -299,16 +301,18 @@ fn update_one(
                 _ => Ok(contents),
             }
         })
-        .and_then(|contents| {
-            approve(&contents)?;
-            contents.build_providers(&incoming)
+        .and_then(|mut contents| {
+            let pending = contents.prepare(approve)?;
+            contents.build_providers(&incoming)?;
+            Ok(pending)
         });
     let _ = git(folder, &["worktree", "remove", "--force", &shown]);
     let _ = fs::remove_dir_all(&incoming);
     let _ = git(folder, &["worktree", "prune"]);
-    approved?;
-    git(folder, &["checkout", "--quiet", "--detach", &after])
-        .map_err(|problem| format!("cannot check out {}: {problem}", short(&after)))?;
+    approved?.apply(|| {
+        git(folder, &["checkout", "--quiet", "--detach", &after])
+            .map_err(|problem| format!("cannot check out {}: {problem}", short(&after)))
+    })?;
     Ok(Updated::Moved {
         from: short(&before),
         to: short(&after),

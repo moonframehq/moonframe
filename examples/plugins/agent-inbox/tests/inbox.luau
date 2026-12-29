@@ -22,14 +22,47 @@ return {
 			if number > 1 then app.send(header, { open = NAME }) end
 			app.send(NAME, { open = if number == 2 then 2 else 1 })
 			local sent = app.sent("chat")
-			test.equal(sent[1].focus, id)
-			test.equal(sent[2].open_past, id)
-			test.equal(sent[2].wake, false)
+			test.equal(sent[1].open_past, id)
+			test.equal(sent[1].wake, false)
+			if number == 1 then test.equal(app.state(NAME).alerts[2].read, false) end
+			app.answer("chat", { reply = sent[1].id, ok = true, chat = id }, "shell")
+			test.equal(app.sent("chat")[1].focus, id)
 			test.equal(app.state(NAME).open, false)
 			test.equal(app.state(NAME).alerts[2].read, true)
 		end
 		test.equal(app.state("shell").chats[1].window, 2)
 		test.equal(app.state("shell").chats[2].window, 12)
+	end,
+	["retention unlinks every deleted chat and cancels a pending open"] = function(test: PluginTest)
+		local app = test.open "simple"
+		for i, id in { "old", "older", "kept" } do
+			app.send(NAME, { tool = "notify", call = id, origin = { chat = id, window = i }, args = { title = id, body = "Ready" } })
+		end
+		app.sent("chat")
+		app.send(NAME, { open = 1 })
+		local pending = app.sent("chat")[1]
+		app.answer("chat", { deleted_chats = { "old", "older" } }, "shell")
+		app.answer("chat", { reply = pending.id, ok = true, chat = "old" }, "shell")
+		local alerts = app.state(NAME).alerts
+		test.equal(alerts[1].origin.chat, "kept")
+		test.equal(alerts[2].origin, nil)
+		test.equal(alerts[3].origin, nil)
+		test.equal(alerts[3].read, false)
+		test.equal(#app.sent("chat"), 0)
+	end,
+	["an unavailable chat leaves its alert unread and keeps the current chat"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.send(NAME, { tool = "notify", call = "a", origin = { chat = "old", window = 3 }, args = { title = "Build", body = "Done" } })
+		app.sent("chat")
+		local current = app.state("shell").current
+		for _, gone in { false, true } do
+			app.send(NAME, { open = 1 })
+			local pending = app.sent("chat")[1]
+			app.answer("chat", { reply = pending.id, ok = false, gone = gone, chat = "old", error = "Unavailable" }, "shell")
+			test.equal(app.state("shell").current, current)
+			test.equal(app.state(NAME).alerts[1].read, false)
+			test.equal(app.state(NAME).alerts[1].origin == nil, gone)
+		end
 	end,
 	["deleted chats, unknown senders and plugin posts have no destination"] = function(test: PluginTest)
 		local app = test.open "simple"

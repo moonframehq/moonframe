@@ -131,8 +131,9 @@ Build it as the app does, and run its tests:
 
 ```sh
 rustup target add wasm32-wasip2
-cargo build --release --target wasm32-wasip2 --manifest-path providers/next-train/Cargo.toml
-cargo test --manifest-path providers/next-train/Cargo.toml
+out=$(mktemp -d)
+cargo build --release --target wasm32-wasip2 --manifest-path providers/next-train/Cargo.toml --target-dir "$out"
+cargo test --manifest-path providers/next-train/Cargo.toml --target-dir "$out"
 ```
 
 Then link the plugin. The app builds it from source when needed and
@@ -147,8 +148,9 @@ source too, put `Cargo.toml`, `Cargo.lock` and `src/` together in a
 
 ```sh
 cd providers/next-train
-cargo build --locked --release --target wasm32-wasip2 --manifest-path source/Cargo.toml --target-dir target
-cp target/wasm32-wasip2/release/next_train.wasm provider.wasm
+out=$(mktemp -d)
+cargo build --locked --release --target wasm32-wasip2 --manifest-path source/Cargo.toml --target-dir "$out"
+cp "$out/wasm32-wasip2/release/next_train.wasm" provider.wasm
 ```
 
 Use the crate's library name for the build output. Keep `target/` outside

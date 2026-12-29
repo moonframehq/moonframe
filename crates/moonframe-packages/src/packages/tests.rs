@@ -6,7 +6,7 @@ use {
 
 const SHELL: &str = r#"return mod { view = function() return ui.region "right" end }"#;
 
-pub(super) const WASM_CRATE: &str = "[package]\nname = 'test-provider'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['cdylib']\n[workspace]\n";
+pub(super) mod wasm;
 
 fn yes(_: &Contents) -> Result<(), String> {
     Ok(())
@@ -348,81 +348,6 @@ fn a_broken_list_loads_no_packages() {
     write(dir.path(), FILE, "package = 3");
     assert!(enabled_layers(dir.path(), false).0.is_empty());
     assert!(installed(dir.path()).is_err());
-}
-
-#[test]
-fn a_package_rejects_malformed_wasm_and_native_binaries() {
-    let dir = tempfile::tempdir().unwrap();
-    let user = dir.path().join("user");
-    let provider = "kind = \"wasm\"\n";
-    let remote = repo(dir.path(), "meter", &[
-        ("mods/meter/main.luau", &counter("load")),
-        ("providers/load/provider.toml", provider),
-        ("providers/load/provider.wasm", "\0asm"),
-    ]);
-    let problem = install(&user, remote.to_str().unwrap(), &yes).unwrap_err();
-    assert!(
-        problem.contains("providers/load/provider.wasm"),
-        "{problem}"
-    );
-
-    // Nor an executable a process could run, under any name.
-    fs::remove_file(remote.join("providers/load/provider.wasm")).unwrap();
-    commit(
-        &remote,
-        &[
-            (
-                "providers/load/provider.toml",
-                "kind = \"process\"\ncommand = [\"./tool\"]\n",
-            ),
-            ("providers/load/tool", "\u{7f}ELF\0\0\0"),
-        ],
-        "Tool",
-    );
-    let problem = install(&user, remote.to_str().unwrap(), &yes).unwrap_err();
-    assert!(problem.contains("providers/load/tool"), "{problem}");
-    assert!(!user.join("packages/local/meter").exists());
-
-    // Nor one named like an image.
-    fs::rename(remote.join("providers/load/tool"), remote.join("icon.png")).unwrap();
-    commit(&remote, &[], "Disguised");
-    let problem = install(&user, remote.to_str().unwrap(), &yes).unwrap_err();
-    assert!(problem.contains("icon.png"), "{problem}");
-
-    // Source, and images, are fine; a wasm crate is built, as the user.
-    fs::write(remote.join("icon.png"), b"\x89PNG\r\n\x1a\n\0\0").unwrap();
-    commit(
-        &remote,
-        &[
-            ("providers/load/provider.toml", provider),
-            ("providers/load/Cargo.toml", WASM_CRATE),
-            ("providers/load/src/lib.rs", "// a provider\n"),
-        ],
-        "Source",
-    );
-    let (_, contents) = install(&user, remote.to_str().unwrap(), &yes).unwrap();
-    let trusted: Vec<String> = contents
-        .trusted()
-        .map(|(name, how)| format!("{name}: {how}"))
-        .collect();
-    assert_eq!(trusted, ["load: built with Cargo, with your access"]);
-
-    // An update that adds a binary is refused, and the package stays put.
-    commit(
-        &remote,
-        &[("providers/load/provider.wasm", "\0asm")],
-        "Prebuilt",
-    );
-    let updated = update(&user, None, &[], &yes).unwrap();
-    assert!(
-        matches!(&updated[0].1, Err(problem) if problem.contains("provider.wasm")),
-        "{updated:?}"
-    );
-    assert!(
-        !user
-            .join("packages/local/meter/providers/load/provider.wasm")
-            .exists()
-    );
 }
 
 #[test]

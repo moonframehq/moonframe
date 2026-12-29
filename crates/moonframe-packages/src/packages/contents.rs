@@ -14,6 +14,8 @@ use {
 /// What a package holds.
 #[derive(Debug, Default, PartialEq)]
 pub struct Contents {
+    /// Only set while approving a download. A failed build discards it.
+    pub(super) pending: Option<Box<crate::packages::consent::Pending>>,
     /// An app's `[app]`: it brings a shell, and runs in a profile.
     pub app: Option<App>,
     pub(super) mods: Vec<String>,
@@ -326,14 +328,20 @@ impl Contents {
                         let dir = root.join(&provider);
                         let destination = part.at.join(&provider);
                         let cache = crate::paths::builds();
-                        moonframe_providers::build_wasm(&dir, &destination, &cache).map_err(
-                            |error| {
+                        let artifact = moonframe_providers::build_wasm(&dir, &destination, &cache)
+                            .map_err(|error| {
                                 format!(
                                     "Cannot build {} for wasm32-wasip2: {error}",
                                     printable(name)
                                 )
-                            },
-                        )?;
+                            })?;
+                        moonframe_providers::validate_wasm(&artifact).map_err(|error| {
+                            format!(
+                                "Invalid Wasm provider {}: {}",
+                                printable(name),
+                                printable(&error)
+                            )
+                        })?;
                     },
                     _ => {},
                 }

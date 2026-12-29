@@ -14,6 +14,7 @@ local function hear(state: any, ask: any, shell: { fresh: any, size: any, tree: 
 		return nil
 	end
 	state.heard = ask.n
+	state.opening = nil
 	if ask.new or type(ask.worktree) == "string" then
 		return shell.tree(state, ask, { fresh = shell.fresh, size = shell.size })
 	elseif ask.home then
@@ -21,9 +22,31 @@ local function hear(state: any, ask: any, shell: { fresh: any, size: any, tree: 
 	elseif ask.earlier then
 		return shell.history(state)
 	elseif type(ask.chat) == "string" and type(ask.window) == "number" then
+		-- A saved link can outlive the chat. Load it before changing focus.
+		if ask.confirm == true then
+			local reply = `open-link:{ask.n}:{ask.chat}`
+			state.opening = { id = reply, chat = ask.chat, window = ask.window }
+			return { { to = "provider:chat", msg = { open_past = ask.chat, wake = false, id = reply } } }
+		end
 		return shell.open(state, { window = ask.window, chat = ask.chat, title = if type(ask.title) == "string" then ask.title else nil }, false)
 	end
 	return nil
+end
+
+local function loaded(state: any, msg: any, open: any): { any }?
+	local link = state.opening
+	if not link or link.id ~= msg.reply then return nil end
+	state.opening = nil
+	if msg.gone then
+		return { { to = "topic:shell/closed-chat", msg = link.chat } }
+	end
+	if not msg.ok or msg.chat ~= link.chat then
+		state.refused = msg.error
+		return nil
+	end
+	local sends = open(state, link, false, true)
+	table.insert(sends, { to = "topic:shell/opened-chat", msg = { n = state.heard, chat = link.chat } })
+	return sends
 end
 
 -- What it needs to know of the shell: the chat shown, the worktree a new one
@@ -40,7 +63,7 @@ local function told(state: any): any
 	return { to = "topic:simple/chats", msg = { current = showing, folder = state.folder and state.folder.path, titles = titles, heard = state.heard } }
 end
 
-local all = { hear = hear, told = told }
+local all = { hear = hear, told = told, loaded = loaded }
 
 return component {
 	title = "Navigation Asks",

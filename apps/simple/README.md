@@ -675,6 +675,11 @@ new worktree's branch. While a new chat has a folder, `simple/chats` says which 
 `folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
 or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
 
+For a link that may outlive its chat, include `confirm = true` with the
+`simple/open` request. Simple loads the chat before switching to it and
+confirms success on `shell/opened-chat` with the matching `{ n, chat }`.
+If the chat is gone, the shell sends its id on `shell/closed-chat` instead.
+
 ### A navigation
 
 A mod with `region = "navigation"` is one more choice in **Settings,

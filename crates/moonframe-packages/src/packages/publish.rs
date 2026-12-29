@@ -124,20 +124,21 @@ impl Snapshot {
             }
         }
         git(dir, &["init", "--quiet", "--template="])?;
-        // A fresh index makes .gitignore work even for a plain folder. It
-        // also leaves out ignored files tracked in an author's private repo.
         let folder = folder
             .canonicalize()
             .map_err(|e| format!("{}: {e}", folder.display()))?;
-        let work = format!("--work-tree={}", folder.display());
-        let files = git(dir, &[
-            "--git-dir=.git",
-            &work,
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ])?;
+        // Keep the author's work tree so Git applies parent .gitignore
+        // files and info/exclude, but treat even tracked files as untracked.
+        let list = ["ls-files", "--others", "--exclude-standard", "-z"];
+        let files = if folder
+            .ancestors()
+            .any(|parent| parent.join(".git").exists())
+        {
+            let index = dir.join(".git/author-index");
+            git_with(&folder, &[("GIT_INDEX_FILE", index.as_os_str())], &list)?
+        } else {
+            git_with(dir, &[("GIT_WORK_TREE", folder.as_os_str())], &list)?
+        };
         for file in files
             .split_terminator('\0')
             .filter(|file| publishable(file))

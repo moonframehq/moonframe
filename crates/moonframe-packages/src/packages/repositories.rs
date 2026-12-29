@@ -656,30 +656,32 @@ fn update_one(
         if contents.app.is_some() {
             return Err("it is now a whole app, not a plugin".to_owned());
         }
-        approve(&contents)?;
+        let pending = contents.prepare(approve)?;
         contents.build_providers(&incoming)?;
         let had = folder.is_dir();
         if had {
             // Again, as the answer may have taken a while.
             untouched()?;
         }
-        if had {
-            fs::rename(folder, &outgoing).map_err(failed)?;
-        }
-        fs::rename(&incoming, folder).map_err(|error| {
+        pending.apply(|| {
             if had {
-                let _ = fs::rename(&outgoing, folder);
+                fs::rename(folder, &outgoing).map_err(failed)?;
             }
-            failed(error)
-        })?;
-        // Without it, the next update would take the new files for edits.
-        if let Err(problem) = installed(own, id, version.clone()) {
-            if fs::rename(folder, &incoming).is_ok() && had {
-                let _ = fs::rename(&outgoing, folder);
+            fs::rename(&incoming, folder).map_err(|error| {
+                if had {
+                    let _ = fs::rename(&outgoing, folder);
+                }
+                failed(error)
+            })?;
+            // Without it, the next update would take the new files for edits.
+            if let Err(problem) = installed(own, id, version.clone()) {
+                if fs::rename(folder, &incoming).is_ok() && had {
+                    let _ = fs::rename(&outgoing, folder);
+                }
+                return Err(problem);
             }
-            return Err(problem);
-        }
-        Ok(version)
+            Ok(version)
+        })
     })();
     let _ = fs::remove_dir_all(&incoming);
     let now = swapped?;

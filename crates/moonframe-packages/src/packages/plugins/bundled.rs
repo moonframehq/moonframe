@@ -316,18 +316,19 @@ pub(in super::super) fn refresh(
         if contents.app.is_some() {
             return Err(format!("{name} is now an app, not a plugin"));
         }
-        approve(&contents)?;
-        let had = folder.is_dir();
-        if had {
-            fs::rename(folder, &outgoing).map_err(failed)?;
-        }
-        fs::rename(&incoming, folder).map_err(|error| {
+        contents.prepare(approve)?.apply(|| {
+            let had = folder.is_dir();
             if had {
-                let _ = fs::rename(&outgoing, folder);
+                fs::rename(folder, &outgoing).map_err(failed)?;
             }
-            failed(error)
-        })?;
-        Ok(true)
+            fs::rename(&incoming, folder).map_err(|error| {
+                if had {
+                    let _ = fs::rename(&outgoing, folder);
+                }
+                failed(error)
+            })?;
+            Ok(true)
+        })
     })();
     let _ = fs::remove_dir_all(&incoming);
     if done.is_ok() {

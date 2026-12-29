@@ -1,7 +1,7 @@
 local LIMIT = 50
 type Origin = { chat: string, window: number }
 type Alert = { number: number, title: string, body: string, plugin: boolean, agent: string?, at: number?, origin: Origin?, read: boolean }
-type State = { alerts: { Alert }, recent: { string }, serial: number, open: boolean, heard: number?, closed: number? }
+type State = { alerts: { Alert }, recent: { string }, serial: number, open: boolean, heard: number?, closed: number?, pending: { n: number, number: number, chat: string }? }
 
 local function unread(state: State): number
 	local count = 0
@@ -89,7 +89,7 @@ return mod<<State>> {
 	title = "Agent Inbox",
 	tab = { title = "Agent Inbox", icon = "inbox", props = { width = 380 } },
 	guarded = true,
-	subscribe = { "simple/header-open", "simple/inbox", "simple/chats", "shell/closed-chat" },
+	subscribe = { "simple/header-open", "simple/inbox", "simple/chats", "shell/opened-chat", "shell/closed-chat" },
 	styles = {
 		[".inbox-alert:unread"] = { background = "card" },
 		[".inbox-link:unread"] = { background = "card" },
@@ -108,6 +108,7 @@ return mod<<State>> {
 	init = function(previous: State?)
 		local state: State = previous or { alerts = {}, recent = {}, serial = 0, open = false }
 		state.open = false
+		state.pending = nil
 		-- The header replays the saved status topic on launch.
 		return state
 	end,
@@ -127,8 +128,21 @@ return mod<<State>> {
 			if type(msg.value) == "table" and type(msg.value.heard) == "number" then state.heard = msg.value.heard end
 			return state
 		elseif msg.topic == "shell/closed-chat" then
+			if state.pending and state.pending.chat == msg.value then state.pending = nil end
 			for _, alert in state.alerts do
 				if alert.origin and alert.origin.chat == msg.value then alert.origin = nil end
+			end
+			return state
+		elseif msg.topic == "shell/opened-chat" then
+			local pending, reply = state.pending, msg.value
+			if not pending or type(reply) ~= "table" or reply.n ~= pending.n or reply.chat ~= pending.chat then return state end
+			state.pending = nil
+			for _, alert in state.alerts do
+				if alert.number == pending.number and alert.origin then
+					alert.read = true
+					state.closed = (state.closed or 0) + 1
+					return state, { status(state) }
+				end
 			end
 			return state
 		elseif msg.topic == "simple/inbox" then
@@ -152,10 +166,9 @@ return mod<<State>> {
 			for _, alert in state.alerts do
 				local origin = alert.origin
 				if alert.number == msg.open and origin then
-					alert.read = true
-					state.closed = (state.closed or 0) + 1
-					local ask = { n = (state.heard or 0) + 1, chat = origin.chat, window = origin.window }
-					return state, { status(state), { to = "topic:simple/open", msg = ask } }
+					local ask = { n = (state.heard or 0) + 1, chat = origin.chat, window = origin.window, confirm = true }
+					state.pending = { number = alert.number, n = ask.n, chat = origin.chat }
+					return state, { { to = "topic:simple/open", msg = ask } }
 				end
 			end
 			return state
