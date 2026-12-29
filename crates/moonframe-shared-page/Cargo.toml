@@ -23,7 +23,7 @@ moonkit-page.workspace = true
 block2.workspace    = true
 dispatch2.workspace = true
 objc2.workspace     = true
-objc2-app-kit       = { features = ["NSBitmapImageRep", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics"], workspace = true }
+objc2-app-kit       = { features = ["NSBitmapImageRep", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics"], workspace = true }
 objc2-core-graphics = { features = ["CGImage"], workspace = true }
 objc2-foundation    = { features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSString", "NSValue"], workspace = true }
 objc2-web-kit       = { features = ["WKContentWorld", "WKError", "WKFrameInfo", "WKSnapshotConfiguration", "block2", "objc2-core-foundation"], workspace = true }

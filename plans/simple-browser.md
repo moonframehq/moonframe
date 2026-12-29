@@ -113,6 +113,10 @@ so and offers XWayland, as Sheprd does.
 
 ## What the plugin needs from the host
 
+0. **Before the tools**: Moonkit's one-time actions, so a click that ran late is
+   never made twice, and two `profile`s open at once tried on Windows. Uninstalling
+   a plugin should offer to delete what its profiles keep, and a mod should have a
+   limit on how many it makes; `forget-sign-ins` clears them all today.
 1. **`ui.browser { agent = true }`**: a page with its own profile that a mod may
    drive with messages (`page:read`, `page:click`, ...), under a new permission,
    `pages.control`. Without it, any plugin could read a page you are signed in to.

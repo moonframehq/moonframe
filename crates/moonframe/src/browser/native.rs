@@ -71,12 +71,14 @@ mod platform {
     }
 
     /// The builder for a page going to `url`, reporting to `outbox`; `local`
-    /// says whether the page shows a file.
+    /// says whether the page shows a file, and `left` hears it show another
+    /// document.
     fn builder(
         url: String,
         outbox: Outbox,
         local: Arc<AtomicBool>,
         popups: super::super::popups::Popups,
+        left: impl Fn() + 'static,
     ) -> WebViewBuilder<'static> {
         let (title, load, open) = (outbox.clone(), outbox.clone(), outbox);
         let (opens, loaded) = (popups.clone(), popups);
@@ -111,6 +113,11 @@ mod platform {
                 // the committed address; never one a failed navigation
                 // only started towards.
                 loaded.page_at(&url);
+                // At once, not as a report: what is asked of the page before
+                // the app hears of it is asked of the new document.
+                if matches!(event, PageLoadEvent::Started) {
+                    left();
+                }
                 load.report(match event {
                     PageLoadEvent::Started => Event::Started(url),
                     PageLoadEvent::Finished => Event::Finished(url),
@@ -341,14 +348,32 @@ mod platform {
         #[cfg(target_os = "macos")]
         let restored =
             shares.then(|| super::super::kept_cookies::restored(cx.background_executor()));
+        #[cfg(target_os = "macos")]
+        let (shared, mut profile) = (super::super::shared::Shared::default(), None);
         let builder = match build {
             Build::Sealed => sealed_builder(outbox),
+            #[cfg(target_os = "macos")]
             Build::Web {
                 url,
                 local,
                 popups,
                 store,
-            } => store.apply(builder(url, outbox, local, popups)),
+                kept,
+            } => {
+                profile = Some(super::super::profile::kept::written_down(
+                    store,
+                    kept,
+                    cx.background_executor(),
+                ));
+                builder(url, outbox, local, popups, shared.leaving())
+            },
+            #[cfg(windows)]
+            Build::Web {
+                url,
+                local,
+                popups,
+                store,
+            } => store.apply(builder(url, outbox, local, popups, || {})),
             Build::Folder(serve) => folder_builder(serve, outbox),
         };
         window
@@ -358,8 +383,17 @@ mod platform {
                     restored.await;
                 }
                 #[cfg(target_os = "macos")]
+                let builder = match profile {
+                    Some(profile) => profile.await.apply(builder),
+                    None => builder,
+                };
+                #[cfg(target_os = "macos")]
                 let _ = cx.update(|window, cx| {
-                    page.built(macos::build(builder, window, cx));
+                    let built = macos::build(builder, window, cx);
+                    page.built(built.map(|mut native| {
+                        native.shared = shared;
+                        native
+                    }));
                     if sealed {
                         macos::seal(page.clone());
                     }

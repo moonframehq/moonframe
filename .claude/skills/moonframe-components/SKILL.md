@@ -272,7 +272,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   for another mod or `"provider:<name>"`); `command = "..."` runs an app
   command instead: `quit`, `relaunch` (quit and start again, same arguments), `reload`, `toggle-theme`, `minimize`, `maximize`,
   `close-window`, `forget-sign-ins` (asks the user whether to sign pages
-  out of the sign-ins kept across launches, and forget them). A browser command (`browser-back`, `browser-forward`,
+  out of the sign-ins kept across launches, and forget them, with all
+  that browsers with a `profile` keep). A browser command (`browser-back`, `browser-forward`,
   `browser-reload`, `browser-stop`, `browser-open`) also takes
   `browser = "<id>"`. To run a command from `update`, without a click, send
   `{ to = "app:command", msg = "minimize" }`.

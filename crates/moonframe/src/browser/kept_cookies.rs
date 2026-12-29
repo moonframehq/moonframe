@@ -184,8 +184,9 @@ pub(crate) fn settled(executor: &BackgroundExecutor) -> LocalBoxFuture<'static, 
 }
 
 /// Asks the user, once at a time, whether to sign pages out of their
-/// session sign-ins and forget the kept ones, and does so when they agree.
-pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
+/// session sign-ins and forget the kept ones, with all that the profiles
+/// written down in `profiles` keep, and does so when they agree.
+pub(crate) fn ask_to_forget(profiles: Option<PathBuf>, window: &mut Window, cx: &mut App) {
     static ASKING: AtomicBool = AtomicBool::new(false);
     if ASKING.swap(true, Ordering::SeqCst) {
         return;
@@ -193,7 +194,7 @@ pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
     let answer = window.prompt(
         PromptLevel::Warning,
         "Sign out of the sites kept across launches?",
-        Some("Pages are signed out of the sign-ins this app kept, and they are forgotten."),
+        Some("Pages are signed out of the sign-ins this app kept, and they are forgotten. What pages with a profile of their own keep is deleted."),
         &["Sign Out", "Cancel"],
         cx,
     );
@@ -203,6 +204,9 @@ pub(crate) fn ask_to_forget(window: &mut Window, cx: &mut App) {
             let agreed = answer.await.ok() == Some(0);
             ASKING.store(false, Ordering::SeqCst);
             if agreed {
+                if let Some(folder) = profiles {
+                    super::profile::kept::sign_out(folder, &executor).await;
+                }
                 forget(&executor).await;
             }
         })

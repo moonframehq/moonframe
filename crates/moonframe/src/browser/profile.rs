@@ -6,7 +6,11 @@
 //! What a profile keeps stays across launches on macOS 14 and later, but for
 //! the cookies a site ends with the session, which only the shared pages keep
 //! (`kept_cookies`). Elsewhere, on older macOS, and in an app that keeps
-//! nothing, it lasts while the page is open.
+//! nothing, it lasts while the page is open. [`kept`] knows which are kept,
+//! for signing out of them.
+
+#[cfg(all(feature = "browser", target_os = "macos"))]
+pub(super) mod kept;
 
 use {
     moonframe_core::Browser,
@@ -24,6 +28,9 @@ pub(crate) struct Profile {
         allow(dead_code)
     )]
     pub(super) store: Store,
+    /// The folder a store that is kept is written down in.
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    pub(super) kept: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +56,8 @@ impl Profile {
         Self {
             name: element.profile.clone(),
             store,
+            #[cfg(all(feature = "browser", target_os = "macos"))]
+            kept: kept.map(Path::to_owned),
         }
     }
 
@@ -77,6 +86,8 @@ fn identifier(kept: &Path, owner: &str, name: &str) -> [u8; 16] {
 
 #[cfg(all(feature = "browser", any(target_os = "macos", windows)))]
 impl Store {
+    /// Whether it is the store the app's other pages use, with the sign-ins
+    /// the person made there.
     #[cfg(target_os = "macos")]
     pub(super) fn shared(self) -> bool {
         self == Self::Shared

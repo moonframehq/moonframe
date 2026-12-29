@@ -2973,8 +2973,10 @@ export type BrowserProps = {
 	-- the mod, apart from the sign-ins the app's other pages share: a page
 	-- for an agent, or a second account. It starts signed out. Kept across
 	-- launches on macOS 14 and later, but for sign-ins a site ends with the
-	-- session; on older macOS and on Windows it lasts while the page is
-	-- open. Another name is another page.
+	-- session, and deleted when the user agrees to `forget-sign-ins`; on
+	-- older macOS and on Windows it lasts while the page is open. Another
+	-- name is another page. Windows is not proved to keep two profiles that
+	-- are open at once apart: use one at a time there.
 	profile: string?,
 	-- The page's zoom factor, 0.25 to 5.
 	zoom: number?,

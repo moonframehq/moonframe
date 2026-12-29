@@ -79,6 +79,9 @@ pub(crate) enum Build {
         local: Arc<AtomicBool>,
         popups: popups::Popups,
         store: profile::Store,
+        /// Where a store that is kept is written down.
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        kept: Option<PathBuf>,
     },
     /// A `ui.document`'s sealed HTML.
     Sealed,
@@ -301,6 +304,8 @@ impl Page {
                 local: self.local.clone(),
                 popups: self.popups.clone(),
                 store: self.profile.store,
+                #[cfg(all(feature = "browser", target_os = "macos"))]
+                kept: self.profile.kept.clone(),
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -462,10 +467,6 @@ impl Page {
             Event::Started(url) => {
                 self.local
                     .store(moonframe_core::is_file_url(&url), Ordering::Relaxed);
-                #[cfg(all(feature = "browser", target_os = "macos"))]
-                if let Some(native) = &*self.native.borrow() {
-                    native.shared.left();
-                }
                 state.url = url;
                 state.busy = true;
                 Some(true)
@@ -575,16 +576,6 @@ pub(crate) fn sign_ins_settled(cx: &App) -> futures::future::LocalBoxFuture<'sta
     }
 }
 
-/// Asks the user whether to sign pages out of the session sign-ins the app
-/// kept, and forget them: whichever mod asks, only the user decides
-/// (macOS; elsewhere none are kept).
-pub(crate) fn forget_sign_ins(window: &mut Window, cx: &mut App) {
-    #[cfg(all(feature = "browser", target_os = "macos"))]
-    kept_cookies::ask_to_forget(window, cx);
-    #[cfg(not(all(feature = "browser", target_os = "macos")))]
-    let _ = (window, cx);
-}
-
 /// Where folder apps' storage is kept, beside the app's state: one for
 /// each profile.
 pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
@@ -690,6 +681,17 @@ impl Browsers {
         #[cfg(not(all(feature = "browser", target_os = "macos")))]
         let _ = folder;
         self
+    }
+
+    /// Asks the user whether to sign pages out of the session sign-ins the
+    /// app kept, and forget them, with all that pages' own profiles keep:
+    /// whichever mod asks, only the user decides (macOS; elsewhere none are
+    /// kept).
+    pub(crate) fn forget_sign_ins(&self, window: &mut Window, cx: &mut App) {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        kept_cookies::ask_to_forget(self.storage.clone(), window, cx);
+        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        let _ = (window, cx);
     }
 
     /// Saves every folder app's pending storage changes and waits for them

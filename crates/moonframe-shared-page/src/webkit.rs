@@ -10,7 +10,7 @@ use {
         rc::{Retained, autoreleasepool},
         runtime::AnyObject,
     },
-    objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage},
+    objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSScreen},
     objc2_core_graphics::CGImage,
     objc2_foundation::{
         NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString, ns_string,
@@ -142,11 +142,14 @@ impl Page for WebKitPage {
                 },
             }
         });
-        // WebKit counts the width in the screen's points.
+        // WebKit counts the width in the screen's points: the main screen's
+        // for a view in no window.
         let scale = self
             .view
             .window()
-            .map_or(1., |window| window.backingScaleFactor());
+            .map(|window| window.backingScaleFactor())
+            .or_else(|| Some(NSScreen::mainScreen(self.main)?.backingScaleFactor()))
+            .unwrap_or(1.);
         // SAFETY: a fresh configuration, and a block WebKit calls on the main
         // thread.
         unsafe {

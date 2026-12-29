@@ -727,7 +727,7 @@ impl MoonframeApp {
             Command::Inspect => self.inspect_for(from, cx),
             Command::InspectLayout => self.inspect_layout_for(from, cx),
             Command::CheckForUpdates => self.check_for_updates(true, cx),
-            Command::ForgetSignIns => crate::browser::forget_sign_ins(window, cx),
+            Command::ForgetSignIns => self.browsers.forget_sign_ins(window, cx),
             Command::NewWindow => cx.defer(open_main_window),
             Command::Activate => {
                 cx.activate(true);

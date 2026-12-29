@@ -15,7 +15,7 @@ use {
     },
 };
 
-fn element(id: &str, url: Option<&str>) -> Browser {
+pub(super) fn element(id: &str, url: Option<&str>) -> Browser {
     Browser {
         look: Look::default(),
         id: id.to_owned(),
