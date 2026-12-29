@@ -2,6 +2,8 @@
 //! including callbacks while the activity is hidden, belongs to this worker.
 //! Only a small badge goes to app.chat. Plans and results go to the guarded mod.
 // keep-sorted start
+mod agenda;
+mod clicks;
 mod client;
 mod delivery;
 mod elsewhere;
@@ -99,6 +101,8 @@ impl Bridge {
             tx: tx.clone(),
             selected: None,
             listener: None,
+            plans: HashMap::new(),
+            refused: None,
         };
         thread::Builder::new()
             .name("simple-schedules".into())
@@ -137,6 +141,10 @@ struct Worker {
     tx: Sender<Event>,
     selected: Option<String>,
     listener: Option<client::Listener>,
+    /// Each job's plan and the revision it is of: a plan never changes within one.
+    plans: HashMap<String, (V, V)>,
+    /// Why the person's last click changed nothing, until their next one.
+    refused: Option<String>,
 }
 
 // Only an enabled service without a listener needs a timer. UI commands
@@ -185,7 +193,9 @@ impl Worker {
             };
             let data = self.update(&message).unwrap_or_else(|error| {
                 let mut data = previous.clone();
-                data["error"] = json!(error.to_string());
+                let op = message["scheduler"].as_str().unwrap_or_default();
+                data["error"] = json!(clicks::plainly(op, &error));
+                data["refused"] = json!(false);
                 data["connected"] = json!(self.listener.is_some());
                 data
             });
@@ -196,8 +206,10 @@ impl Worker {
             } else {
                 None
             };
-            // The page shows that it waits for these two until an answer comes.
-            let awaited = matches!(message["scheduler"].as_str(), Some("enable" | "refresh"));
+            // The page shows that a click waits until an answer comes.
+            let awaited = message["scheduler"]
+                .as_str()
+                .is_some_and(|op| op != "feeds");
             if data == previous && !awaited {
                 continue;
             }
@@ -297,8 +309,12 @@ impl Worker {
             tracing::warn!("scheduler: events not handed over: {e:#}")
         }
         let mut rpc = self.home.rpc(McpRole::Agent)?;
+        if !matches!(op, "refresh" | "feeds") {
+            self.refused = None;
+        }
         match op {
-            "refresh" | "enable" | "read" => {},
+            // `dismiss` is a refresh that also forgets why a click was refused.
+            "refresh" | "enable" | "read" | "dismiss" => {},
             "feeds" => {
                 let mut items = Vec::new();
                 for item in m["items"].as_array().into_iter().flatten().take(10) {
@@ -340,7 +356,10 @@ impl Worker {
                     "trigger":{"kind":"calendar","days":"daily","time":m["time"],"zone":m["zone"]},"delivery":delivery}}))?;
             },
             "pause" | "resume" | "run_now" | "delete" => {
-                rpc.call(&format!("schedule_{op}"),json!({"request_id":request(),"job_id":m["job_id"],"if_revision":m["revision"]}))?;
+                self.refused = match self.act(&mut rpc, op, m) {
+                    Ok(notice) => notice.map(str::to_owned),
+                    Err(e) => Some(clicks::plainly(op, &e)),
+                };
             },
             _ => bail!("Unknown scheduler operation"),
         }
@@ -402,8 +421,10 @@ impl Worker {
             );
         }
         data["inbox"] = inbox;
-        if let Some(problem) = problem {
-            data["error"] = json!(problem.to_string());
+        self.agenda(&mut rpc, &mut data)?;
+        data["refused"] = json!(self.refused.is_some());
+        if let Some(problem) = self.refused.clone().or(problem.map(|e| e.to_string())) {
+            data["error"] = json!(problem);
         }
         Ok(data)
     }
@@ -451,7 +472,11 @@ impl Worker {
                 "Chat changed. Refresh and review again."
             );
         }
-        let decision = self.home.admin(op, key)?;
+        self.settle(&r, pin)
+    }
+
+    fn settle(&self, r: &V, pin: Option<V>) -> Result<()> {
+        let decision = self.home.admin("approve", json!({"id":r["review_id"]}))?;
         ensure!(
             decision["status"] == "approved",
             "Schedule changed or review expired"

@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used)]
+mod clicks;
+
 use {
     super::*,
     crate::{Chat, Phase, State, wake},
@@ -98,6 +100,8 @@ fn worker(s: State) -> (tempfile::TempDir, Worker) {
         tx: mpsc::channel().0,
         listener: None,
         selected: None,
+        plans: HashMap::new(),
+        refused: None,
     };
     fs::create_dir(&worker.home.dir).unwrap();
     (folder, worker)

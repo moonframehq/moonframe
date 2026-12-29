@@ -39,6 +39,9 @@ fn a_model_is_classified_by_its_metadata_or_its_name() {
     });
     assert!(found(json!({ "id": "whisper-large-v3" })).transcribe);
     assert!(found(json!({ "id": "tts-1" })).speech);
+    assert!(found(json!({ "id": "mistralai/Voxtral-Mini-3B-2507" })).transcribe);
+    let speaks = found(json!({ "id": "mistralai/Voxtral-4B-TTS-2603" }));
+    assert!(speaks.speech && !speaks.transcribe);
     assert!(found(json!({ "id": "Systran/faster-whisper" })).transcribe);
     let tagged = found(
         json!({ "id": "m1", "capabilities": { "task": ["Automatic Speech Recognition", "asr"] } }),

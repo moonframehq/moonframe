@@ -131,7 +131,7 @@ impl Store<'_> {
             "jobs_take" => self.take()?,
             "jobs_end" => self.end(a)?,
             "jobs_control" => self.control(a)?,
-            "jobs_list" => self.listed()?,
+            "jobs_list" => self.plugin_jobs_listed()?,
             "jobs_deleted" => self.deleted()?,
             _ => bail!("unsupported"),
         };
@@ -594,7 +594,7 @@ impl Store<'_> {
     /// The jobs the user sees, without what they carry: every one that may
     /// still run, and the newest of those over. Of those they deleted, how many
     /// there are: [`Self::deleted`] has them, as both would not fit one answer.
-    fn listed(&self) -> Result<V> {
+    fn plugin_jobs_listed(&self) -> Result<V> {
         let mut q = self.db.prepare_cached(&format!(
             "SELECT * FROM (
                SELECT seq,plugin,mod,name,plan,state,paused,next,withheld FROM plugin_jobs j

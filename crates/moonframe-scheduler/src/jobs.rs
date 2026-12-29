@@ -41,6 +41,9 @@ pub(super) fn summary(job: &V) -> V {
     {
         s["next_at"] = json!(timestamp(t))
     }
+    if let Some(t) = job["expires"].as_i64() {
+        s["expires_at"] = json!(timestamp(t))
+    }
     s
 }
 

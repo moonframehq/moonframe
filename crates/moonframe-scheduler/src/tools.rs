@@ -121,6 +121,24 @@ impl Store<'_> {
         Ok(out)
     }
 
+    /// A job as a list has it: with when it last ran, so that a page of jobs
+    /// need not read each one's history.
+    fn listed(&self, job: &V) -> Result<V> {
+        let mut summary = jobs::summary(job);
+        let last: Option<Option<String>> = self
+            .db
+            .prepare_cached(
+                "SELECT json_extract(body,'$.finished_at') FROM records WHERE scope=? AND kind='run'
+                 AND json_extract(body,'$.job_id')=? ORDER BY seq DESC LIMIT 1",
+            )?
+            .query_row(params![self.scope, text(job, "job_id")], |row| row.get(0))
+            .optional()?;
+        if let Some(last) = last.flatten() {
+            summary["last_at"] = json!(last);
+        }
+        Ok(summary)
+    }
+
     fn list(&self, grant: &str, name: &str, a: &V) -> Result<V> {
         let items = match name {
             "schedule_actions" => jobs::actions().as_array().context("invalid")?.clone(),
@@ -128,8 +146,8 @@ impl Store<'_> {
                 .rows("job")?
                 .iter()
                 .filter(|j| a["state"].is_null() || a["state"] == j["state"])
-                .map(jobs::summary)
-                .collect(),
+                .map(|j| self.listed(j))
+                .collect::<Result<_>>()?,
             _ => bail!("unsupported"),
         };
         self.page(grant, name, a, items)

@@ -166,6 +166,10 @@ fn catalogue(roots: Roots) -> ExitCode {
 /// What `Moonframe::run` does.
 pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     moonframe_core::perf::startup::mark("main_start");
+    #[cfg(feature = "env")]
+    if let Some(code) = moonframe_env::git_signer() {
+        return code;
+    }
     // An MCP server speaks on stdout: before anything else can print.
     if let Some(code) = crate::mcp::run_if_asked() {
         return code;
@@ -478,6 +482,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             let provider_options = window::provider_options(&launch.providers, &folders);
             let chrome = workspace.chrome();
             // Before the providers start: a window asks for its days at once.
+            #[cfg(feature = "env")]
+            crate::signing_dialog::install(cx);
             #[cfg(feature = "connections")]
             {
                 crate::connection_access::tell_parts_apart(&folders, &launch.entries);
