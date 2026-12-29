@@ -362,6 +362,7 @@ pub(super) struct Record(
 
 impl Record {
     /// Model the chat closing while the keyring waits for an unlock.
+    #[cfg(unix)]
     pub(super) fn disconnect_on_unlock(&self) {
         self.2.store(true, Ordering::SeqCst);
     }

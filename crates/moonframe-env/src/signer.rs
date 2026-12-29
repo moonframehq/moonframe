@@ -74,7 +74,7 @@ impl Open {
                 })
             };
             // It went, or said what is no question.
-            let _ = talk(stream, stop, &blob, sign);
+            let _ = talk(stream, stop, &blob, Duration::from_secs(5), sign);
         })?;
         Ok(Self {
             pid,
@@ -99,19 +99,25 @@ fn talk(
     stream: UnixStream,
     stop: &AtomicBool,
     blob: &[u8],
+    frame: Duration,
     sign: impl Fn(&[u8]) -> Result<Vec<u8>, String>,
 ) -> std::io::Result<()> {
     let started = Instant::now();
-    let left = || {
-        SESSION
-            .saturating_sub(started.elapsed())
-            .min(Duration::from_secs(5))
-    };
+    let left = || SESSION.saturating_sub(started.elapsed());
     let mut talk = Talk::default();
+    let mut first = true;
     loop {
         let mut length = [0; 4];
-        let mut request = socket::Deadline::new(&stream, left());
-        request.read_exact(&mut length)?;
+        // OpenSSH can wait on the remote host between listing the key and
+        // asking for a signature. Only that gap gets the session budget.
+        let header = if first {
+            &mut length[..]
+        } else {
+            socket::Deadline::new(&stream, left()).read_exact(&mut length[..1])?;
+            &mut length[1..]
+        };
+        let mut request = socket::Deadline::new(&stream, left().min(frame));
+        request.read_exact(header)?;
         let length = u32::from_be_bytes(length);
         if length == 0 || length > MAX_ASKED {
             return Err(std::io::ErrorKind::InvalidData.into());
@@ -129,6 +135,48 @@ fn talk(
         });
         let mut told = Vec::new();
         crate::wire::string(&mut told, &answer);
-        socket::Deadline::new(&stream, left()).write_all(&told)?;
+        socket::Deadline::new(&stream, left().min(frame)).write_all(&told)?;
+        first = false;
+    }
+}
+
+#[cfg(all(unix, test))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ssh_can_pause_between_requests_but_not_in_a_partial_header() {
+        let (server, mut client) = UnixStream::pair().unwrap();
+        let frame = Duration::from_millis(200);
+        let worker = std::thread::spawn(move || {
+            talk(
+                server,
+                &AtomicBool::new(false),
+                b"key",
+                frame,
+                |_| unreachable!(),
+            )
+        });
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        for attempt in 0..2 {
+            if attempt == 1 {
+                std::thread::sleep(frame * 2);
+            }
+            client.write_all(&[0, 0, 0, 1, 11]).unwrap();
+            let mut length = [0; 4];
+            client.read_exact(&mut length).unwrap();
+            let mut answer = vec![0; u32::from_be_bytes(length) as usize];
+            client.read_exact(&mut answer).unwrap();
+            assert_eq!(answer[0], 12);
+        }
+        client.write_all(&[0]).unwrap();
+        assert_eq!(client.read(&mut [0]).unwrap(), 0);
+        assert!(matches!(
+            worker.join().unwrap().unwrap_err().kind(),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+        ));
     }
 }

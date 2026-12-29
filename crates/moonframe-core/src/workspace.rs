@@ -97,9 +97,8 @@ pub const SHELL: &str = "shell";
 /// that answer each other cannot hang the window.
 const MAX_MESSAGES: usize = 64;
 
-/// Every message one click may cause, including those to providers and
-/// topics, which do not run an `update` here but still cost: a provider's
-/// queue fills, a topic is saved.
+/// Every message one click may cause, those to providers and topics too: they
+/// run no `update` here, but fill a provider's queue or save a topic.
 const MAX_SENDS: usize = 1024;
 
 /// The most messages one `update` may send.
