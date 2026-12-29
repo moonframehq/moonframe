@@ -429,13 +429,53 @@ return mod {
 
 #[gpui_kit::test]
 fn revision_timeline_floating_card_paints_after_its_layer(cx: &mut TestAppContext) {
-    for host in [
-        "ui.popover { open = true, ui.text 'Here', content = rail }",
-        "ui.overlay { open = true, width = 300, height = 220, content = rail }",
-        "ui.overlay { open = true, width = 300, height = 300, content = ui.popover { open = true, ui.text 'Here', content = rail } }",
-    ] {
-        let mut window = open(cx, &floating_rail(host));
-        assert!(visible_card(&mut window, 200.0).is_some(), "{host}");
+    // Make the sheet holding the rail red and the later overlay green. Both
+    // must cover the card's center for the paint order check to be meaningful.
+    let popover = "ui.popover { open = true, width = 280, side = 'bottom', style = { background = '#ff0000' }, ui.text 'Here', content = rail }";
+    let overlay = "ui.overlay { open = true, width = 300, height = 220, style = { background = '#ff0000' }, content = rail }";
+    let nested =
+        format!("ui.overlay {{ open = true, width = 340, height = 320, content = {popover} }}");
+    for host in [popover, overlay, &nested] {
+        let scene = format!(
+            "ui.column {{ {host}, ui.overlay {{ open = true, width = 2000, height = 2000,
+                style = {{ background = '#00ff00' }}, content = ui.text 'Later' }} }}"
+        );
+        let dir = folder(&floating_rail(&scene));
+        std::fs::write(
+            dir.path().join("style.luau"),
+            "return style { animation_speed = 0 }",
+        )
+        .unwrap();
+        let mut window = open_in(cx, dir);
+        let bounds = visible_card(&mut window, 200.0).expect("floating card");
+        window.cx.update(|window, _| {
+            let scale = window.scale_factor();
+            let at = bounds.center().scale(scale);
+            // GPUI returns quads in draw order, including quads batched at
+            // the same priority. Ignore any clipped away at this point.
+            let quads: Vec<_> = window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| q.bounds.contains(&at) && q.content_mask.bounds.contains(&at))
+                .collect();
+            let sheet = |rgb| {
+                quads
+                    .iter()
+                    .position(|q| q.background.as_solid() == Some(gpui_kit::rgb(rgb).into()))
+            };
+            let below = sheet(0xff0000).expect("host under the card");
+            // GPUI can split the border from the fill. The center belongs
+            // to the fill, which keeps the full bounds of the card.
+            let card = quads
+                .iter()
+                .position(|q| q.bounds == bounds.scale(scale))
+                .expect("card at its center");
+            let above = sheet(0x00ff00).expect("later overlay over the card");
+            assert!(
+                below < card && card < above,
+                "{host}: host {below}, card {card}, later overlay {above}"
+            );
+        });
     }
 }
 
