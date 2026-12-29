@@ -16,6 +16,7 @@ type Props = {
 	panel: boolean,
 	sizes: { sidebar: number, panel: number },
 	panel_width: number?,
+	sidebar_width: number?,
 	kinds: { any }?,
 	plugins: { string }?,
 	chat: string?,
@@ -33,7 +34,7 @@ return component {
 	category = "Simple",
 	icon = "columns-3",
 	description = "A chat with a package's sidebar on its left and the panel of tabs on its right.",
-	when = "Simple's shell only: it hears `resized` as the panel is dragged wider.",
+	when = "Simple's shell only: it hears `resized` as the panel is dragged wider, `sidebar_resized` as the sidebar is.",
 	props = {
 		["progress"] = "the current chat’s progress and outstanding questions",
 		["bar"] = "what is over the chat, its window and the panel",
@@ -45,6 +46,7 @@ return component {
 		["panel"] = "the panel shows",
 		["sizes"] = "how wide each starts",
 		["panel_width"] = "how wide the user dragged the panel",
+		["sidebar_width"] = "how wide they dragged the sidebar",
 		["kinds"] = "the shell's `app.kinds`, for the plugins' titles",
 		["plugins"] = "the mods packages add to the region `right`",
 		["chat"] = "the `app.chat` chat shown, once started",
@@ -70,9 +72,10 @@ return component {
 		end
 		return ui.hsplit {
 			id = "sidebar",
+			resize = "sidebar_resized",
 			ui.pane {
 				class = "simple-sidebar",
-				size = sizes.sidebar,
+				size = props.sidebar_width or sizes.sidebar,
 				reset = sizes.sidebar,
 				min = 180,
 				max = 360,

@@ -10,12 +10,13 @@ mod apple;
 mod command;
 mod host;
 mod remote;
+mod sherpa;
 // keep-sorted end
 
 pub use host::{HostEngine, SpeechEngine};
 #[cfg(feature = "talk")]
 pub(crate) use {
-    command::resolve,
+    command::{check as check_program, resolve},
     remote::{key, variable},
 };
 
@@ -88,6 +89,7 @@ enum Kind {
     /// The app's own, in its Rust.
     Host(HostEngine),
     Remote(remote::Remote),
+    Sherpa(sherpa::Sherpa),
 }
 
 #[derive(Clone, Debug)]
@@ -125,6 +127,7 @@ impl Engine {
             },
             Some("command") => Kind::Command(command::Command::read(value)?),
             Some("remote") => Kind::Remote(remote::Remote::read(value)?),
+            Some("sherpa") => Kind::Sherpa(sherpa::Sherpa::read(value)?),
             Some(other) => return Err(format!("unknown kind `{other}`")),
             None => return Err("needs a `kind`".into()),
         };
@@ -146,9 +149,9 @@ impl Engine {
     /// Whether this engine sends the user's voice off the machine.
     fn remote(&self) -> bool {
         match &self.kind {
-            Kind::Remote(_) => true,
+            Kind::Remote(remote) => !remote.on_this_computer(),
             Kind::Host(host) => host.engine.remote(),
-            Kind::Apple { .. } | Kind::Command(_) => false,
+            Kind::Apple { .. } | Kind::Command(_) | Kind::Sherpa(_) => false,
         }
     }
 
@@ -158,6 +161,7 @@ impl Engine {
             Kind::Command(_) => "command",
             Kind::Host(_) => "host",
             Kind::Remote(_) => "remote",
+            Kind::Sherpa(_) => "sherpa",
         }
     }
 
@@ -168,6 +172,7 @@ impl Engine {
             Kind::Command(command) => command.check(),
             Kind::Host(host) => host.engine.status().err(),
             Kind::Remote(remote) => remote.check(),
+            Kind::Sherpa(sherpa) => sherpa.check(),
         };
         Status {
             name: self.name.clone(),
@@ -186,6 +191,7 @@ impl Engine {
             Kind::Command(command) => command.transcribe(file, cancel),
             Kind::Host(host) => host.engine.transcribe(file, cancel),
             Kind::Remote(remote) => remote.transcribe(file, cancel),
+            Kind::Sherpa(sherpa) => sherpa.transcribe(file, cancel),
         }?;
         Ok(text.trim().to_owned())
     }
@@ -196,7 +202,7 @@ impl Engine {
         let problem = match &self.kind {
             Kind::Apple { language } => apple::check(language.as_deref()),
             Kind::Command(command) => command.check_words(),
-            Kind::Host(_) | Kind::Remote(_) => Some(format!(
+            Kind::Host(_) | Kind::Remote(_) | Kind::Sherpa(_) => Some(format!(
                 "{} gives text without each word's times",
                 self.title
             )),
@@ -219,7 +225,9 @@ impl Engine {
                 apple::words(file, request.language.or(language.as_deref()), request)
             },
             Kind::Command(command) => command.words(file, request),
-            Kind::Host(_) | Kind::Remote(_) => Err(self.check_words().reason.unwrap_or_default()),
+            Kind::Host(_) | Kind::Remote(_) | Kind::Sherpa(_) => {
+                Err(self.check_words().reason.unwrap_or_default())
+            },
         }
     }
 

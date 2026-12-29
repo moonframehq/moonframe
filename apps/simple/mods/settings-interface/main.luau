@@ -1,9 +1,11 @@
--- Settings, Interface: which navigation shows on the left. The `chat` provider
--- keeps it, for every window of the app, and takes it from this page
--- (`keepers`), so it is `guarded`. An agent asks for one with the shell's
--- `set_navigation`, which asks the user.
+-- Settings, Interface: which navigation shows on the left, and how the open
+-- chats show together. The `chat` provider keeps them, for every window of the
+-- app, and takes them from this page (`keepers`), so it is `guarded`. An agent
+-- asks for one with the shell's `set_navigation` or `set_layout`, which ask the
+-- user.
 
 local choice_cards = use "choice-cards"
+local simple_layout = use "simple-layout"
 local simple_navigation = use "simple-navigation"
 
 local function bars(...: number): Element
@@ -19,6 +21,17 @@ local function preview(side: Element?): Element
 	return ui.row { class = "interface-preview", height = 76, gap = "none", align = "stretch", side or ui.row { width = 0 }, ui.row { class = "interface-chat", grow = true } }
 end
 
+-- The app's window, small, with a chat for each of `widths`, the last one as
+-- wide as is left.
+local function chats(...: number): Element
+	local row: { [any]: any } = { class = "interface-preview", height = 76, gap = "none", align = "stretch" }
+	for _, width in { ... } do
+		table.insert(row, ui.row { class = "interface-sheet", width = width, shrink = false })
+	end
+	table.insert(row, ui.row { class = "interface-chat", grow = true })
+	return ui.row(row)
+end
+
 type State = { problem: string? }
 
 return mod<<State>> {
@@ -31,6 +44,7 @@ return mod<<State>> {
 		[".settings-body"] = { padding = { 20, 24 } },
 		[".interface-preview"] = { background = "secondary", border = "all", border_color = "border", radius = 6, clip = true },
 		[".interface-chat"] = { background = "background" },
+		[".interface-sheet"] = { background = "background", border = "right", border_color = "border" },
 		[".interface-bars"] = { padding = 7, gap = 6 },
 		[".interface-bar"] = { background = "muted-foreground/50", radius = 2 },
 	},
@@ -42,9 +56,9 @@ return mod<<State>> {
 	update = function(state, msg)
 		if type(msg) ~= "table" then
 			return state, nil
-		elseif msg.navigation then
+		elseif msg.navigation or msg.layout then
 			state.problem = nil
-			return state, { { to = "provider:chat", msg = { interface = { navigation = msg.navigation }, id = "interface" } } }
+			return state, { { to = "provider:chat", msg = { interface = { navigation = msg.navigation, layout = msg.layout }, id = "interface" } } }
 		elseif msg.reply == "interface" and not msg.ok then
 			state.problem = msg.error or "The setting could not be changed."
 		end
@@ -58,6 +72,12 @@ return mod<<State>> {
 			local side = if style.id == "none" then nil elseif style.id == "icons" then bars(8, 8, 8, 8) else bars(44, 36, 50, 28, 46)
 			table.insert(options, { id = style.id, title = style.title, description = style.about, preview = preview(side), disabled = app.chat == nil })
 		end
+		local layout: any = simple_layout { app = app }
+		local layouts: { any } = {}
+		for _, style in layout.styles do
+			local drawn = if style.id == "single" then chats() elseif style.id == "stacked" then chats(14, 14, 50, 14) else chats(62, 62)
+			table.insert(layouts, { id = style.id, title = style.title, description = style.about, preview = drawn, disabled = app.chat == nil })
+		end
 		return ui.column {
 			class = "settings-body",
 			grow = true,
@@ -66,6 +86,9 @@ return mod<<State>> {
 			ui.text { "Navigation", weight = "semibold" },
 			ui.text { "What shows on the left of the window. A chat may bring its own while it shows; the button at the top left goes back to yours. Plugins add more.", size = "small", tone = "muted", wrap = true },
 			choice_cards { options = options, selected = navigation.usual, event = "navigation", width = 190 },
+			ui.text { "Layout", weight = "semibold" },
+			ui.text { if #layouts > 1 then "How the chats you have open show together. A chat may ask for its own while it is the current one; the layout button at the top right changes it for that chat." else "How the chats you have open show together. The plugins Stacked and Beside, in Plugins, add more.", size = "small", tone = "muted", wrap = true },
+			choice_cards { options = layouts, selected = layout.usual, event = "layout", width = 190 },
 			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
 		}
 	end,

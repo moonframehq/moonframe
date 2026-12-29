@@ -25,6 +25,11 @@
 //! - `{ download = true }` fetches the local models, whose licence the user
 //!   accepted by asking; `{ remove = true }` deletes them.
 //! - `{ refresh = true }` looks at the engines again.
+//! - `{ server = { add = address, key_env? } }` asks a speech server what it
+//!   has and adds it, answered with `{ reply = "voice", action = "server", add
+//!   = address, ok, error? }`; `{ server = { find = true } }` asks the ones
+//!   running on this computer, and `{ server = { remove = address } }` takes
+//!   one off.
 //!
 //! What it shares as `app.voice` is typed in types/moonframe.d.luau (`Voice`).
 
@@ -34,6 +39,7 @@ mod local;
 mod models;
 mod mouth;
 mod player;
+mod servers;
 mod session;
 mod voices;
 // keep-sorted end
@@ -52,10 +58,11 @@ use {
     local::{Local, Recognizer},
     models::{Models, State},
     moonframe_core::Data,
-    moonframe_providers::{Handle, Mods, Native, from_json, to_json},
+    moonframe_providers::{Handle, Mods, Native, Origin, from_json, to_json},
     mouth::{Mouth, OpenOutput, Reader},
     player::Player,
     serde_json::{Value, json},
+    servers::Server,
     session::{Ear, News, OpenEar, Session},
     std::{
         path::PathBuf,
@@ -108,6 +115,14 @@ struct Talk {
     checked: Shared<Option<Checked>>,
     /// Looks under way: the last one to end counts.
     checking: Arc<std::sync::atomic::AtomicUsize>,
+    /// The last look for speech servers: under way, or what it found.
+    looking: bool,
+    /// The servers taken off since that look began: it may still find them.
+    removed: Vec<String>,
+    found: Shared<Option<Result<Vec<Server>, String>>>,
+    server_error: Option<String>,
+    /// Who is told how the look for the address they gave went.
+    adding: Option<Adding>,
     session: Option<Session>,
     sample: Option<Mouth>,
     /// The local models were there at the last look.
@@ -130,12 +145,124 @@ impl Talk {
             voices: Vec::new(),
             checked: Shared::default(),
             checking: Arc::default(),
+            looking: false,
+            removed: Vec::new(),
+            found: Shared::default(),
+            server_error: None,
+            adding: None,
             session: None,
             sample: None,
             had_models: false,
             error: None,
             last: None,
         }
+    }
+
+    /// The engines and voices the settings name, and those of the servers.
+    fn read_engines(&mut self, host: &Handle) {
+        let title = "On this computer (Parakeet)";
+        let local = HostEngine::new(LOCAL, title, Recognizer(Arc::clone(&self.local)));
+        let servers = &self.choices.servers;
+        let mut hosts = vec![local];
+        hosts.extend(servers.iter().flat_map(Server::engines));
+        self.engines = Engines::read_with(host.settings(), &hosts);
+        let (mut voices, problems) = Voice::all(host.settings(), &self.local);
+        voices.extend(servers.iter().flat_map(Server::voices));
+        self.voices = voices;
+        for problem in self.engines.problems.iter().chain(&problems) {
+            tracing::warn!(target: "moonframe::speech", "{problem}");
+        }
+    }
+
+    /// What the settings page asks about servers.
+    fn servers(&mut self, host: &Handle, from: &str, asked: &Value) {
+        let text = |key: &str| asked.get(key).and_then(Value::as_str).map(str::to_owned);
+        if let Some(address) = text("remove") {
+            let next = self.choices.without(&address);
+            self.removed.push(address);
+            self.keep_servers(host, next);
+            return;
+        }
+        let adding = text("add").map(|address| Adding {
+            address,
+            to: from.to_owned(),
+            origin: host.origin(),
+        });
+        if self.looking {
+            if let Some(adding) = adding {
+                adding.tell(host, Some("Another server is being looked for"));
+            }
+            return;
+        }
+        let (add, key_env) = (text("add"), text("key_env"));
+        if add.is_none() && asked.get("find").and_then(Value::as_bool) != Some(true) {
+            return;
+        }
+        self.server_error = None;
+        let (found, waker) = (Arc::clone(&self.found), host.clone());
+        let spawned = thread::Builder::new()
+            .name("voice-servers".into())
+            .spawn(move || {
+                let servers = match add {
+                    Some(address) => {
+                        Server::find(&address, key_env.as_deref()).map(|server| vec![server])
+                    },
+                    None => Some(Server::nearby())
+                        .filter(|servers| !servers.is_empty())
+                        .ok_or_else(|| "No speech server is running on this computer".to_owned()),
+                };
+                *crate::lock(&found) = Some(servers);
+                waker.wake();
+            });
+        match spawned {
+            Ok(_) => {
+                self.looking = true;
+                self.removed.clear();
+                self.adding = adding;
+            },
+            Err(error) => {
+                let problem = format!("Could not look: {error}");
+                if let Some(adding) = adding {
+                    adding.tell(host, Some(&problem));
+                }
+                self.server_error = Some(problem);
+            },
+        }
+    }
+
+    fn take_servers(&mut self, host: &Handle) {
+        let Some(found) = crate::lock(&self.found).take() else {
+            return;
+        };
+        self.looking = false;
+        match found {
+            Ok(mut servers) => {
+                servers.retain(|server| !self.removed.iter().any(|gone| server.is(gone)));
+                let next = self.choices.with_servers(servers);
+                self.keep_servers(host, next);
+            },
+            Err(problem) => self.server_error = Some(problem),
+        }
+        if let Some(adding) = self.adding.take() {
+            adding.tell(host, self.server_error.as_deref());
+        }
+    }
+
+    fn keep_servers(&mut self, host: &Handle, next: Choices) {
+        if next == self.choices {
+            return;
+        }
+        // A conversation has its own copy of what it was started with.
+        let picked = (next.listen != self.choices.listen)
+            || (next.speak != self.choices.speak)
+            || self.choices.asks_otherwise(&next);
+        self.choices = next;
+        self.server_error = self.choices.save(&self.file).err();
+        if picked {
+            self.end(host, None);
+        }
+        self.read_engines(host);
+        self.check(host);
     }
 
     /// Looks at the engines and voices off this thread: one may ask the
@@ -372,6 +499,8 @@ impl Talk {
             "speed": tenths(self.choices.speed),
             "pause": tenths(self.choices.pause),
             "interrupt": self.choices.interrupt,
+            "servers": self.choices.servers.iter().map(Server::publish).collect::<Vec<_>>(),
+            "finding": self.looking,
             "models": {
                 "state": state,
                 "percent": (done * 100).checked_div(total).unwrap_or(0),
@@ -380,6 +509,9 @@ impl Talk {
         });
         if let Some(problem) = problem {
             value["models"]["error"] = json!(problem);
+        }
+        if let Some(problem) = &self.server_error {
+            value["server_error"] = json!(problem);
         }
         if let Some(session) = session {
             value["owner"] = json!(session.owner);
@@ -402,14 +534,7 @@ impl Native for Talk {
         self.talkers = Mods::from_settings(host.settings(), "talkers");
         self.managers = Mods::from_settings(host.settings(), "managers");
         self.choices = Choices::load(&self.file);
-        let title = "On this computer (Parakeet)";
-        let recognizer = HostEngine::new(LOCAL, title, Recognizer(Arc::clone(&self.local)));
-        self.engines = Engines::read_with(host.settings(), &[recognizer]);
-        let (voices, problems) = Voice::all(host.settings(), &self.local);
-        self.voices = voices;
-        for problem in self.engines.problems.iter().chain(&problems) {
-            tracing::warn!(target: "moonframe::speech", "{problem}");
-        }
+        self.read_engines(host);
         self.had_models = self.local.models.ready();
         self.check(host);
         self.publish(host);
@@ -431,6 +556,7 @@ impl Native for Talk {
     }
 
     fn tick(&mut self, host: &Handle) {
+        self.take_servers(host);
         let has_models = self.local.models.ready();
         if has_models != self.had_models {
             self.had_models = has_models;
@@ -499,7 +625,11 @@ impl Native for Talk {
                 });
             } else if on("remove") {
                 self.remove(host);
+            } else if let Some(asked) = message.get("server") {
+                self.servers(host, from, asked);
             } else if on("refresh") {
+                // A voice may have come to a folder of them.
+                self.read_engines(host);
                 self.check(host);
             }
         }
@@ -546,6 +676,25 @@ impl Drop for Talk {
 /// As JSON shows it: 0.9, not 0.8999999761581421.
 fn tenths(value: f32) -> f64 {
     (f64::from(value) * 100.0).round() / 100.0
+}
+
+/// An address someone asked to add, and who.
+struct Adding {
+    address: String,
+    to: String,
+    origin: Origin,
+}
+
+impl Adding {
+    fn tell(self, host: &Handle, problem: Option<&str>) {
+        let answer = json!({
+            "reply": "voice", "action": "server", "add": self.address,
+            "ok": problem.is_none(), "error": problem,
+        });
+        if let Ok(data) = from_json(&answer) {
+            host.send_to_origin(self.origin, &self.to, data);
+        }
+    }
 }
 
 fn tell(host: &Handle, session: &Session, value: &Value) {

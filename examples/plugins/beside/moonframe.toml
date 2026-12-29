@@ -1,0 +1,4 @@
+[plugin]
+description = "The chats you have open next to each other"
+miniature   = '{"mark":[{"icon":{"name":"columns-3","ink":"accent"}}]}'
+title       = "Beside"

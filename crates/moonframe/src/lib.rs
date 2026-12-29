@@ -141,6 +141,8 @@ mod settings;
 mod settings_window;
 mod share;
 mod signals;
+#[cfg(feature = "env")]
+mod signing_dialog;
 mod status_item;
 #[cfg(all(
     test,
