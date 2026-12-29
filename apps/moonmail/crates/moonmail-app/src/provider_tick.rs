@@ -367,10 +367,14 @@ impl Mail {
             self.last_calendar_mail_publish = Some(std::time::Instant::now());
         }
         if self.reply_zero.loaded
-            && let Some(archive) = self.archive.as_ref()
+            && let Some(archive) = self.archive.as_mut()
         {
             let selected = self.selected.as_ref().map(|d| d.summary.id);
-            if let Err(error) = self.reply_zero.refresh(archive, selected) {
+            if let Err(error) = archive
+                .reply_zero_sync_dirty()
+                .map_err(anyhow::Error::from)
+                .and_then(|_| self.reply_zero.refresh(archive, selected))
+            {
                 self.error = format!("{error:#}");
             }
         }

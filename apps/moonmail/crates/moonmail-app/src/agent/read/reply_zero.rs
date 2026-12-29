@@ -23,6 +23,8 @@ pub(super) fn reply_zero(call: Call<'_>) -> Result<Value> {
     let limit = args.limit(50, 200)?;
     if archive.reply_zero_needs_backfill()? {
         archive.rebuild_reply_threads_limit(1_000)?;
+    } else {
+        archive.reply_zero_sync_dirty()?;
     }
     let now = chrono::Utc::now().timestamp();
     let settings = archive.reply_zero_settings()?;

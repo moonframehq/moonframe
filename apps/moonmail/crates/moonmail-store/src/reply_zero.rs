@@ -1,5 +1,9 @@
 //! Reply Zero: To Reply / Awaiting Reply thread tracking and business-day nudges.
 
+mod sync;
+
+pub(crate) use sync::mark_account_dirty_on;
+
 use {
     crate::{Archive, Error, Result},
     moonmail_core::MessageId,
@@ -687,6 +691,7 @@ impl Archive {
                 now_secs,
             )?;
         }
+        transaction.execute("DELETE FROM reply_zero_dirty", [])?;
         transaction.commit()?;
         Ok(targets.len())
     }
@@ -940,6 +945,7 @@ impl Archive {
                 "Follow-up day thresholds must be between 1 and 365 business days",
             ));
         }
+        let previous = load_settings(&self.connection)?;
         self.connection.execute(
             "INSERT INTO reply_zero_settings(singleton,enabled,to_reply_days,awaiting_days,include_cc)
              VALUES (1,?1,?2,?3,?4)
@@ -953,6 +959,9 @@ impl Archive {
                 i64::from(settings.include_cc),
             ],
         )?;
+        if previous.include_cc != settings.include_cc {
+            sync::mark_all_accounts_dirty_on(&self.connection)?;
+        }
         Ok(())
     }
 }

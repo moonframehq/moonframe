@@ -203,6 +203,7 @@ pub(super) fn handle_action(
                     "Reply Zero refreshed ({count} threads checked)"
                 )))
             } else {
+                archive.reply_zero_sync_dirty()?;
                 state.refresh(archive, selected)?;
                 Ok(None)
             }
@@ -220,10 +221,11 @@ pub(super) fn handle_action(
         },
         "reply_zero_tab" => {
             let tab = ReplyState::parse(data_str(message, "tab")).unwrap_or(ReplyState::ToReply);
-            if !state.loaded {
+            if !state.loaded && archive.reply_zero_needs_backfill()? {
                 state.tab = tab;
                 state.rebuild_and_refresh(archive, selected)?;
             } else {
+                archive.reply_zero_sync_dirty()?;
                 state.set_tab(archive, tab, selected)?;
             }
             Ok(None)
@@ -536,6 +538,107 @@ mod tests {
             second.recipients
         );
         assert!(mail.archive()?.draft(&second.id)?.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn reply_zero_open_recomputes_after_identity_and_mailbox_role_changes() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut archive = Archive::open(dir.path())?;
+        let blobs = FileBlobs::new(dir.path());
+        let parser = StalwartParser::default();
+        let acc = "me@example.org";
+        let inbox = archive.mailbox(acc, "INBOX")?;
+        let sent = archive.mailbox(acc, "Sent")?;
+        let custom = archive.mailbox(acc, "Triage")?;
+        archive.mailbox_server_role(inbox, Some(MailboxRole::Inbox))?;
+        archive.mailbox_server_role(sent, Some(MailboxRole::Sent))?;
+        let old = ReplyZeroState::now_secs() - 6 * 86_400;
+
+        // Track one normal To Reply thread so `reply_threads` is already non-empty.
+        archive.ingest(
+            &parser,
+            &blobs,
+            IncomingMessage {
+                account: acc,
+                mailbox: inbox,
+                origin: "rz-dirty-in",
+                epoch: 1,
+                uid: None,
+                seen: false,
+                starred: false,
+                received_at: old,
+                raw: b"Message-ID: <dirty-in@ex>\r\nFrom: Alice <alice@client.org>\r\nTo: me@example.org\r\nSubject: Needs answer\r\n\r\nHello?",
+            },
+        )?;
+        // Older sent message from an alias not yet configured as an identity.
+        archive.ingest(
+            &parser,
+            &blobs,
+            IncomingMessage {
+                account: acc,
+                mailbox: sent,
+                origin: "rz-dirty-alias",
+                epoch: 1,
+                uid: None,
+                seen: true,
+                starred: false,
+                received_at: old,
+                raw: b"Message-ID: <dirty-alias@ex>\r\nFrom: Me Alias <alias@example.org>\r\nTo: Bob <bob@partner.org>\r\nSubject: Alias outreach\r\n\r\nChecking in",
+            },
+        )?;
+        // Incoming message in a custom folder (not Inbox yet).
+        archive.ingest(
+            &parser,
+            &blobs,
+            IncomingMessage {
+                account: acc,
+                mailbox: custom,
+                origin: "rz-dirty-role",
+                epoch: 1,
+                uid: None,
+                seen: false,
+                starred: false,
+                received_at: old,
+                raw: b"Message-ID: <dirty-role@ex>\r\nFrom: Carol <carol@vendor.org>\r\nTo: me@example.org\r\nSubject: Custom folder\r\n\r\nPing",
+            },
+        )?;
+
+        let mut state = ReplyZeroState::default();
+        let open = Data::map([("action", Data::from("reply_zero_open"))]);
+        handle_action(&mut state, &mut archive, None, "reply_zero_open", &open)?;
+        assert_eq!(state.counts.to_reply, 1);
+        assert_eq!(state.counts.awaiting_reply, 0);
+
+        // Unchanged second open does zero dirty sync work.
+        assert_eq!(archive.reply_zero_sync_dirty()?, 0);
+
+        // Adding the alias marks the account dirty; reopening Reply Zero surfaces the Awaiting Reply thread.
+        archive.save_identity(&moonmail_store::Identity {
+            id: "alias-1".into(),
+            account: acc.into(),
+            name: "Me Alias".into(),
+            address: "alias@example.org".into(),
+            ..Default::default()
+        })?;
+        handle_action(&mut state, &mut archive, None, "reply_zero_open", &open)?;
+        assert_eq!(state.counts.to_reply, 1);
+        assert_eq!(state.counts.awaiting_reply, 1);
+
+        // Removing the alias clears the alias-driven Awaiting Reply thread on next open.
+        archive.delete_identity(acc, "alias-1")?;
+        handle_action(&mut state, &mut archive, None, "reply_zero_open", &open)?;
+        assert_eq!(state.counts.awaiting_reply, 0);
+
+        // Promoting the custom folder to Inbox surfaces its To Reply thread on next open.
+        archive.set_mailbox_role(custom, Some(MailboxRole::Inbox))?;
+        handle_action(&mut state, &mut archive, None, "reply_zero_open", &open)?;
+        assert_eq!(state.counts.to_reply, 2);
+
+        // Reassigning the custom folder to Trash removes its thread on next open.
+        archive.set_mailbox_role(custom, Some(MailboxRole::Trash))?;
+        handle_action(&mut state, &mut archive, None, "reply_zero_open", &open)?;
+        assert_eq!(state.counts.to_reply, 1);
         Ok(())
     }
 }

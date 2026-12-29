@@ -33,3 +33,7 @@ CREATE TABLE IF NOT EXISTS reply_zero_settings (
 
 INSERT OR IGNORE INTO reply_zero_settings(singleton, enabled, to_reply_days, awaiting_days, include_cc)
 VALUES (1, 1, 3, 3, 0);
+
+CREATE TABLE IF NOT EXISTS reply_zero_dirty (
+    account TEXT PRIMARY KEY
+);
