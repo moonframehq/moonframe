@@ -240,6 +240,16 @@ impl RenderOnce for Field {
             )),
             None => body,
         };
+        if let Some(msg) = self.input.drop.clone().filter(|_| !self.input.disabled) {
+            let drop = super::input_drop::FieldDrop {
+                app: self.app,
+                owner: self.owner,
+                msg,
+                editor,
+                input: self.input.into(),
+            };
+            return drop.attach(frame, body, &self.key, window, cx);
+        }
         frame.child(body.child(editor.element())).into_any_element()
     }
 }

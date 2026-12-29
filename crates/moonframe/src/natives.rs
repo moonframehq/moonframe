@@ -17,6 +17,7 @@ use {
 pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
+        ("about", about),
         ("accounts", accounts),
         ("acp", acp),
         ("agent_skill", agent_skill),
@@ -62,6 +63,7 @@ pub(crate) fn natives() -> Natives {
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
+        ("voice", voice),
         ("words", words),
         // keep-sorted end
     ];
@@ -126,6 +128,10 @@ fn boards() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+fn about() -> Box<dyn Native> {
+    moonframe_providers::about::native(&crate::identity().version, env!("CARGO_PKG_VERSION"))
+}
+
 #[cfg(feature = "calendars")]
 fn calendars() -> Box<dyn Native> {
     moonframe_calendars::native()
@@ -175,6 +181,17 @@ fn location() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+/// The files the provider `name`, built into the app, keeps for the user in
+/// a place of its own.
+pub(crate) fn kept_files(name: &str) -> Vec<std::path::PathBuf> {
+    #[cfg(feature = "memories")]
+    if name == "memories" {
+        return moonframe_packages::space::database(&moonframe_memories::file()).into();
+    }
+    let _ = name;
+    Vec::new()
+}
+
 #[cfg(feature = "memories")]
 fn memories() -> Box<dyn Native> {
     moonframe_memories::native()
@@ -207,6 +224,9 @@ fn mcp() -> Box<dyn Native> {
 
 #[cfg(feature = "diskmap")]
 fn diskmap() -> Box<dyn Native> {
+    #[cfg(feature = "fs")]
+    return moonframe_diskmap::native_with_reveal(folder_views::reveal);
+    #[cfg(not(feature = "fs"))]
     moonframe_diskmap::native()
 }
 
@@ -359,6 +379,16 @@ fn torrent() -> Box<dyn Native> {
 #[cfg(feature = "usage")]
 fn usage() -> Box<dyn Native> {
     moonframe_usage::native()
+}
+
+#[cfg(feature = "voice")]
+fn voice() -> Box<dyn Native> {
+    moonframe_speech::talk()
+}
+
+#[cfg(not(feature = "voice"))]
+fn voice() -> Box<dyn Native> {
+    Box::new(LeftOut)
 }
 
 #[cfg(feature = "words")]
@@ -563,6 +593,7 @@ fn words() -> Box<dyn Native> {
         feature = "torrent",
         feature = "tracks",
         feature = "usage",
+        feature = "voice",
         feature = "words"
     ),
     allow(dead_code)
@@ -614,6 +645,7 @@ mod tests {
     fn every_built_in_native_is_registered() {
         let natives = natives();
         for name in [
+            "about",
             "accounts",
             "acp",
             "agent_skill",
@@ -648,6 +680,7 @@ mod tests {
             "terminals",
             "torrent",
             "usage",
+            "voice",
             "words",
         ] {
             assert!(natives.contains_key(name), "{name}");

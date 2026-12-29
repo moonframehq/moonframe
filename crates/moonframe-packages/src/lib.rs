@@ -4,12 +4,15 @@
 //! (crates/moonframe) builds on it; nothing here names GPUI, so edits here
 //! build and test without it.
 
+// keep-sorted start
 pub mod bundle;
 pub mod packages;
 pub mod paths;
 pub mod relaunch;
+pub mod space;
 pub mod unseen;
 pub mod update;
+// keep-sorted end
 
 use std::sync::OnceLock;
 

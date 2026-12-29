@@ -41,6 +41,20 @@ pub(crate) struct Warm {
 }
 
 impl Warm {
+    /// One whose program `starting` still starts.
+    #[cfg(all(test, unix))]
+    pub(crate) fn on_its_way(chat: Chat, starting: JoinHandle<()>) -> Self {
+        Self {
+            chat,
+            cwd: None,
+            asked: 0,
+            process: None,
+            starting: Some(starting),
+            env: 0,
+            offer: 0,
+        }
+    }
+
     fn runs(&self) -> bool {
         !matches!(self.chat.phase, Phase::Ended(_) | Phase::Failed(_))
     }

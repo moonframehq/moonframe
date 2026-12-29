@@ -38,6 +38,10 @@ local function question(props: Props): string?
 		local name = if props.kind then props.kind.title else value
 		return if command == "keep_app" then `Keep “{name}” in the activity bar?` else `Take “{name}” off the activity bar?`
 	end
+	if command == "set_navigation" then
+		local name = if props.kind then props.kind.title else value
+		return `Show the navigation “{name}” on the left in every chat?`
+	end
 	local id, choice = string.match(value, "^(%S+)%s*(.*)$")
 	local title = id and props.titles and props.titles[id]
 	if not title then

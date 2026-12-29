@@ -1,0 +1,4 @@
+[plugin]
+description = "Your apps and chats by name on the left, in place of the activity bar"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"square-pen","ink":"muted-foreground"}},{"bar":{"width":0.27,"ink":"muted-foreground/70"}}],[{"icon":{"name":"house","ink":"muted-foreground"}},{"bar":{"width":0.2,"ink":"muted-foreground/70"}}]]},{"ink":"accent/15","lines":[[{"icon":{"name":"message-square","ink":"accent"}},{"bar":{"width":0.46,"ink":"foreground"}}]]},{"lines":[[{"icon":{"name":"message-square","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/70"}}]]}]}'
+title       = "Chat List"

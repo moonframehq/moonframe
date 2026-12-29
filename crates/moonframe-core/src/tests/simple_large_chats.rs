@@ -99,6 +99,13 @@ fn long_conversations_break_nothing_beside_them() {
         .and_then(|slot| slot.view());
     assert!(format!("{bar:?}").contains("Trip b would like to"));
 
+    ws.send(SHELL, SHELL, "palette".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let palette = ws
+        .slot("shell/simple-palette#palette")
+        .and_then(|slot| slot.view());
+    assert!(format!("{palette:?}").contains("Needs you"));
+
     ws.send(SHELL, SHELL, "home".into());
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let home = ws

@@ -244,8 +244,8 @@ About is macOS's own panel (icon, name, version, credits); a toast elsewhere.
 repository it is released from (`updates` and `version` in `moonframe.toml`;
 `.updates("owner/repo")` for a library app). It offers the newest published
 release (tag `v1.2.3`); on macOS a bundle installs its `.dmg` in place and
-starts again, elsewhere the download opens. A release build checks once a
-day by itself. A shell can place it too: `command = "check-for-updates"`.
+starts again, elsewhere the download opens. A release build checks every
+hour by itself, and offers a newer one in a pill at the top of the window. A shell can place it too: `command = "check-for-updates"`.
 `just release-app NAME` (an app package) or `cargo run --release -- bundle
 --dist dist` (a library app) writes the release files: the build as
 `<Title>-<version>-<target>.zip` (`.tar.gz` on Linux) and `SHA256SUMS`;

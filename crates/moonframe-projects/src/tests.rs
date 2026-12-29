@@ -68,6 +68,7 @@ impl Fixture {
             home: real(self.temp.path()).to_string_lossy().into_owned(),
             roots: vec![root.to_string_lossy().into_owned()],
             writers: vec!["writer".to_owned()],
+            adders: vec!["adder".to_owned()],
             editors: vec!["project-editor".to_owned()],
             kept: self.temp.path().join("cache/kept.json"),
         })
@@ -333,6 +334,21 @@ fn a_work_tree_lands_in_the_moonframe_folder() {
     assert!(place.ends_with(".moonframe/worktrees/app/feat/x"));
     assert!(Path::new(place).is_dir());
     assert_eq!(out["projects"][0]["worktrees"][1]["branch"], "feat/x");
+}
+
+#[test]
+fn an_adder_adds_a_work_tree_and_writes_nothing_else() {
+    let fixture = Fixture::new();
+    let mut projects = fixture.projects();
+    published(&mut projects);
+    projects.receive("adder", &json!({ "commit": "mine" }));
+    assert_eq!(published(&mut projects)["action"]["ok"], false);
+    let repo = fixture.path();
+    projects.receive("adder", &json!({ "worktree": "side", "repo": repo }));
+    let action = settled(&mut projects)["action"].clone();
+    assert_eq!(action["ok"], true, "{action}");
+    projects.receive("other", &json!({ "worktree": "more", "repo": repo }));
+    assert_eq!(published(&mut projects)["action"]["ok"], false);
 }
 
 #[test]

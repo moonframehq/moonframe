@@ -87,7 +87,7 @@ Features: `acp`, `alacritty`, `browser`, `chat`, `docs`, `forge`, `git`,
 `herdr-core`, `markdown`, `prose`, `shell`, `studio`, `tokio`, `updates`, `usage` and
 `wasm` by default. `ghostty` (a second terminal emulator, built from Ghostty's
 source with Zig; see `mise.toml`) is opt-in: `features = ["ghostty"]`, and
-so are `chat-ui` (chat UI components and call/chat icons), `map` (`ui.map` street maps), `speech` (dictation), `video` (`ui.video`) and what long runs
+so are `chat-ui` (chat UI components and call/chat icons), `map` (`ui.map` street maps), `speech` (dictation), `voice` (talking with a chat), `video` (`ui.video`) and what long runs
 and live machines ask for (`awake`, `crash`, `displays`, `dock`, `guard`,
 `hotkey`, `restart`, `share`, `socket`, `status-item`), which few apps
 need. The starter has them all.
@@ -160,7 +160,7 @@ ship only their selected components.
 | `socket` | Socket providers (`kind = "socket"`), on Unix. Off by default; without it one fails as it starts. |
 | `storage` | The `storage` capability: a wasm provider's own data (keys and JSON values in an SQLite file of its own), kept across launches. Off by default. |
 | `secrets` | The `secrets` capability: a wasm provider's own sign-in secrets, in the system's keyring. Off by default. |
-| `env` | The `env` native provider (`app.env`): environment variables and secrets the user keeps, kept in its `secrets` and added to the terminals and chat agents the app starts, by folder or agent; no mod reads a secret's value. Opt-in; includes `secrets`. See crates/moonframe-env. |
+| `env` | The `env` native provider (`app.env`): environment variables and secrets the user keeps, kept in its `secrets` and added to the terminals and chat agents the app starts, by folder or agent; no mod reads a secret's value. It also makes agents an SSH key when a chat asks (`ssh_key`, `moonframe mcp ssh`, on Unix): the app keeps its private half in the keyring, and itself signs the logins of what that chat runs. On Linux any program of the user's can read an unlocked keyring, so a key's scope limits what the app signs, not who could copy the key. A macOS development build has no keyring, and makes none. Opt-in; includes `secrets`. See crates/moonframe-env. |
 | `feeds` | The `feeds` native provider: the RSS, Atom and JSON feeds the user follows, for `use "feed-reader"`. An app ships `providers/feeds/provider.toml` with the mod that draws the reader in `writers`. Off by default. |
 | `boards` | The `boards` native provider: diagrams that several chats, and the user's other apps, show and change at once, for `use "diagram-board"` with a `board`, with tools for agents (`moonframe mcp boards`, on Unix). One app keeps them all in one file, and the others ask it. An app ships `providers/boards/provider.toml`, with the mods that may show every board in `managers`; a chat's own window needs no leave for the boards its chat made. Off by default. |
 | `memories` | The `memories` native provider: what the user and their agents want remembered, shared by the user's apps, for `use "memories"`, with tools for agents (`moonframe mcp memories`, on Unix); what an agent saves waits for the user to keep it, and what is pinned goes with each new chat's first prompt. An app ships `providers/memories/provider.toml` with the mod that draws the panel in `managers`. Off by default. |
@@ -186,6 +186,7 @@ ship only their selected components.
 | `updates` | Release checks, downloads and in-place app updates. Omitting it hides the updater menu and disables automatic checks. |
 | `acp`, `chat`, `docs`, `forge`, `git`, `shell`, `usage` | The respective built-in native providers. |
 | `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service. Opt-in. |
+| `voice` | The `voice` native provider: a spoken conversation with a chat's agent, through open models on this computer (no key), the system's voice, a local program or a remote service. Opt-in. |
 | `words` | The `words` native provider: the words spoken in a media file, each with its start and end, through Apple's on-device recognizer or a local program such as whisper.cpp, for editors and captions. Opt-in. |
 | `terminals` | The `terminals` native provider: every terminal herdr-core and tmux run, the coding agents in them and what each is doing, for an agent workspace such as Moonmux. Opt-in. |
 | `tokio` | Async native-provider support. |
@@ -316,7 +317,7 @@ fn main() -> std::process::ExitCode {
 | --- | --- |
 | `Moonframe::new(name)` | the app's name: `~/.config/<name>`, `~/.cache/<name>`, `~/.local/state/<name>`, its document in herdr-core, its default id `dev.moonframe.<name>` |
 | `.title`, `.app_id`, `.version`, `.icon` | how the menu bar, About panel, Dock and bundle name it; an `icon.png` (or a `moonframe.toml` `[app]` title and icon) in its app folder wins |
-| `.updates("owner/repo")` | the GitHub repository it is released from: **Check for Updates…** in the app menu, a daily check in a release build, and on macOS an install over the running `.app`; see [updates.md](updates.md) |
+| `.updates("owner/repo")` | the GitHub repository it is released from: **Check for Updates…** in the app menu, an hourly check in a release build, and on macOS an install over the running `.app`; see [updates.md](updates.md) |
 | `.update_tags("notes-v")` | what its release tags start with, when that repository releases other apps too |
 | `.url_scheme("notes")` | a URL scheme its bundle claims (once per scheme, as `schemes` in a `moonframe.toml`): a `notes:` link opened in a browser or another app brings it forward, and its mods hear it on `app/url` (macOS, from the bundle) |
 | `.app_dir(path)` | its app folder while it runs from source; edits reload live |
