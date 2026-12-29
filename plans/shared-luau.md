@@ -240,6 +240,12 @@ time, and may later be offered in blocks.
   `sheprd-luau`, `sheprd-mods` and `design/components`, so they can move.
 - **Weakening the sandbox in the move.** Tests move with the code, and each step
   gets a security review. Compare what is refused, not only what works.
+- **The budget bounds steps, not time.** One library call is one step, so a
+  plain `string.find` over long text, or a loop of `table.find`, can hold its
+  thread for hours. Both apps' old copies had this too. A limit on time, checked
+  at each interrupt, stops the loops; the few library calls that are slow alone
+  need a cap on their input. Do it in `moonkit-luau` before step 2 runs blocks
+  in Simple, and measure it, as the check is on a hot path.
 - **Drift between the desktop and the phones.** The test cases are the contract:
   nothing is added to a block that lacks one.
 - **Pins in a circle.** Moonframe and Sheprd pin each other. Moonkit merges
