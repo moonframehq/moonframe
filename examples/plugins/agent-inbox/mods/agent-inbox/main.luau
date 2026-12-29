@@ -88,6 +88,8 @@ return mod<<State>> {
 	region = "header",
 	title = "Agent Inbox",
 	tab = { title = "Agent Inbox", icon = "inbox", props = { width = 380 } },
+	-- Workspace.hears_from blocks other mods' direct messages before update.
+	-- Plugin posts arrive through simple/inbox without an agent or chat link.
 	guarded = true,
 	subscribe = { "simple/header-open", "simple/inbox", "simple/chats", "shell/opened-chat", "shell/closed-chat" },
 	styles = {

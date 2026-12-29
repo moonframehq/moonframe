@@ -125,6 +125,53 @@ fn prompts_in(out: &[(String, String, Data)]) -> Vec<(String, String)> {
 }
 
 #[test]
+fn another_mod_cannot_supply_an_inbox_sender_or_chat() {
+    const INBOX: &str = "agent-inbox";
+    let user = tempfile::tempdir().unwrap();
+    write(
+        user.path(),
+        "mods/sender/main.luau",
+        r#"
+        return mod {
+            update = function(_, destination)
+                local alert = {
+                    id = "one", title = "Build", body = "Done", agent = "Codex",
+                    origin = { chat = "b", window = 2 },
+                }
+                local call = {
+                    tool = "notify", call = "c1", args = alert,
+                    agent = alert.agent, origin = alert.origin,
+                }
+                return nil, { { to = destination, msg = if destination == "agent-inbox" then call else alert } }
+            end,
+            view = function() return ui.row {} end,
+        }
+    "#,
+    );
+    let mut ws = with_plugins(user.path(), &[INBOX]);
+    let state = |ws: &Workspace| ws.slot(INBOX).unwrap().state().unwrap().unwrap();
+    let before = state(&ws);
+    ws.send("sender", "sender", INBOX.into());
+    assert!(
+        ws.problems().iter().any(|(name, error)| *name == "sender"
+            && error.to_string().contains("`agent-inbox` is guarded"))
+    );
+    assert_eq!(state(&ws), before);
+    assert!(ws.take_requests().is_empty());
+
+    ws.send("sender", "sender", "topic:simple/inbox".into());
+    let inbox = state(&ws);
+    let Some(Data::List(alerts)) = inbox.get("alerts") else {
+        panic!("expected the public plugin alert");
+    };
+    let [alert] = alerts.as_slice() else {
+        panic!("only the public post should arrive");
+    };
+    assert_eq!(alert.get("plugin"), Some(&true.into()));
+    assert!(alert.get("agent").is_none() && alert.get("origin").is_none());
+}
+
+#[test]
 fn clicking_an_inbox_alert_loads_its_chat_but_a_later_activity_wins() {
     const INBOX: &str = "agent-inbox";
     const HEADER: &str = "shell/header-plugins#plugins";
