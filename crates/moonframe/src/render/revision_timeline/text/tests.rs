@@ -50,3 +50,14 @@ fn checks_stay_few_for_a_long_summary() {
     });
     assert!(checks <= 12, "{checks} checks");
 }
+
+#[test]
+fn a_card_shows_only_the_lines_its_timeline_has_room_for() {
+    assert_eq!(fitting_lines(420.0, false, 3), 3);
+    // Eight lines take 34 + 8 * 17 points, and 4 stay free above and below.
+    assert_eq!(fitting_lines(178.0, false, 8), 8);
+    assert_eq!(fitting_lines(177.0, false, 8), 7);
+    assert_eq!(fitting_lines(178.0, true, 8), 7);
+    assert_eq!(fitting_lines(220.0, false, 12), 10);
+    assert_eq!(fitting_lines(30.0, false, 8), 0);
+}

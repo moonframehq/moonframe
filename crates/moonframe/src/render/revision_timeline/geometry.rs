@@ -11,8 +11,16 @@ pub(super) struct Tick {
     pub slot: f32,
 }
 
+/// The room above and below the ticks: the inset, or less where it would not
+/// leave a slot for one.
+pub(super) fn margin(height: f32, metrics: &TimelineMetrics) -> f32 {
+    metrics
+        .inset
+        .min(((height - metrics.spacing) / 2.0).max(0.0))
+}
+
 pub(super) fn capacity(height: f32, metrics: &TimelineMetrics) -> usize {
-    ((height - 2.0 * metrics.inset).max(0.0) / metrics.spacing)
+    ((height - 2.0 * margin(height, metrics)).max(0.0) / metrics.spacing)
         .floor()
         .max(1.0) as usize
 }
@@ -39,7 +47,7 @@ pub(super) fn ticks(
         .collect();
     let spread = metrics.spread * (metrics.magnification - 1.0) / 3.5;
     let total: f32 = ticks.iter().map(|tick| 1.0 + spread * tick.influence).sum();
-    let margin = metrics.inset.min(height.max(0.0) / 2.0);
+    let margin = margin(height, metrics);
     let space = (height - 2.0 * margin).max(0.0);
     let mut cursor = margin;
     for tick in &mut ticks {
@@ -99,6 +107,22 @@ mod tests {
         assert_eq!(nearest(&page, 0.0), Some(90));
         assert_eq!(nearest(&page, 500.0), Some(99));
         assert_eq!(position(&page, (page[2].y + page[3].y) / 2.0), Some(92.5));
+    }
+
+    #[test]
+    fn an_inset_too_large_for_the_height_keeps_a_tick() {
+        let metrics = TimelineMetrics {
+            inset: 150.0,
+            ..Default::default()
+        };
+        for height in [20.0, 220.0, 300.0] {
+            assert_eq!(capacity(height, &metrics), 1);
+            let ticks = ticks(10, 3, height, 3.0, 1.0, &metrics);
+            assert_eq!(ticks.len(), 1);
+            assert!((ticks[0].slot - metrics.spacing).abs() < 0.01);
+            assert!((ticks[0].y - height / 2.0).abs() < 0.01);
+        }
+        assert_eq!(margin(400.0, &metrics), 150.0);
     }
 
     #[test]
