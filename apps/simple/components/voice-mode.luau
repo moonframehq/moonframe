@@ -25,6 +25,7 @@ type State = {
 	open: boolean,
 	-- A start was asked for, and not answered yet.
 	pending: boolean,
+	pressing: boolean?,
 	-- Counts the conversations, so each hears only its own answers.
 	talks: number,
 	problem: string?,
@@ -167,7 +168,7 @@ local function mic(voice: any, active: boolean, pending: boolean): any
 			align = "center",
 			justify = "center",
 			cursor = "pointer",
-			pointer = { press = action or "wait" },
+			pointer = { press = action or "wait", cancel_on_loss = true },
 			ui.row {
 				class = if active then "voice-mic" else "voice-idle",
 				state = look,
@@ -237,10 +238,15 @@ return component {
 			if msg.button ~= "left" then
 				return nil, nil
 			elseif msg.phase == "up" then
-				return state, { tell { release = true } }
+				if not state.pressing then
+					return nil, nil
+				end
+				state.pressing = false
+				return state, { tell(if msg.cancelled then { stop = true } else { release = true }) }
 			elseif msg.phase ~= "down" or msg.press == "wait" then
 				return nil, nil
 			elseif msg.press == "mic" then
+				state.pressing = true
 				return state, { begin(state, true) }
 			end
 			msg = msg.press
@@ -277,11 +283,16 @@ return component {
 		elseif msg.action == "start" then
 			state.pending = false
 			if not msg.ok then
+				state.pressing = false
 				state.problem = msg.error or "The voice could not start."
 				return state, if state.open then {} else opened(state)
 			end
 			return state, if state.open then { closed(state) } else {}
-		elseif msg.ended and msg.error then
+		elseif msg.ended then
+			state.pressing = false
+			if not msg.error then
+				return state, nil
+			end
 			state.problem = msg.error
 			return state, opened(state)
 		elseif type(msg.said) == "string" then

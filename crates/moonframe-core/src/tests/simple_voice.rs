@@ -224,6 +224,48 @@ fn a_tap_that_ends_it_keeps_what_was_said_and_shows_what_went_wrong() {
 }
 
 #[test]
+fn losing_a_press_stops_capture_without_releasing_or_sending() {
+    use crate::{Held, PointerPhase, Travel};
+    let (_dir, mut ws) = talking();
+    let Node::Stack(target) = &mic_button(&ws).children[0] else {
+        panic!("mic target")
+    };
+    let pointer = target.pointer.as_ref().unwrap();
+    let at = Travel {
+        x: 0.5,
+        y: 0.5,
+        dx: 0.,
+        dy: 0.,
+        width: 26.,
+        height: 26.,
+    };
+    let down = pointer
+        .press_message(PointerPhase::Down, &at, "left", 1, Held::default())
+        .unwrap();
+    let cancel = pointer.cancel_message(&at, "left", 1).unwrap();
+    let up = pointer
+        .press_message(PointerPhase::Up, &at, "left", 1, Held::default())
+        .unwrap();
+    ws.send(MIC, MIC, down);
+    assert_eq!(sent(&mut ws), [(
+        "voice".into(),
+        serde_json::json!({"start":true,"hold":true})
+    )]);
+    ws.send(MIC, MIC, cancel);
+    assert_eq!(sent(&mut ws), [(
+        "voice".into(),
+        serde_json::json!({"stop":true})
+    )]);
+    ws.send(MIC, MIC, up);
+    assert!(sent(&mut ws).is_empty());
+    let plain = crate::Pointer {
+        press: Some("drag".into()),
+        ..Default::default()
+    };
+    assert!(plain.cancel_message(&at, "left", 1).is_none());
+}
+
+#[test]
 fn a_hold_sends_text_even_for_a_spoken_stop_and_keeps_the_draft() {
     let (_dir, mut ws) = talking();
     use crate::{Held, PointerPhase, Travel};

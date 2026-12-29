@@ -186,6 +186,9 @@ export type Range = {
 -- beyond while dragging outside); `dx` and `dy` pixels since then.
 export type PointerMsg = {
 	phase: "down" | "move" | "up" | "hover" | "leave",
+	-- With `pointer = { cancel_on_loss = true, ... }`, an interrupted
+	-- press gets an up with cancelled set. Discard the operation.
+	cancelled: boolean?,
 	x: number,
 	y: number,
 	dx: number,

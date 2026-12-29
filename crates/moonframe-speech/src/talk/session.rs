@@ -86,7 +86,7 @@ pub(super) struct Session {
     pub(super) owner: String,
     pub(super) origin: Origin,
     pub(super) engine: Engine,
-    pub(super) reader: Reader,
+    pub(super) reader: Option<Reader>,
     pub(super) muted: bool,
     pub(super) mouth: Mouth,
     /// The models are in memory, or why they can't be.
@@ -121,7 +121,7 @@ impl Session {
     pub(super) fn new(
         (owner, origin): (String, Origin),
         engine: Engine,
-        reader: Reader,
+        reader: Option<Reader>,
         mouth: Mouth,
         open: OpenEar,
         wake: Arc<dyn Fn() + Send + Sync>,
@@ -156,8 +156,9 @@ impl Session {
         }
     }
 
-    pub(super) fn press(&mut self) {
+    pub(super) fn press(&mut self, choices: &Choices) -> Result<(), String> {
         self.pressed = Some(Instant::now());
+        self.open_ear(choices)
     }
 
     pub(super) fn held(&self) -> bool {
@@ -202,8 +203,10 @@ impl Session {
         } else {
             reading.chunks.next(text)
         };
-        if !reading.hushed {
-            self.mouth.say(pieces, &self.reader);
+        if !reading.hushed
+            && let Some(reader) = &self.reader
+        {
+            self.mouth.say(pieces, reader);
         }
     }
 
@@ -341,27 +344,32 @@ impl Session {
                 self.level = 0.0;
                 self.opening += 1;
             }
-        } else if self.ear.is_none() {
-            self.opening += 1;
-            self.stale = false;
-            let (opening, hears, wake) = (self.opening, self.hears.clone(), Arc::clone(&self.wake));
-            let frames = (choices.pause * 50.0).round() as usize;
-            let opened = (self.open)(
-                frames,
-                Box::new(move |heard| {
-                    // Levels wait for the next look; the rest is news now.
-                    let quiet = matches!(heard, Heard::Level(_));
-                    if hears.send((opening, heard)).is_ok() && !quiet {
-                        wake();
-                    }
-                }),
-            );
-            match opened {
-                Ok(ear) => self.ear = Some(ear),
-                Err(problem) => news.push(News::Failed(problem)),
-            }
+        } else if self.ear.is_none()
+            && let Err(problem) = self.open_ear(choices)
+        {
+            news.push(News::Failed(problem));
         }
         news
+    }
+
+    // Starting the worker here lets button-down capture immediately,
+    // without waiting for the provider's next tick or loading the models.
+    fn open_ear(&mut self, choices: &Choices) -> Result<(), String> {
+        self.opening += 1;
+        self.stale = false;
+        let (opening, hears, wake) = (self.opening, self.hears.clone(), Arc::clone(&self.wake));
+        let frames = (choices.pause * 50.0).round() as usize;
+        self.ear = Some((self.open)(
+            frames,
+            Box::new(move |heard| {
+                // Levels wait for the next look; the rest is news now.
+                let quiet = matches!(heard, Heard::Level(_));
+                if hears.send((opening, heard)).is_ok() && !quiet {
+                    wake();
+                }
+            }),
+        )?);
+        Ok(())
     }
 
     /// Closes the microphone, to open again as `look` finds it wanted: with

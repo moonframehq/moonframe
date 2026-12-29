@@ -157,9 +157,29 @@ fn add(pieces: &mut Vec<Piece>, next: Piece) {
     let Some(first) = next.words.first() else {
         return;
     };
-    let last = pieces.last().and_then(|piece| piece.words.last());
-    if last.is_some_and(|last| first.start < last.start) {
-        pieces.clear();
+    // A cumulative result can start at exactly the same timestamp as
+    // a one-word final. Keep any earlier, disjoint results.
+    while let Some(previous) = pieces.last_mut() {
+        let keep = previous
+            .words
+            .partition_point(|word| word.start < first.start);
+        if keep == previous.words.len() {
+            break;
+        }
+        if keep == 0 {
+            pieces.pop();
+            continue;
+        }
+        // Only the tail overlaps. Preserve the earlier words in both
+        // timed transcripts and plain dictation.
+        previous.words.truncate(keep);
+        previous.text = previous
+            .words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        break;
     }
     pieces.push(next);
 }
@@ -352,6 +372,31 @@ mod tests {
             text: text.to_owned(),
             words: vec![word],
         }
+    }
+
+    #[test]
+    fn a_cumulative_result_replaces_a_single_word_at_the_same_time() {
+        let mut pieces = vec![piece("Ready.", 0.0), piece("Go", 2.0)];
+        add(&mut pieces, piece("Go home.", 2.0));
+        let texts: Vec<_> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+        assert_eq!(texts, ["Ready.", "Go home."]);
+    }
+
+    #[test]
+    fn a_revision_of_the_last_word_keeps_the_beginning() {
+        let mut first = piece("Please", 0.0);
+        first.text = "Please go".into();
+        first.words.push(Word {
+            text: "go".into(),
+            start: 1.0,
+            ..Word::default()
+        });
+        let mut pieces = vec![first];
+        add(&mut pieces, piece("go home.", 1.0));
+        assert_eq!(pieces[0].text, "Please");
+        assert_eq!(pieces[0].words[0].text, "Please");
+        assert!(pieces[0].words.get(1).is_none());
+        assert_eq!(pieces[1].text, "go home.");
     }
 
     #[test]

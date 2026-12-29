@@ -332,6 +332,7 @@ fn holding_collects_pauses_and_the_last_words_in_one_text_only_on_release() {
     let mut rig = Rig::new();
     rig.begin();
     rig.tell(CHAT, json!({"start": true, "hold": true}));
+    assert!(rig.open(), "capture starts before the first tick");
     // The microphone opens even while the local models are warming up.
     *crate::lock(&rig.talk.session.as_ref().unwrap().loaded) = None;
     rig.until("held", |rig| rig.open() && rig.state["held"] == true);
@@ -364,6 +365,27 @@ fn holding_collects_pauses_and_the_last_words_in_one_text_only_on_release() {
         true
     );
     assert!(!rig.open());
+}
+
+#[test]
+fn only_hands_free_needs_a_working_reader() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.talk.voices.clear();
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    assert!(rig.open());
+    assert_eq!(rig.told.last().unwrap()["ok"], true);
+    rig.say_aloud("Write this.");
+    thread::sleep(crate::HOLD);
+    rig.tell(CHAT, json!({"release":true}));
+    rig.handed_over();
+    rig.until("text", |rig| rig.said() == ["Write this."]);
+    rig.tell(CHAT, json!({"start":true,"hold":true}));
+    rig.tell(CHAT, json!({"release":true}));
+    assert!(!rig.open());
+    let ended = rig.told.last().unwrap();
+    assert_eq!(ended["ended"], true);
+    assert_eq!(ended["error"], "No voice named `reader`");
 }
 
 #[test]

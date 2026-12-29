@@ -5,6 +5,8 @@ Turn it on in **Settings… → Plugins**: each message box gets a mic beside Se
 
 - **Hold the mic to speak, then release to send one text message.** Pause as
   often as you like. The answer stays in text and your typed draft stays put.
+  Dictation works even if the selected speaking voice is unavailable. Losing
+  the press, for example by switching windows, discards the recording.
 - **Click for hands-free conversation.** A pause ends what you say, which is sent as a message,
   and the answer is read to you sentence by sentence while it is still written.
   The mic lights up meanwhile: blue as it listens, red as it hears you, amber as

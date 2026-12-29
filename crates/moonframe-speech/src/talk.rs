@@ -345,7 +345,12 @@ impl Talk {
     }
 
     fn begin(&mut self, host: &Handle, from: &str, hold: bool) -> Result<(), String> {
-        let (engine, reader) = (self.engine()?, self.reader()?);
+        let engine = self.engine()?;
+        let reader = if hold {
+            None
+        } else {
+            Some(self.reader()?)
+        };
         if let Some(before) = self.session.take()
             && (before.owner != from || before.origin != host.origin())
         {
@@ -363,11 +368,23 @@ impl Talk {
             Arc::clone(&wake),
         );
         if hold {
-            session.press();
+            session.press(&self.choices)?;
         }
         self.load(&session, wake)?;
         self.session = Some(session);
         Ok(())
+    }
+
+    /// A hold only needs recognition. Validate the voice when a quick
+    /// release switches to hands-free, using the latest service status.
+    fn start_reader(&mut self, host: &Handle) {
+        let reader = match self.reader() {
+            Ok(reader) => reader,
+            Err(problem) => return self.end(host, Some(problem)),
+        };
+        if let Some(session) = &mut self.session {
+            session.reader = Some(reader);
+        }
     }
 
     /// Has the models it needs in memory before anybody has spoken.
@@ -421,9 +438,15 @@ impl Talk {
             self.end(host, None);
             return;
         }
-        let reader = self.reader();
-        if let (Some(session), Ok(reader)) = (&mut self.session, reader) {
-            session.reader = reader;
+        let reader = self
+            .session
+            .as_ref()
+            .filter(|session| !session.held())
+            .and_then(|_| self.reader().ok());
+        if let Some(session) = &mut self.session {
+            if let Some(reader) = reader {
+                session.reader = Some(reader);
+            }
             if pause {
                 session.reopen();
             }
@@ -685,6 +708,9 @@ impl Native for Talk {
                     session.muted = muted;
                 } else if on("release") {
                     session.release();
+                    if !session.held() && session.reader.is_none() {
+                        self.start_reader(host);
+                    }
                 } else if on("finish") {
                     session.finish();
                 } else if on("stop") {
