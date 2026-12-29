@@ -405,7 +405,11 @@ fn the_shell_hears_whose_agent_calls_its_tool(cx: &mut TestAppContext) {
         app.update(cx, |app, cx| {
             let tool = app.agent_tool(SHELL, "note").unwrap();
             let call = (Data::Nil, "c1");
-            app.call_for_agent("window-3", (SHELL, &tool), call, false, cx)
+            let caller = Caller {
+                window: "window-3".to_owned(),
+                host: None,
+            };
+            app.call_for_agent(caller, (SHELL, &tool), call, false, cx)
                 .unwrap();
         });
     });
