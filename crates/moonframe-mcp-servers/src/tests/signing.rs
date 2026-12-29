@@ -44,6 +44,11 @@ fn read(stream: &TcpStream) -> Option<Asked> {
 /// An MCP server with one tool, that takes the token `granted`, and the
 /// service that grants it. Answers with its address.
 fn serve() -> String {
+    serve_until_revoked(|_| {})
+}
+
+/// The same, which tells `revoked` each token it is asked to end.
+fn serve_until_revoked(revoked: impl Fn(String) + Send + 'static) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let origin = base.clone();
@@ -65,8 +70,13 @@ fn serve() -> String {
                         "authorization_endpoint": format!("{origin}/auth"),
                         "token_endpoint": format!("{origin}/token"),
                         "registration_endpoint": format!("{origin}/register"),
+                        "revocation_endpoint": format!("{origin}/revoke"),
                     }),
                 ),
+                "/revoke" => {
+                    revoked(String::from_utf8(asked.body.clone()).unwrap());
+                    (200, json!({}))
+                },
                 "/register" => {
                     let app: Value = serde_json::from_slice(&asked.body).unwrap();
                     assert_eq!(app["client_name"], "Test");
@@ -176,7 +186,8 @@ fn page(harness: &Harness, nth: usize) -> String {
 #[cfg_attr(windows, ignore = "would write to the user's Credential Manager")]
 fn the_user_signs_in_in_their_browser_and_out_without_sheprd() {
     let mut harness = Harness::new();
-    let base = serve();
+    let (tell, told) = std::sync::mpsc::channel();
+    let base = serve_until_revoked(move |body| tell.send(body).unwrap());
     let add = json!({ "add": { "name": "issues", "url": format!("{base}/mcp") } });
     harness.send("shell", add);
     let view = harness.send("shell", json!({ "sign_in": "issues", "id": 1 }));
@@ -197,8 +208,20 @@ fn the_user_signs_in_in_their_browser_and_out_without_sheprd() {
 
     let view = harness.send("shell", json!({ "sign_out": "issues" }));
     assert_eq!(server(&view, "issues")["state"], "sign_in");
+    // The service is told too, or a copy of the token would still work.
+    let ended = told.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(ended.contains("token=granted"), "{ended}");
+
+    // Removing it does the same.
+    harness.send("shell", json!({ "sign_in": "issues" }));
+    agree(&page(&harness, 1));
+    until(&mut harness, "signed in again", |view| {
+        server(view, "issues")["state"] == "ready"
+    });
     let view = harness.send("shell", json!({ "remove": "issues" }));
     assert_eq!(view["servers"], json!([]));
+    let ended = told.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(ended.contains("token=granted"), "{ended}");
 }
 
 #[test]
@@ -302,5 +325,35 @@ fn a_keyring_that_cannot_be_used_is_said_without_sheprds_settings() {
         for word in ["github", "gh_token", "allow_plaintext"] {
             assert!(!said.to_lowercase().contains(word), "{said}");
         }
+    }
+}
+
+/// One that stays as long as the browser it started is not waited for.
+#[cfg(unix)]
+#[test]
+fn an_opener_that_stays_holds_nothing_and_one_that_fails_says_so() {
+    use {crate::sign_in::open, std::process::Command};
+    let sh = |script: &str| {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    };
+    let started = Instant::now();
+    assert_eq!(open(sh("sleep 30"), Duration::from_millis(100)), Ok(()));
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let patience = Duration::from_secs(20);
+    assert_eq!(open(sh("exit 0"), patience), Ok(()));
+    assert!(open(sh("exit 3"), patience).is_err());
+    assert!(open(Command::new("/nowhere/opener"), patience).is_err());
+}
+
+#[test]
+fn only_a_web_page_is_opened() {
+    for url in [
+        "file:///etc/passwd",
+        "https://a.dev/ --flag",
+        "https://a.dev/\"x",
+    ] {
+        assert!(crate::sign_in::browser(url).is_err(), "{url}");
     }
 }

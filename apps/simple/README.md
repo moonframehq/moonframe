@@ -231,8 +231,16 @@ whose agent is signed out offers the same sign-in over its message box.
   key in Settings, and Simple gives the servers to its chats itself
   (`providers/mcp`). Sheprd has a list like it for its own chats; neither uses
   the other's. A server found there is copied without its sign-in, so you
-  sign in again. With an older `sheprd-acp`, one without `--no-gateway`, a chat
-  also gets the servers set up in Sheprd. Ask the agent to "connect Linear" and the app
+  sign in again. One that is off in Sheprd is added off, and one Sheprd keeps
+  to some folders starts off in every chat. Signing out, or removing a server,
+  also has the service end the sign-in, where it can be told to. With an older
+  `sheprd-acp`, one without `--no-gateway`, a chat also gets the servers set up
+  in Sheprd, and says so over its message box. A chat on another computer
+  leaves out that computer's in the same way.
+  The switches decide what the agent is offered. They are no wall around an
+  agent with a shell, which runs as you and can start any program you can,
+  Simple's gateway too: turn a server off for every chat, or sign out, to be
+  sure. Ask the agent to "connect Linear" and the app
   asks you first. A chat started before a server was added may need
   starting again to see it.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
@@ -390,7 +398,8 @@ whose agent is signed out offers the same sign-in over its message box.
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command. X takes an app of your own: its row says how to
-  make one, and signs in with its client ID, for all X lets an app do.
+  make one, and signs in with its client ID, for all X lets an app do or, if you
+  tick it, only to read.
   The first four and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
   `mods/settings-environment`, `mods/settings-chats`,
   `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.

@@ -36,15 +36,14 @@ impl Known {
 }
 
 fn signed_in(config: &Config, settings: &Settings) -> BTreeSet<String> {
+    // All at once: each read of the keyring is a call to another process.
+    let known = config.all_signed_in().unwrap_or_else(|error| {
+        tracing::warn!("mcp: the sign-ins cannot be read: {error}");
+        BTreeSet::new()
+    });
     settings
         .active()
-        .filter(|record| record.server.auth != Auth::None)
-        .filter(|record| {
-            config.signed_in(record).unwrap_or_else(|error| {
-                tracing::warn!("mcp: the sign-in of {}: {error}", record.server.name);
-                false
-            })
-        })
+        .filter(|record| record.server.auth != Auth::None && known.contains(&record.id))
         .map(|record| record.server.name.clone())
         .collect()
 }

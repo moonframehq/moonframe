@@ -158,8 +158,9 @@ impl Chats {
                         pid,
                         endpoint,
                         given,
+                        sheprds,
                     }) => {
-                        chat.given = given;
+                        (chat.given, chat.sheprds) = (given, sheprds);
                         chat.pid = Some(pid);
                         chat.endpoint = Some(endpoint.clone());
                         chat.phase = Phase::Reconnecting;
@@ -308,6 +309,7 @@ mod tests {
             fresh: true,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: None,
             output_revisions: Default::default(),
             opened: Default::default(),

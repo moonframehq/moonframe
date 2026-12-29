@@ -1,13 +1,14 @@
 //! Services whose MCP server registers no app by itself, so the user makes one
 //! with the service and gives its client ID. Sheprd's presets have none of
-//! them. Their sign-in asks for every scope the server advertises.
+//! them. Their sign-in asks for every scope the server advertises, or for those
+//! that only read.
 
 use {
-    herdr_mcp::gateway::{Auth, Server},
+    herdr_mcp::gateway::{App, Auth, Server},
     serde_json::{Value, json},
 };
 
-/// Where Sheprd's sign-in returns to for an app of the user's own. The service
+/// Where the sign-in returns to for an app of the user's own. The service
 /// takes only an address registered with it, to the letter.
 pub(crate) const CALLBACK: &str = "http://127.0.0.1:17823/callback";
 
@@ -22,6 +23,8 @@ pub(crate) struct Service {
     console: &'static str,
     /// The kind of app to make there, one that needs no secret.
     kind: &'static str,
+    /// What a sign-in that only reads asks for, space separated.
+    reads: &'static str,
 }
 
 pub(crate) const SERVICES: &[Service] = &[
@@ -34,6 +37,8 @@ pub(crate) const SERVICES: &[Service] = &[
         url: "https://api.x.com/mcp",
         console: "https://console.x.com",
         kind: "Native App",
+        reads: "tweet.read users.read bookmark.read follows.read like.read list.read mute.read \
+                block.read space.read dm.read offline.access",
     },
     // keep-sorted end
 ];
@@ -51,9 +56,16 @@ pub(crate) fn of(server: &Server) -> Option<&'static Service> {
         .find(|service| service.url.eq_ignore_ascii_case(url))
 }
 
+/// The service `server` is, when it signs in with no app of the user's.
+pub(crate) fn lacks_client(server: &Server) -> Option<&'static Service> {
+    let asks = matches!(server.auth, Auth::Oauth | Auth::None) && server.client_id.is_none();
+    of(server).filter(|_| asks)
+}
+
 impl Service {
-    /// The server, signing in as the user's app `client_id`.
-    pub(crate) fn to_server(&self, client_id: &str) -> Result<Server, String> {
+    /// The server, signing in as the user's app `client_id`, for all the
+    /// service offers or `read_only`.
+    pub(crate) fn to_server(&self, client_id: &str, read_only: bool) -> Result<Server, String> {
         let client_id = client_id.trim();
         if client_id.is_empty() {
             return Err(self.needs_client());
@@ -66,6 +78,10 @@ impl Service {
             url: Some(self.url.to_owned()),
             auth: Auth::Oauth,
             client_id: Some(client_id.to_owned()),
+            app: App {
+                scope: read_only.then(|| self.reads.to_owned()),
+                ..App::default()
+            },
             enabled: true,
             ..Server::default()
         })

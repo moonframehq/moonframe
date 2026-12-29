@@ -16,6 +16,7 @@ use {
             atomic::{AtomicBool, Ordering},
         },
         thread,
+        time::{Duration, Instant},
     },
 };
 
@@ -152,25 +153,51 @@ impl SignIns {
     }
 }
 
+/// How long an opener has to say that it could not. One may stay as long as the
+/// browser it started, as `xdg-open` can.
+const OPENS: Duration = Duration::from_secs(3);
+
 /// Opens `url` in the user's browser.
 pub(crate) fn browser(url: &str) -> Result<(), String> {
     // The server said it: nothing else may be opened by it.
-    if !url.starts_with("https://") && !url.starts_with("http://") {
+    let page = url.starts_with("https://") || url.starts_with("http://");
+    if !page || url.contains(|c: char| c.is_control() || c.is_whitespace() || c == '"') {
         return Err("the server gave no web page to sign in on".to_owned());
     }
-    let program = if cfg!(target_os = "macos") {
-        "/usr/bin/open"
+    let mut command = if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/open")
+    } else if cfg!(windows) {
+        let mut command = Command::new("rundll32");
+        command.arg("url.dll,FileProtocolHandler");
+        command
     } else {
-        "xdg-open"
+        Command::new("xdg-open")
     };
-    let status = Command::new(program)
-        .arg(url)
+    command.arg(url);
+    open(command, OPENS)
+}
+
+/// Runs `command`, and waits `patience` for it to fail.
+pub(crate) fn open(mut command: Command, patience: Duration) -> Result<(), String> {
+    let failed = || "can't open your browser".to_owned();
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
-    match status {
-        Ok(status) if status.success() => Ok(()),
-        Ok(_) | Err(_) => Err("can't open your browser".to_owned()),
+        .spawn()
+        .map_err(|_| failed())?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(_)) | Err(_) => return Err(failed()),
+            Ok(None) if started.elapsed() < patience => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => break,
+        }
     }
+    // Only to have its end noticed; without the thread it is noticed later.
+    let _ = thread::Builder::new()
+        .name("mcp-browser".to_owned())
+        .spawn(move || child.wait());
+    Ok(())
 }

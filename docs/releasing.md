@@ -244,7 +244,7 @@ environment:
 
 | Name | Kind | Value |
 | --- | --- | --- |
-| `MACOS_SIGNING_IDENTITY` | variable | `Developer ID Application: Name (TEAMID)`; setting it turns signing on |
+| `MACOS_SIGNING_IDENTITY` | variable | `Developer ID Application: Name (TEAMID)`; setting it turns signing on, and has the app keep sign-ins in the Keychain rather than a private file |
 | `MACOS_CERTIFICATE_P12_BASE64` | secret | the Developer ID Application certificate and key, exported as .p12, base64 |
 | `MACOS_CERTIFICATE_PASSWORD` | secret | that .p12's password |
 | `APPLE_API_KEY_ID` | variable | an App Store Connect API key's ID, for notarization |

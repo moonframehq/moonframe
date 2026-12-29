@@ -69,6 +69,7 @@ fn a_computer_without_the_program_says_so() {
         settings: None,
         asks: true,
         tools: false,
+        own_servers: false,
     });
     // One may be installed for all users of the computer the test runs on.
     let installed = ["Sheprd", "Herdr"]
@@ -163,6 +164,7 @@ fn what_a_chat_starts_with_is_never_run_by_the_shell() {
         settings: Some(odd),
         asks: false,
         tools: false,
+        own_servers: false,
     });
     let quoted = shell_quote(odd);
     let named = script.matches("touch").count();
@@ -195,4 +197,56 @@ fn a_file_that_is_a_link_is_not_the_windows() {
     assert_eq!(ask("a.luau"), "");
     std::os::unix::fs::symlink(&root, folder.join("components")).unwrap();
     assert_eq!(ask("components/row.luau"), "");
+}
+
+/// Starts a chat there with a program whose help says `help`, and answers with
+/// what the script said and what the program was started with.
+fn started(help: &str, own_servers: bool) -> (Vec<u8>, String) {
+    use std::os::unix::{fs::PermissionsExt as _, net::UnixListener};
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join(".herdr/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // Listens at once: its socket was made before it ran.
+    let _socket = UnixListener::bind(home.path().join("s")).unwrap();
+    let program = bin.join("sheprd-acp");
+    let fake = format!(
+        "#!/bin/sh
+if [ \"$1\" = --help ]; then echo '{help}'; exit 0; fi
+echo \"$*\" >\"$HOME/words\"
+mkdir -p \"$HOME/.local/state/sheprd/chats\"
+mv \"$HOME/s\" \"$HOME/.local/state/sheprd/chats/${ENDPOINT_ENV}.sock\"
+exec sleep 3
+"
+    );
+    std::fs::write(&program, fake).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = start(&Start {
+        place: &place(),
+        endpoint: &EndpointId::random(),
+        agent: "claude",
+        load: None,
+        settings: None,
+        asks: false,
+        tools: false,
+        own_servers,
+    });
+    let (code, said) = run(home.path(), &script);
+    assert_eq!(code, Some(0), "{said}");
+    let words = std::fs::read_to_string(home.path().join("words")).unwrap();
+    (said.into_bytes(), words)
+}
+
+/// An agent there gets the servers set up in Sheprd there only where the app
+/// keeps none of its own, or it is said.
+#[test]
+fn an_app_with_its_own_servers_leaves_out_the_ones_of_sheprd_there() {
+    let (said, words) = started("  --no-gateway  Leave out", true);
+    assert!(words.starts_with("--headless --no-gateway "), "{words}");
+    assert!(!has_sheprds(&said));
+    let (said, words) = started("  --name NAME", true);
+    assert!(!words.contains("--no-gateway"), "{words}");
+    assert!(has_sheprds(&said));
+    let (said, words) = started("  --no-gateway  Leave out", false);
+    assert!(!words.contains("--no-gateway"), "{words}");
+    assert!(!has_sheprds(&said));
 }

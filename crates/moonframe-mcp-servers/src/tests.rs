@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod imports;
 mod signing;
 
 use {
@@ -537,14 +538,19 @@ fn a_server_kept_to_some_folders_is_off_in_a_new_chat() {
 #[test]
 fn an_import_is_the_one_of_the_agent_it_names() {
     let mut harness = Harness::new();
-    let found = |url: &str| Server {
-        name: "shop".to_owned(),
-        url: Some(url.to_owned()),
-        ..Server::default()
+    let found = |source, url: &str| own::Found {
+        source,
+        server: Server {
+            name: "shop".to_owned(),
+            url: Some(url.to_owned()),
+            enabled: true,
+            ..Server::default()
+        },
+        limited: false,
     };
     harness.provider.imports = Some(vec![
-        ("Claude", found("https://claude.example.com/mcp")),
-        ("Codex", found("https://codex.example.com/mcp")),
+        found("Claude", "https://claude.example.com/mcp"),
+        found("Codex", "https://codex.example.com/mcp"),
     ]);
     let view = harness.send("shell", json!({}));
     let ids = [0, 1].map(|index| view["imports"][index]["id"].clone());
@@ -559,7 +565,7 @@ fn an_import_is_the_one_of_the_agent_it_names() {
     }
     // It became another since the user was asked, though it looks the same.
     harness.provider.imports.as_mut().unwrap()[0] =
-        ("Claude", found("https://claude.example.com/other"));
+        found("Claude", "https://claude.example.com/other");
     harness.send("shell", json!({ "import": ids[0], "id": "x" }));
     assert_eq!(harness.answer()["ok"], false);
     for import in [
@@ -582,7 +588,12 @@ fn an_import_of_the_longest_name_has_a_short_id() {
         ..Server::default()
     };
     assert!(server.validate().is_ok());
-    assert!(crate::view::import_id("Claude", &server).len() <= 32);
+    let found = own::Found {
+        source: "Claude",
+        server,
+        limited: false,
+    };
+    assert!(crate::view::import_id(&found).len() <= 32);
 }
 
 /// What a chat's start gives it is saved as it returns, in place of what the
@@ -646,4 +657,5 @@ fn x_is_added_with_the_users_own_app_and_asks_for_every_scope() {
     assert_eq!(saved.client_id.as_deref(), Some("my-app"));
     // No scope and no `read_only`: the sign-in asks for all the server advertises.
     assert_eq!(saved.url.as_deref(), Some("https://api.x.com/mcp"));
+    assert_eq!(saved.app.scope, None);
 }

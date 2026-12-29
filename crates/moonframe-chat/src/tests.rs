@@ -142,6 +142,7 @@ fn the_servers_a_chat_was_given_are_saved() {
         .map(|id| json!({ "id": id, "owner": "chat", "agent": "claude", "cwd": "/" }));
     let [mut with, older] = saved;
     with["given"] = json!(["plugin-brain"]);
+    with["sheprds"] = true.into();
     // Where it was before its agent ran, wherever that leads now.
     with["folder"] = json!("/work");
     let store = dir.path().join("chats.json");
@@ -152,6 +153,7 @@ fn the_servers_a_chat_was_given_are_saved() {
         let state = lock(&chats.state);
         assert_eq!(state.chat("1000-1").unwrap().given, ["plugin-brain"]);
         assert!(state.chat("1000-2").unwrap().given.is_empty());
+        assert!(state.chat("1000-1").unwrap().sheprds && !state.chat("1000-2").unwrap().sheprds);
         let folder = |id| state.chat(id).unwrap().folder.clone();
         assert_eq!(
             (folder("1000-1"), folder("1000-2")),
@@ -668,6 +670,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             fresh: true,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),
@@ -955,6 +958,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             fresh: false,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: Some(transcript),
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),

@@ -2,17 +2,21 @@
 //! gives for a server.
 
 use {
-    crate::{own::told, own_app},
-    herdr_mcp::gateway::{Auth, Config, Keys, PRESETS, Record, Server, valid_name},
+    crate::{
+        own::{Found, told},
+        own_app,
+    },
+    herdr_mcp::gateway::{Auth, Config, Keys, PRESETS, Record, Server, SignedIn, valid_name},
     secrecy::SecretString,
     serde_json::Value,
+    std::thread,
 };
 
-/// `add`: a preset's id, `{ service, client_id }` for one that needs an app of
-/// the user's own, or `{ name?, url }` / `{ name?, command, args? }`. Answers
+/// `add`: a preset's id, `{ service, client_id, read_only? }` for one that
+/// needs an app of the user's own, or `{ name?, url }` / `{ name?, command, args? }`. Answers
 /// with the name it got.
 pub(crate) fn add(config: &Config, add: &Value) -> Result<String, String> {
-    let server = match add {
+    let mut server = match add {
         Value::String(id) => match own_app::find(id) {
             Some(service) => return Err(service.needs_client()),
             None => PRESETS
@@ -23,14 +27,22 @@ pub(crate) fn add(config: &Config, add: &Value) -> Result<String, String> {
         },
         Value::Object(fields) if fields.contains_key("service") => {
             let text = |key: &str| fields.get(key).and_then(Value::as_str).unwrap_or_default();
+            let read_only = fields.get("read_only") == Some(&Value::Bool(true));
             own_app::find(text("service"))
                 .ok_or("no such service")?
-                .to_server(text("client_id"))?
+                .to_server(text("client_id"), read_only)?
         },
         Value::Object(fields) => by_hand(fields)?,
         _ => return Err("`add` takes a preset's id or { url } or { command, args }".to_owned()),
     };
-    put_new(config, server)
+    server.enabled = true;
+    put_new(config, server, false)
+}
+
+/// Adds one another app has, on or off as it is there. One that app keeps to
+/// some folders goes to no chat here until the user gives it to one.
+pub(crate) fn import(config: &Config, found: &Found) -> Result<String, String> {
+    put_new(config, found.server.clone(), found.limited)
 }
 
 fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
@@ -63,9 +75,6 @@ fn by_hand(fields: &serde_json::Map<String, Value>) -> Result<Server, String> {
                 },
                 Auth::Oauth => {
                     server.client_id = text("client_id").map(str::to_owned);
-                    if let (None, Some(service)) = (&server.client_id, own_app::of(&server)) {
-                        return Err(service.needs_client());
-                    }
                 },
                 _ => {},
             }
@@ -144,9 +153,11 @@ pub(crate) fn suggested_name(server: &Server) -> String {
 }
 
 /// Adds `server`, its name made unique (`linear-2`) when one has it, and
-/// answers with that name.
-pub(crate) fn put_new(config: &Config, mut server: Server) -> Result<String, String> {
-    server.enabled = true;
+/// answers with that name. A `limited` one is off in every chat at first.
+fn put_new(config: &Config, mut server: Server, limited: bool) -> Result<String, String> {
+    if let Some(service) = own_app::lacks_client(&server) {
+        return Err(service.needs_client());
+    }
     config
         .edit(|settings| {
             let base = server.name.clone();
@@ -159,7 +170,12 @@ pub(crate) fn put_new(config: &Config, mut server: Server) -> Result<String, Str
                 return Err(herdr_mcp::gateway::Error::Invalid);
             }
             let name = server.name.clone();
-            settings.put(None, Record::new(server))?;
+            let record = Record::new(server);
+            let id = record.id;
+            settings.put(None, record)?;
+            if limited {
+                settings.policies.entry(id).or_default().future = false;
+            }
             Ok(name)
         })
         .map_err(|error| told(&error))
@@ -178,6 +194,17 @@ pub(crate) fn enable(config: &Config, name: &str, on: bool) -> Result<(), String
 
 /// Removes `name`, with its sign-in.
 pub(crate) fn remove(config: &Config, name: &str) -> Result<(), String> {
+    let record = find(config, name)?;
+    // First, as a sign-in is found by the server it is for. A keyring that
+    // can't be used must not keep a server the user wants gone.
+    let signed_in = (record.server.auth == Auth::Oauth)
+        .then(|| config.sign_out(&record))
+        .transpose()
+        .unwrap_or_else(|error| {
+            tracing::warn!("mcp: the sign-in of {name} is not revoked: {error}");
+            None
+        })
+        .flatten();
     config
         .edit(|settings| {
             let old = settings.find(name)?.clone();
@@ -185,7 +212,29 @@ pub(crate) fn remove(config: &Config, name: &str) -> Result<(), String> {
             next.deleted = true;
             settings.put(Some(&old), next)
         })
-        .map_err(|error| told(&error))
+        .map_err(|error| told(&error))?;
+    revoke(name, signed_in);
+    Ok(())
+}
+
+/// Has the service end a sign-in, so that no copy of its tokens works. It is
+/// already gone from here, so the user waits for no network and is told
+/// nothing if the service has no way to do it.
+fn revoke(name: &str, signed_in: Option<SignedIn>) {
+    let Some(signed_in) = signed_in else {
+        return;
+    };
+    let name = name.to_owned();
+    let spawned = thread::Builder::new()
+        .name("mcp-sign-out".to_owned())
+        .spawn(move || match signed_in.revoke() {
+            Ok(true) => tracing::debug!("mcp: {name} ended its sign-in"),
+            Ok(false) => tracing::info!("mcp: {name} has no way to be told to end a sign-in"),
+            Err(error) => tracing::warn!("mcp: {name} did not end its sign-in: {error}"),
+        });
+    if let Err(error) = spawned {
+        tracing::warn!("mcp: can't tell a server to end a sign-in: {error}");
+    }
 }
 
 pub(crate) fn find(config: &Config, name: &str) -> Result<Record, String> {
@@ -241,7 +290,9 @@ pub(crate) fn keep(config: &Config, name: &str, typed: &Value) -> Result<(), Str
 
 /// Drops the sign-in or key of `name`.
 pub(crate) fn sign_out(config: &Config, name: &str) -> Result<(), String> {
-    config
-        .forget(&find(config, name)?)
-        .map_err(|error| told(&error))
+    let signed_in = config
+        .sign_out(&find(config, name)?)
+        .map_err(|error| told(&error))?;
+    revoke(name, signed_in);
+    Ok(())
 }

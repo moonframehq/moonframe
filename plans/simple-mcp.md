@@ -8,15 +8,23 @@ itself.
 crates, not a list.** Simple has its own `mcp.toml`, sign-ins, keys and gateway:
 
 - `sheprd-mcp`'s `Owner` says whose list a `Config` is, so the same code keeps
-  Simple's in `<state>/mcp` with credentials of its own. The sign-in page and
-  the client a server registers say Simple.
+  Simple's in a folder of its own (`<state>/mcp-<profile>` when Moonframe runs
+  it, `<state>/mcp` as an app by itself) with credentials of its own. The
+  sign-in page and the client a server registers say Simple.
+- On macOS the credentials are in the Keychain only in a signed build, which
+  `MOONFRAME_SIGNED_BUILD` tells the crates as they compile (moonframe-providers'
+  `signed`). Any other build has a private file beside the list.
 - `moonframe-mcp-servers` signs in itself: it opens the browser and waits on a
   thread. The address is never published, as every mod reads `app.mcp`.
 - `moonframe mcp servers` is the gateway a chat gets, `moonframe-gateway`, and
   `sheprd-acp --no-gateway` leaves out Sheprd's. The release `sheprd-acp.sh`
-  pins has to have that option.
+  pins has to have that option; a chat whose program lacks it says so.
+- A chat's switches filter what the gateway offers. They do not hold an agent
+  that has a shell: it runs as the user, so it can run the same gateway for
+  another folder. In a signed build the folder is part of the Keychain entry's
+  name, so a list written elsewhere finds no sign-in.
 - Sheprd's servers are offered under "Set up in other apps", without their
-  sign-ins. Some services, X among them, keep one sign-in per app and user:
+  sign-ins, off or limited as they are there. Some services, X among them, keep one sign-in per app and user:
   signing in here with the same client ID ends the one in Sheprd.
 
 Later, `sheprd-mcp` and `sheprd-credentials` can move to Moonkit

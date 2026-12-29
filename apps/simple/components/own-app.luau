@@ -1,7 +1,9 @@
 -- How to connect a service that wants an app of the user's own: where to make
 -- it, the address to register, and a field for its client ID. It tells its
--- parent `{ connect = service, client_id }`. There is no secret to type.
+-- parent `{ connect = service, client_id, read_only }`. There is no secret to
+-- type.
 
+local checkbox = use "checkbox"
 local copy_field = use "copy-field"
 
 type Props = {
@@ -11,7 +13,7 @@ type Props = {
 	busy: boolean?,
 }
 
-type State = { client: string }
+type State = { client: string, read_only: boolean }
 
 local function trimmed(text: string): string
 	return string.match(text, "^%s*(.-)%s*$") or ""
@@ -21,7 +23,7 @@ return component {
 	title = "Own App",
 	category = "Simple",
 	icon = "key-round",
-	description = "The steps to connect a service with an app of the user's own, and a field for its client ID.",
+	description = "The steps to connect a service with an app of the user's own, a field for its client ID, and whether it may only read.",
 	when = "Simple's page of what can be connected, for an MCP server that registers no app by itself.",
 	props = {
 		["service"] = "its `id`, told back as `connect`",
@@ -36,7 +38,7 @@ return component {
 	},
 
 	init = function(previous: State?): State
-		return previous or { client = "" }
+		return { client = if previous then previous.client else "", read_only = previous ~= nil and previous.read_only == true }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -46,9 +48,12 @@ return component {
 			if client == "" or props.busy then
 				return nil, nil
 			end
-			return state, { { to = "parent", msg = { connect = props.service, client_id = client } } }
+			return state, { { to = "parent", msg = { connect = props.service, client_id = client, read_only = state.read_only } } }
 		elseif type(msg) == "table" and msg.msg == "client" then
 			state.client = msg.value or ""
+			return state, nil
+		elseif msg == "read-only" then
+			state.read_only = not state.read_only
 			return state, nil
 		end
 		return nil, nil
@@ -66,7 +71,15 @@ return component {
 				ui.text { "Client ID", size = "small", weight = "medium", tone = "muted" },
 				ui.input { id = "own-app-client", value = state.client, placeholder = "The app's OAuth 2.0 client ID", change = "client", submit = "connect" },
 			},
-			ui.text { `Every chat can then do all that {props.name} lets the app do as you, posting and messages too.`, size = "small", tone = "muted", wrap = true },
+			checkbox { label = "Only let it read", checked = state.read_only, msg = "read-only" },
+			ui.text {
+				if state.read_only
+					then `Every chat can then read what you can on {props.name}, your messages too, and change nothing. To let it post later, remove {props.name} and add it again.`
+					else `Every chat can then do all that {props.name} lets the app do as you, posting and messages too.`,
+				size = "small",
+				tone = "muted",
+				wrap = true,
+			},
 			ui.row {
 				gap = "small",
 				align = "center",

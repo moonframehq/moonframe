@@ -213,11 +213,15 @@ pub(crate) struct Takes {
     pub no_gateway: bool,
 }
 
+/// Asked once more when it does not answer, as a busy computer's may not: a
+/// chat would run without the app's servers, and maybe with Sheprd's.
 pub(crate) fn takes(program: &Path, path: &OsStr) -> Takes {
     takes_within(program, path, HELP_TIMEOUT)
+        .or_else(|| takes_within(program, path, HELP_TIMEOUT))
+        .unwrap_or_default()
 }
 
-fn takes_within(program: &Path, path: &OsStr, timeout: Duration) -> Takes {
+fn takes_within(program: &Path, path: &OsStr, timeout: Duration) -> Option<Takes> {
     let bounds = Bounds {
         deadline: Instant::now() + timeout,
         keep: HELP_MAX_BYTES,
@@ -229,17 +233,17 @@ fn takes_within(program: &Path, path: &OsStr, timeout: Duration) -> Takes {
     ) {
         Ok(output) => {
             let help = String::from_utf8_lossy(&output);
-            Takes {
+            Some(Takes {
                 mcp_servers: help_names(&help, MCP_OPTION),
                 no_gateway: help_names(&help, NO_GATEWAY_OPTION),
-            }
+            })
         },
         Err(error) => {
             tracing::warn!(
-                "chat: {} --help: {error}; skipping {MCP_OPTION}",
+                "chat: {} --help: {error}; not known to take {MCP_OPTION}",
                 program.display()
             );
-            Takes::default()
+            None
         },
     }
 }
@@ -278,6 +282,10 @@ pub(crate) struct Started {
     pub endpoint: EndpointId,
     /// The names of the MCP servers it took.
     pub given: Vec<String>,
+    /// Its agent also has the ones set up in Sheprd ([`Chat::sheprds`]).
+    ///
+    /// [`Chat::sheprds`]: crate::Chat::sheprds
+    pub sheprds: bool,
 }
 
 /// Starts the chat program with no view, in a process group of its own so
@@ -294,6 +302,7 @@ pub(crate) fn spawn(
     }
     let mut command = Command::new(spawn.program);
     let mut given = Vec::new();
+    let mut sheprds = false;
     if let Some(path) = spawn.fixture {
         command.args(["mockup", "--headless"]).arg(path);
     } else {
@@ -307,6 +316,7 @@ pub(crate) fn spawn(
         if own && takes.no_gateway {
             command.arg(NO_GATEWAY_OPTION);
         } else if own {
+            sheprds = true;
             tracing::warn!(
                 "chat: {} takes no {NO_GATEWAY_OPTION}; its agent also gets the MCP servers set up in Sheprd",
                 spawn.program.display()
@@ -395,6 +405,7 @@ pub(crate) fn spawn(
                 pid,
                 endpoint,
                 given,
+                sheprds,
             });
         }
         if let Ok(Some(status)) = child.try_wait() {

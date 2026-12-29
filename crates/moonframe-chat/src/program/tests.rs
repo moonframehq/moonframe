@@ -50,6 +50,19 @@ fn the_program_s_own_help_says_whether_it_takes_mcp_servers() {
     assert!(!takes(&dir.path().join("missing"), path).mcp_servers);
 }
 
+/// It would have the servers set up in Sheprd without a word of it.
+#[cfg(unix)]
+#[test]
+fn a_program_that_did_not_answer_is_asked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("busy");
+    let script = "#!/bin/sh\n[ -f \"$0.asked\" ] || { : >\"$0.asked\"; exit 1; }\n\
+                  printf 'Options:\\n  --no-gateway   Leave out\\n'\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(takes(&program, OsStr::new("/usr/bin:/bin")).no_gateway);
+}
+
 #[cfg(unix)]
 #[test]
 fn help_check_uses_the_provided_path() {
@@ -97,7 +110,7 @@ fn help_check_bounds_a_stalling_program_and_reaps_it() {
         OsStr::new("/usr/bin:/bin"),
         Duration::from_secs(2),
     );
-    assert_eq!(result, Takes::default());
+    assert_eq!(result, None);
     assert!(started.elapsed() < Duration::from_secs(20));
 
     let raw: i32 = std::fs::read_to_string(&pid_file)

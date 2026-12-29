@@ -9,18 +9,20 @@
 //! answered `{ reply = id, action, ok, error? }` when it carries an `id`, or
 //! an `account`, which stands in for it:
 //! - `{ add = "<preset id>" }`, or `{ add = { name?, url } }`, `{ add = {
-//!   name?, command, args? } }`, or `{ add = { service, client_id } }` for a
-//!   preset with `own_app`, all answered with the `name` it got; one with a
+//!   name?, command, args? } }`, or `{ add = { service, client_id, read_only? }
+//!   }` for a preset with `own_app`, all answered with the `name` it got; one with a
 //!   `url` may say how it signs in, `auth = "none" | "oauth" | "bearer" |
 //!   "header"`, with `header` or `client_id`; `{ import = "<name>", source? }` adds one `imports`
-//!   lists, the first of that name unless `source` says whose.
+//!   lists, the first of that name unless `source` says whose. It is off when it
+//!   is there, and a `limited` one goes to no chat until switched on for it.
 //! - `{ enable = "<name>" }`, `{ disable = "<name>" }`, `{ remove = "<name>" }`.
 //! - `{ switch = "<name>", chat = "window-3", on = false }`: for that chat
 //!   alone, by the folder it works in; `{ forget = "window-3" }` drops what
 //!   was switched for it.
 //! - `{ sign_in = "<name>" }` opens the user's browser, and is answered at
 //!   once: `app.mcp` says how it goes. `{ cancel = "<name>" }` ends it, and
-//!   `{ sign_out = "<name>" }` drops the sign-in or key.
+//!   `{ sign_out = "<name>" }` drops the sign-in or key, and has the service end
+//!   the sign-in.
 //! - `{ account = "<name>", token = "…" }`, or `fields = { [key] = "…" }` for
 //!   one with `keys`: what the user typed. With `account`, `sign_in`, `cancel`
 //!   and `sign_out` may be `true`, as the `sign-in` component sends them.
@@ -48,10 +50,11 @@ pub use own::{GATEWAY, serve, server};
 
 use {
     crate::{
+        own::Found,
         sign_in::SignIns,
         state::{Known, Tools},
     },
-    herdr_mcp::gateway::{Config, Server},
+    herdr_mcp::gateway::Config,
     moonframe_connections::{Added, shared},
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, from_json, to_json},
@@ -90,7 +93,7 @@ struct Provider {
     tools: Tools,
     known: Known,
     /// What other apps' settings have, once a view looked.
-    imports: Option<Vec<(&'static str, Server)>>,
+    imports: Option<Vec<Found>>,
     /// In the app's connections while it runs.
     added: Option<Added>,
     /// The list, a sign-in or a server's tools changed since they were
@@ -174,14 +177,13 @@ impl Provider {
                     .imports
                     .iter()
                     .flatten()
-                    .find(|(from, server)| match source {
-                        Some(source) => source == *from && server.name == name,
+                    .find(|found| match source {
+                        Some(source) => source == found.source && found.server.name == name,
                         // Two agents may have one of a name: its id tells.
-                        None => view::import_id(from, server) == name,
+                        None => view::import_id(found) == name,
                     })
-                    .map(|(_, server)| server.clone())
                     .ok_or(format!("no server `{name}` to import"))?;
-                return edit::put_new(config, found).map(Some);
+                return edit::import(config, found).map(Some);
             },
             "enable" | "disable" => edit::enable(config, name()?, action == "enable"),
             "remove" => {
@@ -223,6 +225,8 @@ impl Native for Provider {
         self.mods = chats::mods();
         own::opened(&self.config);
         moonframe_providers::mcp::keeps_own_servers();
+        // One started ahead before this has Sheprd's servers, not these.
+        moonframe_providers::mcp::changed();
         if let Some(mods) = self.mods.clone() {
             // The `chat` provider's, as it starts one: saved before it answers,
             // so no prompt reaches an agent that has a server switched off.

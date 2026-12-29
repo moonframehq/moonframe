@@ -14,6 +14,7 @@
 //! and errors never carry a value.
 
 use {
+    crate::signed,
     herdr_credentials::{Store, file, keyring_read, keyring_save},
     secrecy::{ExposeSecret as _, SecretString},
     serde::Deserialize,
@@ -71,7 +72,7 @@ impl Secrets {
     /// there is no data folder (`dir`).
     pub(crate) fn new(slot: &str, dir: Option<PathBuf>) -> Self {
         let in_memory = dir.is_none();
-        let mut secrets = Self::with_store(Store::for_policy(false), slot, dir);
+        let mut secrets = Self::with_store(Store::for_owner(false, signed::SIGNED), slot, dir);
         if in_memory {
             secrets.memory = Some(Map::new());
         }
@@ -102,6 +103,22 @@ impl Secrets {
         Ok((dir, name))
     }
 
+    /// The keyring's record, moved there from the private file if a release
+    /// from before used that.
+    fn read_keyring(&self) -> Result<Option<SecretString>, herdr_credentials::Error> {
+        let kept = keyring_read(SERVICE, &self.slot)?;
+        let left = self.file().ok().filter(|(dir, _)| dir.is_dir());
+        let Some((dir, name)) = left.filter(|_| signed::ADOPTS) else {
+            return Ok(kept);
+        };
+        signed::adopt(
+            kept,
+            || file::read_checked(&dir, &name, validate),
+            |record| keyring_save(SERVICE, SERVICE, Some(record), &self.slot),
+            || file::store_checked(&dir, &name, None, true, validate),
+        )
+    }
+
     /// Every secret it keeps, by name.
     fn read(&self) -> Result<Map<String, Value>, String> {
         if let Some(memory) = &self.memory {
@@ -110,7 +127,7 @@ impl Secrets {
         let unreadable =
             |_| "secrets: the keyring could not be read; unlock it and try again".to_owned();
         let record = match self.store {
-            Store::Keyring => keyring_read(SERVICE, &self.slot).map_err(unreadable)?,
+            Store::Keyring => self.read_keyring().map_err(unreadable)?,
             Store::File => {
                 let (dir, name) = self.file()?;
                 private_dir(&dir).map_err(|error| format!("secrets: {error}"))?;
@@ -146,13 +163,17 @@ impl Secrets {
         let unwritable =
             |_| "secrets: the keyring refused the change; unlock it and try again".to_owned();
         match self.store {
-            Store::Keyring => keyring_save(
-                SERVICE,
-                "Moonframe provider secrets",
-                record.as_ref(),
-                &self.slot,
-            )
-            .map_err(unwritable),
+            Store::Keyring => {
+                keyring_save(SERVICE, SERVICE, record.as_ref(), &self.slot).map_err(unwritable)?;
+                // One the read could not remove would bring them back.
+                let left = self.file().ok().filter(|(dir, _)| dir.is_dir());
+                match left.filter(|_| signed::ADOPTS && record.is_none()) {
+                    Some((dir, name)) => {
+                        file::store_checked(&dir, &name, None, true, validate).map_err(unwritable)
+                    },
+                    None => Ok(()),
+                }
+            },
             Store::File => {
                 let (dir, name) = self.file()?;
                 private_dir(&dir).map_err(|error| format!("secrets: {error}"))?;

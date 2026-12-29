@@ -90,7 +90,7 @@
 //! mode?, model?, effort?, settings }`, the pickers of a chat not started yet, in the shape
 //! of a chat's `view` (none before the agent first ran); a chat is `{ id,
 //! owner, agent, cwd, created, status, error?, session?, favorite, waiting,
-//! asks?, unread, view?, host?, sign_in? }`, with `status` `"starting" "live" "reconnecting" "ended"
+//! asks?, unread, view?, host?, sign_in?, sheprds? }`, with `status` `"starting" "live" "reconnecting" "ended"
 //! "failed"`, `waiting` while its agent asks something, `asks` what kind of
 //! thing (`"question"`, one with choices, or `"permission"`), `unread` once
 //! a turn ended while no window showed it, until one does (only in an app
@@ -225,6 +225,9 @@ pub(crate) struct Chat {
     /// The names of the MCP servers its program was started with: an agent may
     /// have others of its own, under any name.
     pub(crate) given: Vec<String>,
+    /// Its agent also has the MCP servers set up in Sheprd, though this app
+    /// keeps a list of its own: its program can't leave them out.
+    pub(crate) sheprds: bool,
     pub(crate) transcript: Option<Transcript>,
     pub(crate) output_revisions: output::Revisions,
     /// The sub-agents whose steps a view shows.
@@ -262,6 +265,7 @@ impl Chat {
             fresh: false,
             settings: None,
             given: Vec::new(),
+            sheprds: false,
             transcript: None,
             output_revisions: output::Revisions::default(),
             opened: subagents::Opened::default(),

@@ -11,8 +11,8 @@
 //!   own_app? }`, `needs` naming a program missing here (`npx`), and
 //!   `own_app = { console, kind, callback }` saying where the user makes the
 //!   app whose client ID it takes, of which kind, and the address to register.
-//! - `imports`, once a view looked: `{ id, name, kind, target, source }`
-//!   found in Claude's, Codex's or Sheprd's settings and not added yet; two
+//! - `imports`, once a view looked: `{ id, name, kind, target, source, limited?,
+//!   off? }`, `limited` when it is kept to some folders there, found in Claude's, Codex's or Sheprd's settings and not added yet; two
 //!   may have one of the same name. The `id` is another once anything of
 //!   the server is, and at each launch.
 //! - `chats`: the names of the servers a chat does not get, by its window
@@ -20,7 +20,7 @@
 //!   new one does: those whose `new_chats` is not false.
 
 use {
-    crate::{chats, edit, look, own_app, sign_in::Stage, state::Known},
+    crate::{chats, edit, look, own::Found, own_app, sign_in::Stage, state::Known},
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
     std::{
@@ -33,7 +33,7 @@ use {
 pub(crate) fn view(
     config: Option<&Config>,
     known: &Known,
-    imports: Option<&[(&'static str, Server)]>,
+    imports: Option<&[Found]>,
     mods: Option<&Path>,
 ) -> Value {
     let settings = match config.map(Config::read) {
@@ -127,35 +127,48 @@ pub(crate) fn view(
     if let Some(imports) = imports {
         view["imports"] = imports
             .iter()
-            .filter(|(_, server)| {
+            .filter(|Found { server, .. }| {
                 !records.iter().any(|record| {
                     record.server.url == server.url
                         && record.server.command == server.command
                         && record.server.args == server.args
                 })
             })
-            .map(|(source, server)| {
-                json!({
-                    "id": import_id(source, server),
+            .map(|found| {
+                let server = &found.server;
+                let mut row = json!({
+                    "id": import_id(found),
                     "name": server.name,
                     "kind": kind(server),
                     "target": target(server),
-                    "source": source,
-                })
+                    "source": found.source,
+                });
+                if found.limited {
+                    row["limited"] = true.into();
+                }
+                if !server.enabled {
+                    row["off"] = true.into();
+                }
+                row
             })
             .collect();
     }
     view
 }
 
-/// What names the import `server` of `source`: short, as a view's keys have
+/// What names the import `found`: short, as a view's keys have
 /// to be. It is of all the server is, also what no view is shown, so the
 /// user's yes to one is never for what it became since. The key it is made
 /// with is new at each launch: every mod reads it, and it tells none of them
 /// what an argument or address holds.
-pub(crate) fn import_id(source: &str, server: &Server) -> String {
+pub(crate) fn import_id(found: &Found) -> String {
     static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
-    let whole = json!([source, server]).to_string();
+    let Found {
+        source,
+        server,
+        limited,
+    } = found;
+    let whole = json!([source, server, limited]).to_string();
     format!("{}-{:016x}", source.to_lowercase(), KEY.hash_one(whole))
 }
 

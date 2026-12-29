@@ -547,6 +547,18 @@ fn a_service_with_an_app_of_the_users_own_is_added_then_signed_in_to() {
         let failed = Data::map([("reply", "connect".into()), ("ok", false.into())]);
         ws.send("provider:mcp", PAGE, failed);
     }
+    // Asked to only read, it says so, and asks for that.
+    let drawn = |ws: &Workspace| {
+        let tree = ws.view_tree(&form, &|_| true, &|_, _| None);
+        tree.unwrap().lines()
+    };
+    assert!(drawn(&ws).contains("posting and messages too"));
+    ws.send(&form, &form, "read-only".into());
+    assert!(drawn(&ws).contains("change nothing"));
+    ws.send(&form, &form, "connect".into());
+    let out = ws.take_outbox();
+    let add = out.first().unwrap().2.get("add").unwrap();
+    assert_eq!(add.get("read_only"), Some(&true.into()));
     let added = Data::map([
         ("reply", "connect".into()),
         ("ok", true.into()),
@@ -577,6 +589,13 @@ fn a_server_that_was_added_is_given_its_key() {
     ws.set_host("mcp", mcp);
     assert!(listed(&ws).contains("Needs its key"), "{}", listed(&ws));
     let form = format!("{PAGE}/sign-in#finish-issues");
+    // Open by itself, it can be closed and opened again.
+    let id = "finish:issues";
+    for (press, open) in [("close", false), ("service", true)] {
+        assert_eq!(listed(&ws).contains("Token"), !open);
+        ws.send(PAGE, PAGE, Data::map([(press, id.into())]));
+        assert_eq!(listed(&ws).contains("Token"), open);
+    }
     ws.take_outbox();
     let typed = Data::map([
         ("field", "token".into()),

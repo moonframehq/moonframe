@@ -9,6 +9,7 @@ local asks_bar = use "asks-bar"
 local listing_card = use "listing-card"
 local mcp_servers = use "mcp-servers"
 local progress_board = use "progress-board"
+local sheprds_servers = use "sheprds-servers"
 local skill_offer = use "skill-offer"
 local helper_team = use "helper-team"
 local subagents_pill = use "subagents-pill"
@@ -556,6 +557,9 @@ local function above(props: Props, service: any): { any }
 	for _, chat in if props.chat and service then service.chats or {} else {} do
 		if chat.id == props.chat and chat.sign_in then
 			table.insert(rows, agent_setup { id = `sign-in-{props.seat}`, service = service, chat = chat.id, room = props.room })
+		end
+		if chat.id == props.chat and chat.sheprds then
+			table.insert(rows, sheprds_servers { id = `sheprds-{chat.id}`, app = "Simple", machine = chat.host and chat.host.name })
 		end
 	end
 	if props.launcher then

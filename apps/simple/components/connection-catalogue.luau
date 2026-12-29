@@ -14,6 +14,9 @@ type State = {
 	query: string,
 	-- The service whose sign-in is open, or the preset whose setup is.
 	service: string?,
+	-- The servers to finish connecting the user closed: each is open until
+	-- then, while nothing else is.
+	closed: { [string]: boolean },
 	busy: boolean,
 	problem: string?,
 	-- Why a change an agent asked for failed. The page opens to say so, so it
@@ -87,6 +90,17 @@ local function server(one: any, state: State, about: string, icon: string, msg: 
 	}
 end
 
+-- Where a server another app has is set up, and how it will be here when that
+-- is not on in every chat.
+local function import_about(one: any): string
+	if one.off then
+		return `Set up in {one.source}, and off there: it is added off`
+	elseif one.limited then
+		return `Set up in {one.source} for some folders: new chats start without it`
+	end
+	return `Set up in {one.source}`
+end
+
 return component {
 	title = "Connection Catalogue",
 	category = "Simple",
@@ -115,7 +129,7 @@ return component {
 	},
 
 	init = function(previous: State?): State
-		return { query = if previous then previous.query else "", service = previous and previous.service, busy = false, agent_problem = previous and previous.agent_problem }
+		return { query = if previous then previous.query else "", service = previous and previous.service, closed = previous and previous.closed or {}, busy = false, agent_problem = previous and previous.agent_problem }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
@@ -130,7 +144,13 @@ return component {
 			return nil, nil
 		elseif msg.msg == "query" then
 			state.query = msg.value or ""
+		elseif msg.close then
+			state.closed[msg.close] = true
+			if state.service == msg.close then
+				state.service = nil
+			end
 		elseif msg.service then
+			state.closed[msg.service] = nil
 			state.service = if state.service == msg.service then nil else msg.service
 		elseif msg.add or msg.import then
 			state.busy = true
@@ -145,7 +165,7 @@ return component {
 			state.busy = true
 			state.problem = nil
 			state.agent_problem = nil
-			return state, { { to = "provider:mcp", msg = { add = { service = msg.connect, client_id = msg.client_id }, id = "connect" } } }
+			return state, { { to = "provider:mcp", msg = { add = { service = msg.connect, client_id = msg.client_id, read_only = msg.read_only == true or nil }, id = "connect" } } }
 		elseif msg.reply == "connect" and msg.ok and msg.name then
 			state.service = nil
 			return state, { { to = "provider:mcp", msg = { sign_in = msg.name, id = "change" } } }
@@ -166,7 +186,7 @@ return component {
 		local found: { any } = {}
 		for _, one in mcp.imports or {} do
 			if matches(state, one.name, one.target, one.source) then
-				table.insert(found, server(one, state, `Set up in {one.source}`, "download", { import = one.name, source = one.source }))
+				table.insert(found, server(one, state, import_about(one), "download", { import = one.name, source = one.source }))
 			end
 		end
 		-- Added, and of no use until the user types its key or signs in. One
@@ -176,14 +196,14 @@ return component {
 			local waits = one.state == "signing_in" or (one.state == "sign_in" and (one.auth ~= "oauth" or one.problem ~= nil))
 			if waits and matches(state, one.name, one.target) then
 				local id = `finish:{one.name}`
-				local open = state.service == id or state.service == nil
+				local open = state.service == id or (state.service == nil and not state.closed[id])
 				table.insert(unfinished, account_row {
 					name = one.name,
 					icon = "globe",
 					about = if one.auth == "oauth" then "Did not sign in" else "Needs its key",
 					auth = { status = if one.state == "signing_in" then "pending" else "signed_out" },
 					open = open,
-					msg = { service = id },
+					msg = if open then { close = id } else { service = id },
 					open and finish_form(one),
 				})
 			end
