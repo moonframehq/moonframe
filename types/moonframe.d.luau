@@ -4515,7 +4515,8 @@ export type AcpRun = {
 	plan: { { content: string, status: string } },
 	-- A permission question waiting on the user; answer with
 	-- `{ answer = id, option = option.id }` (or `option = false`).
-	question: { title: string, options: { { id: string, name: string, kind: string } } }?,
+	-- `input` is what the tool will be given, as JSON, when the agent says.
+	question: { title: string, input: string?, options: { { id: string, name: string, kind: string } } }?,
 	-- It left the app's folders different; undo it with `{ undo = id }`.
 	changed: boolean,
 	-- The app was taken back to before it: by the user, or because the
@@ -4788,8 +4789,9 @@ export type App = {
 	crash: CrashReport?,
 	-- How each system-wide shortcut mods claimed (`app:hotkey`) stands, by
 	-- its keys; nil until a mod first claims one. "taken" when another app
-	-- holds them for itself alone.
-	hotkeys: { [string]: "claimed" | "taken" | "unsupported" }?,
+	-- holds them for itself alone, "unsupported" on a Wayland desktop,
+	-- "asked" for the moment Windows or X11 takes to answer.
+	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
 	mods: { string },
@@ -5921,6 +5923,10 @@ export type Mod<State> = {
 	-- `"package"` lets the mods of its own package (or app folder) message
 	-- it too: for one made of several.
 	guarded: (boolean | "package")?,
+	-- `false` writes nothing of it to the disk: neither its state nor the
+	-- topics it publishes. For what must not outlive the app, or starts
+	-- anew each time. Components it draws with an `id` still save theirs.
+	saved: boolean?,
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers

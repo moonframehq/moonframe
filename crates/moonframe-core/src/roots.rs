@@ -496,6 +496,14 @@ impl Roots {
             .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.read_chats))
     }
 
+    /// Whether what is at `source` may read what a provider keeps private:
+    /// the app's own and the user's may, an installed package never, nor what
+    /// no layer holds.
+    pub(crate) fn reads_private(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| layer.plugin.is_none())
+    }
+
     /// The installed package `source` is in, if it is in one.
     pub(crate) fn plugin(&self, source: &Path) -> Option<Plugin<'_>> {
         self.layer_of(source)?.as_plugin()

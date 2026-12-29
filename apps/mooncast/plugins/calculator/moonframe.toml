@@ -1,0 +1,3 @@
+[plugin]
+description = "Type a sum in the launcher and copy the answer"
+title       = "Calculator"
