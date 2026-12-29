@@ -47,20 +47,29 @@ pub(super) fn decide_subscription(call: Call<'_>) -> Result<WriteOutcome> {
                     access.require(account, Capability::Rules)?;
                 }
             }
+            let disabled_rules = archive.restore_subscription(&sender_key)?;
             let (status, decision_str, summary) = match decision {
-                Decision::Approve => (
-                    Some("approved"),
-                    "approve",
-                    format!("Approved subscription `{sender_key}`"),
-                ),
+                Decision::Approve => {
+                    archive.set_subscription_status(&sender_key, Some("approved"), None)?;
+                    (
+                        Some("approved"),
+                        "approve",
+                        format!("Approved subscription `{sender_key}`"),
+                    )
+                },
                 Decision::Restore => (
                     None,
                     "restore",
-                    format!("Restored subscription `{sender_key}` to unhandled"),
+                    if disabled_rules > 0 {
+                        format!(
+                            "Restored subscription `{sender_key}` and disabled {disabled_rules} auto-archive rule(s)"
+                        )
+                    } else {
+                        format!("Restored subscription `{sender_key}` to unhandled")
+                    },
                 ),
                 Decision::AutoArchive => unreachable!(),
             };
-            archive.set_subscription_status(&sender_key, status, None)?;
             let account = if accounts.len() == 1 {
                 accounts[0].clone()
             } else {
@@ -71,6 +80,7 @@ pub(super) fn decide_subscription(call: Call<'_>) -> Result<WriteOutcome> {
                     "sender_key": sender_key,
                     "decision": decision_str,
                     "status": status,
+                    "disabled_rules": disabled_rules,
                 }),
                 summary,
                 account,
@@ -108,41 +118,59 @@ pub(super) fn decide_subscription(call: Call<'_>) -> Result<WriteOutcome> {
                 Vec::new()
             };
 
-            let rule_id = archive.ensure_subscription_archive_rule(&item)?;
+            let linked = archive.ensure_subscription_archive_rules(&item)?;
+            let primary_rule_id = linked
+                .iter()
+                .find(|(account, _)| account == &item.latest_account)
+                .or_else(|| linked.first())
+                .map(|(_, id)| *id);
             archive.set_subscription_status(
                 &item.sender_key,
                 Some("auto_archived"),
-                Some(rule_id),
+                primary_rule_id,
             )?;
             let (messages_queued, skipped) = if archive_existing {
                 queue_archive_moves(&mut archive, &existing_ids)
             } else {
                 (0, 0)
             };
+            let rules_json: Vec<Value> = linked
+                .iter()
+                .map(|(account, rule_id)| json!({ "account": account, "rule_id": rule_id }))
+                .collect();
             let summary = if archive_existing {
                 format!(
-                    "Auto-archive rule #{rule_id} linked for `{}` ({messages_queued} existing message(s) queued)",
+                    "Auto-archive linked {} rule(s) for `{}` ({messages_queued} existing message(s) queued)",
+                    linked.len(),
                     item.sender_key
                 )
             } else {
                 format!(
-                    "Auto-archive rule #{rule_id} linked for `{}`",
+                    "Auto-archive linked {} rule(s) for `{}`",
+                    linked.len(),
                     item.sender_key
                 )
+            };
+            let account = if accounts.len() == 1 {
+                accounts[0].clone()
+            } else {
+                String::new()
             };
             Ok(WriteOutcome {
                 value: json!({
                     "sender_key": item.sender_key,
                     "decision": "auto_archive",
                     "status": "auto_archived",
-                    "rule_id": rule_id,
+                    "rule_id": primary_rule_id,
+                    "rules": rules_json,
+                    "accounts": accounts,
                     "account": item.latest_account,
                     "archive_existing": archive_existing,
                     "messages_queued": messages_queued,
                     "skipped": skipped,
                 }),
                 summary,
-                account: item.latest_account,
+                account,
                 undo: None,
             })
         },
@@ -623,6 +651,91 @@ mod tests {
         // 3. UI `app_action` also forbids one-click unsubscribe actions for agents.
         assert!(app_action_capability(Action::SubscriptionsConfirmUnsubscribe).is_none());
         assert!(app_action_capability(Action::SubscriptionsPrepareUnsubscribe).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn subscription_decide_multi_account_auto_archive_and_restore_disables_all_rules() -> Result<()>
+    {
+        let dir = tempfile::tempdir()?;
+        let blobs = FileBlobs::new(dir.path());
+        let mut archive = Archive::open(dir.path())?;
+        let (work, personal) = ("work@example.org", "personal@example.org");
+        let (in_w, arch_w) = (
+            archive.mailbox(work, "INBOX")?,
+            archive.mailbox(work, "Archive")?,
+        );
+        let (in_p, arch_p) = (
+            archive.mailbox(personal, "INBOX")?,
+            archive.mailbox(personal, "Archive")?,
+        );
+        for (mb, role) in [
+            (in_w, MailboxRole::Inbox),
+            (arch_w, MailboxRole::Archive),
+            (in_p, MailboxRole::Inbox),
+            (arch_p, MailboxRole::Archive),
+        ] {
+            archive.mailbox_server_role(mb, Some(role))?;
+        }
+        let shared = ("Shared", "shared@news.example");
+        let hdr = "List-Unsubscribe: <https://news.example/u>\r\n";
+        seed(
+            &mut archive,
+            &blobs,
+            work,
+            in_w,
+            "w1",
+            false,
+            100,
+            shared,
+            hdr,
+        )?;
+        seed(
+            &mut archive,
+            &blobs,
+            personal,
+            in_p,
+            "p1",
+            false,
+            200,
+            shared,
+            hdr,
+        )?;
+        drop(archive);
+
+        // MCP auto_archive creates rules in BOTH accounts.
+        let res = tools::call(
+            dir.path(),
+            "cli",
+            "subscription_decide",
+            json!({"sender_key": shared.1, "decision": "auto_archive"})
+                .as_object()
+                .context("args")?,
+        )?;
+        assert_eq!(res["rules"].as_array().context("rules")?.len(), 2);
+        let rules = Archive::open(dir.path())?.keyword_rules()?;
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().all(|r| r.enabled));
+
+        // MCP restore disables ALL linked rules across BOTH accounts.
+        let restored = tools::call(
+            dir.path(),
+            "cli",
+            "subscription_decide",
+            json!({"sender_key": shared.1, "decision": "restore"})
+                .as_object()
+                .context("args")?,
+        )?;
+        assert_eq!(restored["disabled_rules"], 2);
+        assert!(restored["status"].is_null());
+        let rules_after = Archive::open(dir.path())?.keyword_rules()?;
+        assert_eq!(rules_after.len(), 2);
+        assert!(rules_after.iter().all(|r| !r.enabled));
+        assert!(
+            Archive::open(dir.path())?
+                .subscription_rule_ids(shared.1)?
+                .is_empty()
+        );
         Ok(())
     }
 }

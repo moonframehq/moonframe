@@ -3,9 +3,8 @@
 use {
     super::*,
     moonmail_store::meeting_briefs::{
-        BriefParticipantInput, MeetingBrief, MeetingDossier, MeetingDossierInput, now_unix,
+        BriefParticipantInput, MeetingBrief, MeetingDossierInput, now_unix,
     },
-    std::collections::HashMap,
 };
 
 pub(super) fn meeting_brief(call: Call<'_>) -> Result<Value> {
@@ -34,11 +33,42 @@ pub(super) fn meeting_brief(call: Call<'_>) -> Result<Value> {
         bail!("`participants` must contain at least one valid email address");
     }
 
-    let restricted = !access.allows_all_known(root, &archive, Capability::Read)?;
     let own_addresses = readable_own_addresses(root, access, account);
 
+    // Keyed agents NEVER read or return an unfiltered cross-account cached
+    // brief or cross-account AI summary; they always assemble directly in SQL
+    // scoped to their allowed accounts.
+    if access.agent().is_some() {
+        if parsed_participants.is_empty() {
+            bail!("Missing `participants` (comma-separated attendee emails)");
+        }
+        let allowed_accounts = access.allowed_accounts(root, &archive, Capability::Read)?;
+        let input = MeetingDossierInput {
+            account: account.to_owned(),
+            calendar_id: calendar_id.to_owned(),
+            event_id: event_id.to_owned(),
+            event_title: title.to_owned(),
+            event_start: event_start.to_owned(),
+            participants: parsed_participants,
+            own_addresses,
+            ..Default::default()
+        };
+        let dossier =
+            archive.build_meeting_dossier_for_accounts(&input, allowed_accounts.as_deref())?;
+        let brief = MeetingBrief {
+            last_mail_id: dossier.last_mail_id,
+            dossier,
+            ai_summary: None,
+            generated_at: now_unix(),
+        };
+        return Ok(json!({
+            "cached": false,
+            "brief": brief,
+        }));
+    }
+
     let cached = if !event_id.is_empty() && !account.is_empty() && !calendar_id.is_empty() {
-        archive.load_meeting_brief(account, calendar_id, event_id)?
+        archive.load_meeting_brief_occurrence(account, calendar_id, event_id, "", event_start)?
     } else {
         None
     };
@@ -48,16 +78,12 @@ pub(super) fn meeting_brief(call: Call<'_>) -> Result<Value> {
             &archive,
             &brief,
             title,
+            event_start,
             &parsed_participants,
             &own_addresses,
         )
     {
-        if restricted {
-            // Cached summaries may reflect accounts this agent cannot read.
-            brief.ai_summary = None;
-            filter_dossier_readable(&archive, access, &mut brief.dossier, &parsed_participants)?;
-            brief.last_mail_id = brief.dossier.last_mail_id;
-        }
+        archive.refresh_meeting_brief_live_state(&mut brief)?;
         return Ok(json!({
             "cached": true,
             "brief": brief,
@@ -90,6 +116,7 @@ pub(super) fn meeting_brief(call: Call<'_>) -> Result<Value> {
         account: account.to_owned(),
         calendar_id: calendar_id.to_owned(),
         event_id: event_id.to_owned(),
+        recurrence_id: fallback.map_or_else(String::new, |d| d.recurrence_id.clone()),
         event_etag: fallback.map_or_else(String::new, |d| d.event_etag.clone()),
         event_title: if !title.is_empty() {
             title.to_owned()
@@ -109,11 +136,7 @@ pub(super) fn meeting_brief(call: Call<'_>) -> Result<Value> {
         own_addresses,
     };
 
-    let mut dossier = archive.build_meeting_dossier(&input)?;
-    if restricted {
-        filter_dossier_readable(&archive, access, &mut dossier, &input.participants)?;
-    }
-
+    let dossier = archive.build_meeting_dossier(&input)?;
     let brief = MeetingBrief {
         last_mail_id: dossier.last_mail_id,
         dossier,
@@ -177,10 +200,14 @@ fn cache_matches_request(
     archive: &Archive,
     cached: &MeetingBrief,
     title: &str,
+    event_start: &str,
     requested_participants: &[BriefParticipantInput],
     own_addresses: &[String],
 ) -> bool {
     if !title.is_empty() && cached.dossier.event_title != title {
+        return false;
+    }
+    if !event_start.is_empty() && cached.dossier.event_start != event_start {
         return false;
     }
     if !requested_participants.is_empty() {
@@ -218,77 +245,14 @@ fn cache_matches_request(
             .collect()
     };
     let latest_id = archive
-        .latest_mail_id_for_addresses(&check_emails)
+        .latest_relevant_mail_id(
+            &check_emails,
+            &cached.dossier.event_title,
+            &cached.dossier.event_start,
+            None,
+        )
         .unwrap_or(cached.last_mail_id);
     latest_id <= cached.last_mail_id
-}
-
-fn is_message_readable(archive: &Archive, access: &AccessContext, id: i64) -> bool {
-    if id <= 0 {
-        return false;
-    }
-    archive
-        .message_account(MessageId(id as u64))
-        .is_ok_and(|acct| access.allows(&acct, Capability::Read))
-}
-
-fn filter_dossier_readable(
-    archive: &Archive,
-    access: &AccessContext,
-    dossier: &mut MeetingDossier,
-    inputs: &[BriefParticipantInput],
-) -> Result<()> {
-    if access.agent().is_none() {
-        return Ok(());
-    }
-    let input_names: HashMap<String, &str> = inputs
-        .iter()
-        .map(|p| (p.email.trim().to_ascii_lowercase(), p.name.trim()))
-        .collect();
-
-    let mut max_mail_id = 0i64;
-    for attendee in &mut dossier.attendees {
-        attendee
-            .recent_messages
-            .retain(|msg| is_message_readable(archive, access, msg.id));
-        let mut sent = 0u64;
-        let mut received = 0u64;
-        let mut last_at: Option<i64> = None;
-        for msg in &attendee.recent_messages {
-            if msg.id > max_mail_id {
-                max_mail_id = msg.id;
-            }
-            if msg.outbound {
-                sent += 1;
-            } else {
-                received += 1;
-            }
-            last_at = Some(last_at.map_or(msg.date, |cur| cur.max(msg.date)));
-        }
-        attendee.sent_count = sent;
-        attendee.received_count = received;
-        attendee.last_contact_at = last_at;
-        attendee.first_time_contact = attendee.recent_messages.is_empty();
-        if attendee.first_time_contact {
-            let key = attendee.email.trim().to_ascii_lowercase();
-            let supplied = input_names.get(&key).copied().unwrap_or("");
-            attendee.name = supplied.to_owned();
-        }
-    }
-
-    dossier
-        .related_messages
-        .retain(|msg| is_message_readable(archive, access, msg.id));
-    for msg in &dossier.related_messages {
-        if msg.id > max_mail_id {
-            max_mail_id = msg.id;
-        }
-    }
-    dossier
-        .open_loops
-        .retain(|item| is_message_readable(archive, access, item.message_id));
-    dossier.last_mail_id = max_mail_id;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -299,6 +263,7 @@ mod tests {
             tools::{call, call_with_auth},
         },
         anyhow::{Context, Result},
+        moonmail_core::MessageId,
         moonmail_mime::StalwartParser,
         moonmail_store::{
             AgentPreset, Archive, FileBlobs, IncomingMessage,
@@ -308,6 +273,7 @@ mod tests {
         std::path::Path,
     };
 
+    #[allow(clippy::too_many_arguments)]
     fn ingest(
         archive: &mut Archive,
         blobs: &FileBlobs,
@@ -449,14 +415,15 @@ mod tests {
     }
 
     #[test]
-    fn meeting_brief_tool_returns_fresh_cached_brief_and_rebuilds_when_stale() -> Result<()> {
+    fn meeting_brief_tool_refreshes_live_open_loops_on_cache_hit_and_rebuilds_when_stale()
+    -> Result<()> {
         let dir = tempfile::tempdir()?;
         let blobs = FileBlobs::new(dir.path().join("blobs"));
         let mut archive = Archive::open(dir.path())?;
         let inbox = archive.mailbox("me@acme.com", "INBOX")?;
         let now = now_unix();
 
-        ingest(
+        let msg_id = ingest(
             &mut archive,
             &blobs,
             "me@acme.com",
@@ -464,9 +431,10 @@ mod tests {
             "c1",
             "alice@partner.io",
             "me@acme.com",
-            "Q4 agenda",
+            "Q4 agenda?",
             now - 3_600,
         )?;
+        archive.rebuild_reply_threads()?;
         let dossier = archive.build_meeting_dossier(&MeetingDossierInput {
             account: "me@acme.com".into(),
             calendar_id: "primary".into(),
@@ -484,15 +452,23 @@ mod tests {
             own_addresses: vec!["me@acme.com".into()],
             ..Default::default()
         })?;
+        assert_eq!(dossier.open_loops.len(), 1);
         archive.save_meeting_brief(&MeetingBrief {
             last_mail_id: dossier.last_mail_id,
             dossier,
             ai_summary: Some("Cached executive summary.".into()),
             generated_at: now - 60,
         })?;
+
+        // Mark Reply Zero thread done and message seen AFTER caching.
+        let rz = archive
+            .reply_zero_for_message(MessageId(msg_id as u64), now)?
+            .context("reply zero item")?;
+        assert!(archive.mark_reply_thread_done(&rz.account, &rz.thread_ref)?);
+        archive.set_seen_for_ids(&[MessageId(msg_id as u64)], true)?;
         drop(archive);
 
-        // Loads cached brief without requiring `participants`.
+        // Cache hit immediately reflects completed task removal & read flag.
         let cached = run_trusted(
             dir.path(),
             json!({
@@ -503,6 +479,17 @@ mod tests {
         )?;
         assert_eq!(cached["cached"], true);
         assert_eq!(cached["brief"]["ai_summary"], "Cached executive summary.");
+        assert_eq!(
+            cached["brief"]["dossier"]["open_loops"]
+                .as_array()
+                .map(Vec::len),
+            Some(0),
+            "completed Reply Zero task must be removed on cache hit"
+        );
+        assert_eq!(
+            cached["brief"]["dossier"]["attendees"][0]["recent_messages"][0]["unread"],
+            false
+        );
 
         // New mail arrives from Alice -> cache is now stale and rebuilt automatically.
         let mut archive = Archive::open(dir.path())?;
@@ -540,7 +527,107 @@ mod tests {
     }
 
     #[test]
-    fn meeting_brief_tool_enforces_per_account_read_filtering() -> Result<()> {
+    fn meeting_brief_tool_separates_recurring_occurrences() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let blobs = FileBlobs::new(dir.path().join("blobs"));
+        let mut archive = Archive::open(dir.path())?;
+        let inbox = archive.mailbox("me@acme.com", "INBOX")?;
+
+        let oct_ts = 1_791_626_400i64;
+        let dec_ts = 1_796_896_800i64;
+        let m_oct = ingest(
+            &mut archive,
+            &blobs,
+            "me@acme.com",
+            inbox,
+            "r-oct",
+            "ops@acme.com",
+            "me@acme.com",
+            "Helios October roadmap",
+            oct_ts - 86_400,
+        )?;
+        let m_dec = ingest(
+            &mut archive,
+            &blobs,
+            "me@acme.com",
+            inbox,
+            "r-dec",
+            "ops@acme.com",
+            "me@acme.com",
+            "Helios December roadmap",
+            dec_ts - 86_400,
+        )?;
+
+        for (start, ts, summary) in [
+            ("2026-10-10 10:00 UTC", oct_ts, "Oct summary"),
+            ("2026-12-10 10:00 UTC", dec_ts, "Dec summary"),
+        ] {
+            let d = archive.build_meeting_dossier(&MeetingDossierInput {
+                account: "me@acme.com".into(),
+                calendar_id: "primary".into(),
+                event_id: "ev-recurring".into(),
+                event_etag: "\"same-etag\"".into(),
+                event_title: "Helios Roadmap".into(),
+                event_start: start.into(),
+                event_start_unix: Some(ts),
+                participants: vec![super::BriefParticipantInput {
+                    email: "alice@partner.io".into(),
+                    name: "Alice".into(),
+                    rsvp_status: "accepted".into(),
+                    is_organizer: false,
+                    is_resource: false,
+                }],
+                own_addresses: vec!["me@acme.com".into()],
+                ..Default::default()
+            })?;
+            archive.save_meeting_brief(&MeetingBrief {
+                last_mail_id: d.last_mail_id,
+                dossier: d,
+                ai_summary: Some(summary.into()),
+                generated_at: ts,
+            })?;
+        }
+        drop(archive);
+
+        let oct = run_trusted(
+            dir.path(),
+            json!({
+                "account": "me@acme.com",
+                "calendar_id": "primary",
+                "event_id": "ev-recurring",
+                "event_start": "2026-10-10 10:00 UTC",
+            }),
+        )?;
+        assert_eq!(oct["cached"], true);
+        assert_eq!(oct["brief"]["ai_summary"], "Oct summary");
+        assert_eq!(
+            oct["brief"]["dossier"]["event_start"],
+            "2026-10-10 10:00 UTC"
+        );
+        assert_eq!(oct["brief"]["dossier"]["related_messages"][0]["id"], m_oct);
+
+        let dec = run_trusted(
+            dir.path(),
+            json!({
+                "account": "me@acme.com",
+                "calendar_id": "primary",
+                "event_id": "ev-recurring",
+                "event_start": "2026-12-10 10:00 UTC",
+            }),
+        )?;
+        assert_eq!(dec["cached"], true);
+        assert_eq!(dec["brief"]["ai_summary"], "Dec summary");
+        assert_eq!(
+            dec["brief"]["dossier"]["event_start"],
+            "2026-12-10 10:00 UTC"
+        );
+        assert_eq!(dec["brief"]["dossier"]["related_messages"][0]["id"], m_dec);
+        Ok(())
+    }
+
+    #[test]
+    fn meeting_brief_tool_enforces_sql_account_isolation_without_name_count_or_own_leaks()
+    -> Result<()> {
         let dir = tempfile::tempdir()?;
         let blobs = FileBlobs::new(dir.path().join("blobs"));
         let mut archive = Archive::open(dir.path())?;
@@ -548,53 +635,52 @@ mod tests {
         let personal_inbox = archive.mailbox("personal@home.org", "INBOX")?;
         let now = now_unix();
 
-        let work_msg = ingest(
-            &mut archive,
-            &blobs,
-            "work@acme.com",
-            work_inbox,
-            "w1",
-            "alice@partner.io",
-            "work@acme.com",
-            "Work roadmap",
-            now - 7_200,
-        )?;
-        let personal_alice_msg = ingest(
-            &mut archive,
-            &blobs,
-            "personal@home.org",
-            personal_inbox,
-            "p1",
-            "Alice Personal <alice@partner.io>",
-            "personal@home.org",
-            "Private dinner plans?",
-            now - 3_600,
-        )?;
-        let _personal_only_msg = ingest(
-            &mut archive,
-            &blobs,
-            "personal@home.org",
-            personal_inbox,
-            "p2",
-            "Doctor Bob <secret@clinic.org>",
-            "personal@home.org",
-            "Private medical results?",
-            now - 1_800,
-        )?;
+        // 6 older work messages from "Alice Work <alice@partner.io>".
+        let mut work_ids = Vec::new();
+        for i in 0..6 {
+            let id = ingest(
+                &mut archive,
+                &blobs,
+                "work@acme.com",
+                work_inbox,
+                &format!("w{i}"),
+                "Alice Work <alice@partner.io>",
+                "work@acme.com",
+                &format!("Work roadmap {i}?"),
+                now - 20_000 + i * 100,
+            )?;
+            work_ids.push(id);
+        }
+        // 6 newer personal messages from "Alice Personal <alice@partner.io>".
+        let mut personal_ids = Vec::new();
+        for i in 0..6 {
+            let id = ingest(
+                &mut archive,
+                &blobs,
+                "personal@home.org",
+                personal_inbox,
+                &format!("p{i}"),
+                "Alice Personal <alice@partner.io>",
+                "personal@home.org",
+                &format!("Private dinner {i}?"),
+                now - 1_000 + i * 100,
+            )?;
+            personal_ids.push(id);
+        }
         let personal_related_msg = ingest(
             &mut archive,
             &blobs,
             "personal@home.org",
             personal_inbox,
-            "p3",
+            "p-rel",
             "bank@home.org",
             "personal@home.org",
             "Zephyr mortgage approval",
-            now - 900,
+            now - 50,
         )?;
         archive.rebuild_reply_threads()?;
 
-        // Save a cached brief on work@acme.com that contains cross-account data + ai_summary.
+        // Save an unfiltered cached brief on work@acme.com containing cross-account data + ai_summary.
         let full_dossier = archive.build_meeting_dossier(&MeetingDossierInput {
             account: "work@acme.com".into(),
             calendar_id: "primary".into(),
@@ -614,7 +700,7 @@ mod tests {
             last_mail_id: full_dossier.last_mail_id,
             dossier: full_dossier,
             ai_summary: Some("Mentions private dinner plans from personal account.".into()),
-            generated_at: now - 60,
+            generated_at: now - 10,
         })?;
 
         // Agent can read ONLY `work@acme.com`, NOT `personal@home.org`.
@@ -644,12 +730,27 @@ mod tests {
             .is_err()
         );
 
-        // Live dossier assembly filters out every message, count, name, related email, and open loop from personal@home.org.
+        // Keyed agent NEVER reads the unfiltered cross-account cached brief.
+        assert!(
+            call_key(json!({
+                "account": "work@acme.com",
+                "calendar_id": "primary",
+                "event_id": "ev-mixed",
+            }))
+            .is_err()
+        );
+
+        // Even with `event_id` matching a cached brief, keyed agent queries SQL scoped to work@acme.com.
         let res = call_key(json!({
             "account": "work@acme.com",
+            "calendar_id": "primary",
+            "event_id": "ev-mixed",
             "title": "Zephyr Launch",
-            "participants": "alice@partner.io, secret@clinic.org",
+            "participants": "alice@partner.io, personal@home.org",
         }))?;
+        assert_eq!(res["cached"], false);
+        assert!(res["brief"]["ai_summary"].is_null());
+
         let dossier = &res["brief"]["dossier"];
         let attendees = dossier["attendees"].as_array().context("attendees")?;
 
@@ -657,24 +758,31 @@ mod tests {
             .iter()
             .find(|a| a["email"] == "alice@partner.io")
             .context("alice")?;
+        assert_eq!(
+            alice["name"], "Alice Work",
+            "must discover work sender name, never newer personal account name"
+        );
+        assert_eq!(alice["received_count"], 6);
+        assert_eq!(alice["sent_count"], 0);
+        assert_eq!(alice["first_time_contact"], false);
         let alice_msgs = alice["recent_messages"]
             .as_array()
             .context("alice recent_messages")?;
-        assert_eq!(alice_msgs.len(), 1);
-        assert_eq!(alice_msgs[0]["id"], work_msg);
-        assert_eq!(alice["received_count"], 1);
-        assert_eq!(alice["sent_count"], 0);
+        assert_eq!(alice_msgs.len(), 5);
+        assert!(
+            alice_msgs
+                .iter()
+                .all(|m| m["id"].as_i64().is_some_and(|id| work_ids.contains(&id)))
+        );
 
-        let secret = attendees
+        // Probing `personal@home.org` must NOT drop it as an own account or expose its existence.
+        let personal_probe = attendees
             .iter()
-            .find(|a| a["email"] == "secret@clinic.org")
-            .context("secret")?;
-        assert_eq!(secret["first_time_contact"], true);
-        assert_eq!(secret["received_count"], 0);
-        assert_eq!(secret["sent_count"], 0);
-        assert!(secret["last_contact_at"].is_null());
-        assert_eq!(secret["name"], "");
-        assert_eq!(secret["recent_messages"].as_array().map(Vec::len), Some(0));
+            .find(|a| a["email"] == "personal@home.org")
+            .context("denied account must not be stripped via own_address_set")?;
+        assert_eq!(personal_probe["is_external"], true);
+        assert_eq!(personal_probe["first_time_contact"], true);
+        assert_eq!(personal_probe["received_count"], 0);
 
         let related = dossier["related_messages"]
             .as_array()
@@ -686,35 +794,14 @@ mod tests {
 
         let open_loops = dossier["open_loops"].as_array().context("open_loops")?;
         assert!(
-            !open_loops
-                .iter()
-                .any(|l| l["message_id"] == personal_alice_msg),
-            "must not leak open loop from denied account: {open_loops:?}"
-        );
-        assert_eq!(res["brief"]["last_mail_id"], work_msg);
-
-        // Cached brief loaded by restricted agent strips ai_summary and personal@home.org messages.
-        let cached_res = call_key(json!({
-            "account": "work@acme.com",
-            "calendar_id": "primary",
-            "event_id": "ev-mixed",
-        }))?;
-        assert_eq!(cached_res["cached"], true);
-        assert!(
-            cached_res["brief"]["ai_summary"].is_null(),
-            "restricted agent must not receive unfiltered cached ai_summary"
-        );
-        let cached_alice_msgs = cached_res["brief"]["dossier"]["attendees"][0]["recent_messages"]
-            .as_array()
-            .context("cached alice msgs")?;
-        assert_eq!(cached_alice_msgs.len(), 1);
-        assert_eq!(cached_alice_msgs[0]["id"], work_msg);
-        assert!(
-            !cached_res["brief"]["dossier"]["related_messages"]
-                .as_array()
-                .context("cached related")?
-                .iter()
-                .any(|m| m["id"] == personal_related_msg)
+            !open_loops.is_empty()
+                && open_loops.iter().all(|l| l["message_id"]
+                    .as_i64()
+                    .is_some_and(|id| work_ids.contains(&id)))
+                && open_loops.iter().all(|l| l["message_id"]
+                    .as_i64()
+                    .is_none_or(|id| !personal_ids.contains(&id))),
+            "open_loops must contain only work@acme.com items: {open_loops:?}"
         );
         Ok(())
     }

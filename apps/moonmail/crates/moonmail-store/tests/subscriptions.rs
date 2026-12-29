@@ -314,3 +314,94 @@ fn account_scoped_subscriptions_and_lookup_isolate_accounts() -> Result<()> {
     assert!(f.archive.subscription_by_key("missing@example")?.is_none());
     Ok(())
 }
+
+#[test]
+fn multi_account_archive_rules_restore_and_one_click_targets() -> Result<()> {
+    let mut f = Fix::new()?;
+    let (work, personal) = ("work@example.com", "personal@example.com");
+    let (in_w, arch_w) = (
+        f.archive.mailbox(work, "INBOX")?,
+        f.archive.mailbox(work, "Archive")?,
+    );
+    let (in_p, arch_p) = (
+        f.archive.mailbox(personal, "INBOX")?,
+        f.archive.mailbox(personal, "Archive")?,
+    );
+    for (mb, role) in [
+        (in_w, MailboxRole::Inbox),
+        (arch_w, MailboxRole::Archive),
+        (in_p, MailboxRole::Inbox),
+        (arch_p, MailboxRole::Archive),
+    ] {
+        f.archive.mailbox_server_role(mb, Some(role))?;
+    }
+
+    let shared = ("Digest", "digest@shared.example");
+    f.push(
+        work,
+        in_w,
+        "w1",
+        false,
+        100,
+        shared,
+        "List-Unsubscribe: <https://unsub.work.example/old>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+    )?;
+    f.push(
+        work,
+        in_w,
+        "w2",
+        false,
+        150,
+        shared,
+        "List-Unsubscribe: <https://unsub.work.example/new>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+    )?;
+    f.push(
+        personal,
+        in_p,
+        "p1",
+        false,
+        200,
+        shared,
+        "List-Unsubscribe: <https://unsub.personal.example/tok>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+    )?;
+
+    // Latest one-click target returned per account.
+    let targets = f.archive.subscription_one_click_targets(shared.1)?;
+    assert_eq!(targets.len(), 2);
+    assert_eq!(targets[0].account, personal);
+    assert_eq!(
+        targets[0].one_click_url,
+        "https://unsub.personal.example/tok"
+    );
+    assert_eq!(targets[0].one_click_host, "unsub.personal.example");
+    assert_eq!(targets[1].account, work);
+    assert_eq!(targets[1].one_click_url, "https://unsub.work.example/new");
+    assert_eq!(targets[1].one_click_host, "unsub.work.example");
+
+    // Multi-account auto-archive creates rules for BOTH accounts.
+    let summary = f
+        .archive
+        .subscription_by_key(shared.1)?
+        .ok_or(Error::Invalid("expected summary"))?;
+    let linked = f.archive.ensure_subscription_archive_rules(&summary)?;
+    assert_eq!(linked.len(), 2);
+    assert_eq!(f.archive.subscription_rule_ids(shared.1)?.len(), 2);
+    let primary = linked[0].1;
+    f.archive
+        .set_subscription_status(shared.1, Some("auto_archived"), Some(primary))?;
+    assert!(f.archive.keyword_rules()?.iter().all(|r| r.enabled));
+
+    // Restore atomically disables ALL linked rules and clears state + subscription_rules.
+    let disabled = f.archive.restore_subscription(shared.1)?;
+    assert_eq!(disabled, 2);
+    assert!(f.archive.keyword_rules()?.iter().all(|r| !r.enabled));
+    assert!(f.archive.subscription_rule_ids(shared.1)?.is_empty());
+    assert!(
+        f.archive
+            .subscription_by_key(shared.1)?
+            .ok_or(Error::Invalid("expected summary"))?
+            .status
+            .is_none()
+    );
+    Ok(())
+}

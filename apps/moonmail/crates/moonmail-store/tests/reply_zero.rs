@@ -367,4 +367,105 @@ mod reply_zero {
         assert!(archive.page(&query, 50)?.rows.is_empty());
         Ok(())
     }
+
+    #[test]
+    fn ingest_move_and_mute_incrementally_update_reply_threads() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let mut archive = Archive::open(dir.path())?;
+        let blobs = FileBlobs::new(dir.path());
+        let acc = "me@example.org";
+        let inbox = archive.mailbox(acc, "INBOX")?;
+        let sent = archive.mailbox(acc, "Sent")?;
+        let archive_box = archive.mailbox(acc, "Archive")?;
+        archive.mailbox_server_role(sent, Some(MailboxRole::Sent))?;
+        archive.mailbox_server_role(archive_box, Some(MailboxRole::Archive))?;
+
+        let t0 = utc(2026, 1, 9, 10)?;
+        let t1 = utc(2026, 1, 12, 10)?;
+        let now = utc(2026, 1, 15, 10)?;
+
+        // 1. Ingest populates reply_threads automatically without rebuild_reply_threads.
+        let _m_in = ingest(
+            &mut archive,
+            &blobs,
+            acc,
+            inbox,
+            "inc-1",
+            t0,
+            "Message-ID: <inc-1@ex>\r\nFrom: Alice <alice@client.org>\r\nTo: me@example.org\r\nSubject: Status\r\n\r\nUpdate?",
+        )?;
+        assert_eq!(archive.reply_zero_counts(now)?.to_reply, 1);
+
+        // 2. Sending a reply in the same thread flips it to AwaitingReply automatically.
+        let m_reply = ingest(
+            &mut archive,
+            &blobs,
+            acc,
+            sent,
+            "inc-1-reply",
+            t1,
+            "Message-ID: <inc-1-reply@ex>\r\nIn-Reply-To: <inc-1@ex>\r\nFrom: me@example.org\r\nTo: Alice <alice@client.org>\r\nSubject: Re: Status\r\n\r\nOn it!",
+        )?;
+        let counts = archive.reply_zero_counts(now)?;
+        assert_eq!((counts.to_reply, counts.awaiting_reply), (0, 1));
+        assert_eq!(
+            archive
+                .reply_zero_for_message(m_reply, now)?
+                .ok_or("expected awaiting banner")?
+                .state,
+            ReplyState::AwaitingReply
+        );
+
+        // 3. Muting immediately removes from reply_threads; unmuting restores it.
+        archive.set_thread_muted(m_reply, true)?;
+        assert_eq!(archive.reply_zero_counts(now)?.awaiting_reply, 0);
+        archive.set_thread_muted(m_reply, false)?;
+        assert_eq!(archive.reply_zero_counts(now)?.awaiting_reply, 1);
+
+        // 4. Local move out of Inbox to Archive removes ToReply immediately.
+        let m_local = ingest(
+            &mut archive,
+            &blobs,
+            acc,
+            inbox,
+            "inc-local",
+            t0,
+            "Message-ID: <inc-local@ex>\r\nFrom: Bob <bob@client.org>\r\nTo: me@example.org\r\nSubject: Local Move\r\n\r\nPing",
+        )?;
+        assert_eq!(archive.reply_zero_counts(now)?.to_reply, 1);
+        archive.queue_moves(
+            &[m_local],
+            Some(inbox),
+            moonmail_store::MoveTarget::Folder(archive_box),
+        )?;
+        assert_eq!(archive.reply_zero_counts(now)?.to_reply, 0);
+
+        // 5. Queued remote IMAP move out of Inbox removes ToReply immediately, and cancelling restores it.
+        let m_remote = archive.ingest(
+            &StalwartParser::default(),
+            &blobs,
+            IncomingMessage {
+                account: acc,
+                mailbox: inbox,
+                origin: "inc-remote",
+                epoch: 1,
+                uid: Some(42),
+                seen: false,
+                starred: false,
+                received_at: t0,
+                raw: b"Message-ID: <inc-remote@ex>\r\nFrom: Carol <carol@client.org>\r\nTo: me@example.org\r\nSubject: Remote Move\r\n\r\nPing",
+            },
+        )?;
+        assert_eq!(archive.reply_zero_counts(now)?.to_reply, 1);
+        let (_, records) = archive.queue_moves_detailed(
+            &[m_remote],
+            Some(inbox),
+            moonmail_store::MoveTarget::Folder(archive_box),
+        )?;
+        assert_eq!(archive.reply_zero_counts(now)?.to_reply, 0);
+        let op_id = records[0].operation_id.ok_or("expected move op id")?;
+        archive.cancel_move(op_id)?;
+        assert_eq!(archive.reply_zero_counts(now)?.to_reply, 1);
+        Ok(())
+    }
 }

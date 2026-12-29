@@ -33,3 +33,13 @@ CREATE TABLE IF NOT EXISTS subscription_state (
     updated_at INTEGER NOT NULL,
     rule_id INTEGER REFERENCES keyword_rules(id) ON DELETE SET NULL
 );
+
+-- Per-account linked auto-archive rules for multi-account senders.
+CREATE TABLE IF NOT EXISTS subscription_rules (
+    sender_key TEXT NOT NULL,
+    account TEXT NOT NULL,
+    rule_id INTEGER NOT NULL REFERENCES keyword_rules(id) ON DELETE CASCADE,
+    PRIMARY KEY (sender_key, account)
+);
+CREATE INDEX IF NOT EXISTS subscription_rules_rule
+    ON subscription_rules(rule_id);

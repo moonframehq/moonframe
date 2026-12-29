@@ -302,16 +302,32 @@ impl Mail {
             Some(message_id),
             None,
         )?;
-        let mut draft = moonmail_network::compose_reply(
-            &detail,
-            headers,
-            &account,
-            moonmail_network::ReplyMode::Sender,
-        )?;
+        let mut draft = if let Some(account_config) = Account::load_for(&self.root, &account)? {
+            moonmail_network::compose_reply_for_account(
+                &detail,
+                headers,
+                &account_config,
+                moonmail_network::ReplyMode::Sender,
+                &identities,
+            )?
+        } else {
+            moonmail_network::compose_reply_with_identities(
+                &detail,
+                headers,
+                &account,
+                moonmail_network::ReplyMode::Sender,
+                &identities,
+            )?
+        };
         draft.identity = identity;
+        moonmail_network::insert_signature(&mut draft);
+        draft.id = uuid::Uuid::new_v4().to_string();
+        self.preferences.security.pin_encryption(&mut draft);
         let to_save = draft.clone();
         self.write_high("save_draft", move |archive| archive.save_draft(&to_save))?;
         self.draft = Some(draft);
+        self.draft_before = None;
+        self.suggestions = None;
         self.status = "Follow-up draft ready".into();
         Ok(())
     }
@@ -407,6 +423,90 @@ mod tests {
         assert_eq!(state.settings.to_reply_days, 5);
         assert_eq!(state.settings.awaiting_days, 4);
         assert!(state.settings.include_cc);
+        Ok(())
+    }
+
+    #[test]
+    fn reply_zero_follow_up_assigns_uuid_and_targets_external_recipient_for_alias() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut archive = Archive::open(dir.path())?;
+        let blobs = FileBlobs::new(dir.path());
+        let parser = StalwartParser::default();
+        let acc = "me@example.org";
+        let inbox = archive.mailbox(acc, "INBOX")?;
+        let sent = archive.mailbox(acc, "Sent")?;
+        archive.mailbox_server_role(sent, Some(MailboxRole::Sent))?;
+        archive.save_identity(&moonmail_store::Identity {
+            id: "alias-work".into(),
+            account: acc.into(),
+            name: "Me Work".into(),
+            address: "alias@example.org".into(),
+            ..Default::default()
+        })?;
+        let old = ReplyZeroState::now_secs() - 8 * 86_400;
+
+        let incoming_id = archive.ingest(
+            &parser,
+            &blobs,
+            IncomingMessage {
+                account: acc,
+                mailbox: inbox,
+                origin: "rz-fu-in",
+                epoch: 1,
+                uid: None,
+                seen: false,
+                starred: false,
+                received_at: old,
+                raw: b"Message-ID: <fu-in@ex>\r\nFrom: Alice <alice@client.org>\r\nTo: me@example.org\r\nSubject: Proposal\r\n\r\nThoughts?",
+            },
+        )?;
+        let alias_sent_id = archive.ingest(
+            &parser,
+            &blobs,
+            IncomingMessage {
+                account: acc,
+                mailbox: sent,
+                origin: "rz-fu-alias",
+                epoch: 1,
+                uid: None,
+                seen: true,
+                starred: false,
+                received_at: old,
+                raw: b"Message-ID: <fu-alias@ex>\r\nFrom: Me Work <alias@example.org>\r\nTo: Bob <bob@partner.org>\r\nSubject: Contract\r\n\r\nFollowing up",
+            },
+        )?;
+
+        let mut mail = Mail::new(dir.path().to_owned(), true);
+        mail.attach_test_archive(archive)?;
+
+        // (a) Follow-up assigns a non-empty UUID and persists cleanly to SQLite.
+        mail.reply_zero_follow_up(incoming_id)?;
+        let first = mail.draft.as_ref().context("first draft")?.clone();
+        assert!(!first.id.is_empty(), "draft ID must be assigned");
+        assert!(uuid::Uuid::parse_str(&first.id).is_ok());
+        assert!(
+            first.recipients.contains("alice@client.org"),
+            "expected Alice recipient, got `{}`",
+            first.recipients
+        );
+        assert!(mail.archive()?.draft(&first.id)?.is_some());
+
+        // (b) Alias-sent Awaiting Reply follow-up targets external recipient, not the user's alias.
+        mail.reply_zero_follow_up(alias_sent_id)?;
+        let second = mail.draft.as_ref().context("second draft")?.clone();
+        assert!(!second.id.is_empty());
+        assert_ne!(second.id, first.id);
+        assert!(
+            second.recipients.contains("bob@partner.org"),
+            "expected external recipient, got `{}`",
+            second.recipients
+        );
+        assert!(
+            !second.recipients.contains("alias@example.org"),
+            "must not address follow-up to own alias: `{}`",
+            second.recipients
+        );
+        assert!(mail.archive()?.draft(&second.id)?.is_some());
         Ok(())
     }
 }

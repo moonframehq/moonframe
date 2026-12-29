@@ -11,7 +11,7 @@ pub(super) fn reply_zero(call: Call<'_>) -> Result<Value> {
     let Call {
         access,
         args,
-        archive,
+        mut archive,
         ..
     } = call;
     access.require_any(Capability::Read)?;
@@ -21,6 +21,9 @@ pub(super) fn reply_zero(call: Call<'_>) -> Result<Value> {
     }
     let overdue_only = args.boolean("overdue_only")?.unwrap_or(false);
     let limit = args.limit(50, 200)?;
+    if archive.reply_zero_needs_backfill()? {
+        archive.rebuild_reply_threads_limit(1_000)?;
+    }
     let now = chrono::Utc::now().timestamp();
     let settings = archive.reply_zero_settings()?;
 
@@ -262,6 +265,21 @@ mod tests {
                 .iter()
                 .all(|item| item["account"] == "a@example.org")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn reply_zero_read_tool_backfills_legacy_archive_when_table_empty() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        seed_archive(dir.path())?;
+        let conn = rusqlite::Connection::open(dir.path().join("archive.sqlite3"))?;
+        conn.execute("DELETE FROM reply_threads", [])?;
+        drop(conn);
+
+        let res = call_local(dir.path(), json!({ "tab": "all" }))?;
+        assert_eq!(res["counts"]["to_reply"], 2);
+        assert_eq!(res["counts"]["awaiting_reply"], 1);
+        assert_eq!(res["items"].as_array().context("items")?.len(), 3);
         Ok(())
     }
 }

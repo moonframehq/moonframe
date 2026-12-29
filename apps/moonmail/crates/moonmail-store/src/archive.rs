@@ -849,6 +849,11 @@ impl Archive {
         if !present {
             crate::rules::on_entry(&transaction, incoming.mailbox, MessageId(id as u64))?;
         }
+        crate::reply_zero::recompute_message_on(
+            &transaction,
+            incoming.account,
+            MessageId(id as u64),
+        )?;
         transaction.commit()?;
         Ok(MessageId(id as u64))
     }

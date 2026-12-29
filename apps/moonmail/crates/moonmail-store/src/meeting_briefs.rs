@@ -1,11 +1,13 @@
 //! Meeting Briefs: external-guest classification, local Correspondence dossiers, and caching.
 
+mod cache;
+
 use {
     crate::{
         Archive, Result,
         archive::{canonical_address, read_transaction},
     },
-    rusqlite::{OptionalExtension, Transaction, params, params_from_iter, types::Value},
+    rusqlite::{Transaction, params_from_iter, types::Value},
     serde::{Deserialize, Serialize},
     std::{
         collections::{HashMap, HashSet},
@@ -91,6 +93,8 @@ pub struct MeetingDossierInput {
     pub account: String,
     pub calendar_id: String,
     pub event_id: String,
+    #[serde(default)]
+    pub recurrence_id: String,
     pub event_etag: String,
     pub event_title: String,
     pub event_start: String,
@@ -113,6 +117,8 @@ pub struct MeetingDossier {
     pub account: String,
     pub calendar_id: String,
     pub event_id: String,
+    #[serde(default)]
+    pub recurrence_id: String,
     pub event_etag: String,
     pub event_title: String,
     pub event_start: String,
@@ -123,6 +129,14 @@ pub struct MeetingDossier {
     pub related_messages: Vec<BriefMessage>,
     pub open_loops: Vec<OpenLoop>,
     pub last_mail_id: i64,
+}
+
+impl MeetingDossier {
+    /// Canonical cache key distinguishing recurring occurrences that share
+    /// `event_id` and `event_etag`.
+    pub fn occurrence_key(&self) -> String {
+        occurrence_event_id(&self.event_id, &self.recurrence_id, &self.event_start)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +161,26 @@ impl Default for MeetingBriefSettings {
             lead_minutes: 240,
             external_only: true,
         }
+    }
+}
+
+/// Builds the canonical cache key for a calendar event occurrence so recurring
+/// instances sharing `event_id` and `event_etag` never overwrite or collide.
+pub fn occurrence_event_id(event_id: &str, recurrence_id: &str, event_start: &str) -> String {
+    let id = event_id.trim();
+    if id.is_empty() {
+        return String::new();
+    }
+    let occ = recurrence_id.trim();
+    let suffix = if !occ.is_empty() {
+        occ
+    } else {
+        event_start.trim()
+    };
+    if suffix.is_empty() {
+        id.to_owned()
+    } else {
+        format!("{id}::{suffix}")
     }
 }
 
@@ -256,7 +290,32 @@ fn excluded_mailbox_ids(tx: &Transaction<'_>) -> Result<Vec<i64>> {
     Ok(ids)
 }
 
-fn own_address_set(tx: &Transaction<'_>, input: &MeetingDossierInput) -> Result<Vec<String>> {
+fn account_filter_clause(
+    allowed_accounts: Option<&[String]>,
+    col: &str,
+    args: &mut Vec<Value>,
+) -> String {
+    let Some(accounts) = allowed_accounts else {
+        return String::new();
+    };
+    let normalized: Vec<String> = accounts
+        .iter()
+        .map(|a| a.trim().to_ascii_lowercase())
+        .filter(|a| !a.is_empty())
+        .collect();
+    if normalized.is_empty() {
+        return " AND 0=1".to_owned();
+    }
+    let placeholders = vec!["?"; normalized.len()].join(",");
+    args.extend(normalized.into_iter().map(Value::Text));
+    format!(" AND lower({col}) IN ({placeholders})")
+}
+
+fn own_address_set(
+    tx: &Transaction<'_>,
+    input: &MeetingDossierInput,
+    allowed_accounts: Option<&[String]>,
+) -> Result<Vec<String>> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::new();
     let mut push = |addr: &str| {
@@ -265,6 +324,42 @@ fn own_address_set(tx: &Transaction<'_>, input: &MeetingDossierInput) -> Result<
             out.push(lower);
         }
     };
+
+    if let Some(accounts) = allowed_accounts {
+        let allowed_list: Vec<String> = accounts
+            .iter()
+            .map(|a| a.trim().to_ascii_lowercase())
+            .filter(|a| !a.is_empty())
+            .collect();
+        if allowed_list.is_empty() {
+            return Ok(out);
+        }
+        let allowed_set: HashSet<&str> = allowed_list.iter().map(String::as_str).collect();
+        for acct in &allowed_list {
+            push(acct);
+        }
+        let input_acct = input.account.trim().to_ascii_lowercase();
+        if allowed_set.contains(input_acct.as_str()) {
+            push(&input_acct);
+        }
+        for addr in &input.own_addresses {
+            let lower = addr.trim().to_ascii_lowercase();
+            if allowed_set.contains(lower.as_str()) {
+                push(&lower);
+            }
+        }
+        let placeholders = vec!["?"; allowed_list.len()].join(",");
+        let sql = format!(
+            "SELECT lower(address) FROM identities WHERE lower(account) IN ({placeholders})"
+        );
+        let args: Vec<Value> = allowed_list.into_iter().map(Value::Text).collect();
+        let mut stmt = tx.prepare(&sql)?;
+        for row in stmt.query_map(params_from_iter(args), |row| row.get::<_, String>(0))? {
+            push(&row?);
+        }
+        return Ok(out);
+    }
+
     push(&input.account);
     for addr in &input.own_addresses {
         push(addr);
@@ -309,12 +404,14 @@ fn build_attendee_dossier(
     is_external: bool,
     own_set: &HashSet<String>,
     junk_trash: &[i64],
+    allowed_accounts: Option<&[String]>,
     max_mail_id: &mut i64,
 ) -> Result<AttendeeDossier> {
     let canonical = canonical_address(participant.email.trim());
     let lower = participant.email.trim().to_ascii_lowercase();
 
     let mut args: Vec<Value> = vec![Value::Text(canonical), Value::Text(lower)];
+    let account_filter = account_filter_clause(allowed_accounts, "m.account", &mut args);
     let exclude = junk_trash_clause(junk_trash, &mut args);
     let sql = format!(
         "SELECT m.id, m.subject, m.sender, m.address, m.date, m.snippet,
@@ -324,7 +421,7 @@ fn build_attendee_dossier(
              SELECT DISTINCT a.message_id FROM addresses a
              WHERE a.address IN (?1, ?2) AND a.role IN ('from', 'to', 'cc')
          )
-           AND EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=m.id){exclude}
+           AND EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=m.id){account_filter}{exclude}
          ORDER BY m.date DESC, m.id DESC"
     );
 
@@ -406,15 +503,15 @@ fn meaningful_title_words(title: &str) -> Vec<String> {
     words
 }
 
-fn parse_event_center_unix(input: &MeetingDossierInput) -> i64 {
-    if let Some(ts) = input.event_start_unix {
+fn parse_event_center_unix(event_start: &str, event_start_unix: Option<i64>) -> i64 {
+    if let Some(ts) = event_start_unix {
         return ts;
     }
-    if input.event_start.len() >= 10
-        && let Ok(year) = input.event_start[0..4].parse::<i32>()
-        && let Ok(month_u8) = input.event_start[5..7].parse::<u8>()
+    if event_start.len() >= 10
+        && let Ok(year) = event_start[0..4].parse::<i32>()
+        && let Ok(month_u8) = event_start[5..7].parse::<u8>()
         && let Ok(month) = time::Month::try_from(month_u8)
-        && let Ok(day) = input.event_start[8..10].parse::<u8>()
+        && let Ok(day) = event_start[8..10].parse::<u8>()
         && let Ok(date) = time::Date::from_calendar_date(year, month, day)
     {
         return date.midnight().assume_utc().unix_timestamp();
@@ -422,17 +519,19 @@ fn parse_event_center_unix(input: &MeetingDossierInput) -> i64 {
     now_unix()
 }
 
-fn escape_like(word: &str) -> String {
-    let mut escaped = String::with_capacity(word.len() + 2);
-    escaped.push('%');
-    for ch in word.chars() {
+fn escape_like_fragment(raw: &str) -> String {
+    let mut escaped = String::with_capacity(raw.len());
+    for ch in raw.chars() {
         if matches!(ch, '%' | '_' | '\\') {
             escaped.push('\\');
         }
         escaped.push(ch);
     }
-    escaped.push('%');
     escaped
+}
+
+fn escape_like(word: &str) -> String {
+    format!("%{}%", escape_like_fragment(word))
 }
 
 fn find_related_messages(
@@ -440,13 +539,14 @@ fn find_related_messages(
     input: &MeetingDossierInput,
     own_set: &HashSet<String>,
     junk_trash: &[i64],
+    allowed_accounts: Option<&[String]>,
     max_mail_id: &mut i64,
 ) -> Result<Vec<BriefMessage>> {
     let words = meaningful_title_words(&input.event_title);
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let center = parse_event_center_unix(input);
+    let center = parse_event_center_unix(&input.event_start, input.event_start_unix);
     let start_ts = center.saturating_sub(RELATED_WINDOW_SECONDS);
     let end_ts = center.saturating_add(RELATED_WINDOW_SECONDS);
 
@@ -456,6 +556,7 @@ fn find_related_messages(
         args.push(Value::Text(escape_like(word)));
         like_clauses.push("lower(m.subject) LIKE ? ESCAPE '\\'");
     }
+    let account_filter = account_filter_clause(allowed_accounts, "m.account", &mut args);
     let exclude = junk_trash_clause(junk_trash, &mut args);
     let sql = format!(
         "SELECT m.id, m.subject, m.sender, m.address, m.date, m.snippet,
@@ -463,7 +564,7 @@ fn find_related_messages(
          FROM messages m
          WHERE m.date BETWEEN ?1 AND ?2
            AND ({})
-           AND EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=m.id){exclude}
+           AND EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=m.id){account_filter}{exclude}
          ORDER BY m.date DESC, m.id DESC
          LIMIT 50",
         like_clauses.join(" OR ")
@@ -519,11 +620,22 @@ pub fn now_unix() -> i64 {
 }
 
 impl Archive {
-    /// Assemble a Tier 1 local Meeting Brief dossier directly from SQLite.
-    /// Runs inside a deferred read transaction so it never takes the write lock.
+    /// Assemble a Tier 1 local Meeting Brief dossier across all accounts.
     pub fn build_meeting_dossier(&self, input: &MeetingDossierInput) -> Result<MeetingDossier> {
+        self.build_meeting_dossier_for_accounts(input, None)
+    }
+
+    /// Assemble a Tier 1 local Meeting Brief dossier directly from SQLite,
+    /// optionally scoped in SQL to `allowed_accounts` before counting, naming,
+    /// or capping recent/related messages and Reply Zero open loops.
+    /// Runs inside a deferred read transaction so it never takes the write lock.
+    pub fn build_meeting_dossier_for_accounts(
+        &self,
+        input: &MeetingDossierInput,
+        allowed_accounts: Option<&[String]>,
+    ) -> Result<MeetingDossier> {
         let tx = read_transaction(&self.connection)?;
-        let own_list = own_address_set(&tx, input)?;
+        let own_list = own_address_set(&tx, input, allowed_accounts)?;
         let own_set: HashSet<String> = own_list.iter().cloned().collect();
         let classified = classify_participants(&own_list, &input.participants);
         let junk_trash = excluded_mailbox_ids(&tx)?;
@@ -543,17 +655,29 @@ impl Archive {
                 is_external,
                 &own_set,
                 &junk_trash,
+                allowed_accounts,
                 &mut max_mail_id,
             )?);
         }
 
-        let related_messages =
-            find_related_messages(&tx, input, &own_set, &junk_trash, &mut max_mail_id)?;
+        let related_messages = find_related_messages(
+            &tx,
+            input,
+            &own_set,
+            &junk_trash,
+            allowed_accounts,
+            &mut max_mail_id,
+        )?;
         tx.commit()?;
 
         let attendee_emails: Vec<String> = attendees.iter().map(|a| a.email.clone()).collect();
         let open_loops = self
-            .reply_zero_for_addresses(&attendee_emails, now_unix(), 10)
+            .reply_zero_for_addresses_in_accounts(
+                &attendee_emails,
+                allowed_accounts,
+                now_unix(),
+                10,
+            )
             .unwrap_or_default()
             .into_iter()
             .map(|item| OpenLoop {
@@ -569,6 +693,7 @@ impl Archive {
             account: input.account.clone(),
             calendar_id: input.calendar_id.clone(),
             event_id: input.event_id.clone(),
+            recurrence_id: input.recurrence_id.clone(),
             event_etag: input.event_etag.clone(),
             event_title: input.event_title.clone(),
             event_start: input.event_start.clone(),
@@ -580,405 +705,5 @@ impl Archive {
             open_loops,
             last_mail_id: max_mail_id,
         })
-    }
-
-    /// Returns the highest non-Junk/Trash message ID involving any of `addresses`,
-    /// used to verify whether a cached meeting brief is still up to date.
-    pub fn latest_mail_id_for_addresses(&self, addresses: &[String]) -> Result<i64> {
-        let mut normalized: Vec<String> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for addr in addresses {
-            let trimmed = addr.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            for candidate in [canonical_address(trimmed), trimmed.to_ascii_lowercase()] {
-                if seen.insert(candidate.clone()) {
-                    normalized.push(candidate);
-                }
-            }
-        }
-        if normalized.is_empty() {
-            return Ok(0);
-        }
-        let tx = read_transaction(&self.connection)?;
-        let junk_trash = excluded_mailbox_ids(&tx)?;
-        let placeholders = vec!["?"; normalized.len()].join(",");
-        let mut args: Vec<Value> = normalized.into_iter().map(Value::Text).collect();
-        let exclude = junk_trash_clause(&junk_trash, &mut args);
-        let sql = format!(
-            "SELECT COALESCE(MAX(m.id), 0)
-             FROM messages m
-             WHERE m.id IN (
-                 SELECT DISTINCT a.message_id FROM addresses a
-                 WHERE a.address IN ({placeholders}) AND a.role IN ('from', 'to', 'cc')
-             )
-               AND EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=m.id){exclude}"
-        );
-        let max_id: i64 = tx.query_row(&sql, params_from_iter(args), |row| row.get(0))?;
-        tx.commit()?;
-        Ok(max_id)
-    }
-
-    pub fn load_meeting_brief(
-        &self,
-        account: &str,
-        calendar_id: &str,
-        event_id: &str,
-    ) -> Result<Option<MeetingBrief>> {
-        let row: Option<(String, Option<String>, i64, i64)> = self
-            .connection
-            .query_row(
-                "SELECT dossier_json, ai_summary, generated_at, last_mail_id
-                 FROM meeting_briefs
-                 WHERE account=?1 AND calendar_id=?2 AND event_id=?3",
-                params![account, calendar_id, event_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .optional()?;
-        let Some((dossier_json, ai_summary, generated_at, last_mail_id)) = row else {
-            return Ok(None);
-        };
-        let dossier: MeetingDossier = serde_json::from_str(&dossier_json)?;
-        Ok(Some(MeetingBrief {
-            dossier,
-            ai_summary,
-            generated_at,
-            last_mail_id,
-        }))
-    }
-
-    pub fn save_meeting_brief(&self, brief: &MeetingBrief) -> Result<()> {
-        let d = &brief.dossier;
-        let dossier_json = serde_json::to_string(d)?;
-        self.connection.execute(
-            "INSERT INTO meeting_briefs(account,calendar_id,event_id,event_etag,event_title,event_start,dossier_json,ai_summary,generated_at,last_mail_id)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
-             ON CONFLICT(account,calendar_id,event_id) DO UPDATE SET
-             event_etag=excluded.event_etag,event_title=excluded.event_title,event_start=excluded.event_start,
-             dossier_json=excluded.dossier_json,ai_summary=excluded.ai_summary,generated_at=excluded.generated_at,last_mail_id=excluded.last_mail_id",
-            params![d.account, d.calendar_id, d.event_id, d.event_etag, d.event_title, d.event_start, dossier_json, brief.ai_summary, brief.generated_at, brief.last_mail_id],
-        )?;
-        Ok(())
-    }
-
-    pub fn save_meeting_brief_summary(
-        &self,
-        account: &str,
-        calendar_id: &str,
-        event_id: &str,
-        ai_summary: Option<&str>,
-    ) -> Result<bool> {
-        let changed = self.connection.execute(
-            "UPDATE meeting_briefs SET ai_summary=?4
-             WHERE account=?1 AND calendar_id=?2 AND event_id=?3",
-            params![account, calendar_id, event_id, ai_summary],
-        )?;
-        Ok(changed > 0)
-    }
-
-    pub fn meeting_brief_settings(&self) -> Result<MeetingBriefSettings> {
-        let row: Option<(bool, i64, bool)> = self
-            .connection
-            .query_row(
-                "SELECT enabled, lead_minutes, external_only
-                 FROM meeting_brief_settings WHERE singleton=1",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        Ok(row.map_or_else(
-            MeetingBriefSettings::default,
-            |(enabled, lead_minutes, external_only)| MeetingBriefSettings {
-                enabled,
-                lead_minutes,
-                external_only,
-            },
-        ))
-    }
-
-    pub fn save_meeting_brief_settings(&self, settings: &MeetingBriefSettings) -> Result<()> {
-        let lead = settings.lead_minutes.clamp(5, 10_080);
-        self.connection.execute(
-            "INSERT INTO meeting_brief_settings(singleton,enabled,lead_minutes,external_only) VALUES (1,?1,?2,?3)
-             ON CONFLICT(singleton) DO UPDATE SET enabled=excluded.enabled,lead_minutes=excluded.lead_minutes,external_only=excluded.external_only",
-            params![settings.enabled, lead, settings.external_only],
-        )?;
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use {
-        super::*,
-        crate::{FileBlobs, IncomingMessage},
-        moonmail_mime::StalwartParser,
-        tempfile::{TempDir, tempdir},
-    };
-
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
-
-    struct Fixture {
-        _dir: TempDir,
-        archive: Archive,
-        blobs: FileBlobs,
-    }
-
-    impl Fixture {
-        fn open() -> std::result::Result<Self, Box<dyn std::error::Error>> {
-            let dir = tempdir()?;
-            let archive = Archive::open(dir.path())?;
-            let blobs = FileBlobs::new(dir.path().join("blobs"));
-            Ok(Self {
-                _dir: dir,
-                archive,
-                blobs,
-            })
-        }
-
-        fn add(
-            &mut self,
-            mbox: i64,
-            id: &str,
-            hdr: (&str, &str, &str),
-            ts: i64,
-            seen: bool,
-        ) -> std::result::Result<i64, Box<dyn std::error::Error>> {
-            let (from, to, subject) = hdr;
-            let raw = format!(
-                "From: {from}\r\nTo: {to}\r\nSubject: {subject}\r\nMessage-ID: <{id}@test>\r\n\r\nBody.\r\n"
-            );
-            let msg_id = self.archive.ingest(
-                &StalwartParser::default(),
-                &self.blobs,
-                IncomingMessage {
-                    account: "me@acme.com",
-                    mailbox: mbox,
-                    origin: id,
-                    epoch: 1,
-                    uid: None,
-                    seen,
-                    starred: false,
-                    received_at: ts,
-                    raw: raw.as_bytes(),
-                },
-            )?;
-            Ok(msg_id.0 as i64)
-        }
-    }
-
-    fn participant(
-        email: &str,
-        name: &str,
-        is_organizer: bool,
-        is_resource: bool,
-    ) -> BriefParticipantInput {
-        BriefParticipantInput {
-            email: email.into(),
-            name: name.into(),
-            rsvp_status: "accepted".into(),
-            is_organizer,
-            is_resource,
-        }
-    }
-
-    #[test]
-    fn public_domains_and_participant_classification_split_external_internal_and_drop_resources() {
-        for domain in ["gmail.com", "GMAIL.COM", "proton.me", "hey.com"] {
-            assert!(is_public_email_domain(domain));
-        }
-        assert!(!is_public_email_domain("acme.com"));
-        assert!(!is_public_email_domain(""));
-
-        let classified = classify_participants(
-            &["me@acme.com".into()],
-            &[
-                participant("me@acme.com", "Me", false, false),
-                participant("bob@acme.com", "Bob", false, false),
-                participant("alice@partner.io", "Alice", true, false),
-                participant("carol@gmail.com", "Carol", false, false),
-                participant("room@acme.com", "Boardroom", false, true),
-            ],
-        );
-        assert_eq!(classified.internal.len(), 1);
-        assert_eq!(classified.internal[0].email, "bob@acme.com");
-        assert_eq!(classified.external.len(), 2);
-        assert_eq!(classified.external[0].email, "alice@partner.io");
-        assert_eq!(classified.external[1].email, "carol@gmail.com");
-
-        let consumer = classify_participants(
-            &["me@gmail.com".into()],
-            &[
-                participant("me@gmail.com", "Me", false, false),
-                participant("friend@gmail.com", "Friend", false, false),
-            ],
-        );
-        assert!(consumer.internal.is_empty());
-        assert_eq!(consumer.external.len(), 1);
-        assert_eq!(consumer.external[0].email, "friend@gmail.com");
-    }
-
-    #[test]
-    fn dossier_assembles_correspondence_excludes_junk_trash_and_finds_related_mail() -> TestResult {
-        let mut f = Fixture::open()?;
-        let inbox = f.archive.mailbox("me@acme.com", "INBOX")?;
-        let sent = f.archive.mailbox("me@acme.com", "Sent")?;
-        let junk = f.archive.mailbox("me@acme.com", "Junk")?;
-        let trash = f.archive.mailbox("me@acme.com", "Trash")?;
-        let ts = 1_760_000_000i64;
-
-        let me = "me@acme.com";
-        let alice = "alice@partner.io";
-        let m1 = f.add(
-            inbox,
-            "m1",
-            ("Alice Chen <alice@partner.io>", me, "Redlines"),
-            ts - 86_400 * 3,
-            false,
-        )?;
-        let m2 = f.add(sent, "m2", (me, alice, "Re: Redlines"), ts - 86_400, true)?;
-        let _ = f.add(junk, "m3", (alice, me, "Spam"), ts - 100, false)?;
-        let _ = f.add(trash, "m4", (alice, me, "Deleted"), ts - 50, true)?;
-        let m5 = f.add(
-            inbox,
-            "m5",
-            ("legal@acme.com", me, "Apollo renewal"),
-            ts - 86_400 * 5,
-            true,
-        )?;
-        let _ = f.add(
-            inbox,
-            "m6",
-            ("legal@acme.com", me, "Apollo renewal 2024"),
-            ts - 86_400 * 90,
-            true,
-        )?;
-
-        let input = MeetingDossierInput {
-            account: me.into(),
-            calendar_id: "primary".into(),
-            event_id: "ev-1".into(),
-            event_etag: "\"v1\"".into(),
-            event_title: "Apollo Renewal Call".into(),
-            event_start: "2025-10-09 10:00 UTC".into(),
-            event_start_unix: Some(ts),
-            participants: vec![
-                participant(me, "Me", false, false),
-                participant(alice, "", true, false),
-                participant("firsttimer@other.io", "New Person", false, false),
-                participant("bob@acme.com", "Bob", false, false),
-                participant("room@acme.com", "Room A", false, true),
-            ],
-            own_addresses: vec![me.into()],
-            ..Default::default()
-        };
-
-        let dossier = f.archive.build_meeting_dossier(&input)?;
-        assert_eq!(dossier.attendees.len(), 3);
-        let alice = &dossier.attendees[0];
-        assert_eq!(alice.email, "alice@partner.io");
-        assert!(alice.is_external);
-        assert_eq!(alice.name, "Alice Chen");
-        assert_eq!((alice.sent_count, alice.received_count), (1, 1));
-        assert!(!alice.first_time_contact);
-        assert_eq!(alice.recent_messages.len(), 2);
-        assert_eq!(alice.recent_messages[0].id, m2);
-        assert!(alice.recent_messages[0].outbound);
-        assert_eq!(alice.recent_messages[1].id, m1);
-        assert!(alice.recent_messages[1].unread);
-
-        assert!(dossier.attendees[1].first_time_contact);
-        assert!(!dossier.attendees[2].is_external);
-        assert_eq!(dossier.related_messages.len(), 1);
-        assert_eq!(dossier.related_messages[0].id, m5);
-        assert_eq!(dossier.last_mail_id, m5.max(m2));
-        Ok(())
-    }
-
-    #[test]
-    fn cache_crud_invalidation_and_settings_roundtrip() -> TestResult {
-        let mut f = Fixture::open()?;
-        let inbox = f.archive.mailbox("me@acme.com", "INBOX")?;
-
-        assert_eq!(
-            f.archive.meeting_brief_settings()?,
-            MeetingBriefSettings::default()
-        );
-        let updated = MeetingBriefSettings {
-            enabled: false,
-            lead_minutes: 90,
-            external_only: false,
-        };
-        f.archive.save_meeting_brief_settings(&updated)?;
-        assert_eq!(f.archive.meeting_brief_settings()?, updated);
-
-        let m1 = f.add(
-            inbox,
-            "c1",
-            ("alice@partner.io", "me@acme.com", "Prep"),
-            1_760_000_000,
-            true,
-        )?;
-        let dossier = f.archive.build_meeting_dossier(&MeetingDossierInput {
-            account: "me@acme.com".into(),
-            calendar_id: "cal".into(),
-            event_id: "ev-cache".into(),
-            event_etag: "\"v1\"".into(),
-            event_title: "Sync".into(),
-            event_start: "2025-10-09 10:00 UTC".into(),
-            event_start_unix: Some(1_760_000_500),
-            participants: vec![participant("alice@partner.io", "Alice", true, false)],
-            own_addresses: vec!["me@acme.com".into()],
-            ..Default::default()
-        })?;
-        let brief = MeetingBrief {
-            last_mail_id: dossier.last_mail_id,
-            dossier,
-            ai_summary: None,
-            generated_at: 1_760_000_100,
-        };
-        f.archive.save_meeting_brief(&brief)?;
-        let loaded = f
-            .archive
-            .load_meeting_brief("me@acme.com", "cal", "ev-cache")?
-            .ok_or("missing brief")?;
-        assert_eq!(loaded, brief);
-        assert_eq!(loaded.last_mail_id, m1);
-
-        assert!(f.archive.save_meeting_brief_summary(
-            "me@acme.com",
-            "cal",
-            "ev-cache",
-            Some("Confirm timeline.")
-        )?);
-        let with_summary = f
-            .archive
-            .load_meeting_brief("me@acme.com", "cal", "ev-cache")?
-            .ok_or("missing brief")?;
-        assert_eq!(
-            with_summary.ai_summary.as_deref(),
-            Some("Confirm timeline.")
-        );
-
-        assert_eq!(
-            f.archive
-                .latest_mail_id_for_addresses(&["alice@partner.io".into()])?,
-            m1
-        );
-        let m2 = f.add(
-            inbox,
-            "c2",
-            ("alice@partner.io", "me@acme.com", "Agenda"),
-            1_760_000_200,
-            false,
-        )?;
-        assert_eq!(
-            f.archive
-                .latest_mail_id_for_addresses(&["alice@partner.io".into()])?,
-            m2
-        );
-        assert!(m2 > with_summary.last_mail_id);
-        Ok(())
     }
 }

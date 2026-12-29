@@ -432,6 +432,7 @@ impl Archive {
                     crate::rules::on_entry(&tx, *folder, MessageId(id as u64))?;
                 }
             }
+            crate::reply_zero::recompute_message_on(&tx, account, MessageId(id as u64))?;
             ids.push(MessageId(id as u64));
         }
         tx.commit()?;
@@ -488,6 +489,7 @@ impl Archive {
         )?;
         crate::lists::record(&tx, id, list.as_ref())?;
         crate::subscriptions::record(&tx, id, subscription.as_ref())?;
+        crate::reply_zero::recompute_message_on(&tx, account, MessageId(id as u64))?;
         tx.execute("INSERT INTO changes(message_id) VALUES (?1)", [id])?;
         tx.commit()?;
         Ok(MessageId(id as u64))

@@ -28,6 +28,10 @@ const ITEM_SELECT: &str = "SELECT rt.account,rt.thread_ref,rt.last_message_id,m.
 const LIVE_OCCURRENCE: &str =
     "EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=rt.last_message_id)";
 
+const LEAVING: &str = "EXISTS(SELECT 1 FROM move_operations mo
+    WHERE mo.source_id=o.mailbox_id AND mo.epoch=o.epoch AND mo.uid=o.uid
+    AND mo.state IN ('queued','running') AND mo.kind='move')";
+
 const AUTOMATED_LOCAL_PARTS: &[&str] = &[
     "noreply",
     "no-reply",
@@ -45,10 +49,12 @@ const AUTOMATED_LOCAL_PARTS: &[&str] = &[
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReplyState {
-    ToReply,
+    // keep-sorted start
     AwaitingReply,
     #[default]
     None,
+    ToReply,
+    // keep-sorted end
 }
 
 impl ReplyState {
@@ -73,10 +79,12 @@ impl ReplyState {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReplySource {
+    // keep-sorted start
+    Ai,
     #[default]
     Heuristic,
-    Ai,
     Manual,
+    // keep-sorted end
 }
 
 impl ReplySource {
@@ -298,8 +306,10 @@ fn thread_candidates(
 ) -> Result<Vec<CandidateMessage>> {
     let cols = format!(
         "m.id,m.date,m.address,m.rfc_id,
-         EXISTS(SELECT 1 FROM occurrences o JOIN mailboxes b ON b.id=o.mailbox_id WHERE o.message_id=m.id AND b.active=1 AND {NON_EXCLUDED_MAILBOX}),
-         EXISTS(SELECT 1 FROM occurrences o JOIN mailboxes b ON b.id=o.mailbox_id WHERE o.message_id=m.id AND b.active=1 AND {INBOX_MAILBOX}),
+         (EXISTS(SELECT 1 FROM occurrences o JOIN mailboxes b ON b.id=o.mailbox_id WHERE o.message_id=m.id AND b.active=1 AND {NON_EXCLUDED_MAILBOX} AND NOT {LEAVING})
+          OR EXISTS(SELECT 1 FROM move_operations mo JOIN mailboxes b ON b.id=mo.destination_id WHERE mo.message_id=m.id AND mo.state IN ('queued','running') AND b.active=1 AND {NON_EXCLUDED_MAILBOX})),
+         (EXISTS(SELECT 1 FROM occurrences o JOIN mailboxes b ON b.id=o.mailbox_id WHERE o.message_id=m.id AND b.active=1 AND {INBOX_MAILBOX} AND NOT {LEAVING})
+          OR EXISTS(SELECT 1 FROM move_operations mo JOIN mailboxes b ON b.id=mo.destination_id WHERE mo.message_id=m.id AND mo.state IN ('queued','running') AND b.active=1 AND {INBOX_MAILBOX})),
          EXISTS(SELECT 1 FROM message_lists ml WHERE ml.message_id=m.id)"
     );
     if let Some(component) = thread_ref
@@ -568,32 +578,55 @@ fn item_from_row(
     })
 }
 
+/// Incrementally recompute the Reply Zero row for `message_id`'s thread inside
+/// an open SQLite transaction (called on ingest, move, and mute commits).
+pub(crate) fn recompute_message_on(
+    db: &Connection,
+    account: &str,
+    message_id: MessageId,
+) -> Result<()> {
+    let Some((msg_account, thread_ref)) = thread_ref_for_message(db, message_id.0 as i64)? else {
+        return Ok(());
+    };
+    let target = if account.is_empty() {
+        msg_account.as_str()
+    } else {
+        account
+    };
+    let settings = load_settings(db)?;
+    let mut own_cache = HashMap::new();
+    recompute_thread_on(
+        db,
+        target,
+        &thread_ref,
+        &settings,
+        &mut own_cache,
+        now_unix_secs(),
+    )
+}
+
 impl Archive {
     /// Recompute the Reply Zero state for the thread containing `message_id`.
     pub fn recompute_reply_thread(&mut self, account: &str, message_id: MessageId) -> Result<()> {
         let transaction = self.connection.transaction()?;
-        let Some((msg_account, thread_ref)) =
-            thread_ref_for_message(&transaction, message_id.0 as i64)?
-        else {
-            return Ok(());
-        };
-        let target = if account.is_empty() {
-            msg_account.as_str()
-        } else {
-            account
-        };
-        let settings = load_settings(&transaction)?;
-        let mut own_cache = HashMap::new();
-        recompute_thread_on(
-            &transaction,
-            target,
-            &thread_ref,
-            &settings,
-            &mut own_cache,
-            now_unix_secs(),
-        )?;
+        recompute_message_on(&transaction, account, message_id)?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// True when no threads are tracked yet while messages exist in the archive.
+    pub fn reply_zero_needs_backfill(&self) -> Result<bool> {
+        let has_tracked: bool =
+            self.connection
+                .query_row("SELECT EXISTS(SELECT 1 FROM reply_threads)", [], |r| {
+                    r.get(0)
+                })?;
+        if has_tracked {
+            return Ok(false);
+        }
+        Ok(self
+            .connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM messages)", [], |r| r.get(0))?)
     }
 
     /// Bounded backfill over the most recent active threads (plus tracked rows).
@@ -753,7 +786,24 @@ impl Archive {
         now_secs: i64,
         limit: usize,
     ) -> Result<Vec<ReplyThreadItem>> {
+        self.reply_zero_for_addresses_in_accounts(addresses, None, now_secs, limit)
+    }
+
+    /// Open Reply Zero loops involving any of `addresses`, optionally scoped in
+    /// SQL to `allowed_accounts` before applying `LIMIT`.
+    pub fn reply_zero_for_addresses_in_accounts(
+        &self,
+        addresses: &[String],
+        allowed_accounts: Option<&[String]>,
+        now_secs: i64,
+        limit: usize,
+    ) -> Result<Vec<ReplyThreadItem>> {
         if limit == 0 {
+            return Ok(Vec::new());
+        }
+        if let Some(accounts) = allowed_accounts
+            && accounts.is_empty()
+        {
             return Ok(Vec::new());
         }
         let mut normalized = Vec::new();
@@ -769,19 +819,32 @@ impl Archive {
         }
         let settings = load_settings(&self.connection)?;
         let ph = vec!["?"; normalized.len()].join(",");
+        let mut args: Vec<Value> = Vec::with_capacity(
+            2 + normalized.len() * 2 + allowed_accounts.map_or(0, <[String]>::len),
+        );
+        args.push(now_secs.into());
+        let account_clause = if let Some(accounts) = allowed_accounts {
+            let aph = vec!["?"; accounts.len()].join(",");
+            args.extend(
+                accounts
+                    .iter()
+                    .map(|a| Value::from(a.trim().to_ascii_lowercase())),
+            );
+            format!(" AND LOWER(rt.account) IN ({aph})")
+        } else {
+            String::new()
+        };
+        args.extend(normalized.iter().cloned().map(Value::from));
+        args.extend(normalized.iter().cloned().map(Value::from));
+        args.push((limit as i64).into());
         let sql = format!(
             "{ITEM_SELECT}
              WHERE rt.state IN ('to_reply','awaiting_reply') AND rt.dismissed_at_message_id IS NULL
-               AND (rt.snoozed_until IS NULL OR rt.snoozed_until<=?) AND {LIVE_OCCURRENCE}
+               AND (rt.snoozed_until IS NULL OR rt.snoozed_until<=?) AND {LIVE_OCCURRENCE}{account_clause}
                AND (LOWER(rt.counterparty) IN ({ph})
                     OR EXISTS(SELECT 1 FROM addresses a WHERE a.message_id=rt.last_message_id AND LOWER(a.address) IN ({ph})))
              ORDER BY rt.last_at DESC,rt.last_message_id DESC LIMIT ?"
         );
-        let mut args: Vec<Value> = Vec::with_capacity(2 + normalized.len() * 2);
-        args.push(now_secs.into());
-        args.extend(normalized.iter().cloned().map(Value::from));
-        args.extend(normalized.iter().cloned().map(Value::from));
-        args.push((limit as i64).into());
         let mut stmt = self.connection.prepare(&sql)?;
         Ok(stmt
             .query_map(rusqlite::params_from_iter(args), |r| {

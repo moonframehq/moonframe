@@ -15,12 +15,14 @@ pub const MAX_NOTES_PREVIEW_CHARS: usize = 2048;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RsvpStatus {
+    // keep-sorted start
     Accepted,
-    Tentative,
     Declined,
     NeedsAction,
+    Tentative,
     #[default]
     Unknown,
+    // keep-sorted end
 }
 
 impl RsvpStatus {
@@ -119,7 +121,7 @@ pub(crate) fn upsert_participant(participants: &mut Vec<Participant>, mut incomi
 pub struct Event {
     pub id: String,
     pub etag: String,
-    #[serde(skip)]
+    #[serde(default)]
     pub recurrence_id: String,
     pub title: String,
     pub start: String,

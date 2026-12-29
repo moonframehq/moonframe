@@ -91,7 +91,12 @@ impl Mail {
                 sub_changed |= self.subscriptions.poll_one_click(&mut writable)?;
             }
             if let Some(archive) = self.archive.as_ref() {
-                sub_changed |= self.subscriptions.poll_backfill(archive)?;
+                sub_changed |= self.subscriptions.poll_backfill(
+                    archive,
+                    &self.root,
+                    self.writer_handle.as_ref(),
+                    &self.wake,
+                )?;
             }
             Ok(sub_changed)
         })();
@@ -360,6 +365,14 @@ impl Mail {
         }
         if self.calendar_slot.is_active() {
             self.last_calendar_mail_publish = Some(std::time::Instant::now());
+        }
+        if self.reply_zero.loaded
+            && let Some(archive) = self.archive.as_ref()
+        {
+            let selected = self.selected.as_ref().map(|d| d.summary.id);
+            if let Err(error) = self.reply_zero.refresh(archive, selected) {
+                self.error = format!("{error:#}");
+            }
         }
         let start = std::time::Instant::now();
         self.related_cache.invalidate();

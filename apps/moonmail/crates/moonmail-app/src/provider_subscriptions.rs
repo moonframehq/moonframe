@@ -24,7 +24,7 @@ use {
     serde::Serialize,
     serde_json::json,
     std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         path::{Path, PathBuf},
         sync::{
             Arc,
@@ -88,6 +88,7 @@ pub(super) struct PendingUnsubscribeConfirmation {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(super) struct SubscriptionOutcome {
     pub sender_key: String,
+    pub account: String,
     pub display_name: String,
     pub host: String,
     pub ok: bool,
@@ -126,6 +127,7 @@ pub(super) struct SubscriptionsState {
     pub status: String,
     pub error: String,
     pub backfill_remaining: u64,
+    backfill_batch_limit: usize,
     one_click_job: Option<Receiver<OneClickJobResult>>,
     backfill_job: Option<Receiver<std::result::Result<BackfillBatchResult, String>>>,
 }
@@ -133,6 +135,18 @@ pub(super) struct SubscriptionsState {
 impl SubscriptionsState {
     pub(super) fn is_running(&self) -> bool {
         self.one_click_job.is_some()
+    }
+
+    pub(super) fn is_backfilling(&self) -> bool {
+        self.backfill_job.is_some()
+    }
+
+    fn effective_backfill_batch(&self) -> usize {
+        if self.backfill_batch_limit == 0 {
+            BACKFILL_BATCH
+        } else {
+            self.backfill_batch_limit
+        }
     }
 
     pub(super) fn refresh(&mut self, archive: &Archive) -> Result<()> {
@@ -206,7 +220,18 @@ impl SubscriptionsState {
         archive: &mut Archive,
         sender_keys: &[String],
     ) -> Result<usize> {
-        self.set_disposition(archive, sender_keys, Some("approved"), "Kept")
+        let keys = self.resolve_keys(sender_keys);
+        ensure!(!keys.is_empty(), "Select at least one sender first");
+        for key in &keys {
+            archive.restore_subscription(key)?;
+            archive.set_subscription_status(key, Some("approved"), None)?;
+            self.selected.remove(key);
+        }
+        self.pending_confirmation = None;
+        self.error.clear();
+        self.status = format!("Kept {} sender(s)", keys.len());
+        self.refresh(archive)?;
+        Ok(keys.len())
     }
 
     pub(super) fn restore(
@@ -214,31 +239,30 @@ impl SubscriptionsState {
         archive: &mut Archive,
         sender_keys: &[String],
     ) -> Result<usize> {
-        self.set_disposition(archive, sender_keys, None, "Restored")
-    }
-
-    fn set_disposition(
-        &mut self,
-        archive: &mut Archive,
-        sender_keys: &[String],
-        status: Option<&str>,
-        verb: &str,
-    ) -> Result<usize> {
         let keys = self.resolve_keys(sender_keys);
         ensure!(!keys.is_empty(), "Select at least one sender first");
+        let mut disabled_rules = 0usize;
         for key in &keys {
-            archive.set_subscription_status(key, status, None)?;
+            disabled_rules += archive.restore_subscription(key)?;
             self.selected.remove(key);
         }
         self.pending_confirmation = None;
         self.error.clear();
-        self.status = format!("{verb} {} sender(s)", keys.len());
+        self.status = if disabled_rules > 0 {
+            format!(
+                "Restored {} sender(s) and disabled {disabled_rules} auto-archive rule(s)",
+                keys.len()
+            )
+        } else {
+            format!("Restored {} sender(s)", keys.len())
+        };
         self.refresh(archive)?;
         Ok(keys.len())
     }
 
-    /// Create (or reuse) a folder-entry rule moving future Inbox mail to Archive,
-    /// link `rule_id`, and optionally archive existing Inbox messages.
+    /// Create (or reuse) a folder-entry rule moving future Inbox mail to Archive
+    /// in every account holding each sender, link rules in `subscription_rules`,
+    /// and optionally archive existing Inbox messages.
     pub(super) fn auto_archive_future(
         &mut self,
         archive: &mut Archive,
@@ -250,14 +274,19 @@ impl SubscriptionsState {
         let items = self.resolve_summaries(archive, &keys)?;
         let mut outcome = AutoArchiveOutcome::default();
         for item in &items {
-            let rule_id = archive.ensure_subscription_archive_rule(item)?;
+            let linked = archive.ensure_subscription_archive_rules(item)?;
+            let primary_rule_id = linked
+                .iter()
+                .find(|(account, _)| account == &item.latest_account)
+                .or_else(|| linked.first())
+                .map(|(_, id)| *id);
             archive.set_subscription_status(
                 &item.sender_key,
                 Some("auto_archived"),
-                Some(rule_id),
+                primary_rule_id,
             )?;
             self.selected.remove(&item.sender_key);
-            outcome.rules_linked += 1;
+            outcome.rules_linked += linked.len();
             if archive_existing {
                 let (q, s) = archive_sender_messages(archive, &item.sender_key)?;
                 outcome.messages_queued += q;
@@ -268,11 +297,11 @@ impl SubscriptionsState {
         self.error.clear();
         self.status = match archive_existing {
             true => format!(
-                "Auto-archive enabled for {} sender(s); {} existing message(s) queued for Archive",
+                "Auto-archive enabled ({} rule(s) linked); {} existing message(s) queued for Archive",
                 outcome.rules_linked, outcome.messages_queued
             ),
             false => format!(
-                "Auto-archive rule created for {} sender(s)",
+                "Auto-archive enabled ({} rule(s) linked)",
                 outcome.rules_linked
             ),
         };
@@ -281,7 +310,8 @@ impl SubscriptionsState {
     }
 
     /// Build the explicit confirmation summary separating one-click hosts from
-    /// browser/mailto and headerless lists. Never performs network I/O.
+    /// browser/mailto and headerless lists across all accounts holding each sender.
+    /// Never performs network I/O.
     pub(super) fn prepare_confirmation(
         &mut self,
         archive: &Archive,
@@ -303,31 +333,29 @@ impl SubscriptionsState {
             inbox_total = inbox_total.saturating_add(item.inbox_count);
             msg_total = msg_total.saturating_add(item.total);
             let (sk, dn) = (item.sender_key, item.display_name);
-            match (
-                item.method,
-                item.one_click_url,
-                item.one_click_host,
-                item.web_url,
-                item.mailto,
-            ) {
-                (UnsubscribeMethod::OneClick, Some(url), Some(host), _, _) => {
-                    hosts.insert(host.clone());
+            let oc_targets = archive.subscription_one_click_targets(&sk)?;
+            if !oc_targets.is_empty() {
+                for target in oc_targets {
+                    hosts.insert(target.one_click_host.clone());
                     one_click.push(OneClickTarget {
-                        sender_key: sk,
-                        display_name: dn,
-                        host,
-                        url,
-                        account: item.latest_account,
-                        inbox_count: item.inbox_count,
-                        total: item.total,
+                        sender_key: sk.clone(),
+                        display_name: dn.clone(),
+                        host: target.one_click_host,
+                        url: target.one_click_url,
+                        account: target.account,
+                        inbox_count: target.inbox_count,
+                        total: target.total,
                     });
-                },
-                (UnsubscribeMethod::Web, _, _, Some(url), _) => web.push(WebTarget {
+                }
+                continue;
+            }
+            match (item.method, item.web_url, item.mailto) {
+                (UnsubscribeMethod::Web, Some(url), _) => web.push(WebTarget {
                     sender_key: sk,
                     display_name: dn,
                     url,
                 }),
-                (UnsubscribeMethod::Mailto, _, _, _, Some(m)) => mailto.push(MailtoTarget {
+                (UnsubscribeMethod::Mailto, _, Some(m)) => mailto.push(MailtoTarget {
                     sender_key: sk,
                     display_name: dn,
                     mailto: m,
@@ -439,6 +467,7 @@ impl SubscriptionsState {
                         };
                         SubscriptionOutcome {
                             sender_key: t.sender_key,
+                            account: t.account,
                             display_name: t.display_name,
                             host: t.host,
                             ok,
@@ -475,25 +504,43 @@ impl SubscriptionsState {
             },
         };
         self.one_click_job = None;
-        let (mut ok_count, mut fail_count, mut archived) = (0usize, 0usize, 0usize);
+        let mut by_sender: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        let (mut ok_reqs, mut fail_reqs) = (0usize, 0usize);
         for o in &result.outcomes {
+            let entry = by_sender.entry(o.sender_key.as_str()).or_default();
             if o.ok {
-                ok_count += 1;
-                archive.set_subscription_status(&o.sender_key, Some("unsubscribed"), None)?;
-                self.selected.remove(&o.sender_key);
+                ok_reqs += 1;
+                entry.0 += 1;
+            } else {
+                fail_reqs += 1;
+                entry.1 += 1;
+            }
+        }
+        let (mut completed_senders, mut partial_senders, mut archived) = (0usize, 0usize, 0usize);
+        for (sender_key, (sender_ok, sender_fail)) in by_sender {
+            let expected_accounts = archive.subscription_accounts(sender_key)?.len().max(1);
+            if sender_fail == 0 && sender_ok >= expected_accounts {
+                completed_senders += 1;
+                archive.set_subscription_status(sender_key, Some("unsubscribed"), None)?;
+                self.selected.remove(sender_key);
                 if result.archive_existing {
-                    archived += archive_sender_messages(archive, &o.sender_key)?.0;
+                    archived += archive_sender_messages(archive, sender_key)?.0;
                 }
             } else {
-                fail_count += 1;
+                partial_senders += 1;
             }
         }
         self.outcomes = result.outcomes;
-        self.status = match (result.archive_existing, archived > 0) {
-            (true, true) => format!(
-                "Unsubscribed {ok_count} sender(s) ({fail_count} failed); archived {archived} existing message(s)"
-            ),
-            _ => format!("Unsubscribed {ok_count} sender(s) ({fail_count} failed)"),
+        self.status = if fail_reqs > 0 || partial_senders > 0 {
+            format!(
+                "Partial failure: {completed_senders} sender(s) completed, {partial_senders} kept unhandled ({ok_reqs} account request(s) succeeded, {fail_reqs} failed)"
+            )
+        } else if result.archive_existing && archived > 0 {
+            format!(
+                "Unsubscribed {completed_senders} sender(s) ({ok_reqs} account request(s)); archived {archived} existing message(s)"
+            )
+        } else {
+            format!("Unsubscribed {completed_senders} sender(s) ({ok_reqs} account request(s))")
         };
         self.refresh(archive)?;
         Ok(true)
@@ -508,12 +555,13 @@ impl SubscriptionsState {
         if self.backfill_job.is_some() || self.backfill_remaining == 0 {
             return false;
         }
+        let limit = self.effective_backfill_batch();
         let (send, receive) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("moonmail-sub-backfill".into())
             .spawn(move || {
-                let res = run_backfill_batch(&root, writer.as_ref(), BACKFILL_BATCH)
-                    .map_err(|e| format!("{e:#}"));
+                let res =
+                    run_backfill_batch(&root, writer.as_ref(), limit).map_err(|e| format!("{e:#}"));
                 let _ = send.send(res);
                 wake();
             });
@@ -524,7 +572,13 @@ impl SubscriptionsState {
         true
     }
 
-    pub(super) fn poll_backfill(&mut self, archive: &Archive) -> Result<bool> {
+    pub(super) fn poll_backfill(
+        &mut self,
+        archive: &Archive,
+        root: &Path,
+        writer: Option<&ArchiveWriterHandle>,
+        wake: &Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<bool> {
         let Some(receiver) = &self.backfill_job else {
             return Ok(false);
         };
@@ -546,6 +600,9 @@ impl SubscriptionsState {
             return Ok(false);
         }
         self.refresh(archive)?;
+        if self.backfill_remaining > 0 {
+            self.start_backfill(root.to_path_buf(), writer.cloned(), Arc::clone(wake));
+        }
         Ok(true)
     }
 
@@ -677,22 +734,39 @@ fn extract_backfill_batch(
     archive: &Archive,
     blobs: &FileBlobs,
     limit: usize,
-) -> Result<
+) -> Result<(
     Vec<(
         moonmail_core::MessageId,
         Option<moonmail_store::subscriptions::ExtractedSubscription>,
     )>,
-> {
+    usize,
+)> {
     let work = archive.subscription_backfill_work(limit)?;
     let mut batch = Vec::with_capacity(work.len());
+    let mut skipped_blobs = 0usize;
     for item in work {
-        let raw = blobs.get(&item.blob)?;
-        batch.push((
-            item.message_id,
-            extract_subscription(&raw, &item.sender, &item.address),
-        ));
+        let sub = match blobs.get(&item.blob) {
+            Ok(raw) => extract_subscription(&raw, &item.sender, &item.address),
+            Err(err) => {
+                skipped_blobs += 1;
+                tracing::warn!(
+                    message_id = item.message_id.0,
+                    error = %err,
+                    "skipping unreadable message blob during subscription backfill"
+                );
+                None
+            },
+        };
+        batch.push((item.message_id, sub));
     }
-    Ok(batch)
+    if skipped_blobs > 0 {
+        tracing::warn!(
+            skipped_blobs,
+            batch_len = batch.len(),
+            "subscription backfill skipped unreadable message blob(s)"
+        );
+    }
+    Ok((batch, skipped_blobs))
 }
 
 fn run_backfill_batch(
@@ -701,7 +775,7 @@ fn run_backfill_batch(
     limit: usize,
 ) -> Result<BackfillBatchResult> {
     let reader = Archive::open_read_only(root)?;
-    let batch = extract_backfill_batch(&reader, &FileBlobs::new(root), limit)?;
+    let (batch, _skipped) = extract_backfill_batch(&reader, &FileBlobs::new(root), limit)?;
     let processed = batch.len();
     if processed == 0 {
         return Ok(BackfillBatchResult {
@@ -724,200 +798,12 @@ pub(super) fn backfill_step(
     blobs: &FileBlobs,
     limit: usize,
 ) -> Result<usize> {
-    let batch = extract_backfill_batch(archive, blobs, limit)?;
+    let (batch, _skipped) = extract_backfill_batch(archive, blobs, limit)?;
     let count = batch.len();
     archive.record_subscription_backfill(&batch)?;
     Ok(count)
 }
 
 #[cfg(test)]
-mod tests {
-    use {
-        super::*,
-        moonmail_core::MailPredicate,
-        moonmail_store::IncomingMessage,
-        std::sync::atomic::{AtomicUsize, Ordering},
-    };
-
-    struct Env {
-        dir: tempfile::TempDir,
-        blobs: FileBlobs,
-        archive: Archive,
-        email: &'static str,
-        inbox: i64,
-    }
-
-    impl Env {
-        fn new(email: &'static str) -> Result<Self> {
-            let dir = tempfile::tempdir()?;
-            let blobs = FileBlobs::new(dir.path());
-            let archive = Archive::open(dir.path())?;
-            let inbox = archive.mailbox(email, "INBOX")?;
-            archive.mailbox_server_role(inbox, Some(MailboxRole::Inbox))?;
-            Ok(Self {
-                dir,
-                blobs,
-                archive,
-                email,
-                inbox,
-            })
-        }
-
-        fn seed(
-            &mut self,
-            origin: &str,
-            seen: bool,
-            ts: i64,
-            from: (&str, &str),
-            hdrs: &str,
-        ) -> Result<()> {
-            let raw = format!(
-                "From: {} <{}>\r\nTo: {}\r\nSubject: {origin}\r\nMessage-ID: <{origin}@x>\r\n{hdrs}\r\nBody",
-                from.0, from.1, self.email
-            );
-            let id = self.archive.ingest(
-                &moonmail_mime::StalwartParser::default(),
-                &self.blobs,
-                IncomingMessage {
-                    account: self.email,
-                    mailbox: self.inbox,
-                    origin,
-                    epoch: 0,
-                    uid: None,
-                    seen,
-                    starred: false,
-                    received_at: ts,
-                    raw: raw.as_bytes(),
-                },
-            )?;
-            if let Some(sub) = extract_subscription(raw.as_bytes(), from.0, from.1) {
-                self.archive.record_message_subscription(id, &sub)?;
-            }
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn confirmation_separates_methods_and_readonly_accounts_cannot_fire_one_click_posts()
-    -> Result<()> {
-        let mut env = Env::new("reader@example.org")?;
-        let mut account = Account::fastmail(env.email)?;
-        account.read_only = true;
-        account.save(env.dir.path())?;
-
-        let oc = ("Promo", "promo@oneclick.example");
-        for i in 1..=3 {
-            let h = format!(
-                "List-Unsubscribe: <https://unsub.oneclick.example/u/{i}>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"
-            );
-            env.seed(&format!("oc{i}"), false, 100 + i, oc, &h)?;
-        }
-        let w = ("Blog", "news@blog.example");
-        let m = ("Club", "club@club.example");
-        let l = ("Dev", "dev@lists.example");
-        env.seed(
-            "w1",
-            true,
-            200,
-            w,
-            "List-Unsubscribe: <https://blog.example/unsub>\r\n",
-        )?;
-        env.seed(
-            "m1",
-            true,
-            300,
-            m,
-            "List-Unsubscribe: <mailto:leave@club.example?subject=Bye>\r\n",
-        )?;
-        env.seed("l1", true, 400, l, "List-Id: Dev <dev.lists.example>\r\n")?;
-
-        let mut state = SubscriptionsState::default();
-        state.refresh(&env.archive)?;
-        assert_eq!((state.items.len(), state.rarely_read_count), (4, 1));
-        let keys: Vec<_> = state.items.iter().map(|i| i.sender_key.clone()).collect();
-        let p = state
-            .prepare_confirmation(&env.archive, &keys, true)?
-            .clone();
-        assert_eq!(p.hosts, vec!["unsub.oneclick.example"]);
-        assert_eq!(
-            (
-                p.one_click.len(),
-                p.web.len(),
-                p.mailto.len(),
-                p.no_method.len(),
-                p.existing_inbox_count
-            ),
-            (1, 1, 1, 1, 6)
-        );
-        assert_eq!(p.web[0].sender_key, w.1);
-        assert_eq!(p.mailto[0].sender_key, m.1);
-        assert_eq!(p.no_method[0].sender_key, "dev.lists.example");
-
-        let calls = Arc::new(AtomicUsize::new(0));
-        let try_confirm = |s: &mut SubscriptionsState, hosts: &[String], demo: bool| {
-            let c = Arc::clone(&calls);
-            s.confirm_one_click_with(env.dir.path(), hosts, demo, Arc::new(|| {}), move |_, _| {
-                c.fetch_add(1, Ordering::SeqCst);
-                Ok(200)
-            })
-        };
-        assert!(try_confirm(&mut state, &["other.example".into()], false).is_err());
-        assert!(try_confirm(&mut state, &p.hosts, false).is_err());
-        assert_eq!(
-            (calls.load(Ordering::SeqCst), state.is_running()),
-            (0, false)
-        );
-
-        account.read_only = false;
-        account.save(env.dir.path())?;
-        assert!(try_confirm(&mut state, &p.hosts, true).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn select_rarely_read_approve_and_auto_archive_rule_creation() -> Result<()> {
-        let mut env = Env::new("me@example.org")?;
-        let arch = env.archive.mailbox(env.email, "Archive")?;
-        env.archive
-            .mailbox_server_role(arch, Some(MailboxRole::Archive))?;
-        let noisy = ("Alerts", "alerts@noisy.example");
-        let good = ("Digest", "digest@good.example");
-        for i in 1..=4 {
-            let h = format!(
-                "List-Id: Alerts <alerts.noisy.example>\r\nList-Unsubscribe: <https://noisy.example/u/{i}>\r\n"
-            );
-            env.seed(&format!("a{i}"), false, 100 + i, noisy, &h)?;
-        }
-        env.seed(
-            "g1",
-            true,
-            200,
-            good,
-            "List-Unsubscribe: <https://good.example/u>\r\n",
-        )?;
-
-        let mut state = SubscriptionsState::default();
-        state.refresh(&env.archive)?;
-        assert_eq!(state.select_rarely_read(), 1);
-        assert!(state.selected.contains("alerts.noisy.example"));
-
-        let auto = state.auto_archive_future(&mut env.archive, &[], true)?;
-        assert_eq!((auto.rules_linked, auto.messages_queued), (1, 4));
-        let rules = env.archive.keyword_rules()?;
-        assert_eq!(rules.len(), 1);
-        assert_eq!(
-            (rules[0].mailbox, rules[0].destination),
-            (env.inbox, Some(arch))
-        );
-        assert_eq!(
-            rules[0].predicate,
-            MailPredicate::List("alerts.noisy.example".into())
-        );
-
-        state.approve(&mut env.archive, &[good.1.into()])?;
-        let snap = state.snapshot(false);
-        assert_eq!(snap["counts"]["unhandled"], 0);
-        assert_eq!(snap["counts"]["done"], 2);
-        Ok(())
-    }
-}
+#[path = "provider_subscriptions_tests.rs"]
+mod tests;

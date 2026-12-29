@@ -77,6 +77,13 @@ local function attendee_card(attendee)
 	}
 end
 
+local function occurrence_key(event_id, recurrence_id, event_start)
+	if not event_id or event_id == "" then return "" end
+	local suffix = if recurrence_id and recurrence_id ~= "" then recurrence_id else (event_start or "")
+	if suffix == "" then return event_id end
+	return event_id .. "::" .. suffix
+end
+
 local function build(props)
 	local event = props.event
 	if not event then
@@ -85,7 +92,9 @@ local function build(props)
 	local layout = props.layout or "mail"
 	local state = props.brief_state or {}
 	local brief = state.brief
-	local matches_event = brief ~= nil and brief.event_id == event.id
+	local event_occ = occurrence_key(event.id, event.recurrence_id, event.start)
+	local brief_occ = if brief then (brief.occurrence_key or occurrence_key(brief.event_id, brief.recurrence_id, brief.event_start)) else ""
+	local matches_event = brief ~= nil and brief_occ == event_occ
 	local active_brief = if matches_event then brief else nil
 	local loading = state.loading == true
 	local err = state.error or ""
@@ -98,6 +107,7 @@ local function build(props)
 		calendar_id = calendar_id,
 		calendar_event = props.calendar_event,
 		event_id = event.id,
+		recurrence_id = event.recurrence_id or "",
 		event_etag = event.etag or "",
 		event_title = event.title or "",
 		event_start = event.start or "",
@@ -112,6 +122,7 @@ local function build(props)
 		account = account,
 		calendar_id = calendar_id,
 		event_id = event.id,
+		recurrence_id = event.recurrence_id or "",
 	}
 
 	local sections = {
@@ -241,6 +252,8 @@ return component {
 			error = "",
 			brief = {
 				event_id = "ev-1",
+				event_start = "2026-10-12 14:00 UTC",
+				occurrence_key = "ev-1::2026-10-12 14:00 UTC",
 				location = "Zoom",
 				notes_preview = "Confirm Q4 renewal pricing and rollout dates.",
 				ai_summary = "Alice sent updated contract redlines 2 days ago; confirm SLA carve-out before signing.",
