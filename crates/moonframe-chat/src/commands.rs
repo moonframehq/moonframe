@@ -41,6 +41,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "interface",
     "keep_chat",
     "keep_only",
+    "poke",
     "close",
     "export",
     "send_copy",

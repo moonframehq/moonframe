@@ -74,6 +74,9 @@ pub struct Grants {
     pub start_chats: bool,
     /// Keeps a chat from being deleted for its age, with `app:keep-chat`.
     pub keep_chats: bool,
+    /// Wakes a chat with a message that is not the user's, with
+    /// `app:poke-chat`.
+    pub poke_chats: bool,
 }
 
 impl Grants {
@@ -86,6 +89,7 @@ impl Grants {
             brief,
             start_chats,
             keep_chats,
+            poke_chats,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -93,6 +97,7 @@ impl Grants {
             && self.brief >= brief
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
+            && self.poke_chats >= poke_chats
     }
 }
 

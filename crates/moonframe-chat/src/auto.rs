@@ -35,6 +35,7 @@ use {
     herdr_chat_protocol::{Command, EntryKind, Status, Transcript, TurnEnd},
     moonframe_chat_view::{
         auto::{Sender, tell, told},
+        poke::poked,
         suggestions, unframe,
     },
     moonframe_providers::native::Origin,
@@ -205,9 +206,11 @@ impl Auto {
             let EntryKind::User { text, guest, .. } = &entry.kind else {
                 return None;
             };
-            // A guest's words are not the user's, whatever they begin with.
-            let sender = told(text).0.filter(|_| guest.is_none());
-            Some((entry.id.0, sender, guest.is_some(), unframe(text).1))
+            // A guest's words are not the user's, whatever they begin with,
+            // nor are a plugin's that woke the chat.
+            let other = guest.is_some() || poked(text).0.is_some();
+            let sender = told(text).0.filter(|_| !other);
+            Some((entry.id.0, sender, other, unframe(text).1))
         });
         let mut last = None;
         let mut steps = 0;
@@ -294,7 +297,7 @@ pub(crate) fn mark(state: &State, id: &str, mut command: Command) -> (Command, O
     {
         let offer = chat.transcript.as_ref().and_then(suggestions);
         answered = offer.map(|offer| offer.entry);
-        if !text.starts_with('/') && chat.agent != recording::AGENT {
+        if !text.starts_with('/') && poked(text).0.is_none() && chat.agent != recording::AGENT {
             *text = tell(Sender::User, text);
         }
     }

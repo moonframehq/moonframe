@@ -182,7 +182,7 @@ pub enum Request {
     /// `app:brief`: what the agent of each new chat is told, none to say
     /// nothing more.
     Brief(Option<String>),
-    /// `app:start-chat` and `app:keep-chat`: what else an installed package
+    /// `app:start-chat`, `app:keep-chat` and `app:poke-chat`: what else an installed package
     /// asks of the chats, which the workspace hands to the shell too.
     Chats(ChatAsk),
     /// `app:show`: an installed package has the shell show where one of its
@@ -345,6 +345,7 @@ requests! {
     "answer" => |msg| agents::answer(msg).map(Request::Answer),
     "brief" => |msg| agents::brief(msg).map(Request::Brief),
     "keep-chat" => |msg| chat_asks::keep(msg).map(Request::Chats),
+    "poke-chat" => |msg| chat_asks::poke(msg).map(Request::Chats),
     "start-chat" => |msg| chat_asks::start(msg).map(Request::Chats),
     "show" => |msg| show::show(msg).map(Request::Show),
     "suggest" => |msg| suggest::suggest(msg).map(Request::Suggest),

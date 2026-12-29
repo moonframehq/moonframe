@@ -323,7 +323,7 @@ end
 local function row_element(row: any, state: State, props: Props, diagrams: { any }?, owners: { [string]: string }, memories: any): any
 	local kind = row.type
 	if kind == "user" then
-		local prompt = chat_prompt { text = row.text, files = row.files, guest = row.guest, auto = row.auto, context = row.context ~= nil and row.context ~= false }
+		local prompt = chat_prompt { text = row.text, files = row.files, guest = row.guest, auto = row.auto, poke = row.poke, context = row.context ~= nil and row.context ~= false }
 		return chat_copy { key = row.key, text = row.text, mine = true, copied = state.copied == row.key, prompt }
 	elseif kind == "answer" then
 		return chat_copy {

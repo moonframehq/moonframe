@@ -116,6 +116,8 @@ type State = {
 	-- A chat's Tools panel is open (components/mcp-servers), so closing Earlier
 	-- Chats keeps the room it needs: the `n` of the chat an agent opened it for.
 	tools: boolean | number,
+	-- How many times a plugin asked to wake a chat (`simple/poked`).
+	poked: number?,
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
@@ -635,6 +637,13 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, shows.heard(state, msg.shown_note, SHELL)
 	elseif msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
 		return state, { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
+	elseif msg.topic == "app/poke-chat" then
+		return state, { { to = "provider:chat", msg = { poke = msg.value.chat, text = msg.value.text, by = msg.value.by, id = { chat = msg.value.chat, by = msg.value.by } } } }
+	elseif msg.action == "poke" then
+		-- For the plugin that asked. `n`: a topic keeps its last value.
+		state.poked = (state.poked or 0) + 1
+		local asked: any = msg.reply
+		return state, { { to = "topic:simple/poked", msg = { n = state.poked, chat = asked.chat, by = asked.by, ok = msg.ok, error = msg.error } } }
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -815,7 +824,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "work/ask" },
+	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "app/poke-chat", "work/ask" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.

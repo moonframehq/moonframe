@@ -148,6 +148,7 @@ mod offers;
 mod output;
 mod own;
 mod place;
+mod poke;
 mod program;
 mod project;
 mod publish;
@@ -332,6 +333,7 @@ pub(crate) struct State {
     pub(crate) remote: remote::Remote,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
+    pub(crate) pokes: poke::Pokes,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
     /// The styles the user picked for the parts of the window.
@@ -820,6 +822,7 @@ impl Chats {
             "favorite" => keep::favorite(&self.state, owner, message),
             "interface" => interface::handle(&self.state, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            "poke" => self.poke(host, from, message),
             "keep_chat" | "keep_only" => {
                 kept::handle(&self.state, host, (from, owner), action, message)
             },

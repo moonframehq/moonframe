@@ -16,6 +16,23 @@ struct Pair {
     place: there::Place,
 }
 
+/// A tool of a plugin's, which the user lets agents use `unasked`.
+fn post(unasked: bool) -> elsewhere::Tool {
+    elsewhere::Tool {
+        name: "forum__post".to_owned(),
+        listed: json!({ "name": "forum__post", "description": "It's a \"post\".",
+            "inputSchema": { "type": "object", "properties": {} } }),
+        unasked,
+    }
+}
+
+fn studio() -> elsewhere::From {
+    elsewhere::From {
+        window: "window-7".to_owned(),
+        host: "Studio".to_owned(),
+    }
+}
+
 struct Ran {
     child: Child,
     input: Option<ChildStdin>,
@@ -71,7 +88,7 @@ impl Pair {
         let script = format!(
             "{}program=\"$base/program\"\n{}printf '%s\\n' \"$@\" >\"$base/given\"",
             place.lines(),
-            offer(&place).unwrap()
+            offer(&place, vec![post(false)]).unwrap()
         );
         let program = cwd.parent().unwrap().join("program");
         fs::write(&program, "#!/bin/sh\necho '  --mcp-server JSON'\n").unwrap();
@@ -127,9 +144,9 @@ fn the_server_answers_for_itself_while_nobody_is_connected() {
     server.say(r#"{"jsonrpc":"2.0","id":"a\"b","method":"tools/list"}"#);
     let listed = server.answer();
     assert_eq!(listed["id"], "a\"b");
-    assert_eq!(listed["result"]["tools"], call::tools());
+    assert_eq!(listed["result"]["tools"], call::tools(vec![post(false)]));
     assert_eq!(
-        moonframe_providers::mcp::bare_lists(&call::tools()),
+        moonframe_providers::mcp::bare_lists(&call::tools(Vec::new())),
         Vec::<String>::new()
     );
     server.say(r#"{"jsonrpc":"2.0","id":3,"method":"other"}"#);
@@ -153,7 +170,7 @@ fn a_call_reaches_the_app_and_its_answer_the_agent() {
         .iter()
         .map(|said| {
             let (name, request) = said.strip_prefix("call ").unwrap().split_once(' ').unwrap();
-            Call::read(1, name, request, &[]).unwrap()
+            Call::read((1, name), request, &[], Vec::new).unwrap()
         })
         .collect();
     assert_eq!(calls[1].params["arguments"]["path"], path);
@@ -237,7 +254,7 @@ fn call(tools: &mut Tools, tool: &str, path: &str) {
     tools.count += 1;
     let line = request(&json!(1), tool, &json!({ "path": path }));
     let name = format!("7-{}", tools.count);
-    let call = Call::read(tools.count, &name, &line, &tools.folders).unwrap();
+    let call = Call::read((tools.count, &name), &line, &tools.folders, Vec::new).unwrap();
     tools.calls.push(call);
 }
 
@@ -256,7 +273,7 @@ fn a_call_waits_for_the_user_each_time_unless_its_tool_is_allowed() {
         .unwrap();
     let run = tools.turn(true);
     assert_eq!(run.len(), 1);
-    let text = run[0].1.answer(&tools.folders, None);
+    let text = run[0].1.answer(&tools.folders, None, &studio());
     assert_eq!(text.unwrap(), "forty two");
     call(&mut tools, "read_file", "Taxes/a.txt");
     assert!(tools.turn(true).is_empty());
@@ -313,6 +330,51 @@ fn what_is_not_shared_is_refused_and_never_asked() {
     call(&mut tools, "read_file", "Taxes/a.txt");
     tools.change(&json!({ "drop_folder": "Taxes" })).unwrap();
     assert!(Want::of(&tools.calls[0].params, &tools.folders).is_err());
+}
+
+/// The user is asked with what the plugin is handed, unless they let agents use
+/// its tools unasked.
+#[test]
+fn a_plugin_s_tool_is_asked_for_and_called_for_the_chat_it_is_of() {
+    let line = request(&json!(1), "forum__post", &json!({ "text": "Done." }));
+    let read = |tools: Vec<elsewhere::Tool>| Call::read((1, "7-1"), &line, &[], || tools).unwrap();
+    let mut tools = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    tools.calls.push(read(vec![post(false)]));
+    let asked = &tools.shared(true)["asks"][0];
+    assert_eq!(asked["tool"], "forum__post");
+    assert_eq!(asked["words"], "text: Done.");
+    assert!(tools.turn(true).is_empty());
+    tools
+        .change(&json!({ "call": 1, "answer": "always" }))
+        .unwrap();
+    let run = tools.turn(true);
+    assert_eq!(run.len(), 1);
+    let again = Tools::restore(&tools.record().unwrap());
+    assert_eq!(again.allowed(), ["forum__post"]);
+
+    // Let in for all, it is not asked; gone, it is refused.
+    let mut free = Tools {
+        on: true,
+        given: true,
+        ..Tools::default()
+    };
+    free.calls.push(read(vec![post(true)]));
+    assert!(free.turn(false).is_empty(), "only in a turn");
+    assert_eq!(free.turn(true).len(), 1);
+    assert!(
+        matches!(&read(Vec::new()).stands, Stands::Done(said) if said.contains("no such tool"))
+    );
+
+    elsewhere::offer(Vec::new, |from, of, args| {
+        assert_eq!((from, of), (&studio(), ("forum", "post")));
+        Ok(format!("Posted {}", args["text"]))
+    });
+    let text = run[0].1.answer(&[], None, &studio());
+    assert_eq!(text.unwrap(), r#"Posted "Done.""#);
 }
 
 #[test]

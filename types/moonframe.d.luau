@@ -5208,6 +5208,18 @@ export type KeepChatMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:poke-chat", msg = ... }` says to the agent of the chat
+-- `chat`, which goes to work on it: `text`, within the limits of `SuggestMsg`,
+-- marked as a plugin's and not the user's. Only a mod of an installed package
+-- the user gave `chats.poke` may; the app's shell hears `{ chat, text, by }`
+-- on `app/poke-chat`. `reply` comes back as `SuggestMsg`'s; in Simple, whether
+-- the chat was woken is on `simple/poked`, `{ chat, by, ok, error?, n }`.
+export type PokeChatMsg = {
+	chat: string,
+	text: string,
+	reply: Data?,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -5885,8 +5897,8 @@ export type AgentToolField = string | {
 }
 
 -- A tool of the mod's for the agents in the user's chats, under the plugin's
--- name. A call arrives in `update` as `{ tool = name, args = { ... }, call =
--- "..." }`; answer it with `app:answer` within a minute. Only of a plugin the
+-- name. A call arrives in `update` as an `AgentToolCall`; answer it with
+-- `app:answer` within a minute. Only of a plugin the
 -- user gave `chats.tools`, or of a mod the app ships. A mod gives up to 20, with
 -- 8000 characters in all their names and descriptions: every chat pays for them. The mods of a
 -- plugin share these limits.
@@ -5901,6 +5913,25 @@ export type AgentTool = {
 	reads: boolean?,
 	-- The app asks the user each time.
 	asks: boolean?,
+	-- The agent of a chat on another computer gets it too, where the user let
+	-- that chat use this computer. Not one that `asks`.
+	elsewhere: boolean?,
+}
+
+-- A call of one of the mod's tools. All but `args` is the app's word, not the
+-- agent's.
+export type AgentToolCall = {
+	tool: string,
+	args: { [string]: string | number | boolean },
+	-- For `app:answer`.
+	call: string,
+	-- When, in seconds after 1970 (UTC), as `ui.date` takes it.
+	at: number,
+	-- The window of the agent's chat (`"window-3"`), the last part of that
+	-- chat's `cwd` in `app.chat.chats`; nil when the app can't tell.
+	by: string?,
+	-- The computer the agent runs on, by name, when it is another.
+	host: string?,
 }
 
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,

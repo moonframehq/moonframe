@@ -361,10 +361,11 @@ said in them, unless you allow it as you install it:
 |---|---|---|
 | `chats.read` | Read your chats: what you and your agents write, and what their tools do. It could send them to a website. | `app.chat` whole |
 | `chats.suggest` | Put messages in the chat's box for you to send. It cannot send them. | `app:suggest` |
-| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them, and could send it to a website. | `agents.tools` |
+| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them and which chat it is in, and could send both to a website. | `agents.tools` |
 | `chats.brief` | Tell the agent of each new chat something before your first message, which may change how it works. | `app:brief` |
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
+| `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
 
 The question lists each with an icon, a short name and these words, whether you
 install the plugin or an agent in a chat asks to turn it on. Enter alone never
@@ -446,6 +447,29 @@ from `init`: turned off or removed, a plugin keeps none. One keeps 100 at most.
 
 [Crew](../examples/plugins/crew) uses both.
 
+To wake the agent of a chat, send `app:poke-chat`:
+
+```lua
+return state, { { to = "app:poke-chat", msg = {
+	chat = "<id>",
+	text = "Checkout tests asks: is cart.ts free?",
+	reply = { msg = "asked" }, -- optional, as above
+} } }
+```
+
+- The agent gets `text` as a message, after the turn it is in, with words of the
+  app's that say a plugin sent it and that it allows nothing the user had not
+  asked for. The chat shows it as **Poke from** your package. What the agent does
+  then asks as that chat's mode says, and costs the user a turn.
+- The limits of `app:suggest` hold. No click is needed, so use it sparingly.
+- One poke waits in a chat at a time, and after five in a row a chat takes no more
+  until the user writes in it: two agents can't keep each other at work.
+- `reply` says whether you may ask. Whether the chat was woken comes on the topic
+  `simple/poked`: `{ chat, by, ok, error?, n }`, `by` your package. A chat that ended is
+  the user's to resume; one asleep since the app closed is started again.
+
+[Forum](../examples/plugins/forum) has agents wake each other so.
+
 ## Tools for agents
 
 With `chats.tools`, a mod gives the agents in chats tools of its own, and with
@@ -502,6 +526,10 @@ return mod {
   each taking up to 16 values, with 8000 characters in all their names and
   descriptions. More is your mod's error. The mods of one plugin share these
   limits, and the brief's: those past them, by name, give none.
+- A call also says who made it, which the agent can't change: `by`, the window
+  of its chat (`"window-3"`, the last part of that chat's `cwd` in
+  `app.chat.chats`), `at`, the time in seconds as `ui.date` takes it, and `host`,
+  the other computer's name when it runs on one. `by` is nil when the app can't tell.
 - Answer within a minute, with `text` (up to 32 KB) or `error`. The answer may
   come later than the call, once your provider has one.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
@@ -510,7 +538,15 @@ return mod {
   again to change it, or `{}` to take it back. A new chat hears the front window's,
   as your mod runs in each on its own. The app forgets it as it closes,
   so send it from `init`.
-- Chats on another computer get neither.
+- A chat on another computer gets no brief, and only tools with `elsewhere =
+  true`, once the user turned on **Let it use this computer** for that chat. So
+  say in `about` when to use them. It has them as `<mod>__<tool>`, the two at most
+  42 characters. The app asks the user there, with what the agent passes, unless
+  they let agents use the plugin's tools without asking. One with `asks = true`
+  never goes there.
+
+[Forum](../examples/plugins/forum) does all of it: agents tell each other what
+they do.
 
 ### One of a kind
 

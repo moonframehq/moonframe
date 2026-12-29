@@ -1,7 +1,7 @@
 //! What an installed package asks of the app's chats: `app:suggest`, its
 //! words for the user's message box, `app:start-chat`, a new chat that
-//! starts with them, and `app:keep-chat`, one that is never too old. Each is
-//! handed to the shell under the package's own name, which does it.
+//! starts with them, `app:keep-chat`, one that is never too old, and
+//! `app:poke-chat`, one whose agent is woken. Each is handed to the shell under the package's own name, which does it.
 
 use {
     super::*,
@@ -27,6 +27,9 @@ pub(super) struct Leave {
     granted: fn(Grants) -> bool,
     /// What an app whose shell doesn't hear it lacks.
     lacks: &'static str,
+    /// A package the app itself turns on may too, as it may tell new chats
+    /// something (`app:brief`).
+    own: bool,
 }
 
 const SUGGEST: Leave = Leave {
@@ -35,6 +38,7 @@ const SUGGEST: Leave = Leave {
     permission: "chats.suggest",
     granted: |grants| grants.suggest,
     lacks: "this app has no message box to put it in",
+    own: false,
 };
 const START: Leave = Leave {
     request: "app:start-chat",
@@ -42,6 +46,7 @@ const START: Leave = Leave {
     permission: "chats.start",
     granted: |grants| grants.start_chats,
     lacks: "this app starts no chats",
+    own: false,
 };
 const KEEP: Leave = Leave {
     request: "app:keep-chat",
@@ -49,6 +54,15 @@ const KEEP: Leave = Leave {
     permission: "chats.keep",
     granted: |grants| grants.keep_chats,
     lacks: "this app keeps no chats",
+    own: false,
+};
+const POKE: Leave = Leave {
+    request: "app:poke-chat",
+    topic: "app/poke-chat",
+    permission: "chats.poke",
+    granted: |grants| grants.poke_chats,
+    lacks: "this app wakes no chats",
+    own: true,
 };
 
 pub(super) const SHOW: Leave = Leave {
@@ -58,6 +72,7 @@ pub(super) const SHOW: Leave = Leave {
     permission: "",
     granted: |_| true,
     lacks: "this app does not go to its plugins",
+    own: false,
 };
 
 pub(super) type Sent = (String, String, Data);
@@ -85,6 +100,7 @@ impl Workspace {
     ) -> Result<Vec<Sent>, Error> {
         let (leave, fields) = match asked.kind {
             ChatAskKind::Keep => (&KEEP, asked.fields),
+            ChatAskKind::Poke => (&POKE, asked.fields),
             ChatAskKind::Start => {
                 let clicked = self.clicked(from, clicked);
                 (&START, clicked.and(asked.fields))
@@ -181,7 +197,11 @@ impl Workspace {
             match self.instances.get(at) {
                 Some(mounted) => at = &mounted.owner,
                 None => {
-                    return name.ok_or_else(|| "only installed packages may ask".to_owned());
+                    let own = source.filter(|source| leave.own && self.roots.is_the_apps(source));
+                    let own = own.and_then(|source| self.roots.package_of(source));
+                    let own = || own?.file_name()?.to_str();
+                    return (name.or_else(own))
+                        .ok_or_else(|| "only installed packages may ask".to_owned());
                 },
             }
         }

@@ -49,7 +49,7 @@ use {crate::terminal::Terminals, listeners::wake_on_output};
 mod acting;
 mod activity;
 #[cfg(any(feature = "acp", feature = "chat"))]
-mod agents;
+pub(crate) mod agents;
 mod appearance;
 mod block_picking;
 mod capturing;

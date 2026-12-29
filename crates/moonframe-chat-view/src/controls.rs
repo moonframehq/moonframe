@@ -281,7 +281,10 @@ pub(crate) fn queue(transcript: &Transcript, limits: &Limits) -> Vec<QueuedView>
                     .collect(),
                 held: queued.held,
                 steered: queued.steered,
-                guest: queued.guest.as_ref().map(crate::rows::guest_name),
+                guest: (queued.guest.as_ref().map(crate::rows::guest_name)).or_else(|| {
+                    let by = crate::poke::poked(&queued.text).0?;
+                    Some(format!("Poke from {}", text::head(by, 100)))
+                }),
             }
         })
         .collect()

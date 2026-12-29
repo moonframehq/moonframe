@@ -6,6 +6,7 @@ use {
     crate::{
         Limits,
         auto::{Sender, told},
+        poke::poked,
         suggest, text, tool, unframe,
     },
     herdr_chat_protocol::{
@@ -39,6 +40,9 @@ pub enum Row {
         /// Auto sent it, not the user.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         auto: bool,
+        /// The plugin that woke the chat with it, for another agent.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        poke: Option<String>,
     },
     /// The agent's answer, Markdown.
     Answer {
@@ -446,6 +450,7 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
         context: context.is_some(),
         guest: guest.map(guest_name),
         auto: told(text).0 == Some(Sender::Auto),
+        poke: poked(text).0.map(|by| text::head(by, 100)),
     }
 }
 

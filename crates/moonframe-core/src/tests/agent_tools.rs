@@ -32,6 +32,7 @@ const ALL: Grants = Grants {
     brief: true,
     start_chats: false,
     keep_chats: false,
+    poke_chats: false,
 };
 
 /// An app with `BRAIN` as a plugin of the user's, and one in their folder.

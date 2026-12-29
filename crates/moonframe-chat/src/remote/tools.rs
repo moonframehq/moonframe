@@ -1,6 +1,8 @@
 //! Tools of this computer for an agent on another: `look` at the chat's own
 //! window, and `list_folder` and `read_file` in folders the user picked for
-//! that chat. None writes or runs anything. `{ tools = chat, .. }` with
+//! that chat. None of those writes or runs anything. With them come the tools
+//! of plugins that say so (`elsewhere`), as `<mod>__<tool>`: what one of them
+//! does is the plugin's. `{ tools = chat, .. }` with
 //!
 //! - `on = bool` turns them on or off for that chat. They are off until the
 //!   user does; an agent already running starts again on its session to get
@@ -10,7 +12,7 @@
 //!   allows that tool from then on in that chat; `forget = tool` takes it back.
 //!
 //! A chat's `host.tools` is `{ on, busy?, error?, folders = { { name, path } },
-//! allowed = { tool }, asks = { { id, tool, path? } } }`.
+//! allowed = { tool }, asks = { { id, tool, path?, words? } } }`.
 //!
 //! The agent gets an MCP server that is a script beside it (`tools/serve.sh`).
 //! This app reads its calls and writes the answers over one more channel of the
@@ -36,7 +38,7 @@ use {
     files::Folder,
     herdr_chat_protocol::Status,
     line::Line,
-    moonframe_providers::{Handle, owner},
+    moonframe_providers::{Handle, mcp::elsewhere, owner},
     serde_json::{Value, json},
     std::{
         path::{Path, PathBuf},
@@ -148,7 +150,7 @@ impl Tools {
         })
     }
 
-    fn allowed(&self) -> Vec<&'static str> {
+    fn allowed(&self) -> Vec<&str> {
         self.allowed.iter().map(|tool| tool.name()).collect()
     }
 
@@ -234,6 +236,18 @@ pub(super) fn working(chat: &Chat) -> bool {
     chat.phase == Phase::Live && transcript.is_some_and(|told| told.status == Status::Working)
 }
 
+/// Which chat a call of `chat`'s agent is from, for the plugin it calls.
+fn from(chat: &Chat) -> elsewhere::From {
+    let place = super::Place::of(&chat.cwd);
+    elsewhere::From {
+        window: place.map_or_else(String::new, |place| place.window().to_owned()),
+        host: chat
+            .host
+            .as_ref()
+            .map_or_else(String::new, |host| host.name.clone()),
+    }
+}
+
 fn tools<'a>(state: &'a mut State, id: &str) -> Option<&'a mut Tools> {
     let host = state.chat_mut(id)?.host.as_mut()?;
     Some(&mut host.tools)
@@ -290,7 +304,7 @@ fn heard(shared: &Shared, id: &str, said: &str) {
         tools.folders.clone()
     };
     // It looks at files, so not under the lock.
-    let Some(mut call) = Call::read(0, name, request, &folders) else {
+    let Some(mut call) = Call::read((0, name), request, &folders, elsewhere::tools) else {
         return;
     };
     let mut state = lock(shared);
@@ -326,22 +340,24 @@ fn run(shared: &Shared, host: &Handle, id: String, call: u64, want: Want) {
         .spawn(move || {
             let found = {
                 let mut state = lock(&worker);
-                let shown = state.chat(&id).and_then(|chat| chat.host.as_ref());
+                let chat = state.chat(&id);
+                let from = chat.map(from);
+                let shown = chat.and_then(|chat| chat.host.as_ref());
                 let shown = shown.and_then(|host| host.shown.clone());
                 tools(&mut state, &id)
                     .filter(|tools| tools.on)
                     .and_then(|tools| {
                         let asked = tools.calls.iter().find(|had| had.id == call)?;
-                        Some((asked.params.clone(), tools.folders.clone(), shown))
+                        Some((asked.params.clone(), tools.folders.clone(), shown, from?))
                     })
             };
-            let Some((params, folders, shown)) = found else {
+            let Some((params, folders, shown, from)) = found else {
                 return;
             };
             // What a path leads to, and what is shared, may have changed since
             // the user was asked.
             let result = match Want::of(&params, &folders) {
-                Ok(now) if now == want => want.answer(&folders, shown.as_deref()),
+                Ok(now) if now == want => want.answer(&folders, shown.as_deref(), &from),
                 Ok(_) => Err("That changed while they were asked. Ask again.".to_owned()),
                 Err(why) => Err(why),
             };

@@ -20,6 +20,7 @@ plugins = [
   "../../examples/plugins/crew",
   "../../examples/plugins/draw-it",
   "../../examples/plugins/focus-timer",
+  "../../examples/plugins/forum",
   "../../examples/plugins/linear",
   "../../examples/plugins/machines",
   "../../examples/plugins/memories",

@@ -25,6 +25,7 @@
 pub mod auto;
 mod clock;
 mod controls;
+pub mod poke;
 mod rows;
 mod session;
 mod subagents;
@@ -71,9 +72,9 @@ pub fn frame(context: &str, prompt: &str) -> String {
 }
 
 /// A prompt's context frame and the prompt after it; no frame, no context.
-/// What [`auto`] put before them is left out.
+/// What [`auto`] and [`poke`] put before them is left out.
 pub fn unframe(text: &str) -> (Option<&str>, &str) {
-    let (_, text) = auto::told(text);
+    let (_, text) = poke::poked(auto::told(text).1);
     text.strip_prefix(CONTEXT_OPEN)
         .and_then(|rest| rest.split_once(CONTEXT_CLOSE))
         .map_or((None, text), |(context, prompt)| (Some(context), prompt))
