@@ -51,7 +51,7 @@ fn numbers_and_versions_are_not_sentence_ends() {
 #[test]
 fn a_run_on_is_cut_at_a_space() {
     let mut chunks = SpeechChunks::default();
-    chunks.next("Hi. ");
+    assert_eq!(chunks.next("Hi. "), ["Hi."]);
     let pieces = chunks.next(&("Hi. ".to_owned() + &"word ".repeat(200)));
     assert!(!pieces.is_empty());
     assert!(
@@ -159,4 +159,28 @@ fn a_table_without_leading_pipes_is_still_left_out() {
         "{pieces:?}"
     );
     assert!(spoken.ends_with("All good."), "{pieces:?}");
+}
+
+#[test]
+fn a_stream_edit_can_put_the_next_words_inside_code() {
+    let mut chunks = SpeechChunks::default();
+    assert_eq!(chunks.next("Run\n\n"), ["Run"]);
+    assert_eq!(chunks.finish("```\n\ncargo check\n```\nIt passed."), [
+        "It passed."
+    ]);
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn measure_speech_chunks() {
+    let answer = "Done. See [the result](https://example.org). Next paragraph.\n\n".repeat(16);
+    let start = std::time::Instant::now();
+    for _ in 0..1000 {
+        let mut chunks = SpeechChunks::default();
+        for end in (32..answer.len()).step_by(32) {
+            std::hint::black_box(chunks.next(&answer[..end]));
+        }
+        std::hint::black_box(chunks.finish(&answer));
+    }
+    eprintln!("streamed reply: {:?}/answer", start.elapsed() / 1000);
 }

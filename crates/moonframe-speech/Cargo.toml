@@ -22,6 +22,7 @@ moonframe-core.workspace       = true
 moonframe-packages             = { optional = true, workspace = true }
 moonframe-providers.workspace  = true
 moonframe-voice-core.workspace = true
+moonkit-voice.workspace        = true
 serde.workspace                = true
 serde_json.workspace           = true
 sha2                           = { optional = true, workspace = true }

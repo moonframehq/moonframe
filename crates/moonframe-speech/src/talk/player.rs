@@ -90,7 +90,13 @@ impl Output for Player {
             .as_ref()
             .is_none_or(|(from, _)| *from != rate)
         {
-            self.resampler = Some((rate, Resampler::new(rate, self.rate)));
+            match Resampler::new(rate, self.rate) {
+                Ok(resampler) => self.resampler = Some((rate, resampler)),
+                Err(error) => {
+                    crate::lock(&self.queue).problem = Some(error.to_string());
+                    return;
+                },
+            }
         }
         let mut out = Vec::with_capacity(samples.len());
         if let Some((_, resampler)) = &mut self.resampler {
@@ -138,7 +144,7 @@ fn stream(queue: &Shared<Queue>) -> Result<(cpal::Stream, u32), String> {
     stream
         .play()
         .map_err(|error| format!("Could not start the speaker: {error}"))?;
-    Ok((stream, config.sample_rate.max(1)))
+    Ok((stream, config.sample_rate))
 }
 
 fn build<T>(
@@ -179,4 +185,29 @@ where
             None,
         )
         .map_err(|error| format!("Could not open the speaker: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        crate::talk::player::{Output, Player},
+        std::sync::mpsc,
+    };
+
+    #[test]
+    fn unsupported_playback_rate_reports_a_problem_without_queuing_audio() {
+        let (stop, _receiver) = mpsc::channel();
+        let mut player = Player {
+            queue: Default::default(),
+            rate: 48_000,
+            resampler: None,
+            _stop: stop,
+        };
+        player.push(&[0.5; 160], 16_000);
+        let before = player.left();
+        assert!(before > 0.0);
+        player.push(&[0.5; 160], 0);
+        assert_eq!(player.left(), before);
+        assert!(player.problem().is_some());
+    }
 }

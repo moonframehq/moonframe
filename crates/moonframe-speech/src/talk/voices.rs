@@ -3,14 +3,14 @@
 //! program of the user's (`command`: Piper, a script) or a service
 //! (`remote`: ElevenLabs, OpenAI, Gemini, Google Cloud, Deepgram, OpenRouter,
 //! or a server with OpenAI's speech request). The servers the user adds bring
-//! theirs too (see [`super::servers`]). Each gives samples as they are ready.
+//! theirs too (see [`crate::talk::servers`]). Each gives samples as they are ready.
 
 use {
-    super::local::Local,
     crate::{
         Cancel, cloud,
         engine::{check_program, expand, key, resolve, variable},
         run,
+        talk::local::Local,
     },
     moonframe_providers::to_json,
     moonframe_voice_core::{
@@ -172,7 +172,7 @@ struct OnThisComputer(Arc<Local>);
 
 impl Speak for OnThisComputer {
     fn check(&self) -> Option<String> {
-        (!self.0.models.ready()).then(|| super::local::NOT_READY.to_owned())
+        (!self.0.models.ready()).then(|| crate::talk::local::NOT_READY.to_owned())
     }
 
     fn say(
@@ -460,11 +460,7 @@ impl Speak for Service {
             cloud::speak(&account, text, cancel).map_err(|error| error.to_string())?;
         match answer {
             SpeechAnswer::Pcm(rate) => {
-                let (pairs, _) = bytes.as_chunks::<2>();
-                let samples: Vec<f32> = pairs
-                    .iter()
-                    .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
-                    .collect();
+                let samples = moonkit_voice::wav::floats(&bytes);
                 sink(&samples, rate);
                 Ok(())
             },
@@ -528,7 +524,7 @@ fn play_mp3(bytes: Vec<u8>, sink: Sink<'_>) -> Result<(), String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use crate::talk::voices::*;
 
     #[test]
     fn sentences_keep_abbreviations_and_initials_whole() {
@@ -561,7 +557,7 @@ mod tests {
                 "command": ["sh", "-m", "{voice}", "-i", "{text}", "-f", "{file}"],
                 "voices": dir.path(),
             });
-            let local = Local::new(super::super::models::Models::new(dir.path().join("models")));
+            let local = Local::new(crate::talk::models::Models::new(dir.path().join("models")));
             Voice::read("piper", &value, &local).unwrap()
         };
         assert!(read().speaker.check().unwrap().contains(".onnx.json"));

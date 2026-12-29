@@ -1,12 +1,12 @@
 //! The hands-free listener's detector and resampler, and a manual take, on
 //! samples rather than a device.
 
-use {
-    super::*,
-    crate::capture::{
+use crate::{
+    capture::{
         FRAME, MAX_FRAMES, PREROLL_FRAMES, RATE as CAPTURE_RATE, Recorder, Resampler, TAIL_FRAMES,
         Vad, VadStep, WARMUP_FRAMES, loudness, rms,
     },
+    tests::{Arc, Audio, Fake, Instant, speech_sound},
 };
 
 const SECOND: usize = CAPTURE_RATE as usize;
@@ -31,7 +31,9 @@ fn steps(vad: &mut Vad, samples: &[f32]) -> Vec<VadStep> {
 fn resampling_keeps_length_and_level() {
     for from in [48_000, 44_100, 16_000, 8_000] {
         let mut out = Vec::new();
-        Resampler::new(from, CAPTURE_RATE).push(&vec![0.5; from as usize], &mut out);
+        Resampler::new(from, CAPTURE_RATE)
+            .unwrap()
+            .push(&vec![0.5; from as usize], &mut out);
         let expected = f64::from(CAPTURE_RATE);
         assert!(
             (out.len() as f64 - expected).abs() <= 1.0,
@@ -46,9 +48,11 @@ fn resampling_keeps_length_and_level() {
 fn resampling_in_blocks_matches_one_pass() {
     let input = tone(0.5, 440.0, 48_000, 4_800);
     let mut whole = Vec::new();
-    Resampler::new(48_000, CAPTURE_RATE).push(&input, &mut whole);
+    Resampler::new(48_000, CAPTURE_RATE)
+        .unwrap()
+        .push(&input, &mut whole);
     let mut blocks = Vec::new();
-    let mut resampler = Resampler::new(48_000, CAPTURE_RATE);
+    let mut resampler = Resampler::new(48_000, CAPTURE_RATE).unwrap();
     for block in input.chunks(437) {
         resampler.push(block, &mut blocks);
     }
@@ -58,14 +62,18 @@ fn resampling_in_blocks_matches_one_pass() {
 #[test]
 fn resampling_keeps_speech_and_softens_what_cannot_be_kept() {
     let mut speech = Vec::new();
-    Resampler::new(48_000, CAPTURE_RATE).push(&tone(0.5, 440.0, 48_000, 48_000), &mut speech);
+    Resampler::new(48_000, CAPTURE_RATE)
+        .unwrap()
+        .push(&tone(0.5, 440.0, 48_000, 48_000), &mut speech);
     let peak = speech
         .iter()
         .fold(0f32, |most, sample| most.max(sample.abs()));
     assert!(peak > 0.45, "{peak}");
     // 15 kHz cannot exist at 16 kHz; averaging keeps most of it out.
     let mut high = Vec::new();
-    Resampler::new(48_000, CAPTURE_RATE).push(&tone(0.5, 15_000.0, 48_000, 48_000), &mut high);
+    Resampler::new(48_000, CAPTURE_RATE)
+        .unwrap()
+        .push(&tone(0.5, 15_000.0, 48_000, 48_000), &mut high);
     assert!(rms(&high[100..]) < 0.2, "{}", rms(&high[100..]));
 }
 
@@ -238,4 +246,45 @@ fn sending_now_during_the_warm_up_keeps_what_was_said() {
     let audio = words(1);
     assert!(steps(&mut vad, &audio[..FRAME * (WARMUP_FRAMES - 5)]).is_empty());
     assert!(vad.end_now().is_some_and(|samples| !samples.is_empty()));
+}
+
+#[test]
+fn the_first_frames_are_replayed_once_after_half_a_second() {
+    let mut detector = Vad::with_pause(12);
+    let mut frames = vec![0.2; FRAME * 16];
+    frames.resize(FRAME * 24, 0.0);
+    assert!(steps(&mut detector, &frames).is_empty());
+    assert_eq!(detector.floor(), None);
+    assert_eq!(steps(&mut detector, &[0.0; FRAME]), [VadStep::Speaking]);
+    frames.resize(FRAME * 28, 0.0);
+    assert_eq!(steps(&mut detector, &[0.0; FRAME * 3]), [VadStep::Ended(
+        frames
+    )]);
+    assert_eq!(detector.end_now(), None);
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn measure_capture() {
+    let input = tone(0.2, 440.0, 48_000, 960);
+    let mut resampler = Resampler::new(48_000, CAPTURE_RATE).unwrap();
+    let mut detector = Vad::default();
+    let mut out = Vec::with_capacity(FRAME);
+    let start = Instant::now();
+    for _ in 0..10000 {
+        out.clear();
+        resampler.push(std::hint::black_box(&input), &mut out);
+        for frame in out.as_chunks::<FRAME>().0 {
+            std::hint::black_box(detector.frame(frame, rms(frame)));
+        }
+    }
+    eprintln!("resample and detect: {:?}/20 ms", start.elapsed() / 10000);
+}
+
+#[test]
+fn invalid_stream_rates_are_rejected_before_processing_samples() {
+    for rate in [0, 7_999, 192_001, u32::MAX] {
+        assert!(Resampler::new(rate, CAPTURE_RATE).is_err());
+        assert!(Resampler::new(CAPTURE_RATE, rate).is_err());
+    }
 }

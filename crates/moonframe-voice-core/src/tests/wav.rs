@@ -1,5 +1,5 @@
 use crate::{
-    Error, Wav,
+    Wav,
     wav::{HEADER, header, is_wav},
 };
 
@@ -49,14 +49,26 @@ fn parsing_skips_other_chunks_and_reads_a_streamed_header() {
 
 #[test]
 fn what_is_not_mono_sixteen_bit_pcm_is_refused() {
-    assert!(matches!(Wav::parse(b"nope"), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(b"nope"),
+        Err(moonkit_voice::Error::MissingHeader)
+    ));
     let stereo = header(16_000, 2);
-    assert!(matches!(Wav::parse(&stereo), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(&stereo),
+        Err(moonkit_voice::Error::UnsupportedFormat { .. })
+    ));
     let no_data = &Wav::new(16_000, vec![]).to_bytes()[..36];
-    assert!(matches!(Wav::parse(no_data), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(no_data),
+        Err(moonkit_voice::Error::MissingData)
+    ));
     let mut data_first = b"RIFF\0\0\0\0WAVEdata\x02\0\0\0\x01\0".to_vec();
     data_first.extend_from_slice(&[0; 4]);
-    assert!(matches!(Wav::parse(&data_first), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(&data_first),
+        Err(moonkit_voice::Error::DataBeforeFormat)
+    ));
 }
 
 #[test]

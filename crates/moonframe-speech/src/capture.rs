@@ -9,13 +9,12 @@
 //! [`SpeechEngine`](crate::SpeechEngine) with the take written to a file.
 
 mod listen;
-mod vad;
 
 #[cfg(feature = "talk")]
 pub(crate) use listen::passing;
 pub use {
     listen::{Heard, Listener},
-    vad::{
+    moonkit_voice::vad::{
         FRAME, MAX_FRAMES, MIN_SPEECH_FRAMES, PAUSE_FRAMES, PREROLL_FRAMES, RATE, Resampler,
         TAIL_FRAMES, Vad, VadStep, WARMUP_FRAMES, loudness, rms,
     },
