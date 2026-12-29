@@ -171,6 +171,8 @@ permissions = ["chats.read", "chats.suggest"]
   again later. One not ended in 10 minutes comes again too. Asked for again
   unchanged, a job keeps its times. Refusals come as `{ jobs = "schedule", ok =
   false, error }`.
+- `pages.control`: work a web page the mod shows, a `ui.browser` with a `profile`:
+  `{ to = "app:page", msg = { browser = "<id>", act = "read", reply? } }` (macOS).
 
 Ask only for what the plugin uses, and have it work without: the user may take
 one back. With any of them, set `guarded = true` on the mod, so that no other

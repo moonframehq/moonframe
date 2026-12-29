@@ -17,6 +17,7 @@ const JOBS: Grants = Grants {
     start_chats: false,
     keep_chats: false,
     jobs: true,
+    pages: false,
 };
 
 /// Asks for a job when told to, and keeps what it is answered.

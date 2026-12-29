@@ -16,6 +16,7 @@
 //! `loading` messages it asked for.
 
 // keep-sorted start
+mod agents;
 mod app_keys;
 mod blocking;
 mod document;
@@ -44,6 +45,7 @@ use presenter::{press_hits_page, shows};
 pub(crate) use web_document::page_frame;
 pub use web_document::{WebDocumentPages, WebDocumentSlot, WebDocumentView};
 pub(crate) use {
+    agents::Told,
     popups::web_window,
     presenter::{cover, presenter, snap},
 };
@@ -614,6 +616,7 @@ pub(crate) struct Browsers {
     /// Per-frame page accounting, idle eviction, retry tracking and creation
     /// rate limiting.
     room: room::Room,
+    agents: agents::Agents,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Where folder apps' storage is kept, by mod and key; none keeps it
     /// while each page is open only.
@@ -638,6 +641,7 @@ impl Browsers {
             controls,
             next_generation: 0,
             room: room::Room::default(),
+            agents: agents::Agents::default(),
             wake,
             storage: None,
             keepers: HashMap::new(),

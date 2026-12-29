@@ -33,6 +33,7 @@ const ALL: Grants = Grants {
     start_chats: false,
     keep_chats: false,
     jobs: false,
+    pages: false,
 };
 
 /// An app with `BRAIN` as a plugin of the user's, and one in their folder.
@@ -110,6 +111,42 @@ fn a_plugin_gives_tools_only_once_allowed() {
     // One the app turns on is the app's.
     let ws = Workspace::open(roots.trusting(&plugin), false);
     assert_eq!(ws.agent_tools().len(), given.len());
+}
+
+#[test]
+fn a_mod_works_its_pages_only_once_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
+    let refused = ws.may_work_pages("brain").unwrap_err();
+    assert!(refused.contains("pages.control"), "{refused}");
+    let pages = Grants { pages: true, ..ALL };
+    let ws = Workspace::open(roots.granting(&plugin, pages), false);
+    assert_eq!(ws.may_work_pages("brain").as_deref(), Ok("brain"));
+    // An agent can write one in the user's folder.
+    assert!(ws.may_work_pages("window-1").is_err());
+}
+
+/// The app shows a plugin in a panel as a copy of it.
+#[test]
+fn a_copy_works_its_pages_as_those_that_draw_it_may() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let draws = |id: &str| {
+        format!("return mod {{ view = function() return ui.mount {{ 'brain', id = '{id}' }} end }}")
+    };
+    write(dir.path(), "app/main.luau", &draws("panel"));
+    write(dir.path(), "user/mods/window-1/main.luau", &draws("taken"));
+    let pages = Grants { pages: true, ..ALL };
+    let mut ws = Workspace::open(roots.clone().granting(&plugin, pages), false);
+    for key in ["brain#panel", "brain#taken"] {
+        assert!(ws.slot(key).is_some(), "{key}: {:?}", ws.problems());
+    }
+    assert_eq!(ws.may_work_pages("brain#panel").as_deref(), Ok("brain"));
+    // One in the user's folder borrows no leave with a copy of its own.
+    assert!(ws.may_work_pages("brain#taken").is_err());
+    ws.set_roots(roots.granting(&plugin, ALL));
+    assert!(ws.may_work_pages("brain#panel").is_err());
 }
 
 #[test]

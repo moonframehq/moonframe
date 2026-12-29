@@ -76,6 +76,8 @@ pub struct Grants {
     pub keep_chats: bool,
     /// Has the app send it messages at set times, with `provider:jobs`.
     pub jobs: bool,
+    /// Works the pages of its own `ui.browser`s, with `app:page`.
+    pub pages: bool,
 }
 
 impl Grants {
@@ -89,6 +91,7 @@ impl Grants {
             start_chats,
             keep_chats,
             jobs,
+            pages,
         } = other;
         self.read_chats >= read_chats
             && self.suggest >= suggest
@@ -97,6 +100,7 @@ impl Grants {
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
             && self.jobs >= jobs
+            && self.pages >= pages
     }
 }
 

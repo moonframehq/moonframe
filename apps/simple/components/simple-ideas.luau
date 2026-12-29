@@ -7,14 +7,16 @@
 --
 -- The `chat` provider answers only the instance that started a chat, so this
 -- one starts, prompts and ends it. Its view sees when the provider is there
--- and when the agent answered; `simple-once` tells it so.
+-- and when the agent answered; `simple-once` tells it so, with what it needs
+-- of `app`: given as a prop, every chat would be copied for each word an
+-- agent writes.
 
 local quiet_chat = use "quiet-chat"
 local simple_once = use "simple-once"
 local quiet: any = quiet_chat {}
 
 -- `topics`: how the user began each chat, `{ chat, title }`, in their words.
-type Props = { app: any, found: any, topics: { any }? }
+type Props = { found: any, topics: { any }? }
 
 type State = {
 	-- Launches counted, and the last one an agent was asked in.
@@ -22,6 +24,8 @@ type State = {
 	asked: number,
 	-- The chat asked, until it answers.
 	run: string?,
+	-- It started and was not prompted yet.
+	starting: boolean?,
 }
 
 -- Where its chat works: under the user's folder, but not in `mods`, so its
@@ -112,11 +116,6 @@ local function chats_of(app: any, topics: { any }): string
 	return table.concat(lines, "\n")
 end
 
-local function start(app: any): { any }
-	local planned = quiet.plan(app.chat)
-	return if planned then { quiet.start(planned, CWD, BRIEF, "ideas-start") } else {}
-end
-
 -- The ideas in an answer: `{ label, prompt }`.
 local function parse(text: string): { any }
 	local ideas: { any } = {}
@@ -140,6 +139,19 @@ local function outcome(app: any, id: string): any
 	return if #ideas > 0 then ideas else false
 end
 
+-- Any left from a launch that quit before it heard which chat it started:
+-- nothing else would end them. Only those done or failed, as another of the
+-- app's windows may be asking one now.
+local function left(app: any): { string }
+	local ids: { string } = {}
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		if string.match(chat.cwd or "", "/ideas$") and outcome(app, chat.id) ~= nil then
+			table.insert(ids, chat.id)
+		end
+	end
+	return ids
+end
+
 return component {
 	title = "Simple Ideas",
 	category = "Simple",
@@ -147,10 +159,12 @@ return component {
 	description = "Asks an agent in the background, once a launch, for a few prompts that suit the user now, and hands them to the shell.",
 	when = "Simple's shell only: it draws nothing.",
 	props = {
-		["app"] = "the shell's `app`: its chats, and the agent a chat starts with",
 		["found"] = "sent with `ideas`, a list of { label, prompt }, once the agent answered",
 	},
 	example = {},
+
+	-- It is told in messages how a chat may start.
+	guarded = true,
 
 	init = function(previous: any, _: Props, restored: boolean)
 		local state: State = { launch = 0, asked = 0, run = nil }
@@ -158,6 +172,7 @@ return component {
 			state.launch = previous.launch or 0
 			state.asked = previous.asked or 0
 			state.run = previous.run
+			state.starting = previous.starting
 		end
 		-- A live reload goes on with the run under way.
 		if previous and not restored then
@@ -167,7 +182,7 @@ return component {
 		-- One from the last launch that never answered.
 		if state.run then
 			local run = state.run
-			state.run = nil
+			state.run, state.starting = nil, nil
 			return state, { { to = "provider:chat", msg = { close = run } } }
 		end
 		return state
@@ -180,25 +195,23 @@ return component {
 		if msg.ask and msg.ask == state.launch and state.asked < state.launch then
 			state.asked = state.launch
 			local sends: { any } = {}
-			-- Any left from a launch that quit before it heard which chat it
-			-- started: nothing else would end them. Only those done or
-			-- failed, as another of the app's windows may be asking one now.
-			for _, chat in ((props.app or {}).chat or {}).chats or {} do
-				if string.match(chat.cwd or "", "/ideas$") and outcome(props.app or {}, chat.id) ~= nil then
-					table.insert(sends, { to = "provider:chat", msg = { close = chat.id } })
-				end
+			for _, id in msg.left or {} do
+				table.insert(sends, { to = "provider:chat", msg = { close = id } })
 			end
-			for _, send in start(props.app or {}) do
-				table.insert(sends, send)
+			if msg.plan then
+				table.insert(sends, quiet.start(msg.plan, CWD, BRIEF, "ideas-start") :: any)
 			end
 			return state, sends
 		elseif msg.reply == "ideas-start" then
 			if not (msg.ok and msg.chat) then
 				return state, nil
 			end
-			state.run = msg.chat
-			local ask = string.gsub(ASK, "{(%a+)}", { count = tostring(IDEAS), chats = chats_of(props.app or {}, props.topics or {}) } :: any)
-			return state, { { to = "provider:chat", msg = { prompt = ask, chat = msg.chat, id = "ideas-prompt" } } }
+			state.run, state.starting = msg.chat, true
+			return state, nil
+		elseif msg.prompt and msg.prompt == state.run and state.starting then
+			state.starting = nil
+			local ask = string.gsub(ASK, "{(%a+)}", { count = tostring(IDEAS), chats = msg.chats } :: any)
+			return state, { { to = "provider:chat", msg = { prompt = ask, chat = state.run, id = "ideas-prompt" } } }
 		elseif msg.reply == "ideas-prompt" and not msg.ok and state.run then
 			-- The prompt never reached it: it would wait idle for good.
 			local run = state.run
@@ -219,7 +232,7 @@ return component {
 
 	build = function(props: Props, state: State, app: any)
 		local hidden = ui.row { float = "top-left", width = 0, shrink = false }
-		local shared = app or props.app or {}
+		local shared = app or {}
 		-- The provider publishes after the first view: ask once it is there.
 		if state.asked < state.launch then
 			local service = shared.chat
@@ -227,12 +240,15 @@ return component {
 			local setup = service and service.setup
 			local none = setup and (setup.sign_in ~= nil or #(service.agents or {}) == 0)
 			if service and service.available ~= false and not none then
-				return simple_once { id = `ask-{state.launch}`, msg = { ask = state.launch } }
+				return simple_once { id = `ask-{state.launch}`, msg = { ask = state.launch, plan = quiet.plan(service), left = left(shared) } }
 			end
 			return hidden
 		end
 		if not state.run then
 			return hidden
+		end
+		if state.starting then
+			return simple_once { id = `prompt-{state.run}`, msg = { prompt = state.run, chats = chats_of(shared, props.topics or {}) } }
 		end
 		local result = outcome(shared, state.run)
 		if result == nil then

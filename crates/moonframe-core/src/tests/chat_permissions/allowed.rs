@@ -21,6 +21,7 @@ const NONE: Grants = Grants {
     start_chats: false,
     keep_chats: false,
     jobs: false,
+    pages: false,
 };
 const READS: Grants = Grants {
     read_chats: true,
@@ -292,6 +293,7 @@ const MAY: Grants = Grants {
     start_chats: true,
     keep_chats: true,
     jobs: false,
+    pages: false,
     ..NONE
 };
 

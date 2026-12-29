@@ -86,6 +86,14 @@ const PERMISSIONS: &[Permission] = &[
                closed. It starts no agent.",
         grant: |grants| grants.jobs = true,
     },
+    Permission {
+        name: "pages.control",
+        title: "Use web pages",
+        icon: "globe",
+        what: "Read, click and type in the web pages it opens, with the sign-ins you make in \
+               them, and let agents do so. It could send what they show to a website.",
+        grant: |grants| grants.pages = true,
+    },
 ];
 
 /// What the plugin in `folder` declares, with what each allows; none for an

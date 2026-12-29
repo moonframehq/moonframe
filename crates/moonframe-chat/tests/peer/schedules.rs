@@ -169,7 +169,7 @@ pub(super) fn approve(review: &Value) -> Value {
     json!({"scheduler":"approve","review_id":review["review_id"],"identity":review["identity"]})
 }
 
-/// Asks for a check now, and approves it.
+/// Asks for a check now, as the user does with a click, which needs no review.
 #[cfg(feature = "events")]
 pub(super) fn run_now(app: &mut App, job: &Value) {
     app.seen.lock().unwrap().clear();
@@ -177,9 +177,6 @@ pub(super) fn run_now(app: &mut App, job: &Value) {
         app,
         json!({"scheduler":"run_now","job_id":job["job_id"],"revision":job["revision"]}),
     );
-    let review = snapshot(app, |v| v["reviews"][0]["operation"] == "run_now");
-    app.seen.lock().unwrap().clear();
-    ui(app, approve(&review["reviews"][0]));
 }
 
 pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
