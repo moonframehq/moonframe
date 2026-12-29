@@ -214,7 +214,7 @@ return component<<Props>> {
 	description = "Simple's command palette: chats that wait for an answer, the last chats and every action, found by name.",
 	when = "Simple's shell only, while its `state.palette` is set. It tells the shell `{ palette = <what was picked>, id }`, or `{ palette = false }` as it closes, and hears the answer to `palette:chats`.",
 	props = {
-		["app"] = "the shell's `app`, or what `palette-told` picked of it",
+		["app"] = "what `palette-told` picked of the shell's `app`, never the whole of it: every chat would be copied for each word an agent writes",
 		["apps"] = "what `simple-apps` returned",
 		["current"] = "the id of the chat shown, left out",
 		["used"] = "how often each entry was chosen, which the shell keeps",

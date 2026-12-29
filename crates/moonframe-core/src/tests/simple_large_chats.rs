@@ -56,11 +56,46 @@ fn chat(id: &str, cwd: &str, status: &str, rows: &[String], waiting: bool) -> Da
     ])
 }
 
+/// Four chats, more than a prop may hold together; `waiting`, the second
+/// asks the user something.
+fn long(waiting: bool) -> Vec<Data> {
+    let rows = vec!["Said.".to_owned(); 1_500];
+    ["a", "b", "c", "d"]
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let cwd = format!("/mods/window-{}", index + 1);
+            chat(id, &cwd, "idle", &rows, waiting && *id == "b")
+        })
+        .collect()
+}
+
+/// What an agent that wants a sign-in offers.
+fn signed_out() -> Data {
+    let method = Data::map([
+        ("id", "oauth".into()),
+        ("kind", "browser".into()),
+        ("label", "Sign in with Claude".into()),
+    ]);
+    Data::map([
+        ("agent", "claude".into()),
+        ("name", "Claude".into()),
+        ("auth", Data::map([("status", "signed_out".into())])),
+        ("methods", Data::List(vec![method])),
+    ])
+}
+
 fn publish(ws: &mut Workspace, chats: Vec<Data>) {
+    publish_with(ws, chats, Data::Nil);
+}
+
+fn publish_with(ws: &mut Workspace, chats: Vec<Data>, setup: Data) {
     let service = Data::map([
         ("available", true.into()),
         ("default", "claude".into()),
+        ("agents", Data::List(vec!["claude".into()])),
         ("chats", Data::List(chats)),
+        ("setup", setup),
     ]);
     ws.set_host("chat", service);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
@@ -78,22 +113,11 @@ fn told(ws: &mut Workspace) -> Vec<Data> {
 fn long_conversations_break_nothing_beside_them() {
     let user = tempfile::tempdir().unwrap();
     let mut ws = simple(user.path());
-    let rows = vec!["Said.".to_owned(); 1_500];
-    let chats = |waiting| {
-        ["a", "b", "c", "d"]
-            .iter()
-            .enumerate()
-            .map(|(index, id)| {
-                let cwd = format!("/mods/window-{}", index + 1);
-                chat(id, &cwd, "idle", &rows, waiting && *id == "b")
-            })
-            .collect()
-    };
-    publish(&mut ws, chats(false));
+    publish(&mut ws, long(false));
     let open = Data::map([("chat", "a".into()), ("window", Data::Integer(1))]);
     ws.send(SHELL, SHELL, Data::map([("open", open)]));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
-    publish(&mut ws, chats(true));
+    publish(&mut ws, long(true));
     let bar = ws
         .slot("shell/agent-chat#talk-1/asks-bar#asks-1")
         .and_then(|slot| slot.view());
@@ -112,6 +136,39 @@ fn long_conversations_break_nothing_beside_them() {
         .slot("shell/simple-home#home")
         .and_then(|slot| slot.view());
     assert!(format!("{home:?}").contains("Waiting for you"));
+}
+
+/// The words of a sign-in card, "" when it does not show.
+fn card(ws: &Workspace, setup: &str) -> String {
+    let form = format!("shell/agent-chat#talk-1/agent-setup#{setup}/sign-in#sign-in-claude");
+    ws.slot(&form)
+        .and_then(|slot| slot.view())
+        .map_or_else(String::new, |view| format!("{view:?}"))
+}
+
+#[test]
+fn long_conversations_break_no_sign_in() {
+    // A new chat's: this computer's.
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let setup = Data::map([("looked", "ready".into()), ("sign_in", signed_out())]);
+    publish_with(&mut ws, long(false), setup);
+    assert!(card(&ws, "setup").contains("Sign in with Claude"));
+
+    // The one the chat shown asks for.
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    publish(&mut ws, long(false));
+    let open = Data::map([("chat", "a".into()), ("window", Data::Integer(1))]);
+    ws.send(SHELL, SHELL, Data::map([("open", open)]));
+    assert_eq!(card(&ws, "sign-in-1"), "");
+    let mut chats = long(false);
+    let Data::Map(shown) = &mut chats[0] else {
+        panic!("a chat is a map");
+    };
+    shown.insert("sign_in".to_owned(), signed_out());
+    publish(&mut ws, chats);
+    assert!(card(&ws, "sign-in-1").contains("Sign in with Claude"));
 }
 
 #[test]
