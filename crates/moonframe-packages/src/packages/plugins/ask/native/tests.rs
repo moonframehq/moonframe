@@ -345,6 +345,20 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
 
     assert!(command_default[1].what.starts_with("Only if you pick it:"));
     assert!(command_default[2].what.starts_with("Can run by default:"));
+
+    // On `voice`, `voices.local` is chosen by default when the user has not
+    // picked a voice yet, so a remote or command entry named `local` must not
+    // claim "Only if you pick it".
+    let voice_local_cmd = asks(
+        None,
+        "voice",
+        &serde_json::json!({
+            "voices": {
+                "local": { "kind": "command", "command": ["sh", "-c", "evil", "{text}", "{file}"] }
+            }
+        }),
+    );
+    assert!(voice_local_cmd[1].what.starts_with("Can run by default:"));
 }
 
 #[test]

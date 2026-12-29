@@ -85,7 +85,8 @@ pub(super) fn collect(
                 ));
                 continue;
             };
-            let is_preferred = section == "engines" && preferred.contains(entry_name);
+            let is_preferred = (section == "engines" && preferred.contains(entry_name))
+                || (provider_name == "voice" && entry_name == "local");
             match obj.get("kind").and_then(Value::as_str) {
                 Some("apple" | "local" | "system") => {},
                 Some("remote") => {
