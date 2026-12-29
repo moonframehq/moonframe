@@ -39,7 +39,7 @@ CREATE TABLE messages (
 	["moonframe-feeds"] = { title = "Feeds", detail = "News and blogs", icon = "package", about = "Fetches the feeds you follow, once for every chat.", path = "crates/moonframe-feeds/src/lib.rs", code = [[
 //! The `feeds` native provider: the RSS, Atom and JSON feeds the user
 //! follows, for `use "feed-reader"` or a reader of an app's own.]] },
-	["places"] = { title = "Places", detail = "Photos for a trip", icon = "plug", about = "Looks up photos and a few words about a place. It is sandboxed: it reaches two sites and no more.", path = "apps/simple/providers/places/provider.toml", code = [=[
+	["places"] = { title = "Places", detail = "Photos for a trip", icon = "plug", about = "Looks up photos and a few words about a place. It is sandboxed: it reaches two sites and no more.", path = "examples/plugins/trip-map/providers/places/provider.toml", code = [=[
 [http]
 hosts = ["*.wikimedia.org", "en.wikipedia.org"]]=] },
 
@@ -63,31 +63,31 @@ hosts = ["*.wikimedia.org", "en.wikipedia.org"]]=] },
 pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];]] },
 	["agent"] = { title = "Your agent", detail = "Claude Code, Codex…", icon = "sparkles", about = "The agent you already have, with your own account." },
 
-	["agents"] = { title = "Agents", detail = "A map of sessions", icon = "layout-grid", about = "Every agent session of the last days, and who started whom.", path = "apps/simple/mods/agents/main.luau", code = [[
+	["agents"] = { title = "Agents", detail = "A map of sessions", icon = "layout-grid", about = "Every agent session of the last days, and who started whom.", path = "examples/plugins/agents/mods/agents/main.luau", code = [[
 -- Every agent session over the last days, on this computer and the others
 -- Sheprd knows, as a map: who worked, on what, and who started whom.]] },
 	["schedules"] = { title = "Schedules", detail = "Review and run", icon = "layout-grid", about = "Where you approve a schedule before it runs.", path = "apps/simple/mods/schedules/main.luau", code = [[
 -- Only this guarded activity sends decisions to the native chat provider.
 -- Approval always names an immutable daemon review and the identity on screen.]] },
-	["project-editor"] = { title = "Project editor", detail = "Files and changes", icon = "layout-grid", about = "The files of a project, to read and edit.", path = "apps/simple/mods/project-editor/main.luau" },
+	["project-editor"] = { title = "Project editor", detail = "Files and changes", icon = "layout-grid", about = "The files of a project, to read and edit.", path = "examples/plugins/project-editor/mods/project-editor/main.luau" },
 	["settings-connections"] = { title = "Settings", detail = "What it can connect to", icon = "layout-grid", about = "Each page of Settings is a small module of its own. This is the one for what it can connect to.", path = "apps/simple/mods/settings-connections/main.luau" },
 	["simple-chat"] = { title = "Simple chat", detail = "What an agent is told", icon = "component", about = "One chat, and the brief that tells its agent how to build a window.", path = "apps/simple/components/simple-chat.luau" },
-	["chats-window"] = { title = "Chats window", detail = "Every chat, to search", icon = "component", about = "A table of every chat you had, here and in other apps.", path = "apps/simple/components/chats-window.luau", code = [[
+	["chats-window"] = { title = "Chats window", detail = "Every chat, to search", icon = "component", about = "A table of every chat you had, here and in other apps.", path = "examples/plugins/past-chats/components/chats-window.luau", code = [[
 -- Every chat the user had with an agent: Simple's, and those of the apps on
 -- this computer that keep theirs (Claude Code, Codex and others), read where]] },
-	["trip-map"] = { title = "Trip map", detail = "Stops on a real map", icon = "component", about = "A trip with its stops, the road between them and a card for each.", path = "apps/simple/components/trip-map.luau", code = [[
+	["trip-map"] = { title = "Trip map", detail = "Stops on a real map", icon = "component", about = "A trip with its stops, the road between them and a card for each.", path = "examples/plugins/trip-map/components/trip-map.luau", code = [[
 -- A trip over the whole space: the stops on a street map joined by road, and
 -- a list of them with the real driving time of each leg, as the map finds it.]] },
 	["mcp-servers"] = { title = "MCP servers", detail = "Your tools", icon = "component", about = "The list of MCP servers every chat gets.", path = "apps/simple/components/mcp-servers.luau" },
 	["connection-catalogue"] = { title = "Connection catalogue", detail = "What to connect", icon = "component", about = "What Simple can connect to, to search and add.", path = "apps/simple/components/connection-catalogue.luau" },
-	["place-card"] = { title = "Place card", detail = "Photos of a stop", icon = "component", about = "Photos, words and what to know about one stop.", path = "apps/simple/components/place-card.luau" },
+	["place-card"] = { title = "Place card", detail = "Photos of a stop", icon = "component", about = "Photos, words and what to know about one stop.", path = "examples/plugins/trip-map/components/place-card.luau" },
 	["chat"] = { title = "chat", detail = "Conversations", icon = "plug", about = "Its settings say who may start an agent: only the shell.", path = "apps/simple/providers/chat/provider.toml", code = [=[
 # Only the shell may start agents. It is `guarded` (main.luau): a window an
 # agent wrote can neither start one nor have the shell's chat do it.
 starters = ["shell"]]=] },
-	["past"] = { title = "past", detail = "Chats in other apps", icon = "plug", about = "Reads the chats other agents keep here, and changes none.", path = "apps/simple/providers/past/provider.toml" },
-	["runs"] = { title = "runs", detail = "When agents worked", icon = "plug", about = "Reads when each session worked, only while the map is on screen.", path = "apps/simple/providers/runs/provider.toml" },
-	["location"] = { title = "location", detail = "Where this Mac is", icon = "plug", about = "Asks macOS for one position when you click. Nothing is followed or kept.", path = "apps/simple/providers/location/provider.toml" },
+	["past"] = { title = "past", detail = "Chats in other apps", icon = "plug", about = "Reads the chats other agents keep here, and changes none.", path = "examples/plugins/past-chats/providers/past/provider.toml" },
+	["runs"] = { title = "runs", detail = "When agents worked", icon = "plug", about = "Reads when each session worked, only while the map is on screen.", path = "examples/plugins/agents/providers/runs/provider.toml" },
+	["location"] = { title = "location", detail = "Where this Mac is", icon = "plug", about = "Asks macOS for one position when you click. Nothing is followed or kept.", path = "examples/plugins/location/providers/location/provider.toml" },
 	["mcp"] = { title = "mcp", detail = "Your MCP servers", icon = "plug", about = "Lists your servers. Only the shell and Settings may change them.", path = "apps/simple/providers/mcp/provider.toml" },
 	["projects"] = { title = "projects", detail = "Folders with Git", icon = "plug", about = "Reads your projects. Only the editor may save a file.", path = "apps/simple/providers/projects/provider.toml" },
 

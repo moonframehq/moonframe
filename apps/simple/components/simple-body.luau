@@ -122,7 +122,6 @@ return component {
 				room = "room",
 				seat = n,
 				window = chat and chat.window,
-				locates = app.location ~= nil and app.location.available == true,
 				chat = chat and chat.chat,
 				started = { started = n },
 				link = "link",

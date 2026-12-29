@@ -12,20 +12,31 @@ on_mount = ["saved-*", "window-*"]
 plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-talk",
+  "../../examples/plugins/agents",
   "../../examples/plugins/caffeine",
+  "../../examples/plugins/calendars",
   "../../examples/plugins/chat-list",
   "../../examples/plugins/checklist",
   "../../examples/plugins/commonplace",
   "../../examples/plugins/countdown",
   "../../examples/plugins/crew",
+  "../../examples/plugins/disk-map",
   "../../examples/plugins/draw-it",
+  "../../examples/plugins/feeds",
   "../../examples/plugins/focus-timer",
+  "../../examples/plugins/folder-browser",
   "../../examples/plugins/linear",
+  "../../examples/plugins/location",
   "../../examples/plugins/machines",
+  "../../examples/plugins/media",
   "../../examples/plugins/memories",
   "../../examples/plugins/memory-usage",
+  "../../examples/plugins/msgvault",
   "../../examples/plugins/notes",
+  "../../examples/plugins/past-chats",
+  "../../examples/plugins/project-editor",
   "../../examples/plugins/report-issue",
+  "../../examples/plugins/trip-map",
   "../../examples/plugins/usage",
   "../../examples/plugins/voice",
   "../../examples/plugins/weather",
@@ -36,9 +47,20 @@ plugins = [
 # Of those, on until the user turns them off.
 plugins_on = [
   # keep-sorted start
+  "agents",
+  "calendars",
+  "disk-map",
+  "feeds",
+  "folder-browser",
+  "location",
+  "media",
   "memories",
   "memory-usage",
+  "msgvault",
+  "past-chats",
+  "project-editor",
   "report-issue",
+  "trip-map",
   # keep-sorted end
 ]
 requires = ["../../examples/projects"]
@@ -60,12 +82,16 @@ windows = false
 components = [
   "account-mail",
   "account-work",
+  "calendar-window",
+  "chats-window",
   "clip-editor",
   "disk-window",
   "feed-reader",
   "folder-window",
   "listing",
   "machine-screen",
+  "project-window",
+  "trip-map",
   "work-list",
 ]
 providers = [

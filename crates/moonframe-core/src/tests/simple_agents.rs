@@ -1,11 +1,8 @@
 //! Simple's app Agents (`apps/simple/mods/agents`): the map of sessions,
 //! what it asks of its providers and what it draws of what the map tells.
 use {
-    super::{
-        simple_plugins::{simple_with, sized},
-        *,
-    },
-    crate::SHELL,
+    super::{simple_plugins::sized, *},
+    crate::{AppLayer, Roots, SHELL},
 };
 
 mod search;
@@ -61,7 +58,25 @@ fn now(detail: Data) -> Data {
 
 /// Simple with the app Agents open, in a build that has the map.
 fn open() -> (tempfile::TempDir, Workspace) {
-    let (dir, mut ws) = simple_with(&[], &["agent-map"]);
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("apps/simple"),
+        keep: Vec::new(),
+    };
+    let roots = Roots::profile(
+        root.join("app"),
+        [
+            root.join("examples/projects"),
+            root.join("examples/plugins/agents"),
+        ],
+        Some(app),
+        None,
+        dir.path().join("user"),
+    );
+    let built = [("agent-map".to_owned(), true)].into_iter().collect();
+    let mut ws = Workspace::open_with_capabilities(roots, false, None, built);
+    ws.take_outbox();
     ws.set_host("runs", map(&[("available", true.into())]));
     sized(&mut ws, 1280, 800);
     assert!(ws.slot(RAIL).is_none(), "no app, no bar");
@@ -81,8 +96,13 @@ fn drawn(ws: &Workspace) -> String {
 
 /// The one message sent to `provider`, whose settings list its sender.
 fn asked(ws: &mut Workspace, provider: &str) -> Data {
+    let plugin = match provider {
+        "runs" => "agents",
+        "past" => "past-chats",
+        other => panic!("unexpected provider {other}"),
+    };
     let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "../../apps/simple/providers/{provider}/provider.toml"
+        "../../examples/plugins/{plugin}/providers/{provider}/provider.toml"
     ));
     let settings = fs::read_to_string(settings).unwrap();
     let mut asked: Vec<Data> = ws

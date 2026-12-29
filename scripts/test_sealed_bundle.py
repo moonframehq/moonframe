@@ -161,6 +161,25 @@ enabled = false
         plan = Plan(repo / "app", *profile_paths(self.root / "user", "simple"))
         self.assertNotIn("memories", plan.chosen["providers"] | plan.chosen["features"])
 
+    def test_simple_can_be_sealed_with_a_default_on_window_plugin_turned_off(self):
+        repo = Path(__file__).resolve().parent.parent
+        folder = self.root / "user/profiles/simple"
+        self.write(folder / "packages.toml", f'''[package."local/simple"]
+url = {json.dumps(str(repo / "apps/simple"))}
+link = true
+[package."local/projects"]
+url = {json.dumps(str(repo / "examples/projects"))}
+link = true
+[package."bundled/disk-map"]
+url = "disk-map"
+bundled = true
+enabled = false
+''')
+        plan = Plan(repo / "app", *profile_paths(self.root / "user", "simple"))
+        self.assertNotIn("disk-map", plan.entries["mods"])
+        self.assertNotIn("disk-window", plan.chosen["components"])
+        self.assertNotIn("diskmap", plan.chosen["providers"] | plan.chosen["features"])
+
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):
             with self.subTest(feature=feature):

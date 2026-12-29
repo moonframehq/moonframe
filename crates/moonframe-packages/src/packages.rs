@@ -486,7 +486,7 @@ const GATED: &[(&str, &str, &[&str])] = &[
     ),
     (
         "location",
-        include_str!("../../../apps/simple/providers/location/provider.toml"),
+        include_str!("../../../examples/plugins/location/providers/location/provider.toml"),
         &["components"],
     ),
     (

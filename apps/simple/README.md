@@ -48,7 +48,7 @@ whose agent is signed out offers the same sign-in over its message box.
   without the names in it: sped up to fit in 15 seconds when it is longer, and
   made while you go on.
   The logs here are read where they are, only once the map is on screen, and
-  nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
+  nothing of them is copied ([Agents plugin](../../examples/plugins/agents), on by default). Right-click it
   in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
@@ -235,7 +235,7 @@ whose agent is signed out offers the same sign-in over its message box.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
-  where you are (`providers/places`). Each photo names who took it.
+  where you are ([Trip Map plugin](../../examples/plugins/trip-map), on by default). Each photo names who took it.
 - Ask about a video ("show me a video of the calculator", "cut my recording
   into a short demo") and the window grows to show it beside the chat
   (`clip-editor`). One clip has a thin strip under it: drag its ends to trim.
@@ -246,7 +246,7 @@ whose agent is signed out offers the same sign-in over its message box.
   `Movies/Simple`, never over another. A video from elsewhere that you did not
   drop in the chat asks you to pick it first, once each time the app runs. On
   macOS, one video plays at a time
-  (`providers/media`). The player is a program of its own that needs FFmpeg.
+  ([Video Editor plugin](../../examples/plugins/media), on by default). The player is a program of its own that needs FFmpeg.
   Without it the video's place offers **Install FFmpeg**: a terminal opens over
   the window with the command typed (`brew install ffmpeg@7`, after Homebrew's
   own when that is missing too), and nothing runs until you press Return. A
@@ -256,7 +256,7 @@ whose agent is signed out offers the same sign-in over its message box.
   columns as in the Finder: walk through it with a click or the arrows, see the
   file you pick, open it in its own app. It is live, and changes no file. What is
   in your folders is for you alone: the agent and the windows it writes can't
-  see it (`providers/folders`), unless you let the agent look for itself.
+  see it ([Folder Browser plugin](../../examples/plugins/folder-browser), on by default), unless you let the agent look for itself.
 - Ask "what's taking the most space on this computer?" and the window is a map
   of your disk (`disk-window`): a box for each folder and file, as large as the
   room it takes, in the color of the folder it is in, under a bar of the whole
@@ -264,7 +264,7 @@ whose agent is signed out offers the same sign-in over its message box.
   What could be freed, such as build output and caches, is pointed out; nothing
   is deleted. It is Cabinet's Storage Map, measured by Tobi Lütke's
   [disktree](https://github.com/tobi/disktree), and as with your folders, the
-  agent and the windows it writes can't see it (`providers/diskmap`).
+  agent and the windows it writes can't see it ([Disk Map plugin](../../examples/plugins/disk-map), on by default).
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
   (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
@@ -274,7 +274,7 @@ whose agent is signed out offers the same sign-in over its message box.
   every half hour while Simple is open. Its agent adds only what you
   ask for. Ask for another and it joins the list;
   the bin over a feed's articles drops it. The feeds you follow
-  are kept on this Mac and shared by all your chats (`providers/feeds`), and any
+  are kept on this Mac and shared by all your chats ([Feeds plugin](../../examples/plugins/feeds), on by default), and any
   window can see their headlines.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
@@ -324,7 +324,7 @@ whose agent is signed out offers the same sign-in over its message box.
   the activity bar and its chat's agent builds it.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
-  saved, and only the map of a chat's window hears it (`providers/location`). The button shows
+  saved, and only the map of a chat's window hears it ([Location plugin](../../examples/plugins/location), on by default). The button shows
   where macOS answers: in the app bundle, as below.
 - When where you are matters, the agent calls `user_location` and macOS asks
   you the first time. macOS answers only an app bundle: `just bundle-app
@@ -336,7 +336,7 @@ whose agent is signed out offers the same sign-in over its message box.
   read them, in a dialog, and once for the agents, on a card in the chat;
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
-  needs the app's bundle (`providers/calendars`).
+  needs the app's bundle ([Calendars plugin](../../examples/plugins/calendars), on by default).
 - With [msgvault](https://github.com/kenn-io/msgvault) installed, ask for a
   message ("find the washing machine invoice") and the agent searches your
   archive with the tool `mail_search`. The app asks you first, on a card in
@@ -347,7 +347,7 @@ whose agent is signed out offers the same sign-in over its message box.
   (`j` `k`, enter, `[` `]` for the years, `/` to find, `f` for filters). The
   agent marks the best match. What it reads goes to the company that runs its
   model; the list itself is not saved, and is searched again when you come
-  back (`providers/msgvault`).
+  back ([Mail Archive plugin](../../examples/plugins/msgvault), on by default).
 - Ask for your chats ("show me a table with all this week's chats") and the
   window lists every one you had with an agent, live (`chats-window`): yours in
   Simple, and those Claude Code, Codex, Copilot, Gemini, OpenCode and Pi keep on
@@ -361,8 +361,7 @@ whose agent is signed out offers the same sign-in over its message box.
 
   Other apps' chats are read where they are, each time: nothing of them is
   copied, changed or kept until you carry one on. The component asks for them
-  itself and the window's code gets nothing (`components` in
-  `providers/past` and `providers/chat`), but an agent that looks at its
+  itself and the window's code gets nothing ([Past Chats plugin](../../examples/plugins/past-chats), on by default, and `providers/chat`), but an agent that looks at its
   window sees what you see there.
 - Mail in an account you signed in to (Fastmail) shows in the same list:
   "show my inbox", or "find the washing machine invoice in my Fastmail", which

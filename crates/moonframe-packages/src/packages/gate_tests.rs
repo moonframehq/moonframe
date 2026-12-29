@@ -142,8 +142,11 @@ fn a_reader_that_replaces_simple_s_is_named() {
     fs::create_dir_all(reader.parent().unwrap()).unwrap();
     fs::write(reader, "return component {}").unwrap();
     let news = Contents::read(&dir.path().join("news"), "news").unwrap();
-    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
-    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let trusted = writers_over(&dir.path().join("user"), &[
+        root.join("apps/simple"),
+        root.join("examples/plugins/feeds"),
+    ]);
     let asked = plugins::asks(&news, &trusted);
     assert!(
         asked
@@ -199,8 +202,11 @@ fn a_component_that_replaces_one_the_app_draws_is_named() {
 #[test]
 fn a_mod_that_takes_the_place_of_a_trusted_instance_is_named() {
     let dir = tempfile::tempdir().unwrap();
-    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
-    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let trusted = writers_over(&dir.path().join("user"), &[
+        root.join("apps/simple"),
+        root.join("examples/plugins/agents"),
+    ]);
     for name in ["agents", "agent-talk"] {
         let own = dir.path().join(name);
         let main = own.join("mods").join(name).join("main.luau");
