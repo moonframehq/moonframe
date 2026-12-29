@@ -63,7 +63,16 @@ local function told(state: any): any
 	return { to = "topic:simple/chats", msg = { current = showing, folder = state.folder and state.folder.path, titles = titles, heard = state.heard } }
 end
 
-local all = { hear = hear, told = told, loaded = loaded }
+local function deleted(state: any, chats: { string }): { any }
+	local sends = {}
+	for _, id in chats do
+		if state.opening and state.opening.chat == id then state.opening = nil end
+		table.insert(sends, { to = "topic:shell/closed-chat", msg = id })
+	end
+	return sends
+end
+
+local all = { hear = hear, told = told, loaded = loaded, deleted = deleted }
 
 return component {
 	title = "Navigation Asks",

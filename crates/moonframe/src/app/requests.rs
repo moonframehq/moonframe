@@ -159,6 +159,7 @@ impl MoonframeApp {
                     tracing::warn!("{from}: `app:web-window` asked too often; not opened");
                 }
             },
+            Request::Update(asked) => self.update_request(from, asked, cx),
             Request::Variants(asked) => self.variants_request(from, asked, window, cx),
             Request::Open(url) => {
                 if self.may_open() {

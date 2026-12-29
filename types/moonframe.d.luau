@@ -4047,6 +4047,23 @@ export type AwakeState = {
 	problem: string?,
 }
 
+-- A newer release of the app, in `app.update`: offered by the check it makes
+-- by itself, or being installed.
+export type AppUpdate = {
+	step: "offered" | "downloading" | "installing",
+	version: string,
+	-- The version running.
+	current: string?,
+	-- The release's page.
+	page: string,
+	-- Whether taking it installs it; otherwise it opens the download.
+	installs: boolean,
+	-- What is new since the version running, a line each, newest first.
+	notes: { string },
+	-- How much is downloaded, once the server has said how large it is.
+	percent: number?,
+}
+
 -- The last run's panic, in `app.crash`.
 export type CrashReport = {
 	-- What it said.
@@ -4816,6 +4833,9 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
+	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- of the app's pill, with `app:update`.
+	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);
 	-- nil until the system says, read again as a window comes forward.
 	notifications: NotificationPermission?,
@@ -6235,6 +6255,7 @@ type UseAgentChatProps = {
 	read link: any,
 	read to: string?,
 	read view: any,
+	read focus: boolean?,
 }
 type UseAgentChatState = any
 type UseAgentRunTool = any
