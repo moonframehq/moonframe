@@ -200,8 +200,15 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
-| `stage` | | beside a chat, as large as its own window: for the chats `simple/stage` names |
+| `stage` | | beside a chat, as large as its own window: for the chats that mod names on `simple/stage` |
 | `chat` | | right over the message box of the chat shown: `shell/panel-chat` if it has one, else `current` of `simple/chats` |
+
+Only the shell publishes `simple/chats`. A mod in `stage` can publish
+`{ windows = { "window-3" } }` on `simple/stage`. The host sets `by` to the
+publishing mod’s name. Send an empty list to clear just your own windows.
+Other regions cannot publish on this topic. Use the exact `window` key from
+`simple/chats`. For a worktree chat without its own window, this is `chat-<id>`
+and identifies a manual page only.
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
@@ -583,7 +590,7 @@ return state, { { to = "app:page", msg = {
   `s1e2`. `click`, `fill` and `press` take that name as `element`. One that is gone,
   hidden, disabled or covered is refused, and the error says so.
 - `picture` takes one of what shows: a path for `ui.image`, and for `app:answer`'s
-  `picture`.
+  `picture`. If the capture evicted older pictures, `expired` lists their paths.
 - `pause` stops the agent for the user. While a page is paused, every other act is
   refused, and what was asked before is not heard.
 - What a page says is its own. Give it to the agent as data, as `read` words it.

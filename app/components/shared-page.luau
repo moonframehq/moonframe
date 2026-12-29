@@ -9,7 +9,7 @@ local icon_button = use "icon-button"
 
 type Step = { label: string, icon: string?, picture: string?, busy: boolean?, failed: boolean? }
 
-type Page = { url: string?, title: string?, loading: boolean?, back: boolean?, forward: boolean? }
+type Page = { url: string?, resume_url: string?, title: string?, loading: boolean?, back: boolean?, forward: boolean? }
 
 type Props = {
 	id: string?,
@@ -148,7 +148,7 @@ shared_page {
 			ui.column {
 				grow = true,
 				gap = "none",
-				if props.url then ui.browser { id = id, url = props.url, profile = props.profile, navigate = props.navigate } else ui.spacer(),
+				if props.url then ui.browser { id = id, url = props.url, resume_url = page.resume_url, profile = props.profile, navigate = props.navigate } else ui.spacer(),
 				at and ui.row {
 					float = { left = at.x, top = at.y },
 					gap = "none",

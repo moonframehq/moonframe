@@ -26,4 +26,9 @@ It asks for two permissions: to give your chats' agents tools (`chats.tools`), a
 work the pages it opens (`pages.control`).
 
 A page first opens while its chat shows; after that the agent goes on with it behind
-another chat. The pictures last until the app closes.
+another chat while the page remains loaded. When the app releases a hidden page,
+returning to that chat reopens its last web address. Worktree chats have separate
+pages for manual browsing. An agent needs a named chat window to use its tools.
+
+The last 50 pictures are shared across chats. A new capture also removes pictures
+older than a day. The steps keep their labels when the pictures expire.

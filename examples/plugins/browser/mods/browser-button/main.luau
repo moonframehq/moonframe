@@ -2,14 +2,15 @@
 
 local icon_button = use "icon-button"
 
-type State = { window: string?, windows: { string }, asks: number }
+type State = { window: string?, windows: { string } }
 
 return mod<<State>> {
 	region = "status-right",
+	guarded = true,
 	subscribe = { "simple/chats", "simple/stage" },
 
-	init = function(previous: any)
-		return { windows = {}, asks = (previous and previous.asks) or 0 }
+	init = function()
+		return { windows = {} }
 	end,
 
 	update = function(state, msg)
@@ -17,11 +18,10 @@ return mod<<State>> {
 			return
 		elseif msg.topic == "simple/chats" then
 			state.window = msg.value and msg.value.window
-		elseif msg.topic == "simple/stage" then
-			state.windows = msg.value and msg.value.windows or {}
+		elseif msg.topic == "simple/stage" and type(msg.value) == "table" and msg.value.by == "browser" then
+			state.windows = msg.value.windows or {}
 		elseif msg.toggle and state.window then
-			state.asks += 1
-			return state, { { to = "topic:browser/toggle", msg = { n = state.asks, window = state.window } } }
+			return state, { { to = "browser", msg = { toggle = true } } }
 		end
 		return state, nil
 	end,

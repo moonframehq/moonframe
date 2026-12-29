@@ -575,6 +575,7 @@ where it went; it can't run scripts in the page.
 ui.browser {
 	id = "docs",                      -- one page per mod and id
 	url = state.url,                  -- http, https or file
+	resume_url = state.last,          -- optional http(s) address for a recreated web view only
 	navigate = { navigated = true },  -- arrives as { navigated = true, url, title, loading, back, forward }
 	loading = "loading",              -- arrives as { msg = "loading", loading = true|false, url = ... }
 	zoom = 1.25,                      -- 0.25 to 5

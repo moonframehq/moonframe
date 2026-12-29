@@ -107,6 +107,9 @@ picker.
 - `app.<provider>`: what your provider published; nil until it has.
 - `subscribe = { "simple/chats" }` in the mod: `update` hears
   `{ topic = "simple/chats", value = { current, window, titles } }`, the chat on screen.
+  Only the shell publishes it. Only a mod with `region = "stage"` may publish
+  `{ windows = { "window-3" } }` on `simple/stage`. The host adds `by`, the mod’s
+  name. An empty list clears that mod’s windows.
 
 Test each field for nil: a build may lack what fills it.
 

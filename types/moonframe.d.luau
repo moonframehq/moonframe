@@ -2976,6 +2976,9 @@ export type BrowserProps = {
 	state: string?,
 	id: string?,
 	url: string?,
+	-- Last http(s) address to restore when the host creates a view. Changing
+	-- it leaves a live browser alone. Requires an http(s) url.
+	resume_url: string?,
 	-- A folder app, in place of `url`: an absolute folder whose
 	-- `index.html` shows in an opaque origin with no network, its scripts
 	-- and stylesheets from the folder only.

@@ -86,7 +86,7 @@ return {
 		local app, ask, asked = open(test)
 		ask("open", { url = "localhost:3000" })
 		asked()
-		for _, by in { "", false } do
+		for _, by in { "", "window-0", false } do
 			app.send("browser", { tool = "read", args = {}, call = "x", by = by or nil })
 			local said = asked()
 			test.has(said, "Only the agent of a chat")
@@ -127,10 +127,46 @@ return {
 		test.lacks(asked(), "No page is open")
 	end,
 
+	["a recreated page starts at the latest address without navigating a live one"] = function(test: PluginTest)
+		local app, ask, _, loads, show = open(test)
+		ask("open", { url = "example.com" })
+		loads(true)
+		loads(false, "https://example.com/later")
+		local page = app.state("browser").pages["window-1"]
+		test.equal(page.url, "https://example.com")
+		test.equal(page.page.resume_url, "https://example.com/later")
+		show "window-2"
+		app.send("browser", { opens = "https://next.test", window = "window-1", error = "the page is not open" })
+		page = app.state("browser").pages["window-1"]
+		test.equal(page.url, "https://next.test")
+		test.equal(page.page, nil)
+	end,
+
+	["another chat's capture retires a thumbnail and its enlarged picture"] = function(test: PluginTest)
+		local app, ask, _, _, show = open(test)
+		ask("open", { url = "example.com" })
+		local one = step(app, "window-1", 1)
+		app.send("browser", { shot = one.n, window = "window-1", picture = "/old.png" })
+		show "window-1"
+		app.send("browser", { see = 1 })
+		test.equal(app.state("browser").pages["window-1"].seen, 1)
+		show "window-2"
+		ask("open", { url = "next.test" }, "window-2")
+		app.send("browser", { shot = step(app, "window-2", 1).n, window = "window-2", picture = "/new.png", expired = { "/old.png" } })
+		test.equal(step(app, "window-1", 1).picture, nil)
+		test.equal(step(app, "window-1", 1).label, one.label)
+		test.equal(app.state("browser").pages["window-1"].seen, nil)
+		test.equal(step(app, "window-2", 1).picture, "/new.png")
+	end,
+
 	["a page behind another chat goes on, unless the app let go of it"] = function(test: PluginTest)
 		local app, ask, asked, loads, show = open(test)
 		-- One put away with nowhere to go was never made.
 		app.topic("browser/toggle", { n = 1, window = "window-1" })
+		test.equal(app.state("browser").pages["window-1"], nil)
+		app.send("browser-button", { toggle = true })
+		test.equal(app.state("browser").pages["window-1"].open, true)
+		test.equal(app.state("browser-button").windows, { "window-1" })
 		show "window-2"
 		asked()
 		ask("open", { url = "example.com" })

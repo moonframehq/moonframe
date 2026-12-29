@@ -35,7 +35,6 @@ type State = {
 	window: string?,
 	waits: { [string]: Wait },
 	last: number,
-	toggled: number?,
 	draft: string,
 }
 
@@ -57,12 +56,12 @@ end
 
 -- The web address `text` stands for; nil when it is none. The host refuses a
 -- view whole for an address it can't read, so this is strict.
-local function address(text: any): string?
+local function address(text: any, limit: number?): string?
 	if type(text) ~= "string" then
 		return nil
 	end
 	local url = string.match(text, "^%s*(.-)%s*$") or ""
-	if url == "" or #url > 2048 or string.find(url, "[%s%c]") then
+	if url == "" or #url > (limit or 2048) or string.find(url, "[%s%c]") then
 		return nil
 	end
 	if not string.find(url, "://", 1, true) then
@@ -127,6 +126,25 @@ local function find(page: Page, n: number?): Step?
 		end
 	end
 	return nil
+end
+
+-- Captures share one cache across chats. Keep the labels, but stop offering
+-- a picture (including one already enlarged) when the host removes it.
+local function expire(state: State, paths: { string })
+	local gone = {}
+	for _, path in paths do
+		gone[path] = true
+	end
+	for _, page in state.pages do
+		for i, one in page.steps do
+			if one.picture and gone[one.picture] then
+				one.picture = nil
+				if page.seen == i then
+					page.seen, page.viewed = nil, nil
+				end
+			end
+		end
+	end
 end
 
 -- A step is over: a picture of what it left, or that it failed.
@@ -196,7 +214,7 @@ local function opened(state: State, msg: any): { any }?
 	local none = gone(msg.error)
 	if none then
 		-- It is made there as it shows, which is now for the chat that does.
-		page.url = msg.opens
+		page.url, page.page = msg.opens, nil
 		if msg.window == state.window then
 			return nil
 		end
@@ -247,7 +265,7 @@ local function tool(state: State, msg: any): { any }
 		return { answer(call, nil, { error = why }) }
 	end
 	-- Never the page of the chat that happens to show: that one is not its own.
-	if type(window) ~= "string" or window == "" then
+	if type(window) ~= "string" or window == "" or window == "window-0" then
 		return refuse "Only the agent of a chat can use the browser: each page is beside its own chat."
 	end
 	local page = page_of(state, window)
@@ -296,7 +314,7 @@ local function did(state: State, msg: any): { any }
 		finish(msg.window, page, msg.step, true)
 		local why = msg.error
 		if gone(why) then
-			page.url = address(page.page and page.page.url) or page.url
+			page.url = address(page.page and page.page.url, 8192) or page.url
 			why = if msg.window == state.window then "The page is opening again. Use `wait` with a few seconds, then `read`." else AWAY
 		end
 		return { answer(msg.did, nil, { error = why }) }
@@ -334,9 +352,9 @@ end
 return mod<<State>> {
 	region = "stage",
 	title = "Browser",
-	-- No other mod can pass for an agent.
-	guarded = true,
-	subscribe = { "simple/chats", "browser/toggle" },
+	-- Only our own button can ask to toggle. Other packages cannot drive the page.
+	guarded = "package",
+	subscribe = { "simple/chats" },
 
 	agents = {
 		tools = {
@@ -359,29 +377,27 @@ return mod<<State>> {
 	init = function(previous: any)
 		local pages: { [string]: Page } = {}
 		for window, page in (previous and previous.pages) or {} do
-			if page.open then
+			if page.open and window ~= "window-0" then
 				-- Where it was; its pictures are gone by then.
 				local back: Page = page_of({ pages = pages } :: any, window)
-				back.url, back.open, back.paused = address(page.page and page.page.url) or page.url, true, page.paused
+				back.url, back.open, back.paused = address(page.page and page.page.url, 8192) or page.url, true, page.paused
 			end
 		end
-		local state: State = { pages = pages, waits = {}, last = (previous and previous.last) or 0, toggled = previous and previous.toggled, draft = "" }
+		local state: State = { pages = pages, waits = {}, last = (previous and previous.last) or 0, draft = "" }
 		return state, { stage(state) }
 	end,
 
 	update = function(state, msg)
 		if type(msg) ~= "table" then
 			return state, nil
-		elseif msg.topic == "simple/chats" then
+		end
+		if (msg.shot or msg.did) and msg.expired then
+			expire(state, msg.expired)
+		end
+		if msg.topic == "simple/chats" then
 			state.window = msg.value and msg.value.window
-		elseif msg.topic == "browser/toggle" then
-			local ask = msg.value
-			-- A topic keeps its last value, so a reload hears it again.
-			if type(ask) ~= "table" or ask.n == state.toggled or type(ask.window) ~= "string" then
-				return state, nil
-			end
-			state.toggled = ask.n
-			local page = page_of(state, ask.window)
+		elseif msg.toggle and state.window then
+			local page = page_of(state, state.window)
 			page.open = not page.open
 			return state, { stage(state) }
 		elseif msg.tool then
@@ -398,6 +414,9 @@ return mod<<State>> {
 		elseif msg.navigated then
 			local page = page_of(state, msg.navigated)
 			local loaded = msg.loading == false and page.page ~= nil and page.page.loading == true
+			-- Only the creation address follows navigation. Changing url would
+			-- send an already live page there again.
+			msg.resume_url = address(msg.url, 8192)
 			page.page = msg
 			if msg.loading then
 				page.at = nil

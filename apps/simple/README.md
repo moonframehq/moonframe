@@ -533,7 +533,10 @@ its own with `region`:
 - Nothing of a place shows until a mod asks for it.
 - A mod of `stage` publishes `{ windows = { "window-3" } }` on `simple/stage`: the chats
   it has something to show beside, each by the `window` `simple/chats` gives for the
-  one shown. Its view draws what is for that one.
+  one shown. Its view draws what is for that one. Only the shell can publish
+  `simple/chats`. Only a mod in `stage` can publish `simple/stage`. The host sets
+  `by` to its name, so an empty list clears only that mod’s windows. Worktree
+  chats use `chat-<id>` in place of a numbered window.
 - A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
   its mod.
 - Drag a tab to put it elsewhere in the strip, and what is on the status line

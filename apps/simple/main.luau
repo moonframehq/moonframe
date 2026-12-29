@@ -137,7 +137,7 @@ type State = {
 	placed: { [string]: { views: { any }, panes: { any }, tabs: { [string]: boolean }?, out: { [string]: boolean } } },
 	-- What a package last suggested sending, for the chat shown then.
 	suggested: { n: number, seat: number, text: string, by: string, key: string? }?,
-	stage: any, -- the chats a plugin shows a page beside (components/plugin-stage)
+	stages: any, -- the chats each plugin shows a page beside (components/plugin-stage)
 	-- Which chat works on which item of a list (components/work-chats).
 	work: { any }?,
 	popups: any, -- what agents show over it all (components/popup-desk)
@@ -610,7 +610,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif msg.topic == "simple/go" or msg.go then -- components/app-go checks it; a window's ask is kept, so cleared
 		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
 	elseif msg.topic == "simple/stage" then
-		state.stage = msg.value
+		stages.hear(state.stages, msg.value)
 	elseif msg.topic == "work/ask" then
 		return state, work.hear(state, msg.value, { open = open, fresh = fresh, size = CHAT })
 	elseif msg.topic == "app/suggested" then
@@ -805,6 +805,7 @@ return mod<<State>> {
 		if state.example then
 			table.insert(sends, { to = "provider:chat", msg = { show_example = state.example } })
 		end
+		state.stages = state.stages or {}
 		state.progress, state.questions, state.progress_front = nil, {}, false
 		viewing(state, sends)
 		return state, sends
@@ -879,7 +880,7 @@ return mod<<State>> {
 			end
 		end
 		-- An agent may show only tabs, and no window of the chat's own.
-		local staged = stages.has(state.stage, app.regions, chat and chat.window)
+		local staged = app.regions and app.regions.stage and stages.has(state.stages, app.regions.stage, chat and navigating.page_key(chat)) or false
 		local there = staged or main_view or #panes > 0
 		local beside = there and not state.alone and not state.history
 		-- Only packages add these; without one nothing of them shows.

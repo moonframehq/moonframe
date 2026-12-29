@@ -53,12 +53,116 @@ fn a_plugin_s_page_shows_beside_the_chats_it_names() {
     assert_eq!(shown(&ws), Vec::<String>::new());
 }
 
-/// Any mod can say it on the topic: without a plugin there, nothing changes.
 #[test]
-fn without_a_plugin_there_is_no_place_for_a_page() {
+fn another_region_cannot_show_or_hide_the_stage_or_redirect_the_chat() {
+    for open in [false, true] {
+        let (_dir, mut ws) = simple(&["stage", "right"]);
+        start(&mut ws);
+        let windows = if open {
+            vec!["window-7"]
+        } else {
+            vec![]
+        };
+        staged(&mut ws, &windows);
+        let before = shown(&ws);
+        let kept = ws.topic("simple/stage").cloned();
+        let forged = if open {
+            vec![]
+        } else {
+            vec!["window-7".into()]
+        };
+        ws.send(
+            "in-right",
+            "topic:simple/stage",
+            Data::map([("by", "in-stage".into()), ("windows", Data::List(forged))]),
+        );
+        assert_eq!(ws.topic("simple/stage"), kept.as_ref());
+        assert_eq!(shown(&ws), before);
+        assert!(ws.slot("in-right").unwrap().error().is_some());
+    }
     let (_dir, mut ws) = simple(&["right"]);
     start(&mut ws);
-    let before = shown(&ws);
-    staged(&mut ws, &["window-7"]);
-    assert_eq!(shown(&ws), before);
+    let chat = ws.topic("simple/chats").cloned();
+    ws.send(
+        "in-right",
+        "topic:simple/chats",
+        Data::map([("window", "window-8".into())]),
+    );
+    assert_eq!(ws.topic("simple/chats"), chat.as_ref());
+}
+
+#[test]
+fn each_stage_mod_can_only_clear_its_own_windows() {
+    let (dir, mut ws) = simple(&["stage"]);
+    write(
+        &dir.path().join("plugin"),
+        "mods/browser/main.luau",
+        "return mod { region = 'stage', view = function() return ui.text 'browser' end }",
+    );
+    ws.reload();
+    start(&mut ws);
+    ws.send(
+        "in-stage",
+        "topic:simple/stage",
+        Data::map([
+            ("by", "browser".into()),
+            ("windows", Data::List(vec!["window-7".into()])),
+        ]),
+    );
+    assert_eq!(
+        ws.topic("simple/stage").unwrap().get("by"),
+        Some(&"in-stage".into())
+    );
+    assert_eq!(shown(&ws), ["stage"]);
+    ws.send(
+        "browser",
+        "topic:simple/stage",
+        Data::map([("windows", Data::List(vec![]))]),
+    );
+    assert_eq!(shown(&ws), ["stage"]);
+    staged(&mut ws, &[]);
+    assert!(shown(&ws).is_empty());
+}
+
+#[test]
+fn another_package_cannot_toggle_the_browser_even_through_its_button() {
+    let (_dir, mut ws) = plugin_packages::simple("browser");
+    start(&mut ws);
+    let toggle = Data::map([("toggle", true.into())]);
+    for target in ["browser", "browser-button"] {
+        ws.send(SHELL, target, toggle.clone());
+        assert!(!shown(&ws).iter().any(|region| region == "stage"));
+        assert!(ws.slot(SHELL).unwrap().error().is_some());
+    }
+}
+
+#[test]
+fn windowless_chats_do_not_share_a_page() {
+    let (_dir, mut ws) = simple(&["stage"]);
+    let open = |ws: &mut Workspace, id: &str| {
+        ws.send(
+            SHELL,
+            SHELL,
+            Data::map([
+                ("action", "start".into()),
+                ("ok", true.into()),
+                ("chat", id.into()),
+            ]),
+        );
+        ws.topic("simple/chats")
+            .unwrap()
+            .get("window")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = open(&mut ws, "one");
+    assert_ne!(first, "window-0");
+    staged(&mut ws, &[&first]);
+    assert_eq!(shown(&ws), ["stage"]);
+    assert_ne!(open(&mut ws, "two"), first);
+    assert!(shown(&ws).is_empty());
+    assert_eq!(open(&mut ws, "one"), first);
+    assert_eq!(shown(&ws), ["stage"]);
 }

@@ -279,6 +279,7 @@ mod tests {
                 look: Look::default(),
                 id: "brief".to_owned(),
                 url: None,
+                resume_url: None,
                 zoom: 1.0,
                 navigate: None,
                 loading: None,
