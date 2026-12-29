@@ -213,7 +213,11 @@ pub(crate) fn watch_edits(ui: &Ui, wake: Waker, single_mod: bool) -> Option<Watc
             let reload = if mixed {
                 Reload::Full
             } else if single_mod {
-                Reload::edit(&loader, path, || replaced(path))
+                Reload::edit(&loader, path, || {
+                    replaced(path, || {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    });
+                })
             } else {
                 loader.prepare(path).map_or(Reload::Full, Reload::Prepared)
             };
@@ -258,10 +262,11 @@ pub(crate) fn watch_edits(ui: &Ui, wake: Waker, single_mod: bool) -> Option<Watc
 
 /// Waits for a reviewed save to put its file back at `path`. How long the
 /// name stays absent is up to the machine: a busy one takes well over 20 ms.
-/// Gives up after half a second, when the file was deleted instead.
-fn replaced(path: &Path) {
+/// Gives up after 25 waits of `pause`, half a second, when the file was
+/// deleted instead.
+fn replaced(path: &Path, mut pause: impl FnMut()) {
     for _ in 0..25 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        pause();
         if path.exists() {
             return;
         }
@@ -391,7 +396,7 @@ mod tests {
     use {
         crate::{
             Ui,
-            watch::{Modules, Reload},
+            watch::{Modules, Reload, replaced},
         },
         moonframe_core::{SHELL, ShellReload, Workspace},
         std::fs,
@@ -445,6 +450,41 @@ mod tests {
 
         fs::remove_file(&path).unwrap();
         assert!(matches!(Reload::edit(&loader, &path, || {}), Reload::Full));
+    }
+
+    #[test]
+    fn a_reviewed_save_is_waited_for_past_the_first_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.luau");
+        let source = "return mod {view=function() return ui.text 'after' end}";
+        fs::write(
+            &path,
+            "return mod {view=function() return ui.text 'before' end}",
+        )
+        .unwrap();
+        let workspace = Workspace::open(dir.path(), false);
+        let loader = workspace.shell_loader();
+        fs::remove_file(&path).unwrap();
+        let mut waits = 0;
+        let reload = Reload::edit(&loader, &path, || {
+            replaced(&path, || {
+                waits += 1;
+                if waits == 3 {
+                    fs::write(&path, source).unwrap();
+                }
+            });
+        });
+        let Reload::Prepared(edit) = reload else {
+            panic!("a late replacement should stay a local edit");
+        };
+        assert_eq!(edit.source(), source);
+        assert_eq!(waits, 3);
+
+        // Deleted for good: it gives up.
+        fs::remove_file(&path).unwrap();
+        let mut waits = 0;
+        replaced(&path, || waits += 1);
+        assert!(waits > 3);
     }
 
     #[test]

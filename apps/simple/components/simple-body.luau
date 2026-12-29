@@ -109,7 +109,7 @@ return component {
 		elseif props.custom then
 			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
-			return simple_home { id = "home", start = state.start, questions = state.questions, service = service, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
+			return simple_home { id = "home", start = state.start, questions = state.questions, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
 		end
 		local layout = props.layout
 		local columns: { any }? = layout and layout.columns

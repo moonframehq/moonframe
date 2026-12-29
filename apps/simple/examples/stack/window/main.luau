@@ -44,8 +44,8 @@ CREATE TABLE messages (
 hosts = ["*.wikimedia.org", "en.wikipedia.org"]]=] },
 
 	["moonframe-core"] = { title = "Core", detail = "Runs the Luau", icon = "package", about = "Runs each module on its own in a sandbox, and reads a file again when it changes.", path = "crates/moonframe-core/src/vm.rs", code = [[
-//! The sandboxed Luau state each module runs in: only the safe standard
-//! libraries, a memory limit, an instruction budget per call, and globals]] },
+//! The sandboxed Luau state each module runs in: `moonkit-luau`'s, with only
+//! the safe standard libraries, a memory limit, and an instruction budget per]] },
 	["moonframe-providers"] = { title = "Providers", detail = "Runs what is behind", icon = "package", about = "Runs the parts that reach files, the network or other programs, away from the window.", path = "crates/moonframe-providers/src/wasm.rs", code = [[
 //! Wasm providers: prebuilt or built with Cargo, then run with wasmtime in
 //! a sandbox with no files, network, or environment, one memory cap for the]] },

@@ -32,6 +32,7 @@ local simple_helpers = use "simple-helpers"
 local simple_layout = use "simple-layout"
 local simple_navigation = use "simple-navigation"
 local simple_palette = use "simple-palette"
+local palette_told = use "palette-told"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
@@ -47,8 +48,7 @@ local layouts: any = layout_asks { data = true }
 local navigating: any = navigation_asks { data = true }
 local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
-local entry, kind_of, records, title_of = look.entry, look.kind_of, look.records, look.title_of
-local all_chats = look.all_chats
+local all_chats, entry, kind_of, records, title_of = look.all_chats, look.entry, look.kind_of, look.records, look.title_of
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -526,9 +526,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg) ~= "table" then
 		return nil, nil
 	elseif msg.activity ~= nil then
-		if type(msg.activity) == "string" and loaded_mods and not table.find(loaded_mods, msg.activity) then
-			return nil, nil
-		end
+		if type(msg.activity) == "string" and loaded_mods and not table.find(loaded_mods, msg.activity) then return nil, nil end
 		state.app, state.from = msg.activity or nil, msg.from
 		if state.app then
 			state.seen[state.app], state.history = true, false
@@ -993,7 +991,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			palette = state.palette and simple_palette { id = "palette", app = app, apps = apps, used = state.picks, mute_popups = state.mute_popups, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
+			palette = state.palette and simple_palette { id = "palette", app = palette_told { app = app }, apps = apps, used = state.picks, mute_popups = state.mute_popups, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
 			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,
