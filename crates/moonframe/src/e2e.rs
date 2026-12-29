@@ -121,6 +121,7 @@ mod settings_pages;
 mod shared_documents;
 mod simple_drag;
 mod simple_fit;
+mod simple_frame_bench;
 mod simple_layouts;
 mod simple_palette;
 mod simple_subagents;

@@ -166,6 +166,8 @@ permissions = ["chats.read", "chats.suggest"]
 - `chats.keep`: keep a chat from being deleted for its age:
   `{ to = "app:keep-chat", msg = { chat = "<id>", on = true } }`. Say it again
   from `init`.
+- `pages.control`: work a web page the mod shows, a `ui.browser` with a `profile`:
+  `{ to = "app:page", msg = { browser = "<id>", act = "read", reply? } }` (macOS).
 
 Ask only for what the plugin uses, and have it work without: the user may take
 one back. With any of them, set `guarded = true` on the mod, so that no other
