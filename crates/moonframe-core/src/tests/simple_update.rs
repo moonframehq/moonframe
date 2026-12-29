@@ -11,8 +11,12 @@ use {
 const BUTTON: &str = "shell/update-button#update";
 
 fn offer(ws: &mut Workspace) {
+    publish(ws, "offered");
+}
+
+fn publish(ws: &mut Workspace, step: &str) {
     let update = Data::map([
-        ("step", "offered".into()),
+        ("step", step.into()),
         ("version", "2.0.0".into()),
         ("page", "https://example.com".into()),
         ("installs", true.into()),
@@ -47,6 +51,21 @@ fn a_launcher_makes_room_for_the_card_and_takes_it_back() {
     let asked = ws.take_requests();
     assert!(
         matches!(asked[..], [(_, Request::Grow(Room::Back))]),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_card_opened_while_downloading_has_room_for_the_notes_a_cancel_brings_back() {
+    let (_dir, mut ws) = simple(&[]);
+    sized(&mut ws, 680, 184);
+    publish(&mut ws, "downloading");
+    ws.take_requests();
+    ws.send(SHELL, BUTTON, "toggle".into());
+    assert!(is_open(&ws));
+    let asked = ws.take_requests();
+    assert!(
+        matches!(asked[..], [(_, Request::Grow(Room::AtLeast { height, .. }))] if height >= 400.0),
         "{asked:?}"
     );
 }

@@ -24,11 +24,12 @@ local WIDTH = 340
 local INNER = WIDTH - 34
 
 -- How high the window has to be for the card, each note at its longest: Simple
--- may be a launcher, only as high as its field.
+-- may be a launcher, only as high as its field. While downloading too, as
+-- cancelling brings the notes back into the open card.
 local BARE, NOTE = 260, 80
 
 local function room(update: Update): Send
-	local listed = if update.step == "offered" then math.min(#update.notes, SHOWN) else 0
+	local listed = math.min(#update.notes, SHOWN)
 	return { to = "app:grow", msg = { width = 680, height = BARE + NOTE * listed } }
 end
 
