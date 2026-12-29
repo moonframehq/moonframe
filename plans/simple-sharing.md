@@ -1,9 +1,9 @@
 # Sharing a Simple chat
 
-Status (2026-12-24): step 1 mostly built, with the received-window mode of
-step 0; the rest planned. The look and the decisions below were agreed on
-mockups: `design/simple-sharing/mockups.luau`. The shared data layer (section
-3 below) was added on 2026-12-24.
+Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
+of step 0. Step 2 has a read-only chat backend. The controls and shared
+window are still planned. See `design/simple-sharing/mockups.luau` for the
+agreed design.
 
 You share a Simple chat with people, live: they read the conversation, use the
 window its agent built, talk with each other, and ask the agent. Or you send a
@@ -31,11 +31,9 @@ copy, which opens as their own chat.
 
 ## What there is already
 
-- **Sheprd's relay share** (`sheprd-remote-control/src/sharing`): invitations,
-  expiry, revocation, encrypted gateway, snapshots and a browser viewer. Read
-  only: its protocol (v0) has no way to send anything. About 5,000 lines before
-  tests, and tied to the daemon in few places: two hash helpers, the relay
-  registry, the listen token and the card type.
+- **Sheprd's relay share** (`sheprd-share`) handles invitations, expiry,
+  revocation, the encrypted gateway and read-only snapshots. The v0 browser
+  viewer can follow the conversation. Guests cannot send messages or edits.
 - **Guest prompts** (`sheprd-chat-protocol` revision 6, `docs/chat-guests.md`):
   a guest's words wait for the owner, and the agent is told they are a guest's.
   `chat-waiting` and `chat-prompt` already draw both.
@@ -177,9 +175,8 @@ Each is one or more pull requests that work by themselves.
 
 ### 0. Groundwork
 
-- **Sheprd:** move `sharing` out of the daemon into a crate, `sheprd-share`:
-  the caller supplies the relay connection and the transcript. The daemon uses
-  it with no change in behavior; its tests move along.
+- **Sheprd (available):** `sheprd-share` takes the relay connection and a
+  feed of transcript snapshots from its host.
 - **Moonframe:** the received-window mode of section 2.
 - **Simple:** ship `sheprd-acp` in the app (under way in another worktree), at a
   version that has what the steps below add.
@@ -283,8 +280,33 @@ and a hostile archive is refused.
 
 ### 2. Live link, to read
 
-- A native provider, `moonframe-share`, runs the gateway on its own thread. Only
-  the shell may drive it.
+**Available in the chat provider.** The native `moonframe-share` crate runs
+Sheprd's v0 gateway on a worker thread. It allows one live link at a time
+to a connected local chat owned by the shell. Guests see new user and agent
+text only. The host omits prior entries, app context, file attachments,
+tools and reasoning. The link lasts up to 12 hours and ends on stop, chat
+disconnect, session replacement or app exit.
+
+To enable it, set `share_relay` under `[settings]` in
+`apps/simple/providers/chat/provider.toml`. Use a trusted HTTPS relay with
+the browser viewer enabled and no listen token. Supply its QUIC certificate
+pin in unpadded base64url. There is no default relay yet.
+
+```toml
+share_relay = { address = "https://relay.example.org", pin = "<QUIC certificate pin>" }
+```
+
+Only the shell can send `{ live_link = chat, id = request }` to
+`provider:chat`. Use a fresh request ID for each start. The originating
+window gets `link` and `expires_ms` on success, then `ended = true` when
+the worker exits. Match `reply` to the original request and check `ok` on
+each response. Keep this bearer link out of logs and shared state. Send
+`{ stop_sharing = chat }` to cancel setup or revoke access. Run
+`cargo test --locked -p moonframe-share --lib` for a local relay and guest
+test without a public relay.
+
+**Still to build**
+
 - Protocol v1 beside v0: the filtered conversation, the window's tree, who is
   here, and `sync` for shared documents, sent to guests and not yet accepted
   from them. Sheprd's own shares stay on v0.
