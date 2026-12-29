@@ -1,11 +1,8 @@
-//! Simple's Schedules page (`apps/simple/mods/schedules`): what it shows of
+//! Simple's Schedules page (`examples/plugins/schedules`): what it shows of
 //! the scheduler's jobs, and what a click on it asks of the chat provider.
 use {
-    super::{
-        simple_plugins::{simple_with, sized},
-        *,
-    },
-    crate::SHELL,
+    super::{simple_plugins::sized, *},
+    crate::{AppLayer, MenuEntry, Roots, SHELL},
 };
 
 const PAGE: &str = "schedules#shown";
@@ -65,9 +62,52 @@ const JOBS: &str = r#"{ schedules = {
     } },
 } }"#;
 
-fn open() -> (tempfile::TempDir, Workspace) {
-    let (dir, mut ws) = simple_with(&[], &[]);
+fn simple(schedules: bool) -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("apps/simple"),
+        keep: Vec::new(),
+    };
+    let plugin = root.join("examples/plugins/schedules");
+    let mut packages = vec![root.join("examples/projects")];
+    if schedules {
+        packages.push(plugin.clone());
+    }
+    let roots = Roots::profile(
+        root.join("app"),
+        packages,
+        Some(app),
+        None,
+        dir.path().join("user"),
+    );
+    let mut ws = Workspace::open(roots.trusting(&plugin), false);
     sized(&mut ws, 1280, 800);
+    (dir, ws)
+}
+
+#[test]
+fn only_the_plugin_offers_schedule_controls_even_with_pending_reviews() {
+    for on in [false, true] {
+        let (_dir, mut ws) = simple(on);
+        ws.set_host(
+            "chat",
+            data("{ scheduler = { enabled = true, pending = 1 } }"),
+        );
+        let offered = ws.menus().iter().flat_map(|m| &m.items).any(|entry| {
+            matches!(entry, MenuEntry::Item(item) if item.label == "Schedules" && item.available && entry.listed())
+        });
+        assert_eq!(offered, on);
+        let bar = format!("{:?}", ws.shell().view().unwrap());
+        assert_eq!(bar.contains("Review schedules"), on);
+        ws.send(SHELL, SHELL, data("{ activity = 'schedules' }"));
+        assert_eq!(ws.slot(PAGE).is_some(), on);
+        assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    }
+}
+
+fn open() -> (tempfile::TempDir, Workspace) {
+    let (dir, mut ws) = simple(true);
     ws.send(SHELL, SHELL, data("{ activity = 'schedules' }"));
     tell(&mut ws, JOBS);
     ws.take_outbox();

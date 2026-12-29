@@ -2,6 +2,7 @@ local calendar = use "week-calendar"
 local calendar_month = use "calendar-month"
 local calendar_year = use "calendar-year"
 local layout_button = use "layout-button"
+local meeting_brief = use "meeting-brief"
 local weekdays = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
 
 return component {
@@ -75,11 +76,21 @@ return component {
 				})
 				table.insert(body, ui.column { padding = "small", table.unpack(fields) })
 			elseif event then
-				table.insert(body, ui.row { align = "center", padding = "small",
-					ui.column { grow = true, ui.text { event.title, weight = "semibold" }, ui.text { event.start .. (if event["end"] ~= "" then " – " .. event["end"] else ""), tone = "muted" },
-						if #event.accepted_guests > 0 then ui.text { "Accepted · " .. table.concat(event.accepted_guests, ", ") } else nil },
-					if event.pending and not view.folder then button("Accept invitation", { action = "calendar_accept", account = view.account, calendar = view.selected.id, anchor = view.anchor, mode = view.mode, event = event.id, etag = event.etag }, "check", "primary") else nil,
-					layout_button { layout = layout, compact = true, variant = "ghost", label = "Close", msg = "calendar-details-close" },
+				table.insert(body, ui.column { padding = "small", gap = "small",
+					ui.row { align = "center",
+						ui.column { grow = true, ui.text { event.title, weight = "semibold" }, ui.text { event.start .. (if event["end"] ~= "" then " – " .. event["end"] else ""), tone = "muted" },
+							if #event.accepted_guests > 0 then ui.text { "Accepted · " .. table.concat(event.accepted_guests, ", ") } else nil },
+						if event.pending and not view.folder then button("Accept invitation", { action = "calendar_accept", account = view.account, calendar = view.selected.id, anchor = view.anchor, mode = view.mode, event = event.id, etag = event.etag }, "check", "primary") else nil,
+						layout_button { layout = layout, compact = true, variant = "ghost", label = "Close", msg = "calendar-details-close" },
+					},
+					meeting_brief {
+						brief_state = cal_state.brief or mail.meeting_brief,
+						event = event,
+						calendar_event = state.calendar_event,
+						account = view.account or "",
+						calendar_id = if view.selected then view.selected.id else "",
+						layout = layout,
+					},
 				})
 			end
 			if view.mode == "year" then

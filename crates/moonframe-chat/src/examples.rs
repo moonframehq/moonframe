@@ -68,6 +68,9 @@ struct About {
     /// The app's own mod that is its window.
     #[serde(default, rename = "mod")]
     own: Option<String>,
+    /// A mod whose plugin must be enabled for this example's window to run.
+    #[serde(default)]
+    needs: Option<String>,
     #[serde(default)]
     tries: Value,
     /// Which of them its window is as at first, from 1.
@@ -158,6 +161,9 @@ impl Examples {
                     shared["mod"] = json!(own);
                     shared["tries"] = about.tries.clone();
                     shared["tried"] = about.tried.clone();
+                }
+                if let Some(needs) = &about.needs {
+                    shared["needs"] = json!(needs);
                 }
                 if self.shown.contains(&example.id) {
                     shared["messages"] = about.said();
