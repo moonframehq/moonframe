@@ -3706,19 +3706,27 @@ fixture in the provider settings and lists Mockup alongside installed agents. Se
 
 `app.speech` (speech, native, the `speech` feature, crates/moonframe-speech):
 dictation. Only `[settings] recorders` may listen, and a take obeys only the
-mod that started it: `{ start = true, id?, engine? }` (answered `{ reply,
+mod that started it: `{ start = true, id?, engine?, language? }` (answered `{ reply,
 action = "start", ok, engine | error }`), `{ stop = true }` (answered `{
 reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 }` (the button coming up: a stop for a take held 350 ms, nothing for a tap),
-`{ cancel = true }` (answered as a transcript with `cancelled = true`). Any other message
+`{ cancel = true }` (answered as a transcript with `cancelled = true`). Only
+`[settings] managers` may send `{ download = { listen = engine, language? } }`,
+which fetches the model of an engine that runs here, and `{ remove = { … } }`,
+which deletes it; `use "speech-models"` draws both. Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
 engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "host" "remote" "sherpa"),
-remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
+}`, each engine `{ name, title, kind ("apple" "command" "host" "parakeet" "remote" "sherpa" "tinyasr"),
+remote, ready, reason?, model? = { state, percent, size, error? }, language?,
+languages? = { { id, name, pack, ready, size } } }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
 its output is the text), `"sherpa"` (`model`, the folder of a sherpa-onnx
-model; `command` when it is not `sherpa-onnx-offline`), `"remote"` (`provider`: openai, groq, deepgram,
+model; `command` when it is not `sherpa-onnx-offline`), `"parakeet"` (the
+`parakeet` feature: 25 European languages, 740 MB) and `"tinyasr"` (the
+`tinyasr` feature: over 70 languages in packs of about 35 MB, one heard at a
+time; `languages` to offer and the `language` to start with), which run here
+once downloaded, `"remote"` (`provider`: openai, groq, deepgram,
 elevenlabs, mistral or google, with its own address and default `model`; or
 without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
 request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`

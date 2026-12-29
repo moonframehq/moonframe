@@ -22,17 +22,24 @@ Turn it on in **Settings… → Plugins**: each message box gets a mic beside Se
 
 ## No key, no service
 
-The first click offers two ways that need no account, and keep the sound of your
-voice on your computer:
+The first click offers ways that need no account, and keep the sound of your
+voice on your computer. Each model is downloaded once from Hugging Face, and
+deleted, on its own:
 
-| | Hears | Reads | |
+| | Hears | Reads | To download |
 | --- | --- | --- | --- |
-| On this computer | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (NVIDIA, CC BY 4.0), 25 European languages | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (Supertone, OpenRAIL-M), 10 voices, 31 languages | 1.1 GB, downloaded once from Hugging Face |
+| On this computer | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (NVIDIA, CC BY 4.0), 25 European languages | [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (Supertone, OpenRAIL-M), 10 voices, 31 languages | 740 MB and 400 MB |
+| Dictation only | [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) (Telegram, Apache 2.0), over 70 languages, one at a time | | About 35 MB for each group of languages |
 | The Mac's own | Apple's on-device recognizer | `say` | Nothing to download |
 
-The models run on the processor in [Mario Zechner's speech
-engine](https://github.com/badlogic/pi-roam-voice) (MIT), and leave the memory
-ten minutes after the last talk. Supertonic's licence has rules on use, such as
+Parakeet makes fewer mistakes and finds the language by itself; it takes about
+800 MB of memory. TinyASR takes about 120 MB and has to be told the language:
+pick it under **You speak** in Voice's gear. It hears a whole conversation too,
+with any voice to read the answers.
+
+The models run on the processor, Parakeet and Supertonic in [Mario Zechner's
+speech engine](https://github.com/badlogic/pi-roam-voice) (MIT), and leave the
+memory ten minutes after the last talk. Supertonic's licence has rules on use, such as
 not imitating someone who did not agree to it.
 
 What you said still goes to the chat's agent, as any message does.
@@ -52,7 +59,9 @@ These programs run on your computer, once you install them:
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | hear | `whisper-cli`, and `~/.local/share/whisper/ggml-base.bin` |
 | [Piper](https://github.com/OHF-Voice/piper1-gpl) | read | `piper`, and voices (`.onnx` with `.onnx.json`) in `~/.local/share/piper` |
 
-To add another, see [`providers/voice/provider.toml`](providers/voice/provider.toml).
+To add another, or to offer fewer, see
+[`providers/voice/provider.toml`](providers/voice/provider.toml): the settings
+list the engines it names, and no others.
 
 ## Your own servers
 

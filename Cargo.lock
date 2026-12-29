@@ -10174,6 +10174,7 @@ version = "1.11.0"
 dependencies = [
  "block2 0.6.2",
  "cpal",
+ "flate2",
  "moonframe-core",
  "moonframe-packages",
  "moonframe-providers",
@@ -10188,6 +10189,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "tinyasr",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
  "ureq",
@@ -16361,6 +16363,10 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

@@ -12,12 +12,21 @@ version.workspace      = true
 workspace = true
 
 [features]
-# The `voice` provider: a spoken conversation, with a recognizer and voices
-# that run on this computer.
-talk = ["dep:moonframe-packages", "dep:sha2", "dep:speech-engine", "dep:symphonia"]
+# Models that run on this computer: their files and their place in memory. The
+# features below bring it in.
+models = ["dep:moonframe-packages", "dep:sha2"]
+# Engines of kind `parakeet`: 25 European languages, 740 MB.
+parakeet    = ["dep:speech-engine", "recognizers"]
+recognizers = ["models"]
+# The `voice` provider: a spoken conversation, with voices that run on this
+# computer.
+talk = ["dep:speech-engine", "dep:symphonia", "models"]
+# Engines of kind `tinyasr`: over 70 languages, about 35 MB for each pack.
+tinyasr = ["dep:flate2", "dep:tinyasr", "recognizers"]
 
 [dependencies]
 cpal.workspace                 = true
+flate2                         = { optional = true, workspace = true }
 moonframe-core.workspace       = true
 moonframe-packages             = { optional = true, workspace = true }
 moonframe-providers.workspace  = true
@@ -29,6 +38,7 @@ speech-engine                  = { optional = true, workspace = true }
 symphonia                      = { optional = true, workspace = true }
 tempfile.workspace             = true
 thiserror.workspace            = true
+tinyasr                        = { optional = true, path = "third_party/tinyasr", version = "0.1.0" }
 tracing.workspace              = true
 ureq.workspace                 = true
 

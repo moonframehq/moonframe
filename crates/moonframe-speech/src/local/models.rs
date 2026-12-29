@@ -1,11 +1,10 @@
-//! The local engine's model files: fetched once, from Hugging Face, each
-//! pinned to a commit and checked against its size and SHA-256, and resumed
-//! where a download stopped.
+//! A local model's files: fetched once, from Hugging Face, each pinned to a
+//! commit and checked against its size and SHA-256, and resumed where a
+//! download stopped. Each model has its own, fetched and deleted alone.
 
 use {
     crate::Shared,
     sha2::{Digest, Sha256},
-    speech_engine::ModelFile,
     std::{
         fs::{self, File, OpenOptions},
         io::{Read, Write},
@@ -25,8 +24,19 @@ const PIECE_LIMIT: Duration = Duration::from_secs(600);
 /// Failures in a row, with nothing new arriving, before giving up.
 const TRIES: u32 = 5;
 
+/// A file a model needs, downloaded once.
+pub(crate) struct ModelFile {
+    /// Its path below the models' folder, with `/`.
+    pub(crate) path: String,
+    /// Https, pinned to a commit, from a server that answers `Range`.
+    pub(crate) url: String,
+    pub(crate) size: u64,
+    /// Lowercase hex.
+    pub(crate) sha256: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum State {
+pub(crate) enum State {
     Missing,
     Downloading,
     Ready,
@@ -39,26 +49,16 @@ struct Progress {
 }
 
 /// The files in one folder, shared with the thread fetching them.
-pub(super) struct Models {
+pub(crate) struct Models {
     dir: PathBuf,
     files: Vec<ModelFile>,
     progress: Shared<Progress>,
-    /// Set as the provider ends, so a download stops with it.
+    /// Set as the voice provider ends, so a download stops with it.
     stopped: AtomicBool,
 }
 
 impl Models {
-    pub(super) fn new(dir: PathBuf) -> Arc<Self> {
-        let files = speech_engine::MODELS.iter().map(|file| ModelFile {
-            path: file.path,
-            url: file.url,
-            size: file.size,
-            sha256: file.sha256,
-        });
-        Self::of(dir, files.collect())
-    }
-
-    fn of(dir: PathBuf, files: Vec<ModelFile>) -> Arc<Self> {
+    pub(crate) fn new(dir: PathBuf, files: Vec<ModelFile>) -> Arc<Self> {
         let models = Self {
             dir,
             files,
@@ -71,36 +71,45 @@ impl Models {
             ),
             stopped: AtomicBool::new(false),
         };
-        models.count();
-        if models.files.iter().all(|file| models.whole(file)) {
-            crate::lock(&models.progress).state = State::Ready;
-        }
+        models.look();
         Arc::new(models)
     }
 
-    pub(super) fn dir(&self) -> &Path {
-        &self.dir
+    /// Looks at the files again: another app sharing the folder may have
+    /// fetched or deleted them.
+    pub(crate) fn look(&self) {
+        self.count();
+        let whole = self.files.iter().all(|file| self.whole(file));
+        let mut progress = crate::lock(&self.progress);
+        progress.state = match &progress.state {
+            State::Downloading => return,
+            _ if whole => State::Ready,
+            State::Ready => State::Missing,
+            other => other.clone(),
+        };
     }
 
-    pub(super) fn state(&self) -> State {
+    pub(crate) fn state(&self) -> State {
         crate::lock(&self.progress).state.clone()
     }
 
-    pub(super) fn ready(&self) -> bool {
+    pub(crate) fn ready(&self) -> bool {
         self.state() == State::Ready
     }
 
     /// Bytes there, of how many.
-    pub(super) fn amount(&self) -> (u64, u64) {
+    pub(crate) fn amount(&self) -> (u64, u64) {
         let total = self.files.iter().map(|file| file.size).sum();
         (crate::lock(&self.progress).done, total)
     }
 
     /// Fetches what is missing on a thread of its own; nothing to do while
     /// it runs, or once all is there. `changed` runs as it ends.
-    pub(super) fn download(self: &Arc<Self>, changed: impl FnOnce() + Send + 'static) {
+    pub(crate) fn download(self: &Arc<Self>, changed: impl FnOnce() + Send + 'static) {
         {
             let mut progress = crate::lock(&self.progress);
+            // One told to stop that has not yet goes on.
+            self.stopped.store(false, Ordering::Release);
             if matches!(progress.state, State::Downloading | State::Ready) {
                 return;
             }
@@ -112,6 +121,7 @@ impl Models {
             .spawn(move || {
                 let state = match models.fetch_all() {
                     Ok(()) => State::Ready,
+                    Err(_) if models.stopped.load(Ordering::Acquire) => State::Missing,
                     Err(error) => {
                         tracing::warn!(target: "moonframe::speech", "voice models: {error}");
                         State::Failed(error)
@@ -125,19 +135,20 @@ impl Models {
         }
     }
 
-    pub(super) fn stop(&self) {
+    #[cfg(feature = "talk")]
+    pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
 
     /// Deletes every file, whole or not. Only these: the folder may hold
     /// others.
-    pub(super) fn remove(&self) -> Result<(), String> {
+    pub(crate) fn remove(&self) -> Result<(), String> {
         let mut progress = crate::lock(&self.progress);
         if progress.state == State::Downloading {
             return Err("The download is still running".into());
         }
         for file in &self.files {
-            for path in [self.dir.join(file.path), self.part(file)] {
+            for path in [self.dir.join(&file.path), self.part(file)] {
                 match fs::remove_file(&path) {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                         return Err(format!("Could not delete {}: {error}", path.display()));
@@ -154,7 +165,7 @@ impl Models {
     /// Only a checked download gets the file's own name, so a file of its
     /// size is the file.
     fn whole(&self, file: &ModelFile) -> bool {
-        length(&self.dir.join(file.path)) == file.size
+        length(&self.dir.join(&file.path)) == file.size
     }
 
     fn part(&self, file: &ModelFile) -> PathBuf {
@@ -197,7 +208,7 @@ impl Models {
 
     fn fetch(&self, agent: &ureq::Agent, file: &ModelFile) -> Result<(), String> {
         let failed = |error: std::io::Error| format!("Could not keep {}: {error}", file.path);
-        let (path, part) = (self.dir.join(file.path), self.part(file));
+        let (path, part) = (self.dir.join(&file.path), self.part(file));
         if let Some(folder) = path.parent() {
             fs::create_dir_all(folder).map_err(failed)?;
         }
@@ -238,7 +249,7 @@ impl Models {
     ) -> Result<(), String> {
         let to = (from + PIECE).min(file.size) - 1;
         let mut answer = agent
-            .get(file.url)
+            .get(&file.url)
             .header("Range", format!("bytes={from}-{to}"))
             .header("Accept-Encoding", "identity")
             .call()
@@ -362,10 +373,10 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         ModelFile {
-            path: "a/model.bin",
-            url: url.leak(),
+            path: "a/model.bin".into(),
+            url,
             size: body.len() as u64,
-            sha256: sha256.unwrap_or(sum).leak(),
+            sha256: sha256.unwrap_or(sum),
         }
     }
 
@@ -374,7 +385,7 @@ mod tests {
         let body: Vec<u8> = (0..100_000u32).map(|n| (n * 7 % 251) as u8).collect();
         let (url, asked) = serve(body.clone(), 60_000);
         let dir = tempfile::tempdir().unwrap();
-        let models = Models::of(dir.path().into(), vec![file(url, &body, None)]);
+        let models = Models::new(dir.path().into(), vec![file(url, &body, None)]);
         assert_eq!(models.state(), State::Missing);
         models.fetch_all().unwrap();
         assert_eq!(fs::read(dir.path().join("a/model.bin")).unwrap(), body);
@@ -388,7 +399,7 @@ mod tests {
         let (url, _) = serve(body.clone(), usize::MAX);
         let dir = tempfile::tempdir().unwrap();
         let wrong = file(url, &body, Some("0".repeat(64)));
-        let models = Models::of(dir.path().into(), vec![wrong]);
+        let models = Models::new(dir.path().into(), vec![wrong]);
         assert!(models.fetch_all().unwrap_err().contains("damaged"));
         models.count();
         assert_eq!(models.amount().0, 0);
@@ -402,7 +413,7 @@ mod tests {
         for name in ["a/model.bin", "a/mine.txt"] {
             fs::write(dir.path().join(name), &body).unwrap();
         }
-        let models = Models::of(dir.path().into(), vec![file(String::new(), &body, None)]);
+        let models = Models::new(dir.path().into(), vec![file(String::new(), &body, None)]);
         assert!(models.ready());
         models.remove().unwrap();
         assert_eq!(models.state(), State::Missing);

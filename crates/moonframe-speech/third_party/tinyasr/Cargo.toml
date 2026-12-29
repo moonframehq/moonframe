@@ -1,0 +1,18 @@
+[package]
+description = "Speech recognition on this computer (vendored: see UPSTREAM.md)"
+edition     = "2024"
+license     = "Apache-2.0"
+name        = "tinyasr"
+publish     = false
+repository  = "https://github.com/dkaraush/tinyasr"
+version     = "0.1.0"
+
+[features]
+default = ["std"]
+std     = []
+
+[lints.clippy]
+all = "allow"
+
+[lints.rust]
+dead_code = "allow"
