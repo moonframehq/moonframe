@@ -14,7 +14,9 @@
 //!   `{ reply = "voice", interrupted = true }` as the user talks over an
 //!   answer, and `{ reply = "voice", ended = true, error? }` once it is over
 //!   for another reason than `stop`.
-//! - `{ stop = true }`, `{ mute = bool }`, `{ hush = true }` (no more of this
+//! - `{ finish = true }`: the user is done. What they were saying is written
+//!   down and told as `said`, and then the conversation ends.
+//! - `{ stop = true }` (at once, whatever was being said), `{ mute = bool }`, `{ hush = true }` (no more of this
 //!   answer), `{ now = true }` (what I said is done, don't wait).
 //! - `{ say = key, text, done? }`: the answer `key` as it is so far.
 //!
@@ -484,6 +486,9 @@ impl Talk {
             "chosen": self.choices.listen.is_some() && self.choices.speak.is_some(),
             "state": session.map_or("off", Session::state),
             "muted": session.is_some_and(|session| session.muted),
+            "finishing": session.is_some_and(Session::finishing),
+            "silent": session.is_some_and(Session::silent),
+            "missed": session.is_some_and(Session::missed),
             // In a few steps: each is a frame drawn.
             "level": session.map_or(0.0, |session| (session.level() * 8.0).round() / 8.0),
             "sampling": self.sample.as_ref().is_some_and(Mouth::speaking),
@@ -595,6 +600,9 @@ impl Native for Talk {
                 News::Failed(problem) => self.end(host, Some(problem)),
             }
         }
+        if let Some(problem) = self.session.as_ref().and_then(Session::finished) {
+            self.end(host, problem.map(str::to_owned));
+        }
         if self.sample.as_ref().is_some_and(|mouth| !mouth.speaking()) {
             let mouth = self.sample.take();
             self.error = mouth
@@ -657,6 +665,8 @@ impl Native for Talk {
                     session.send_now();
                 } else if let Some(muted) = flag("mute") {
                     session.muted = muted;
+                } else if on("finish") {
+                    session.finish();
                 } else if on("stop") {
                     self.session = None;
                     self.error = None;

@@ -29,6 +29,11 @@ use {
 /// microphone never waits on a chat that went away.
 const STALLED: Duration = Duration::from_secs(4);
 
+/// How long the microphone may take to hand over what was being said.
+const HANDING_OVER: Duration = Duration::from_secs(1);
+const NO_SOUND: &str = "The microphone gave no sound. Allow it in your system's privacy settings, and check which one is picked.";
+const NO_WORDS: &str = "No words were heard in what you said. Try again, closer to the microphone.";
+
 /// Something that listens until dropped: the microphone, or a test's.
 pub(super) trait Ear: Send {
     fn send_now(&self);
@@ -87,6 +92,13 @@ pub(super) struct Session {
     /// The microphone is to be opened again, once nobody is talking.
     stale: bool,
     level: f32,
+    /// The user is done: what they said is written down, and that is all.
+    finishing: Option<Instant>,
+    /// The microphone gave no sound yet, not even a room's.
+    silent: bool,
+    sound: bool,
+    /// The last thing said had no words in it.
+    missed: bool,
     waiting: VecDeque<Wav>,
     writing: Option<Writing>,
     reading: Option<Reading>,
@@ -119,6 +131,10 @@ impl Session {
             hearing: false,
             stale: false,
             level: 0.0,
+            finishing: None,
+            silent: false,
+            sound: false,
+            missed: false,
             waiting: VecDeque::new(),
             writing: None,
             reading: None,
@@ -127,6 +143,9 @@ impl Session {
 
     /// The answer `key` as it is so far. Each is read once.
     pub(super) fn say(&mut self, key: &str, text: &str, done: bool) {
+        if self.finishing() {
+            return;
+        }
         if self.reading.as_ref().is_none_or(|now| now.key != key) {
             self.reading = Some(Reading {
                 key: key.to_owned(),
@@ -174,8 +193,45 @@ impl Session {
         }
     }
 
+    /// Closes the microphone once what is being said now is in, for the
+    /// conversation to end when it is written down.
+    pub(super) fn finish(&mut self) {
+        self.hush();
+        self.missed = false;
+        self.finishing.get_or_insert_with(Instant::now);
+        self.send_now();
+    }
+
+    pub(super) fn finishing(&self) -> bool {
+        self.finishing.is_some()
+    }
+
+    /// Once all there was to write down is, why nothing came of it, if
+    /// something should have.
+    pub(super) fn finished(&self) -> Option<Option<&'static str>> {
+        let done = self.finishing()
+            && self.ear.is_none()
+            && self.writing.is_none()
+            && self.waiting.is_empty();
+        done.then_some(match (self.silent, self.missed) {
+            (true, _) => Some(NO_SOUND),
+            (_, true) => Some(NO_WORDS),
+            _ => None,
+        })
+    }
+
+    pub(super) fn silent(&self) -> bool {
+        self.silent
+    }
+
+    pub(super) fn missed(&self) -> bool {
+        self.missed
+    }
+
     pub(super) fn state(&self) -> &'static str {
-        if crate::lock(&self.loaded).is_none() {
+        if self.finishing() {
+            "transcribing"
+        } else if crate::lock(&self.loaded).is_none() {
             "starting"
         } else if self.speaking() {
             "speaking"
@@ -210,6 +266,17 @@ impl Session {
         self.write_down(&mut news);
         let ready = matches!(*crate::lock(&self.loaded), Some(Ok(())));
         let aloud = sampling || self.speaking();
+        if let Some(since) = self.finishing
+            && (!self.hearing || since.elapsed() >= HANDING_OVER)
+        {
+            self.ear = None;
+            self.hearing = false;
+            return news;
+        }
+        if self.finishing() {
+            self.send_now();
+            return news;
+        }
         let wanted = ready && !self.muted && (choices.interrupt || !aloud);
         if self.stale && !self.hearing {
             self.ear = None;
@@ -256,8 +323,16 @@ impl Session {
             }
             match heard {
                 Heard::Level(level) => self.level = level,
+                Heard::Silent(silent) => {
+                    // A later opening's silence is a gate's, not a refusal.
+                    self.silent = silent && !self.sound;
+                    self.sound |= !silent;
+                },
                 Heard::Speaking => {
                     self.hearing = true;
+                    self.sound = true;
+                    self.silent = false;
+                    self.missed = false;
                     if choices.interrupt && self.speaking() {
                         self.hush();
                         news.push(News::Interrupted);
@@ -283,8 +358,11 @@ impl Session {
             };
             self.writing = None;
             match result {
-                Ok(text) if meaningful(&text) => news.push(News::Said(text)),
-                Ok(_) => {},
+                Ok(text) if meaningful(&text) => {
+                    self.missed = false;
+                    news.push(News::Said(text));
+                },
+                Ok(_) => self.missed = true,
                 Err(problem) => news.push(News::Failed(problem)),
             }
         }

@@ -137,56 +137,31 @@ pub(super) fn transcribe(
         return Err("Cancelled".into());
     }
     let recognizer = recognizer(language).ok_or("Apple dictation doesn't support this language")?;
-    let url = NSURL::from_file_path(file).ok_or("The take has no usable path")?;
-    let (finished, result) = mpsc::channel::<Result<String, String>>();
-    let handler = RcBlock::new(
-        move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
-            // SAFETY: the framework passes valid objects or null, for the
-            // length of this call.
-            let (result, error) = unsafe { (result.as_ref(), error.as_ref()) };
-            if let Some(error) = error {
-                let _ = finished.send(Err(error.localizedDescription().to_string()));
-            } else if let Some(result) = result {
-                // SAFETY: plain getters on a live result.
-                if unsafe { result.isFinal() } {
-                    let text = unsafe { result.bestTranscription().formattedString() };
-                    let _ = finished.send(Ok(text.to_string()));
-                }
-            }
-        },
-    );
     // SAFETY: results go to a queue of their own, as the app's main thread
-    // is GPUI's; the block and request are retained by the task.
-    let task = unsafe {
-        recognizer.setQueue(&NSOperationQueue::new());
-        let request = SFSpeechURLRecognitionRequest::initWithURL(
-            SFSpeechURLRecognitionRequest::alloc(),
-            &url,
-        );
-        request.setRequiresOnDeviceRecognition(true);
-        request.setShouldReportPartialResults(false);
-        recognizer.recognitionTaskWithRequest_resultHandler(&request, &handler)
+    // is GPUI's.
+    unsafe { recognizer.setQueue(&NSOperationQueue::new()) };
+    let pieces = recognize(&recognizer, file, cancel)?;
+    let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.trim()).collect();
+    Ok(texts.join(" ").trim().to_owned())
+}
+
+/// One final result: its words, and the text they make.
+struct Piece {
+    text: String,
+    words: Vec<Word>,
+}
+
+/// Adds `next` to the results before it. What was said comes back as several
+/// when it had pauses; one that starts again from the top holds the others.
+fn add(pieces: &mut Vec<Piece>, next: Piece) {
+    let Some(first) = next.words.first() else {
+        return;
     };
-    let started = Instant::now();
-    loop {
-        match result.recv_timeout(POLL) {
-            Ok(result) => return result,
-            Err(RecvTimeoutError::Timeout) if cancel.is_set() => {
-                // SAFETY: cancelling a task we hold.
-                unsafe { task.cancel() };
-                return Err("Cancelled".into());
-            },
-            Err(RecvTimeoutError::Timeout) if started.elapsed() >= TIMEOUT => {
-                // SAFETY: as above.
-                unsafe { task.cancel() };
-                return Err("Apple dictation took too long".into());
-            },
-            Err(RecvTimeoutError::Timeout) => {},
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err("Apple dictation stopped without an answer".into());
-            },
-        }
+    let last = pieces.last().and_then(|piece| piece.words.last());
+    if last.is_some_and(|last| first.start < last.start) {
+        pieces.clear();
     }
+    pieces.push(next);
 }
 
 /// A media file's words: its audio at `file` recognized a piece at a time,
@@ -225,6 +200,7 @@ pub(super) fn words(
         words.extend(
             recognize(&recognizer, &path, request.cancel)?
                 .into_iter()
+                .flat_map(|piece| piece.words)
                 .map(|mut word| {
                     word.start += offset;
                     word.end += offset;
@@ -236,14 +212,14 @@ pub(super) fn words(
     Ok(words)
 }
 
-/// The words of one piece, in seconds of it.
+/// What was said in `file`, its times in seconds of it; nothing for silence.
 fn recognize(
     recognizer: &SFSpeechRecognizer,
     file: &Path,
     cancel: &Cancel,
-) -> Result<Vec<Word>, String> {
+) -> Result<Vec<Piece>, String> {
     let url = NSURL::from_file_path(file).ok_or("The audio has no usable path")?;
-    let (found, heard) = mpsc::channel::<Result<Vec<Word>, String>>();
+    let (found, heard) = mpsc::channel::<Result<Option<Piece>, String>>();
     let handler = RcBlock::new(
         move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
             // SAFETY: the framework passes valid objects or null, for the
@@ -251,7 +227,7 @@ fn recognize(
             let (result, error) = unsafe { (result.as_ref(), error.as_ref()) };
             if let Some(error) = error {
                 let _ = found.send(if error.code() == NO_SPEECH {
-                    Ok(Vec::new())
+                    Ok(None)
                 } else {
                     Err(error.localizedDescription().to_string())
                 });
@@ -259,11 +235,12 @@ fn recognize(
                 // SAFETY: a plain getter on a live result.
                 && unsafe { result.isFinal() }
             {
-                let _ = found.send(Ok(segments(result)));
+                let _ = found.send(Ok(Some(piece(result))));
             }
         },
     );
-    // SAFETY: as in `transcribe`; the queue was set by `words`.
+    // SAFETY: the block and request are retained by the task; the queue was
+    // set by the caller.
     let task = unsafe {
         let request = SFSpeechURLRecognitionRequest::initWithURL(
             SFSpeechURLRecognitionRequest::alloc(),
@@ -275,15 +252,12 @@ fn recognize(
         recognizer.recognitionTaskWithRequest_resultHandler(&request, &handler)
     };
     let started = Instant::now();
-    let mut words: Vec<Word> = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::new();
     loop {
         match heard.recv_timeout(POLL) {
-            // A long piece may come back as several final results; one that
-            // starts again from the top holds the ones before it.
-            Ok(Ok(more)) => match (words.last(), more.first()) {
-                (Some(last), Some(first)) if first.start < last.start => words = more,
-                _ => words.extend(more),
-            },
+            Ok(Ok(Some(next))) => add(&mut pieces, next),
+            // No more speech: an error is a task's last word.
+            Ok(Ok(None)) => return Ok(pieces),
             Ok(Err(error)) => {
                 // SAFETY: cancelling a task we hold.
                 unsafe { task.cancel() };
@@ -304,14 +278,23 @@ fn recognize(
                 if unsafe { task.state() } == SFSpeechRecognitionTaskState::Completed =>
             {
                 // What it said as it completed may still be on its way.
-                while let Ok(Ok(more)) = heard.recv_timeout(POLL) {
-                    words.extend(more);
+                while let Ok(Ok(next)) = heard.recv_timeout(POLL) {
+                    next.into_iter().for_each(|next| add(&mut pieces, next));
                 }
-                return Ok(words);
+                return Ok(pieces);
             },
             Err(RecvTimeoutError::Timeout) => {},
-            Err(RecvTimeoutError::Disconnected) => return Ok(words),
+            Err(RecvTimeoutError::Disconnected) => return Ok(pieces),
         }
+    }
+}
+
+fn piece(result: &SFSpeechRecognitionResult) -> Piece {
+    // SAFETY: plain getters on a live result.
+    let text = unsafe { result.bestTranscription().formattedString() };
+    Piece {
+        text: text.to_string(),
+        words: segments(result),
     }
 }
 
@@ -352,5 +335,36 @@ fn segments(result: &SFSpeechRecognitionResult) -> Vec<Word> {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Piece, Word, add};
+
+    fn piece(text: &str, start: f64) -> Piece {
+        let word = Word {
+            text: text.to_owned(),
+            start,
+            ..Word::default()
+        };
+        Piece {
+            text: text.to_owned(),
+            words: vec![word],
+        }
+    }
+
+    #[test]
+    fn every_part_of_what_was_said_is_kept_once() {
+        let mut pieces = Vec::new();
+        add(&mut pieces, piece("Look at the disk.", 0.0));
+        add(&mut pieces, piece("Then clean it.", 4.0));
+        let texts = |pieces: &[Piece]| -> Vec<String> {
+            pieces.iter().map(|piece| piece.text.clone()).collect()
+        };
+        assert_eq!(texts(&pieces), ["Look at the disk.", "Then clean it."]);
+        // One that holds them all takes their place.
+        add(&mut pieces, piece("Look at the disk. Then clean it.", 0.0));
+        assert_eq!(texts(&pieces), ["Look at the disk. Then clean it."]);
     }
 }

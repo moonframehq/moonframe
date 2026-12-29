@@ -23,7 +23,7 @@ use {
             mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
         },
         thread::{self, ThreadId},
-        time::Duration,
+        time::{Duration, Instant},
     },
 };
 
@@ -34,11 +34,18 @@ const LEVEL_EVERY: usize = 2;
 /// How long the worker waits for samples before looking at its controls.
 const WAIT: Duration = Duration::from_millis(50);
 
+/// How long a microphone may give exact zeros before it is said to.
+pub const SILENCE: Duration = Duration::from_secs(3);
+
 /// What the listener heard.
 #[derive(Debug)]
 pub enum Heard {
     /// The input level, from 0 (silence) to 1, about 25 times a second.
     Level(f32),
+    /// Whether nothing at all came for [`SILENCE`] since it opened, then
+    /// that something did. A microphone the system refused, or one switched
+    /// off, gives exact zeros and no error.
+    Silent(bool),
     /// Speech started: an utterance is under way.
     Speaking,
     /// A pause, or [`Listener::send_now`], after speech: what was said, at
@@ -247,6 +254,39 @@ where
         .collect()
 }
 
+/// Watches for the first sound of a microphone just opened.
+struct Silence {
+    since: Instant,
+    sound: bool,
+    told: bool,
+}
+
+impl Silence {
+    fn new(since: Instant) -> Self {
+        Self {
+            since,
+            sound: false,
+            told: false,
+        }
+    }
+
+    /// What to report, once these samples came at `now`.
+    fn hears(&mut self, samples: &[f32], now: Instant) -> Option<bool> {
+        if self.sound {
+            return None;
+        }
+        if samples.iter().any(|sample| *sample != 0.0) {
+            self.sound = true;
+            return self.told.then_some(false);
+        }
+        if self.told || now.duration_since(self.since) < SILENCE {
+            return None;
+        }
+        self.told = true;
+        Some(true)
+    }
+}
+
 fn run(
     control: &Control,
     input: &Receiver<Vec<f32>>,
@@ -259,6 +299,7 @@ fn run(
     let mut pending: Vec<f32> = Vec::new();
     let mut frames = 0usize;
     let mut level = 0f32;
+    let mut silence = Silence::new(Instant::now());
     let send = |samples: Vec<f32>| report(Heard::Utterance(Wav::from_f32(RATE, &samples)));
     while !control.gate.closed() {
         let failed = failure
@@ -277,9 +318,12 @@ fn run(
         }
         let samples = match input.recv_timeout(WAIT) {
             Ok(samples) => samples,
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => Vec::new(),
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         };
+        if let Some(silent) = silence.hears(&samples, Instant::now()) {
+            report(Heard::Silent(silent));
+        }
         resampler.push(&samples, &mut pending);
         let whole = pending.len() / FRAME * FRAME;
         for frame in pending[..whole].as_chunks::<FRAME>().0 {
@@ -305,7 +349,7 @@ fn run(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{ErrorKind, Gate, passing},
+        super::{ErrorKind, Gate, SILENCE, Silence, passing},
         std::{
             sync::{
                 Arc,
@@ -313,7 +357,7 @@ mod tests {
                 mpsc,
             },
             thread,
-            time::Duration,
+            time::{Duration, Instant},
         },
     };
 
@@ -329,6 +373,25 @@ mod tests {
         for kind in [ErrorKind::DeviceNotAvailable, ErrorKind::StreamInvalidated] {
             assert!(!passing(kind), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_microphone_that_gives_nothing_is_told_once_and_taken_back() {
+        let start = Instant::now();
+        let mut refused = Silence::new(start);
+        assert_eq!(refused.hears(&[0.0; 480], start), None);
+        assert_eq!(refused.hears(&[], start + SILENCE), Some(true));
+        assert_eq!(refused.hears(&[0.0; 480], start + SILENCE * 2), None);
+        // The user allowed it meanwhile.
+        assert_eq!(
+            refused.hears(&[0.0, 1e-6], start + SILENCE * 3),
+            Some(false)
+        );
+        // A gate that closes between words is no refusal.
+        assert_eq!(refused.hears(&[0.0; 480], start + SILENCE * 9), None);
+        let mut quiet = Silence::new(start);
+        assert_eq!(quiet.hears(&[1e-6], start), None);
+        assert_eq!(quiet.hears(&[0.0], start + SILENCE), None);
     }
 
     #[test]

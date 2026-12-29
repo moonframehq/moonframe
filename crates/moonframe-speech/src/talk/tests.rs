@@ -318,6 +318,81 @@ fn muting_and_stopping_close_the_microphone() {
 }
 
 #[test]
+fn finishing_keeps_what_was_being_said() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.hear(Heard::Speaking);
+    rig.until("hearing", |rig| rig.state["state"] == "hearing");
+    rig.tell(CHAT, json!({ "finish": true }));
+    assert_eq!(rig.state["finishing"], true);
+    assert_eq!(rig.state["state"], "transcribing");
+    rig.talk.tick(&rig.host);
+    assert!(rig.open(), "it still hands over what it heard");
+    rig.tell(CHAT, json!({ "say": "a1", "text": "Late.", "done": true }));
+    assert!(
+        crate::lock(&rig.read).is_empty(),
+        "the user is done listening"
+    );
+    rig.say_aloud("Look at the disk");
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert_eq!(rig.said(), ["Look at the disk"]);
+    let last = rig.told.last().unwrap();
+    assert_eq!(
+        (&last["ended"], &last["error"]),
+        (&json!(true), &Value::Null)
+    );
+    assert!(!rig.open());
+}
+
+#[test]
+fn finishing_ends_at_once_with_nothing_said_and_never_waits_for_a_stuck_microphone() {
+    let mut rig = Rig::new();
+    rig.begin();
+    // An earlier cough is no reason to complain at the end.
+    rig.say_aloud("Um.");
+    rig.until("missed", |rig| rig.state["missed"] == true);
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert_eq!(rig.told.last().unwrap()["error"], Value::Null);
+
+    rig.begin();
+    rig.hear(Heard::Speaking);
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert!(rig.said().is_empty());
+}
+
+#[test]
+fn nothing_heard_is_never_silent() {
+    let mut rig = Rig::new();
+    rig.begin();
+    rig.hear(Heard::Silent(true));
+    rig.until("silent", |rig| rig.state["silent"] == true);
+    rig.hear(Heard::Silent(false));
+    rig.until("sound", |rig| rig.state["silent"] == false);
+    rig.say_aloud("Um.");
+    rig.until("missed", |rig| rig.state["missed"] == true);
+    rig.hear(Heard::Speaking);
+    rig.until("heard again", |rig| rig.state["missed"] == false);
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.say_aloud("[BLANK_AUDIO]");
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    let why = |rig: &Rig| {
+        rig.told.last().unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(why(&rig).contains("No words"));
+
+    rig.begin();
+    rig.hear(Heard::Silent(true));
+    rig.tell(CHAT, json!({ "finish": true }));
+    rig.until("ended", |rig| rig.state["state"] == "off");
+    assert!(why(&rig).contains("no sound"));
+}
+
+#[test]
 fn a_speaker_that_stops_is_not_waited_for() {
     let mut rig = Rig::new();
     rig.begin();

@@ -1,7 +1,7 @@
 -- The mic beside Send in a chat's message box, with the Voice plugin on: a tap
 -- and the user talks with the agent. What they say is sent as a message, and
 -- the answer is read to them. While it is on, the mic is lit in a color that
--- shows who talks, and a tap ends it. The first tap asks what hears and reads:
+-- shows who talks, and a tap ends it, sending what was being said. The first tap asks what hears and reads:
 -- open models on this computer, once downloaded, or the Mac's own; Settings has
 -- the services.
 --
@@ -41,11 +41,15 @@ local STOPS = { ["stop"] = true, ["stop it"] = true, ["be quiet"] = true, ["quie
 local LOOKS: { [string]: { look: string, tip: string } } = {
 	starting = { look = "starting", tip = "Getting ready…" },
 	listening = { look = "listening", tip = "Listening. Click to end" },
-	hearing = { look = "hearing", tip = "Hearing you. Click to end" },
-	transcribing = { look = "working", tip = "Writing down what you said. Click to end" },
+	hearing = { look = "hearing", tip = "Hearing you. Click to send it and end" },
+	transcribing = { look = "working", tip = "Writing down what you said" },
 	speaking = { look = "speaking", tip = "Answering. Click to stop this answer" },
 	muted = { look = "muted", tip = "Muted. Click to end" },
 }
+
+-- The microphone gives nothing, not even a room's noise.
+local SILENT = { look = "muted", tip = "No sound from the microphone: allow it in your system's privacy settings. Click to end" }
+local FINISHING = { look = "working", tip = "Writing down what you said. Click to drop it" }
 
 local function tell(msg: any): any
 	return { to = PROVIDER, msg = msg }
@@ -133,7 +137,13 @@ local function panel(voice: any, state: State, mac: boolean): any
 end
 
 local function lit(voice: any): any
-	local look = (LOOKS[voice.state] or LOOKS.listening).look
+	local now = LOOKS[voice.state] or LOOKS.listening
+	if voice.finishing then
+		now = FINISHING
+	elseif voice.silent and voice.state == "listening" then
+		now = SILENT
+	end
+	local look = now.look
 	-- The light behind the mic swells with whoever talks.
 	local side = 20 + math.floor(6 * math.clamp(voice.level or 0, 0, 1))
 	return ui.row {
@@ -142,8 +152,8 @@ local function lit(voice: any): any
 		shrink = false,
 		align = "center",
 		justify = "center",
-		msg = if voice.state == "speaking" then "hush" else "end",
-		tooltip = (LOOKS[voice.state] or LOOKS.listening).tip,
+		msg = if voice.finishing then "end" elseif voice.state == "speaking" then "hush" else "finish",
+		tooltip = now.tip,
 		ui.row {
 			class = "voice-mic",
 			state = look,
@@ -223,6 +233,8 @@ return component {
 			return state, { tell { use = { listen = "local", speak = "local" } }, begin(state) }
 		elseif msg == "use-mac" then
 			return state, { tell { use = { listen = "apple", speak = "system" } }, begin(state) }
+		elseif msg == "finish" then
+			return state, { tell { finish = true } }
 		elseif msg == "end" then
 			return state, { tell { stop = true } }
 		elseif msg == "hush" then

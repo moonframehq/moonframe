@@ -166,6 +166,45 @@ fn what_is_said_is_sent_and_what_is_typed_stays() {
 }
 
 #[test]
+fn a_tap_that_ends_it_keeps_what_was_said_and_shows_what_went_wrong() {
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    let mut now = json(&voice());
+    now["owner"] = MIC.into();
+    let shown = |ws: &mut Workspace, state: &str, flag: &str| {
+        let mut now = now.clone();
+        now["state"] = state.into();
+        now[flag] = true.into();
+        ws.set_host("voice", data(&now));
+        fine(ws);
+        let mic = format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
+        let chat = format!("{:?}", ws.slot(TALK).unwrap().view().unwrap());
+        (mic, chat)
+    };
+    let tap = |msg: &str| format!("{:?}", Data::from(msg));
+    let (mic, _) = shown(&mut ws, "hearing", "looked");
+    assert!(mic.contains(&tap("finish")), "{mic}");
+    // Another tap drops it.
+    let (mic, chat) = shown(&mut ws, "transcribing", "finishing");
+    assert!(
+        mic.contains(&tap("end")) && !mic.contains(&tap("finish")),
+        "{mic}"
+    );
+    assert!(chat.contains("Writing down what you said"));
+    let (mic, chat) = shown(&mut ws, "listening", "silent");
+    assert!(mic.contains("mic-off"), "{mic}");
+    assert!(chat.contains("No sound from the microphone"));
+    let (_, chat) = shown(&mut ws, "listening", "missed");
+    assert!(chat.contains("No words in that"));
+    ws.take_outbox();
+    ws.send(MIC, MIC, "finish".into());
+    assert_eq!(sent(&mut ws), [(
+        "voice".into(),
+        serde_json::json!({ "finish": true })
+    )]);
+}
+
+#[test]
 fn stop_said_alone_is_no_message() {
     let (_dir, mut ws) = talking();
     on(&mut ws);

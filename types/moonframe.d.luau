@@ -4653,6 +4653,12 @@ export type Voice = {
 	chosen: boolean,
 	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
 	muted: boolean,
+	-- The user is done, and what they said last is being written down.
+	finishing: boolean,
+	-- The microphone gave no sound at all: refused, or switched off.
+	silent: boolean,
+	-- What was said last had no words in it.
+	missed: boolean,
 	-- How loud whoever talks is, from 0 to 1, in eighths.
 	level: number,
 	-- The mod talking, while it is on.
