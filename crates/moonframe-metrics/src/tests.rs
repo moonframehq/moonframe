@@ -189,8 +189,8 @@ fn memory_keeps_its_peak_and_shades_what_nobody_looked_at() {
     }
     let looked = slots.iter().position(|title| title == "12:30").unwrap();
     assert_eq!(memory["points"]["agents"][looked], 900);
-    assert_eq!(slots[looked - 1], "12:15, not recorded yet");
-    assert_eq!(slots[looked + 1], "12:45, not running");
+    assert_eq!(slots[looked - 1], "12:00, not recorded yet");
+    assert_eq!(slots[looked + 1], "13:00, not running");
     assert_eq!(
         memory["bands"],
         json!([{ "from": 1, "to": looked }, { "from": looked + 2, "to": slots.len() - 1 }])

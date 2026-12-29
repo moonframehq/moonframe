@@ -202,13 +202,14 @@ fn row(agent: Agent, reply: &Reply) -> Row {
 
 /// The memory over `span`, one point for each part of it: the look that found
 /// the most. A part with none is shaded: the app was closed or the computer slept, or
-/// it is from before the plugin was turned on.
+/// it is from before the plugin was turned on. The page draws two elements for
+/// each point, so there are few: `metrics_frame_bench` times them.
 fn memory(store: &Store, span: &Span, clock: Clock) -> Result<Value, store::Error> {
     let (since, until) = (span.since().0, span.until().0);
     let step = match span.range() {
-        Range::Day => 15 * MINUTE,
-        Range::Week => 2 * HOUR,
-        Range::Month | Range::Quarter => 8 * HOUR,
+        Range::Day => 30 * MINUTE,
+        Range::Week => 4 * HOUR,
+        Range::Month | Range::Quarter => 12 * HOUR,
     };
     let count = usize::try_from((until - since) / step + 1).unwrap_or(1);
     let mut slots: Vec<Option<Memory>> = vec![None; count];

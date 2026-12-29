@@ -200,3 +200,62 @@ fn logs_are_found_where_the_user_had_the_agent_keep_them() {
     logs.read(&[chat("claude", 0)], 0);
     assert_eq!(logs.iter().flat_map(Log::replies).count(), 1);
 }
+
+/// Sixty sessions of 2,000 replies, each beside a tool's answer of 4 KB, as
+/// most of a real log is.
+#[test]
+#[ignore = "a timing, run by hand: cargo test --release -p moonframe-metrics reading_logs -- --ignored --nocapture"]
+fn reading_logs() {
+    let root = tempfile::tempdir().unwrap();
+    let answer = format!(
+        r#"{{"type":"user","timestamp":"2026-12-01T10:00:04Z","message":{{"content":[{{"type":"tool_result","content":"{}"}}]}}}}"#,
+        "x".repeat(4096)
+    );
+    let session = |index: usize| format!("{index:08}-0000-4000-8000-000000000001");
+    let path = |index: usize| format!("claude/-tmp/{}.jsonl", session(index));
+    let chats: Vec<Chat> = (0..60)
+        .map(|index| Chat {
+            session: session(index),
+            ..chat("claude", 0)
+        })
+        .collect();
+    for index in 0..chats.len() {
+        let mut lines = vec![user("2026-12-01T10:00:00Z", "Go")];
+        for at in 0..2000 {
+            let id = format!("{index}-{at}");
+            lines.push(reply("2026-12-01T10:00:02Z", &id, "tool_use"));
+            lines.push(answer.clone());
+        }
+        write(&root, &path(index), &[&lines.join("\n")]);
+    }
+    let size: u64 = (0..chats.len())
+        .map(|index| fs::metadata(root.path().join(path(index))).unwrap().len())
+        .sum();
+    let time = |logs: &mut Logs| {
+        let start = std::time::Instant::now();
+        logs.read(&chats, 0);
+        start.elapsed()
+    };
+    let median = |mut times: Vec<std::time::Duration>| {
+        times.sort();
+        times[times.len() / 2]
+    };
+    let first = median((0..5).map(|_| time(&mut logs(&root))).collect());
+    let mut open = logs(&root);
+    time(&mut open);
+    assert_eq!(open.iter().flat_map(Log::replies).count(), 120_000);
+    let again = median((0..21).map(|_| time(&mut open)).collect());
+    let more = median(
+        (0..21)
+            .map(|at| {
+                let line = reply("2026-12-01T10:00:09Z", &format!("more-{at}"), "end_turn");
+                write(&root, &path(0), &[&line]);
+                time(&mut open)
+            })
+            .collect(),
+    );
+    println!(
+        "{} MB of logs: first {first:.2?}, unchanged {again:.2?}, one line more {more:.2?}",
+        size / 1_000_000
+    );
+}
