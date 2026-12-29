@@ -56,7 +56,8 @@ def main():
                                 "--no-deps", capture=True))
     manifests = {package["name"]: package["features"] for package in metadata["packages"]}
     library, starter = manifests["moonframe"], manifests["moonframe-app"]
-    features = set(library) - {"default"}
+    # `launcher` makes the whole app one, which the starter is not.
+    features = set(library) - {"default", "launcher"}
     # `gpui` and `rune` choose the renderer; `moonframe` is `gpui`'s dependency.
     starter_only = {"gpui", "moonframe", "pattern-capture", "patterns", "rune"}
     assert features == set(starter) - {"default"} - starter_only, "starter must forward every capability"

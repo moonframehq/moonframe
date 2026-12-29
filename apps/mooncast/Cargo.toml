@@ -1,0 +1,47 @@
+[package]
+description            = "Mooncast: a launcher for apps, the clipboard and a small agent, open to plugins"
+edition.workspace      = true
+license.workspace      = true
+name                   = "mooncast"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version                = "0.1.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+# A launcher runs all day behind everything else, so it leaves out what it
+# never shows: terminals, browsers, forges, chats. It keeps what lets its
+# users change it: Developer Mode (`studio`), Make it yours (`acp`) and the
+# Wasm providers plugins bring, with the capabilities those may ask for.
+moonframe                       = { default-features = false, features = ["acp", "http", "launcher", "markdown", "storage", "studio", "wasm"], path = "../../crates/moonframe" }
+notify.workspace                = true
+rusqlite.workspace              = true
+serde_json.workspace            = true
+tracing.workspace               = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace  = true
+objc2-app-kit    = { features = ["NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSRunningApplication", "NSWorkspace"], workspace = true }
+objc2-foundation = { features = ["NSArray", "NSData", "NSDictionary", "NSFileManager", "NSGeometry", "NSString", "NSURL"], workspace = true }
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# Putting text on the clipboard: on X11 whoever copied has to stay and hand
+# it over.
+arboard = { default-features = false, version = "3.7" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Icon themes hold SVGs, some around a picture, which views show as PNGs.
+resvg = { default-features = false, features = ["raster-images"], version = "0.49" }
+# Hearing what is copied.
+x11rb = { features = ["xfixes"], workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+png     = "0.18"
+windows = { features = ["Win32_Graphics_Gdi", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"], workspace = true }
