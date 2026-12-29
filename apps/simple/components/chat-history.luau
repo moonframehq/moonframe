@@ -23,7 +23,6 @@ local history_rail = use "history-rail"
 local history_row = use "history-row"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
-local learn_offer = use "learn-offer"
 local saved_uis = use "saved-uis"
 local picks: any = history_picks { data = true }
 local lines: any = history_lines { data = true }
@@ -837,6 +836,7 @@ return component<<Props>> {
 		for _, kind in (app and app.kinds) or {} do
 			windows[kind.kind] = kind
 		end
+		local bundled = app and app.bundled_components
 		local rail = history_rail {
 			place = if found then nil else place,
 			unread = history.unread,
@@ -967,7 +967,13 @@ return component<<Props>> {
 					ui.spacer(),
 					ui.text { if state.picking then "↑↓ to move, ↩ to tick" else "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
 				},
-				not found and place == "recent" and learn_offer { apps = app and app.past and app.past.apps, elsewhere = app and app.past and app.past.elsewhere, memories = app and app.memories, learning = state.learning, unoffered = state.unoffered },
+				not found and place == "recent" and bundled and bundled["learn-offer"] and (use "learn-offer") {
+					apps = app.past and app.past.apps,
+					elsewhere = app.past and app.past.elsewhere,
+					memories = app.memories,
+					learning = state.learning,
+					unoffered = state.unoffered,
+				},
 				body,
 				state.picking and history_picked { count = #picked.order, some = found and hits ~= nil and hits.more, busy = state.all },
 			},

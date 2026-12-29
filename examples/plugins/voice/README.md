@@ -3,12 +3,19 @@
 Talk with a chat in [Simple](../../../apps/simple), and hear its agent answer.
 Turn it on in **Settings… → Plugins**: each message box gets a mic beside Send.
 
-- Click the mic and talk. A pause ends what you say, which is sent as a message,
+- **Hold the mic to speak, then release to send one text message.** Pause as
+  often as you like. The answer stays in text and your typed draft stays put.
+  Dictation works even if the selected speaking voice is unavailable. Losing
+  the press, for example by switching windows, discards the recording.
+- **Click for hands-free conversation.** A pause ends what you say, which is sent as a message,
   and the answer is read to you sentence by sentence while it is still written.
   The mic lights up meanwhile: blue as it listens, red as it hears you, amber as
   it writes down what you said, violet as it answers.
-- Click the mic again to end, or while it answers to stop that answer. "Stop" or
+- Click the mic again to end: what you were saying is still written down and
+  sent. While it answers, a click stops that answer. "Stop" or
   "never mind", said alone, stops the agent too. You can type all the while.
+- If the mic is crossed out, it gives no sound at all: allow Simple under
+  **System Settings → Privacy & Security → Microphone**, or pick another input.
 - The microphone is off while an answer is read, as it would hear itself. With
   headphones, turn on **Talk over an answer** in Voice's gear in **Settings… → Plugins**.
 - It is on for the chat you see only: show another and it ends.
@@ -66,8 +73,8 @@ read to the two lists. It works with:
 
 Add a server again to have it looked at again, as after it got a new model.
 
-It has two parts: `mods/voice-settings`, the page in Settings, and
-`providers/voice`, which starts the Rust provider built into Moonframe
-(`crates/moonframe-speech`, the `voice` feature). The mic is Simple's own
-(`apps/simple/components/voice-mode.luau`): no plugin can send a message in a
-chat that is there.
+The plugin provides the Settings page in `mods/voice-settings` and the native
+provider in `providers/voice` (`crates/moonframe-speech`, the `voice` feature).
+Simple requires the `voice-chat` components directly because the mic sends
+messages as the shell. It mounts them only while Voice is on and the
+provider is available.

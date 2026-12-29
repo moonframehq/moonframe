@@ -100,6 +100,7 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("popover", "side") => Tokens(token_set!(Side)),
         ("revision_timeline", "side") => Tokens(token_set!(TimelineSide)),
         ("revision_timeline", "labels") => Tokens(token_set!(TimelineLabels)),
+        ("revision_timeline", "card_width") => number(48.0, 640.0),
         ("revision_timeline", "emphasis") => Tokens(token_set!(TimelineEmphasis)),
         ("revision_timeline", "inset") => number(0.0, 1000.0),
         ("revision_timeline", "selected") => String,

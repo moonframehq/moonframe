@@ -1,5 +1,6 @@
 //! What a frame costs with a revision timeline's preview card open: no card,
-//! three lines of a long summary, and twelve. Run in release:
+//! three lines of a long summary, and twelve with both inline and floating cards.
+//! Run in release:
 //!
 //!   cargo test --release -p moonframe --lib e2e::revision_timeline_bench -- --ignored --nocapture
 
@@ -36,9 +37,18 @@ fn frames_of_a_timeline_with_its_card_open(cx: &mut TestAppContext) {
             "12 lines",
             r#"labels = "active", preview = true, summary_lines = 12"#,
         ),
+        (
+            "12 lines floating",
+            r#"labels = "active", preview = true, summary_lines = 12, card_width = 320"#,
+        ),
     ] {
         let mut window = open(cx, &rail(card));
         window.settle();
+        // A rejected property would time an error screen instead of the ruler.
+        window.app.read_with(window.cx, |app, _| {
+            let problems = app.workspace.problems();
+            assert!(problems.is_empty(), "{name}: {problems:?}");
+        });
         println!("timeline, {name}: {}", frames(window.cx));
     }
 }

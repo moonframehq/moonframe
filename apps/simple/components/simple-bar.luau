@@ -11,8 +11,6 @@ local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
-local learn_chats = use "learn-chats"
-local learn_year = use "learn-year"
 local simple_ideas = use "simple-ideas"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
@@ -153,6 +151,7 @@ return component {
 		local app, chat, star, panel, versions = props.app or {}, props.chat, props.star, props.panel, props.versions
 		local layout = if props.listed or props.home then nil else props.layout
 		local open = layout and layout.tabs
+		local bundled = app.bundled_components or {}
 		local service = app.chat
 		local history = service and service.history
 		local unread = history and history.unread or 0
@@ -202,7 +201,7 @@ return component {
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
-			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
+			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(
@@ -213,9 +212,10 @@ return component {
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },
 			header_plugins { id = "plugins", mods = (app.regions and app.regions.header) or {}, kinds = app.kinds, pinned = PINNED },
-			learn_chats { id = "learn" },
-			learn_year { id = "learn" },
-			schedules and schedules_button(schedules),
+			-- Only the shell may read past chats and run the quiet chats.
+			bundled["learn-chats"] and (use "learn-chats") { id = "learn" },
+			bundled["learn-year"] and (use "learn-year") { id = "learn" },
+			schedules and table.find(app.mods, "schedules") and schedules_button(schedules),
 			layout and #layout.styles > 1 and (chat or open) and layout_button { id = "layout", styles = layout.styles, shown = layout.shown, usual = layout.usual, asked = layout.asked },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },

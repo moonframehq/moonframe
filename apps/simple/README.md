@@ -20,7 +20,8 @@ an API key. Where one can't be installed in a click, **Copy command** gives its
 maker's own. What you typed meanwhile stays in the box for you to send. A chat
 whose agent is signed out offers the same sign-in over its message box.
 
-- Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
+- The [Schedules plugin](../../examples/plugins/schedules) comes turned on.
+  On macOS or Linux, choose **View → Schedules → Enable schedules**. In a
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
   this chat only when the headlines change and summarize new releases.”
   Review the proposed time, source, agent and limits under Schedules.
@@ -30,12 +31,15 @@ whose agent is signed out offers the same sign-in over its message box.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
-- An agent can reach you while you are in another chat: a toast for work that
-  ended or goes on, a question with a few choices, or a card it designs. Each
+- While you work in another chat, agents can show a progress update,
+  a question with a few choices, or a card they design. Each popup
   names the chat it is from, which the agent can't change, and has a button to
   mute that chat's popups. A question or a centered card opens over the window
   only in its own chat; from another it is a toast that leads there. What you
   pick goes to that chat as your next message and never grants a permission.
+  **View → Mute Agent Popups** silences all chats in this window and dismisses
+  pending popups without answering. Individual chat mutes still apply when
+  you turn popups back on.
 - **View → Agents** is a map of every session Claude Code, Codex and Pi had on
   this computer over the last week, in Simple or elsewhere: a bubble each, as
   large as the time it worked, in a circle for each project, joined to the one
@@ -54,7 +58,7 @@ whose agent is signed out offers the same sign-in over its message box.
   without the names in it: sped up to fit in 15 seconds when it is longer, and
   made while you go on.
   The logs here are read where they are, only once the map is on screen, and
-  nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
+  nothing of them is copied ([Agents plugin](../../examples/plugins/agents), on by default). Right-click it
   in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
@@ -173,10 +177,11 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
-- With the [Voice plugin](../../examples/plugins/voice) on, the mic beside Send lets you
-  talk with the chat and hear its agent answer: with open models on your
-  computer, once downloaded, or the Mac's own, no key needed, or a service you
-  pick behind its gear in Settings, Plugins (`components/voice-mode.luau`).
+- With the [Voice plugin](../../examples/plugins/voice) on, hold the mic beside Send
+  to speak and release to send one text message. Click for hands-free conversation
+  and spoken answers. Download open models or use the Mac's built-in voices
+  without a key. To use another service, open the gear beside Voice in
+  Settings → Plugins.
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -190,8 +195,8 @@ whose agent is signed out offers the same sign-in over its message box.
   pinned, nor save for your other apps. Passwords and keys are
   refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
   Moonframe apps share: each memory is for every app, or for Simple alone.
-- **Learn from my past chats**, over the list in Earlier Chats and under the
-  brain, learns from a year of your chats with Claude Code, Codex, Copilot,
+- The Memories plugin also offers **Learn from my past chats** in Earlier
+  Chats and under the brain. It learns from a year of chats with Claude Code, Codex, Copilot,
   Gemini, OpenCode and Pi, without asking you to pick memories. Untick the
   agents and projects that are off limits (all the worktrees of a repository
   are one project). Your computer picks out the lines you typed that sound like
@@ -201,7 +206,7 @@ whose agent is signed out offers the same sign-in over its message box.
   is saved before, and what is private or contradicts a memory is asked about
   on its own. It goes on while you work and after you quit, can be
   paused, and can look at new chats once a week if you tick that
-  (`components/learn-year.luau`). Lines that look like passwords or keys are
+  ([`learn-year`](../../examples/plugins/memories/components/learn-year.luau)). Lines that look like passwords or keys are
   left out, as far as they can be told.
 - The same dialog lists your other computers: those saved in Sheprd and those
   `~/.ssh/config` names. **Import** copies the last year's chats with the same
@@ -210,10 +215,10 @@ whose agent is signed out offers the same sign-in over its message box.
   connects only when you press it, and needs Python 3 on
   that computer. The chats are then learned from as those here
   are, and show in the window of all your chats; the bin deletes the copy
-  (`components/learn-computers.luau`).
+  ([`learn-computers`](../../examples/plugins/memories/components/learn-computers.luau)).
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
   30 days, and you edit, keep or refuse each memory it proposes
-  (`components/learn-chats.luau`).
+  ([`learn-chats`](../../examples/plugins/memories/components/learn-chats.luau)).
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is
@@ -241,7 +246,7 @@ whose agent is signed out offers the same sign-in over its message box.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
-  where you are (`providers/places`). Each photo names who took it.
+  where you are ([Trip Map plugin](../../examples/plugins/trip-map), on by default). Each photo names who took it.
 - Ask about a video ("show me a video of the calculator", "cut my recording
   into a short demo") and the window grows to show it beside the chat
   (`clip-editor`). One clip has a thin strip under it: drag its ends to trim.
@@ -252,7 +257,7 @@ whose agent is signed out offers the same sign-in over its message box.
   `Movies/Simple`, never over another. A video from elsewhere that you did not
   drop in the chat asks you to pick it first, once each time the app runs. On
   macOS, one video plays at a time
-  (`providers/media`). The player is a program of its own that needs FFmpeg.
+  ([Video Editor plugin](../../examples/plugins/media), on by default). The player is a program of its own that needs FFmpeg.
   Without it the video's place offers **Install FFmpeg**: a terminal opens over
   the window with the command typed (`brew install ffmpeg@7`, after Homebrew's
   own when that is missing too), and nothing runs until you press Return. A
@@ -262,7 +267,7 @@ whose agent is signed out offers the same sign-in over its message box.
   columns as in the Finder: walk through it with a click or the arrows, see the
   file you pick, open it in its own app. It is live, and changes no file. What is
   in your folders is for you alone: the agent and the windows it writes can't
-  see it (`providers/folders`), unless you let the agent look for itself.
+  see it ([Folder Browser plugin](../../examples/plugins/folder-browser), on by default), unless you let the agent look for itself.
 - Ask "what's taking the most space on this computer?" and the window is a map
   of your disk (`disk-window`): a box for each folder and file, as large as the
   room it takes, in the color of the folder it is in, under a bar of the whole
@@ -270,7 +275,7 @@ whose agent is signed out offers the same sign-in over its message box.
   What could be freed, such as build output and caches, is pointed out; nothing
   is deleted. It is Cabinet's Storage Map, measured by Tobi Lütke's
   [disktree](https://github.com/tobi/disktree), and as with your folders, the
-  agent and the windows it writes can't see it (`providers/diskmap`).
+  agent and the windows it writes can't see it ([Disk Map plugin](../../examples/plugins/disk-map), on by default).
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
   (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
@@ -280,7 +285,7 @@ whose agent is signed out offers the same sign-in over its message box.
   every half hour while Simple is open. Its agent adds only what you
   ask for. Ask for another and it joins the list;
   the bin over a feed's articles drops it. The feeds you follow
-  are kept on this Mac and shared by all your chats (`providers/feeds`), and any
+  are kept on this Mac and shared by all your chats ([Feeds plugin](../../examples/plugins/feeds), on by default), and any
   window can see their headlines.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
@@ -330,7 +335,7 @@ whose agent is signed out offers the same sign-in over its message box.
   the activity bar and its chat's agent builds it.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
-  saved, and only the map of a chat's window hears it (`providers/location`). The button shows
+  saved, and only the map of a chat's window hears it ([Location plugin](../../examples/plugins/location), on by default). The button shows
   where macOS answers: in the app bundle, as below.
 - When where you are matters, the agent calls `user_location` and macOS asks
   you the first time. macOS answers only an app bundle: `just bundle-app
@@ -342,7 +347,7 @@ whose agent is signed out offers the same sign-in over its message box.
   read them, in a dialog, and once for the agents, on a card in the chat;
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
-  needs the app's bundle (`providers/calendars`).
+  needs the app's bundle ([Calendars plugin](../../examples/plugins/calendars), on by default).
 - With [msgvault](https://github.com/kenn-io/msgvault) installed, ask for a
   message ("find the washing machine invoice") and the agent searches your
   archive with the tool `mail_search`. The app asks you first, on a card in
@@ -353,7 +358,7 @@ whose agent is signed out offers the same sign-in over its message box.
   (`j` `k`, enter, `[` `]` for the years, `/` to find, `f` for filters). The
   agent marks the best match. What it reads goes to the company that runs its
   model; the list itself is not saved, and is searched again when you come
-  back (`providers/msgvault`).
+  back ([Mail Archive plugin](../../examples/plugins/msgvault), on by default).
 - Ask for your chats ("show me a table with all this week's chats") and the
   window lists every one you had with an agent, live (`chats-window`): yours in
   Simple, and those Claude Code, Codex, Copilot, Gemini, OpenCode and Pi keep on
@@ -367,8 +372,7 @@ whose agent is signed out offers the same sign-in over its message box.
 
   Other apps' chats are read where they are, each time: nothing of them is
   copied, changed or kept until you carry one on. The component asks for them
-  itself and the window's code gets nothing (`components` in
-  `providers/past` and `providers/chat`), but an agent that looks at its
+  itself and the window's code gets nothing ([Past Chats plugin](../../examples/plugins/past-chats), on by default, and `providers/chat`), but an agent that looks at its
   window sees what you see there.
 - Mail in an account you signed in to (Fastmail) shows in the same list:
   "show my inbox", or "find the washing machine invoice in my Fastmail", which
@@ -386,16 +390,20 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has six pages: how a
-  new chat opens from other apps (macOS), what shows on the left ([the navigation](#the-navigation)) and how open chats show together ([the layout](#the-layout)), the environment of its terminals and
-  agents, how long chats are kept, its connections, and the plugins.
+  Ctrl-, on Linux and Windows) has seven pages. They cover how a
+  new chat opens from other apps (macOS), what shows on the left
+  ([the navigation](#the-navigation)) and how open chats show together
+  ([the layout](#the-layout)), the environment of terminals and agents,
+  the keys made for agents, how long chats are kept, connections, and plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
-  The first four and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
-  `mods/settings-environment`, `mods/settings-chats`,
-  `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
+  The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
+  `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
+  `mods/settings-connections`, with `region = "settings"`). Only you can change
+  Environment and Security. An agent can change the other settings in these
+  mods when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
   app's. Who may read what you do here is yours alone to change, and so is which

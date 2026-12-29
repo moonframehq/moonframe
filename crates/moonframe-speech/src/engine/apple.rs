@@ -137,56 +137,70 @@ pub(super) fn transcribe(
         return Err("Cancelled".into());
     }
     let recognizer = recognizer(language).ok_or("Apple dictation doesn't support this language")?;
-    let url = NSURL::from_file_path(file).ok_or("The take has no usable path")?;
-    let (finished, result) = mpsc::channel::<Result<String, String>>();
-    let handler = RcBlock::new(
-        move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
-            // SAFETY: the framework passes valid objects or null, for the
-            // length of this call.
-            let (result, error) = unsafe { (result.as_ref(), error.as_ref()) };
-            if let Some(error) = error {
-                let _ = finished.send(Err(error.localizedDescription().to_string()));
-            } else if let Some(result) = result {
-                // SAFETY: plain getters on a live result.
-                if unsafe { result.isFinal() } {
-                    let text = unsafe { result.bestTranscription().formattedString() };
-                    let _ = finished.send(Ok(text.to_string()));
-                }
-            }
-        },
-    );
     // SAFETY: results go to a queue of their own, as the app's main thread
-    // is GPUI's; the block and request are retained by the task.
-    let task = unsafe {
-        recognizer.setQueue(&NSOperationQueue::new());
-        let request = SFSpeechURLRecognitionRequest::initWithURL(
-            SFSpeechURLRecognitionRequest::alloc(),
-            &url,
-        );
-        request.setRequiresOnDeviceRecognition(true);
-        request.setShouldReportPartialResults(false);
-        recognizer.recognitionTaskWithRequest_resultHandler(&request, &handler)
-    };
-    let started = Instant::now();
-    loop {
-        match result.recv_timeout(POLL) {
-            Ok(result) => return result,
-            Err(RecvTimeoutError::Timeout) if cancel.is_set() => {
-                // SAFETY: cancelling a task we hold.
-                unsafe { task.cancel() };
-                return Err("Cancelled".into());
-            },
-            Err(RecvTimeoutError::Timeout) if started.elapsed() >= TIMEOUT => {
-                // SAFETY: as above.
-                unsafe { task.cancel() };
-                return Err("Apple dictation took too long".into());
-            },
-            Err(RecvTimeoutError::Timeout) => {},
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err("Apple dictation stopped without an answer".into());
-            },
+    // is GPUI's.
+    unsafe { recognizer.setQueue(&NSOperationQueue::new()) };
+    let pieces = recognize(&recognizer, file, cancel)?;
+    Ok(transcript(&pieces))
+}
+
+fn transcript(pieces: &[Piece]) -> String {
+    let mut text = String::new();
+    for piece in pieces {
+        let formatted = String::from_utf16_lossy(&piece.text);
+        let trimmed = formatted.trim();
+        if trimmed.is_empty() {
+            continue;
         }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(trimmed);
     }
+    text
+}
+
+/// One final result: its words, and the text they make.
+struct Piece {
+    // Apple's substring ranges count UTF-16 code units, not UTF-8 bytes.
+    text: Vec<u16>,
+    starts: Vec<usize>,
+    words: Vec<Word>,
+}
+
+/// Adds `next` to the results before it. What was said comes back as several
+/// when it had pauses; one that starts again from the top holds the others.
+fn add(pieces: &mut Vec<Piece>, next: Piece) {
+    let Some(first) = next.words.first() else {
+        return;
+    };
+    // A cumulative result can start at exactly the same timestamp as
+    // a one-word final. Keep any earlier, disjoint results.
+    while let Some(previous) = pieces.last_mut() {
+        let keep = previous
+            .words
+            .partition_point(|word| word.start < first.start);
+        if keep == previous.words.len() {
+            break;
+        }
+        if keep == 0 {
+            pieces.pop();
+            continue;
+        }
+        // Splice at the first replaced segment. Keep Apple's punctuation
+        // and spacing, including no space at all between adjacent words.
+        let cut = previous.starts[keep];
+        previous.text.truncate(cut);
+        previous.text.extend(next.text);
+        previous.starts.truncate(keep);
+        previous
+            .starts
+            .extend(next.starts.into_iter().map(|start| cut + start));
+        previous.words.truncate(keep);
+        previous.words.extend(next.words);
+        return;
+    }
+    pieces.push(next);
 }
 
 /// A media file's words: its audio at `file` recognized a piece at a time,
@@ -225,6 +239,7 @@ pub(super) fn words(
         words.extend(
             recognize(&recognizer, &path, request.cancel)?
                 .into_iter()
+                .flat_map(|piece| piece.words)
                 .map(|mut word| {
                     word.start += offset;
                     word.end += offset;
@@ -236,14 +251,14 @@ pub(super) fn words(
     Ok(words)
 }
 
-/// The words of one piece, in seconds of it.
+/// What was said in `file`, its times in seconds of it; nothing for silence.
 fn recognize(
     recognizer: &SFSpeechRecognizer,
     file: &Path,
     cancel: &Cancel,
-) -> Result<Vec<Word>, String> {
+) -> Result<Vec<Piece>, String> {
     let url = NSURL::from_file_path(file).ok_or("The audio has no usable path")?;
-    let (found, heard) = mpsc::channel::<Result<Vec<Word>, String>>();
+    let (found, heard) = mpsc::channel::<Result<Option<Piece>, String>>();
     let handler = RcBlock::new(
         move |result: *mut SFSpeechRecognitionResult, error: *mut NSError| {
             // SAFETY: the framework passes valid objects or null, for the
@@ -251,7 +266,7 @@ fn recognize(
             let (result, error) = unsafe { (result.as_ref(), error.as_ref()) };
             if let Some(error) = error {
                 let _ = found.send(if error.code() == NO_SPEECH {
-                    Ok(Vec::new())
+                    Ok(None)
                 } else {
                     Err(error.localizedDescription().to_string())
                 });
@@ -259,11 +274,12 @@ fn recognize(
                 // SAFETY: a plain getter on a live result.
                 && unsafe { result.isFinal() }
             {
-                let _ = found.send(Ok(segments(result)));
+                let _ = found.send(Ok(Some(piece(result))));
             }
         },
     );
-    // SAFETY: as in `transcribe`; the queue was set by `words`.
+    // SAFETY: the block and request are retained by the task; the queue was
+    // set by the caller.
     let task = unsafe {
         let request = SFSpeechURLRecognitionRequest::initWithURL(
             SFSpeechURLRecognitionRequest::alloc(),
@@ -275,15 +291,12 @@ fn recognize(
         recognizer.recognitionTaskWithRequest_resultHandler(&request, &handler)
     };
     let started = Instant::now();
-    let mut words: Vec<Word> = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::new();
     loop {
         match heard.recv_timeout(POLL) {
-            // A long piece may come back as several final results; one that
-            // starts again from the top holds the ones before it.
-            Ok(Ok(more)) => match (words.last(), more.first()) {
-                (Some(last), Some(first)) if first.start < last.start => words = more,
-                _ => words.extend(more),
-            },
+            Ok(Ok(Some(next))) => add(&mut pieces, next),
+            // No more speech: an error is a task's last word.
+            Ok(Ok(None)) => return Ok(pieces),
             Ok(Err(error)) => {
                 // SAFETY: cancelling a task we hold.
                 unsafe { task.cancel() };
@@ -304,38 +317,44 @@ fn recognize(
                 if unsafe { task.state() } == SFSpeechRecognitionTaskState::Completed =>
             {
                 // What it said as it completed may still be on its way.
-                while let Ok(Ok(more)) = heard.recv_timeout(POLL) {
-                    words.extend(more);
+                while let Ok(Ok(next)) = heard.recv_timeout(POLL) {
+                    next.into_iter().for_each(|next| add(&mut pieces, next));
                 }
-                return Ok(words);
+                return Ok(pieces);
             },
             Err(RecvTimeoutError::Timeout) => {},
-            Err(RecvTimeoutError::Disconnected) => return Ok(words),
+            Err(RecvTimeoutError::Disconnected) => return Ok(pieces),
         }
     }
 }
 
-/// A result's words with their times. A segment's own text leaves out the
-/// punctuation the recognizer added, so each word runs to where the next
-/// begins in the whole text.
-fn segments(result: &SFSpeechRecognitionResult) -> Vec<Word> {
+/// A segment's own text leaves out the punctuation the recognizer added,
+/// so each word runs to where the next begins in the formatted text.
+fn piece(result: &SFSpeechRecognitionResult) -> Piece {
     // SAFETY: plain getters on a live result and its transcription.
     unsafe {
         let best = result.bestTranscription();
         let text: Vec<u16> = best.formattedString().to_string().encode_utf16().collect();
         let segments = best.segments();
         let count = segments.count();
-        let ranges: Vec<_> = (0..count)
-            .map(|index| segments.objectAtIndex(index).substringRange())
+        let starts: Vec<_> = (0..count)
+            .map(|index| {
+                segments
+                    .objectAtIndex(index)
+                    .substringRange()
+                    .location
+                    .min(text.len())
+            })
             .collect();
-        (0..count)
+        let words = (0..count)
             .map(|index| {
                 let segment = segments.objectAtIndex(index);
-                let from = ranges[index].location.min(text.len());
-                let to = ranges
+                let from = starts[index];
+                let to = starts
                     .get(index + 1)
-                    .map_or(text.len(), |next| next.location)
-                    .clamp(from, text.len());
+                    .copied()
+                    .unwrap_or(text.len())
+                    .max(from);
                 let piece = String::from_utf16_lossy(&text[from..to]);
                 let word = if piece.trim().is_empty() {
                     segment.substring().to_string()
@@ -351,6 +370,75 @@ fn segments(result: &SFSpeechRecognitionResult) -> Vec<Word> {
                     ..Word::default()
                 }
             })
-            .collect()
+            .collect();
+        Piece {
+            text,
+            starts,
+            words,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Piece, Word, add, transcript};
+
+    fn piece(text: &str, start: f64) -> Piece {
+        let word = Word {
+            text: text.to_owned(),
+            start,
+            ..Word::default()
+        };
+        Piece {
+            text: text.encode_utf16().collect(),
+            starts: vec![0],
+            words: vec![word],
+        }
+    }
+
+    #[test]
+    fn a_cumulative_result_replaces_a_single_word_at_the_same_time() {
+        let mut pieces = vec![piece("Ready.", 0.0), piece("Go", 2.0)];
+        add(&mut pieces, piece("Go home.", 2.0));
+        assert_eq!(transcript(&pieces), "Ready. Go home.");
+    }
+
+    #[test]
+    fn revisions_keep_formatted_prefixes_and_updated_word_offsets() {
+        for (begin, middle, old, revision, final_word) in [
+            ("Please,  ", "just ", "go", "go home", "stay"),
+            ("東京", "へ", "行く", "行こう", "行った"),
+            ("𠮷野", "，今天", "你好", "您好", "再见"),
+        ] {
+            let mut first = piece(begin, 0.0);
+            for (text, start) in [(middle, 0.5), (old, 1.0)] {
+                first.starts.push(first.text.len());
+                first.text.extend(text.encode_utf16());
+                first.words.push(Word {
+                    text: text.trim().into(),
+                    start,
+                    ..Word::default()
+                });
+            }
+            let mut pieces = vec![first];
+            for replacement in [revision, final_word] {
+                add(&mut pieces, piece(replacement, 1.0));
+                assert_eq!(transcript(&pieces), format!("{begin}{middle}{replacement}"));
+                let words = &pieces[0].words;
+                assert_eq!(words[2].text, replacement);
+                assert!(words.get(3).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn every_part_of_what_was_said_is_kept_once() {
+        let mut pieces = Vec::new();
+        add(&mut pieces, piece("Look at the disk.", 0.0));
+        add(&mut pieces, piece("Then clean it.", 4.0));
+        assert_eq!(transcript(&pieces), "Look at the disk. Then clean it.");
+        // One that holds them all takes their place.
+        add(&mut pieces, piece("Look at the disk. Then clean it.", 0.0));
+        assert_eq!(transcript(&pieces), "Look at the disk. Then clean it.");
     }
 }

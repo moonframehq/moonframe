@@ -350,6 +350,12 @@ return mod {
 [Memories](../examples/plugins/memories) is one. To replace it, turn it off and
 install yours: while it is on, no plugin takes the place of its mod.
 
+A shell can check `app.bundled_components["learn-year"]` before it calls
+`use "learn-year"`. This table lists components that the app's trusted
+packages supply to the shell. Turning off Memories removes its learning
+components from the table. Installing a plugin with the same names does
+not let its components run as part of Simple's shell.
+
 ## What an app keeps to itself
 
 A provider whose data has `private = true` at its top, such as one that shares

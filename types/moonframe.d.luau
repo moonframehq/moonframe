@@ -186,6 +186,9 @@ export type Range = {
 -- beyond while dragging outside); `dx` and `dy` pixels since then.
 export type PointerMsg = {
 	phase: "down" | "move" | "up" | "hover" | "leave",
+	-- With `pointer = { cancel_on_loss = true, ... }`, an interrupted
+	-- press gets an up with cancelled set. Discard the operation.
+	cancelled: boolean?,
 	x: number,
 	y: number,
 	dx: number,
@@ -2794,6 +2797,8 @@ export type RevisionTimelineProps = {
 	preview: boolean?,
 	-- Pixels above the first tick and below the last, for a card taller than the ticks.
 	inset: number?,
+	-- Width of the preview card, which may then reach past the timeline's box.
+	card_width: number?,
 	-- Lines of summary the preview card shows at most.
 	summary_lines: number?,
 	-- Which of the card's texts is drawn in the foreground color.
@@ -4679,6 +4684,14 @@ export type Voice = {
 	chosen: boolean,
 	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
 	muted: boolean,
+	-- A press is collecting one text message, including while it finishes.
+	held: boolean,
+	-- The user is done, and what they said last is being written down.
+	finishing: boolean,
+	-- The microphone gave no sound at all: refused, or switched off.
+	silent: boolean,
+	-- What was said last had no words in it.
+	missed: boolean,
 	-- How loud whoever talks is, from 0 to 1, in eighths.
 	level: number,
 	-- The mod talking, while it is on.
@@ -4851,6 +4864,8 @@ export type App = {
 	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
+	-- Components available to the shell from the app's trusted packages.
+	bundled_components: { [string]: boolean },
 	mods: { string },
 	regions: { [string]: { string } },
 	-- Nil until each provider first publishes.
@@ -5256,11 +5271,13 @@ export type AnswerMsg = {
 
 -- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
 -- before the user's first message, until it is sent again: up to 4000
--- characters; no `text` takes it back. The app forgets it as it closes, so
--- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
--- mod the app ships.
+-- characters; no `text` takes it back. With `window = true`, it is given only
+-- to chats that have a window beside them (not worktree or quiet chats). The
+-- app forgets it as it closes, so send it from `init`. Only of a plugin the
+-- user gave `chats.brief`, or of a mod the app ships.
 export type BriefMsg = {
 	text: string?,
+	window: boolean?,
 }
 
 -- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
@@ -5324,6 +5341,11 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `desktop = true`, or the corner it opens at ("bottom-right" when true),
+-- makes it part of the desktop: under every window, on every Space, with no
+-- title bar, shadow or background, so that only what it draws is seen, and
+-- clicks beside that reach the desktop (macOS). Only as it opens: a window
+-- already open elsewhere is raised where it is.
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
 --
@@ -5346,6 +5368,7 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 		panel: boolean?,
+		desktop: (boolean | "top-left" | "top-right" | "bottom-left" | "bottom-right")?,
 		on_top: boolean?,
 		private: boolean?,
 		closed: Data?,
@@ -5899,6 +5922,7 @@ export type MenuItem = {
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
 	hidden: boolean?,
+	mod: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and

@@ -88,6 +88,7 @@ pub fn is_trusted(tool: &str) -> bool {
 
 type Words = fn() -> Option<String>;
 static WORDS: Mutex<Vec<Words>> = Mutex::new(Vec::new());
+static WINDOW_WORDS: Mutex<Vec<Words>> = Mutex::new(Vec::new());
 
 /// Offers words for the agent of every new chat, before its first prompt:
 /// what the user pinned for all of them to know. Each source of them adds its
@@ -98,9 +99,26 @@ pub fn offer_words(words: Words) {
     }
 }
 
+/// Offers words only for chats that write a window beside them (never worktree
+/// or quiet background chats).
+pub fn offer_window_words(words: Words) {
+    if let Ok(mut offered) = WINDOW_WORDS.lock() {
+        offered.push(words);
+    }
+}
+
 /// The words for a new chat, as they are now.
 pub fn words() -> Option<String> {
-    let sources = WORDS.lock().ok()?.clone();
+    collect_words(&WORDS)
+}
+
+/// The words for a window-building chat alone, as they are now.
+pub fn window_words() -> Option<String> {
+    collect_words(&WINDOW_WORDS)
+}
+
+fn collect_words(slot: &Mutex<Vec<Words>>) -> Option<String> {
+    let sources = slot.lock().ok()?.clone();
     let words: Vec<String> = sources.iter().filter_map(|words| words()).collect();
     (!words.is_empty()).then(|| words.join("\n\n"))
 }

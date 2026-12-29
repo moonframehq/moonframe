@@ -60,6 +60,7 @@ return mod {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let layers = [
         root.join("app"),
+        root.join("examples/plugins/memories"),
         root.join("examples/projects"),
         root.join("apps/simple"),
         dir.to_owned(),

@@ -103,6 +103,7 @@ impl Archive {
             )?;
         }
         transaction.execute("INSERT INTO identities(id,account,name,address,reply_to,signature,is_default) VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET name=excluded.name,address=excluded.address,reply_to=excluded.reply_to,signature=excluded.signature,is_default=excluded.is_default",params![identity.id,identity.account,identity.name,identity.address,identity.reply_to,identity.signature,identity.is_default])?;
+        crate::reply_zero::mark_account_dirty_on(&transaction, &identity.account)?;
         transaction.commit()?;
         Ok(())
     }
@@ -116,6 +117,7 @@ impl Archive {
         {
             return Err(Error::NotFound);
         }
+        crate::reply_zero::mark_account_dirty_on(&self.connection, account)?;
         Ok(())
     }
 }
