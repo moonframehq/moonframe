@@ -39,6 +39,8 @@ pub struct Rehearsed {
     pub errors: Vec<String>,
     /// What its parts keep once drawn, before the message.
     pub state: BTreeMap<String, Data>,
+    /// What they keep after it, where there was one to send.
+    pub after: Option<BTreeMap<String, Data>>,
 }
 
 /// Draws `it` from the files in `stage/mods/<of>` over the app's `layers`,
@@ -63,15 +65,22 @@ pub fn rehearse(layers: &[PathBuf], stage: &Path, it: &Rehearsal) -> io::Result<
     if workspace.slot(&copy).is_none() {
         errors.push("it was not drawn".to_owned());
     }
-    let state = match workspace.window_state(&it.of, Some(&it.copy)) {
+    let kept = |workspace: &Workspace| match workspace.window_state(&it.of, Some(&it.copy)) {
         Some(Data::Map(state)) => state,
         _ => BTreeMap::new(),
     };
+    let state = kept(&workspace);
+    let mut after = None;
     if errors.is_empty()
         && let Some((to, msg)) = &it.msg
     {
         workspace.send(to, to, msg.clone());
         errors = workspace.broken_in(&copy);
+        after = Some(kept(&workspace));
     }
-    Ok(Rehearsed { errors, state })
+    Ok(Rehearsed {
+        errors,
+        state,
+        after,
+    })
 }

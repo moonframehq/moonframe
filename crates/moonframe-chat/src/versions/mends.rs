@@ -29,8 +29,8 @@ use {
         Data,
         entries::{Rehearsal, Rehearsed, rehearse},
     },
-    moonframe_providers::{Handle, from_json},
-    serde_json::{Map, Value, json},
+    moonframe_providers::{Handle, from_json, to_json},
+    serde_json::{Value, json},
     std::{
         collections::{BTreeMap, VecDeque, hash_map::DefaultHasher},
         fmt::Write as _,
@@ -81,6 +81,9 @@ struct Case {
     chat: String,
     files: Files,
     it: Rehearsal,
+    /// What its parts keep as it is drawn again, unrepaired: its own `init`
+    /// may start some of that over.
+    keeps: BTreeMap<String, Data>,
     ask: String,
     tries: u8,
 }
@@ -301,12 +304,11 @@ fn look(
     let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
     let (whole, this) = (fault(&files, None), fault(&files, Some(error)));
     let repair = {
-        let mut state = lock(shared);
+        let state = lock(shared);
         let tried = &state.versions.mends.tried;
         if tried.contains(&whole) || tried.contains(&this) {
             return Err("that was tried already".to_owned());
         }
-        state.versions.mends.may_start(now_ms())?;
         let window = state.versions.windows.get(&job.window);
         window.and_then(|window| {
             let current = window.list.iter().find(|v| v.id == window.current)?;
@@ -322,6 +324,8 @@ fn look(
         drop(held);
         return take_back(shared, job, &chat, &before);
     }
+    // Taking one back asks nobody, so only what follows has a limit.
+    lock(shared).versions.mends.may_start(now_ms())?;
     let seen = try_out(&job.places, &files, &it)?;
     // Whatever comes of it, once is enough.
     let mut state = lock(shared);
@@ -339,6 +343,7 @@ fn look(
         id: id.clone(),
         chat,
         files,
+        keeps: keeps(&it.state, seen.state),
         it,
         ask: ask.clone(),
         tries: 0,
@@ -421,20 +426,27 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
     {
         let work = Arc::clone(&lock(shared).versions.work);
         let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = &case.it.state;
         let done = try_out(&job.places, &files, &case.it)?;
         if !done.errors.is_empty() {
             let errors = done.errors.join("\n");
             return Err(again(format!("With those edits it still fails:\n{errors}")));
         }
-        if let Some(lost) = lost(before, &done.state) {
+        if let Some(lost) = lost(&case.keeps, &done.state) {
             return Err(again(format!(
-                "With those edits it forgets what the user did: `{lost}` is gone from its state."
+                "With those edits it forgets what the user did: `{lost}` of its state is gone or \
+                 another."
+            )));
+        }
+        if let Some(after) = &done.after
+            && let Some(field) = dropped(&done.state, after)
+        {
+            return Err(again(format!(
+                "With those edits what the user did takes `{field}` out of its state."
             )));
         }
     }
     let now = super::Now {
-        state: serde_json::to_value(to_json(&case.it.state)).ok(),
+        state: Some(to_json(&Data::Map(case.it.state.clone()))),
         sketch: None,
     };
     let replaced = change(shared, job, &now, |job, window, current| {
@@ -464,22 +476,72 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
     }))
 }
 
-fn to_json(state: &BTreeMap<String, Data>) -> Map<String, Value> {
-    state
-        .iter()
-        .map(|(part, kept)| (part.clone(), moonframe_providers::to_json(kept)))
-        .collect()
+/// What a repair must leave of `state`: as the window has it once `drawn`
+/// again, or as it was for a part that did not load.
+fn keeps(state: &BTreeMap<String, Data>, drawn: BTreeMap<String, Data>) -> BTreeMap<String, Data> {
+    let mut keeps = state.clone();
+    keeps.extend(drawn.into_iter().filter(|(_, kept)| *kept != Data::Nil));
+    keeps
 }
 
-/// A field that a part kept `before` and has no more.
+/// Where what the parts kept `before` is not all there `after`.
 fn lost(before: &BTreeMap<String, Data>, after: &BTreeMap<String, Data>) -> Option<String> {
+    // A part it does not draw now keeps what it had, saved.
+    before
+        .iter()
+        .find_map(|(part, kept)| missing(kept, after.get(part)?, ""))
+}
+
+/// The path in `before` of a value that `after` has not: more may be there,
+/// and a number may be written as text or back.
+fn missing(before: &Data, after: &Data, path: &str) -> Option<String> {
+    let at = |key: &str| {
+        if path.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{path}.{key}")
+        }
+    };
+    match (before, after) {
+        (Data::Nil, _) => None,
+        // An empty table is a list or a map alike.
+        (Data::Map(before), Data::Map(_) | Data::List(_)) if before.is_empty() => None,
+        (Data::List(before), Data::Map(_) | Data::List(_)) if before.is_empty() => None,
+        (Data::Map(before), Data::Map(after)) => before.iter().find_map(|(key, value)| {
+            missing(value, after.get(key).unwrap_or(&Data::Nil), &at(key))
+        }),
+        (Data::List(before), Data::List(after)) => {
+            before.iter().enumerate().find_map(|(index, value)| {
+                let there = after.get(index).unwrap_or(&Data::Nil);
+                missing(value, there, &at(&(index + 1).to_string()))
+            })
+        },
+        _ if before == after => None,
+        _ => match (number(before), number(after)) {
+            (Some(one), Some(other)) if one == other => None,
+            _ => Some(path.to_owned()),
+        },
+    }
+}
+
+fn number(value: &Data) -> Option<f64> {
+    match value {
+        Data::String(text) => text.trim().parse().ok(),
+        _ => to_json(value).as_f64(),
+    }
+}
+
+/// A field that a part had `before` a message and has no more `after` it. What
+/// is in a field may go: the message may be to remove it.
+fn dropped(before: &BTreeMap<String, Data>, after: &BTreeMap<String, Data>) -> Option<String> {
     before.iter().find_map(|(part, kept)| {
-        // A part it does not draw now keeps what it had, saved.
         let (Data::Map(kept), Some(now)) = (kept, after.get(part)) else {
             return None;
         };
         kept.iter()
-            .find(|(key, value)| **value != Data::Nil && now.get(key).is_none())
+            .find(|(key, value)| {
+                **value != Data::Nil && now.get(key).is_none_or(|now| *now == Data::Nil)
+            })
             .map(|(key, _)| key.clone())
     })
 }

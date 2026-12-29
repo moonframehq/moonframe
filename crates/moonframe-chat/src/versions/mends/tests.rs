@@ -171,6 +171,73 @@ fn an_answer_that_does_not_repair_it_never_reaches_the_window() {
 }
 
 #[test]
+fn a_repair_that_empties_what_was_there_is_refused() {
+    let app = App::new();
+    app.file(
+        "window-1/main.luau",
+        r#"return mod {
+  init = function(previous) return previous or { items = {} } end,
+  view = function(state)
+    local total = 0
+    for _, item in state.items do
+      total += item.price - 0
+      if type(item.price) ~= "number" then error("no number") end
+    end
+    return ui.text(tostring(total))
+  end,
+}
+"#,
+    );
+    app.turn(&["Make a list"], 1);
+    let kept = json!({ "#shown": { "items": [{ "name": "Bread", "price": 3 }, { "name": "Milk", "price": "2.50" }] } });
+    let edit = |new: &str| {
+        format!(
+            "EDIT main.luau\n<<<<<<<\nreturn previous or {{ items = {{}} }}\n=======\n{new}\n>>>>>>>\n"
+        )
+    };
+    let case = look(&app, &kept)["case"].clone();
+    let done = attempt(&app, &case, &edit("return { items = {} }"));
+    assert!(
+        done["error"].as_str().unwrap().contains("`items`"),
+        "{done}"
+    );
+    // The same number is still there, though it was text.
+    let numbers = "if previous then for _, item in previous.items do item.price = tonumber(item.price) end end\n\
+                   return previous or { items = {} }";
+    assert_eq!(attempt(&app, &case, &edit(numbers))["ok"], true);
+}
+
+#[test]
+fn a_repair_that_drops_a_field_on_the_message_is_refused() {
+    let app = App::new();
+    app.file(
+        "window-1/main.luau",
+        &LIST.replace("state.ticked = msg.tick", "state.ticked = msg.tick.by"),
+    );
+    app.turn(&["Make a list"], 1);
+    let mut broken = broke(&json!({ "#shown": { "ticked": 1, "note": "mine" } }), "");
+    broken["msg"] = json!({ "tick": 4 });
+    let job = job(&app.shared, "a", "shell").unwrap();
+    let files = files::read(&job.folder()).unwrap().unwrap();
+    let seen = try_out(&job.places, &files, &asked(&job, &broken).unwrap()).unwrap();
+    broken["error"] = json!(seen.errors[0]);
+    let case = app.ask("mend_look", broken)["case"].clone();
+    let edit = |new: &str| {
+        format!("EDIT main.luau\n<<<<<<<\nstate.ticked = msg.tick.by\n=======\n{new}\n>>>>>>>\n")
+    };
+    let done = attempt(
+        &app,
+        &case,
+        &edit("state.ticked, state.note = msg.tick, nil"),
+    );
+    assert!(done["error"].as_str().unwrap().contains("`note`"), "{done}");
+    assert_eq!(
+        attempt(&app, &case, &edit("state.ticked = msg.tick"))["ok"],
+        true
+    );
+}
+
+#[test]
 fn a_window_changed_meanwhile_is_left_alone() {
     let app = app();
     let case = look(&app, &kept())["case"].clone();
@@ -194,6 +261,12 @@ fn a_repair_that_breaks_what_worked_is_taken_back_for_good() {
         "(if state.ticked == \"three\" then 3 elseif state.ticked > 5 then nil else state.ticked)",
     );
     assert_eq!(attempt(&app, &case, &hasty)["ok"], true);
+    // Even once the day has had its share of repairs.
+    lock(&app.shared)
+        .versions
+        .mends
+        .started
+        .extend([now_ms(); A_DAY]);
     let seen = look(&app, &ticks(9));
     assert_eq!(seen["reverted"], true, "{seen}");
     assert_eq!(app.text("window-1/main.luau"), LIST);
