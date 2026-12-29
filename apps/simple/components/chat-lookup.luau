@@ -52,6 +52,32 @@ local function window_number(cwd: string?): number?
 	return tonumber(string.match(path, "/mods/window%-(%d+)$") or string.match(path, "/moonframe/chats/[^/]+/window%-(%d+)$") or "")
 end
 
+-- Every chat there is: this window's, then those another of the app's
+-- windows started, whose own list went with it. Those have no `n` yet.
+local function all_chats(state: any, app: any): { any }
+	local chats: { any } = table.clone(state.chats)
+	local listed = {}
+	for _, chat in state.chats do
+		listed[chat.chat] = true
+	end
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		local number = window_number(chat.cwd)
+		if number and chat.owner == "shell" and not listed[chat.id] then
+			table.insert(chats, { window = number, chat = chat.id })
+		end
+	end
+	return chats
+end
+
+-- Those, each as `{ id, window, title }`.
+local function named(state: any, app: any): { any }
+	local by_id, chats = records(app), {}
+	for _, chat in all_chats(state, app) do
+		table.insert(chats, { id = chat.chat, window = chat.window, title = title_of(by_id[chat.chat], chat) })
+	end
+	return chats
+end
+
 return component {
 	title = "Chat Lookup",
 	category = "Simple",
@@ -65,6 +91,6 @@ return component {
 		if props.shows then
 			return ui.text { "Finds chats and their windows", tone = "muted" }
 		end
-		return { entry = entry, first_line = first_line, kind_of = kind_of, records = records, title_of = title_of, window_number = window_number }
+		return { all_chats = all_chats, entry = entry, first_line = first_line, kind_of = kind_of, named = named, records = records, title_of = title_of, window_number = window_number }
 	end,
 }

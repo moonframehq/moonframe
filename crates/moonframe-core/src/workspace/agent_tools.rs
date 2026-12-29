@@ -3,7 +3,7 @@
 //! user's folder, where agents write windows of their own.
 
 use {
-    super::{Slot, Workspace},
+    super::{SHELL, Slot, Workspace},
     crate::{
         AgentTool, Data, Grants, InstanceOf, MAX_BRIEF,
         module::{
@@ -17,29 +17,33 @@ use {
 /// How far up what draws a copy is looked.
 const MAX_OWNERS: usize = 64;
 
-/// The tools of one mod.
+/// The tools of one mod, or of the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentTools {
     /// The mod.
     pub name: String,
     pub tools: Vec<AgentTool>,
-    /// The user lets agents use them without asking.
+    /// Agents use them without asking: the user lets them, or they are the
+    /// shell's of the app itself, as its `commands` are.
     pub unasked: bool,
 }
 
 impl Workspace {
     /// The tools each mod gives agents, by the mods' names.
     pub fn agent_tools(&self) -> Vec<AgentTools> {
-        self.mods
-            .iter()
+        let shell = std::iter::once((SHELL, &self.shell));
+        let mods = self.mods.iter().map(|(name, slot)| (name.as_str(), slot));
+        shell
+            .chain(mods)
             .filter_map(|(name, slot)| {
                 let tools = &slot.module.as_ref()?.agents()?.tools;
                 let source = slot.source();
                 let given = !tools.is_empty() && self.gives_tools(name).is_ok();
                 given.then(|| AgentTools {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     tools: tools.clone(),
-                    unasked: source.is_some_and(|source| self.roots.is_unasked(source)),
+                    unasked: source
+                        .is_some_and(|source| name == SHELL || self.roots.is_unasked(source)),
                 })
             })
             .collect()
@@ -58,8 +62,7 @@ impl Workspace {
     /// The tool `tool` of the mod `name`.
     pub fn agent_tool(&self, name: &str, tool: &str) -> Result<&AgentTool, String> {
         self.gives_tools(name)?;
-        self.mods
-            .get(name)
+        self.gives(name)
             .and_then(|slot| slot.module.as_ref())
             .and_then(Module::agents)
             .and_then(|agents| agents.tools.iter().find(|one| one.name == tool))
@@ -175,6 +178,14 @@ impl Workspace {
         })
     }
 
+    /// The mod `name`, or the shell: never a copy of one.
+    fn gives(&self, name: &str) -> Option<&Slot> {
+        if name == SHELL {
+            return Some(&self.shell);
+        }
+        self.mods.get(name)
+    }
+
     fn speaks(
         &self,
         name: &str,
@@ -182,7 +193,7 @@ impl Workspace {
         permission: &str,
     ) -> Result<(), String> {
         // A copy of a mod runs with what mounted it says.
-        self.leave(name, self.mods.get(name), granted, permission)
+        self.leave(name, self.gives(name), granted, permission)
     }
 
     /// Whether the user allowed the package `slot` is from what `granted`
