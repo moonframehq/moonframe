@@ -2,7 +2,11 @@
 //! `/me/calendars/{id}/calendarView/delta`, and event mutations behind
 //! [`WriteAccess`]).
 use {
-    crate::{Calendar, CalendarApi, Error, Event, Invitation, Window, http, windows_tz},
+    crate::{
+        Calendar, CalendarApi, Error, Event, Invitation, Participant, RsvpStatus, Window,
+        event::{sanitize_location, sanitize_notes_preview, upsert_participant},
+        http, windows_tz,
+    },
     chrono::{DateTime, Utc},
     moonmail_network::{BlockedError, Service, WriteAccess},
     reqwest::{
@@ -388,6 +392,8 @@ struct GraphDateTime {
 #[derive(Deserialize)]
 struct EmailAddress {
     address: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -397,9 +403,29 @@ struct ResponseStatus {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct GraphOrganizer {
+    email_address: Option<EmailAddress>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphLocation {
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphBody {
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GraphAttendee {
     email_address: Option<EmailAddress>,
     status: Option<ResponseStatus>,
+    #[serde(rename = "type", default)]
+    attendee_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -419,6 +445,14 @@ struct GraphEvent {
     #[serde(default)]
     is_cancelled: Option<bool>,
     #[serde(default)]
+    organizer: Option<GraphOrganizer>,
+    #[serde(default)]
+    location: Option<GraphLocation>,
+    #[serde(default)]
+    body_preview: Option<String>,
+    #[serde(default)]
+    body: Option<GraphBody>,
+    #[serde(default)]
     attendees: Option<Vec<GraphAttendee>>,
     #[serde(default)]
     response_status: Option<ResponseStatus>,
@@ -426,6 +460,16 @@ struct GraphEvent {
     series_master_id: Option<String>,
     #[serde(rename = "@removed", default)]
     removed: Option<Value>,
+}
+
+fn graph_rsvp(response: Option<&str>) -> RsvpStatus {
+    match response.unwrap_or_default().to_ascii_lowercase().as_str() {
+        "accepted" | "organizer" => RsvpStatus::Accepted,
+        "tentativelyaccepted" => RsvpStatus::Tentative,
+        "declined" => RsvpStatus::Declined,
+        "notresponded" | "none" => RsvpStatus::NeedsAction,
+        _ => RsvpStatus::Unknown,
+    }
 }
 
 impl GraphEvent {
@@ -446,6 +490,21 @@ impl GraphEvent {
             })
             .filter_map(|a| a.email_address.as_ref()?.address.clone())
             .collect();
+        let mut participants = Vec::new();
+        if let Some(org) = self.organizer.and_then(|o| o.email_address)
+            && let Some(email) = org.address
+        {
+            upsert_participant(
+                &mut participants,
+                Participant {
+                    email,
+                    name: org.name.unwrap_or_default(),
+                    status: RsvpStatus::Unknown,
+                    is_organizer: true,
+                    is_resource: false,
+                },
+            );
+        }
         let own_from_attendees = attendees.iter().find_map(|a| {
             let addr = a.email_address.as_ref()?.address.as_deref()?;
             if !addr.eq_ignore_ascii_case(own_email) {
@@ -464,6 +523,29 @@ impl GraphEvent {
                 ),
             ))
         });
+        for attendee in attendees {
+            let Some(addr) = attendee.email_address else {
+                continue;
+            };
+            let Some(email) = addr.address else {
+                continue;
+            };
+            let status = graph_rsvp(attendee.status.as_ref().and_then(|s| s.response.as_deref()));
+            let is_resource = attendee
+                .attendee_type
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("resource"));
+            upsert_participant(
+                &mut participants,
+                Participant {
+                    email,
+                    name: addr.name.unwrap_or_default(),
+                    status,
+                    is_organizer: false,
+                    is_resource,
+                },
+            );
+        }
         let top_pending = self
             .response_status
             .as_ref()
@@ -474,6 +556,20 @@ impl GraphEvent {
             None if top_pending => (own_email.to_owned(), true),
             None => (String::new(), false),
         };
+        let location = self
+            .location
+            .and_then(|l| l.display_name)
+            .as_deref()
+            .map(sanitize_location)
+            .unwrap_or_default();
+        let raw_notes = self
+            .body_preview
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.body.and_then(|b| b.content));
+        let notes_preview = raw_notes
+            .as_deref()
+            .map(sanitize_notes_preview)
+            .unwrap_or_default();
         Event {
             id: self.id,
             etag: self.etag.unwrap_or_default(),
@@ -486,6 +582,9 @@ impl GraphEvent {
             end: format_dt(self.end),
             pending,
             accepted_guests,
+            participants,
+            location,
+            notes_preview,
             own_attendee,
         }
     }
@@ -592,4 +691,63 @@ fn classify_response(response: Response) -> Result<String, Error> {
         )));
     }
     Err(Error::Status(status))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn graph_event_populates_participants_resources_location_and_notes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let preview = format!("Kickoff\x00 notes {}", "z".repeat(2500));
+        let raw: GraphEvent = serde_json::from_value(json!({
+            "id": "g1",
+            "@odata.etag": "W/\"1\"",
+            "subject": "Design Review",
+            "start": { "dateTime": "2026-10-15T10:00:00", "timeZone": "UTC" },
+            "end": { "dateTime": "2026-10-15T11:00:00", "timeZone": "UTC" },
+            "location": { "displayName": "Teams Meeting" },
+            "bodyPreview": preview,
+            "organizer": { "emailAddress": { "address": "alice@partner.io", "name": "Alice" } },
+            "attendees": [
+                { "emailAddress": { "address": "alice@partner.io" }, "status": { "response": "organizer" }, "type": "required" },
+                { "emailAddress": { "address": "bob@acme.com", "name": "Bob" }, "status": { "response": "tentativelyAccepted" }, "type": "optional" },
+                { "emailAddress": { "address": "room@acme.com", "name": "Room 1" }, "status": { "response": "accepted" }, "type": "resource" },
+                { "emailAddress": { "address": "me@acme.com" }, "status": { "response": "notResponded" }, "type": "required" }
+            ]
+        }))?;
+        let event = raw.into_event("me@acme.com");
+        assert!(event.pending);
+        assert_eq!(event.location, "Teams Meeting");
+        assert_eq!(
+            event.notes_preview.chars().count(),
+            crate::event::MAX_NOTES_PREVIEW_CHARS
+        );
+        assert!(!event.notes_preview.chars().any(char::is_control));
+        assert_eq!(event.participants.len(), 4);
+
+        let alice = event
+            .participants
+            .iter()
+            .find(|p| p.email == "alice@partner.io")
+            .ok_or("missing alice")?;
+        assert!(alice.is_organizer);
+        assert_eq!(alice.status, RsvpStatus::Accepted);
+
+        let bob = event
+            .participants
+            .iter()
+            .find(|p| p.email == "bob@acme.com")
+            .ok_or("missing bob")?;
+        assert_eq!(bob.status, RsvpStatus::Tentative);
+
+        let room = event
+            .participants
+            .iter()
+            .find(|p| p.email == "room@acme.com")
+            .ok_or("missing room")?;
+        assert!(room.is_resource);
+        Ok(())
+    }
 }

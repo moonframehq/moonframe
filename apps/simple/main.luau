@@ -48,8 +48,7 @@ local layouts: any = layout_asks { data = true }
 local navigating: any = navigation_asks { data = true }
 local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
-local entry, kind_of, records, title_of = look.entry, look.kind_of, look.records, look.title_of
-local all_chats = look.all_chats
+local all_chats, entry, kind_of, records, title_of = look.all_chats, look.entry, look.kind_of, look.records, look.title_of
 
 -- `n` is its place in this window's list, `window` the number of the window
 -- its agent writes: the chat provider gives those out, for every window of
@@ -143,7 +142,7 @@ type State = {
 	suggested: { n: number, seat: number, text: string, by: string, key: string? }?,
 	-- Which chat works on which item of a list (components/work-chats).
 	work: { any }?,
-	popups: any, -- what agents show over it all (components/popup-desk)
+	mute_popups: boolean?, popups: any, -- what agents show over it all (components/popup-desk)
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -435,6 +434,7 @@ local function viewing(state: State, sends: { any })
 end
 
 local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, sidebar = SIDEBAR, panel = PANEL }
+local loaded_mods: { string }? = nil
 local OVER_CHATS = { "alone", "export-debug", "hide-window", "open-copy", "send-copy", "show-tools", "show-window" }
 local function step(state: State, msg: any): (State?, { any }?)
 	if not layouts.own(msg) then state.refused = nil end
@@ -485,6 +485,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "usual-navigation" then
 		simple_navigation { state = state, toggle = true }
+	elseif msg == "mute-popups" then
+		return state, popups.toggle_mute(state)
 	elseif msg == "alone" then
 		state.alone = not state.alone
 	elseif msg == "show-chats" then
@@ -524,6 +526,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 	elseif type(msg) ~= "table" then
 		return nil, nil
 	elseif msg.activity ~= nil then
+		if type(msg.activity) == "string" and loaded_mods and not table.find(loaded_mods, msg.activity) then return nil, nil end
 		state.app, state.from = msg.activity or nil, msg.from
 		if state.app then
 			state.seen[state.app], state.history = true, false
@@ -853,6 +856,7 @@ return mod<<State>> {
 	end,
 
 	view = function(state, app)
+		loaded_mods = app.mods
 		local n = state.current or state.last + 1
 		local chat = current(state)
 		local home = state.home and not state.history
@@ -860,7 +864,7 @@ return mod<<State>> {
 		local saved = home and not state.plain and entry(service and service.saved, state.start)
 		local custom = if saved and table.find(app.mods, saved.id) then saved else nil
 		local copy = entry(service and service.copies, state.copy)
-		local example = entry(service and service.examples and service.examples.list, state.example)
+		local example = if state.example then entry((look.examples(service, app) or {}).list, state.example) else nil
 		-- A new chat may start from a saved UI, beside it or to copy, unless
 		-- that was deleted since.
 		local empty = not chat and not copy and not example and not state.home
@@ -949,7 +953,7 @@ return mod<<State>> {
 				listed = state.history,
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
 				topics = state.chats,
-				layout = layout, muted = if chat and popups.muted(state, `window-{chat.window}`) then `window-{chat.window}` else nil,
+				layout = layout, muted = if chat and not state.mute_popups and popups.muted(state, `window-{chat.window}`) then `window-{chat.window}` else nil,
 				panel = if has_panel then { open = panel, width = with_panel, lit = agent_tabs } else nil,
 			}
 		local main = ui.column {
@@ -985,7 +989,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			palette = state.palette and simple_palette { id = "palette", app = palette_told { app = app }, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
+			palette = state.palette and simple_palette { id = "palette", app = palette_told { app = app }, apps = apps, used = state.picks, mute_popups = state.mute_popups, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
 			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,

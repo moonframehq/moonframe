@@ -1,21 +1,27 @@
 // keep-sorted start
 mod mail;
+mod meeting_briefs;
 mod outgoing;
+mod reply_zero;
 mod rules;
+mod subscriptions;
 // keep-sorted end
 
 use {
     super::{access::AccessContext, args::Args},
     anyhow::{Context, Result, bail},
     mail::*,
+    meeting_briefs::*,
     moonmail_core::{MailPage, MailQuery, MailRepository, MessageId, ViewFilter},
     moonmail_network::Account,
     moonmail_search::SqliteIndex,
     moonmail_store::{Archive, Capability},
     outgoing::*,
+    reply_zero::*,
     rules::*,
     serde_json::{Value, json},
     std::{collections::HashSet, path::Path},
+    subscriptions::*,
 };
 
 /// What a tool is called with.
@@ -51,6 +57,9 @@ pub fn call(root: &Path, access: &AccessContext, name: &str, args: &Args<'_>) ->
         "events" => events(call),
         "hooks" => hooks(call),
         "hook_runs" => hook_runs(call),
+        "meeting_brief" => meeting_brief(call),
+        "reply_zero" => reply_zero(call),
+        "subscriptions" => subscriptions(call),
         _ => bail!("Unknown tool `{name}`"),
     }
 }

@@ -7,12 +7,27 @@
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OUT = ROOT / "website/site/simple/live"
-PARTS = (ROOT / "app/components", ROOT / "apps/simple/components")
+
+
+def parts():
+    app = ROOT / "apps/simple"
+    meta = tomllib.loads((app / "moonframe.toml").read_text()).get("app", {})
+    on = set(meta.get("plugins_on", []))
+    plugins = [
+        (app / rel).resolve() / "components"
+        for rel in meta.get("plugins", [])
+        if Path(rel).name in on
+    ]
+    return (ROOT / "app/components", app / "components", *plugins)
+
+
+PARTS = parts()
 ICONS = (ROOT / "assets/icons", ROOT / "crates/moonframe-rune/icons")
 
 

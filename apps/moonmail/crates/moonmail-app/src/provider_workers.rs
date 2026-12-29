@@ -110,6 +110,7 @@ impl Mail {
                 | "settle_agent_send"
                 | "settle_protected_send"
                 | "save_unsubscribe_draft"
+                | "reply_zero_sync_dirty"
                 | "reindex"
         ) {
             self.related_cache.invalidate();

@@ -210,6 +210,7 @@ fn look(pointer: &mut Pointer, cx: &mut App) -> bool {
             fullscreen: false,
             corner: Some(corner),
             panel: false,
+            desktop: false,
             on_top: false,
             private: false,
         };

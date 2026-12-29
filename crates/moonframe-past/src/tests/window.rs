@@ -5,7 +5,6 @@ use {
     super::*,
     moonframe_core::{Roots, Workspace},
     moonframe_providers::{Handle, from_json},
-    std::path::PathBuf,
 };
 
 const CHATS: &str = "window-1/chats-window#c";
@@ -31,9 +30,10 @@ return mod { view = function() return chats_window { id = "c", days = 0, words =
         0,
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let roots: [PathBuf; 4] = [
+    let roots = [
         root.join("app"),
         root.join("examples/projects"),
+        root.join("examples/plugins/past-chats"),
         root.join("apps/simple"),
         user.to_owned(),
     ];

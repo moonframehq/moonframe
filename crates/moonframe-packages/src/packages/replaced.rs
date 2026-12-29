@@ -288,7 +288,10 @@ mod tests {
     fn a_plugin_the_user_turned_on_brings_the_mod_the_app_trusts() {
         let mut rig = Rig::new();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        rig.folders.builtin = repository.join("apps/simple");
+        rig.folders.host = Some(AppLayer {
+            path: repository.join("apps/simple"),
+            keep: Vec::new(),
+        });
         let shipped = rig.folders.shipped();
         assert!(
             shipped
