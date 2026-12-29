@@ -46,7 +46,7 @@ mod zoom;
 
 pub(crate) use desktop::Desktop;
 pub use {
-    agents::{MAX_BRIEF, ToolAnswer},
+    agents::{Brief, MAX_BRIEF, ToolAnswer},
     allow_files::AllowFiles,
     allow_http::AllowHttp,
     awake::Awake,
@@ -187,7 +187,7 @@ pub enum Request {
     Answer(ToolAnswer),
     /// `app:brief`: what the agent of each new chat is told, none to say
     /// nothing more.
-    Brief(Option<String>),
+    Brief(Option<Brief>),
     /// `app:start-chat` and `app:keep-chat`: what else an installed package
     /// asks of the chats, which the workspace hands to the shell too.
     Chats(ChatAsk),

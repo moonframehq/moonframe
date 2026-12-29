@@ -2,12 +2,14 @@
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
 local chat_history = use "chat-history"
+local chat_lookup = use "chat-lookup"
 local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local received_chat = use "received-chat"
 local simple_chat = use "simple-chat"
 local simple_home = use "simple-home"
+local look: any = chat_lookup {}
 
 type Size = { width: number, height: number }
 type Props = {
@@ -90,7 +92,7 @@ return component {
 			return chat_history {
 				id = "list",
 				history = service and service.history,
-				examples = service and service.examples,
+				examples = look.examples(service, app),
 				copies = service and service.copies,
 				shown = if chat then chat.chat elseif copy then copy.id else nil,
 				start = state.place,
@@ -128,7 +130,6 @@ return component {
 				room = "room",
 				seat = n,
 				window = chat and chat.window,
-				locates = app.location ~= nil and app.location.available == true,
 				chat = chat and chat.chat,
 				started = { started = n },
 				link = "link",

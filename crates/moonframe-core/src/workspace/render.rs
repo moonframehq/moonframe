@@ -6,6 +6,7 @@ use super::*;
 /// The keys of `app` it sets itself, over any the host shares by that name.
 pub(super) const BUILT: &[&str] = &[
     "appearance",
+    "bundled_components",
     "capabilities",
     "dark",
     "desktop",
@@ -149,6 +150,10 @@ impl Workspace {
         // provider event for provider/* listeners on mount or reload.
         app.entry("desktop".to_owned())
             .or_insert_with(commands::disabled);
+        app.insert(
+            "bundled_components".to_owned(),
+            self.library.bundled_components.clone(),
+        );
         app.insert("kinds".to_owned(), SharedData::new(self.kinds()));
         app.insert(
             "looks".to_owned(),

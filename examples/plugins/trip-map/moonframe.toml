@@ -1,0 +1,6 @@
+[plugin]
+access      = "Looks up place photos and summaries on Wikipedia and Wikimedia Commons, and caches downloaded photos locally"
+description = "Routes, driving times and place cards on a street map, ready for any chat's window"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"map-pin","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.7,"ink":"muted-foreground/40"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Trip Map"

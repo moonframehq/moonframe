@@ -18,6 +18,7 @@ fn open() -> (tempfile::TempDir, Workspace) {
     let roots = [
         root.join("app"),
         root.join("examples/projects"),
+        root.join("examples/plugins/calendars"),
         root.join("apps/simple"),
         user.path().to_owned(),
     ];

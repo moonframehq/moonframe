@@ -24,7 +24,7 @@ mod gallery;
 mod history;
 mod incremental;
 mod kept;
-mod languages;
+mod keys;
 mod limited;
 mod load;
 mod look;
@@ -118,7 +118,8 @@ pub struct Workspace {
     reloading: bool,
     /// Whether views are read strictly, as a check reads them.
     strict: bool,
-    /// Where entries' views are published, and the draw each was published at.
+    /// Where entries' views are published as they draw, and the draw each
+    /// was published at.
     shared: Option<(crate::entries::Entries, BTreeMap<String, u64>)>,
     roots: Roots,
     /// A static checked shell must stay isolated even when a host
@@ -346,7 +347,7 @@ pub(crate) fn scratch(name: &str) -> bool {
 /// the last good view instead of blanking the window.
 #[derive(Default)]
 pub struct Slot {
-    brief: Option<String>, // what it tells new chats (`app:brief`)
+    brief: Option<crate::Brief>, // what it tells new chats (`app:brief`)
     personal: Option<Box<personal::Overrides>>,
     /// The last working module and its file path until the new module's first
     /// view succeeds.
@@ -905,31 +906,24 @@ impl Workspace {
         self.style_error.as_ref()
     }
 
-    /// The shell, each mod and each mounted copy of a mod (a tab's
-    /// `editor#1`) with `keys` of its own: who a keystroke nothing nearer
-    /// takes goes to. Every copy hears it, so the one on screen does.
-    pub fn mod_keys(&self) -> impl Iterator<Item = (&str, &crate::Keys)> {
-        self.named_slots()
-            .filter_map(|(name, slot)| Some((name, slot.keys()?)))
-            .filter(|(_, keys)| !keys.is_empty())
+    /// The language the app's words are shown in, as a BCP 47 tag.
+    pub fn locale(&self) -> String {
+        self.words.locale()
     }
 
-    /// The shell, each mod and each copy of one, by name.
-    fn named_slots(&self) -> impl Iterator<Item = (&str, &Slot)> {
-        std::iter::once((SHELL, &self.shell))
-            .chain(self.mods.iter().map(|(name, slot)| (name.as_str(), slot)))
-            .chain(
-                self.instances
-                    .iter()
-                    .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
-            )
-    }
-
-    /// Each module with `paste` of its own, and what it hears a paste as:
-    /// files or a picture pasted while no field or terminal has focus.
-    pub fn mod_pastes(&self) -> impl Iterator<Item = (&str, &Data)> {
-        self.named_slots()
-            .filter_map(|(name, slot)| Some((name, slot.paste()?)))
+    /// Shows the app in the first of `tags` (BCP 47, most preferred first)
+    /// it has words in, reloading when that changes the list. Tags that do
+    /// not parse are skipped; none left means the system's languages.
+    pub fn set_languages(&mut self, tags: &[&str]) {
+        let mut languages: Vec<unic_langid::LanguageIdentifier> =
+            tags.iter().filter_map(|tag| tag.parse().ok()).collect();
+        if languages.is_empty() {
+            languages = crate::words::requested();
+        }
+        if languages != self.languages {
+            self.languages = languages;
+            self.reload();
+        }
     }
 
     pub fn mod_names(&self) -> impl Iterator<Item = &str> {

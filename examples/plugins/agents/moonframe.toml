@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads your coding agents' session logs on this computer (and Sheprd's connected computers) only while the map is open; copies nothing"
+description = "A live map of every coding-agent session over the last week, with timeline playback and search"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"waypoints","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.7,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Agents"
