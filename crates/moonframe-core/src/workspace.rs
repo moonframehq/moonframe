@@ -97,9 +97,8 @@ pub const SHELL: &str = "shell";
 /// that answer each other cannot hang the window.
 const MAX_MESSAGES: usize = 64;
 
-/// Every message one click may cause, including those to providers and
-/// topics, which do not run an `update` here but still cost: a provider's
-/// queue fills, a topic is saved.
+/// Every message one click may cause, those to providers and topics too: they
+/// run no `update` here, but fill a provider's queue or save a topic.
 const MAX_SENDS: usize = 1024;
 
 /// The most messages one `update` may send.
@@ -926,6 +925,13 @@ impl Workspace {
     /// `editor#1`) with `keys` of its own: who a keystroke nothing nearer
     /// takes goes to. Every copy hears it, so the one on screen does.
     pub fn mod_keys(&self) -> impl Iterator<Item = (&str, &crate::Keys)> {
+        self.named_slots()
+            .filter_map(|(name, slot)| Some((name, slot.keys()?)))
+            .filter(|(_, keys)| !keys.is_empty())
+    }
+
+    /// The shell, each mod and each copy of one, by name.
+    fn named_slots(&self) -> impl Iterator<Item = (&str, &Slot)> {
         std::iter::once((SHELL, &self.shell))
             .chain(self.mods.iter().map(|(name, slot)| (name.as_str(), slot)))
             .chain(
@@ -933,20 +939,12 @@ impl Workspace {
                     .iter()
                     .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
             )
-            .filter_map(|(name, slot)| Some((name, slot.keys()?)))
-            .filter(|(_, keys)| !keys.is_empty())
     }
 
     /// Each module with `paste` of its own, and what it hears a paste as:
     /// files or a picture pasted while no field or terminal has focus.
     pub fn mod_pastes(&self) -> impl Iterator<Item = (&str, &Data)> {
-        std::iter::once((SHELL, &self.shell))
-            .chain(self.mods.iter().map(|(name, slot)| (name.as_str(), slot)))
-            .chain(
-                self.instances
-                    .iter()
-                    .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
-            )
+        self.named_slots()
             .filter_map(|(name, slot)| Some((name, slot.paste()?)))
     }
 

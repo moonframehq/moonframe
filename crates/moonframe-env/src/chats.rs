@@ -11,11 +11,36 @@ use std::{
 pub struct Chat {
     /// Its program, which started the agent and all it runs.
     pub pid: u32,
+    /// Only set for a fresh, active chat given this server at launch.
+    pub signing_birth: Option<u64>,
     pub agent: String,
     /// The folder it works in as it was before its agent first ran, with no
     /// link left in it: the agent may have put another in its place since.
     /// None when that is not known; it then gets no folder's key.
     pub folder: Option<PathBuf>,
+}
+
+/// Read on the chat launch thread and again on the signing worker. Never
+/// restored from the session file. Without the provider no keys are offered.
+pub fn signing_birth(pid: u32) -> Option<u64> {
+    #[cfg(feature = "provider")]
+    {
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+        let mut system = System::new().ok()?;
+        let pid = Pid::from_u32(pid);
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        let start = system.process(pid)?.start_time();
+        (start != 0).then_some(start)
+    }
+    #[cfg(not(feature = "provider"))]
+    {
+        let _ = pid;
+        None
+    }
 }
 
 type Chats = Box<dyn Fn() -> Vec<Chat> + Send>;

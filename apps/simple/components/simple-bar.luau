@@ -36,6 +36,7 @@ type Props = {
 	versions: { version: any, busy: boolean, icon: string? }?,
 	listed: boolean?,
 	topics: { any }?,
+	muted: string?,
 	panel: { open: boolean, width: number, lit: boolean }?,
 }
 
@@ -116,6 +117,7 @@ return component {
 		["chat"] = "the chat shown, to send a copy of or export, and whether its window is kept in the activity bar",
 		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
 		["listed"] = "Earlier Chats shows, and names itself in place of the title",
+		["muted"] = "the window of the chat shown, once the user muted its popups",
 		["topics"] = "the user's chats, for new ideas, as who asks for an account",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
@@ -167,6 +169,7 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
+			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
