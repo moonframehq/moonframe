@@ -191,7 +191,23 @@ pub(super) fn handle_action(
     message: &Data,
 ) -> Result<Option<String>> {
     match action {
-        "reply_zero_open" | "reply_zero_refresh" => {
+        "reply_zero_open" => {
+            if let Some(tab) = ReplyState::parse(data_str(message, "tab"))
+                && tab != ReplyState::None
+            {
+                state.tab = tab;
+            }
+            if archive.reply_zero_needs_backfill()? {
+                let count = state.rebuild_and_refresh(archive, selected)?;
+                Ok(Some(format!(
+                    "Reply Zero refreshed ({count} threads checked)"
+                )))
+            } else {
+                state.refresh(archive, selected)?;
+                Ok(None)
+            }
+        },
+        "reply_zero_refresh" => {
             if let Some(tab) = ReplyState::parse(data_str(message, "tab"))
                 && tab != ReplyState::None
             {
@@ -361,22 +377,35 @@ mod tests {
         )?;
 
         let mut state = ReplyZeroState::default();
-        let refresh = Data::map([
+        let open = Data::map([
             ("action", Data::from("reply_zero_open")),
+            ("tab", Data::from("to_reply")),
+        ]);
+        let open_status = handle_action(
+            &mut state,
+            &mut archive,
+            Some(msg_id),
+            "reply_zero_open",
+            &open,
+        )?;
+        assert!(open_status.is_none());
+        assert!(state.loaded);
+        assert_eq!(state.counts.to_reply, 1);
+        assert_eq!(state.counts.to_reply_overdue, 1);
+        assert!(state.banner.is_some());
+
+        let refresh = Data::map([
+            ("action", Data::from("reply_zero_refresh")),
             ("tab", Data::from("to_reply")),
         ]);
         let status = handle_action(
             &mut state,
             &mut archive,
             Some(msg_id),
-            "reply_zero_open",
+            "reply_zero_refresh",
             &refresh,
         )?;
         assert!(status.is_some());
-        assert!(state.loaded);
-        assert_eq!(state.counts.to_reply, 1);
-        assert_eq!(state.counts.to_reply_overdue, 1);
-        assert!(state.banner.is_some());
 
         let mut snap = json!({});
         state.write_snapshot(&mut snap);
