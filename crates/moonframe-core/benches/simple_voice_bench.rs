@@ -125,12 +125,16 @@ impl Scene {
             keep: Vec::new(),
         };
         let mut packages = vec![repo.join("examples/projects")];
+        let controls = repo.join("examples/plugins/voice/voice-chat");
+        if controls.is_dir() {
+            packages.push(controls.clone());
+        }
         if mic != Mic::None {
             packages.push(repo.join("examples/plugins/voice"));
         }
         let folder = user.path().join("user");
         let roots = Roots::profile(repo.join("app"), packages, Some(app), None, folder);
-        let mut workspace = Workspace::open(roots, false);
+        let mut workspace = Workspace::open(roots.trusting(&controls), false);
         workspace.set_window(WindowState {
             size: Some((1180, 760)),
             ..WindowState::default()
@@ -225,6 +229,9 @@ fn main() -> BenchResult {
         if base
             .join("apps/simple/components/voice-mode.luau")
             .is_file()
+            || base
+                .join("examples/plugins/voice/voice-chat/components/voice-mode.luau")
+                .is_file()
         {
             scenes.push(Scene::new("base: mic off", &base, Mic::Off)?);
             scenes.push(Scene::new("base: read aloud", &base, Mic::Reading)?);

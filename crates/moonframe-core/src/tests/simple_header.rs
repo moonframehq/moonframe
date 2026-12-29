@@ -46,10 +46,13 @@ fn with_memories() -> (tempfile::TempDir, Workspace) {
     };
     let packages = [
         root.join("examples/projects"),
+        root.join("examples/plugins/agents"),
         root.join("examples/plugins/memories"),
+        root.join("examples/plugins/schedules"),
     ];
     let folder = user.path().join("user");
-    let roots = Roots::profile(root.join("app"), packages, Some(app), None, folder);
+    let roots = Roots::profile(root.join("app"), packages, Some(app), None, folder)
+        .trusting(&root.join("examples/plugins/memories"));
     let mut ws = Workspace::open(roots, false);
     sized(&mut ws, 680, 480);
     ws.take_outbox();
@@ -270,7 +273,12 @@ fn what_the_header_has_an_icon_for_keeps_its_key_out_of_the_menus() {
         assert!(item.shortcut.is_some() && !listed, "{label}");
     }
     assert!(!items.iter().any(|(item, _)| item.label == "Home"));
-    assert!(items.iter().any(|(item, on)| item.label == "Agents" && *on));
+    for label in ["Agents", "Schedules"] {
+        assert!(
+            items.iter().any(|(item, on)| item.label == label && *on),
+            "{label}"
+        );
+    }
 }
 
 #[test]
