@@ -143,11 +143,13 @@ impl Picture {
     }
 }
 
+/// Gives up only on a hang: the first page starts WebKit's own processes,
+/// which took a busy CI machine more than 20 s.
 fn until(what: &str, mut ready: impl FnMut() -> bool) {
     let started = Instant::now();
     while !ready() {
         assert!(
-            started.elapsed() < Duration::from_secs(20),
+            started.elapsed() < Duration::from_secs(120),
             "waiting until {what}"
         );
         turn(0.005);
