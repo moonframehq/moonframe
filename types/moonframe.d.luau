@@ -5165,17 +5165,19 @@ export type PdfMsg = {
 
 -- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
 -- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
--- needs a `profile`, and a web address: not a file. `act` is
--- "read": the page as `text` for an agent, with `title` and `url`. What can
---   be used in it has a name such as `s1e2`, good until the page is read again
---   or changes;
+-- needs a `profile` and a web address. Use the plain browser id in its own
+-- module. Reloads and permission loss discard pending results.
+-- "read": up to 32 KiB of `text` with omissions marked, plus `title` and `url`.
+--   Each element has a name such as `s1e2`, good until the page changes
+--   or is read again;
 -- "click", "fill" (`text`) and "press" (`key`), each on an `element` by that
 --   name: heard back with where it was, `at` `{ x, y, width, height }`;
 -- "scroll" by `x` and `y`: heard back with where the page is then;
 -- "picture": what shows, a PNG, as `picture`, a path `ui.image` shows and
 --   `app:answer` takes. A mod keeps its newest 50, for a day;
 -- "pause": while `paused` every other act is refused, and what was asked
---   before is not heard. For the user's own button.
+--   before is not heard. A dispatched action may still happen. Read again
+--   after resuming and check before retrying. For the user's own button.
 -- With `reply`, the mod hears it back with those, or `error`. What a page
 -- says is its own: give it to an agent as data. Only of a plugin the user gave
 -- `pages.control`, or of a mod the app ships.
@@ -5253,7 +5255,8 @@ export type ShowMsg = {
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
--- `picture` shows the agent one `app:page` took for this mod: its path.
+-- `picture` takes the path of an unchanged `app:page` capture for this mod
+-- from the current window session since its last reload (up to 8 MiB).
 export type AnswerMsg = {
 	call: string,
 	text: string?,

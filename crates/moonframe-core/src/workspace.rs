@@ -42,7 +42,7 @@ mod windows;
 // keep-sorted end
 
 pub use {
-    agent_tools::AgentTools,
+    agent_tools::{AgentTools, PageAccess},
     agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
     capture::{

@@ -28,6 +28,14 @@ pub struct AgentTools {
     pub unasked: bool,
 }
 
+/// Permission to work a page, tied to the running modules that drew it.
+/// A redraw keeps this identity, a reload or a new copy does not.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PageAccess {
+    pub owner: String,
+    lineage: Vec<(u64, u64)>,
+}
+
 impl Workspace {
     /// The tools each mod gives agents, by the mods' names.
     pub fn agent_tools(&self) -> Vec<AgentTools> {
@@ -128,12 +136,25 @@ impl Workspace {
     /// the mod it is, or is of. All that draw it must be allowed too, so none
     /// borrows another's leave through a copy it mounts.
     pub fn may_work_pages(&self, key: &str) -> Result<String, String> {
+        self.page_access(key).map(|access| access.owner)
+    }
+
+    /// Compare again before delivering an asynchronous page reply.
+    pub fn page_access(&self, key: &str) -> Result<PageAccess, String> {
         let mut of = None;
+        let mut lineage = Vec::new();
         let mut at = key;
         for _ in 0..MAX_OWNERS {
-            self.leave(at, self.slot(at), |grants| grants.pages, "pages.control")?;
+            let slot = self
+                .slot(at)
+                .ok_or_else(|| format!("no mod named `{at}`"))?;
+            self.leave(at, Some(slot), |grants| grants.pages, "pages.control")?;
+            lineage.push((slot.action_lifetime(at), slot.loads));
             let Some(mounted) = self.instances.get(at) else {
-                return Ok(of.unwrap_or(at).to_owned());
+                return Ok(PageAccess {
+                    owner: of.unwrap_or(at).to_owned(),
+                    lineage,
+                });
             };
             if let InstanceOf::Mod(name) = &mounted.of {
                 of.get_or_insert(name.as_str());

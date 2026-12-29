@@ -1706,6 +1706,9 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
 - `app:page`, `msg` `{ browser, act, reply? }`: an agent's side of the mod's own
   `ui.browser` with a `profile`: `read`, `click`, `fill`, `press`, `scroll`,
   `picture` and `pause`, with the permission `pages.control` (`PageMsg`, macOS).
+  Use a plain browser id. A dispatched action may still happen after Pause.
+  Read again after resuming and check before retrying. Reads fit the 32 KiB
+  answer limit. Only return unchanged pictures from the current mod session.
 - `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
