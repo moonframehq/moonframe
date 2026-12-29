@@ -54,19 +54,18 @@ fn gpg_key() -> Data {
     ])
 }
 
-fn settings(platform: Platform) -> (tempfile::TempDir, Workspace) {
+/// The page on Linux, where any program can read the keyring, with `keys`.
+fn page(keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
+    page_on(Platform::Linux, keys)
+}
+
+fn page_on(platform: Platform, keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
     let (dir, mut ws) = simple(&[]);
     ws.set_window(WindowState {
         platform,
         size: Some((680, 480)),
         ..WindowState::default()
     });
-    (dir, ws)
-}
-
-/// The page on Linux, where any program can read the keyring, with `keys`.
-fn page(keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
-    let (dir, mut ws) = settings(Platform::Linux);
     show(&mut ws, keys);
     ws.take_outbox();
     (dir, ws)
@@ -140,12 +139,11 @@ fn before_any_key_each_card_says_what_makes_one() {
 }
 
 #[test]
-fn windows_omits_the_empty_ssh_card() {
-    let (_dir, mut ws) = settings(Platform::Windows);
-    ws.set_host("env", Data::map([("vars", list(&[]))]));
+fn windows_omits_the_empty_ssh_card_but_keeps_signing_setup() {
+    let (_dir, ws) = page_on(Platform::Windows, vec![]);
     let shown = lines(&ws);
-    assert!(shown.contains("Commit signing"));
     assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
+    assert!(shown.contains("Set up signing"));
 }
 
 #[test]

@@ -17,25 +17,49 @@ pub struct Server<'a> {
     pub tools: Value,
 }
 
+/// What a tool answers: text, and a picture beside it where it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    pub text: String,
+    /// A PNG, in base64.
+    pub png: Option<String>,
+}
+
+impl From<String> for Told {
+    fn from(text: String) -> Self {
+        Self { text, png: None }
+    }
+}
+
+impl Told {
+    fn content(self) -> Value {
+        let text = json!({ "type": "text", "text": self.text });
+        match self.png {
+            Some(png) => json!([text, { "type": "image", "data": png, "mimeType": "image/png" }]),
+            None => json!([text]),
+        }
+    }
+}
+
 impl Server<'_> {
     /// Serves requests from `input` until it ends; `call` runs a tool by
     /// its name and arguments, and says what it found or what went wrong.
-    pub fn serve(
+    pub fn serve<T: Into<Told>>(
         &self,
         input: impl BufRead,
         output: impl Write,
-        call: impl Fn(&str, &Value) -> Result<String, String>,
+        call: impl Fn(&str, &Value) -> Result<T, String>,
     ) -> std::io::Result<()> {
         self.serve_calls(input, output, |tool, args, _| call(tool, args))
     }
 
     /// As [`Self::serve`], and `call` is also told the id the agent's chat
     /// knows the call by, from an agent that says (see [`super::caller`]).
-    pub fn serve_calls(
+    pub fn serve_calls<T: Into<Told>>(
         &self,
         input: impl BufRead,
         mut output: impl Write,
-        call: impl Fn(&str, &Value, Option<&str>) -> Result<String, String>,
+        call: impl Fn(&str, &Value, Option<&str>) -> Result<T, String>,
     ) -> std::io::Result<()> {
         for line in input.lines() {
             if let Some(answer) = self.answer(&line?, &call) {
@@ -47,10 +71,10 @@ impl Server<'_> {
     }
 
     /// The answer to one line, `None` for a notification.
-    pub fn answer(
+    pub fn answer<T: Into<Told>>(
         &self,
         line: &str,
-        call: &impl Fn(&str, &Value, Option<&str>) -> Result<String, String>,
+        call: &impl Fn(&str, &Value, Option<&str>) -> Result<T, String>,
     ) -> Option<Value> {
         if line.trim().is_empty() {
             return None;
@@ -72,12 +96,12 @@ impl Server<'_> {
             "ping" => json!({}),
             "tools/list" => json!({ "tools": self.tools }),
             "tools/call" if self.has(tool) => {
-                let (text, failed) =
+                let (told, failed) =
                     match call(tool, &params["arguments"], params["_meta"][CALL].as_str()) {
-                        Ok(text) => (text, false),
-                        Err(text) => (text, true),
+                        Ok(told) => (told.into(), false),
+                        Err(text) => (text.into(), true),
                     };
-                json!({ "content": [{ "type": "text", "text": text }], "isError": failed })
+                json!({ "content": told.content(), "isError": failed })
             },
             other => return Some(error(id, -32601, &format!("no `{other}` of that name"))),
         };
@@ -125,6 +149,26 @@ mod tests {
         let other = json!({ "id": 3, "method": "tools/call", "params": { "name": "x" } });
         assert!(ask(other).unwrap().get("error").is_some());
         assert!(ask(json!({ "method": "notifications/initialized" })).is_none());
+    }
+
+    #[test]
+    fn a_picture_goes_beside_the_text() {
+        let server = Server {
+            name: "s",
+            version: "1",
+            tools: json!([{ "name": "look" }]),
+        };
+        let line = json!({ "id": 1, "method": "tools/call", "params": { "name": "look" } });
+        let said = server.answer(&line.to_string(), &|_, _, _| {
+            Ok(Told {
+                text: "The page.".to_owned(),
+                png: Some("iVBOR".to_owned()),
+            })
+        });
+        let content = &said.unwrap()["result"]["content"];
+        assert_eq!(content[0]["text"], "The page.");
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["data"], "iVBOR");
     }
 
     #[test]
