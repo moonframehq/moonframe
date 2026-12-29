@@ -1,7 +1,11 @@
 //! Building the app as a bundle, and checking for and installing updates.
 
 use super::*;
+#[cfg(feature = "updates")]
+use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(feature = "updates")]
+mod drawn;
 #[cfg(feature = "updates")]
 mod pill;
 
@@ -13,6 +17,9 @@ pub(super) struct Updating {
     /// The newer release an automatic check found: the pill offers it until
     /// the user takes it or says Later.
     offer: Option<crate::update::Release>,
+    /// What of the shell draws the offer and the download from `app.update`,
+    /// in place of the pill and the note (`app:update`).
+    drawer: Option<String>,
 }
 
 #[cfg(feature = "updates")]
@@ -27,6 +34,10 @@ enum Step {
     Installing {
         label: SharedString,
         percent: Option<u8>,
+        /// What is being installed, to offer again if it is cancelled.
+        release: crate::update::Release,
+        /// False once the user cancelled the download.
+        going: Arc<AtomicBool>,
     },
 }
 
@@ -34,9 +45,12 @@ enum Step {
 impl Updating {
     /// The note at the bottom while an update installs, with its progress.
     pub(super) fn note(&self, cx: &App) -> Option<AnyElement> {
-        let Step::Installing { label, percent } = &self.step else {
+        let Step::Installing { label, percent, .. } = &self.step else {
             return None;
         };
+        if self.drawer.is_some() {
+            return None;
+        }
         Some(toasts::progress(label.clone(), *percent, cx))
     }
 
@@ -318,23 +332,26 @@ impl MoonframeApp {
         let title = crate::title();
         let installing = SharedString::from(format!("Installing {title} {}…", release.version));
         self.toast = None;
-        self.updating = Updating {
-            step: Step::Installing {
-                label: format!("Downloading {title} {}…", release.version).into(),
-                percent: None,
-            },
-            offer: None,
+        let going = Arc::new(AtomicBool::new(true));
+        self.updating.step = Step::Installing {
+            label: format!("Downloading {title} {}…", release.version).into(),
+            percent: None,
+            release: release.clone(),
+            going: going.clone(),
         };
+        self.updating.offer = None;
+        self.tell_update(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let (progress, mut percents) = futures::channel::mpsc::unbounded();
             let staging = cx.background_executor().spawn({
                 let release = release.clone();
+                let going = going.clone();
                 async move {
                     let told = |percent| {
                         let _ = progress.unbounded_send(percent);
                     };
-                    crate::update::stage(&release, &source, told).and_then(crate::update::relaunch)
+                    crate::update::stage(&release, &source, &going, told)
                 }
             });
             // Ends when the download does: its sender goes with `stage`.
@@ -343,30 +360,51 @@ impl MoonframeApp {
                     let Step::Installing {
                         label,
                         percent: shown,
+                        going: current,
+                        ..
                     } = &mut this.updating.step
                     else {
                         return;
                     };
+                    // One cancelled, and another started since.
+                    if !Arc::ptr_eq(current, &going) {
+                        return;
+                    }
                     // Checking and unpacking it take a moment more.
                     if percent == 100 {
                         *label = installing.clone();
                     }
                     *shown = Some(percent);
+                    this.tell_update(cx);
                     // Under another note nothing changes on screen: that
                     // note's end redraws with the latest.
-                    if this.toast.is_none() {
+                    if this.toast.is_none() && this.updating.drawer.is_none() {
                         cx.notify();
                     }
                 });
             }
             let staged = staging.await;
-            match staged {
+            // From here it can no longer be cancelled.
+            let goes = this.update(cx, |this, cx| this.commit_update(&going, cx));
+            if !goes.unwrap_or(false) {
+                // What was staged goes with it, files and all.
+                cx.background_executor()
+                    .spawn(async move { drop(staged) })
+                    .detach();
+                return;
+            }
+            let relaunching = cx
+                .background_executor()
+                .spawn(async move { staged.and_then(crate::update::relaunch) })
+                .await;
+            match relaunching {
                 Ok(()) => {
                     tracing::info!("installing {} and starting again", release.version);
                     // Clear the state so if a close guard holds back quit,
                     // the UI does not remain permanently locked.
                     let _ = this.update(cx, |this, cx| {
                         this.updating.step = Step::No;
+                        this.tell_update(cx);
                         cx.notify();
                     });
                     // A mod may have started holding since: the installer
@@ -378,6 +416,7 @@ impl MoonframeApp {
                     cx.update(|cx| cx.open_url(&release.page));
                     let _ = this.update(cx, |this, cx| {
                         this.updating.step = Step::No;
+                        this.tell_update(cx);
                         this.show_toast_text(format!("The update failed: {problem}").into(), cx);
                     });
                 },
@@ -389,6 +428,15 @@ impl MoonframeApp {
 
 #[cfg(not(feature = "updates"))]
 impl MoonframeApp {
+    pub(super) fn update_request(
+        &mut self,
+        from: &str,
+        _: moonframe_core::Update,
+        _: &mut Context<Self>,
+    ) {
+        self.built_with(from, false, "updates");
+    }
+
     pub(crate) fn toggle_beta_releases(&mut self, cx: &mut Context<Self>) {
         self.check_for_updates(true, cx);
     }

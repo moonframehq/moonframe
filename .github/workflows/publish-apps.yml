@@ -323,9 +323,17 @@ jobs:
       TITLE: ${{ inputs.app && inputs.title || 'Moonframe apps' }} ${{ inputs.version }}
       MOONFRAME: ${{ inputs.moonframe || inputs.version }}
       APP: ${{ inputs.app }}
+      APP_TITLE: ${{ inputs.title }}
       RELEASE_SHA: ${{ inputs.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Beside the files to publish, for the script that writes the notes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: source
+          sparse-checkout: scripts/release
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-${{ inputs.artifacts }}files
@@ -370,7 +378,20 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -X POST \
               -f "ref=refs/tags/$TAG" -f "sha=$RELEASE_SHA"
           notes="The apps built on Moonframe $MOONFRAME, each to install on its own."
-          [[ -z "$APP" ]] || notes="Built on Moonframe $MOONFRAME, to install on its own."
+          if [[ -n "$APP" ]]; then
+            notes="Built on Moonframe $MOONFRAME, to install on its own."
+            # What the app lists as it offers this release: the pull requests
+            # named for it since its last one. Without them it still goes out.
+            since=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --exclude-drafts \
+              --json tagName --jq "[.[].tagName | select(startswith(\"$APP-v\") or startswith(\"apps-v\"))] | first // empty") || since=
+            if [[ -n "$since" ]] && news=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -X POST -f "tag_name=$TAG" -f "previous_tag_name=$since" --jq .body |
+              python3 -I source/scripts/release/app-notes.py "$APP_TITLE"); then
+              [[ -z "$news" ]] || notes+=$'\n\n## What\'s new\n\n'"$news"
+            else
+              echo "::warning::no notes on what is new in $TAG"
+            fi
+          fi
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --latest=false --title "$TITLE" --notes "$notes" dist/*
       - name: Check the uploaded draft, then publish it

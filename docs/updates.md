@@ -37,6 +37,8 @@ Updates…**, under About:
   dialog's Later, is not offered again until a newer one is out; Check for
   Updates still offers it. A check that cannot reach GitHub is tried again
   an hour later. Runs from source check only when asked.
+- A shell can draw that offer itself, in place of the pill: see
+  [Drawing the offer](#drawing-the-offer).
 - GitHub answers 60 requests an hour from one address without signing in,
   for every app there together. So in a repository that releases several
   apps, or with Beta Releases on, an hourly check is one request, for the
@@ -95,6 +97,27 @@ command `check-for-updates`:
 ```lua
 { title = "Help", items = { { label = "Check for Updates…", command = "check-for-updates" } } }
 ```
+
+## Drawing the offer
+
+`app.update` says what is offered: `version`, `current` (the one running),
+`page`, `installs` (or it opens the download), `notes`, and its `step`:
+`"offered"`, `"downloading"` with its `percent`, then `"installing"`. It is nil
+with nothing to offer. Simple's title bar draws it (`apps/simple/components/update-button.luau`).
+
+Only the shell, or a component it draws, answers it, with `app:update`:
+
+- `"draw"`, from `init`: it draws the offer and the download from here on. The
+  app's pill and progress note stay away until what asked is unmounted.
+- `"install"`: downloads it, then starts the app again.
+- `"cancel"`: stops the download and offers it again. Too late once it is all in.
+- `"later"`: puts this version off until a newer one is out.
+
+`notes` are the bullets of the releases since the running version, newest
+first, without the "by @someone in <link>" GitHub adds: at most 40 lines, as
+plain text. A release with no bullets has none. An app released from
+Moonframe's repository gets those of the pull requests named for it, as in
+"Simple: a map of your disk" (`scripts/release/app-notes.py`).
 
 ## Releasing your app
 

@@ -18,6 +18,25 @@ from release_plan import bundled, in_production, last_release, releases, unrelea
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
 stamp_version = module_from_spec(spec)
 spec.loader.exec_module(stamp_version)
+spec = spec_from_file_location("app_notes", ROOT / "scripts/release/app-notes.py")
+app_notes = module_from_spec(spec)
+spec.loader.exec_module(app_notes)
+
+
+class AppNotes(unittest.TestCase):
+    def test_only_what_is_named_for_the_app(self):
+        generated = textwrap.dedent("""\
+            ## What's Changed
+            * Simple: a live map of your disk by @penso in https://github.com/o/r/pull/871
+            * Commonplace: a faster test by @penso in https://github.com/o/r/pull/879
+            * Fly cards across a board by @penso in https://github.com/o/r/pull/878
+
+
+            **Full Changelog**: https://github.com/o/r/compare/a...b
+            """)
+        self.assertEqual(app_notes.app_notes(generated, "Simple"),
+                         "* A live map of your disk by @penso in https://github.com/o/r/pull/871")
+        self.assertEqual(app_notes.app_notes("", "Simple"), "")
 
 
 class ReleasePlan(unittest.TestCase):
