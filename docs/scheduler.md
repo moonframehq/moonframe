@@ -28,11 +28,15 @@ with a wake on success. For a reminder without an agent, choose **New**
 and leave the wake option off.
 
 Reviews expire in ten minutes. Only the guarded Schedules activity can
-enable or approve in Simple. A job expands to show its last twenty
-runs and delivery outcomes. **Run now**, **Pause**, **Resume** and
-**Delete** also go through review. **Run now** checks the same approved
-conversation settings as the recurring job. If the model or permission
-mode has changed, restore it or review an updated schedule before running.
+enable or approve in Simple. **Agenda** lists schedules by when they run next, and **Week** lays out the
+seven days from today, both in your own time zone. A job expands to show its
+plan, its last twenty runs and their outcomes. **Run now**, **Pause**,
+**Resume** and **Delete** there apply at once, as the click is your decision;
+**Delete** asks first. The same asked by an agent waits for your review.
+**Run now** checks the same approved conversation settings as the recurring
+job. If the model or permission mode has changed, restore it or review an
+updated schedule before running. **Resume** after such a change waits for
+your review.
 The inbox combines local notifications
 and passive chat results labeled with their destination. A new result
 while open requests a generic desktop notification without its contents.
@@ -62,7 +66,7 @@ command `scheduler_admin guards` returns the receiver handles with a saved
 hold or an authorized or started delivery. Once this check succeeds,
 unaffected conversations regain their normal settings.
 Check the conversation, then use
-**Review hold** to release future work. An ambiguous turn is never resent.
+**Go on…**, then **I looked at it, go on**, to release future work. An ambiguous turn is never resent.
 
 The native provider setting is `scheduler = "schedules"`. The directory
 beside the profile chat store (normally
@@ -81,6 +85,36 @@ the standalone protocol with their own receiver and scope.
 Run `cargo test --locked -p moonframe-chat --test peer` for the Unix
 end-to-end check. It uses a real daemon, stdio bridge, native provider
 and a synthetic ACP peer in a disposable profile.
+
+## On another computer
+
+Simple can put the scheduler on the user's other computers, those saved in
+Sheprd and those `~/.ssh/config` names. This is off
+(`scheduler_elsewhere = false` in `apps/simple/providers/chat/provider.toml`)
+until schedules can be made there: for now it runs with nothing to do.
+
+With it on, the Schedules page lists the computers. None is reached before its
+button is pressed. The app then looks what the computer is, says what it would
+install, and on **Install** downloads `moonframe-schedulerd` of its own version
+from the release, checks it against `SHA256SUMS`, and copies it over the SSH
+login. The computer needs no internet, no administrator and no open port.
+
+- All of it is in `~/.local/share/moonframe/schedulers/<key>/` there: the
+  program, and its database and socket in `state`. The key is this app's own,
+  so two computers of the user's never share one.
+- Linux runs it as the systemd user service `moonframe-scheduler-<key>`, with
+  lingering turned on so it outlives the login and starts with the computer.
+  Where that is refused, the page says so. macOS runs it as the launch agent
+  `dev.moonframe.scheduler.<key>`, from when the user logs in.
+- The operator credential is kept on this computer, in
+  `simple.schedulers.json` beside the chats' records, and is not written there.
+  An agent that can run commands there as the user can still change the
+  database: install it only on a trusted computer.
+- **Update** replaces the program and keeps the schedules. Removing it deletes
+  the folder, schedules and all, and leaves lingering as it is.
+
+To try a build of your own, set `MOONFRAME_SCHEDULER_BUILDS` to a folder with
+files named as the release names them.
 
 ## Try it without touching any personal schedules
 

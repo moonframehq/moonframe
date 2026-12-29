@@ -1,0 +1,382 @@
+//! The mic beside Send in Simple's chats (`voice-mode`), which the Voice
+//! plugin turns on, with what the `voice` provider would say.
+use {
+    super::{simple_plugins::sized, *},
+    crate::{AppLayer, Roots, SHELL},
+};
+
+const TALK: &str = "shell/agent-chat#talk-1";
+const MIC: &str = "shell/agent-chat#talk-1/voice-mode#voice-1";
+const ANSWERS: &str = "shell/agent-chat#talk-1/voice-mode#voice-1/voice-answers#answers-voice-1-1";
+
+fn voice() -> Data {
+    let json = r#"{ "looked": true, "chosen": true, "state": "off", "muted": false, "level": 0,
+        "engines": [], "voices": [], "listen": "local", "speak": "local", "language": "fr",
+        "languages": [{ "id": "en", "name": "English" }, { "id": "fr", "name": "French" }],
+        "speed": 1, "pause": 0.9, "interrupt": false, "sampling": false,
+        "servers": [], "finding": false,
+        "models": { "state": "missing", "percent": 0, "size": 1100000000 } }"#;
+    data(&serde_json::from_str(json).unwrap())
+}
+
+/// Simple on a new chat, with the plugin on.
+fn talking() -> (tempfile::TempDir, Workspace) {
+    let user = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("apps/simple"),
+        keep: Vec::new(),
+    };
+    let packages = [
+        root.join("examples/projects"),
+        root.join("examples/plugins/voice"),
+    ];
+    let folder = user.path().join("user");
+    let roots = Roots::profile(root.join("app"), packages, Some(app), None, folder);
+    let mut ws = Workspace::open(roots, false);
+    sized(&mut ws, 900, 700);
+    assert!(ws.slot(TALK).is_some());
+    assert!(ws.slot(MIC).is_none(), "a mic with nothing to listen");
+    ws.set_host("voice", voice());
+    fine(&ws);
+    assert!(ws.slot(MIC).is_some());
+    ws.take_outbox();
+    (user, ws)
+}
+
+fn data(value: &serde_json::Value) -> Data {
+    match value {
+        serde_json::Value::Null => Data::Nil,
+        serde_json::Value::Bool(on) => (*on).into(),
+        serde_json::Value::Number(number) => match number.as_i64() {
+            Some(whole) => Data::Integer(whole),
+            None => Data::Number(number.as_f64().unwrap()),
+        },
+        serde_json::Value::String(text) => text.as_str().into(),
+        serde_json::Value::Array(list) => Data::List(list.iter().map(data).collect()),
+        serde_json::Value::Object(map) => {
+            Data::map(map.iter().map(|(key, value)| (key.as_str(), data(value))))
+        },
+    }
+}
+
+fn json(value: &Data) -> serde_json::Value {
+    match value {
+        Data::Bool(on) => (*on).into(),
+        Data::Integer(whole) => (*whole).into(),
+        Data::Number(number) => (*number).into(),
+        Data::String(text) => text.to_string().into(),
+        Data::List(list) => list.iter().map(json).collect(),
+        Data::Map(map) => {
+            let fields = map
+                .iter()
+                .map(|(key, value)| (key.to_string(), json(value)));
+            serde_json::Value::Object(fields.collect())
+        },
+        _ => serde_json::Value::Null,
+    }
+}
+
+fn fine(ws: &Workspace) {
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+/// What goes out as `to` hears `msg`, as `(provider, message)`.
+fn hears(ws: &mut Workspace, to: &str, msg: &str) -> Vec<(String, serde_json::Value)> {
+    ws.send(
+        "provider:voice",
+        to,
+        data(&serde_json::from_str(msg).unwrap()),
+    );
+    fine(ws);
+    sent(ws)
+}
+
+fn sent(ws: &mut Workspace) -> Vec<(String, serde_json::Value)> {
+    (ws.take_outbox().into_iter())
+        .map(|(to, _, msg)| (to, json(&msg)))
+        .collect()
+}
+
+fn on(ws: &mut Workspace) {
+    ws.send(MIC, MIC, "mic".into());
+    let asked = sent(ws);
+    assert_eq!(asked, [(
+        "voice".into(),
+        serde_json::json!({ "start": true })
+    )]);
+    hears(
+        ws,
+        MIC,
+        r#"{ "reply": "voice", "action": "start", "ok": true }"#,
+    );
+    let mut now = json(&voice());
+    now["state"] = "listening".into();
+    now["owner"] = MIC.into();
+    ws.set_host("voice", data(&now));
+    fine(ws);
+    ws.take_outbox();
+}
+
+#[test]
+fn the_first_tap_asks_before_anything_is_downloaded_or_heard() {
+    let (_dir, mut ws) = talking();
+    ws.send(MIC, MIC, "setup".into());
+    fine(&ws);
+    assert!(
+        sent(&mut ws)
+            .iter()
+            .all(|(_, msg)| msg.get("start").is_none())
+    );
+    let shown = format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
+    assert!(shown.contains("Accept and Download 1.1 GB"), "{shown}");
+    ws.send(MIC, MIC, "download".into());
+    let asked = sent(&mut ws);
+    let local = serde_json::json!({ "use": { "listen": "local", "speak": "local" } });
+    assert_eq!(asked, [
+        ("voice".into(), local),
+        ("voice".into(), serde_json::json!({ "download": true })),
+    ]);
+}
+
+#[test]
+fn what_is_said_is_sent_and_what_is_typed_stays() {
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    let typed = Data::map([("msg", "draft".into()), ("value", "half a thought".into())]);
+    ws.send(TALK, TALK, typed);
+    ws.take_outbox();
+    let out = hears(
+        &mut ws,
+        MIC,
+        r#"{ "reply": "voice", "said": "Plan a trip" }"#,
+    );
+    let (_, start) = out
+        .iter()
+        .find(|(_, msg)| msg.get("start").is_some())
+        .unwrap();
+    let brief = start["context"].as_str().unwrap();
+    assert!(brief.contains("a few short sentences in French"), "{brief}");
+    let state = ws.slot(TALK).unwrap().state().unwrap().unwrap();
+    assert_eq!(state.get("draft"), Some(&"half a thought".into()));
+    let waiting = state.get("waiting").unwrap();
+    assert_eq!(waiting.get("prompt"), Some(&"Plan a trip".into()));
+    // Typed, a `!` before it would run it as a command.
+    assert_eq!(waiting.get("typed"), None);
+}
+
+#[test]
+fn stop_said_alone_is_no_message() {
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    let out = hears(&mut ws, MIC, r#"{ "reply": "voice", "said": "Stop!" }"#);
+    assert_eq!(out, [("voice".into(), serde_json::json!({ "hush": true }))]);
+}
+
+#[test]
+fn only_the_answers_that_come_after_are_read_each_as_it_grows() {
+    let source = r#"
+local answers = use "voice-answers"
+return mod {
+	init = function() return { said = {} } end,
+	update = function(state, msg)
+		if type(msg) == "table" and msg.say then
+			table.insert(state.said, `{msg.say}:{msg.text}:{tostring(msg.done)}`)
+		end
+		return state
+	end,
+	view = function() return answers { id = "a", chat = "c" } end,
+}
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "main.luau", source);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join("apps/simple/components/voice-answers.luau"));
+    write(dir.path(), "components/voice-answers.luau", &text.unwrap());
+    let mut ws = Workspace::open(dir.path(), false);
+    fine(&ws);
+    let mut rows = |rows: &str| {
+        let json = format!(r#"{{ "chats": [{{ "id": "c", "view": {{ "rows": [{rows}] }} }}] }}"#);
+        ws.set_host("chat", data(&serde_json::from_str(&json).unwrap()));
+        fine(&ws);
+    };
+    let old = r#"{ "type": "answer", "key": "e1", "text": "Before." }"#;
+    let asked = r#"{ "type": "user", "key": "e2", "text": "And now?" }"#;
+    rows(old);
+    rows(&format!(
+        r#"{old}, {asked}, {{ "type": "answer", "key": "e3", "text": "One.", "streaming": true }}"#
+    ));
+    rows(&format!(
+        r#"{old}, {asked}, {{ "type": "answer", "key": "e3", "text": "One. Two.", "streaming": true }}"#
+    ));
+    let done =
+        format!(r#"{old}, {asked}, {{ "type": "answer", "key": "e3", "text": "One. Two." }}"#);
+    rows(&done);
+    rows(&done);
+    rows(&format!(r#"{done}, {asked}"#));
+    rows(&format!(
+        r#"{done}, {asked}, {{ "type": "answer", "key": "e5", "text": "Three." }}"#
+    ));
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    let said = json(state.get("said").unwrap());
+    assert_eq!(
+        said,
+        serde_json::json!([
+            "e3:One.:false",
+            "e3:One. Two.:false",
+            "e3:One. Two.:true",
+            "e5:Three.:true",
+        ])
+    );
+}
+
+#[test]
+fn what_is_read_comes_from_the_mic_that_started_it() {
+    let (_dir, mut ws) = talking();
+    assert!(ws.slot(ANSWERS).is_none(), "it hears the chats while off");
+    on(&mut ws);
+    assert!(ws.slot(ANSWERS).is_some());
+    ws.send(
+        ANSWERS,
+        MIC,
+        data(&serde_json::json!({ "say": "e1", "text": "Hi.", "done": true })),
+    );
+    let out = sent(&mut ws);
+    assert_eq!(
+        out[0].1,
+        serde_json::json!({ "say": "e1", "text": "Hi.", "done": true })
+    );
+}
+
+#[test]
+fn a_conversation_in_another_window_leaves_this_ones_mic_as_it_was() {
+    let (_dir, mut ws) = talking();
+    ws.set_window(crate::WindowState {
+        id: Some(1),
+        ..crate::WindowState::default()
+    });
+    let mut now = json(&voice());
+    now["state"] = "listening".into();
+    now["owner"] = MIC.into();
+    let mut lit = |window: u64| {
+        now["window"] = window.into();
+        ws.set_host("voice", data(&now));
+        fine(&ws);
+        let mic = format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
+        let chat = format!("{:?}", ws.slot(TALK).unwrap().view().unwrap());
+        let (on, told) = (
+            mic.contains("voice-mic-icon"),
+            chat.contains("Listening. Talk"),
+        );
+        assert_eq!(on, told);
+        on
+    };
+    assert!(!lit(2));
+    assert!(lit(1));
+}
+
+#[test]
+fn files_stay_with_the_words_typed_beside_them() {
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    let files = |ws: &Workspace| {
+        let state = ws.slot(TALK).unwrap().state().unwrap().unwrap();
+        let sent = state.get("waiting").unwrap().get("files").cloned();
+        (json(state.get("files").unwrap()), json(&sent.unwrap()))
+    };
+    let typed = Data::map([("msg", "draft".into()), ("value", "half a thought".into())]);
+    ws.send(TALK, TALK, typed);
+    let dropped = serde_json::json!({ "drop": true, "paths": ["/tmp/a.png"] });
+    ws.send(TALK, TALK, data(&dropped));
+    hears(&mut ws, MIC, r#"{ "reply": "voice", "said": "Hello" }"#);
+    let (kept, sent) = files(&ws);
+    assert_eq!(kept, serde_json::json!(["/tmp/a.png"]));
+    assert_ne!(sent, kept);
+    // With nothing typed, they are what is talked about.
+    let (_dir, mut ws) = talking();
+    on(&mut ws);
+    ws.send(TALK, TALK, data(&dropped));
+    hears(
+        &mut ws,
+        MIC,
+        r#"{ "reply": "voice", "said": "What is this?" }"#,
+    );
+    let (kept, sent) = files(&ws);
+    assert_ne!(sent, kept);
+    assert_eq!(sent, serde_json::json!(["/tmp/a.png"]));
+}
+
+#[test]
+fn a_server_is_added_from_the_settings_page_and_listed_there() {
+    const PAGE: &str = "voice-settings";
+    let (_dir, mut ws) = talking();
+    let page = |ws: &mut Workspace| format!("{:?}", ws.slot(PAGE).unwrap().view().unwrap());
+    assert!(page(&mut ws).contains("Find on This Computer"));
+    ws.take_outbox();
+    let typed = |ws: &mut Workspace, field: &str, value: &str| {
+        let msg = serde_json::json!({ "typed": field, "value": value });
+        ws.send(PAGE, PAGE, data(&msg));
+        fine(ws);
+    };
+    let add = |ws: &mut Workspace| {
+        ws.send(PAGE, PAGE, Data::map([("add", true.into())]));
+        sent(ws)
+    };
+    let ended = |ws: &mut Workspace, address: &str, ok: bool| {
+        let msg =
+            serde_json::json!({ "reply": "voice", "action": "server", "add": address, "ok": ok });
+        ws.send("provider:voice", PAGE, data(&msg));
+        fine(ws);
+    };
+    let asked = |address: &str, key: Option<&str>| {
+        let mut server = serde_json::json!({ "add": address });
+        if let Some(key) = key {
+            server["key_env"] = key.into();
+        }
+        [("voice".to_owned(), serde_json::json!({ "server": server }))]
+    };
+    let fields = |ws: &Workspace| {
+        let state = ws.slot(PAGE).unwrap().state().unwrap().unwrap();
+        let text = |key| state.get(key).unwrap().as_str().unwrap().to_owned();
+        (text("address"), text("key"))
+    };
+    let holds = |address: &str, key: &str| (address.to_owned(), key.to_owned());
+    assert_eq!(add(&mut ws), []);
+    typed(&mut ws, "address", "https://gpu");
+    typed(&mut ws, "key", "VOICE_GPU");
+    assert_eq!(add(&mut ws), asked("https://gpu", Some("VOICE_GPU")));
+
+    // Nothing is sent by Enter while a look is under way.
+    let add_msg = format!("{:?}", Data::map([("add", true.into())]));
+    let submits = |ws: &mut Workspace| page(ws).contains(&add_msg);
+    assert!(submits(&mut ws));
+    let mut now = json(&voice());
+    now["finding"] = true.into();
+    ws.set_host("voice", data(&now));
+    assert!(!submits(&mut ws));
+
+    now["finding"] = false.into();
+    now["servers"] = serde_json::json!([
+        { "address": "https://gpu/v1", "hears": ["voxtral-mini"], "reads": [] }
+    ]);
+    ws.set_host("voice", data(&now));
+    fine(&ws);
+    let shown = page(&mut ws);
+    assert!(shown.contains("Hears with voxtral-mini"), "{shown}");
+    ended(&mut ws, "https://gpu", true);
+    assert_eq!(fields(&ws), holds("", ""));
+
+    // One that failed stays, but its key goes to no other address.
+    typed(&mut ws, "address", "https://a");
+    typed(&mut ws, "key", "VOICE_A");
+    add(&mut ws);
+    ended(&mut ws, "https://a", false);
+    assert_eq!(fields(&ws), holds("https://a", "VOICE_A"));
+    typed(&mut ws, "address", "https://b");
+    assert_eq!(add(&mut ws), asked("https://b", None));
+    // Typed while that one is still asked, the next outlives its end.
+    typed(&mut ws, "address", "https://c");
+    typed(&mut ws, "key", "VOICE_C");
+    ended(&mut ws, "https://b", true);
+    assert_eq!(fields(&ws), holds("https://c", "VOICE_C"));
+}

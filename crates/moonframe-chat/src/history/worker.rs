@@ -554,8 +554,9 @@ impl Worker {
     fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
-                hosts.id, hosts.name
-             FROM chats LEFT JOIN hosts ON hosts.chat = n WHERE chats.id = ?",
+                hosts.id, hosts.name, pinned.folder
+             FROM chats LEFT JOIN hosts ON hosts.chat = n LEFT JOIN pinned ON pinned.chat = n
+             WHERE chats.id = ?",
             [id],
             |row| {
                 let why = if row.get(7)? {
@@ -570,6 +571,7 @@ impl Worker {
                 chat.phase = Phase::Ended(why.to_owned());
                 chat.past.title = row.get(8)?;
                 let host: (Option<String>, Option<String>) = (row.get(9)?, row.get(10)?);
+                chat.folder = row.get::<_, Option<String>>(11)?.map(Into::into);
                 chat.host = host.0.zip(host.1).map(|(id, name)| Host::new(id, name));
                 if chat.host.is_some() {
                     chat.endpoint = remote::Place::of(&chat.cwd).and_then(|place| place.endpoint());

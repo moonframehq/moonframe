@@ -21,6 +21,9 @@ impl Build for RevisionTimeline {
         "labels",
         "dates",
         "preview",
+        "inset",
+        "summary_lines",
+        "emphasis",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
@@ -55,11 +58,16 @@ impl Build for RevisionTimeline {
                 magnification: fields.number("magnification", 1.0..=10.0)?.unwrap_or(4.5),
                 radius: fields.number("radius", 1.0..=20.0)?.unwrap_or(4.5),
                 spread: fields.number("spread", 0.0..=5.0)?.unwrap_or(1.8),
+                inset: fields.number("inset", 0.0..=1000.0)?.unwrap_or(20.0),
             },
             side: fields.get("side")?.unwrap_or(TimelineSide::Right),
             labels: fields.get("labels")?.unwrap_or(TimelineLabels::All),
             dates: fields.get("dates")?.unwrap_or(true),
             preview: fields.get("preview")?.unwrap_or(false),
+            summary_lines: fields
+                .number("summary_lines", 1.0..=12.0)?
+                .map_or(3, |lines| lines as usize),
+            emphasis: fields.get("emphasis")?.unwrap_or(TimelineEmphasis::Label),
         })
     }
 }

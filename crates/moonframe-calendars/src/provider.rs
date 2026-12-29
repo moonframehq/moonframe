@@ -181,6 +181,11 @@ impl Service for Calendar {
     fn act(&self, _id: &str, act: Act) -> Result<(), String> {
         self.ask(ACTS, |reply| Job::Act(act, reply))?
     }
+
+    /// Only who may read them: the events stay in the Calendar app.
+    fn disk(&self, _id: &str) -> Option<u64> {
+        Some(moonframe_packages::space::used(&answers_file()))
+    }
 }
 
 fn question(who: &Who) -> Question {

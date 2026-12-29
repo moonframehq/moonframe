@@ -9,7 +9,7 @@ use {
 
 const BOOKMARK: &str = "shell/ui-bookmark#versions-1";
 const HOME: &str = "shell/simple-home#home";
-const SAVED: &str = "shell/saved-uis#saved";
+const SAVED: &str = "shell/chat-history#list/saved-uis#saved";
 
 const TICKS: &str = r#"return mod {
   tab = { title = "List", icon = "list", props = { chat = "left" } },
@@ -453,6 +453,21 @@ fn deleting_a_custom_home_does_not_make_the_next_ui_with_its_number_home() {
 }
 
 #[test]
+fn escape_leaves_a_saved_ui_with_the_name_it_had() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "show-saved".into());
+    ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+    ws.send(SAVED, SAVED, map([("act", "rename".into())]));
+    let typed = |msg: &'static str| map([("msg", msg.into()), ("value", "Other".into())]);
+    for msg in ["name", "close", "rename"] {
+        ws.send(SAVED, SAVED, typed(msg));
+    }
+    let sent = settle(&mut ws);
+    assert!(sent.iter().all(|msg| msg.get("rename_ui").is_none()));
+}
+
+#[test]
 fn home_reads_recent_chats_only_while_visible_and_opens_the_one_picked() {
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
@@ -714,6 +729,67 @@ fn pictures_cost() {
     }
 }
 
+/// What thirty saved UIs with pictures cost: opening them, a key of their
+/// search, and a chat's update while they show:
+/// `cargo test --release -p moonframe-core saved_uis_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn saved_uis_cost() {
+    use std::time::{Duration, Instant};
+    let user = folder();
+    write(user.path(), "mods/window-1/main.luau", MONTH);
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    settle(&mut ws);
+    let sketch = ws.window_sketch("window-1", Some("shown")).unwrap();
+    let list = (0..30).map(|id| {
+        map([
+            ("id", format!("saved-{id}").into()),
+            ("name", format!("Month {id}").into()),
+            ("from", "Make it a calendar".into()),
+            ("sketch", sketch.clone()),
+        ])
+    });
+    let answer = map([
+        ("action", "list_ui".into()),
+        ("ok", true.into()),
+        ("list", Data::List(list.collect())),
+    ]);
+    let (mut opens, mut keys, mut updates) = (Vec::new(), Vec::new(), Vec::new());
+    for run in 0..60 {
+        let started = Instant::now();
+        ws.send(SHELL, SHELL, "show-saved".into());
+        ws.send(SAVED, SAVED, answer.clone());
+        opens.push(started.elapsed());
+        let typed = if run % 2 == 0 {
+            "m"
+        } else {
+            "month 1"
+        };
+        let query = map([("msg", "query".into()), ("value", typed.into())]);
+        let started = Instant::now();
+        ws.send(SAVED, SAVED, query);
+        keys.push(started.elapsed());
+        let status = if run % 2 == 0 {
+            "working"
+        } else {
+            "idle"
+        };
+        let started = Instant::now();
+        publish(&mut ws, "v2", status);
+        updates.push(started.elapsed());
+        assert!(text(&ws, SAVED).contains("Month 1"));
+        ws.send(SHELL, SHELL, "history".into());
+        settle(&mut ws);
+    }
+    for (what, mut times) in [("open", opens), ("a key", keys), ("an update", updates)] {
+        times.sort();
+        let at = |part: usize| -> Duration { times[times.len() * part / 100] };
+        // The best says the most on a busy computer.
+        println!("{what}: best {:?} p50 {:?} p95 {:?}", at(0), at(50), at(95));
+    }
+}
+
 /// An agent wrote it, as it does a chat's window: it gets the list of chats,
 /// and nothing said in them.
 #[test]
@@ -762,7 +838,7 @@ fn a_saved_ui_reads_nothing_said_in_the_chats() {
 
 #[test]
 fn share_from_a_saved_card_never_asks_for_a_live_window_or_chat() {
-    const SHARE: &str = "shell/saved-uis#saved/share-ui#saved-1";
+    const SHARE: &str = "shell/chat-history#list/saved-uis#saved/share-ui#saved-1";
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
     ws.send(SHELL, SHELL, "show-saved".into());

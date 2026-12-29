@@ -87,7 +87,7 @@ Features: `acp`, `alacritty`, `browser`, `chat`, `docs`, `forge`, `git`,
 `herdr-core`, `markdown`, `prose`, `shell`, `studio`, `tokio`, `updates`, `usage` and
 `wasm` by default. `ghostty` (a second terminal emulator, built from Ghostty's
 source with Zig; see `mise.toml`) is opt-in: `features = ["ghostty"]`, and
-so are `chat-ui` (chat UI components and call/chat icons), `map` (`ui.map` street maps), `speech` (dictation), `video` (`ui.video`) and what long runs
+so are `chat-ui` (chat UI components and call/chat icons), `map` (`ui.map` street maps), `speech` (dictation), `voice` (talking with a chat), `video` (`ui.video`) and what long runs
 and live machines ask for (`awake`, `crash`, `displays`, `dock`, `guard`,
 `hotkey`, `restart`, `share`, `socket`, `status-item`), which few apps
 need. The starter has them all.
@@ -152,15 +152,16 @@ ship only their selected components.
 | `displays` | `app.displays`, and a mod's window placed with `display` and `fullscreen`. Off by default; without it such a window opens where it would have, and the mod hears why. |
 | `dock` | `app:dock`: a badge and a progress bar on the Dock icon (macOS). Off by default. |
 | `guard` | `app:guard`: a mod holds back closing and quitting. Off by default. |
-| `hotkey` | `app:hotkey` and `app.hotkeys`: system-wide shortcuts for mods (macOS, with Carbon's hot keys: no permission to ask for). Off by default. |
+| `hotkey` | `app:hotkey` and `app.hotkeys`: system-wide shortcuts for mods (macOS, Windows and X11, with no permission to ask for; a Wayland desktop lets no app hold keys). Off by default. |
 | `http` | The `http` capability: wasm providers reach the hosts their provider.toml names, or a mod grants them with `app:allow-http`, over https with addresses checked after every redirect. Off by default; without it each request is refused. |
+| `launcher` | `Moonframe::launcher`: the main window as a launcher's, shown over any app by one system-wide shortcut (macOS, Windows, Linux). Turns on `hotkey` and `status-item`. Off by default, and not in the starter, which is no launcher. |
 | `status-item` | `app:status-item`: a mod's item in the menu bar, with its menu (macOS). Off by default. |
 | `restart` | `app:restart`, and `restart = "on-failure"` for process providers. Off by default; without it a process that goes stays gone. |
 | `share` | `app:share`: the system's share menu for a web address, text or the app's files (macOS). Off by default. |
 | `socket` | Socket providers (`kind = "socket"`), on Unix. Off by default; without it one fails as it starts. |
 | `storage` | The `storage` capability: a wasm provider's own data (keys and JSON values in an SQLite file of its own), kept across launches. Off by default. |
 | `secrets` | The `secrets` capability: a wasm provider's own sign-in secrets, in the system's keyring. Off by default. |
-| `env` | The `env` native provider (`app.env`): environment variables and secrets the user keeps, kept in its `secrets` and added to the terminals and chat agents the app starts, by folder or agent; no mod reads a secret's value. Opt-in; includes `secrets`. See crates/moonframe-env. |
+| `env` | The `env` native provider (`app.env`): environment variables and secrets the user keeps, kept in its `secrets` and added to the terminals and chat agents the app starts, by folder or agent; no mod reads a secret's value. It also makes agents an SSH key when a chat asks (`ssh_key`, `moonframe mcp ssh`, on Unix): the app keeps its private half in the keyring, and itself signs the logins of what that chat runs. For Git commits, the user can create a separate GPG key in Settings → Environment and copy its public certificate to their Git host. A newly launched chat with `gpg_key` has ten minutes to submit one commit with the chosen committer email. Git waits up to three minutes. In Settings → Environment, choose Review commit to open the native confirmation dialog. Check the full unsigned commit and scroll to the end before signing. The dialog escapes control and non-ASCII bytes. Settings components can request a dialog but cannot approve it. Folder scope checks where the chat started. Any process in the chat can request approval for a commit from any repository. Check the tree and parent IDs before approving. Back up the revocation certificate privately when creating the key or from its menu. Without a backup, losing the keyring also loses the certificate. Remove deleted keys from your Git host. On Linux any program of the user's can read an unlocked keyring, so a key's scope limits what the app signs, not who could copy the key. A macOS development build has no keyring, and makes none. Opt-in; includes `secrets`. See crates/moonframe-env. |
 | `feeds` | The `feeds` native provider: the RSS, Atom and JSON feeds the user follows, for `use "feed-reader"`. An app ships `providers/feeds/provider.toml` with the mod that draws the reader in `writers`. Off by default. |
 | `boards` | The `boards` native provider: diagrams that several chats, and the user's other apps, show and change at once, for `use "diagram-board"` with a `board`, with tools for agents (`moonframe mcp boards`, on Unix). One app keeps them all in one file, and the others ask it. An app ships `providers/boards/provider.toml`, with the mods that may show every board in `managers`; a chat's own window needs no leave for the boards its chat made. Off by default. |
 | `memories` | The `memories` native provider: what the user and their agents want remembered, shared by the user's apps, for `use "memories"`, with tools for agents (`moonframe mcp memories`, on Unix); what an agent saves waits for the user to keep it, and what is pinned goes with each new chat's first prompt. An app ships `providers/memories/provider.toml` with the mod that draws the panel in `managers`. Off by default. |
@@ -186,6 +187,7 @@ ship only their selected components.
 | `updates` | Release checks, downloads and in-place app updates. Omitting it hides the updater menu and disables automatic checks. |
 | `acp`, `chat`, `docs`, `forge`, `git`, `shell`, `usage` | The respective built-in native providers. |
 | `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service. Opt-in. |
+| `voice` | The `voice` native provider: a spoken conversation with a chat's agent, through open models on this computer (no key), the system's voice, a local program or a remote service. Opt-in. |
 | `words` | The `words` native provider: the words spoken in a media file, each with its start and end, through Apple's on-device recognizer or a local program such as whisper.cpp, for editors and captions. Opt-in. |
 | `terminals` | The `terminals` native provider: every terminal herdr-core and tmux run, the coding agents in them and what each is doing, for an agent workspace such as Moonmux. Opt-in. |
 | `tokio` | Async native-provider support. |
@@ -316,7 +318,7 @@ fn main() -> std::process::ExitCode {
 | --- | --- |
 | `Moonframe::new(name)` | the app's name: `~/.config/<name>`, `~/.cache/<name>`, `~/.local/state/<name>`, its document in herdr-core, its default id `dev.moonframe.<name>` |
 | `.title`, `.app_id`, `.version`, `.icon` | how the menu bar, About panel, Dock and bundle name it; an `icon.png` (or a `moonframe.toml` `[app]` title and icon) in its app folder wins |
-| `.updates("owner/repo")` | the GitHub repository it is released from: **Check for Updates…** in the app menu, a daily check in a release build, and on macOS an install over the running `.app`; see [updates.md](updates.md) |
+| `.updates("owner/repo")` | the GitHub repository it is released from: **Check for Updates…** in the app menu, an hourly check in a release build, and on macOS an install over the running `.app`; see [updates.md](updates.md) |
 | `.update_tags("notes-v")` | what its release tags start with, when that repository releases other apps too |
 | `.url_scheme("notes")` | a URL scheme its bundle claims (once per scheme, as `schemes` in a `moonframe.toml`): a `notes:` link opened in a browser or another app brings it forward, and its mods hear it on `app/url` (macOS, from the bundle) |
 | `.app_dir(path)` | its app folder while it runs from source; edits reload live |
@@ -336,6 +338,7 @@ fn main() -> std::process::ExitCode {
 | `.hand_over_if_running()` | for a `single_instance` app, at the very top of `main`, before its own start-up: `Some(code)` when the app already runs (asked to come forward with the command line's links: return the code), else `None` and this launch holds the lock (start up, then `run()` the same builder). Commands that open no window (`--check`, `mod`, ...) always get `None` |
 | `.option(name, takes)` | a command-line option of the app's own (below): `OptionTakes::Flag` (`--name`) or `OptionTakes::Value` (`--name=value` or `--name value`); Moonframe leaves it to the app, and still refuses any option nobody declared |
 | `.on_options(hook)` | runs with the app's options (`AppOptions`) before anything else (in `hand_over_if_running`, when the app calls it): before logging starts, the instance lock is taken or any state is opened; an `Err` ends the launch with its message |
+| `.launcher("alt-space")` | the app is a launcher (macOS, Windows and Linux, with the `launcher` feature): no Dock icon, and its main window, transparent and frameless, is shown over any app by that shortcut and hidden by it, a click elsewhere or `close-window`. It stays open while hidden, so nothing is made at the press. The shell draws the launcher's shape in it. With `single_instance`, starting the app again shows or hides it: on a Wayland desktop, which lets no app hold keys, that is what to bind a shortcut to in the desktop's settings, and the window goes through XWayland. See [Mooncast](../apps/mooncast) |
 | `.run()` | the command line: the window, `--check`, `--release`, `--profile`, `mod`, `app`, `init`, `bundle`; see `--help` |
 
 An app's own options, chosen before anything is opened (a profile of its

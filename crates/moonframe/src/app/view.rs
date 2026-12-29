@@ -169,6 +169,11 @@ impl Render for MoonframeApp {
             self.project.follow(folder);
         }
         let problems = self.problems_layer(cx);
+        // Both sit at the top: under a problem, which it may well mend.
+        #[cfg(feature = "updates")]
+        let update = self.update_pill(!problems.is_empty(), cx);
+        #[cfg(not(feature = "updates"))]
+        let update = None::<AnyElement>;
         let layers = if self.inspector.in_window(None) {
             self.inspector_layers(crate::render::area(window), cx)
         } else {
@@ -221,7 +226,8 @@ impl Render for MoonframeApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            // A launcher draws its own shape in a transparent window.
+            .when(!crate::launcher::on(), |root| root.bg(theme.background))
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
@@ -234,6 +240,8 @@ impl Render for MoonframeApp {
             // The shell takes what the branch bar leaves.
             .child(div().flex_1().min_h_0().child(body))
             .children(crate::branch_bar::label().map(crate::branch_bar::render))
+            // Before the problems, whose details cover it.
+            .children(update)
             .children(problems)
             .children(layers)
             .children(presence)

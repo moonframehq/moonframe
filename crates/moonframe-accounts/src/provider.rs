@@ -5,6 +5,7 @@
 // keep-sorted start
 mod agents;
 mod connected;
+mod reads;
 mod show;
 mod sign;
 mod work;
@@ -27,15 +28,17 @@ use {
     },
     moonframe_connections::{Act, Added, Connection, shared},
     moonframe_core::{Data, chat_window},
+    moonframe_http_cache::{Cache, Disk},
     moonframe_providers::{
         Handle, Mods, Native, Origin, from_json, mcp::socket::Listening, to_json,
     },
     secrecy::SecretString,
-    serde_json::{Value, json},
+    serde_json::Value,
     std::{
         collections::{BTreeMap, BTreeSet},
+        path::PathBuf,
         sync::{
-            Weak,
+            Arc, Weak,
             mpsc::{Receiver, Sender, channel},
         },
         time::{Duration, Instant},
@@ -54,7 +57,9 @@ pub(crate) const MAX_SHOWN: usize = 20_000;
 
 pub fn native() -> Box<dyn Native> {
     agents::starting(true);
-    Box::new(Accounts::new(network(), None))
+    let mut accounts = Accounts::new(network(), None);
+    accounts.answers_at = Disk::default_root();
+    Box::new(accounts)
 }
 
 /// Who hears an answer.
@@ -99,6 +104,11 @@ pub(crate) enum Event {
         attempt: u64,
         token: SecretString,
         result: Result<Answer, String>,
+    },
+    /// The app's Settings ask how much is kept of an account.
+    Disk {
+        id: String,
+        reply: Sender<Result<Option<u64>, String>>,
     },
     Fetched {
         sent: Sent,
@@ -156,6 +166,9 @@ struct Standing {
 
 pub(crate) struct Accounts {
     fetch: Fetch,
+    /// Where answers to reads are kept, once it starts; `None` keeps none.
+    pub(crate) answers_at: Option<PathBuf>,
+    answers: Option<Arc<Cache>>,
     keep: Option<Box<dyn Keep>>,
     record: Record,
     /// Why the record could not be read; it is then never written over.
@@ -178,6 +191,9 @@ pub(crate) struct Accounts {
     taken: BTreeMap<(String, String), u64>,
     serial: u64,
     signers: Mods,
+    /// Our own apps, as the shell mounts them (`linear#shown`): each uses the
+    /// accounts as its mod, and may make a change on the user's click.
+    apps: Vec<String>,
     /// The same mods, by name, to tell what a change would send.
     shells: Vec<String>,
     untold: bool,
@@ -198,6 +214,8 @@ impl Accounts {
         let (sender, events) = channel();
         Self {
             fetch,
+            answers_at: None,
+            answers: None,
             keep,
             record: Record::default(),
             unread: None,
@@ -211,6 +229,7 @@ impl Accounts {
             taken: BTreeMap::new(),
             serial: 0,
             signers: Mods::default(),
+            apps: Vec::new(),
             shells: Vec::new(),
             untold: false,
             sender,
@@ -300,17 +319,32 @@ impl Accounts {
     }
 
     /// What `party` asked, once: made now, or waiting on the user.
-    fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker) {
-        match self.read(party, request) {
+    /// `clicked` when one of our apps asks, which does on the user's click.
+    fn take(&mut self, host: &Handle, party: &str, request: &Value, asker: Asker, clicked: bool) {
+        match self.read(party, request, clicked) {
             Err(error) => Self::answer(host, asker, Err(error)),
+            Ok((service, call, _)) if request["stored"] == true => {
+                Self::answer(host, asker, self.stored(party, service, &call));
+            },
             Ok((service, call, need)) => {
+                // Held to what it may use at all, as a reading is.
+                let need = if clicked && service.by_click {
+                    Need::Read
+                } else {
+                    need
+                };
                 let last = Instant::now() + LONGEST;
                 self.route(host, party, service, call, need, asker, last);
             },
         }
     }
 
-    fn read(&self, party: &str, request: &Value) -> Result<(&'static Service, Call, Need), String> {
+    fn read(
+        &self,
+        party: &str,
+        request: &Value,
+        clicked: bool,
+    ) -> Result<(&'static Service, Call, Need), String> {
         let id = request["account"].as_str().unwrap_or_default();
         let service = find(id).ok_or_else(|| {
             let ids: Vec<&str> = ALL.iter().map(|service| service.id).collect();
@@ -345,13 +379,29 @@ impl Accounts {
         if waiting + self.busy.get(party).copied().unwrap_or_default() >= MAX_AT_ONCE {
             return Err("too many requests at once; wait for their answers".to_owned());
         }
-        if matches!(need, Need::Change(_)) && shown(&call).len() > MAX_SHOWN {
+        // What the user clicked in our own app they wrote there, and are not
+        // asked about: nothing has to fit in a question.
+        let unasked = clicked && service.by_click && self.is_ready(party, service);
+        if matches!(need, Need::Change(_)) && !unasked && shown(&call).len() > MAX_SHOWN {
             return Err(
                 "the user has to read what a change sends, and this is too long to show; send less at once"
                     .to_owned(),
             );
         }
         Ok((service, call, need))
+    }
+
+    /// The mod of ours that `from` is the shown app of, if it is one.
+    fn app(&self, from: &str) -> Option<String> {
+        let shown = from.split('/').next().unwrap_or(from);
+        let (name, _) = shown.split_once('#')?;
+        (self.apps.iter().any(|app| app == shown)).then(|| name.to_owned())
+    }
+
+    /// Whether the user let `party` use the account, and is signed in to it.
+    fn is_ready(&self, party: &str, service: &Service) -> bool {
+        let grant = (party.to_owned(), service.id.to_owned());
+        self.record.grants.contains(&grant) && self.record.accounts.contains_key(service.id)
     }
 
     fn is_denied(&self, party: &str, service: &Service) -> bool {
@@ -371,11 +421,7 @@ impl Accounts {
         asker: Asker,
         last: Instant,
     ) {
-        let granted = self
-            .record
-            .grants
-            .contains(&(party.to_owned(), service.id.to_owned()));
-        let ready = granted && self.record.accounts.contains_key(service.id);
+        let ready = self.is_ready(party, service);
         let change = match need {
             Need::Read if ready => {
                 self.request(host, party, service, call, asker);
@@ -436,6 +482,7 @@ impl Accounts {
             return;
         };
         let token = account.token.clone();
+        let reads = self.reads(service, &call, &token);
         let sent = Sent {
             party: party.to_owned(),
             service,
@@ -444,7 +491,7 @@ impl Accounts {
         };
         *self.busy.entry(party.to_owned()).or_default() += 1;
         self.spawn(host, move |fetch| {
-            let result = fetch(service, &call, &token);
+            let result = reads.make(fetch, service, &call, &token);
             Event::Fetched {
                 sent,
                 asker,
@@ -596,6 +643,7 @@ impl Accounts {
                     let standing = self.standing(service);
                     standing.epoch += 1;
                     standing.expired = true;
+                    self.forget_answers(service);
                 }
                 Err(format!(
                     "{} no longer takes the sign-in; the user has to sign in again",
@@ -605,7 +653,7 @@ impl Accounts {
             // Signed out while it was under way: nothing of it is told.
             Ok(_) if !current => Err("the user signed out".to_owned()),
             Ok(_) if taken => Err("the user took the account back".to_owned()),
-            Ok(Answer { status, body }) => Ok(json!({ "status": status, "body": body })),
+            Ok(answer) => Ok(reads::told(answer)),
             Err(error) => Err(error),
         };
         Self::answer(host, asker, result);
@@ -617,6 +665,7 @@ impl Accounts {
             match event {
                 // Settings may have stopped waiting.
                 Event::Act { id, act, reply } => drop(reply.send(self.act(host, &id, act))),
+                Event::Disk { id, reply } => drop(reply.send(Ok(self.record.size(&id)))),
                 Event::Listed(reply) => drop(reply.send(self.connected())),
                 Event::Asked {
                     party,
@@ -701,16 +750,22 @@ pub(crate) fn party(from: &str) -> Option<&str> {
 impl Native for Accounts {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         self.signers = Mods::from_settings(host.settings(), "accounts");
-        self.shells = to_json(host.settings())["accounts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect();
+        let settings = to_json(host.settings());
+        let names = |key: &str| {
+            let names = settings[key].as_array().into_iter().flatten();
+            names
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        };
+        self.shells = names("accounts");
+        self.apps = names("apps");
         if self.keep.is_none() {
             self.keep = Some(Box::new(Secrets(host.clone())));
         }
         self.load();
+        if let Some(at) = self.answers_at.take() {
+            self.open_answers(at);
+        }
         if self.record.secret.is_empty() {
             let mut bytes = [0; 32];
             getrandom::fill(&mut bytes).map_err(|error| format!("no randomness: {error}"))?;
@@ -748,8 +803,11 @@ impl Native for Accounts {
                 id: from_json(&message["id"]).unwrap_or(Data::Nil),
                 origin: host.origin(),
             };
-            match party(from) {
-                Some(party) => self.take(host, party, &message["request"], asker),
+            let app = self.app(from);
+            match app.as_deref().or_else(|| party(from)) {
+                Some(party) => {
+                    self.take(host, party, &message["request"], asker, app.is_some());
+                },
                 None => {
                     let error = "a mounted copy of a mod can't use accounts; ask from the mod";
                     Self::answer(host, asker, Err(error.to_owned()));

@@ -262,6 +262,12 @@ refusing everything else without asking, `"all"` every tool, each
 allowed once, never always. A mod can't ask for more; leave that setting
 to the user (as shipped, `feedback = "app"`). Like git's
 `writers`, a new mod goes in `starters` of a copy of `app/providers/acp`.
+`[settings.session.<mod>.<agent>]` is what that mod's sessions open with
+(`session/new`'s `_meta`): for Claude, `claudeCode.options` with `model`,
+`settingSources = []` and `strictMcpConfig = true` makes a quick helper that
+skips the user's own MCP servers and settings, as `apps/mooncast` does.
+`mode = "default"` beside it sets the session's permission mode before the first
+prompt; without it Claude may start in `auto`, which runs tools without asking.
 
 `app = true` marks a run that changes the app itself, as Make it yours
 (`mods/feedback`) does. The window says which app that is (any app: the
@@ -585,8 +591,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   the next launch, so a reader stays signed in across launches and updates.
   Each is kept 400 days from when it was first seen; one tied to a storage
   partition is left as WebKit holds it. `command = "forget-sign-ins"` asks the
-  user whether to sign pages out of them and forget them: give the user a
-  control for it.
+  user whether to sign pages out of them and forget them, with all that
+  pages with a `profile` keep: give the user a control for it.
 - **`url`:** the page goes there when the mod passes an address different
   from the last one it passed. Links the user follows stand until then.
   To load the same address again, use `browser-reload`. Only `http://`,
@@ -933,6 +939,13 @@ ui.input {
   it, so act only when its page shows. What is pasted, the mod may show in
   `ui.image` and share, as a dropped file. To write a link to it at the
   caret, send `app:edit { field, insert = ... }`.
+- **Dropping files in the text.** `drop = msg` hears files let go over the
+  field: `msg` comes with `paths`, the field's `value` and `caret`, the
+  bytes before the character they were let go at. A caret in the accent
+  color shows the place while they are over it; then the field has focus and
+  its caret there, so `app:edit { field, insert = ... }` writes at it. A
+  drop inside one of its `marks` goes to the nearer edge of it. A
+  `drop` on a row or column around the field hears only the drops beside it.
 - **Look.** Style the `input` rule and its states, `:hover`, `:focus` and
   `:disabled`, and `input-placeholder`, `input-selection` and
   `input-caret` (see "Stylesheet"). Without a rule it has a 1px border and
@@ -1216,11 +1229,15 @@ return ui.row {
   the light one; `"Default"` (the stock look with the stylesheet's colors)
   is either. A name that does not fit is the sender's error. View > Themes
   lists the themes for the appearance the window is in and picks for it.
+  The user's own are Ghostty theme files in a `themes` folder beside
+  `settings.toml`, each named as its file is; they are read at launch and as
+  View > Themes opens.
   On the Omarchy desktop there is also `"Omarchy"`, its current theme, which
   is either too: it is the default wherever nothing was picked, follows
   `omarchy theme set` live, and its light or dark is the system's appearance.
   Views read `app.appearance.theme` (showing now), `light_theme`,
-  `dark_theme`, and `themes`: every theme as `{ name, dark, background,
+  `dark_theme`, and `themes`: the popular themes, the user's own and the
+  ones picked (View > Themes has hundreds more, each good for `app:theme`), as `{ name, dark, background,
   foreground, accent, colors }` (hex strings; `colors` is red, green,
   yellow, blue, magenta, cyan), `"Default"` listed once for each, so a mod
   can draw its own picker:
@@ -1437,9 +1454,10 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   `init`. Keys held here, by another mod or under another spelling
   (`secondary` is `cmd` on macOS), are the sender's error. Views read how
   each stands in `app.hotkeys`: `{ ["ctrl-alt-l"] = "claimed" | "taken" |
-  "unsupported" }`, `"taken"` when another app holds them for itself alone
+  "unsupported" | "asked" }`, `"taken"` when another app holds them for itself alone
   (say so in the menu: `"Capture (shortcut taken)"`; claiming again tries
-  again), `"unsupported"` off macOS. Apps that share their keys, and
+  again), `"unsupported"` on a Wayland desktop, which lets no app hold keys
+  (macOS, Windows and X11 do), `"asked"` until Windows or X11 answers. Apps that share their keys, and
   system shortcuts (Spotlight's ⌘Space), may win without saying so: pick
   keys with ctrl and alt.
 
@@ -1670,6 +1688,13 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:show`, `msg` `{ text?, mod?, reply? }`: the app goes to where the mod is
+  (or `mod`, another of its package), by its `region`, with a note that says
+  `text` (one line, 160 characters). Only a mod of an installed package may, in
+  the `update` set off by the topic `app/turned-on`, which its mods hear as the
+  user turns it on, or by the user's click in it. The shell hears `app/show`
+  with `{ mod, region, title, text?, turned_on, by }` (docs/plugins.md,
+  "Showing itself").
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for
@@ -2027,7 +2052,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws; `"package"` lets the mods of its own package), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws; `"package"` lets the mods of its own package), `saved` (`false` keeps its state and topics off the disk), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {
@@ -2529,6 +2554,33 @@ end
 -- style: [".note"] = { transition = "slide-fade fast ease-out" }
 ```
 
+**Flying to a new place.** A `ui.row` or `ui.column` with `fly = "<name>"`,
+unique in all the mod draws, travels when the view draws it in another
+container or at another position among its siblings: a card that changes
+columns lifts over the board and crosses it, and the cards that make way
+slide along. The view only says where each thing is now. Its `transition`
+gives the duration and curve (one that goes a little past 1 lands with a
+bounce), and an inline `delay` has several set out one after another. A
+divider dragged or a window resized is not a move. `landed = msg` is sent
+once it has arrived in a new place, its first included (after the same time
+when motion is reduced or it was hidden), so a view can start its next move
+with no timer. A thing that flies inside another that does goes along with
+it. Lifted by a `carry` (its own, or one of a row in it, with no
+`carry_label`), it follows the pointer itself instead of a box of its size,
+leaves a faint place behind, and once let go sets out from there: to where
+the view draws it next, or back. In the GPUI window; Rune draws it in its new
+place and sends no `landed`.
+
+```lua
+for _, card in lane.cards do
+	ui.column { fly = `card-{card.id}`, class = "card", ui.text { card.title } }
+end
+-- style: [".card"] = { transition = "600ms cubic-bezier(0.3, 1.15, 0.45, 1)" }
+```
+
+Simple's factory example (`apps/simple/examples/factory`) plays a day this way.
+On a board of `kanban-column`s, give each its cards' names: `fly = ids`.
+
 **Colors.**
 - `#rgb`, `#rrggbb` or `#rrggbbaa`.
 - A name from `colors`.
@@ -2796,6 +2848,10 @@ return state, { { to = "app:answer", msg = { call = msg.call, text = "..." } } }
 -- from `init`, as the app forgets it when it closes:
 return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
 ```
+
+An app's own `main.luau` may give tools too: agents use those without asking,
+and each call also says `by`, the chat's window (`window-3`), or "" for no
+chat, as the app knows it. A plugin is not told which chat calls.
 
 See "Tools for agents" in docs/plugins.md.
 
@@ -3305,6 +3361,11 @@ left, ends }` each minute (each second of the last one), then `{ clock =
 "<id>", done = true }`; `{ stop = "<id>" }` answers `{ clock, stopped = true,
 left }`. To go on after a restart, send `{ start = "<id>", ends }` from `init`.
 
+**The app and the computer.** `about` is native too, for a bug report:
+`app.about = { app, moonframe, system? }`, the app's version, that of the
+Moonframe it is built on, and "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM". It is
+read once, as a mod first reads it. `examples/plugins/report-issue` uses it.
+
 **Built-in providers.** `git` is native (Rust in the app); `system` is
 wasm; the rest are process providers in bash (3.2 or later), macOS and
 Linux; on Windows they need a bash such as Git Bash, and `agents` does
@@ -3649,11 +3710,12 @@ reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 `{ cancel = true }` (answered as a transcript with `cancelled = true`). Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
 engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "remote" "host"),
+}`, each engine `{ name, title, kind ("apple" "command" "host" "remote" "sherpa"),
 remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
-its output is the text), `"remote"` (`provider`: openai, groq, deepgram,
+its output is the text), `"sherpa"` (`model`, the folder of a sherpa-onnx
+model; `command` when it is not `sherpa-onnx-offline`), `"remote"` (`provider`: openai, groq, deepgram,
 elevenlabs, mistral or google, with its own address and default `model`; or
 without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
 request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`
@@ -4031,7 +4093,8 @@ tick. Animation follows `animation_speed` (0 disables it).
 For a compact chat rail, use the same element with `side = "left"`,
 `tick_width = 6`, `magnification = 4`, `radius = 3`, `spread = 0`,
 `dates = false`, `labels = "hover"`, `preview = true`. Entries may omit
-`day` and add `summary` for a three-line preview. `width` includes label/card
+`day` and add `summary` for a three-line preview (`summary_lines` allows up
+to 12, `emphasis = "summary"` brightens it, `inset` makes room above and below). `width` includes label/card
 space; `tick_width`, `tick_height` and `spacing` size the rail independently.
 `labels` can be `all`, `active`, `hover` or `none`; `magnification = 1`
 turns off the lens. The gallery demo has both configurations and live controls.
@@ -4122,7 +4185,13 @@ moonframe mod install github.com/owner/repo   # or owner/repo, a git URL, a fold
 moonframe mod list | update [NAME] | remove NAME | enable NAME | disable NAME
 moonframe mod new ~/code/my-mod                # a git repo with one mod and a README
 moonframe mod link ~/code/my-mod               # use a folder in place, to develop it live
+moonframe mod index                            # in a repository of several plugins: write its list
 ```
+
+A **plugin repository** holds several, each in a folder of its own with a
+`moonframe.toml`; `moonframe-plugins.json` at its root, optional, lists them so
+a large one loads faster. `mod install` adds it, and then
+installs its plugins by name; `docs/plugins.md` has the format.
 
 Installs clone into `~/.config/moonframe/packages/<host>/<owner>/<repo>`
 and are listed in `~/.config/moonframe/packages.toml`; an open window

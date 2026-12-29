@@ -156,7 +156,7 @@ impl Command {
     }
 }
 
-fn resolve(name: &str) -> Option<PathBuf> {
+pub(crate) fn resolve(name: &str) -> Option<PathBuf> {
     let path = Path::new(name);
     if path.is_absolute() {
         return path.is_file().then(|| path.to_owned());
@@ -164,7 +164,7 @@ fn resolve(name: &str) -> Option<PathBuf> {
     program::find(name, &program::default_search_path())
 }
 
-fn check(name: &str, arguments: &[String]) -> Option<String> {
+pub(crate) fn check(name: &str, arguments: &[String]) -> Option<String> {
     if resolve(name).is_none() {
         return Some(format!("`{name}` isn't installed"));
     }

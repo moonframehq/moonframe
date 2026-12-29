@@ -1,5 +1,5 @@
 use {
-    super::{Scope, Shared, Var, pick, var},
+    super::{Scope, Shared, Var, closest, pair, var},
     secrecy::SecretString,
     std::path::{Path, PathBuf},
 };
@@ -15,7 +15,20 @@ fn var(id: u64, name: &str, value: &str, scope: Scope) -> Var {
         value: SecretString::from(value.to_owned()),
         secret: true,
         scope,
+        gpg: None,
+        ssh: None,
     }
+}
+
+fn pick(
+    vars: &[Var],
+    cwd: Option<&Path>,
+    agent: Option<&str>,
+    home: Option<&Path>,
+    resolve: &dyn Fn(&Path) -> Option<PathBuf>,
+) -> Vec<(String, String)> {
+    let picked = closest(vars, cwd, agent, home, resolve);
+    picked.into_iter().map(pair).collect()
 }
 
 fn get<'a>(picked: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -287,6 +300,33 @@ mod provider {
             *self.0.lock().unwrap() = Some(record.expose_secret().to_owned());
             Ok(())
         }
+
+        fn private(&self, _: &str) -> Result<Option<SecretString>, String> {
+            Ok(None)
+        }
+
+        fn set_private(&self, _: &str, _: Option<&SecretString>) -> Result<(), String> {
+            Err("none here".to_owned())
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn memory_only_settings_do_not_offer_signing() {
+        let _serial = super::CHAT_TEST.lock().unwrap();
+        let mut env = env(&Memory::default());
+        let dir = std::env::temp_dir();
+        let host = moonframe_providers::Handle::new(
+            "env",
+            &dir,
+            moonframe_core::Data::Nil,
+            Arc::new(|_| {}),
+        );
+        env.listen(crate::agents::Listens::start(&host).unwrap());
+        assert!(env.snapshot().get("commit_signing").is_none());
+        let reply = env.manage(&json!({"save":{"gpg":"dev@example.com","scope":{},"acknowledge":true},"request":73})).unwrap();
+        assert!(reply["error"].is_string());
+        assert_eq!(reply["request"], 73);
     }
 
     fn env(memory: &Memory) -> Env {
@@ -468,6 +508,14 @@ mod provider {
         fn save(&self, record: &SecretString) -> Result<(), String> {
             self.0.save(record)
         }
+
+        fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+            self.0.private(name)
+        }
+
+        fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+            self.0.set_private(name, private)
+        }
     }
 
     #[test]
@@ -493,3 +541,15 @@ mod provider {
         assert!(answer["saved"].is_u64());
     }
 }
+
+#[cfg(all(unix, feature = "provider"))]
+static CHAT_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// keep-sorted start
+#[cfg(all(unix, feature = "provider"))]
+mod gpg;
+#[cfg(all(unix, feature = "provider"))]
+mod signer;
+#[cfg(feature = "provider")]
+mod ssh;
+// keep-sorted end

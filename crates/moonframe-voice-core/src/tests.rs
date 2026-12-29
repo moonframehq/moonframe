@@ -3,6 +3,7 @@ mod address;
 mod chunks;
 mod discover;
 mod http;
+mod named;
 mod stt;
 mod text;
 mod tts;

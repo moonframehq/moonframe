@@ -11,6 +11,8 @@
 mod listen;
 mod vad;
 
+#[cfg(feature = "talk")]
+pub(crate) use listen::passing;
 pub use {
     listen::{Heard, Listener},
     vad::{

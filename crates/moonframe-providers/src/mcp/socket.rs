@@ -3,6 +3,11 @@
 //! answered per connection. A thread waits on it, so nothing polls.
 
 #[cfg(unix)]
+mod deadline;
+#[cfg(unix)]
+pub use deadline::Deadline;
+
+#[cfg(unix)]
 use std::{
     io::{BufRead as _, BufReader, Read as _, Write as _},
     os::unix::{
@@ -123,6 +128,29 @@ pub fn serve(
     name: &str,
     answer: impl Fn(&str) -> String + Send + Sync + 'static,
 ) -> Result<Listening, String> {
+    serve_streams(path, name, move |stream, stop| tell(stream, stop, &answer))
+}
+
+/// As [`serve`], for what is not lines: `talk` has each connection to itself,
+/// on a thread of its own, and leaves it once the flag it is given is set.
+#[cfg(unix)]
+pub fn serve_streams(
+    path: &Path,
+    name: &str,
+    talk: impl Fn(UnixStream, &AtomicBool) + Send + Sync + 'static,
+) -> Result<Listening, String> {
+    serve_limited(path, name, usize::MAX, talk)
+}
+
+/// Like [`serve_streams`], but drop additional connections while all
+/// workers are busy. The accept loop owns one reference to the callback.
+#[cfg(unix)]
+pub fn serve_limited(
+    path: &Path,
+    name: &str,
+    limit: usize,
+    talk: impl Fn(UnixStream, &AtomicBool) + Send + Sync + 'static,
+) -> Result<Listening, String> {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let failed = |error: std::io::Error| format!("cannot listen for agents: {error}");
     if let Some(folder) = path.parent()
@@ -149,7 +177,7 @@ pub fn serve(
         stop: Arc::clone(&stop),
     };
     std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o600)).map_err(failed)?;
-    let (answer, asked_name) = (Arc::new(answer), name.to_owned());
+    let (talk, asked_name) = (Arc::new(talk), name.to_owned());
     std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
@@ -160,10 +188,13 @@ pub fn serve(
                 let Ok(stream) = stream else {
                     continue;
                 };
-                let (answer, stop) = (Arc::clone(&answer), Arc::clone(&stop));
+                if Arc::strong_count(&talk) > limit {
+                    continue;
+                }
+                let (talk, stop) = (Arc::clone(&talk), Arc::clone(&stop));
                 let answering = std::thread::Builder::new()
                     .name(asked_name.clone())
-                    .spawn(move || tell(stream, &stop, &*answer));
+                    .spawn(move || talk(stream, &stop));
                 if let Err(error) = answering {
                     tracing::warn!("cannot answer an agent: {error}");
                 }
@@ -185,18 +216,17 @@ pub fn serve(
 
 /// Reads the line asked on `stream`, and tells it what `answer` says.
 #[cfg(unix)]
-fn tell(mut stream: UnixStream, stop: &AtomicBool, answer: &dyn Fn(&str) -> String) {
+pub fn tell(stream: UnixStream, stop: &AtomicBool, answer: &dyn Fn(&str) -> String) {
     let mut asked = String::new();
-    let heard = stream
-        .set_read_timeout(Some(ARRIVES))
-        .and_then(|()| BufReader::new((&stream).take(MAX_ASKED)).read_line(&mut asked));
+    let heard =
+        BufReader::new(Deadline::new(&stream, ARRIVES).take(MAX_ASKED)).read_line(&mut asked);
     if heard.is_err() || !asked.ends_with('\n') {
         return;
     }
     let told = answer(asked.trim_end());
     // Removed while it was looking: nothing more is told.
     if !stop.load(Ordering::SeqCst) {
-        let _ = writeln!(stream, "{told}");
+        let _ = writeln!(Deadline::new(&stream, ARRIVES), "{told}");
     }
 }
 
@@ -217,6 +247,34 @@ pub fn answers(path: &Path) -> bool {
     return path.exists();
 }
 
+/// A bounded round trip for signing. Recompute the remaining budget for
+/// each read so even a peer sending one byte at a time must finish.
+#[cfg(unix)]
+pub fn ask_bounded(
+    path: &Path,
+    line: &str,
+    timeout: Duration,
+    limit: usize,
+) -> std::io::Result<String> {
+    use std::io::ErrorKind;
+    private(path)?;
+    let stream = UnixStream::connect(path)?;
+    writeln!(Deadline::new(&stream, ARRIVES.min(timeout)), "{line}")?;
+    let mut reply = Deadline::new(&stream, timeout);
+    let mut answer = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let read = reply.read(&mut chunk)?;
+        if read == 0 || answer.len() + read > limit {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        answer.extend_from_slice(&chunk[..read]);
+        if answer.ends_with(b"\n") {
+            return String::from_utf8(answer).map_err(|_| ErrorKind::InvalidData.into());
+        }
+    }
+}
+
 /// Asks the app at `path` one line, and its one-line answer; none when no
 /// app listens there.
 #[cfg(unix)]
@@ -230,6 +288,16 @@ pub fn ask(path: &Path, line: &str) -> std::io::Result<String> {
         return Err(std::io::ErrorKind::UnexpectedEof.into());
     }
     Ok(told.trim_end().to_owned())
+}
+
+#[cfg(not(unix))]
+pub fn ask_bounded(
+    _path: &Path,
+    _line: &str,
+    _timeout: std::time::Duration,
+    _limit: usize,
+) -> std::io::Result<String> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(not(unix))]
@@ -247,6 +315,37 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_busy_listener_refuses_excess_connections() {
+        let dir = folder();
+        let path = dir.path().join("limited.sock");
+        let (ready, started) = std::sync::mpsc::channel();
+        let _service = serve_limited(&path, "limited", 1, move |mut stream, _| {
+            ready.send(()).unwrap();
+            let mut byte = [0];
+            let _ = stream.read_exact(&mut byte);
+        })
+        .unwrap();
+        let _held = UnixStream::connect(&path).unwrap();
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut refused = UnixStream::connect(&path).unwrap();
+        refused
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        assert_eq!(refused.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn signing_responses_have_a_size_and_time_budget() {
+        let dir = folder();
+        let path = dir.path().join("bounded.sock");
+        let _service = serve(&path, "bounded", str::to_owned).unwrap();
+        let timeout = Duration::from_secs(2);
+        assert_eq!(ask_bounded(&path, "hi", timeout, 3).unwrap(), "hi\n");
+        assert!(ask_bounded(&path, "hello", timeout, 3).is_err());
+        assert!(ask_bounded(&path, "hi", Duration::ZERO, 3).is_err());
     }
 
     #[test]

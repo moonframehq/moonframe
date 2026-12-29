@@ -114,6 +114,13 @@ local function root_strip(dm: any, fallback_path: string): any
 		local speed = if dm.elapsed_ms ~= nil then " · " .. tostring(dm.elapsed_ms) .. " ms" else ""
 		local tag = if dm.freshness == "fresh" then " · cached" else ""
 		line = tostring(dm.total.items) .. " items" .. speed .. tag
+		-- The map from before still shows.
+		local from = " · sizes from " .. tostring(dm.scanned_label or "before")
+		if dm.freshness == "error" then
+			line = "Could not refresh" .. from
+		elseif dm.freshness == "cached" then
+			line = "Refresh canceled" .. from
+		end
 	else
 		line = "Ready"
 	end

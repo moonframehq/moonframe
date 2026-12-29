@@ -1,18 +1,21 @@
--- The saved UIs, as cards with their pictures: the second tab of Earlier
+-- The saved UIs, as cards with their pictures: a place of Earlier
 -- Chats. A click opens one beside a new chat; its menu starts a chat on a copy,
 -- makes it what Simple opens with, shares it, copies a link, renames or
 -- deletes it.
 
 local context_menu = use "context-menu"
+local icon_button = use "icon-button"
 local share_ui = use "share-ui"
 local start_picker = use "start-picker"
 local ui_sketch = use "ui-sketch"
 
-type Props = { start: string, kinds: { any }?, width: number?, mac: boolean? }
+type Props = { start: string, kinds: { any }?, width: number?, narrow: boolean?, folded: boolean?, mac: boolean? }
 
 type State = {
 	list: { any }?,
 	query: string,
+	-- The search field takes the keyboard as this turns true.
+	focus: boolean,
 	-- The card whose menu is open, and the one being renamed.
 	menu: string?,
 	sharing: { id: string, name: string, updated: string }?,
@@ -24,7 +27,7 @@ type State = {
 }
 
 -- A card and what is between two, and the edges of them all, in pixels.
-local CARD = { width = 204, height = 198, gap = 12, edge = 14 }
+local CARD = { width = 204, height = 198, gap = 12, edge = 10 }
 
 local LIST = { to = "provider:chat", msg = { list_ui = true } }
 
@@ -78,17 +81,19 @@ return component {
 	category = "Simple",
 	icon = "bookmark",
 	description = "The UIs saved from chats, as cards with their pictures, and which one Simple opens with.",
-	when = "Simple's shell only: it hears `{ open_ui = id }`, `{ seed = id }` and `{ start_with = id }`.",
+	when = "Simple's `chat-history` only: it hears `{ open_ui = id }`, `{ seed = id }`, `{ start_with = id }`, `{ ask = { delete_ui = id } }`, `rail` and `escape`.",
 	props = {
 		["start"] = "what Simple opens with: `last`, `new`, `home` or a saved UI's id",
 		["width"] = "what they have to fill, for how many are on a line",
-		["mac"] = "the system has a share menu",
 		["kinds"] = "the shell's `app.kinds`, for the icon of one with no picture",
+		["narrow"] = "no room for the places beside them: a button shows those",
+		["folded"] = "and they are folded away",
+		["mac"] = "name the search's shortcut as a Mac does",
 	},
 	styles = {
 		[".saved-uis"] = { padding = { CARD.gap, CARD.edge, 0, CARD.edge }, gap = CARD.gap },
-		[".saved-uis-start"] = { padding = { 10, 20, 0, 20 } },
-		[".saved-uis-search"] = { padding = { 8, 16, 16, 16 } },
+		[".saved-uis-start"] = { padding = { 0, 16, 8, 16 } },
+		[".saved-uis-search"] = { padding = { 6, 16, 8, 16 } },
 		[".saved-ui"] = { padding = 6, gap = 5, radius = 10 },
 		[".saved-ui:hover"] = { background = "list-hover" },
 		[".saved-ui-name"] = { background = "background", border = true, border_color = "border", radius = 6, padding = { 3, 6 } },
@@ -97,20 +102,33 @@ return component {
 
 	-- Read again each time it shows: another window may have saved one.
 	init = function(_: any)
-		return { query = "", name = "", choosing = false }, { LIST }
+		return { query = "", focus = true, name = "", choosing = false }, { LIST }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		state.problem = nil
-		if msg == "dismiss-share" then
+		-- A field names its message beside what is typed.
+		local kind = if type(msg) == "table" then msg.msg else msg
+		if kind == "dismiss-share" then
 			state.sharing = nil
-		elseif msg == "close" then
+		elseif kind == "close" then
 			state.menu = nil
 			state.naming = nil
 			state.choosing = false
 		elseif msg == "choose" then
 			state.choosing = not state.choosing
-		elseif msg == "rename" or (type(msg) == "table" and msg.msg == "rename") then
+		elseif msg == "find" then
+			state.focus = true
+		elseif msg == "rail" then
+			return state, { { to = "parent", msg = "rail" } }
+		elseif kind == "escape" then
+			if state.query == "" then
+				return state, { { to = "parent", msg = "escape" } }
+			end
+			state.query = ""
+		elseif kind == "left" then
+			state.focus = false
+		elseif kind == "rename" then
 			local id = state.naming
 			state.naming = nil
 			if id and string.match(state.name, "%S") then
@@ -182,17 +200,46 @@ return component {
 			end
 			return ui.row { class = "saved-uis", align = "start", table.unpack(cards) }
 		end
+		local starts = ui.row {
+			shrink = false,
+			align = "center",
+			gap = "small",
+			ui.text { "When Simple opens", size = "small", tone = "muted" },
+			start_picker { start = props.start, saved = state.list, open = state.choosing, width = 180 },
+		}
 		return ui.column {
 			grow = true,
 			gap = "none",
+			-- As the search of the chats, whose place it takes.
 			ui.row {
-				class = "saved-uis-start",
+				class = "saved-uis-search",
 				shrink = false,
 				align = "center",
 				gap = "small",
-				ui.text { "When Simple opens", size = "small", tone = "muted" },
-				start_picker { start = props.start, saved = state.list, open = state.choosing, width = 200 },
+				props.narrow and icon_button { icon = "panel-left", tooltip = "Folders", active = not props.folded, msg = "rail" },
+				ui.row {
+					class = "history-search",
+					state = if state.query ~= "" then "searching" else nil,
+					grow = true,
+					height = 34,
+					align = "center",
+					ui.icon { name = "search", size = "small", tone = "muted" },
+					ui.input {
+						id = "saved",
+						class = "history-field",
+						grow = true,
+						focus = state.focus and state.naming == nil and not sharing,
+						blur = "left",
+						value = state.query,
+						placeholder = "Search saved UIs",
+						change = "query",
+						keys = { escape = "escape" },
+					},
+					ui.text { if state.query ~= "" then "esc" elseif props.mac then "⌘F" else "Ctrl F", size = "small", tone = "muted" },
+				},
+				not props.narrow and starts,
 			},
+			props.narrow and ui.row { class = "saved-uis-start", shrink = false, starts },
 			state.problem and ui.text { state.problem, class = "saved-uis-start", size = "small", tone = "danger", wrap = true },
 			if none
 				then ui.column {
@@ -204,11 +251,6 @@ return component {
 					query == "" and ui.text { "The bookmark over a chat's window saves it here.", size = "small", tone = "muted" },
 				}
 				else ui.list { id = "saved-uis", grow = true, count = math.ceil(#found / across), row_height = CARD.height + CARD.gap, row = row },
-			ui.row {
-				class = "saved-uis-search",
-				shrink = false,
-				ui.input { id = "saved", class = "past-search", grow = true, focus = state.naming == nil and not sharing, value = state.query, placeholder = "Search saved UIs", change = "query" },
-			},
 			sharing and share_ui { id = sharing.id, saved = sharing.id, name = sharing.name, updated = sharing.updated, mac = props.mac },
 		}
 	end,

@@ -47,7 +47,7 @@ pub enum OwnIcon {
 
 impl OwnIcon {
     /// The one in a plugin's `folder`, if it brings one; an SVG goes first.
-    pub(super) fn read(folder: &Path) -> Result<Option<Self>, String> {
+    pub(in super::super) fn read(folder: &Path) -> Result<Option<Self>, String> {
         for (name, check) in [
             ("icon.svg", Self::svg as fn(Vec<u8>) -> Result<Self, String>),
             ("icon.png", Self::png),

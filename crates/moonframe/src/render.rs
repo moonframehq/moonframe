@@ -20,10 +20,12 @@ mod ends;
 mod extras;
 mod fit;
 mod floating;
+mod fly;
 mod focus_keys;
 mod gallery;
 pub(crate) mod images;
 mod input;
+mod input_drop;
 mod keyed;
 mod layered;
 mod list;
@@ -192,6 +194,8 @@ struct Place<'w> {
     owner: &'w str,
     path: String,
     parent: Direction,
+    /// Its position among its siblings.
+    index: usize,
     crumb: Option<Rc<Crumb>>,
 }
 
@@ -202,6 +206,7 @@ impl<'w> Place<'w> {
             owner,
             path: owner.to_owned(),
             parent: Direction::Column,
+            index: 0,
             crumb: None,
         }
     }
@@ -211,6 +216,7 @@ impl<'w> Place<'w> {
         Self {
             path: format!("{}/{index}", self.path),
             parent,
+            index,
             ..self.clone()
         }
     }
@@ -327,6 +333,8 @@ pub(crate) struct Painter<'w, 'm> {
     /// Drawing inside a `drag = true` stack: controls cover it, so a press
     /// on one is a click and not the start of a window move.
     in_drag: bool,
+    /// The innermost stack with `fly` it draws inside, by its key there.
+    flier: Option<Rc<str>>,
     /// Drawing inside a `fit` row, which may leave out what is drawn: a
     /// popover there keeps its layers with it.
     in_fit: bool,
@@ -418,6 +426,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             inputs: inputs.clone(),
             preview: false,
             in_drag: false,
+            flier: None,
             in_fit: false,
             browsers: None,
             views: None,

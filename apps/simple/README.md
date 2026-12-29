@@ -24,12 +24,18 @@ whose agent is signed out offers the same sign-in over its message box.
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
   this chat only when the headlines change and summarize new releases.”
   Review the proposed time, source, agent and limits under Schedules.
-  You can also create a daily reminder there. Expand a schedule to see
-  recent runs, run it now, pause, resume or delete it. Every change
-  requires approval. A dot marks pending reviews and new inbox results.
+  You can also create a daily reminder there. Switch between an agenda and
+  the week ahead, and open a schedule to see recent runs, run it now, pause,
+  resume or delete it. What an agent proposes waits for your approval. A dot marks pending reviews and new inbox results.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- An agent can reach you while you are in another chat: a toast for work that
+  ended or goes on, a question with a few choices, or a card it designs. Each
+  names the chat it is from, which the agent can't change, and has a button to
+  mute that chat's popups. A question or a centered card opens over the window
+  only in its own chat; from another it is a toast that leads there. What you
+  pick goes to that chat as your next message and never grants a permission.
 - **View → Agents** is a map of every session Claude Code, Codex and Pi had on
   this computer over the last week, in Simple or elsewhere: a bubble each, as
   large as the time it worked, in a circle for each project, joined to the one
@@ -39,6 +45,11 @@ whose agent is signed out offers the same sign-in over its message box.
   With Sheprd installed, the sessions on the computers it is connected to are
   there too, and **Computers** gathers them by where they ran; those can't be
   carried on here.
+  Search (Cmd-F) looks in titles and projects, then in what was said: the map
+  keeps what it finds bright, the arrows go through the list and Return
+  carries one on. Click one to see where it was said. **Search Older Chats**
+  goes on past the days shown. What was said on other computers, or in
+  Simple's own chats, is not searched there: those are found by title.
   On a Mac, the share button saves what Play shows as an .mp4 to post, with or
   without the names in it: sped up to fit in 15 seconds when it is longer, and
   made while you go on.
@@ -57,7 +68,7 @@ whose agent is signed out offers the same sign-in over its message box.
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
-  Favorites, your folders and the examples. Drag a chat onto a folder, or use
+  Favorites, your saved UIs, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. To delete several, press the checklist button beside the search
   (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
   A dot marks a chat whose agent finished while you were not
@@ -92,12 +103,12 @@ whose agent is signed out offers the same sign-in over its message box.
   it back. The newest 30 are kept, and go with their chat.
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
-- **Saved UIs**, beside Chats under Earlier Chats (Shift-Cmd-Y), shows them all.
+- **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
   A click opens one beside a new chat, where changes can be saved back to it;
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
-- Click the house in the top bar or choose **View → Home** for chats that
+- Click the house in the top bar or pick **Home** in the command palette (Cmd-K) for chats that
   need a reply, work in progress (how long each has run, and with how many
   sub-agents) and recent conversations. **When Simple
   opens** lets you start here, resume where you left off (the default), open
@@ -162,6 +173,10 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
+- With the [Voice plugin](../../examples/plugins/voice) on, the mic beside Send lets you
+  talk with the chat and hear its agent answer: with open models on your
+  computer, once downloaded, or the Mac's own, no key needed, or a service you
+  pick behind its gear in Settings, Plugins (`components/voice-mode.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -254,6 +269,14 @@ whose agent is signed out offers the same sign-in over its message box.
   file you pick, open it in its own app. It is live, and changes no file. What is
   in your folders is for you alone: the agent and the windows it writes can't
   see it (`providers/folders`), unless you let the agent look for itself.
+- Ask "what's taking the most space on this computer?" and the window is a map
+  of your disk (`disk-window`): a box for each folder and file, as large as the
+  room it takes, in the color of the folder it is in, under a bar of the whole
+  disk. Click a box, then again to go into it, or switch to a list.
+  What could be freed, such as build output and caches, is pointed out; nothing
+  is deleted. It is Cabinet's Storage Map, measured by Tobi Lütke's
+  [disktree](https://github.com/tobi/disktree), and as with your folders, the
+  agent and the windows it writes can't see it (`providers/diskmap`).
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
   (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
@@ -284,6 +307,20 @@ whose agent is signed out offers the same sign-in over its message box.
   three"), you see it: its own pointer goes to each thing, which scrolls into
   view, before it clicks. Your mouse stays yours. Click there yourself and it
   waits; a pill at the foot of the window has Pause and Stop.
+- Ask for several helpers in a local chat with a window. Review the tasks
+  above the message box and expand each name to see its controls. **Start
+  helpers** starts them together. Up to five can work at once. Each sees the
+  window and its task, has its own pointer, and can click or fill only its
+  assigned controls, once each. Controls that ask stay yours. A helper has
+  no shell, other tools, parent transcript or way to start another helper.
+  These are window actions. A test checkbox alone cannot prove a test ran.
+  Helpers use a signed-in Claude Code with `--safe-mode` and Haiku, even when
+  the parent uses another model.
+  Expand a name for its activity, result and a field to redirect work still
+  underway. **Stop** cancels its remaining actions. **Remember these controls**
+  lets later batches in this chat reuse the same or fewer controls and helpers.
+  Stopping a helper, dismissing the card or closing Simple clears that choice.
+  Reports live on the card for this session until dismissed or replaced.
 - Ask for an office for what you run and the window has pages: what waits on
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
@@ -355,14 +392,14 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has five pages: how a
-  new chat opens from other apps (macOS), the environment of its terminals and
+  Ctrl-, on Linux and Windows) has six pages: how a
+  new chat opens from other apps (macOS), what shows on the left ([the navigation](#the-navigation)), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
-  The first three and what Add shows are Simple's own (`mods/settings-general`,
+  The first four and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
   `mods/settings-environment`, `mods/settings-chats`,
   `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
@@ -375,14 +412,22 @@ whose agent is signed out offers the same sign-in over its message box.
 ## Accounts
 
 Settings, under Connections, signs in to services, for now Fastmail (an API
-token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
-API key). A chat can then show your inbox or your pull requests, or a window
-can ask Claude.
+token), GitHub (a classic token with `repo` and `read:org`), Linear (a personal
+key) and Anthropic (an API key). A chat can then show your inbox or your pull
+requests, or a window can ask Claude. The
+[Linear plugin](../../examples/plugins/linear) shows your issues as a list or a
+board in the activity bar; you allow it once, and what you click in it is then
+changed without another question. Any chat that changes Linear still asks.
 
 - The `accounts` provider keeps the tokens in the Keychain (in a
   build of your own, a private file) and makes the
   requests itself, only to that service's own addresses
   (`crates/moonframe-accounts`). Agents and windows never see a token.
+- What it reads from GitHub's REST API is kept in `~/.cache/moonframe/http`,
+  in files only you can open (they are not encrypted), so a window can show
+  the last answer at once. GitHub is still asked each time, and sends an
+  answer again only when it changed, which costs none of its hourly limit
+  otherwise. Signing out deletes them.
 - The first time a chat wants an account, the app asks you. A yes covers that
   chat, its agent and its window, until you take it back or delete the chat.
   An answer still on its way then is not handed over.
@@ -456,6 +501,25 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 What is kept, and what you took off, is the same in every window of Simple.
 
+## The navigation
+
+The activity bar is one way to have the left of the window. **Settings,
+Interface** picks which shows, for every window:
+
+| Navigation | What shows on the left |
+| --- | --- |
+| Icons | the activity bar, once there is an app |
+| None | nothing; an app then has a **Chats** button back |
+| a plugin's | what the plugin draws ([A navigation](#a-navigation)) |
+
+A chat's agent can pick another for its own chat, or draw one, with
+`navigation` in its window's `tab.props`. It shows only while that chat, or the
+app it is, does. The compass at the top left, or **View, Switch to My Usual
+Navigation and Back**, goes back to yours there, and stays so. An agent can make
+one yours everywhere only by asking you first (`set_navigation`). One that is no
+longer there, or whose file does not load at launch, gives way to the icons; one
+that breaks while it shows keeps its last view, with the error over it.
+
 ## Plugins
 
 A package can add to Simple in these places, without changing it. A mod names
@@ -465,6 +529,7 @@ its own with `region`:
 | --- | --- |
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
 | `sidebar` | on the left, 240 wide |
+| `navigation` | all of the left, in place of the activity bar, once picked in Settings |
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
 | `home` | at the top of Home, unless a saved UI is your Home |
@@ -485,8 +550,16 @@ its own with `region`:
   reaches, and before it loads a change to any that reaches outside the app.
   The agent edits the plugin's own files, so its mode says whether each edit
   asks.
+- **Report issue**, at the right of the line under the chat, opens Moonframe's bug
+  report form on GitHub with your versions, system, agent and last error filled
+  in. A panel shows all of it first, and nothing is posted until you submit it
+  there. It can't read your chats. It is the plugin
+  [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
+- A plugin you turn on can open where it is, Home for Crew, with a note that
+  says so and leads back to your chat (components/plugin-show). After that only
+  your click in it can ([Plugins](../../docs/plugins.md#showing-itself)).
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 - An agent can write one. A chat's own agent knows how; Claude Code, Codex and
@@ -582,13 +655,42 @@ To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
 `{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
 deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
-on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
-can ask: only the shell starts, prompts or deletes chats.
+on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
+`folder = <path>` the new chat is to work in that git worktree, one of those in
+`app.projects`; its name shows over the box, and no agent starts before the user
+sends. `{ n = heard + 1, worktree = <repository> }` has Simple ask the user for a
+new worktree's branch. While a new chat has a folder, `simple/chats` says which in
+`folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
+or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
+
+### A navigation
+
+A mod with `region = "navigation"` is one more choice in **Settings,
+Interface**. Its `tab` names it: `title`, and in `props` `about` (a line under
+it, which agents read too) and `width` (48 to 400, 240 unless set). While it
+shows, its `view(state, app, props)` gets in `props`:
+
+| | |
+| --- | --- |
+| `apps`, `recent` | the apps kept, and those just made: `{ id, title, icon, kept, dot }` |
+| `app` | the `id` of the app shown, if one is |
+| `chat` | the `id` of the chat shown, if one is |
+| `heard` | the `n` of the last ask on `simple/open` |
+
+The chats are in `app.chat.chats`, as for a sidebar. It asks as a sidebar does:
+on `simple/open`, `{ n = heard + 1, chat, window }`, `new = true`, `home = true`
+or `earlier = true` (Earlier Chats), and on `simple/go`, `{ app = <id> }` or
+`{ chats = true }`, from an app back to the chats. The top bar, its buttons and
+Settings stay Simple's, so there is always a way out.
+
+[Chat List](../../examples/plugins/chat-list) is one, to turn on in **Plugins…** or
+to start your own from.
 
 ## Keys
 
 | Keys | |
 | --- | --- |
+| Cmd-K | Command palette: chats, apps, actions and settings by name |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |

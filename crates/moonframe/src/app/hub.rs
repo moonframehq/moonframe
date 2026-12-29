@@ -341,7 +341,10 @@ impl Hub {
         links::deliver(cx);
         take_panes(&folders, cx);
         #[cfg(feature = "updates")]
-        check_for_updates_daily(&folders, cx);
+        {
+            updates::check_hourly(&folders, cx);
+            plugins::updates::keep(&folders, cx);
+        }
         hub
     }
 
@@ -686,7 +689,10 @@ pub(crate) fn front(cx: &App) -> Option<Entity<MoonframeApp>> {
 }
 
 /// Runs `f` on the front main window's app, if there is one.
-fn on_front(cx: &mut App, f: impl FnOnce(&mut MoonframeApp, &mut Context<MoonframeApp>)) {
+pub(super) fn on_front(
+    cx: &mut App,
+    f: impl FnOnce(&mut MoonframeApp, &mut Context<MoonframeApp>),
+) {
     if let Some(app) = front(cx) {
         app.update(cx, f);
     }
@@ -945,6 +951,7 @@ fn take_panes(folders: &Folders, cx: &mut App) {
         return;
     };
     let inbox = crate::panes::inbox(user, folders.profile.as_deref());
+    let mut again = crate::launcher::Again::new(&inbox);
     cx.spawn(async move |cx| {
         loop {
             cx.update(|cx| {
@@ -955,7 +962,9 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                 let requests = crate::panes::take(&inbox);
                 app.update(cx, |app, cx| {
                     for request in requests {
-                        if request.forward {
+                        if request.forward && request.links.is_empty() && crate::launcher::on() {
+                            crate::launcher::toggle();
+                        } else if request.forward {
                             // Another launch of this app, which runs once.
                             app.come_forward(cx);
                             links::opened(request.links);
@@ -965,30 +974,7 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                     }
                 });
             });
-            cx.background_executor().timer(crate::panes::POLL).await;
-        }
-    })
-    .detach();
-}
-
-/// An installed app looks for updates by itself, once a day, also while
-/// it stays open, whatever Developer Mode says; runs from source and runs
-/// without the user's folder (checks, screenshots) never do.
-#[cfg(feature = "updates")]
-fn check_for_updates_daily(folders: &Folders, cx: &mut App) {
-    if !(crate::update::checks_by_itself()
-        && crate::update::source().is_some()
-        && folders.user.is_some())
-    {
-        return;
-    }
-    let profile = folders.profile.clone();
-    cx.spawn(async move |cx| {
-        loop {
-            if crate::update::due(profile.as_deref()) {
-                cx.update(|cx| on_front(cx, |app, cx| app.check_for_updates(false, cx)));
-            }
-            cx.background_executor().timer(crate::update::POLL).await;
+            again.wait(cx).await;
         }
     })
     .detach();

@@ -12,7 +12,6 @@ local history_button = use "history-button"
 local icon_button = use "icon-button"
 local learn_chats = use "learn-chats"
 local learn_year = use "learn-year"
-local segmented = use "segmented"
 local simple_ideas = use "simple-ideas"
 local ui_bookmark = use "ui-bookmark"
 local window_places = use "window-places"
@@ -36,8 +35,8 @@ type Props = {
 	chat: { n: number, id: string, title: string, mod: string?, kept: boolean? }?,
 	versions: { version: any, busy: boolean, icon: string? }?,
 	listed: boolean?,
-	shelf: boolean?,
 	topics: { any }?,
+	muted: string?,
 	panel: { open: boolean, width: number, lit: boolean }?,
 }
 
@@ -102,7 +101,7 @@ return component {
 	category = "Simple",
 	icon = "panel-top",
 	description = "The title of what shows, and the buttons for its window, its versions, sharing, tools, Earlier Chats, a new chat and the panel.",
-	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ past = <tab> }`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
+	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
 		["home"] = "Home is showing",
@@ -117,8 +116,8 @@ return component {
 		["star"] = "the chat to mark as a favorite, and whether it is one",
 		["chat"] = "the chat shown, to send a copy of or export, and whether its window is kept in the activity bar",
 		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
-		["listed"] = "Earlier Chats shows, with its tabs in place of the title",
-		["shelf"] = "and in it the saved UIs",
+		["listed"] = "Earlier Chats shows, and names itself in place of the title",
+		["muted"] = "the window of the chat shown, once the user muted its popups",
 		["topics"] = "the user's chats, for new ideas, as who asks for an account",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
@@ -162,7 +161,7 @@ return component {
 				else icon_button { icon = "house", size = "small", tooltip = "Home", active = props.home, msg = "home" },
 			#pills > 0 and favorite_pills { pills = pills },
 			ui.spacer(),
-			props.listed and segmented { small = true, event = "past", selected = if props.shelf then "saved" else "chats", options = { { id = "chats", label = "Chats" }, { id = "saved", label = "Saved UIs", icon = "bookmark" } } },
+			props.listed and ui.text { "Earlier Chats", size = "small", tone = "muted" },
 			props.title and not props.listed and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
 			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
@@ -170,6 +169,7 @@ return component {
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
 			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
+			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },

@@ -228,6 +228,8 @@ const GUARDED: &[&str] = &[
     "capabilities.toml",
     "moonframe.toml",
     "packages.toml",
+    // Whose tools agents may use without asking.
+    "plugin-tools.toml",
     // Which of the app's components packages may replace.
     "replaces.toml",
 ];
@@ -565,6 +567,7 @@ mod tests {
             "app/moonframe.toml",
             "app/capabilities.toml",
             "app/packages.toml",
+            "app/plugin-tools.toml",
             "app/replaces.toml",
             "app",
         ] {

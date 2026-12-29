@@ -28,7 +28,15 @@ audio = ["dep:moonframe-audio"]
 # by default; the starter turns it on, and so do sealed apps that ask for it.
 awake = ["dep:keepawake"]
 # Native web views for `ui.browser` (WebKit on macOS, WebView2 on Windows).
-browser = ["dep:dispatch2", "dep:herdr-credentials", "dep:objc2-web-kit", "dep:secrecy", "dep:wry"]
+browser = [
+  "dep:dispatch2",
+  "dep:herdr-credentials",
+  "dep:moonframe-shared-page",
+  "dep:moonkit-page",
+  "dep:objc2-web-kit",
+  "dep:secrecy",
+  "dep:wry",
+]
 # The `calendars` native provider and `moonframe mcp calendars`: the user's
 # own events, for the mods and agents they let read them (macOS, from an app
 # bundle). Off by default; the starter turns it on.
@@ -187,9 +195,12 @@ speech = ["dep:moonframe-speech"]
 # `app:guard`: a mod holds back closing and quitting. Off by default; the
 # starter turns it on.
 guard = []
-# `app:hotkey`: system-wide shortcuts for mods (macOS). Off by default; the
+# `app:hotkey`: system-wide shortcuts for mods (macOS, Windows, X11). Off by default; the
 # starter turns it on.
 hotkey = []
+# `Moonframe::launcher`: the main window as a launcher one system-wide
+# shortcut shows at once (macOS, Windows, X11). Off by default.
+launcher = ["hotkey", "status-item"]
 # `ui.html`: HTML documents laid out by litehtml (moonframe-html) off the UI
 # thread and painted by moonframe-html-view, with no JavaScript, no network
 # and bounded input. Off by default; the starter turns it on.
@@ -209,7 +220,7 @@ http = ["moonframe-providers/http"]
 herdr-core = ["dep:moonframe-mux", "moonframe-mux/herdr-core"]
 # `ui.machine`: a Sheprd virtual machine's screen, live, captured with its
 # `sheprd` command while shown. Off by default; the starter turns it on.
-machine = ["dep:image"]
+machine = ["dep:image", "dep:png"]
 # `ui.map`: street maps from tile providers, fetched over HTTP. Off by
 # default, as few apps need one; the starter turns it on, and so do sealed
 # apps whose Luau uses `ui.map`.
@@ -366,6 +377,10 @@ updates = ["moonframe-packages/updates"]
 # The `usage` native provider (`app.usage`): plan usage of the AI services
 # signed in here (Claude, Codex, Copilot, ...), read by herdr-usage.
 usage = ["dep:moonframe-usage"]
+# The `voice` native provider (`app.voice`): a spoken conversation with a
+# chat, through open models on this computer or a service. Off by default; the
+# starter turns it on for Simple's Voice plugin.
+voice = ["dep:moonframe-speech", "moonframe-speech/talk"]
 # Wasm providers (`kind = "wasm"`), sandboxed on wasmtime: the starter's
 # `system` and providers users install. An app with none leaves it out to
 # build faster and smaller.
@@ -445,6 +460,7 @@ moonframe-torrent             = { optional = true, workspace = true }
 moonframe-transcripts         = { optional = true, workspace = true }
 moonframe-usage               = { optional = true, workspace = true }
 notify.workspace              = true
+png                           = { optional = true, workspace = true }
 rust-embed.workspace          = true
 serde.workspace               = true
 serde_json.workspace          = true
@@ -485,7 +501,7 @@ moonframe-frames   = { optional = true, workspace = true }
 block2.workspace = true
 objc2.workspace  = true
 objc2-app-kit    = { features = ["NSAppearance", "NSBezierPath", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSControl", "NSDockTile", "NSDragging", "NSEvent", "NSFilePromiseReceiver", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSSharingService", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2"], workspace = true }
-objc2-foundation = { features = ["NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSHTTPCookie", "NSNotification", "NSOperation", "NSPropertyList", "NSURL", "NSURLRequest", "NSValue"], workspace = true }
+objc2-foundation = { features = ["NSArray", "NSData", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSHTTPCookie", "NSNotification", "NSOperation", "NSPropertyList", "NSURL", "NSURLRequest", "NSUUID", "NSValue"], workspace = true }
 # Finding the AppKit window a trackpad gesture happened in.
 raw-window-handle.workspace = true
 # `app:notify`: system notifications, and hearing their clicks.
@@ -507,14 +523,26 @@ objc2-core-video    = { features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer"
 objc2-vision.workspace = true
 # `ui.browser`'s kept sign-ins, where the app keeps its secrets.
 herdr-credentials = { optional = true, workspace = true }
-objc2-web-kit     = { features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore", "WKWindowFeatures", "block2"], optional = true, workspace = true }
-secrecy           = { optional = true, workspace = true }
+# Its pages as an agent works them.
+moonframe-shared-page = { optional = true, workspace = true }
+moonkit-page          = { optional = true, workspace = true }
+objc2-web-kit         = { features = ["WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebViewConfiguration", "WKWebpagePreferences", "WKWebsiteDataStore", "WKWindowFeatures", "block2"], optional = true, workspace = true }
+secrecy               = { optional = true, workspace = true }
 
 # wry has no working GPUI child-view backend on Linux yet; a `ui.browser`
 # there shows its address and opens it in the system browser.
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
+
+# Holding a system-wide shortcut, and the launcher's window (hotkeys/, launcher/).
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle.workspace = true
+x11rb                       = { features = ["randr"], workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
+windows                     = { features = ["Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"], workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # The signals that ask a window to leave (signals.rs).

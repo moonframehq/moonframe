@@ -63,4 +63,8 @@ name    = "simple_shell_bench"
 
 [[bench]]
 harness = false
+name    = "simple_voice_bench"
+
+[[bench]]
+harness = false
 name    = "work_list_bench"

@@ -100,7 +100,7 @@ return component {
 					padding = "small",
 					gap = "none",
 					ui.text { tile.name, size = "small", weight = "medium", truncate = true },
-					meta ~= "" and ui.text { meta, size = "small", tone = "muted", truncate = true } or nil,
+					meta ~= "" and ui.text { meta, size = "small", truncate = true, style = { opacity = 0.75 } } or nil,
 				}
 			end
 
@@ -116,7 +116,11 @@ return component {
 				border = "all",
 				selected = is_selected,
 				msg = if tile.path ~= nil and tile.path ~= "" then { diskmap_pick = tile.path } else nil,
-				style = { background = tint, radius = if has_header then 4 else 3 },
+				style = {
+					background = tint,
+					radius = if has_header then 4 else 3,
+					border_color = if is_selected then "foreground" else nil,
+				},
 				label,
 			})
 		end

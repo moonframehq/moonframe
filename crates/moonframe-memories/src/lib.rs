@@ -21,4 +21,4 @@ mod store;
 mod words;
 // keep-sorted end
 
-pub use provider::{native, socket, words};
+pub use provider::{file, native, socket, words};

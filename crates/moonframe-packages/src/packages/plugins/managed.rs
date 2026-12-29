@@ -7,22 +7,26 @@ use {
         super::{
             Contents, DIR, List, consent, printable, replaced, source::package_name, writers_over,
         },
-        Listing, Meets, Rival, alone, asks,
+        Ask, Listing, Meets, OwnIcon, Rival, alone, asks,
         bundled::{self, read_listing},
         install_with, installed_with,
         loaded::{self, Print, Stamp},
         rivals::beside,
         set_enabled, set_enabled_with,
     },
+    moonframe_core::Miniature,
     std::path::{Path, PathBuf},
 };
 
 /// A plugin that is installed, or that the app ships.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Managed {
     pub id: String,
     pub title: String,
     pub description: String,
+    /// The icon it brings, and its view in miniature, as it ships them.
+    pub icon: Option<OwnIcon>,
+    pub miniature: Option<Miniature>,
     pub on: bool,
     /// A folder of the user's, used in place.
     pub link: bool,
@@ -57,7 +61,7 @@ enum From {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Agreed<'a> {
     /// What it asks to do ([`Managed::asks`]).
-    pub asks: &'a [String],
+    pub asks: &'a [Ask],
     /// Those on that do the same job, and stay on ([`Managed::rivals`]).
     pub rivals: &'a [Rival],
     /// The app's plugins that start on, which may be among those.
@@ -71,13 +75,15 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
         .into_iter()
         .map(|plugin| {
             let words = read_listing(&plugin.folder);
-            let (title, description) = words
-                .map(|words| (words.title, words.description))
+            let (title, description, icon, miniature) = words
+                .map(|words| (words.title, words.description, words.icon, words.miniature))
                 // Its folder's name, which can be anything.
-                .unwrap_or_else(|| (printable(&plugin.name), String::new()));
+                .unwrap_or_else(|| (printable(&plugin.name), String::new(), None, None));
             Managed {
                 title,
                 description,
+                icon,
+                miniature,
                 on: plugin.enabled,
                 link: plugin.link,
                 needed: plugin.needed,
@@ -103,6 +109,8 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
             id,
             title: listing.title.clone(),
             description: listing.description.clone(),
+            icon: listing.icon.clone(),
+            miniature: listing.miniature.clone(),
             on: false,
             link: false,
             needed: false,
@@ -116,7 +124,7 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
 
 /// What the package `id` in `own` asks, as [`Managed::asks`] tells of a
 /// plugin: a whole app is a package too, and none of [`managed`].
-pub fn package_asks(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<String>, String> {
+pub fn package_asks(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<Ask>, String> {
     let list = List::read(own)?;
     let entry = (list.package.get(id)).ok_or_else(|| format!("no package `{id}` is installed"))?;
     let (folder, name) = (entry.folder(own, id), package_name(id));
@@ -125,6 +133,12 @@ pub fn package_asks(own: &Path, shipped: &[PathBuf], id: &str) -> Result<Vec<Str
         false => Contents::read(&folder, name)?,
     };
     Ok(asks(&contents, &writers_over(own, shipped)))
+}
+
+impl Default for From {
+    fn default() -> Self {
+        Self::Installed(PathBuf::new())
+    }
 }
 
 impl Managed {
@@ -149,9 +163,9 @@ impl Managed {
         }
     }
 
-    /// What it asks to do beyond Luau in the app's window, a line each, as
-    /// its files say now.
-    pub fn asks(&self, own: &Path, shipped: &[PathBuf]) -> Result<Vec<String>, String> {
+    /// What it asks to do beyond Luau in the app's window, as its
+    /// files say now.
+    pub fn asks(&self, own: &Path, shipped: &[PathBuf]) -> Result<Vec<Ask>, String> {
         Ok(asks(&self.contents()?, &writers_over(own, shipped)))
     }
 
@@ -175,7 +189,7 @@ impl Managed {
 
     /// Keeps the user's yes to `agreed`, all an installed one asks now:
     /// without it, what an edit added stays refused.
-    pub fn allow(&self, own: &Path, shipped: &[PathBuf], agreed: &[String]) -> Result<(), String> {
+    pub fn allow(&self, own: &Path, shipped: &[PathBuf], agreed: &[Ask]) -> Result<(), String> {
         let From::Installed(folder) = &self.from else {
             return Ok(());
         };
@@ -289,7 +303,7 @@ pub fn pick<'a>(plugins: &'a [Managed], asked: &str) -> Result<&'a Managed, Stri
 mod tests {
     use {super::*, std::fs};
 
-    fn told(asks: &[String]) -> Agreed<'_> {
+    fn told(asks: &[Ask]) -> Agreed<'_> {
         Agreed {
             asks,
             ..Agreed::default()

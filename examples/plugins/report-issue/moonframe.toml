@@ -1,0 +1,5 @@
+[plugin]
+access      = "Your versions, system, processor and memory, to fill in a report on GitHub you send yourself"
+description = "Report a problem on GitHub, with your versions, system and last error filled in"
+miniature   = '{"mark":[{"icon":{"name":"circle-dot","ink":"muted-foreground"}},{"bar":{"width":0.4,"ink":"muted-foreground/40"}}]}'
+title       = "Report Issue"
