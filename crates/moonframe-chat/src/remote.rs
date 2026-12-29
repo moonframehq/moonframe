@@ -41,6 +41,9 @@ pub(crate) use {
     scripts::Place,
 };
 
+#[cfg(unix)]
+pub(crate) use scripts::probe;
+
 use {
     crate::{Chat, Chats, Phase, State, lock, place, start::Ask},
     herdr_chat_protocol::{EndpointId, PermissionId},

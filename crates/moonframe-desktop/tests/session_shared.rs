@@ -2,6 +2,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
+mod private_dir;
+
 use {
     moonframe_core::Data,
     moonframe_desktop::{
@@ -14,6 +16,7 @@ use {
         desktop::session::{DesktopSessionHost, SessionProvider},
         from_json,
     },
+    private_dir::private_dir,
     serde_json::{Value, json},
     std::{
         fs,
@@ -142,7 +145,7 @@ fn word(data: &Data, path: &str) -> String {
 }
 
 fn desk() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     fs::write(dir.path().join("one"), "first").unwrap();
     dir
 }

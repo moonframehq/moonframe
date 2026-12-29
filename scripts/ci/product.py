@@ -65,6 +65,8 @@ def execute():
             test_args = ["--", "--test-threads=1"] if app == "moonmail" else []
             # Every failure in one run: a runner can take an hour to get.
             run("cargo", "test", "--locked", "--no-fail-fast", "-p", f"{app}*", *test_args)
+            if app == "mooncast" and sys.platform == "darwin":
+                run("just", "plugins")
             if app == "moonmux" and sys.platform in ("darwin", "linux"):
                 run("just", "features")
             if app == "moonbase":
@@ -94,6 +96,8 @@ if __name__ == "__main__":
     parser.add_argument("extra", nargs="*")
     args = parser.parse_args()
     app, task = args.app, args.task
+    if not PRODUCTS[app].released and "package" in (task, args.mode):
+        parser.error(f"{app} is not released, so it has no package")
     directory = ROOT / "apps" / app
     runners = PRODUCTS[app].runners
     try:

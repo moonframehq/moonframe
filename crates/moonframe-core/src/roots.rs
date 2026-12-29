@@ -27,6 +27,8 @@ use {
     },
 };
 
+mod packaged;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roots {
     layers: Vec<Layer>,
@@ -494,6 +496,14 @@ impl Roots {
             .is_some_and(|layer| layer.plugin.is_none_or(|grants| grants.read_chats))
     }
 
+    /// Whether what is at `source` may read what a provider keeps private:
+    /// the app's own and the user's may, an installed package never, nor what
+    /// no layer holds.
+    pub(crate) fn reads_private(&self, source: &Path) -> bool {
+        self.layer_of(source)
+            .is_some_and(|layer| layer.plugin.is_none())
+    }
+
     /// The installed package `source` is in, if it is in one.
     pub(crate) fn plugin(&self, source: &Path) -> Option<Plugin<'_>> {
         self.layer_of(source)?.as_plugin()
@@ -726,7 +736,8 @@ impl Roots {
     /// part of the app's shell, which reads the chats, sends to them and
     /// answers what their agents ask. A component also runs with what the mod
     /// that uses it was allowed, so where two packages bring one name, it is
-    /// the one's allowed all the others are; nobody's when neither is.
+    /// the one's allowed all the others are; nobody's when neither is. A
+    /// package's own mods use its own ([`Roots::packaged_components`]).
     fn components(&self, dir: &str, extension: &str) -> BTreeMap<String, PathBuf> {
         let layers: Vec<_> = self
             .layers

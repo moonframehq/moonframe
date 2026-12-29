@@ -2,7 +2,7 @@
 //! transcript names the sub-agent a call is a step of.
 
 use {
-    crate::{Shared, State},
+    crate::{Shared, State, lock},
     herdr_chat_protocol::{EntryKind, ToolStatus},
     moonframe_providers::mcp::caller::{Caller, offer_callers},
     std::{path::Path, sync::Arc},
@@ -21,6 +21,37 @@ pub(super) fn offer(state: &Shared) {
         let state = state.try_lock().ok()?;
         of(&state, window, call)
     });
+}
+
+/// Tells `moonframe-env` the chats that run here, for the SSH key made for
+/// agents: only what one of them started may use it.
+pub(super) fn offer_running(state: &Shared) {
+    let state = Arc::downgrade(state);
+    moonframe_env::offer_chats(move || {
+        let Some(state) = state.upgrade() else {
+            return Vec::new();
+        };
+        running(&lock(&state))
+    });
+}
+
+/// The chats whose program this app is connected to: a number kept from
+/// before may be another program's now.
+fn running(state: &State) -> Vec<moonframe_env::Chat> {
+    let warm = state.warm.iter().map(|warm| &warm.chat);
+    state
+        .chats
+        .iter()
+        .chain(warm)
+        .filter(|chat| chat.host.is_none() && chat.writer.is_some())
+        .filter_map(|chat| {
+            Some(moonframe_env::Chat {
+                pid: chat.pid?,
+                agent: chat.agent.clone(),
+                folder: chat.folder.clone(),
+            })
+        })
+        .collect()
 }
 
 /// Who made `call` in the chat whose folder is `window`.
@@ -114,6 +145,17 @@ mod tests {
             assert_eq!(of(&state, "window-3", call), None);
         }
         assert_eq!(of(&state, "window-4", "step"), None);
+    }
+
+    /// Its number may be another program's since, which would be let use the
+    /// agents' SSH key.
+    #[test]
+    fn a_chat_the_app_is_not_connected_to_does_not_run() {
+        let chats = provider();
+        let mut state = lock(&chats.state);
+        state.chats[0].pid = Some(std::process::id());
+        state.chats[0].writer = None;
+        assert!(super::running(&state).is_empty());
     }
 
     #[test]

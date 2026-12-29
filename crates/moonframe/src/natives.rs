@@ -17,6 +17,7 @@ use {
 pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
+        ("about", about),
         ("accounts", accounts),
         ("acp", acp),
         ("agent_skill", agent_skill),
@@ -127,6 +128,10 @@ fn boards() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+fn about() -> Box<dyn Native> {
+    moonframe_providers::about::native(&crate::identity().version, env!("CARGO_PKG_VERSION"))
+}
+
 #[cfg(feature = "calendars")]
 fn calendars() -> Box<dyn Native> {
     moonframe_calendars::native()
@@ -219,6 +224,9 @@ fn mcp() -> Box<dyn Native> {
 
 #[cfg(feature = "diskmap")]
 fn diskmap() -> Box<dyn Native> {
+    #[cfg(feature = "fs")]
+    return moonframe_diskmap::native_with_reveal(folder_views::reveal);
+    #[cfg(not(feature = "fs"))]
     moonframe_diskmap::native()
 }
 
@@ -637,6 +645,7 @@ mod tests {
     fn every_built_in_native_is_registered() {
         let natives = natives();
         for name in [
+            "about",
             "accounts",
             "acp",
             "agent_skill",

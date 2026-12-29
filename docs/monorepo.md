@@ -4,9 +4,11 @@ The framework lives in `crates/`. The built-in profile and its shared components
 live in `app/`. The products we ship are in `apps/`; samples, small profiles and
 the packages they share are in `examples/`. A product is one of two kinds:
 
-- **With a binary of its own** (Moonbase, Moonmail, Moonmap, Moonmux, msgvault):
+- **With a binary of its own** (Moonbase, Mooncast, Moonmail, Moonmap, Moonmux,
+  msgvault):
   it owns its crates, features, version, packaging and justfile. The rest of
-  this page is about these.
+  this page is about these. Mooncast is a prototype: CI checks it, and
+  `released=False` in `scripts/ci/plan.py` keeps it out of packages and releases.
 - **A Luau app on Moonframe's binary** (Cabinet, Commonplace, Folio, Simple): a folder
   with a `moonframe.toml`, as in `examples/`, opened with `just app folio`. Its
   `[release]` table ships it with Moonframe's version, in the `apps-v<version>`
@@ -38,7 +40,7 @@ just product moonmux test              # test on this machine
 just build-app msgvault                # locked release build in target/release
 just product moonmail package          # macOS archive in apps/moonmail/dist
 just product moonmail run-read-only    # forward an app-specific recipe
-just check-apps                        # the five with a binary, on macOS
+just check-apps                        # each with a binary, on macOS
 just app folio                         # Luau app, in apps/ or examples/
 ```
 

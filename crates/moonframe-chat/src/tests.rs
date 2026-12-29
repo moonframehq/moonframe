@@ -142,6 +142,8 @@ fn the_servers_a_chat_was_given_are_saved() {
         .map(|id| json!({ "id": id, "owner": "chat", "agent": "claude", "cwd": "/" }));
     let [mut with, older] = saved;
     with["given"] = json!(["plugin-brain"]);
+    // Where it was before its agent ran, wherever that leads now.
+    with["folder"] = json!("/work");
     let store = dir.path().join("chats.json");
     std::fs::write(&store, json!({ "chats": [with, older] }).to_string()).unwrap();
     let settings = r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#;
@@ -150,6 +152,11 @@ fn the_servers_a_chat_was_given_are_saved() {
         let state = lock(&chats.state);
         assert_eq!(state.chat("1000-1").unwrap().given, ["plugin-brain"]);
         assert!(state.chat("1000-2").unwrap().given.is_empty());
+        let folder = |id| state.chat(id).unwrap().folder.clone();
+        assert_eq!(
+            (folder("1000-1"), folder("1000-2")),
+            (Some("/work".into()), None)
+        );
         chats.save(&state);
     }
 }
@@ -597,30 +604,9 @@ fn commands_wait_for_a_starting_chat_and_answer_their_sender() {
         r#"{ "starters": ["chat"], "store": "STORE", "program": "/nowhere/herdr-acp" }"#,
     );
     let starting = |id: &str, phase| Chat {
-        id: id.to_owned(),
-        owner: "chat".to_owned(),
-        agent: "claude".to_owned(),
-        cwd: "/".to_owned(),
         created: 0,
-        pid: None,
-        endpoint: None,
-        session: None,
         phase,
-        context: None,
-        fresh: false,
-        settings: None,
-        given: Vec::new(),
-        transcript: None,
-        output_revisions: output::Revisions::default(),
-        opened: subagents::Opened::default(),
-        cursor: None,
-        writer: None,
-        held: Vec::new(),
-        closing: false,
-        favorite: false,
-        host: None,
-        past: history::Past::default(),
-        ran: Default::default(),
+        ..Chat::starting(id.into(), "chat".into(), "claude".into(), "/".into())
     };
     {
         let mut state = lock(&chats.state);
@@ -690,6 +676,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            folder: None,
             host: None,
             past: history::Past::default(),
             ran: Default::default(),
@@ -976,6 +963,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             held: Vec::new(),
             closing: false,
             favorite: false,
+            folder: None,
             host: None,
             past: history::Past::default(),
             ran: Default::default(),

@@ -9,10 +9,11 @@ use {
             Approve, Contents, DIR, Entry, List, consent, contents::Asking, manifest, replaced,
             writers_over,
         },
-        DECLINED, Listing, Meets, OwnIcon, TITLE, WORDS, alone, asks, fits,
+        Ask, DECLINED, Listing, Meets, NEWS, OwnIcon, TITLE, WORDS, alone, asks, fits,
         loaded::{Print, print},
     },
     moonframe_core::Miniature,
+    sha2::{Digest as _, Sha256},
     std::{
         collections::BTreeSet,
         ffi::OsStr,
@@ -75,15 +76,20 @@ pub(super) fn read_listing(folder: &Path) -> Option<Listing> {
             .ok()
             .filter(Miniature::sound)
     });
-    Some(Listing::from_bundled(
-        name.to_owned(),
-        folder.to_owned(),
-        title,
-        description,
-        access,
-        icon,
-        miniature,
-    ))
+    Some(Listing {
+        version: meta.version,
+        news: meta.news.filter(|text| fits(text, NEWS)),
+        moonframe: meta.moonframe,
+        ..Listing::from_bundled(
+            name.to_owned(),
+            folder.to_owned(),
+            title,
+            description,
+            access,
+            icon,
+            miniature,
+        )
+    })
 }
 
 /// Copies a shipped plugin from `source` into `own/packages/bundled/<name>`,
@@ -94,7 +100,7 @@ pub(super) fn install(
     shipped: &[PathBuf],
     name: &str,
     source: &Path,
-    ask: &dyn Fn(Vec<String>) -> bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
     meets: &Meets,
 ) -> Result<(), String> {
     alone(own, || {
@@ -120,9 +126,7 @@ pub(super) fn install(
             .map_err(|error| format!("{}: {error}", packages.display()))?;
         let writers = writers_over(own, shipped);
         let installed = (|| {
-            copy_plugin(source, &incoming)
-                .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
-            resolve_cargo_paths(source, &incoming)?;
+            copy(source, &incoming)?;
             let mut contents = Contents::read_bundled(&incoming, name)?;
             contents.asking = Asking::Fresh;
             contents.placed(&target);
@@ -148,6 +152,7 @@ pub(super) fn install(
             let _ = fs::remove_dir_all(&incoming);
             return Err(problem);
         }
+        let noted = id.clone();
         list.package.insert(id, Entry {
             url: name.to_owned(),
             reference: None,
@@ -159,6 +164,7 @@ pub(super) fn install(
             let _ = fs::remove_dir_all(&target);
             return Err(problem);
         }
+        super::updates::installed(own, &noted, false);
         Ok(())
     })
 }
@@ -170,10 +176,50 @@ pub(super) fn install(
 /// What the plugin in `source` is once copied, told by a copy of its own.
 pub(super) fn copied(source: &Path) -> Result<Print, String> {
     let copy = tempfile::tempdir().map_err(|error| error.to_string())?;
-    copy_plugin(source, copy.path())
-        .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
-    resolve_cargo_paths(source, copy.path())?;
+    self::copy(source, copy.path())?;
     print(copy.path())
+}
+
+/// Copies the plugin in `source` to `to` as installing does, so a copy is
+/// compared with what it would be.
+pub(super) fn copy(source: &Path, to: &Path) -> Result<(), String> {
+    copy_plugin(source, to)
+        .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
+    resolve_cargo_paths(source, to)
+}
+
+/// Whether the file at `path` may be run as a program.
+#[cfg(unix)]
+fn runs(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt as _;
+    Ok(path.metadata()?.permissions().mode() & 0o111 != 0)
+}
+
+/// Nothing says so of a file here.
+#[cfg(not(unix))]
+fn runs(_: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// A digest of the files [`same`] compares of the plugin in `folder`, and of
+/// which may be run.
+pub(super) fn digest(folder: &Path) -> Result<String, String> {
+    let failed = |error: io::Error| format!("{}: {error}", folder.display());
+    let mut hasher = Sha256::new();
+    for file in plugin_files(folder).map_err(failed)? {
+        if file.file_name().is_some_and(|name| name == "Cargo.lock") {
+            continue;
+        }
+        let path = folder.join(&file);
+        let bytes = fs::read(&path).map_err(failed)?;
+        for part in [file.as_os_str().as_encoded_bytes(), &bytes] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part);
+        }
+        hasher.update([u8::from(runs(&path).map_err(failed)?)]);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn resolve_cargo_paths(source: &Path, copied: &Path) -> Result<(), String> {
@@ -261,10 +307,7 @@ pub(in super::super) fn refresh(
     let _ = fs::remove_dir_all(&incoming);
     let _ = fs::remove_dir_all(&outgoing);
     let done = (|| {
-        copy_plugin(source, &incoming)
-            .map_err(|error| format!("cannot copy {}: {error}", source.display()))?;
-        // As installing does, so a copy is compared with what it would be.
-        resolve_cargo_paths(source, &incoming)?;
+        copy(source, &incoming)?;
         if folder.is_dir() && same(&incoming, folder).map_err(failed)? {
             return Ok(false);
         }
@@ -312,7 +355,7 @@ fn same(source: &Path, copy: &Path) -> io::Result<bool> {
 
 /// The files of the plugin at `folder` that [`copy_plugin`] copies, or
 /// refuses, relative to it.
-fn plugin_files(folder: &Path) -> io::Result<BTreeSet<PathBuf>> {
+pub(super) fn plugin_files(folder: &Path) -> io::Result<BTreeSet<PathBuf>> {
     let mut found = BTreeSet::new();
     let mut within = vec![PathBuf::new()];
     while let Some(inside) = within.pop() {
@@ -367,7 +410,7 @@ fn copy_plugin(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn title_case(name: &str) -> String {
+pub(in super::super) fn title_case(name: &str) -> String {
     name.split(['-', '_'])
         .filter(|part| !part.is_empty())
         .map(|part| {
@@ -467,7 +510,7 @@ access = "Web requests to Open-Meteo"
         // Prebuilt Wasm plugin asks only for its capabilities, not Cargo.
         let asked = RefCell::new(Vec::new());
         let declined = plugins::install(&own, &[], &listings[1], &|asks| {
-            *asked.borrow_mut() = asks;
+            *asked.borrow_mut() = asks.iter().map(ToString::to_string).collect();
             false
         });
         assert_eq!(declined, Err(DECLINED.to_owned()));
@@ -522,7 +565,7 @@ access = "Web requests to Open-Meteo"
             "Cargo.toml",
             b"[package]\nname = 'moonframe-provider'\n",
         );
-        let weather = dir.path().join("examples/plugins/weather");
+        let weather = dir.path().join("examples/plugins/rain");
         write(
             &weather,
             "mods/weather/main.luau",
@@ -543,7 +586,7 @@ access = "Web requests to Open-Meteo"
         plugins::install(&own, &[], &listing, &|_| true).unwrap();
 
         let copied =
-            fs::read_to_string(own.join("packages/bundled/weather/providers/weather/Cargo.toml"))
+            fs::read_to_string(own.join("packages/bundled/rain/providers/weather/Cargo.toml"))
                 .unwrap();
         let parsed: toml::Table = toml::from_str(&copied).unwrap();
         let dep = parsed["dependencies"]["moonframe-provider"]["path"]
@@ -682,24 +725,33 @@ access = "Web requests to Open-Meteo"
             bundled: None,
         };
         let simple_plugins = bundled(&simple.bundled_plugins());
+        // Every one it names is there. A few by their titles, which a new
+        // plugin need not add to.
+        assert_eq!(simple_plugins.len(), simple.bundled_plugins().len());
         let names: Vec<&str> = simple_plugins.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(names, [
+        for title in [
             "Agent Talk",
             "Caffeine",
+            "Chat List",
             "Checklist",
             "Commonplace",
             "Countdown",
             "Crew",
             "Draw It",
             "Focus Timer",
+            "Linear",
             "Memories",
+            "Memory Usage",
             "Notes",
+            "Report Issue",
             "Simple Threads",
             "Usage",
             "VMs",
             "Voice",
             "Weather",
-        ]);
+        ] {
+            assert!(names.contains(&title), "{title}: {names:?}");
+        }
         for plugin in &simple_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(
@@ -717,14 +769,8 @@ access = "Web requests to Open-Meteo"
             bundled: None,
         };
         let starter_plugins = bundled(&starter.bundled_plugins());
-        let names: Vec<&str> = starter_plugins.iter().map(|p| p.title.as_str()).collect();
-        assert_eq!(names, [
-            "Focus Timer",
-            "Notes",
-            "Review Queue",
-            "Tasks",
-            "Usage"
-        ]);
+        assert_eq!(starter_plugins.len(), starter.bundled_plugins().len());
+        assert!(starter_plugins.iter().any(|plugin| plugin.title == "Tasks"));
         for plugin in &starter_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(

@@ -117,6 +117,7 @@ impl Chats {
         Ok(Chat {
             session: ask.load.clone(),
             settings: ask.settings.clone(),
+            folder: cwd.canonicalize().ok(),
             ..Chat::starting(
                 id,
                 owner.to_owned(),

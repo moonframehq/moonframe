@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/moonframehq/moonframe/security/advisories/new
+    about: Report it privately instead of opening a public issue
+  - name: Documentation
+    url: https://github.com/moonframehq/moonframe#readme
+    about: How to install Moonframe and Simple, write mods and make apps

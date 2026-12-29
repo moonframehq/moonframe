@@ -40,21 +40,55 @@
 //!   Every answer repeats `request`, to tell which import it is of.
 //! - `{ retry = true }`: saves again what `unsaved` says was not.
 //!
-//! `app.env = { vars = { { id, name, secret, shown, scope, refused? } },
-//! unsaved?, unread? }`.
+//! Agents have one tool of their own ([`agents`]): it makes them an SSH key
+//! ([`ssh`]), kept as the variable that names its public half's file. The
+//! private half never leaves the keyring but to sign a chat's logins, in the
+//! app. `save` changes that
+//! one's name, `hosts` or scope, and deleting it deletes the key. A host an
+//! agent notes is `waiting` until `{ host = { id, name, keep } }` confirms or
+//! dismisses it.
+//!
+//! `app.env = { vars = { { id, name, secret, shown, scope, refused?,
+//! ssh? = { public, hosts, waiting, within?, path } } },
+//! unsaved?, unread?, in_file?, open_keyring? }`: `open_keyring` where any
+//! program of the user's can read the keyring, as on Linux; `in_file` where the build has no keyring,
+//! as a macOS development build: the secrets are in a private file, and no SSH
+//! key is made.
 
 // keep-sorted start
 #[cfg(feature = "provider")]
+mod agents;
+mod chats;
+#[cfg(feature = "provider")]
+#[cfg_attr(not(unix), allow(dead_code))]
+mod key;
+#[cfg(feature = "provider")]
+mod merge;
+#[cfg(feature = "provider")]
 mod provider;
+#[cfg(feature = "provider")]
+mod signer;
+#[cfg_attr(not(feature = "provider"), allow(dead_code))]
+mod ssh;
 // Without the provider, a launch only picks among what one shared: reading,
 // writing and checking a record is the provider's.
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
 mod var;
+#[cfg(feature = "provider")]
+#[cfg_attr(not(unix), allow(dead_code))]
+mod wire;
 // keep-sorted end
 
 #[cfg(feature = "provider")]
-pub use provider::native;
-pub use var::{Scope, Var};
+pub use {
+    agents::{serve, server},
+    provider::native,
+};
+pub use {
+    chats::{Chat, offer_chats},
+    ssh::SshKey,
+    var::{Scope, Var},
+};
 
 use {
     secrecy::ExposeSecret as _,
@@ -65,6 +99,9 @@ use {
         time::Duration,
     },
 };
+
+/// The name of the server agents ask for an SSH key at ([`agents`]).
+pub const SERVER: &str = "moonframe-ssh";
 
 /// Longest a launch waits for the variables to be read the first time.
 const FIRST_READ: Duration = Duration::from_secs(3);
@@ -120,9 +157,16 @@ pub(crate) fn forget(owner: u64) {
 #[cfg_attr(not(feature = "provider"), allow(dead_code))]
 impl Shared {
     fn share(&mut self, owner: u64, vars: &[Var]) {
+        // A host noted for a key, say, changes no program's environment: a
+        // chat started ahead is still good.
+        let same = self.generation > 0
+            && self.vars.len() == vars.len()
+            && self.vars.iter().zip(vars).all(|(had, has)| had.gives(has));
         self.vars = vars.into();
         self.owner = owner;
-        self.generation += 1;
+        if !same {
+            self.generation += 1;
+        }
         self.pending = false;
     }
 
@@ -154,41 +198,92 @@ pub fn generation() -> u64 {
 /// Never reads the keyring, but resolves folders on disk and may wait for
 /// the provider's first read ([`expect`]): call it off the window's thread.
 pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, String)> {
-    let vars = {
-        let shared = shared();
-        let (mut shared, waited) = READ
-            .wait_timeout_while(shared, FIRST_READ, |shared| shared.pending)
-            .unwrap_or_else(PoisonError::into_inner);
-        // A provider that never reads them holds up one launch, not each.
-        if waited.timed_out() {
-            shared.pending = false;
-        }
-        Arc::clone(&shared.vars)
-    };
-    if vars.is_empty() {
-        return Vec::new();
-    }
-    let resolve = |path: &Path| std::fs::canonicalize(path).ok();
-    // A folder that can't be resolved gets no folder's variables.
-    let cwd = cwd.and_then(resolve);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    pick(&vars, cwd.as_deref(), agent, home.as_deref(), &resolve)
+    let cwd = cwd.and_then(real);
+    given_to(&read_vars(), cwd.as_deref(), agent, |vars| {
+        vars.iter().map(|var| pair(var)).collect()
+    })
 }
 
-fn pick(
+/// What `agent`, in a new chat in `cwd`, is told of the SSH key made for
+/// agents, or of how to get one; nothing of one the user gave only to others.
+/// `tool` says the chat may have been given [`SERVER`], without which it is
+/// told of no key. Waits as [`for_launch`] does.
+pub fn words(cwd: &Path, agent: &str, tool: bool) -> Option<String> {
+    let cwd = real(cwd);
+    words_of(&read_vars(), cwd.as_deref(), agent, tool && agents_ask())
+}
+
+fn words_of(vars: &[Var], cwd: Option<&Path>, agent: &str, asks: bool) -> Option<String> {
+    if !asks {
+        return None;
+    }
+    let told = given_to(vars, cwd, Some(agent), |vars| ssh::words(&ssh::keys(vars)));
+    let made = vars.iter().any(|var| var.ssh.is_some());
+    told.or_else(|| (!made).then(|| ssh::NONE_YET.to_owned()))
+}
+
+/// Whether agents can ask for an SSH key now ([`agents`]).
+fn agents_ask() -> bool {
+    #[cfg(feature = "provider")]
+    return agents::listening();
+    #[cfg(not(feature = "provider"))]
+    false
+}
+
+/// The variables as they are now, once the provider read them.
+fn read_vars() -> Arc<[Var]> {
+    let (mut shared, waited) = READ
+        .wait_timeout_while(shared(), FIRST_READ, |shared| shared.pending)
+        .unwrap_or_else(PoisonError::into_inner);
+    // A provider that never reads them holds up one launch, not each.
+    if waited.timed_out() {
+        shared.pending = false;
+    }
+    Arc::clone(&shared.vars)
+}
+
+/// Where `path` leads now; none when nowhere, so it gets no folder's variables.
+fn real(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// `read` of those of `vars` that `agent` gets in `cwd`, a [`real`] folder.
+/// Resolves the variables' folders on disk, but never an SSH key's.
+fn given_to<T: Default>(
     vars: &[Var],
+    cwd: Option<&Path>,
+    agent: Option<&str>,
+    read: impl FnOnce(&[&Var]) -> T,
+) -> T {
+    if vars.is_empty() {
+        return T::default();
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    read(&closest(vars, cwd, agent, home.as_deref(), &real))
+}
+
+fn pair(var: &Var) -> (String, String) {
+    (var.name.clone(), var.value.expose_secret().to_owned())
+}
+
+fn closest<'a>(
+    vars: &'a [Var],
     cwd: Option<&Path>,
     agent: Option<&str>,
     home: Option<&Path>,
     resolve: &dyn Fn(&Path) -> Option<PathBuf>,
-) -> Vec<(String, String)> {
+) -> Vec<&'a Var> {
     let mut best: BTreeMap<&str, (usize, &Var)> = BTreeMap::new();
     for var in vars {
         // Kept before its name was refused: still on the page, to delete.
         if var::check_name(&var.name).is_err() {
             continue;
         }
-        let Some(fit) = var.scope.fit(cwd, agent, home, resolve) else {
+        let fit = match &var.ssh {
+            Some(ssh) => ssh.fit(&var.scope, cwd, agent),
+            None => var.scope.fit(cwd, agent, home, resolve),
+        };
+        let Some(fit) = fit else {
             continue;
         };
         let closer = best
@@ -198,9 +293,7 @@ fn pick(
             best.insert(&var.name, (fit, var));
         }
     }
-    best.into_iter()
-        .map(|(name, (_, var))| (name.to_owned(), var.value.expose_secret().to_owned()))
-        .collect()
+    best.into_values().map(|(_, var)| var).collect()
 }
 
 #[cfg(test)]
