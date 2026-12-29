@@ -581,3 +581,129 @@ fn sharing_warns_about_referenced_boards_before_writing_and_after_restore() {
     app.ask("update_ui", json!({"update_ui":"a", "state":state}));
     assert_eq!(listed()["missing_board"], false);
 }
+
+#[test]
+fn sharing_strips_only_unusable_diagram_snapshots_from_the_archive() {
+    let app = two_versions();
+    let state = json!({
+        "#shown/diagram-board#one": {"board":"flow","sent":{"board":"other","items":"private"}},
+        "#shown/diagram-board#two": {"board":"flow","sent":{"board":"flow","items":123}},
+        "#shown/diagram-board#three": {"sent":{"board":"old","items":"private"}},
+        "#shown/diagram-board#four": {"board":"flow","sent":{"board":"flow","items":"kept"}},
+        "#shown/other#one": {"board":"flow","sent":"unrelated"}
+    });
+    app.ask(
+        "save_ui",
+        json!({"save_ui":"a","name":"Plan","state":state}),
+    );
+    let card = app.ask("list_ui", json!({"list_ui":true}))["list"][0].clone();
+    let to = app.dir.path().join("plan.simple");
+    moonframe_providers::grant_save("shell/x#1", &to);
+    let answer = app.ask(
+        "send_ui",
+        json!({"send_ui":card["id"],"updated":card["updated"],"to":to}),
+    );
+    assert_eq!(answer["left_out"], json!(["shared diagram contents"]));
+    let actual = crate::copy::Copy::read(&to).unwrap().state.unwrap();
+    let mut expected = state.clone();
+    for id in ["one", "two", "three"] {
+        expected[format!("#shown/diagram-board#{id}")]
+            .as_object_mut()
+            .unwrap()
+            .remove("sent");
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(
+        lock(&app.shared)
+            .versions
+            .saved("saved-1")
+            .unwrap()
+            .state
+            .as_ref(),
+        Some(&state)
+    );
+}
+
+#[test]
+fn an_interrupted_update_blocks_sharing_even_after_restart_until_retried() {
+    let app = two_versions();
+    app.ask(
+        "save_ui",
+        json!({"save_ui":"a","name":"Plan","state":state(1)}),
+    );
+    let card = || app.ask("list_ui", json!({"list_ui":true}))["list"][0].clone();
+    let old = card();
+    let to = app.dir.path().join("plan.simple");
+    let send = |card: &Value| {
+        moonframe_providers::grant_save("shell/x#1", &to);
+        app.ask(
+            "send_ui",
+            json!({"send_ui":card["id"],"updated":card["updated"],"to":to}),
+        )
+    };
+    assert_eq!(send(&old)["ok"], true);
+    let original = fs::read(&to).unwrap();
+
+    // Force the metadata rename to fail after main.luau has been replaced.
+    let record = app.mods().join("saved-1/saved.json");
+    let backup = app.dir.path().join("backup");
+    fs::rename(&record, &backup).unwrap();
+    fs::create_dir(&record).unwrap();
+    app.file("window-1/main.luau", "later edits");
+    let update = || app.ask("update_ui", json!({"update_ui":"a","state":state(2)}));
+    assert_eq!(update()["ok"], false);
+    assert_eq!(app.text("saved-1/main.luau"), "later edits");
+    assert_eq!(send(&old)["ok"], false);
+    fs::remove_dir(&record).unwrap();
+    fs::rename(&backup, &record).unwrap();
+    let restored = app.restored();
+    lock(&app.shared).versions = restored;
+    assert_eq!(send(&card())["ok"], false);
+    assert_eq!(fs::read(&to).unwrap(), original);
+    assert_eq!(update()["ok"], true);
+    assert_eq!(send(&old)["ok"], false);
+    assert_eq!(send(&card())["ok"], true);
+    assert_eq!(crate::copy::Copy::read(&to).unwrap().state, Some(state(2)));
+}
+
+#[test]
+fn a_rename_invalidates_the_open_share_dialog() {
+    let app = two_versions();
+    app.ask("save_ui", json!({"save_ui":"a","name":"Plan"}));
+    let card = app.ask("list_ui", json!({"list_ui":true}))["list"][0].clone();
+    let to = app.dir.path().join("plan.simple");
+    let renamed = app.ask(
+        "rename_ui",
+        json!({"rename_ui":card["id"],"name":"Private"}),
+    );
+    assert_eq!(renamed["ok"], true);
+    moonframe_providers::grant_save("shell/x#1", &to);
+    let answer = app.ask(
+        "send_ui",
+        json!({"send_ui":card["id"],"updated":card["updated"],"to":to}),
+    );
+    assert_eq!(answer["ok"], false);
+    assert!(!to.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_components_folder_never_replaces_a_good_copy() {
+    let app = two_versions();
+    app.ask("save_ui", json!({"save_ui":"a","name":"Plan"}));
+    let card = app.ask("list_ui", json!({"list_ui":true}))["list"][0].clone();
+    let to = app.dir.path().join("plan.simple");
+    fs::write(&to, "original").unwrap();
+    let components = app.mods().join("saved-1/components");
+    let elsewhere = app.dir.path().join("elsewhere");
+    fs::rename(&components, &elsewhere).unwrap();
+    // A linked directory is skipped wholesale, even for a privileged test user.
+    std::os::unix::fs::symlink(&elsewhere, &components).unwrap();
+    moonframe_providers::grant_save("shell/x#1", &to);
+    let answer = app.ask(
+        "send_ui",
+        json!({"send_ui":card["id"],"updated":card["updated"],"to":to}),
+    );
+    assert_eq!(answer["ok"], false);
+    assert_eq!(fs::read_to_string(&to).unwrap(), "original");
+}

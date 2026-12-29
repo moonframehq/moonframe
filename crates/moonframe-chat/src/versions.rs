@@ -534,9 +534,7 @@ fn change<T>(
         .as_ref()
         .and_then(|id| lock(shared).versions.saved(id).ok().cloned());
     window.changed = match &saved {
-        Some(saved) => {
-            files::read(&job.folder())?.as_ref() != Some(&saved.files(&job.places.mods)?)
-        },
+        Some(saved) => saved.changed(&job.places.mods, &job.folder())?,
         None => {
             window.saved = None;
             false
@@ -852,12 +850,11 @@ fn update(shared: &Shared, job: &Job, now: &Now) -> Result<Value, String> {
     let saved = change(shared, job, now, |job, window, files| {
         let id = window.saved.clone().ok_or("this window is not saved")?;
         let mut saved = lock(shared).versions.saved(&id)?.clone();
-        saved.updated = now_ms();
+        saved.advance();
         saved.state.clone_from(&now.state);
         saved.missing_board = share::missing_board(saved.state.as_ref());
         saved.sketch.clone_from(&now.sketch);
-        files::write(&saved.folder(&job.places.mods), files)?;
-        saved.write(&job.places.mods)?;
+        saved.replace(&job.places.mods, files)?;
         window.save_as(&id);
         put(shared, &saved);
         Ok(saved)
@@ -907,6 +904,7 @@ fn rename(shared: &Shared, id: &str, name: String) -> Result<Value, String> {
     let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
     let (mut saved, places) = one(shared, id)?;
     saved.name = name;
+    saved.advance();
     saved.write(&places.mods)?;
     put(shared, &saved);
     Ok(json!({ "saved": id }))

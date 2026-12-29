@@ -219,7 +219,9 @@ whose agent is signed out offers the same sign-in over its message box.
   private information in the saved code, pictures and values first. The copy
   leaves out the conversation and later unsaved changes. If a diagram only
   links to a shared board, Simple warns before sharing and leaves its contents
-  out. This avoids sending later changes to that board. **Copy Link** points
+  out. This avoids sending later changes to that board. If an update was
+  interrupted, update the saved UI again before sharing. A rename or update
+  while the dialog is open requires reopening Saved UIs. **Copy Link** points
   to your local bookmark. The recipient uses **File → Open a Copy…** and
   finds the independent, confined copy under **Earlier Chats → Received**.
 - The share button beside a chat's name makes a copy to send: a `.simple`

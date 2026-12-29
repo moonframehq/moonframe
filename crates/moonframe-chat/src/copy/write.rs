@@ -70,7 +70,11 @@ impl Source<'_> {
     /// without its window, or silently lose its code or saved values.
     pub(crate) fn write_ui(&self, to: &Path, replace: bool) -> Result<Vec<String>, String> {
         let (copy, mut left_out) = self.copy()?;
-        if !copy.has_window() || left_out.iter().any(|name| name.ends_with(".luau")) {
+        // A failed directory listing reports the directory, not its missing children.
+        let missing_code = left_out.iter().any(|name| {
+            matches!(name.as_str(), WINDOW | "window/components") || name.ends_with(".luau")
+        });
+        if !copy.has_window() || missing_code {
             return Err("Could not include the saved UI’s code.".to_owned());
         }
         if self.state.is_some() && copy.state.is_none() {

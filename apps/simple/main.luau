@@ -873,6 +873,12 @@ return mod<<State>> {
 				table.insert(tabs, tab)
 			end
 		end
+		-- A received UI with only tabs needs them in the main area, even
+		-- when the panel is closed or the window is too narrow for it.
+		local primary_tabs = nil
+		if copy and not main_view and #tabs > 0 and copy.messages and #copy.messages == 0 and (copy.earlier or 0) == 0 then
+			primary_tabs, tabs = tabs, {}
+		end
 		-- An agent may show only tabs, and no window of the chat's own.
 		local there = main_view or #panes > 0
 		local beside = there and not state.alone and not state.history
@@ -912,7 +918,7 @@ return mod<<State>> {
 		local working = live and live.view and live.view.status == "working"
 		local taken = { width = rail + (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0), height = if status then STATUS else 0, wanted = around }
 		local progress = if chat and state.progress and state.progress.board and state.progress.window == `window-{chat.window}` then { data = state.progress, questions = state.questions, chat = chat.chat, window = chat.window, agents = live and live.view and live.view.subagents, folded = panel and state.progress_front } else nil
-		local body = simple_body { app = app, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
+		local body = simple_body { app = app, primary_tabs = primary_tabs, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local swap = navigation.brought ~= nil and not launcher and icon_button { icon = "compass", size = "small", tooltip = if navigation.brought then "Use my usual navigation" else "Use the navigation this chat brings", active = navigation.brought, msg = "usual-navigation" }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
