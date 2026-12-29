@@ -154,6 +154,7 @@ mod simple_palette;
 mod simple_panes;
 mod simple_past;
 mod simple_plugins;
+mod simple_popups;
 mod simple_remote;
 mod simple_reopen;
 mod simple_saved;
