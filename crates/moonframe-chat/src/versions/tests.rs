@@ -498,3 +498,55 @@ fn a_chat_waits_until_its_window_is_kept_as_the_turn_left_it() {
         thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn share_only_the_saved_snapshot_even_after_the_chat_is_gone() {
+    let app = two_versions();
+    app.ask(
+        "save_ui",
+        json!({
+            "save_ui":"a", "name":"Calendar", "title":"Private chat", "state":state(3),
+            "sketch":{"private":"preview"}
+        }),
+    );
+    let list = app.ask("list_ui", json!({"list_ui":true}));
+    let updated = &list["list"][0]["updated"];
+    app.file("window-1/main.luau", "later edits");
+    lock(&app.shared).chats.clear();
+    let path = app.dir.path().join("calendar");
+    let send = json!({"send_ui":"saved-1","updated":updated,"to":path,"state":state(9)});
+    assert!(app.tell("send_ui", &send).is_err());
+    moonframe_providers::grant_save("shell/x#1", &path);
+    let answer = app.ask("send_ui", send.clone());
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["left_out"], json!([]));
+    let to = path.with_extension("simple");
+    assert_eq!(answer["path"], json!(to));
+    let copy = crate::copy::Copy::read(&to).unwrap();
+    assert_eq!(copy.title, "Calendar");
+    assert!(copy.from.is_none() && copy.messages.is_empty());
+    assert_eq!(copy.state, Some(state(3)));
+    copy.unpack(&app.dir.path().join("received")).unwrap();
+    let window = app.dir.path().join("received/window");
+    assert_eq!(
+        fs::read_to_string(window.join("main.luau")).unwrap(),
+        "a calendar"
+    );
+    assert_eq!(
+        fs::read_to_string(window.join("components/day.luau")).unwrap(),
+        "a day"
+    );
+    assert!(!window.join("saved.json").exists());
+
+    moonframe_providers::grant_save("shell/x#1", &path);
+    assert_eq!(app.ask("send_ui", send)["ok"], false);
+    for id in ["saved-1", "../window-1"] {
+        let stale = json!({"send_ui":id,"updated":"0"});
+        assert_eq!(app.ask("send_ui", stale)["ok"], false);
+    }
+    fs::remove_file(app.mods().join("saved-1/main.luau")).unwrap();
+    moonframe_providers::grant_save("shell/x#1", &to);
+    let missing = json!({"send_ui":"saved-1","updated":updated,"to":to});
+    assert_eq!(app.ask("send_ui", missing)["ok"], false);
+    assert_eq!(crate::copy::Copy::read(&to).unwrap(), copy);
+}

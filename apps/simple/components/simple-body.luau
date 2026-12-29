@@ -84,7 +84,7 @@ return component {
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
 		if state.history and state.shelf then
-			return saved_uis { id = "saved", start = state.start, kinds = app.kinds, width = width }
+			return saved_uis { id = "saved", start = state.start, kinds = app.kinds, width = width, mac = app.window.platform == "macos" }
 		elseif state.history then
 			return chat_history {
 				id = "list",
@@ -106,6 +106,11 @@ return component {
 		end
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
+			-- A shared UI has no conversation. Keep the received sandbox and
+			-- give the window the space its empty transcript would take.
+			if props.shown and props.mod and copy.messages and #copy.messages == 0 and (copy.earlier or 0) == 0 then
+				return ui.mount { props.mod, id = "shown", props = { shown = true, alone = true } }
+			end
 			seat, talk = `copy-{copy.id}`, received_chat { copy = copy, link = "link" }
 		elseif example then
 			seat, talk = `example-{example.id}`, example_chat { id = `said-{example.id}`, example = example, link = "link" }

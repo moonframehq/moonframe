@@ -1,19 +1,21 @@
 -- The saved UIs, as cards with their pictures: the second tab of Earlier
 -- Chats. A click opens one beside a new chat; its menu starts a chat on a copy,
--- makes it what Simple opens with, copies a simple:// link to it, renames or
+-- makes it what Simple opens with, shares it, copies a link, renames or
 -- deletes it.
 
 local context_menu = use "context-menu"
+local share_ui = use "share-ui"
 local start_picker = use "start-picker"
 local ui_sketch = use "ui-sketch"
 
-type Props = { start: string, kinds: { any }?, width: number? }
+type Props = { start: string, kinds: { any }?, width: number?, mac: boolean? }
 
 type State = {
 	list: { any }?,
 	query: string,
 	-- The card whose menu is open, and the one being renamed.
 	menu: string?,
+	sharing: { id: string, name: string, updated: string }?,
 	naming: string?,
 	name: string,
 	-- "When Simple opens" is open.
@@ -42,6 +44,7 @@ local function card(props: Props, state: State, saved: any): Element
 			{ id = "start", label = if props.start == saved.id then "Use Default Home" else "Make This My Home", icon = "house" },
 			"separator",
 			{ id = "rename", label = "Rename…", icon = "pencil" },
+			{ id = "share", label = "Share…", icon = "share" },
 			-- components/simple-links opens it.
 			{ id = "link", label = "Copy Link", icon = "link", copy = `simple://saved/{saved.id}` },
 			{ id = "delete", label = "Delete", icon = "trash-2", danger = true },
@@ -79,6 +82,7 @@ return component {
 	props = {
 		["start"] = "what Simple opens with: `last`, `new`, `home` or a saved UI's id",
 		["width"] = "what they have to fill, for how many are on a line",
+		["mac"] = "the system has a share menu",
 		["kinds"] = "the shell's `app.kinds`, for the icon of one with no picture",
 	},
 	styles = {
@@ -98,7 +102,9 @@ return component {
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		state.problem = nil
-		if msg == "close" then
+		if msg == "dismiss-share" then
+			state.sharing = nil
+		elseif msg == "close" then
 			state.menu = nil
 			state.naming = nil
 			state.choosing = false
@@ -134,11 +140,15 @@ return component {
 				return state, { { to = "parent", msg = { start_with = if props.start == id then "home" else id } } }
 			elseif msg.act == "delete" then
 				return state, { { to = "parent", msg = { ask = { delete_ui = id } } } }
-			elseif msg.act == "rename" then
-				state.naming = id
+			elseif msg.act == "rename" or msg.act == "share" then
 				for _, saved in state.list or {} do
 					if saved.id == id then
-						state.name = saved.name
+						if msg.act == "share" then
+							state.sharing = { id = id, name = saved.name, updated = saved.updated }
+						else
+							state.naming, state.name = id, saved.name
+						end
+						break
 					end
 				end
 			end
@@ -154,6 +164,7 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
+		local sharing = state.sharing
 		local found: { any } = {}
 		local query = string.lower(state.query)
 		for _, saved in state.list or {} do
@@ -196,8 +207,9 @@ return component {
 			ui.row {
 				class = "saved-uis-search",
 				shrink = false,
-				ui.input { id = "saved", class = "past-search", grow = true, focus = state.naming == nil, value = state.query, placeholder = "Search saved UIs", change = "query" },
+				ui.input { id = "saved", class = "past-search", grow = true, focus = state.naming == nil and not sharing, value = state.query, placeholder = "Search saved UIs", change = "query" },
 			},
+			sharing and share_ui { id = sharing.id, saved = sharing.id, name = sharing.name, updated = sharing.updated, mac = props.mac },
 		}
 	end,
 }
