@@ -43,6 +43,15 @@ command = [
 kind = "command"
 title = "Whisper (local)"
 
+# sherpa-onnx (github.com/k2-fsa/sherpa-onnx) runs many open models here:
+# `model` is the folder one was unpacked in, Whisper, Zipformer, Parakeet,
+# Paraformer or SenseVoice, and `command` the program when it is not
+# `sherpa-onnx-offline` on the path.
+# [settings.engines.sherpa]
+# kind  = "sherpa"
+# model = "~/.local/share/sherpa-onnx"
+# title = "sherpa-onnx (local)"
+
 # Remote services. `provider` is one of openai, groq, deepgram, elevenlabs,
 # mistral or google, which brings its own address and default `model`;
 # without it, `url` is a server of your own with OpenAI's

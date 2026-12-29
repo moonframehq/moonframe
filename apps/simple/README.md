@@ -24,12 +24,18 @@ whose agent is signed out offers the same sign-in over its message box.
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
   this chat only when the headlines change and summarize new releases.”
   Review the proposed time, source, agent and limits under Schedules.
-  You can also create a daily reminder there. Expand a schedule to see
-  recent runs, run it now, pause, resume or delete it. Every change
-  requires approval. A dot marks pending reviews and new inbox results.
+  You can also create a daily reminder there. Switch between an agenda and
+  the week ahead, and open a schedule to see recent runs, run it now, pause,
+  resume or delete it. What an agent proposes waits for your approval. A dot marks pending reviews and new inbox results.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- An agent can reach you while you are in another chat: a toast for work that
+  ended or goes on, a question with a few choices, or a card it designs. Each
+  names the chat it is from, which the agent can't change, and has a button to
+  mute that chat's popups. A question or a centered card opens over the window
+  only in its own chat; from another it is a toast that leads there. What you
+  pick goes to that chat as your next message and never grants a permission.
 - **View → Agents** is a map of every session Claude Code, Codex and Pi had on
   this computer over the last week, in Simple or elsewhere: a bubble each, as
   large as the time it worked, in a circle for each project, joined to the one
@@ -391,7 +397,7 @@ whose agent is signed out offers the same sign-in over its message box.
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
   Ctrl-, on Linux and Windows) has six pages: how a
-  new chat opens from other apps (macOS), what shows on the left ([the navigation](#the-navigation)), the environment of its terminals and
+  new chat opens from other apps (macOS), what shows on the left ([the navigation](#the-navigation)) and how open chats show together ([the layout](#the-layout)), the environment of its terminals and
   agents, how long chats are kept, its connections, and the plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
@@ -518,6 +524,33 @@ one yours everywhere only by asking you first (`set_navigation`). One that is no
 longer there, or whose file does not load at launch, gives way to the icons; one
 that breaks while it shows keeps its last view, with the error over it.
 
+## The layout
+
+Simple shows one chat at a time. A plugin can add a layout, which shows several
+you have open together, all of them live:
+
+| Layout | How the open chats show |
+| --- | --- |
+| One Chat | the current one alone, with its window |
+| [Stacked](../../examples/plugins/stacked) | as sheets that slide over each other, each with a strip at its left |
+| [Beside](../../examples/plugins/beside) | next to each other, as many as fit |
+| another plugin's | where the plugin puts each ([A layout](#a-layout)) |
+
+Turn one on in **Plugins…**, then pick it in **Settings, Interface** for every
+window, or for the chat shown with the layout button at the top right. The chats
+you open then have a tab each at the top: click one, or the chat itself, to make
+it the current one. A tab's × closes the chat there; it stays in Earlier Chats.
+Six are open at most, and four show whole at once.
+
+- Two chats can have different layouts. The current one's holds: what you picked
+  for it, else what its agent asked for, else the one you were in as you clicked
+  it or started it there, if not your usual one, else yours everywhere.
+- A chat's agent can ask for one for its own chat, with `layout` in its window's
+  `tab.props`. It can make one yours everywhere only by asking you first
+  (`set_layout`).
+- Only the current chat shows its window. The others show what is said.
+- With too little room for two, the current chat shows alone.
+
 ## Plugins
 
 A package can add to Simple in these places, without changing it. A mod names
@@ -528,6 +561,7 @@ its own with `region`:
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
 | `sidebar` | on the left, 240 wide |
 | `navigation` | all of the left, in place of the activity bar, once picked in Settings |
+| `layout` | nowhere: it says where each open chat goes, once picked ([A layout](#a-layout)) |
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
 | `home` | at the top of Home, unless a saved UI is your Home |
@@ -683,6 +717,45 @@ Settings stay Simple's, so there is always a way out.
 
 [Chat List](../../examples/plugins/chat-list) is one, to turn on in **Plugins…** or
 to start your own from.
+
+### A layout
+
+A mod with `region = "layout"` is one more choice for [the layout](#the-layout).
+Its `tab` names it: `title`, `icon`, and in `props` `about` (a line under it,
+which agents read too). It draws nothing, so its `view` returns an empty
+`ui.row {}`, and it is told only which chats are open, by number, never their
+names or what is said in them. Simple draws the chats, so a layout cannot cover
+or imitate what an agent asks you.
+
+While its layout is picked, it hears the topic `simple/layout` each time the
+chats or the room for them change:
+
+```lua
+{ layout = "stacked", width = 1180, height = 720, whole = 4, chats = { { chat = 3 }, { chat = 5, current = true, window = true } } }
+```
+
+`layout` is the mod's own name: leave the ask of another alone. `window` is true
+for the current chat while its own window shows, which needs more room.
+`whole` is how many chats may show whole. It answers on `simple/arranged`, with
+columns from left to right:
+
+```lua
+{ layout = "stacked", columns = {
+	{ chats = { 3 }, width = 38, strip = 38 },
+	{ chats = { 5 }, width = 1142, strip = 38 },
+} }
+```
+
+| | |
+| --- | --- |
+| `chats` | the numbers of those in the column; two or more go one over the other |
+| `width` | how wide it is |
+| `strip` | gives it a strip at its left, 24 to 64 wide. As wide as the column, only the strip shows |
+| `full` | how wide the chat is laid out, when the next column covers the end of it. Not for the current chat, nor one that asks something |
+
+The current chat gets what the others leave. With less than 280, or left out of
+the answer, it shows alone. At most four chats show whole, those in one column
+each counted; past that a column shows its strip, or nothing. A chat left out is still a tab at the top.
 
 ## Keys
 

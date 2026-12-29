@@ -211,3 +211,62 @@ fn revision_timeline_left_preview_card_excludes_selection(cx: &mut TestAppContex
 fn revision_timeline_right_preview_card_excludes_selection(cx: &mut TestAppContext) {
     preview_card_clicks("right", cx);
 }
+
+#[gpui_kit::test]
+fn revision_timeline_inset_leaves_room_without_extending_the_rail(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '', selected = 'a' } end,
+    update = function(state, msg)
+        state.selected = msg.revision
+        logged(state, msg.revision)
+    end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            entries = {
+                { id = 'a', label = '1/2', summary = string.rep('A long prompt. ', 20) },
+                { id = 'b', label = '2/2', summary = 'Short.' },
+            }, selected = state.selected, select = 'pick', side = 'left', labels = 'hover',
+            dates = false, preview = true, spread = 0, tick_width = 6, width = 300,
+            height = 228, inset = 100, summary_lines = 8, emphasis = 'summary',
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    let at = |y| point(bounds.left() + px(10.0), bounds.top() + px(y));
+    // Two 14px slots in the middle: 100 to 114, and 114 to 128.
+    window.click_at(at(40.0));
+    window.click_at(at(190.0));
+    assert_eq!(window.log(), "", "the room for the card is not the rail");
+    window.click_at(at(121.0));
+    assert_eq!(window.log(), "|b");
+    window.click_at(at(107.0));
+    assert_eq!(window.log(), "|b|a");
+}
+
+#[gpui_kit::test]
+fn revision_timeline_inset_taller_than_the_box_still_selects(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = '' } end,
+    update = function(state, msg) logged(state, msg.revision) end,
+    view = function(state)
+        return shell(state, ui.revision_timeline {
+            entries = { { id = 'a', label = 'Only', summary = string.rep('line\n', 12) } },
+            select = 'pick', side = 'left', labels = 'hover', dates = false, preview = true,
+            width = 300, height = 220, inset = 150, summary_lines = 12,
+        })
+    end,
+}
+"#,
+    );
+    let bounds = window.bounds("revision-timeline");
+    window.click_at(point(bounds.left() + px(10.0), bounds.center().y));
+    assert_eq!(window.log(), "|a");
+}

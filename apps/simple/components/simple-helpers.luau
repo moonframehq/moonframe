@@ -31,7 +31,7 @@ return component {
 	category = "Simple",
 	icon = "wrench",
 	description = "The parts of Simple that show only when asked for: opening a copy, asking for room, going back a version, repairing a window that broke, and a new chat from any app.",
-	when = "Simple's shell only: it hears what those send, `new`, `begun`, `{ mended = .. }` and `{ stale_favorites = true }`.",
+	when = "Simple's shell only: it hears what those send, `new`, `begun`, `{ went_back = .. }` and `{ stale_favorites = true }`.",
 	props = {
 		["service"] = "`app.chat`",
 		["chats"] = "the shell's chats",

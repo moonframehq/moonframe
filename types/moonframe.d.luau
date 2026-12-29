@@ -421,6 +421,19 @@ export type StackProps = {
 	-- A `ui.list` row with one eases to its new place when the rows change
 	-- order.
 	key: string?,
+	-- Names it in all the mod draws (as `key`, but not only among siblings):
+	-- drawn in another container, or at another position among its siblings,
+	-- it travels there from where it was as its `transition` says (duration,
+	-- curve and `delay`) instead of jumping, over what is between. A card
+	-- that changes columns, an avatar that goes from a list to a card. Lifted
+	-- by a `carry`, it follows the pointer itself and flies from there. A
+	-- size that changes around it moves it at once. The GPUI window only;
+	-- Rune draws it in its new place.
+	fly: string?,
+	-- With `fly`: sent (to `to`, else this mod) once it has had the time to
+	-- arrive in each new place, its first included, seen to move or not, so
+	-- one move can start the next. GPUI only.
+	landed: Data,
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
 	-- and no text field has it, ahead of the mod's own `keys`. A letter or
 	-- symbol (`j`, `/`) too, while no terminal has it either.
@@ -467,7 +480,8 @@ export type StackProps = {
 	-- Dragging it carries this data to a row or column with `accept`: a
 	-- card to another column, a row to another place in its list. A box of
 	-- its size (the `carry` rule) follows the pointer while it dims, or a
-	-- compact chip when `carry_label` is given. Not with `pointer` or `drag`.
+	-- compact chip when `carry_label` is given; with `fly` on it or around
+	-- it, the thing itself does. Not with `pointer` or `drag`.
 	carry: Data,
 	-- Only lift `carry` while this modifier key is held ("cmd", "secondary",
 	-- "alt", "ctrl" or "shift"): lets a whole pane (holding a terminal,
@@ -2778,6 +2792,12 @@ export type RevisionTimelineProps = {
 	labels: ("all" | "active" | "hover" | "none")?,
 	dates: boolean?,
 	preview: boolean?,
+	-- Pixels above the first tick and below the last, for a card taller than the ticks.
+	inset: number?,
+	-- Lines of summary the preview card shows at most.
+	summary_lines: number?,
+	-- Which of the card's texts is drawn in the foreground color.
+	emphasis: ("label" | "summary")?,
 	class: Class?,
 	style: Style?,
 	state: string?,
@@ -2969,6 +2989,15 @@ export type BrowserProps = {
 	-- With `folder`: the key its localStorage is kept under for the mod,
 	-- across launches; without it, it lasts while the page is open.
 	storage: string?,
+	-- For a web page: the name its cookies and storage are kept under for
+	-- the mod, apart from the sign-ins the app's other pages share: a page
+	-- for an agent, or a second account. It starts signed out. Kept across
+	-- launches on macOS 14 and later, but for sign-ins a site ends with the
+	-- session, and deleted when the user agrees to `forget-sign-ins`; on
+	-- older macOS and on Windows it lasts while the page is open. Another
+	-- name is another page. Windows is not proved to keep two profiles that
+	-- are open at once apart: use one at a time there.
+	profile: string?,
 	-- The page's zoom factor, 0.25 to 5.
 	zoom: number?,
 	-- Sent as the page navigates, its title changes or a load starts or
@@ -4018,6 +4047,23 @@ export type AwakeState = {
 	problem: string?,
 }
 
+-- A newer release of the app, in `app.update`: offered by the check it makes
+-- by itself, or being installed.
+export type AppUpdate = {
+	step: "offered" | "downloading" | "installing",
+	version: string,
+	-- The version running.
+	current: string?,
+	-- The release's page.
+	page: string,
+	-- Whether taking it installs it; otherwise it opens the download.
+	installs: boolean,
+	-- What is new since the version running, a line each, newest first.
+	notes: { string },
+	-- How much is downloaded, once the server has said how large it is.
+	percent: number?,
+}
+
 -- The last run's panic, in `app.crash`.
 export type CrashReport = {
 	-- What it said.
@@ -4651,6 +4697,11 @@ export type Voice = {
 	pause: number,
 	-- Listens while it reads.
 	interrupt: boolean,
+	-- The speech servers the user added, with the models of each that hear and
+	-- read; whether one is being looked for, and why the last look failed.
+	servers: { { address: string, hears: { string }, reads: { string } } },
+	finding: boolean,
+	server_error: string?,
 	-- A voice is being tried.
 	sampling: boolean,
 	-- The models of `local`; `size` in bytes.
@@ -4782,6 +4833,9 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
+	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- of the app's pill, with `app:update`.
+	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);
 	-- nil until the system says, read again as a window comes forward.
 	notifications: NotificationPermission?,
@@ -6219,6 +6273,7 @@ type UseAgentChatProps = {
 	read link: any,
 	read to: string?,
 	read view: any,
+	read focus: boolean?,
 }
 type UseAgentChatState = any
 type UseAgentRunTool = any
@@ -7817,6 +7872,7 @@ type UseKanbanColumnProps = {
 	read accept: any,
 	read over: boolean?,
 	read marker: number?,
+	read fly: { string }?,
 	read [number]: any,
 }
 type UseKbdProps = {

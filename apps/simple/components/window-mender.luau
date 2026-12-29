@@ -168,7 +168,7 @@ local function replied(state: State, run: Run, reply: string, msg: any, props: P
 		table.insert(sends, start)
 		return state, sends
 	elseif reply == "mend-try" then
-		return done(state, { to = "parent", msg = { mended = { chat = msg.chat, title = msg.title, version = msg.version, replaced = msg.replaced } } })
+		return done(state, { to = "parent", msg = { went_back = { chat = msg.chat, title = msg.title, version = msg.version, replaced = msg.replaced, mended = true } } })
 	end
 	-- A repair was taken back: there is nothing to ask.
 	return done(state)
@@ -184,7 +184,7 @@ return component {
 		["service"] = "`app.chat`",
 		["chats"] = "the shell's chats, `{ n, window, chat }`",
 		["shown"] = "the chat whose window shows, which says how its repair goes",
-		["broken"] = "what is broken now, from the topic `app/broken`; sends `{ mended = { chat, title, version, replaced } }`",
+		["broken"] = "what is broken now, from the topic `app/broken`; sends `{ went_back = { chat, title, version, replaced, mended = true } }`",
 	},
 	example = { service = {}, chats = {} },
 

@@ -591,8 +591,8 @@ ui.input { id = "docs-address", value = state.page.url, browser = "docs" }  -- i
   the next launch, so a reader stays signed in across launches and updates.
   Each is kept 400 days from when it was first seen; one tied to a storage
   partition is left as WebKit holds it. `command = "forget-sign-ins"` asks the
-  user whether to sign pages out of them and forget them: give the user a
-  control for it.
+  user whether to sign pages out of them and forget them, with all that
+  pages with a `profile` keep: give the user a control for it.
 - **`url`:** the page goes there when the mod passes an address different
   from the last one it passed. Links the user follows stand until then.
   To load the same address again, use `browser-reload`. Only `http://`,
@@ -1509,6 +1509,9 @@ end,
   terminal closing (SIGINT, SIGTERM, SIGHUP, SIGQUIT) ask as `quit` does,
   and a second one stops the app at once. Quit from the Dock and logging
   out go around it.
+- `app:update`, `msg` `"draw"`, `"install"`, `"cancel"` or `"later"`: the
+  shell, and only it, draws the newer release in `app.update` in place of the
+  app's own pill, and answers it (docs/updates.md, "Drawing the offer").
 - `app:awake`, `msg` `{ hold = true, display = false, reason = "Scanning" }`
   or `{ hold = false }`: keeps the machine from sleeping when idle until
   this mod lets go (`display` starts on); `app.awake` says `held`, `display`
@@ -2559,6 +2562,33 @@ end
 -- style: [".note"] = { transition = "slide-fade fast ease-out" }
 ```
 
+**Flying to a new place.** A `ui.row` or `ui.column` with `fly = "<name>"`,
+unique in all the mod draws, travels when the view draws it in another
+container or at another position among its siblings: a card that changes
+columns lifts over the board and crosses it, and the cards that make way
+slide along. The view only says where each thing is now. Its `transition`
+gives the duration and curve (one that goes a little past 1 lands with a
+bounce), and an inline `delay` has several set out one after another. A
+divider dragged or a window resized is not a move. `landed = msg` is sent
+once it has arrived in a new place, its first included (after the same time
+when motion is reduced or it was hidden), so a view can start its next move
+with no timer. A thing that flies inside another that does goes along with
+it. Lifted by a `carry` (its own, or one of a row in it, with no
+`carry_label`), it follows the pointer itself instead of a box of its size,
+leaves a faint place behind, and once let go sets out from there: to where
+the view draws it next, or back. In the GPUI window; Rune draws it in its new
+place and sends no `landed`.
+
+```lua
+for _, card in lane.cards do
+	ui.column { fly = `card-{card.id}`, class = "card", ui.text { card.title } }
+end
+-- style: [".card"] = { transition = "600ms cubic-bezier(0.3, 1.15, 0.45, 1)" }
+```
+
+Simple's factory example (`apps/simple/examples/factory`) plays a day this way.
+On a board of `kanban-column`s, give each its cards' names: `fly = ids`.
+
 **Colors.**
 - `#rgb`, `#rrggbb` or `#rrggbbaa`.
 - A name from `colors`.
@@ -2826,6 +2856,10 @@ return state, { { to = "app:answer", msg = { call = msg.call, text = "..." } } }
 -- from `init`, as the app forgets it when it closes:
 return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
 ```
+
+An app's own `main.luau` may give tools too: agents use those without asking,
+and each call also says `by`, the chat's window (`window-3`), or "" for no
+chat, as the app knows it. A plugin is not told which chat calls.
 
 See "Tools for agents" in docs/plugins.md.
 
@@ -3684,11 +3718,12 @@ reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 `{ cancel = true }` (answered as a transcript with `cancelled = true`). Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
 engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "remote" "host"),
+}`, each engine `{ name, title, kind ("apple" "command" "host" "remote" "sherpa"),
 remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
-its output is the text), `"remote"` (`provider`: openai, groq, deepgram,
+its output is the text), `"sherpa"` (`model`, the folder of a sherpa-onnx
+model; `command` when it is not `sherpa-onnx-offline`), `"remote"` (`provider`: openai, groq, deepgram,
 elevenlabs, mistral or google, with its own address and default `model`; or
 without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
 request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`
@@ -4066,7 +4101,8 @@ tick. Animation follows `animation_speed` (0 disables it).
 For a compact chat rail, use the same element with `side = "left"`,
 `tick_width = 6`, `magnification = 4`, `radius = 3`, `spread = 0`,
 `dates = false`, `labels = "hover"`, `preview = true`. Entries may omit
-`day` and add `summary` for a three-line preview. `width` includes label/card
+`day` and add `summary` for a three-line preview (`summary_lines` allows up
+to 12, `emphasis = "summary"` brightens it, `inset` makes room above and below). `width` includes label/card
 space; `tick_width`, `tick_height` and `spacing` size the rail independently.
 `labels` can be `all`, `active`, `hover` or `none`; `magnification = 1`
 turns off the lens. The gallery demo has both configurations and live controls.
