@@ -183,10 +183,11 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
-- With the [Voice plugin](../../examples/plugins/voice) on, the mic beside Send lets you
-  talk with the chat and hear its agent answer: with open models on your
-  computer, once downloaded, or the Mac's own, no key needed, or a service you
-  pick behind its gear in Settings, Plugins (`components/voice-mode.luau`).
+- With the [Voice plugin](../../examples/plugins/voice) on, hold the mic beside Send
+  to speak and release to send one text message. Click for hands-free conversation
+  and spoken answers. Download open models or use the Mac's built-in voices
+  without a key. To use another service, open the gear beside Voice in
+  Settings → Plugins (`components/voice-mode.luau`).
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -396,16 +397,20 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has six pages: how a
-  new chat opens from other apps (macOS), what shows on the left ([the navigation](#the-navigation)) and how open chats show together ([the layout](#the-layout)), the environment of its terminals and
-  agents, how long chats are kept, its connections, and the plugins.
+  Ctrl-, on Linux and Windows) has seven pages. They cover how a
+  new chat opens from other apps (macOS), what shows on the left
+  ([the navigation](#the-navigation)) and how open chats show together
+  ([the layout](#the-layout)), the environment of terminals and agents,
+  the keys made for agents, how long chats are kept, connections, and plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
-  The first four and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
-  `mods/settings-environment`, `mods/settings-chats`,
-  `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
+  The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
+  `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
+  `mods/settings-connections`, with `region = "settings"`). Only you can change
+  Environment and Security. An agent can change the other settings in these
+  mods when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
   app's. Who may read what you do here is yours alone to change, and so is which

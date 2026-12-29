@@ -53,6 +53,7 @@ local SETTINGS: { { mod: string, open: string?, label: string, words: string, sh
 	{ mod = "settings-connections", open = "settings/connections", label = "Connections", words = "settings accounts tools mcp servers" },
 	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar layout stacked beside" },
 	{ mod = "settings-environment", label = "Environment", words = "settings variables" },
+	{ mod = "settings-security", label = "Security", words = "settings ssh gpg keys commit signing hosts" },
 }
 
 local function asked(chat: any): any

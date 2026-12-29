@@ -12,7 +12,7 @@ local FIELDS: { [string]: string } = { ["keep-favorites"] = "favorites", ["keep-
 return mod {
 	title = "Chats",
 	region = "settings",
-	order = 4,
+	order = 5,
 	guarded = true,
 	tab = { title = "Chats", icon = "history" },
 	-- Told as the page shows, to count again what a limit would delete.

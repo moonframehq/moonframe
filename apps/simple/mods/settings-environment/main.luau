@@ -1,8 +1,8 @@
 -- Settings, Environment: the variables and secrets Simple's terminals and
 -- agents start with. `region = "settings"` makes it a page of the app's
--- Settings window. The `env` provider takes changes only from it, so it is
--- `guarded`: no agent clicks here, and none is offered a command to change
--- them, as what one sets another program reads.
+-- Settings window. The `env` provider accepts changes only from Environment
+-- and Security. Both are `guarded` so agents can't click here. No agent
+-- command can change the variables that other programs read.
 
 local simple_environment = use "simple-environment"
 
