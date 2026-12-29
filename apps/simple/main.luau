@@ -127,7 +127,7 @@ type State = {
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
-	opening: { id: string, chat: string, window: number }?,
+	opening: { id: string, chat: string, window: number, source: { [string]: any } }?,
 	-- The window reopens as it was. Not set by a version that didn't.
 	reopens: boolean,
 	-- Why the chat provider would not mark one more favorite, until the user

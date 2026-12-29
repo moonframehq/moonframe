@@ -5,6 +5,10 @@
 -- `navigation_asks { data = true }` gives the functions; each takes the shell's
 -- state, whose `heard` they keep.
 
+-- A pending link belongs to the view it was clicked in. A later choice
+-- wins, even if the user returns to that view before the reply arrives.
+local destination = { "history", "place", "app", "current", "home", "opened", "copy", "example", "tools" }
+
 -- Does an ask with the shell's own ways to show each, and returns what the
 -- shell is to send: `{ n, new = true, folder? }`, a new chat, to work in that
 -- worktree; `{ n, worktree = <repository> }`, to ask the user about a new one
@@ -25,7 +29,9 @@ local function hear(state: any, ask: any, shell: { fresh: any, size: any, tree: 
 		-- A saved link can outlive the chat. Load it before changing focus.
 		if ask.confirm == true then
 			local reply = `open-link:{ask.n}:{ask.chat}`
-			state.opening = { id = reply, chat = ask.chat, window = ask.window }
+			local source = {}
+			for _, key in destination do source[key] = state[key] end
+			state.opening = { id = reply, chat = ask.chat, window = ask.window, source = source }
 			return { { to = "provider:chat", msg = { open_past = ask.chat, wake = false, id = reply } } }
 		end
 		return shell.open(state, { window = ask.window, chat = ask.chat, title = if type(ask.title) == "string" then ask.title else nil }, false)
@@ -52,6 +58,14 @@ end
 -- What it needs to know of the shell: the chat shown, the worktree a new one
 -- is to work in, how each of this window's began, and the `n` to count its next ask from.
 local function told(state: any): any
+	if state.opening then
+		for _, key in destination do
+			if state.opening.source[key] ~= state[key] then
+				state.opening = nil
+				break
+			end
+		end
+	end
 	local titles = {}
 	local showing = nil
 	for _, chat in state.chats do

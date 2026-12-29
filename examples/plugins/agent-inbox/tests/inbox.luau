@@ -33,6 +33,24 @@ return {
 		test.equal(app.state("shell").chats[1].window, 2)
 		test.equal(app.state("shell").chats[2].window, 12)
 	end,
+	["a delayed open cannot replace a newer destination or read the alert"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.send(NAME, { tool = "notify", call = "a", origin = { chat = "old", window = 3 }, args = { title = "Build", body = "Done" } })
+		for _, destination in { "history", "history", { activity = "notes" } } do
+			app.sent("chat")
+			app.send(NAME, { open = 1 })
+			local pending = app.sent("chat")[1]
+			app.send("shell", destination)
+			local before = app.state("shell")
+			test.equal(before.opening, nil)
+			app.sent("chat")
+			app.answer("chat", { reply = pending.id, ok = true, chat = "old" }, "shell")
+			test.equal(app.state("shell").history, before.history)
+			test.equal(app.state("shell").app, before.app)
+			test.equal(app.state(NAME).alerts[1].read, false)
+			test.equal(#app.sent("chat"), 0)
+		end
+	end,
 	["retention unlinks every deleted chat and cancels a pending open"] = function(test: PluginTest)
 		local app = test.open "simple"
 		for i, id in { "old", "older", "kept" } do
