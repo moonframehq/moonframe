@@ -14,7 +14,11 @@ const MOST: usize = 50;
 /// How long one is kept at most, once another is taken.
 const AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Largest one an agent is given.
+#[cfg(any(feature = "acp", feature = "chat", test))]
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// How a PNG starts.
+#[cfg(any(feature = "acp", feature = "chat", test))]
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Where the pictures of the mod `owner` are, whose name is a folder's.
 fn folder(images: &Path, owner: &str) -> PathBuf {
@@ -80,18 +84,56 @@ fn trim(folder: &Path, now: SystemTime) {
     }
 }
 
-/// The picture at `path`, if it is one of the mod `owner`'s.
+/// The picture at `path`, if it is one of the mod `owner`'s. The mod names
+/// it and may have a program that writes there, so no link is followed on the
+/// way, and only a PNG is read.
+#[cfg(any(feature = "acp", feature = "chat", test))]
 pub(crate) fn read(images: &Path, owner: &str, path: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
     let path = Path::new(path);
-    if path.parent() != Some(&folder(images, owner)) {
-        return Err("`picture` is not one `app:page` took for this mod".to_owned());
-    }
+    let name = path
+        .file_name()
+        .filter(|_| path.parent() == Some(&folder(images, owner)))
+        .ok_or("`picture` is not one `app:page` took for this mod")?;
     let gone = |error: io::Error| format!("the picture cannot be read: {error}");
-    let found = fs::symlink_metadata(path).map_err(gone)?;
-    if !found.is_file() || found.len() > MAX_BYTES {
+    let file = open(images, owner, name).map_err(gone)?;
+    if !file.metadata().map_err(gone)?.is_file() {
+        return Err("`picture` is not a file".to_owned());
+    }
+    let mut png = Vec::new();
+    // One byte more says that it goes on.
+    (file.take(MAX_BYTES + 1).read_to_end(&mut png)).map_err(gone)?;
+    if png.len() as u64 > MAX_BYTES {
         return Err("the picture is too large to give an agent".to_owned());
     }
-    fs::read(path).map_err(gone)
+    if !png.starts_with(PNG) {
+        return Err("`picture` is not a PNG".to_owned());
+    }
+    Ok(png)
+}
+
+/// Opens the file `name` of the mod `owner`, each folder from the one before.
+#[cfg(all(unix, any(feature = "acp", feature = "chat", test)))]
+fn open(images: &Path, owner: &str, name: &std::ffi::OsStr) -> io::Result<fs::File> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let folder = folder(images, owner);
+    let owner = folder.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let step = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+    let pages = openat(
+        fs::File::open(images)?,
+        "pages",
+        step | OFlags::DIRECTORY,
+        Mode::empty(),
+    )?;
+    let own = openat(pages, owner, step | OFlags::DIRECTORY, Mode::empty())?;
+    // A pipe put there would hold the open until someone writes to it.
+    Ok(openat(own, name, step | OFlags::NONBLOCK, Mode::empty())?.into())
+}
+
+/// No page is worked there yet, so there is no picture to read.
+#[cfg(all(not(unix), any(feature = "acp", feature = "chat", test)))]
+fn open(_: &Path, _: &str, _: &std::ffi::OsStr) -> io::Result<fs::File> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]
@@ -99,25 +141,31 @@ pub(crate) fn read(images: &Path, owner: &str, path: &str) -> Result<Vec<u8>, St
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_mod_gives_only_its_own_pictures() {
+        use std::os::unix::fs::symlink;
         let images = tempfile::tempdir().unwrap();
         let images = images.path();
-        let own = keep(images, "browser#2", b"png").unwrap();
-        let own = own.to_str().unwrap();
-        assert_eq!(read(images, "browser", own).unwrap(), b"png");
-        assert!(read(images, "other", own).is_err());
-        fs::write(images.join("secret.png"), b"no").unwrap();
+        let own = keep(images, "browser#2", PNG).unwrap();
+        let read = |owner: &str, path: &Path| read(images, owner, path.to_str().unwrap());
+        assert_eq!(read("browser", &own).unwrap(), PNG);
+        assert!(read("other", &own).is_err());
+        let other = images.join("other.png");
+        fs::write(&other, PNG).unwrap();
         let folder = folder(images, "browser");
-        for path in [images.join("secret.png"), folder.join("../../secret.png")] {
-            assert!(read(images, "browser", path.to_str().unwrap()).is_err());
+        for path in [&other, &folder.join("../../other.png")] {
+            assert!(read("browser", path).is_err());
         }
-        #[cfg(unix)]
-        {
-            let link = folder.join("link.png");
-            std::os::unix::fs::symlink(images.join("secret.png"), &link).unwrap();
-            assert!(read(images, "browser", link.to_str().unwrap()).is_err());
+        // What its own programs could put there.
+        symlink(&other, folder.join("link.png")).unwrap();
+        fs::write(folder.join("words.png"), "secret").unwrap();
+        fs::create_dir(folder.join("folder.png")).unwrap();
+        for name in ["link.png", "words.png", "folder.png"] {
+            assert!(read("browser", &folder.join(name)).is_err(), "{name}");
         }
+        symlink(images, images.join("pages/linked")).unwrap();
+        assert!(read("linked", &images.join("pages/linked/other.png")).is_err());
     }
 
     #[test]

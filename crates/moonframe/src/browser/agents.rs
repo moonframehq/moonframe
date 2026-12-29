@@ -16,6 +16,7 @@ pub(crate) type Heard = BTreeMap<String, Data>;
 pub(crate) enum Told {
     Heard(Heard),
     /// A PNG, not kept anywhere yet.
+    #[cfg_attr(not(all(feature = "browser", target_os = "macos")), allow(dead_code))]
     Picture(Vec<u8>),
 }
 
@@ -23,14 +24,41 @@ type Answer = LocalBoxFuture<'static, Result<Told, String>>;
 
 const PAUSED: &str = "the user paused the agent in this page: wait until they let it go on";
 
-/// The agents' side of each page, by its key.
+/// The most pages that are closed and still paused: past it, the one paused
+/// first is forgotten.
+const CLOSED: usize = 64;
+
+/// The agents' side of each page, by its key. A pause outlives the page, so
+/// one made again is still paused.
 #[derive(Default)]
 pub(super) struct Agents(HashMap<String, Side>);
 
-/// It outlives the page's view, so a page made again is still paused.
+impl Agents {
+    /// Lets go of what closed pages leave, but that they are paused.
+    fn trim(&mut self, open: impl Fn(&str) -> bool) {
+        self.0
+            .retain(|key, side| side.paused.is_some() || open(key));
+        let mut closed = Vec::new();
+        for (key, side) in &mut self.0 {
+            if !open(key) {
+                #[cfg(all(feature = "browser", target_os = "macos"))]
+                {
+                    side.reader = moonkit_page::Reader::default();
+                }
+                closed.push((side.paused, key.clone()));
+            }
+        }
+        closed.sort();
+        for (_, key) in closed.iter().take(closed.len().saturating_sub(CLOSED)) {
+            self.0.remove(key);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Side {
-    paused: bool,
+    /// Since when, while it is.
+    paused: Option<std::time::Instant>,
     /// How often it was paused: an answer asked for before does not count.
     pauses: u64,
     #[cfg(all(feature = "browser", target_os = "macos"))]
@@ -47,15 +75,15 @@ impl Browsers {
         let Some(page) = self.pages.get(&key).cloned() else {
             return refuse("the page is not open");
         };
-        (self.agents.0).retain(|key, side| side.paused || self.pages.contains_key(key));
+        (self.agents).trim(|key| self.pages.contains_key(key));
         let side = self.agents.0.entry(key).or_default();
         if let PageAct::Pause(paused) = act {
-            side.pauses += u64::from(paused && !side.paused);
-            side.paused = paused;
+            side.pauses += u64::from(paused && side.paused.is_none());
+            side.paused = paused.then(|| side.paused.unwrap_or_else(std::time::Instant::now));
             let heard = BTreeMap::from([("paused".to_owned(), paused.into())]);
             return Box::pin(std::future::ready(Ok(Told::Heard(heard))));
         }
-        if side.paused {
+        if side.paused.is_some() {
             return refuse(PAUSED);
         }
         #[cfg(all(feature = "browser", target_os = "macos"))]
@@ -214,6 +242,22 @@ mod tests {
         assert!(browsers.still("docs", "a", asked).is_err());
         let asked = browsers.pauses("docs", "a");
         assert!(browsers.still("docs", "a", asked).is_ok());
+    }
+
+    #[test]
+    fn a_pause_outlives_its_page_but_not_without_end() {
+        let mut agents = Agents::default();
+        for index in 0..CLOSED + 2 {
+            let side = agents.0.entry(format!("docs/{index:03}")).or_default();
+            side.paused = Some(std::time::Instant::now());
+        }
+        agents.0.entry("docs/closed".to_owned()).or_default();
+        agents.0.entry("docs/open".to_owned()).or_default();
+        agents.trim(|key| key == "docs/open");
+        assert_eq!(agents.0.len(), CLOSED + 1);
+        assert!(agents.0.contains_key("docs/open"));
+        assert!(!agents.0.contains_key("docs/closed"));
+        assert!(!agents.0.contains_key("docs/000"));
     }
 
     /// Without a profile it is the person's own page.
