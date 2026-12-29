@@ -17,7 +17,7 @@ const VOICES: [&str; 8] = [
     "Aoede", "Charon", "Fenrir", "Kore", "Leda", "Orus", "Puck", "Zephyr",
 ];
 /// The locale a language is read in, where it is not its code twice (`fr-FR`).
-const LOCALES: [(&str, &str); 14] = [
+const LOCALES: &[(&str, &str)] = &[
     ("ar", "ar-XA"),
     ("bn", "bn-IN"),
     ("cs", "cs-CZ"),
@@ -28,10 +28,12 @@ const LOCALES: [(&str, &str); 14] = [
     ("hi", "hi-IN"),
     ("ja", "ja-JP"),
     ("ko", "ko-KR"),
+    ("pt", "pt-BR"),
     ("sl", "sl-SI"),
     ("sv", "sv-SE"),
     ("uk", "uk-UA"),
     ("vi", "vi-VN"),
+    ("zh", "cmn-CN"),
 ];
 
 pub fn voices() -> Vec<VoiceChoice> {

@@ -2,7 +2,7 @@
 
 use {
     super::*,
-    crate::talk::voices::Manner,
+    crate::talk::{choices::Choices, voices::Manner},
     std::{
         io::{BufRead as _, BufReader, Read as _, Write as _},
         net::TcpListener,
@@ -203,17 +203,22 @@ fn only_a_key_made_for_it_goes_to_a_server() {
         let refused = Server::find("https://example.com", Some(name)).unwrap_err();
         assert!(refused.contains("VOICE_"), "{name}: {refused}");
     }
-    let kept = |name: &str| -> Server {
-        let server = Server::new(
-            &Url::parse("https://example.com/v1").unwrap(),
-            Kind::OpenAi,
-            Vec::new(),
-        );
-        Server {
-            key_env: Some(name.to_owned()),
-            ..server
-        }
-    };
-    assert_eq!(kept("VOICE_KEY").variable(), Some("VOICE_KEY"));
-    assert_eq!(kept("OPENAI_API_KEY").variable(), None);
+    assert_eq!(keyed(Some("VOICE_KEY")).variable(), Some("VOICE_KEY"));
+    assert_eq!(keyed(Some("OPENAI_API_KEY")).variable(), None);
+}
+
+fn keyed(name: Option<&str>) -> Server {
+    let base = Url::parse("https://example.com/v1").unwrap();
+    Server {
+        key_env: name.map(str::to_owned),
+        ..Server::new(&base, Kind::OpenAi, Vec::new())
+    }
+}
+
+#[test]
+fn a_server_found_again_keeps_its_key() {
+    let known = Choices::default().with_servers(vec![keyed(Some("VOICE_OLD"))]);
+    let again = |name| known.with_servers(vec![keyed(name)]).servers;
+    assert_eq!(again(None), [keyed(Some("VOICE_OLD"))]);
+    assert_eq!(again(Some("VOICE_NEW")), [keyed(Some("VOICE_NEW"))]);
 }

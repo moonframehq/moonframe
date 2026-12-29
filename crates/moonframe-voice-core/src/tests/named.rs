@@ -30,6 +30,8 @@ fn googles_voice_is_named_with_its_language() {
     assert_eq!(named(""), "en-US-Chirp3-HD-Aoede");
     assert_eq!(named("en-GB"), "en-GB-Chirp3-HD-Aoede");
     assert_eq!(named("uk"), "uk-UA-Chirp3-HD-Aoede");
+    // Its only Portuguese.
+    assert_eq!(named("pt"), "pt-BR-Chirp3-HD-Aoede");
     assert!(google::request(&ApiKey::default(), "Hi", "", "en", 1.0).is_err());
     assert!(google::request(&key, " ", "", "en", 1.0).is_err());
 

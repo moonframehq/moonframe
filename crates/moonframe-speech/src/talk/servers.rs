@@ -221,6 +221,15 @@ impl Server {
         self.address == other.address
     }
 
+    /// As it answered now, with the key `known` had when it was asked without
+    /// one: many say what they have to anyone, and want a key to do it.
+    pub(super) fn in_place_of(self, known: &Self) -> Self {
+        Self {
+            key_env: self.key_env.or_else(|| known.key_env.clone()),
+            ..self
+        }
+    }
+
     /// Whether the engine or voice `name` is one of this server's.
     pub(super) fn has(&self, name: &str) -> bool {
         name.strip_prefix(&self.address)

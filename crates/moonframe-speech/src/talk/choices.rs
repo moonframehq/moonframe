@@ -85,7 +85,7 @@ impl Choices {
         let mut next = self.clone();
         for server in found {
             match next.servers.iter_mut().find(|known| known.same(&server)) {
-                Some(known) => *known = server,
+                Some(known) => *known = server.in_place_of(known),
                 None => next.servers.push(server),
             }
         }

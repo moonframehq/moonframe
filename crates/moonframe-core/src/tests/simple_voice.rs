@@ -312,22 +312,48 @@ fn a_server_is_added_from_the_settings_page_and_listed_there() {
     let (_dir, mut ws) = talking();
     let page = |ws: &mut Workspace| format!("{:?}", ws.slot(PAGE).unwrap().view().unwrap());
     assert!(page(&mut ws).contains("Find on This Computer"));
-    ws.send(PAGE, PAGE, Data::map([("add", true.into())]));
-    let asked = sent(&mut ws);
-    assert!(asked.iter().all(|(_, msg)| msg.get("server").is_none()));
-    let typed = Data::map([("typed", "address".into()), ("value", "gpu:8000".into())]);
-    ws.send(PAGE, PAGE, typed);
-    ws.send(PAGE, PAGE, Data::map([("add", true.into())]));
-    let asked = sent(&mut ws);
-    let add = serde_json::json!({ "server": { "add": "gpu:8000" } });
-    assert_eq!(asked, [("voice".into(), add)]);
+    ws.take_outbox();
+    // What a field or button of the page holds, sent as a click or an edit does.
+    let add = |ws: &mut Workspace, address: &str, key: &str| {
+        let msg = serde_json::json!({ "add": address, "key": key });
+        assert!(
+            page(ws).contains(&format!("{:?}", data(&msg))),
+            "{}",
+            page(ws)
+        );
+        ws.send(PAGE, PAGE, data(&msg));
+        sent(ws)
+    };
+    let typed = |ws: &mut Workspace, field: &str, value: &str, fresh: bool| {
+        let msg = serde_json::json!({ "typed": field, "fresh": fresh });
+        assert!(
+            page(ws).contains(&format!("{:?}", data(&msg))),
+            "{}",
+            page(ws)
+        );
+        let msg = serde_json::json!({ "typed": field, "fresh": fresh, "value": value });
+        ws.send(PAGE, PAGE, data(&msg));
+        fine(ws);
+    };
+    assert_eq!(add(&mut ws, "", ""), []);
+    typed(&mut ws, "address", "https://gpu", false);
+    typed(&mut ws, "key", "VOICE_GPU", false);
+    let asked = add(&mut ws, "https://gpu", "VOICE_GPU");
+    let server = serde_json::json!({ "server": { "add": "https://gpu", "key_env": "VOICE_GPU" } });
+    assert_eq!(asked, [("voice".into(), server)]);
 
     let mut now = json(&voice());
     now["servers"] = serde_json::json!([
-        { "address": "http://gpu:8000/v1", "hears": ["voxtral-mini"], "reads": [] }
+        { "address": "https://gpu/v1", "hears": ["voxtral-mini"], "reads": [] }
     ]);
     ws.set_host("voice", data(&now));
     fine(&ws);
     let shown = page(&mut ws);
     assert!(shown.contains("Hears with voxtral-mini"), "{shown}");
+    // Added, both fields are empty: neither goes to the next server.
+    assert_eq!(add(&mut ws, "", ""), []);
+    typed(&mut ws, "address", "localhost:8000", true);
+    let asked = add(&mut ws, "localhost:8000", "");
+    let server = serde_json::json!({ "server": { "add": "localhost:8000" } });
+    assert_eq!(asked, [("voice".into(), server)]);
 }

@@ -19,7 +19,7 @@ type State = {
 	-- A speech server being typed: its address, and its key's variable.
 	address: string,
 	key: string,
-	-- The address last added, which its field lets go of once it was.
+	-- The address last added: once it was, both fields let go of theirs.
 	added: string?,
 }
 
@@ -132,7 +132,10 @@ local function servers_part(voice: any, state: State): any
 	end
 	-- One that failed stays, to be mended.
 	local done = state.added == state.address and not voice.finding and not voice.server_error
+	-- The key goes with the address: never on to the next server.
 	local address = if done then "" else state.address
+	local key = if done then "" else state.key
+	local add = { add = address, key = key }
 	local typed = string.match(address, "%S") ~= nil
 	return ui.column {
 		class = "voice-settings-servers",
@@ -148,9 +151,9 @@ local function servers_part(voice: any, state: State): any
 		ui.row {
 			gap = "small",
 			align = "center",
-			ui.input { id = "server-address", grow = true, value = address, placeholder = "localhost:8000 or https://…", change = { typed = "address" }, submit = { add = true } },
-			ui.input { id = "server-key", width = 190, value = state.key, placeholder = "VOICE_… key, if any", change = { typed = "key" }, submit = { add = true } },
-			ui.button { "Add", small = true, variant = "outline", disabled = voice.finding == true or not typed, msg = { add = true } },
+			ui.input { id = "server-address", grow = true, value = address, placeholder = "localhost:8000 or https://…", change = { typed = "address", fresh = done }, submit = add },
+			ui.input { id = "server-key", width = 190, value = key, placeholder = "VOICE_… key, if any", change = { typed = "key", fresh = done }, submit = add },
+			ui.button { "Add", small = true, variant = "outline", disabled = voice.finding == true or not typed, msg = add },
 		},
 	}
 end
@@ -186,18 +189,22 @@ return mod<<State>> {
 			return state
 		elseif msg.forget then
 			return state, { tell { server = { remove = msg.forget } } }
-		elseif msg.typed == "address" then
-			state.address = msg.value
-			return state
-		elseif msg.typed == "key" then
-			state.key = msg.value
+		elseif msg.typed then
+			if msg.fresh then
+				state.address, state.key, state.added = "", "", nil
+			end
+			if msg.typed == "address" then
+				state.address = msg.value
+			else
+				state.key = msg.value
+			end
 			return state
 		elseif msg.add then
-			if string.match(state.address, "%S") == nil then
+			if string.match(msg.add, "%S") == nil then
 				return state
 			end
-			state.added = state.address
-			return state, { tell { server = { add = state.address, key_env = if state.key ~= "" then state.key else nil } } }
+			state.added = msg.add
+			return state, { tell { server = { add = msg.add, key_env = if msg.key ~= "" then msg.key else nil } } }
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.interrupt ~= nil then
