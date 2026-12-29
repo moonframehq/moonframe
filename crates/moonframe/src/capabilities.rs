@@ -56,6 +56,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "hotkey",
         "html",
         "http",
+        "launcher",
         "location",
         "machine",
         "map",

@@ -34,6 +34,7 @@ fn column() -> Stack {
         selected: false,
         scroll_to: None,
         measure: None,
+        fly: None,
         outside: None,
         action: None,
         extras: Default::default(),

@@ -43,6 +43,60 @@ pub(super) struct Plugin {
     /// (see [`super::plugins::rivals`]).
     #[serde(default)]
     pub(super) provides: Vec<String>,
+    /// Its own version, such as `1.2.0`, and what is new in it.
+    #[serde(default)]
+    pub(super) version: Option<String>,
+    #[serde(default)]
+    pub(super) news: Option<String>,
+    /// The oldest Moonframe it works with.
+    #[serde(default)]
+    pub(super) moonframe: Option<String>,
+}
+
+/// The Moonframe that runs.
+const RUNNING: &str = env!("CARGO_PKG_VERSION");
+
+/// The numbers of a version, `1`, `1.2` or `1.2.3`; none for anything else.
+fn numbers(version: &str) -> Option<[u64; 3]> {
+    let mut numbers = [0; 3];
+    let mut parts = version.split('.');
+    for (index, number) in numbers.iter_mut().enumerate() {
+        let Some(part) = parts.next() else {
+            return (index > 0).then_some(numbers);
+        };
+        let digits = !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
+        *number = digits.then(|| part.parse().ok()).flatten()?;
+    }
+    parts.next().is_none().then_some(numbers)
+}
+
+/// Whether `text` is a plugin's version.
+pub(super) fn is_version(text: &str) -> bool {
+    numbers(text).is_some()
+}
+
+/// Whether the version `a` is newer than `b`; never where one is none.
+pub(super) fn newer(a: &str, b: &str) -> bool {
+    matches!((numbers(a), numbers(b)), (Some(a), Some(b)) if a > b)
+}
+
+/// Whether this Moonframe is `needs` or newer.
+pub(super) fn runs(needs: &str) -> bool {
+    // A pre-release runs what its release does.
+    let running = RUNNING.split('-').next().unwrap_or(RUNNING);
+    !newer(needs, running)
+}
+
+pub(super) fn too_old(needs: &str) -> String {
+    format!("it needs Moonframe {} or newer", printable(needs))
+}
+
+/// The Moonframe a plugin whose manifest is `text` needs, if this one is
+/// older: read from any manifest, as a later one may hold fields unknown here.
+fn needs_later(text: &str) -> Option<String> {
+    let file: toml::Table = toml::from_str(text).ok()?;
+    let needs = file.get("plugin")?.get("moonframe")?.as_str()?;
+    (!runs(needs)).then(|| too_old(needs))
 }
 
 impl ManifestFile {
@@ -54,6 +108,9 @@ impl ManifestFile {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
         };
+        if let Some(problem) = needs_later(&text) {
+            return Err(problem);
+        }
         let file = toml::from_str::<Self>(&text)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         match (&file.app, &file.plugin) {
@@ -79,6 +136,16 @@ pub(super) fn plugin(folder: &Path) -> Result<Option<Plugin>, String> {
             "{}: provides: `{}` is not a name of a-z, 0-9, - and _",
             folder.join(MANIFEST).display(),
             printable(job)
+        ));
+    }
+    let versions = plugin
+        .iter()
+        .flat_map(|plugin| [&plugin.version, &plugin.moonframe]);
+    if let Some(version) = versions.flatten().find(|version| !is_version(version)) {
+        return Err(format!(
+            "{}: `{}` is not a version such as 1.2.0",
+            folder.join(MANIFEST).display(),
+            printable(version)
         ));
     }
     Ok(plugin)

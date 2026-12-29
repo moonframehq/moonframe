@@ -286,6 +286,25 @@ fn a_window_does_what_its_chat_says() {
     );
     assert!(went_on.contains("Live just now") && !went_on.contains("+48 −12, tests pass"));
 
+    // The day plays from landing to landing, until everything is shipped.
+    press(&mut ws, &factory, "Play the day");
+    let landed = |round| Data::map([("next", Data::Integer(round))]);
+    for round in 1..200 {
+        ws.send(&factory, &factory, landed(round));
+    }
+    let shipped = tree(&ws, &factory).lines();
+    assert!(
+        shipped.contains("0 in the works, 15 shipped today"),
+        "{shipped}"
+    );
+    press(&mut ws, &factory, "Play it again");
+    assert!(
+        tree(&ws, &factory)
+            .lines()
+            .contains("3 in the works, 2 shipped today")
+    );
+    sound(&mut ws, "factory");
+
     // A screen opens to its whole log; the map steps through what was said.
     let (_user, mut ws, mission) = open("mission");
     assert!(!tree(&ws, &mission).lines().contains("read src/store.rs"));

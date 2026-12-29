@@ -29,6 +29,7 @@ use {
 
 mod answers;
 mod json;
+mod open;
 mod post_run;
 mod timing;
 mod transcript;
@@ -124,6 +125,8 @@ impl Tool {
 pub(crate) struct Question {
     rpc: Value,
     title: String,
+    /// What the tool will be given, for the user to see before they answer.
+    input: Option<String>,
     options: Vec<(String, String, wire::PermissionOptionKind)>,
 }
 
@@ -131,6 +134,8 @@ pub(crate) struct Question {
 enum Pending {
     Initialize,
     NewSession,
+    /// The session taking the permission mode the settings say.
+    Mode,
     Prompt,
 }
 
@@ -189,6 +194,8 @@ pub(crate) struct Run {
     /// Which permission questions are answered without asking.
     allow: Allow,
     cwd: PathBuf,
+    /// What its session opens with besides.
+    meta: Option<Value>,
     /// The app as installed, which the agent may not write in.
     installed: Option<Installed>,
     /// What [`Allow::App`] lets it touch.
@@ -227,6 +234,7 @@ pub(crate) struct Start {
     pub(crate) allow: Allow,
     pub(crate) expected_model: Option<String>,
     pub(crate) cwd: PathBuf,
+    pub(crate) meta: Option<Value>,
     pub(crate) installed: Option<Installed>,
     pub(crate) scope: Scope,
     pub(crate) now: u64,
@@ -262,6 +270,7 @@ impl Run {
             question: None,
             allow: start.allow,
             cwd: start.cwd,
+            meta: start.meta,
             installed: start.installed,
             scope: start.scope,
             timing: Timing::default(),
@@ -309,6 +318,10 @@ impl Run {
         &self.cwd
     }
 
+    pub(crate) fn meta(&self) -> Option<&Value> {
+        self.meta.as_ref()
+    }
+
     /// Sends the run's prompt in its open session, aborting before transmitting
     /// if `expected_model` does not match the session's actual model.
     fn send_prompt(&mut self, now: u64) {
@@ -330,19 +343,6 @@ impl Run {
         });
         self.status = Status::Running;
         self.request_rpc("session/prompt", &prompt, Pending::Prompt);
-    }
-
-    fn open_session(&mut self) {
-        let servers = if self.allow == Allow::None {
-            Vec::new()
-        } else {
-            moonframe_providers::mcp::for_owner(&self.owner, &self.id, self.agent.name)
-        };
-        self.request_rpc(
-            "session/new",
-            &json!({ "cwd": self.cwd, "mcpServers": servers }),
-            Pending::NewSession,
-        );
     }
 
     pub(crate) fn started(&self) -> u64 {
@@ -546,23 +546,8 @@ impl Run {
                 self.agent_info = agent_info(&value);
                 self.open_session();
             },
-            Pending::NewSession => {
-                if let Some(model) = model_name(&value) {
-                    self.model = Some(model);
-                }
-                let Ok(response) = serde_json::from_value::<wire::NewSessionResponse>(value) else {
-                    return self.fail("the agent's session was invalid".to_owned(), now);
-                };
-                self.session = Some(response.session_id.0.to_string());
-                let at = self.timing.now();
-                self.timing.session.get_or_insert(at);
-                // A warm agent waits for its run's prompt.
-                if self.prompt.is_empty() {
-                    self.ready = true;
-                } else {
-                    self.send_prompt(now);
-                }
-            },
+            Pending::NewSession => self.opened(value, now),
+            Pending::Mode => self.settled(now),
             Pending::Prompt => {
                 let reason = serde_json::from_value::<wire::PromptResponse>(value)
                     .map(|response| response.stop_reason);
@@ -803,6 +788,7 @@ impl Run {
         self.question = Some(Question {
             rpc: id,
             title,
+            input: answers::shown(request.tool_call.fields.raw_input.as_ref()),
             options,
         });
         if !self.status.finished() {

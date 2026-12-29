@@ -315,7 +315,7 @@ fn folder_of(path: &Path) -> Option<&Path> {
 }
 
 /// Shows `path` in the system's file browser, without opening it.
-fn reveal(path: &Path) {
+pub(super) fn reveal(path: &Path) {
     let Some(folder) = folder_of(path) else {
         return;
     };

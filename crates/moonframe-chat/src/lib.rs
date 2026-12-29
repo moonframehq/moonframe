@@ -10,7 +10,7 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it; those in `keepers` may send only `keep_chats`, `hide_examples`,
+//! it; those in `keepers` may send only `interface`, `keep_chats`, `hide_examples`,
 //! `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
 //! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
@@ -139,6 +139,7 @@ mod export;
 pub mod helpers;
 mod history;
 mod hold;
+mod interface;
 mod keep;
 mod kept;
 mod launch;
@@ -165,6 +166,7 @@ mod subagents;
 mod versions;
 mod wake;
 mod warm;
+mod words;
 // keep-sorted end
 
 pub use copies::{Fill, set_copy_fill};
@@ -205,6 +207,8 @@ pub(crate) struct Chat {
     pub(crate) agent: String,
     /// A path on `host`, when that is set: never to be read here.
     pub(crate) cwd: String,
+    /// `cwd` as it was before its agent first ran, with no link left in it.
+    pub(crate) folder: Option<PathBuf>,
     /// The computer its agent runs on, when that is another (see `remote`).
     pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
@@ -251,6 +255,7 @@ impl Chat {
             owner,
             agent,
             cwd,
+            folder: None,
             host: None,
             created: now_ms(),
             pid: None,
@@ -334,6 +339,8 @@ pub(crate) struct State {
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
+    /// The styles the user picked for the parts of the window.
+    pub(crate) interface: interface::Interface,
     /// Those a plugin keeps however old.
     pub(crate) kept: kept::Kept,
     /// A new chat from any other app.
@@ -439,7 +446,7 @@ pub struct Chats {
     channels: channel::Channels,
     state: Shared,
     starters: Mods,
-    /// Mods that may only change what [`KEEPS`] names (`keepers`).
+    /// Mods that may only change what [`keep::SETTINGS`] names (`keepers`).
     keepers: Mods,
     /// Components that may only read the history (`components`).
     components: Components,
@@ -479,6 +486,7 @@ pub struct Chats {
 impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         caller::offer(&self.state);
+        caller::offer_running(&self.state);
         self.bridge.bind(host, &self.state);
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
@@ -720,9 +728,6 @@ impl Drop for Chats {
     }
 }
 
-/// What a page of settings may change, without driving chats.
-const KEEPS: &[&str] = &["hide_examples", "keep_chats", "menu_bar", "new_chat_keys"];
-
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
 impl Chats {
@@ -741,7 +746,7 @@ impl Chats {
         };
         // Focus too: the chats shown are shared whole, so a mod that could
         // show one could read any chat.
-        let keeps = KEEPS.contains(&action) && self.keepers.allows(from);
+        let keeps = keep::SETTINGS.contains(&action) && self.keepers.allows(from);
         // One message asks for one thing: another action would have come first.
         let reads = history::READS.contains(&action) && self.components.allows(from);
         if !keeps && !reads && !self.starters.allows(from) {
@@ -825,6 +830,7 @@ impl Chats {
             _ if setup::asks_chat(action, message) => self.sign_in_to_chat(from, action, message),
             action if setup::ACTIONS.contains(&action) => self.set_up(host, action, message),
             "favorite" => keep::favorite(&self.state, owner, message),
+            "interface" => interface::handle(&self.state, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
             "keep_chat" | "keep_only" => {
                 kept::handle(&self.state, host, (from, owner), action, message)
@@ -899,28 +905,6 @@ impl Chats {
             send_command(&mut state, from, id, command, (reply.clone(), action))?;
         }
         Ok(None)
-    }
-
-    /// `context`, after the words the app has for new chats while `id` is one.
-    fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
-        // They are of the app's own tools, which an agent elsewhere has not.
-        let fresh = lock(&self.state)
-            .chat(id)
-            .is_some_and(|chat| chat.fresh && chat.host.is_none());
-        let words = fresh.then(moonframe_providers::mcp::words).flatten();
-        match (words, context) {
-            (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
-            (words, context) => words.or(context),
-        }
-    }
-
-    /// The context `start` gave chat `id`, while its first prompt is unsent.
-    fn start_context(&self, owner: &str, id: &str) -> Option<String> {
-        let state = lock(&self.state);
-        state
-            .chat(id)
-            .filter(|chat| chat.owner == owner)
-            .and_then(|chat| chat.context.clone())
     }
 }
 

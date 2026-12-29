@@ -5,7 +5,7 @@
 
 use {
     super::{
-        Component, DEMO, Workspace,
+        Component, DEMO, Slot, Workspace,
         incremental::{Catalogue, PreparedCatalogue, with_deep_stack},
         load::catalogue_without_previews,
     },
@@ -75,6 +75,14 @@ impl Workspace {
     /// The file of the component `name`, whether it has loaded or waits.
     pub fn component_path(&self, name: &str) -> Option<&Path> {
         self.library.file(name)
+    }
+
+    /// A component's live preview, and the module name its controls send
+    /// from.
+    pub fn demo(&self, component: &str) -> Option<(&str, &Slot)> {
+        self.demos
+            .get_key_value(&format!("{DEMO}{component}"))
+            .map(|(name, slot)| (name.as_str(), slot))
     }
 
     /// Loads the components whose classes views drew since the last call,

@@ -32,6 +32,13 @@ pub trait Persist {
     fn flush(&self) {}
 }
 
+/// The topics saved, without those cleared since.
+pub(crate) fn saved_topics(persist: &dyn Persist) -> BTreeMap<String, Data> {
+    let mut topics = persist.topics();
+    topics.retain(|_, value| *value != Data::Nil);
+    topics
+}
+
 /// Where a module's state is kept.
 pub(crate) fn state_key(module: &str) -> String {
     format!("mod:{module}")

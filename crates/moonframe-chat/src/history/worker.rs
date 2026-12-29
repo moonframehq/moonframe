@@ -554,8 +554,8 @@ impl Worker {
     pub(super) fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
-                hosts.id, hosts.name, unbriefed.chat IS NOT NULL
-             FROM chats LEFT JOIN hosts ON hosts.chat = n
+                hosts.id, hosts.name, pinned.folder, unbriefed.chat IS NOT NULL
+             FROM chats LEFT JOIN hosts ON hosts.chat = n LEFT JOIN pinned ON pinned.chat = n
                 LEFT JOIN unbriefed ON unbriefed.chat = n
              WHERE chats.id = ?",
             [id],
@@ -569,10 +569,11 @@ impl Worker {
                 chat.created = time(row.get(4)?);
                 chat.session = row.get(5)?;
                 chat.favorite = row.get(6)?;
-                chat.unbriefed = row.get(11)?;
+                chat.unbriefed = row.get(12)?;
                 chat.phase = Phase::Ended(why.to_owned());
                 chat.past.title = row.get(8)?;
                 let host: (Option<String>, Option<String>) = (row.get(9)?, row.get(10)?);
+                chat.folder = row.get::<_, Option<String>>(11)?.map(Into::into);
                 chat.host = host.0.zip(host.1).map(|(id, name)| Host::new(id, name));
                 if chat.host.is_some() {
                     chat.endpoint = remote::Place::of(&chat.cwd).and_then(|place| place.endpoint());

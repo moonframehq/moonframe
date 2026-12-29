@@ -84,7 +84,10 @@ impl<'w> Painter<'w, '_> {
                 elements.push(node.draw(self, &place.child(index, direction), cx));
                 continue;
             };
-            let child = place.keyed(key, direction);
+            let child = Place {
+                index,
+                ..place.keyed(key, direction)
+            };
             let Some(transition) = self.keyed_transition(stack, &child) else {
                 drawn.keys.push(key.to_owned());
                 let element = node.draw(self, &child, cx);

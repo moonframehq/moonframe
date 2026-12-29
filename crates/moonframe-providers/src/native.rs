@@ -253,6 +253,24 @@ impl Handle {
         });
     }
 
+    /// A folder for files of its own that must be on disk, by the profile's
+    /// other provider data and protected as it is; not made yet. None when
+    /// the app keeps nothing, or for a handle a test makes.
+    #[cfg(feature = "secrets")]
+    pub fn files_dir(&self) -> Option<PathBuf> {
+        self.access.as_ref()?.files.clone()
+    }
+
+    /// Whether the `secrets` capability keeps this provider's in the system's
+    /// keyring: a macOS development build has only a private file, which any
+    /// program of the user's can read.
+    #[cfg(feature = "secrets")]
+    pub fn secrets_in_keyring(&self) -> bool {
+        self.access
+            .as_ref()
+            .is_some_and(|access| access.secrets_in_keyring())
+    }
+
     /// Calls a host capability listed under `capabilities` in provider.toml,
     /// JSON text in and out, with the limits a wasm provider's calls have.
     pub fn host_call(&self, capability: &str, method: &str, args: &str) -> Result<String, String> {

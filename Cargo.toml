@@ -1,6 +1,7 @@
 [workspace]
 exclude = [
   "app/providers",
+  "apps/mooncast/plugins",
   "crates/moonframe-media/engine",
   "crates/moonframe-provider",
   "examples/portable/app/providers",
@@ -8,6 +9,7 @@ exclude = [
 ]
 members = [
   "apps/moonbase/crates/*",
+  "apps/mooncast",
   "apps/moonmail/crates/*",
   "apps/moonmap/crates/*",
   "apps/moonmux",
@@ -146,6 +148,8 @@ dispatch2 = { default-features = false, features = ["block2", "objc2", "std"], v
 # Headless filesystem scanner and squarified treemap layout (moonframe-diskmap).
 disktree-core    = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
 disktree-scanner = { git = "https://github.com/tobi/disktree", rev = "8bc10da969955e42c5196f79d77853237c7fe22d" }
+# Signs in to hosts with the agents' SSH key, inside the app (moonframe-env).
+ed25519-dalek = { default-features = false, features = ["std", "zeroize"], version = "2.2" }
 # Speech to text (Parakeet) and text to speech (Supertonic) on this computer's
 # processor, with no key and no service (moonframe-speech's `talk`).
 speech-engine = { git = "https://github.com/badlogic/pi-roam-voice", rev = "3f6ba0f8657dcfe75f9c5135968b4db49070acfe" }
@@ -253,7 +257,8 @@ moonframe-torrent     = { path = "crates/moonframe-torrent" }
 moonframe-transcripts = { path = "crates/moonframe-transcripts" }
 moonframe-usage       = { path = "crates/moonframe-usage" }
 moonframe-voice-core  = { path = "crates/moonframe-voice-core" }
-# The interface index a Riptide search is bound to (moonframe-torrent).
+# The interface index a Riptide search is bound to (moonframe-torrent), and
+# which program connected to a socket (moonframe-env).
 nix                        = { default-features = false, features = ["net"], version = "0.31" }
 notify                     = "9"
 objc2                      = "0.6"
@@ -328,8 +333,12 @@ wasmtime-wasi = "51"
 webpki-roots  = "1"
 # File identity for Windows document revisions and directory scans.
 winapi-util = "0.1.11"
+# Hot keys and the launcher's window on Windows, in the version GPUI uses.
+windows = { default-features = false, features = ["std"], version = "0.62" }
 # Buffered Windows directory enumeration with file IDs (moonframe-fs).
 windows-sys = { default-features = false, features = ["Win32_Foundation", "Win32_Storage_FileSystem"], version = "0.61.2" }
+# Hot keys and the launcher's window on X11, with no C library.
+x11rb = { default-features = false, version = "0.13" }
 # The native web views behind `ui.browser` (WebKit, WebView2): a fork of
 # wry that renders under GPUI.
 wry        = { default-features = false, package = "lb-wry", version = "=0.53.3" }
