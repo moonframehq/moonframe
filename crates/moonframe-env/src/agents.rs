@@ -1,4 +1,5 @@
-//! `moonframe mcp ssh`: the one tool agents have here, `ssh_key`, which lets
+//! `moonframe mcp ssh` serves two tools. `gpg_key` submits one commit
+//! for approval with a key the user set up for agents. `ssh_key` lets
 //! the chat it is asked from log in with the SSH key made for agents, makes
 //! the key when there is none, and notes the hosts it works on, for the user
 //! to confirm. They change nothing else: a variable says what other programs
@@ -26,7 +27,7 @@ use {
     std::{
         io::{BufRead, Write},
         path::{Path, PathBuf},
-        sync::{Arc, Mutex, PoisonError, mpsc},
+        sync::{Mutex, PoisonError, mpsc},
         time::Duration,
     },
 };
@@ -41,11 +42,20 @@ const ANSWERS: Duration = Duration::from_secs(20);
 /// Where agents ask, and the socket behind it, while the provider listens.
 static SOCKET: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
 
-type Tell<T> = mpsc::Sender<Result<T, String>>;
+pub(crate) type Tell<T> = mpsc::Sender<Result<T, String>>;
 
 /// One question, and where its answer goes.
 pub(crate) enum Ask {
     // keep-sorted start block=yes
+    Commit {
+        chat: Chat,
+        request: Value,
+        tell: Tell<String>,
+    },
+    Gpg {
+        chat: Chat,
+        tell: Tell<String>,
+    },
     /// An agent of `chat` asks for the key, which just worked on `hosts`.
     Key {
         chat: Chat,
@@ -66,28 +76,35 @@ pub(crate) enum Ask {
 /// Asks the provider, from any thread.
 #[derive(Clone)]
 pub(crate) struct Asker {
-    sender: Arc<Mutex<mpsc::Sender<Ask>>>,
+    sender: mpsc::SyncSender<Ask>,
     waker: Handle,
 }
 
 impl Asker {
     pub(crate) fn new(host: &Handle) -> (Self, mpsc::Receiver<Ask>) {
-        let (sender, asks) = mpsc::channel();
-        let sender = Arc::new(Mutex::new(sender));
+        let (sender, asks) = mpsc::sync_channel(16);
         let waker = host.clone();
         (Self { sender, waker }, asks)
+    }
+
+    pub(crate) fn wake(&self) {
+        self.waker.wake();
     }
 
     /// The provider's answer to `ask`, which is told where it goes.
     pub(crate) fn ask<T>(&self, ask: impl FnOnce(Tell<T>) -> Ask) -> Result<T, String> {
         let (tell, told) = mpsc::channel();
+        let request = ask(tell);
+        let timeout = if matches!(request, Ask::Commit { .. }) {
+            crate::gpg::REVIEW + ANSWERS
+        } else {
+            ANSWERS
+        };
         self.sender
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .send(ask(tell))
-            .map_err(|_| "the app is closing".to_owned())?;
+            .try_send(request)
+            .map_err(|_| "Key service busy or closed".to_owned())?;
         self.waker.wake();
-        told.recv_timeout(ANSWERS)
+        told.recv_timeout(timeout)
             .unwrap_or_else(|_| Err("the app did not answer in time".to_owned()))
     }
 }
@@ -100,6 +117,10 @@ pub(crate) struct Listens {
 }
 
 impl Listens {
+    pub(crate) fn path(&self) -> &Path {
+        self.listening.path()
+    }
+
     #[cfg(not(unix))]
     pub(crate) fn start(_host: &Handle) -> Result<Self, String> {
         Err("agents ask an app over a Unix socket so far".to_owned())
@@ -109,21 +130,32 @@ impl Listens {
     pub(crate) fn start(host: &Handle) -> Result<Self, String> {
         let (asker, asks) = Asker::new(host);
         let asks_key = asker.clone();
-        let listening = socket::serve_streams(
+        let listening = socket::serve_limited(
             &address(host.dir(), host.files_dir().as_deref()),
             "ssh-key",
+            16,
             move |stream, stop| {
-                let chat = chats::asks(&stream);
+                let Some(chat) = chats::asks(&stream) else {
+                    return;
+                };
                 socket::tell(stream, stop, &|line| {
-                    let chat = chat.clone().ok_or_else(|| {
-                        "only a chat this app started may use its SSH key".to_owned()
-                    });
-                    let told = chat.and_then(|chat| {
+                    let told = (|| {
+                        let chat = chat.clone();
                         let mut asked: Value =
                             serde_json::from_str(line).map_err(|error| error.to_string())?;
+                        if asked.get("sign_commit").is_some() {
+                            return asks_key.ask(|tell| Ask::Commit {
+                                chat,
+                                request: asked,
+                                tell,
+                            });
+                        }
+                        if asked["tool"] == "gpg_key" {
+                            return asks_key.ask(|tell| Ask::Gpg { chat, tell });
+                        }
                         let hosts = asked["hosts"].take();
                         asks_key.ask(|tell| Ask::Key { chat, hosts, tell })
-                    });
+                    })();
                     match told {
                         Ok(text) => json!({ "text": text }),
                         Err(error) => json!({ "error": error }),
@@ -187,10 +219,12 @@ pub fn serve(socket: &Path, input: impl BufRead, output: impl Write) -> std::io:
         version: env!("CARGO_PKG_VERSION"),
         tools: tools(),
     };
-    server.serve(input, output, |_, args| {
-        let line = json!({ "hosts": args["hosts"] });
-        let told = socket::ask(socket, &line.to_string())
-            .map_err(|_| "the app is not open, so its SSH key can't be reached".to_owned())?;
+    server.serve(input, output, |tool, args| {
+        let line = json!({ "tool": tool, "hosts": args["hosts"] });
+        let told = socket::ask_bounded(socket, &line.to_string(), ANSWERS + OPENS, 1024 * 1024)
+            .map_err(|_| {
+                "Only a chat this app started can reach its keys while the app is open".to_owned()
+            })?;
         let told: Value =
             serde_json::from_str(&told).map_err(|_| "the app gave no answer".to_owned())?;
         match told["text"].as_str() {
@@ -202,6 +236,11 @@ pub fn serve(socket: &Path, input: impl BufRead, output: impl Write) -> std::io:
 
 pub(crate) fn tools() -> Value {
     json!([{
+        "name": "gpg_key",
+        "description": "Get a command to request approval for one Git commit with the dedicated agent GPG key the user enabled in Settings, Environment. Call before each authorized commit. Tell the user to review the pending commit in Settings, Environment while Git waits. The request code expires after ten minutes. Never use personal keys or bypass signing.",
+        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false },
+    }, {
         "name": "ssh_key",
         "description": "Lets this chat log in to the user's hosts with the SSH key made for agents: how to connect, the key's public half, and the hosts it is known to work on. The app makes the key if there is none yet, and signs the logins itself: no program is given the private half. It answers only what this chat runs, until it has not been used for 10 minutes: call this again then. Call it when a task needs one of the user's hosts, instead of making a key or using the user's own. A host takes the key once the user added its public half there. Call it with `hosts` after a first login to a host works, so later chats know once the user confirms it.",
         "inputSchema": {

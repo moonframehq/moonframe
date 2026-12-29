@@ -40,7 +40,16 @@
 //!   Every answer repeats `request`, to tell which import it is of.
 //! - `{ retry = true }`: saves again what `unsaved` says was not.
 //!
-//! Agents have one tool of their own ([`agents`]): it makes them an SSH key
+//! With `{ save = { gpg = email, scope, acknowledge? } }` the user creates a
+//! signing key for agents. Linux requires explicit acknowledgement of its
+//! unlocked keyring. The variable holds the public fingerprint. A fresh
+//! chat with `gpg_key` can submit a commit. Settings can request a native
+//! dialog with `review_commit` or `export_revocation`. Only the host sees
+//! the commit bytes, certificate and one-shot approval callback. Key
+//! creation, changes and deletion also require that callback. The key and
+//! its settings are separate from the variables document for older clients.
+//!
+//! The other tool, `ssh_key` ([`agents`]), makes agents an SSH key
 //! ([`ssh`]), kept as the variable that names its public half's file. The
 //! private half never leaves the keyring but to sign a chat's logins, in the
 //! app. `save` changes that
@@ -49,16 +58,18 @@
 //! dismisses it.
 //!
 //! `app.env = { vars = { { id, name, secret, shown, scope, refused?,
-//! ssh? = { public, hosts, waiting, within?, path } } },
-//! unsaved?, unread?, in_file?, open_keyring? }`: `open_keyring` where any
+//! gpg? = { public, fingerprint, email, within? }, ssh? = { public, hosts, waiting, within?, path } } },
+//! pending_commit?, commit_signing?, unsaved?, unread?, in_file?, open_keyring? }`: `open_keyring` where any
 //! program of the user's can read the keyring, as on Linux; `in_file` where the build has no keyring,
-//! as a macOS development build: the secrets are in a private file, and no SSH
+//! as a macOS development build: the secrets are in a private file, and no agent
 //! key is made.
 
 // keep-sorted start
 #[cfg(feature = "provider")]
 mod agents;
 mod chats;
+#[cfg(feature = "provider")]
+mod gpg;
 #[cfg(feature = "provider")]
 #[cfg_attr(not(unix), allow(dead_code))]
 mod key;
@@ -82,12 +93,13 @@ mod wire;
 #[cfg(feature = "provider")]
 pub use {
     agents::{serve, server},
-    provider::native,
+    gpg::git_signer,
+    provider::{Question, SigningPrompt, native, native_with_signing},
 };
 pub use {
-    chats::{Chat, offer_chats},
+    chats::{Chat, offer_chats, signing_birth},
     ssh::SshKey,
-    var::{Scope, Var},
+    var::{GpgKey, Scope, Var},
 };
 
 use {
@@ -100,7 +112,7 @@ use {
     },
 };
 
-/// The name of the server agents ask for an SSH key at ([`agents`]).
+/// The server for agent keys ([`agents`]).
 pub const SERVER: &str = "moonframe-ssh";
 
 /// Longest a launch waits for the variables to be read the first time.
@@ -204,7 +216,7 @@ pub fn for_launch(cwd: Option<&Path>, agent: Option<&str>) -> Vec<(String, Strin
     })
 }
 
-/// What `agent`, in a new chat in `cwd`, is told of the SSH key made for
+/// What `agent`, in a new chat in `cwd`, is told of the keys made for
 /// agents, or of how to get one; nothing of one the user gave only to others.
 /// `tool` says the chat may have been given [`SERVER`], without which it is
 /// told of no key. Waits as [`for_launch`] does.
@@ -217,12 +229,22 @@ fn words_of(vars: &[Var], cwd: Option<&Path>, agent: &str, asks: bool) -> Option
     if !asks {
         return None;
     }
-    let told = given_to(vars, cwd, Some(agent), |vars| ssh::words(&ssh::keys(vars)));
+    let (told, signs) = given_to(vars, cwd, Some(agent), |vars| {
+        (
+            ssh::words(&ssh::keys(vars)),
+            vars.iter().any(|var| var.gpg.is_some()),
+        )
+    });
     let made = vars.iter().any(|var| var.ssh.is_some());
-    told.or_else(|| (!made).then(|| ssh::NONE_YET.to_owned()))
+    let ssh = told.or_else(|| (!made).then(|| ssh::NONE_YET.to_owned()));
+    if !signs {
+        return ssh;
+    }
+    let git = "# Git commits\nWhen asked to commit, call `gpg_key` (moonframe-ssh) for each commit. Tell the user to review the pending commit in Settings, Environment while Git waits. If signing fails, stop and tell the user. Do not disable signing or use personal keys.";
+    Some(ssh.map_or_else(|| git.to_owned(), |ssh| format!("{ssh}\n\n{git}")))
 }
 
-/// Whether agents can ask for an SSH key now ([`agents`]).
+/// Whether agents can ask for keys now ([`agents`]).
 fn agents_ask() -> bool {
     #[cfg(feature = "provider")]
     return agents::listening();
@@ -248,7 +270,7 @@ fn real(path: &Path) -> Option<PathBuf> {
 }
 
 /// `read` of those of `vars` that `agent` gets in `cwd`, a [`real`] folder.
-/// Resolves the variables' folders on disk, but never an SSH key's.
+/// Resolves the variables' folders on disk, but never a key's.
 fn given_to<T: Default>(
     vars: &[Var],
     cwd: Option<&Path>,
@@ -279,9 +301,10 @@ fn closest<'a>(
         if var::check_name(&var.name).is_err() {
             continue;
         }
-        let fit = match &var.ssh {
-            Some(ssh) => ssh.fit(&var.scope, cwd, agent),
-            None => var.scope.fit(cwd, agent, home, resolve),
+        let fit = if var.is_key() {
+            var.key_fit(cwd, agent)
+        } else {
+            var.scope.fit(cwd, agent, home, resolve)
         };
         let Some(fit) = fit else {
             continue;

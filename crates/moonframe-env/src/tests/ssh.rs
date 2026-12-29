@@ -70,6 +70,7 @@ impl Drop for Fixture {
 pub(super) fn chat(agent: &str) -> Chat {
     Chat {
         pid: std::process::id(),
+        signing_birth: crate::signing_birth(std::process::id()),
         agent: agent.to_owned(),
         folder: std::env::temp_dir().canonicalize().ok(),
     }
@@ -259,6 +260,10 @@ fn the_tool_names_what_its_list_holds() {
 struct Refuses(Record, Arc<AtomicBool>);
 
 impl Keep for Refuses {
+    fn keyring(&self) -> bool {
+        true
+    }
+
     fn load(&self) -> Result<Option<SecretString>, String> {
         self.0.load()
     }
@@ -276,6 +281,9 @@ impl Keep for Refuses {
 
     /// It still takes a new one: the record, saved next, is refused.
     fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+        if name == "agent gpg settings" && self.1.load(Ordering::Relaxed) {
+            return Err("the keyring refused".into());
+        }
         if private.is_none()
             && self.1.load(Ordering::Relaxed)
             && !self.0.0.lock().unwrap().is_none()
@@ -292,6 +300,11 @@ fn a_key_that_cannot_be_saved_is_never_told_of_nor_left_behind() {
     let record = Record::default();
     let keep = Refuses(record.clone(), Arc::clone(&refuses));
     let mut own = Fixture::kept("unsaved", Some(Box::new(keep)));
+    assert!(
+        own.save(json!({"gpg":"dev@example.com","scope":{},"acknowledge":true}))["error"]
+            .is_string()
+    );
+    assert!(own.env.vars.is_empty() && record.privates().is_empty());
     let refused = own.ask("claude", &["web1"]).unwrap_err();
     assert!(refused.contains("the keyring refused") && !refused.contains("ssh-ed25519"));
     assert_eq!((own.env.vars.len(), own.files()), (0, 0));
@@ -331,6 +344,7 @@ impl Keep for Plain {
 #[test]
 fn a_build_with_no_keyring_makes_no_key_and_says_so() {
     let mut own = Fixture::kept("plain", Some(Box::new(Plain(Record::default()))));
+    assert!(own.save(json!({"gpg":"me@example.com","scope":{}}))["error"].is_string());
     assert!(own.ask("claude", &[]).unwrap_err().contains("no keyring"));
     assert_eq!((own.env.vars.len(), own.files()), (0, 0));
     assert_eq!(own.env.snapshot()["in_file"], true);
@@ -343,16 +357,26 @@ fn a_build_with_no_keyring_makes_no_key_and_says_so() {
 pub(super) struct Record(
     Arc<Mutex<Option<String>>>,
     Arc<Mutex<HashMap<String, String>>>,
+    Arc<AtomicBool>,
 );
 
 impl Record {
+    /// Model the chat closing while the keyring waits for an unlock.
+    pub(super) fn disconnect_on_unlock(&self) {
+        self.2.store(true, Ordering::SeqCst);
+    }
+
     /// The private halves in it.
-    fn privates(&self) -> Vec<String> {
+    pub(super) fn privates(&self) -> Vec<String> {
         self.1.lock().unwrap().values().cloned().collect()
     }
 }
 
 impl Keep for Record {
+    fn keyring(&self) -> bool {
+        true
+    }
+
     fn load(&self) -> Result<Option<SecretString>, String> {
         Ok(self.0.lock().unwrap().clone().map(SecretString::from))
     }
@@ -363,6 +387,9 @@ impl Keep for Record {
     }
 
     fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        if name.starts_with("gpg ") && self.2.swap(false, Ordering::SeqCst) {
+            crate::offer_chats(Vec::new);
+        }
         let privates = self.1.lock().unwrap();
         Ok(privates.get(name).cloned().map(SecretString::from))
     }
@@ -586,6 +613,7 @@ fn hosts_changed_on_both_sides_are_joined_and_a_deleted_key_stays_so() {
             value: SecretString::from("/keys/agent"),
             secret: false,
             scope: Scope::Everywhere,
+            gpg: None,
             ssh: Some(SshKey {
                 public: "ssh-ed25519 A".to_owned(),
                 hosts: own(hosts),
@@ -638,6 +666,7 @@ fn only_what_was_changed_here_is_put_over_the_others_change() {
         value: SecretString::from(value),
         secret,
         scope,
+        gpg: None,
         ssh: None,
     };
     let folder = || Scope::Folder("~/code".to_owned());
@@ -683,6 +712,7 @@ fn a_name_taken_on_both_sides_loses_neither_value() {
         value: SecretString::from(value),
         secret: true,
         scope: Scope::Everywhere,
+        gpg: None,
         ssh: None,
     };
     let named = |vars: &[Var]| -> Vec<(String, String)> {
