@@ -134,6 +134,7 @@ mod simple;
 mod simple_accounts;
 mod simple_agenda;
 mod simple_agents;
+mod simple_app_chat;
 mod simple_app_go;
 mod simple_apps;
 mod simple_asks;

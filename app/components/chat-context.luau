@@ -70,9 +70,23 @@ local function add_suggested(state: any, suggested: any)
 	state.seq += 1
 end
 
+-- Context for the very first prompt of a new chat: merges an active pin into
+-- `start_brief` (because a prompt's own `context` replaces `start.context` in
+-- `moonframe-chat`), or into `base` when there is no starting brief.
+local function first_turn(start_brief: string?, base: string?, pin: Pin?): (string?, string?, boolean)
+	if start_brief then
+		local extra = type(base) == "string" and base ~= ""
+		local combined = if extra then `{start_brief}\n\n{base}` else start_brief
+		return merge(combined, pin), nil, (pin ~= nil or extra)
+	end
+	local ctx = merge(base, pin)
+	return nil, ctx, ctx ~= nil
+end
+
 local all = {
 	active = active,
 	add_suggested = add_suggested,
+	first_turn = first_turn,
 	key_of = key_of,
 	merge = merge,
 }

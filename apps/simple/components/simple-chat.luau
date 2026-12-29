@@ -825,7 +825,7 @@ return component {
 			brief = if props.chat then nil else (if tree then tree.brief else brief(app, window, props.locates, props.seed)) .. if #initial_notes > 0 and not blank then `\n\n{together(initial_notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank and tree == nil,
-			remote_brief = REMOTE,
+			remote_brief = if persona and not props.chat then `{REMOTE}\n\n{role_brief(persona)}` else REMOTE,
 			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,

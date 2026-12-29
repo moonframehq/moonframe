@@ -65,7 +65,7 @@ type State = {
 	files: { string },
 	sent: { string },
 	-- A prompt waiting for the chat `start` makes.
-	waiting: { prompt: string, files: { string }, typed: boolean?, context: string? }?,
+	waiting: { prompt: string, files: { string }, typed: boolean?, context: string?, has_context: boolean? }?,
 	folds: { [string]: boolean },
 	copied: string?, -- the message copied last, by key
 	output: any,
@@ -275,7 +275,8 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 	end
 	local sends: { any } = {}
 	local files = state.files
-	local context = chat_context.merge(props.context, chat_context.active(props.pin, state.unpinned))
+	local active_pin = chat_context.active(props.pin, state.unpinned)
+	local context = chat_context.merge(props.context, active_pin)
 	local recalled = prompt ~= "" and (typed == true or string.sub(prompt, 1, 1) ~= "!")
 	if recalled and state.sent[#state.sent] ~= prompt then
 		table.insert(state.sent, prompt)
@@ -295,15 +296,15 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 			id = "agent-chat",
 		}))
 	else
-		state.waiting = { prompt = prompt, files = files, typed = typed, context = context }
 		local start = start_of(props, state)
 		for key, value in props.start or {} do
 			start[key] = value
 		end
 		start.start = new_agent(props, state)
-		start.context = if start.host then props.remote_brief or props.brief else props.brief
-		start.id = "agent-chat-start"
-		start.servers = state.servers
+		local start_brief = if start.host then props.remote_brief or props.brief else props.brief
+		local first_ctx, prompt_ctx, has_ctx = chat_context.first_turn(start_brief, props.context, active_pin)
+		start.context, start.id, start.servers = first_ctx, "agent-chat-start", state.servers
+		state.waiting = { prompt = prompt, files = files, typed = typed, context = prompt_ctx, has_context = has_ctx }
 		table.insert(sends, tell(props, start))
 	end
 	state.draft = ""
@@ -831,13 +832,12 @@ end
 				local waiting = state.waiting
 				state.waiting = nil
 				if waiting then
-					local context = waiting.context or chat_context.merge(props.context, chat_context.active(props.pin, state.unpinned))
 					table.insert(sends, tell(props, {
 						prompt = waiting.prompt,
 						typed = waiting.typed,
 						chat = msg.chat,
 						files = if #waiting.files > 0 then waiting.files else nil,
-						context = context,
+						context = waiting.context,
 						id = "agent-chat",
 					}))
 				end
@@ -912,7 +912,7 @@ end
 				end
 			end
 			if state.waiting then
-				table.insert(entries, { element = chat_prompt { key = "waiting", text = state.waiting.prompt, context = state.waiting.context ~= nil } })
+				table.insert(entries, { element = chat_prompt { key = "waiting", text = state.waiting.prompt, context = state.waiting.has_context == true } })
 			end
 			local status = chat and chat_status { chat = chat, no_agents = props.no_agents, open = state.folds["activities"] == true, toggle = { fold = "activities" } }
 			if status then

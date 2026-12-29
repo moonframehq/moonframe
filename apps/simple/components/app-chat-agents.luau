@@ -50,6 +50,9 @@ local function unfit(text: any, most: number, lines: number): string?
 		if code < 32 and code ~= 10 and code ~= 9 or code == 127 then
 			return "holds a control character"
 		end
+		if code < 0x00AD then
+			continue
+		end
 		for _, range in UNSEEN do
 			if code >= range[1] and code <= range[2] then
 				return `holds U+{string.format("%04X", code)}, which the user would not see`
@@ -178,28 +181,40 @@ local function first_line(text: string?): string?
 		return nil
 	end
 	line = string.gsub(line, "%s+$", "")
-	if #line > MAX_TITLE then
-		line = string.sub(line, 1, MAX_TITLE - 1) .. "…"
+	local count = utf8.len(line)
+	if count and count > MAX_TITLE then
+		local stop = utf8.offset(line, MAX_TITLE)
+		if stop then
+			line = string.sub(line, 1, stop - 1) .. "…"
+		end
 	end
 	return if line ~= "" then line else nil
 end
 
--- Live standing of each chat id from `app.chat.chats`: "asks", "working", "unread" or nil.
-local function standings(chats: { any }?): { [string]: string }
+-- Live standing (and optional titles) only for the chat ids in `wanted`.
+local function chat_meta(chats: { any }?, wanted: { [string]: boolean }, need_titles: boolean): ({ [string]: string }, { [string]: string })
 	local out: { [string]: string } = {}
+	local titles: { [string]: string } = {}
+	if not next(wanted) then
+		return out, titles
+	end
 	for _, chat in chats or {} do
-		if type(chat.id) ~= "string" then
+		local id = chat.id
+		if type(id) ~= "string" or not wanted[id] then
 			continue
 		end
 		if chat.waiting then
-			out[chat.id] = "asks"
+			out[id] = "asks"
 		elseif chat.status == "live" and chat.view and chat.view.status == "working" then
-			out[chat.id] = "working"
+			out[id] = "working"
 		elseif chat.unread then
-			out[chat.id] = "unread"
+			out[id] = "unread"
+		end
+		if need_titles and chat.view and type(chat.view.title) == "string" and chat.view.title ~= "" then
+			titles[id] = chat.view.title
 		end
 	end
-	return out
+	return out, titles
 end
 
 -- Highest-priority live standing across a persona's sessions.
@@ -218,8 +233,9 @@ local function persona_standing(sessions: { Session }?, states: { [string]: stri
 	return best
 end
 
--- Records a newly started session at the front of `bucket.list`, capped at MAX_SESSIONS.
-local function record_session(bucket: Bucket, session: Session)
+-- Records a newly started session at the front of `bucket.list`, capped at
+-- MAX_SESSIONS; activates it only when `activate` is true.
+local function record_session(bucket: Bucket, session: Session, activate: boolean)
 	for index, existing in bucket.list do
 		if existing.chat == session.chat then
 			table.remove(bucket.list, index)
@@ -230,7 +246,9 @@ local function record_session(bucket: Bucket, session: Session)
 	while #bucket.list > MAX_SESSIONS do
 		table.remove(bucket.list)
 	end
-	bucket.active = session.chat
+	if activate then
+		bucket.active = session.chat
+	end
 end
 
 local all = {
@@ -238,11 +256,11 @@ local all = {
 	MAX_LINES = MAX_LINES,
 	MAX_TITLE = MAX_TITLE,
 	bucket_key = bucket_key,
+	chat_meta = chat_meta,
 	find_persona = find_persona,
 	first_line = first_line,
 	persona_standing = persona_standing,
 	record_session = record_session,
-	standings = standings,
 	unfit = unfit,
 	valid_agents = valid_agents,
 	valid_pin = valid_pin,

@@ -449,12 +449,14 @@ return component {
 			if number then
 				if type(msg.agent) == "string" then
 					local bucket = bucket_of(state, msg.app, msg.agent)
+					local seat_n = msg.seat_n or bucket.seat
+					local still_here = bucket.active == nil and bucket.seat == seat_n
 					app_chat_agents.record_session(bucket, {
 						window = number,
 						chat = msg.chat,
 						title = app_chat_agents.first_line(msg.prompt),
-						seat = msg.seat_n or bucket.seat,
-					})
+						seat = seat_n,
+					}, still_here)
 				else
 					state.chats[msg.app] = { window = number, chat = msg.chat }
 				end
@@ -501,22 +503,26 @@ return component {
 			return ui.hsplit { id = "app-chat-split", ui.pane { gap = "none", shown or ui.column { grow = true } }, hidden }
 		end
 		local full = how == "full"
-		local service_chats = app and app.chat and app.chat.chats
-		local chat_standings = app_chat_agents.standings(service_chats)
+		local chat_standings: { [string]: string } = {}
 		local titles: { [string]: string } = {}
-		for _, entry in service_chats or {} do
-			if type(entry.id) == "string" and entry.view and type(entry.view.title) == "string" and entry.view.title ~= "" then
-				titles[entry.id] = entry.view.title
-			end
-		end
 		local p_standings: { [string]: string } = {}
 		local sessions: { Session } = {}
 		if persona then
+			local wanted: { [string]: boolean } = {}
 			for _, one in personas do
 				local bucket = state.sessions[app_chat_agents.bucket_key(open.id, one.id)]
-				local s = app_chat_agents.persona_standing(bucket and bucket.list, chat_standings)
-				if s then
-					p_standings[one.id] = s
+				for _, session in if bucket then bucket.list else {} do
+					wanted[session.chat] = true
+				end
+			end
+			if next(wanted) ~= nil then
+				chat_standings, titles = app_chat_agents.chat_meta(app and app.chat and app.chat.chats, wanted, state.menu == "history")
+				for _, one in personas do
+					local bucket = state.sessions[app_chat_agents.bucket_key(open.id, one.id)]
+					local s = app_chat_agents.persona_standing(bucket and bucket.list, chat_standings)
+					if s then
+						p_standings[one.id] = s
+					end
 				end
 			end
 			local bucket = state.sessions[app_chat_agents.bucket_key(open.id, persona.id)]

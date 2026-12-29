@@ -9,13 +9,13 @@ use {
     crate::SHELL,
 };
 
-fn names(list: &[&str]) -> Data {
+pub(super) fn names(list: &[&str]) -> Data {
     Data::List(list.iter().map(|name| Data::from(*name)).collect())
 }
 
 /// The chat service: chats `a` and `b`, whose windows `window-7` and
 /// `window-8` are apps, an agent, and the saved UI `saved-1`.
-fn service() -> Data {
+pub(super) fn service() -> Data {
     let chat = |id: &str, number: u32| {
         Data::map([
             ("id", id.into()),
@@ -65,7 +65,7 @@ fn simple_with_apps(known: bool) -> (tempfile::TempDir, Workspace) {
     (dir, ws)
 }
 
-fn two_apps() -> (tempfile::TempDir, Workspace) {
+pub(super) fn two_apps() -> (tempfile::TempDir, Workspace) {
     simple_with_apps(true)
 }
 
@@ -81,7 +81,7 @@ fn shown(ws: &Workspace) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn show(ws: &mut Workspace, app: &str) {
+pub(super) fn show(ws: &mut Workspace, app: &str) {
     ws.send(SHELL, SHELL, Data::map([("activity", app.into())]));
     assert_eq!(shown(ws).as_deref(), Some(app));
 }
@@ -126,7 +126,7 @@ fn a_simple_link_opens_an_app_and_nothing_else() {
 }
 
 /// The panel's state, as `apps/simple/components/app-chat` keeps it.
-fn panel(ws: &Workspace) -> Data {
+pub(super) fn panel(ws: &Workspace) -> Data {
     ws.slot("shell/app-chat#app-chat")
         .unwrap()
         .state()
@@ -134,7 +134,7 @@ fn panel(ws: &Workspace) -> Data {
         .unwrap()
 }
 
-fn key(ws: &Workspace) -> String {
+pub(super) fn key(ws: &Workspace) -> String {
     panel(ws)
         .get("key")
         .and_then(Data::as_str)
@@ -307,7 +307,13 @@ fn a_panel_chat_still_starting_stays_when_the_panel_closes() {
     assert!(ws.slot(talk).is_none(), "started, it is the app's own chat");
 }
 
-fn ask_panel(ws: &mut Workspace, app: &str, n: f64, key: &str, extra: Vec<(&str, Data)>) {
+pub(super) fn ask_panel(
+    ws: &mut Workspace,
+    app: &str,
+    n: f64,
+    key: &str,
+    extra: Vec<(&str, Data)>,
+) {
     let mut fields = vec![("n", n.into()), ("app", app.into()), ("key", key.into())];
     fields.extend(extra);
     ws.send(app, "topic:simple/app-chat", Data::map(fields));
@@ -517,9 +523,26 @@ fn pin_context_survives_starting_a_new_panel_chat() {
         talk,
         Data::map([("msg", "send".into()), ("value", "review this beat".into())]),
     );
-    let _ = ws.take_outbox();
+    let start_out = ws.take_outbox();
+    let start_msg = start_out
+        .iter()
+        .find(|(_, _, msg)| msg.get("start").is_some())
+        .expect("start sent");
+    let start_ctx = start_msg
+        .2
+        .get("context")
+        .and_then(Data::as_str)
+        .expect("start context carries brief and pin");
+    assert!(
+        start_ctx.contains("Simple"),
+        "starting brief preserved: {start_ctx}"
+    );
+    assert!(start_ctx.contains("B02 - The embrace"), "{start_ctx}");
+    assert!(start_ctx.contains("Beat B02 at 0:44:06"), "{start_ctx}");
+
     // Even if the app clears the pin while the agent is booting up, the
-    // waiting prompt keeps the exact pin that was attached when the user sent.
+    // first prompt omits its own `context` so `moonframe-chat` delivers the
+    // combined `start.context` without overwriting it.
     let k2 = key(&ws);
     ask_panel(&mut ws, "in-activity", 2.0, &k2, vec![(
         "pin",
@@ -537,18 +560,16 @@ fn pin_context_survives_starting_a_new_panel_chat() {
         .iter()
         .find(|(_, _, msg)| msg.get("prompt") == Some(&"review this beat".into()))
         .expect("first prompt sent");
-    let ctx = prompt
-        .2
-        .get("context")
-        .and_then(Data::as_str)
-        .expect("captured pin context sent");
-    assert!(ctx.contains("B02 - The embrace"), "{ctx}");
-    assert!(ctx.contains("Beat B02 at 0:44:06"), "{ctx}");
+    assert!(
+        prompt.2.get("context").is_none(),
+        "first prompt must not override start.context: {:?}",
+        prompt.2.get("context")
+    );
 }
 
 /// Simple with a studio app (`window-10`) declaring two valid personas
 /// (`director`, `songwriter`) plus one invalid persona with unseen Unicode.
-fn studio_app() -> (tempfile::TempDir, Workspace) {
+pub(super) fn studio_app() -> (tempfile::TempDir, Workspace) {
     let (dir, mut ws) = two_apps();
     let source = r#"
 return mod {

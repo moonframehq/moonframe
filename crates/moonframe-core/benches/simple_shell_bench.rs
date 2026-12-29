@@ -142,6 +142,7 @@ const APPS: usize = 12;
 enum Scene {
     // keep-sorted start
     AppPanel,
+    AppPersonaPanel,
     Apps,
     AppShown,
     Chat,
@@ -161,7 +162,10 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
         PathBuf::from,
     );
-    let apps = matches!(scene, Scene::Apps | Scene::AppShown | Scene::AppPanel);
+    let apps = matches!(
+        scene,
+        Scene::Apps | Scene::AppShown | Scene::AppPanel | Scene::AppPersonaPanel
+    );
     let user = tempfile::tempdir()?;
     for number in 1..=if apps {
         APPS
@@ -170,10 +174,12 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     } {
         let folder = user.path().join(format!("mods/window-{number}"));
         std::fs::create_dir_all(&folder)?;
-        std::fs::write(
-            folder.join("main.luau"),
-            "return mod { tab = { title = 'App', props = { app = true } }, view = function() return ui.text 'app' end }",
-        )?;
+        let source = if matches!(scene, Scene::AppPersonaPanel) && number == 1 {
+            "return mod { tab = { title = 'Studio', props = { app = true, topbar = 'own', agents = { { id = 'director', name = 'Director', about = 'Story and pacing' }, { id = 'writer', name = 'Writer', about = 'Dialogue' } } } }, view = function(_, _, props) return ui.text(if props and props.topbar then 'Film | Music' else 'studio') end }"
+        } else {
+            "return mod { tab = { title = 'App', props = { app = true } }, view = function() return ui.text 'app' end }"
+        };
+        std::fs::write(folder.join("main.luau"), source)?;
     }
     // The plugin Simple has on, unless the checkout still had it built in.
     let memories_plugin = repo.join("examples/plugins/memories");
@@ -228,7 +234,10 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
             return Err("Home did not open".into());
         }
     }
-    if matches!(scene, Scene::AppShown | Scene::AppPanel) {
+    if matches!(
+        scene,
+        Scene::AppShown | Scene::AppPanel | Scene::AppPersonaPanel
+    ) {
         // The bar holds the apps once the chat service says so.
         let mut value = service(chats, 1);
         if let Data::Map(fields) = &mut value {
@@ -242,8 +251,29 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
         workspace.send(SHELL, SHELL, Data::map([("activity", "window-1".into())]));
     }
     // A checkout without the panel has no one hearing its topic.
-    if matches!(scene, Scene::AppPanel) && workspace.hears("simple/app-chat") {
+    if matches!(scene, Scene::AppPanel | Scene::AppPersonaPanel)
+        && workspace.hears("simple/app-chat")
+    {
         workspace.send(SHELL, "app-chat#app-chat", "side".into());
+        let talk = "shell/app-chat#app-chat/agent-chat#talk-app-window-1-director-1";
+        if matches!(scene, Scene::AppPersonaPanel) && workspace.slot(talk).is_some() {
+            workspace.send(
+                talk,
+                talk,
+                Data::map([("msg", "send".into()), ("value", "Review cut 5".into())]),
+            );
+            workspace.send(
+                "provider:chat",
+                talk,
+                Data::map([
+                    ("reply", "agent-chat-start".into()),
+                    ("ok", true.into()),
+                    ("chat", "c1".into()),
+                    ("cwd", "/mods/window-1".into()),
+                ]),
+            );
+            workspace.take_outbox();
+        }
     }
     let mut samples: Vec<Duration> = Vec::with_capacity(ITERATIONS);
     let mut views = 0;
@@ -412,6 +442,12 @@ fn main() -> BenchResult {
         50,
         None,
         Scene::AppPanel,
+    )?;
+    bench(
+        "50 chats, a persona app with its chat panel",
+        50,
+        None,
+        Scene::AppPersonaPanel,
     )?;
     bench("Home, 50 chats", 50, None, Scene::Home)?;
     bench("Home, 50 chats, a full crew", 50, None, Scene::HomeCrew)?;
