@@ -141,13 +141,30 @@ pub(super) fn transcribe(
     // is GPUI's.
     unsafe { recognizer.setQueue(&NSOperationQueue::new()) };
     let pieces = recognize(&recognizer, file, cancel)?;
-    let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.trim()).collect();
-    Ok(texts.join(" ").trim().to_owned())
+    Ok(transcript(&pieces))
+}
+
+fn transcript(pieces: &[Piece]) -> String {
+    let mut text = String::new();
+    for piece in pieces {
+        let formatted = String::from_utf16_lossy(&piece.text);
+        let trimmed = formatted.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(trimmed);
+    }
+    text
 }
 
 /// One final result: its words, and the text they make.
 struct Piece {
-    text: String,
+    // Apple's substring ranges count UTF-16 code units, not UTF-8 bytes.
+    text: Vec<u16>,
+    starts: Vec<usize>,
     words: Vec<Word>,
 }
 
@@ -170,16 +187,18 @@ fn add(pieces: &mut Vec<Piece>, next: Piece) {
             pieces.pop();
             continue;
         }
-        // Only the tail overlaps. Preserve the earlier words in both
-        // timed transcripts and plain dictation.
+        // Splice at the first replaced segment. Keep Apple's punctuation
+        // and spacing, including no space at all between adjacent words.
+        let cut = previous.starts[keep];
+        previous.text.truncate(cut);
+        previous.text.extend(next.text);
+        previous.starts.truncate(keep);
+        previous
+            .starts
+            .extend(next.starts.into_iter().map(|start| cut + start));
         previous.words.truncate(keep);
-        previous.text = previous
-            .words
-            .iter()
-            .map(|word| word.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        break;
+        previous.words.extend(next.words);
+        return;
     }
     pieces.push(next);
 }
@@ -309,36 +328,33 @@ fn recognize(
     }
 }
 
+/// A segment's own text leaves out the punctuation the recognizer added,
+/// so each word runs to where the next begins in the formatted text.
 fn piece(result: &SFSpeechRecognitionResult) -> Piece {
-    // SAFETY: plain getters on a live result.
-    let text = unsafe { result.bestTranscription().formattedString() };
-    Piece {
-        text: text.to_string(),
-        words: segments(result),
-    }
-}
-
-/// A result's words with their times. A segment's own text leaves out the
-/// punctuation the recognizer added, so each word runs to where the next
-/// begins in the whole text.
-fn segments(result: &SFSpeechRecognitionResult) -> Vec<Word> {
     // SAFETY: plain getters on a live result and its transcription.
     unsafe {
         let best = result.bestTranscription();
         let text: Vec<u16> = best.formattedString().to_string().encode_utf16().collect();
         let segments = best.segments();
         let count = segments.count();
-        let ranges: Vec<_> = (0..count)
-            .map(|index| segments.objectAtIndex(index).substringRange())
+        let starts: Vec<_> = (0..count)
+            .map(|index| {
+                segments
+                    .objectAtIndex(index)
+                    .substringRange()
+                    .location
+                    .min(text.len())
+            })
             .collect();
-        (0..count)
+        let words = (0..count)
             .map(|index| {
                 let segment = segments.objectAtIndex(index);
-                let from = ranges[index].location.min(text.len());
-                let to = ranges
+                let from = starts[index];
+                let to = starts
                     .get(index + 1)
-                    .map_or(text.len(), |next| next.location)
-                    .clamp(from, text.len());
+                    .copied()
+                    .unwrap_or(text.len())
+                    .max(from);
                 let piece = String::from_utf16_lossy(&text[from..to]);
                 let word = if piece.trim().is_empty() {
                     segment.substring().to_string()
@@ -354,13 +370,18 @@ fn segments(result: &SFSpeechRecognitionResult) -> Vec<Word> {
                     ..Word::default()
                 }
             })
-            .collect()
+            .collect();
+        Piece {
+            text,
+            starts,
+            words,
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Piece, Word, add};
+    use super::{Piece, Word, add, transcript};
 
     fn piece(text: &str, start: f64) -> Piece {
         let word = Word {
@@ -369,7 +390,8 @@ mod tests {
             ..Word::default()
         };
         Piece {
-            text: text.to_owned(),
+            text: text.encode_utf16().collect(),
+            starts: vec![0],
             words: vec![word],
         }
     }
@@ -378,25 +400,35 @@ mod tests {
     fn a_cumulative_result_replaces_a_single_word_at_the_same_time() {
         let mut pieces = vec![piece("Ready.", 0.0), piece("Go", 2.0)];
         add(&mut pieces, piece("Go home.", 2.0));
-        let texts: Vec<_> = pieces.iter().map(|piece| piece.text.as_str()).collect();
-        assert_eq!(texts, ["Ready.", "Go home."]);
+        assert_eq!(transcript(&pieces), "Ready. Go home.");
     }
 
     #[test]
-    fn a_revision_of_the_last_word_keeps_the_beginning() {
-        let mut first = piece("Please", 0.0);
-        first.text = "Please go".into();
-        first.words.push(Word {
-            text: "go".into(),
-            start: 1.0,
-            ..Word::default()
-        });
-        let mut pieces = vec![first];
-        add(&mut pieces, piece("go home.", 1.0));
-        assert_eq!(pieces[0].text, "Please");
-        assert_eq!(pieces[0].words[0].text, "Please");
-        assert!(pieces[0].words.get(1).is_none());
-        assert_eq!(pieces[1].text, "go home.");
+    fn revisions_keep_formatted_prefixes_and_updated_word_offsets() {
+        for (begin, middle, old, revision, final_word) in [
+            ("Please,  ", "just ", "go", "go home", "stay"),
+            ("東京", "へ", "行く", "行こう", "行った"),
+            ("𠮷野", "，今天", "你好", "您好", "再见"),
+        ] {
+            let mut first = piece(begin, 0.0);
+            for (text, start) in [(middle, 0.5), (old, 1.0)] {
+                first.starts.push(first.text.len());
+                first.text.extend(text.encode_utf16());
+                first.words.push(Word {
+                    text: text.trim().into(),
+                    start,
+                    ..Word::default()
+                });
+            }
+            let mut pieces = vec![first];
+            for replacement in [revision, final_word] {
+                add(&mut pieces, piece(replacement, 1.0));
+                assert_eq!(transcript(&pieces), format!("{begin}{middle}{replacement}"));
+                let words = &pieces[0].words;
+                assert_eq!(words[2].text, replacement);
+                assert!(words.get(3).is_none());
+            }
+        }
     }
 
     #[test]
@@ -404,12 +436,9 @@ mod tests {
         let mut pieces = Vec::new();
         add(&mut pieces, piece("Look at the disk.", 0.0));
         add(&mut pieces, piece("Then clean it.", 4.0));
-        let texts = |pieces: &[Piece]| -> Vec<String> {
-            pieces.iter().map(|piece| piece.text.clone()).collect()
-        };
-        assert_eq!(texts(&pieces), ["Look at the disk.", "Then clean it."]);
+        assert_eq!(transcript(&pieces), "Look at the disk. Then clean it.");
         // One that holds them all takes their place.
         add(&mut pieces, piece("Look at the disk. Then clean it.", 0.0));
-        assert_eq!(texts(&pieces), ["Look at the disk. Then clean it."]);
+        assert_eq!(transcript(&pieces), "Look at the disk. Then clean it.");
     }
 }
