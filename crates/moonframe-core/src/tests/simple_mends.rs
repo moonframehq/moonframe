@@ -239,6 +239,8 @@ fn a_window_that_breaks_is_repaired_with_no_click() {
     assert_eq!(tried.len(), 2, "{tried:?}");
     assert_eq!(tried[0].get("mend_try"), Some(&"c1".into()));
     assert_eq!(tried[0].get("by"), Some(&"q".into()));
+    let kept = tried[0].get("state").and_then(|state| state.get("#shown"));
+    assert!(kept.is_some(), "{tried:?}");
     assert_eq!(tried[1].get("close"), Some(&"q".into()));
     assert!(app.says().contains(TESTING));
     // It still fails: another is asked, with what it says of that.

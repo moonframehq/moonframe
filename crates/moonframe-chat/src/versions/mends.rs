@@ -7,9 +7,9 @@
 //!   `app:window-state`). Answered with `case` and `ask`, the prompt for the
 //!   agent; or with `reverted = true` where the last repair broke the window,
 //!   as what was there before draws: that is back, and left as it is;
-//! - `{ mend_try = case, by = chat }` takes the edits the agent of the chat
+//! - `{ mend_try = case, by = chat, state? }` takes the edits the agent of the chat
 //!   `by` answered with (all of it: the view of a chat not shown is cut short),
-//!   and draws a copy that has them. Where the error is gone, nothing else
+//!   and draws a copy that has them and what the window keeps by now. Where the error is gone, nothing else
 //!   broke, and all that the window kept is still there, the window gets them
 //!   as a version of its own, which the user can undo. Answered with `mod`,
 //!   `title`, `version` and `replaced`; else with `error`, and `ask` where
@@ -84,9 +84,6 @@ struct Case {
     chat: String,
     files: Files,
     it: Rehearsal,
-    /// What its parts keep as it is drawn again, unrepaired: its own `init`
-    /// may start some of that over.
-    keeps: BTreeMap<String, Data>,
     ask: String,
     tries: u8,
 }
@@ -178,6 +175,12 @@ pub(super) fn handle(
             .ok_or("no such repair")?;
         let job = job(shared, &case.chat, owner)?;
         let answer = answer_of(shared, message["by"].as_str().unwrap_or_default(), owner)?;
+        // The user may have gone on in it since it was looked at.
+        if let Data::Map(state) = data(message, "state")?
+            && !state.is_empty()
+        {
+            case.it.state = state;
+        }
         case.tries += 1;
         let more = case.tries < MOST_TRIES;
         lock(shared).versions.mends.case = Some(case.clone());
@@ -221,6 +224,10 @@ pub(super) fn handle(
 
 fn text(message: &Value, key: &str) -> String {
     message[key].as_str().unwrap_or_default().to_owned()
+}
+
+fn data(message: &Value, key: &str) -> Result<Data, String> {
+    from_json(&message[key]).map_err(|error| error.to_string())
 }
 
 /// All that the agent of `owner`'s chat `id` said to its last prompt.
@@ -273,7 +280,6 @@ fn still(shared: &Shared, id: &str) -> Result<(), String> {
 /// What `message` says of the copy that broke, one of the window's own.
 fn asked(job: &Job, message: &Value) -> Result<Rehearsal, String> {
     let (copy, key) = (text(message, "copy"), text(message, "key"));
-    let data = |key: &str| from_json(&message[key]).map_err(|error| error.to_string());
     let whole = format!("{}#{copy}", job.window);
     let within = key
         .strip_prefix(&whole)
@@ -284,14 +290,14 @@ fn asked(job: &Job, message: &Value) -> Result<Rehearsal, String> {
     Ok(Rehearsal {
         of: job.window.clone(),
         copy,
-        props: data("props")?,
-        state: match data("state")? {
+        props: data(message, "props")?,
+        state: match data(message, "state")? {
             Data::Map(state) => state,
             _ => BTreeMap::new(),
         },
         msg: match message.get("msg") {
             None | Some(Value::Null) => None,
-            Some(_) => Some((key, data("msg")?)),
+            Some(_) => Some((key, data(message, "msg")?)),
         },
     })
 }
@@ -331,8 +337,11 @@ fn look(
             Some((current.id.clone(), current.mended.clone()?))
         })
     };
-    // The repair is to blame only for what did not fail before it.
-    if let Some((current, before)) = repair
+    let seen = try_out(&job.places, &files, &it)?;
+    let fails = seen.errors.iter().any(|seen| seen == error);
+    // The repair is to blame only for what fails with it, and did not before.
+    if fails
+        && let Some((current, before)) = repair
         && job.files_of(&current).is_ok_and(|kept| kept == files)
         && let Ok(earlier) = job.files_of(&before)
         && try_out(&job.places, &earlier, &it)?.errors.is_empty()
@@ -340,14 +349,15 @@ fn look(
         drop(held);
         return take_back(shared, job, &chat, &before);
     }
-    // Taking one back asks nobody, so only what follows has a limit.
-    lock(shared).versions.mends.may_start(now_ms())?;
-    let seen = try_out(&job.places, &files, &it)?;
-    // Whatever comes of it, once is enough.
     let mut state = lock(shared);
+    // Taking one back asks nobody, so only what follows has a limit.
+    if fails {
+        state.versions.mends.may_start(now_ms())?;
+    }
+    // Whatever comes of it, once is enough.
     state.versions.mends.seen_to(this);
     state.unsaved = true;
-    if !seen.errors.iter().any(|seen| seen == error) {
+    if !fails {
         return Err("it does not break that way on its own".to_owned());
     }
     let ask = prompt(&files, error, it.msg.is_some())?;
@@ -359,7 +369,6 @@ fn look(
         id: id.clone(),
         chat,
         files,
-        keeps: keeps(&it.state, seen.state),
         it,
         ask: ask.clone(),
         tries: 0,
@@ -392,6 +401,25 @@ fn take_back(shared: &Shared, job: &Job, chat: &str, before: &str) -> Result<Val
          before it.",
     );
     Ok(json!({ "reverted": true }))
+}
+
+/// What the window keeps once it is `version` again, which has `files`. One that
+/// undoes a repair changes the code alone: what the user did since stays, and
+/// those files are left as they are, however they fail.
+pub(super) fn state_after(
+    shared: &Shared,
+    (job, window): (&Job, &super::Window),
+    now: &super::Now,
+    (version, files): (&str, &Files),
+) -> Option<Value> {
+    let current = window.list.iter().find(|v| v.id == window.current);
+    if current.and_then(|v| v.mended.as_deref()) != Some(version) {
+        return job.state_of(version);
+    }
+    let mut state = lock(shared);
+    state.versions.mends.seen_to(fault(files, None));
+    state.unsaved = true;
+    now.state.clone().or_else(|| job.state_of(version))
 }
 
 /// What the agent is asked. What the window keeps is not in it.
@@ -448,7 +476,7 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
             let errors = done.errors.join("\n");
             return Err(again(format!("With those edits it still fails:\n{errors}")));
         }
-        if let Some(lost) = lost(&case.keeps, &done.state) {
+        if let Some(lost) = lost(&case.it.state, &done.state) {
             return Err(again(format!(
                 "With those edits it forgets what the user did: `{lost}` of its state is gone or \
                  another."
@@ -492,14 +520,6 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
         "chat": case.chat, "mod": job.window, "title": TITLE,
         "version": version.map(|window| &window.current), "replaced": replaced,
     }))
-}
-
-/// What a repair must leave of `state`: as the window has it once `drawn`
-/// again, or as it was for a part that did not load.
-fn keeps(state: &BTreeMap<String, Data>, drawn: BTreeMap<String, Data>) -> BTreeMap<String, Data> {
-    let mut keeps = state.clone();
-    keeps.extend(drawn.into_iter().filter(|(_, kept)| *kept != Data::Nil));
-    keeps
 }
 
 /// Where what the parts kept `before` is not all there `after`.

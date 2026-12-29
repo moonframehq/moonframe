@@ -92,7 +92,7 @@ fn what_is_sent_for_a_repair_is_taken_for_nothing_else() {
             "mend_look": "a", "copy": "shown", "key": "k", "error": "e", "props": {},
             "msg": {}, "state": {}, "id": "mend-look",
         }),
-        json!({ "mend_try": "c", "by": "q", "id": "mend-try" }),
+        json!({ "mend_try": "c", "by": "q", "state": {}, "id": "mend-try" }),
         json!({ "mend_windows": true, "id": "settings:mends" }),
     ] {
         let named = ["focus"]
@@ -288,6 +288,80 @@ fn a_repair_that_breaks_what_worked_is_taken_back_for_good() {
     assert_eq!(seen["reverted"], true, "{seen}");
     assert_eq!(app.text("window-1/main.luau"), LIST);
     assert_eq!(look(&app, &kept())["error"], "that was tried already");
+}
+
+#[test]
+fn a_repair_that_does_not_fail_as_told_stays() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    assert_eq!(attempt(&app, &case, GOOD)["ok"], true);
+    let repaired = app.text("window-1/main.luau");
+    // The version before draws from this too, which is no reason to go back.
+    let seen = app.ask("mend_look", broke(&ticks(1), "a hiccup"));
+    assert_eq!(seen["error"], "it does not break that way on its own");
+    assert_eq!(app.text("window-1/main.luau"), repaired);
+}
+
+#[test]
+fn undoing_a_repair_keeps_what_the_user_did_since() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    let done = attempt(&app, &case, GOOD);
+    let since = json!({ "#shown": { "ticked": 4, "note": "written since" } });
+    let back = app.ask(
+        "use_version",
+        json!({ "use_version": "a", "version": done["replaced"], "state": since }),
+    );
+    assert_eq!(back["state"], since, "{back}");
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    // It stays undone, also where it fails in another way.
+    let seen = look(&app, &json!({ "#shown": { "ticked": {}, "note": "mine" } }));
+    assert_eq!(seen["error"], "that was tried already");
+    // Going to the repair again is going to a version: with what that kept.
+    let again = app.ask(
+        "use_version",
+        json!({ "use_version": "a", "version": done["version"], "state": ticks(1) }),
+    );
+    assert_eq!(again["state"], since, "{again}");
+}
+
+#[test]
+fn a_repair_is_tried_with_what_the_window_keeps_by_then() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    let old = "EDIT main.luau\n<<<<<<<\nreturn previous or { ticked = 0, note = \"mine\" }\n\
+               =======\nreturn { ticked = 0, note = \"mine\" }\n>>>>>>>\n";
+    said(&app, old);
+    let now = json!({ "#shown": { "ticked": 0, "note": "written since" } });
+    let done = app.ask(
+        "mend_try",
+        json!({ "mend_try": case, "by": "q", "state": now }),
+    );
+    assert!(done["error"].as_str().unwrap().contains("note"), "{done}");
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+}
+
+/// Its own `init` starts over, which would lose it as the repair loads.
+#[test]
+fn a_window_that_starts_over_is_not_repaired_until_it_does_not() {
+    let app = App::new();
+    let typo = r#"return mod {
+  init = function(previous) return { note = "" } end,
+  view = function(state) return ui.text(string.uper(state.note)) end,
+}
+"#;
+    app.file("window-1/main.luau", typo);
+    app.turn(&["Make a note"], 1);
+    let kept = json!({ "#shown": { "note": "typed" } });
+    let case = look(&app, &kept)["case"].clone();
+    let upper = "EDIT main.luau\n<<<<<<<\nstring.uper\n=======\nstring.upper\n>>>>>>>\n";
+    let done = attempt(&app, &case, upper);
+    assert!(done["ask"].as_str().unwrap().contains("`note`"), "{done}");
+    let keeps = format!(
+        "{upper}EDIT main.luau\n<<<<<<<\nreturn {{ note = \"\" }}\n=======\n\
+         return previous or {{ note = \"\" }}\n>>>>>>>\n"
+    );
+    assert_eq!(attempt(&app, &case, &keeps)["ok"], true);
 }
 
 #[test]

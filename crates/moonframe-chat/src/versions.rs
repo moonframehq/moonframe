@@ -737,7 +737,7 @@ fn go_back(
 ) -> Result<Value, String> {
     let answer = change(shared, job, now, |job, window, _| {
         let files = job.files_of(version)?;
-        let state = job.state_of(version);
+        let state = mends::state_after(shared, (job, window), now, (version, &files));
         let kept = window
             .list
             .iter()

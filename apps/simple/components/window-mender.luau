@@ -37,7 +37,9 @@ type Run = {
 	quiet: string?,
 	-- That chat was listed: gone from the list, it ended.
 	listed: boolean?,
+	-- The window: its mod and the copy of it that broke.
 	mod: string,
+	copy: string,
 	-- In the ids of what it sends, another for each answer tried: a late reply
 	-- to a run or a chat that ended is no reply to this one.
 	step: number,
@@ -223,7 +225,7 @@ return component {
 			state.n += 1
 			-- The provider remembers for good; this is so none is asked of twice.
 			state.seen[signature(part)] = true
-			local started: any = { chat = msg.chat, mod = part.mod, step = state.n }
+			local started: any = { chat = msg.chat, mod = part.mod, copy = part.copy, step = state.n }
 			state.failed = nil
 			state.run = started
 			return state, { { to = "app:window-state", msg = { mod = part.mod, id = part.copy, reply = { looked = part } } } }
@@ -247,9 +249,16 @@ return component {
 			end
 			state.n += 1
 			run.step = state.n
+			run.tried = true
+			-- With what the user did in the window meanwhile.
+			return state, { { to = "app:window-state", msg = { mod = run.mod, id = run.copy, reply = { trying = run.step } } } }
+		elseif msg.trying then
+			if msg.trying ~= run.step or not run.quiet then
+				return nil, nil
+			end
 			-- The provider has read it by the time it closes the chat.
-			local try, close = provider { mend_try = run.case, by = run.quiet, id = `mend-try-{run.step}` }, provider { close = run.quiet }
-			run.quiet, run.tried = nil, true
+			local try, close = provider { mend_try = run.case, by = run.quiet, state = msg.state, id = `mend-try-{run.step}` }, provider { close = run.quiet }
+			run.quiet = nil
 			return state, { try, close }
 		elseif type(msg.reply) == "string" then
 			local reply, step = string.match(msg.reply, "^(mend%-%a+)%-(%d+)$")
@@ -266,7 +275,7 @@ return component {
 		if not run then
 			local found = next_one(props, state.seen)
 			tell = found and { mend = found.part, chat = found.chat }
-		elseif run.quiet then
+		elseif run.quiet and not run.tried then
 			local text = quiet.answer(props.service, run.quiet)
 			local listed = chat_of(props.service, run.quiet) ~= nil
 			if text ~= nil then
