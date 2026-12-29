@@ -9,6 +9,40 @@ use {
 const MAX_WINDOW_PANES: usize = 12;
 
 impl Workspace {
+    /// The menus the shell adds to the menu bar.
+    pub fn menus(&self) -> &[crate::AppMenu] {
+        self.shell.module.as_ref().map_or(&[], Module::menus)
+    }
+
+    /// Whether a shell menu item's check mark changed since the last call,
+    /// so the bar is built again.
+    pub fn take_menus_changed(&mut self) -> bool {
+        self.shell
+            .module
+            .as_mut()
+            .is_some_and(Module::take_menus_changed)
+    }
+
+    /// What the About panel shows, as the shell says.
+    pub fn about(&self) -> crate::About {
+        self.shell
+            .module
+            .as_ref()
+            .and_then(Module::about)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// What the shell asks of the window; the system title bar when it
+    /// says nothing or fails to load.
+    pub fn chrome(&self) -> Chrome {
+        self.shell
+            .module
+            .as_ref()
+            .and_then(Module::window)
+            .unwrap_or_default()
+    }
+
     /// Shares the main window's state with the views as `app.window`, and
     /// lets what they mount for it (a narrow layout's drawer) start in step.
     /// Each change is told to the modules that subscribe to `app/window`
