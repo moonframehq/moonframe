@@ -401,6 +401,7 @@ words = ["dep:moonframe-speech"]
 [dependencies]
 anstream.workspace = true
 anstyle.workspace  = true
+base64.workspace   = true
 # Enable export on the same GPUI version as gpui-kit, without its test harness.
 futures.workspace             = true
 gpui-capture                  = { features = ["test-support"], optional = true, workspace = true }
@@ -517,10 +518,8 @@ objc2-user-notifications.workspace = true
 objc2-application-services.workspace = true
 objc2-core-foundation.workspace      = true
 objc2-core-graphics.workspace        = true
-# Its helper: the clipboard handed to the app before a copy, and which
-# program started it.
-base64.workspace = true
-libc.workspace   = true
+# Its helper: which program started it.
+libc.workspace = true
 # `ui.agent_map`'s film, as an .mp4 the system encodes (src/movie.rs).
 objc2-av-foundation = { features = ["AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "block2", "objc2-core-media", "objc2-core-video"], optional = true, workspace = true }
 objc2-core-media    = { features = ["CMTime"], optional = true, workspace = true }

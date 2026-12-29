@@ -229,7 +229,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   window), and as it comes up, with `phase` (`down` `move` `up`), `x`, `y`
   (fractions of the box as it was at the press), `dx`, `dy` (pixels since
   the press), `width`, `height`, `button`, `clicks` and the keys held
-  (`shift` `alt` `ctrl` `cmd` `secondary`) added. `hover = true` also
+  (`shift` `alt` `ctrl` `cmd` `secondary`) added. With
+  `pointer = { cancel_on_loss = true, ... }`, losing the press (for example,
+  when the window loses focus) sends `up` with `cancelled = true`. Discard
+  the operation on that message. `hover = true` also
   sends `hover` moves and `leave`. `range = { min, max, step, value, speed,
   axis }` adds the `value` a drag sets: where the pointer is between `min`
   and `max` (a slider), or `value` plus pixels times `speed` (a number

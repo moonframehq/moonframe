@@ -8,9 +8,13 @@
 
 use {
     super::{Chosen, MAX_QUESTION, WAIT, Which, Windows, asker, confirmed, unasked},
-    crate::presence,
+    crate::{page_pictures, presence},
+    base64::{Engine as _, engine::general_purpose::STANDARD as BASE64},
     moonframe_core::{AgentTool, AgentTools, ToolAnswer},
-    moonframe_providers::mcp::{socket, stdio::Server},
+    moonframe_providers::mcp::{
+        socket,
+        stdio::{Server, Told},
+    },
     serde::Deserialize,
     serde_json::{Map, Value, json},
     std::{
@@ -37,7 +41,7 @@ static WINDOWS: OnceLock<Mutex<Windows>> = OnceLock::new();
 /// A call a mod has not answered yet.
 struct Call {
     of: String,
-    tell: mpsc::Sender<Result<String, String>>,
+    tell: mpsc::Sender<ToolAnswer>,
 }
 
 static CALLS: Mutex<BTreeMap<String, Call>> = Mutex::new(BTreeMap::new());
@@ -113,9 +117,8 @@ pub(super) fn answer(
     Some(asker(line, key).and_then(|who| {
         let asked = serde_json::from_value(line_).map_err(|error| error.to_string())?;
         match asked {
-            Asked::Call { name, tool, args } => {
-                call(windows, &who, (name, tool), &args).map(|text| json!({ "text": text }))
-            },
+            Asked::Call { name, tool, args } => call(windows, &who, (name, tool), &args)
+                .map(|told| json!({ "text": told.text, "png": told.png })),
             Asked::Tools { name } => {
                 let find =
                     move |tools: Vec<AgentTools>| tools.into_iter().find(|one| one.name == name);
@@ -160,7 +163,7 @@ fn call(
     who: &str,
     (name, tool): (String, String),
     args: &Value,
-) -> Result<String, String> {
+) -> Result<Told, String> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     presence::may_act(who)?;
     let given = moonframe_providers::from_json(args).map_err(|error| error.to_string())?;
@@ -187,9 +190,14 @@ fn call(
     })?;
     let told = told
         .recv_timeout(ANSWERS)
-        .unwrap_or_else(|_| Err(format!("`{name}` did not answer in time")));
+        .map_err(|_| format!("`{name}` did not answer in time"));
     drop(waiting);
-    told
+    let ToolAnswer { told, picture, .. } = told?;
+    // On the thread that waited, which is this call's own.
+    let png = (picture.map(|path| page_pictures::read(&crate::paths::images(), &name, &path)))
+        .transpose()?
+        .map(|png| BASE64.encode(png));
+    Ok(Told { text: told?, png })
 }
 
 /// Forgets a call, answered or not, as its agent stops waiting.
@@ -230,7 +238,7 @@ pub(crate) fn answered(from: &str, answer: ToolAnswer) {
         tracing::debug!("{from}: nobody waits for its answer to {}", answer.call);
         return;
     };
-    let _ = call.tell.send(answer.told);
+    let _ = call.tell.send(answer);
 }
 
 /// Notes the tools mods give now: none taken by a chat that was offered
@@ -320,9 +328,11 @@ pub(crate) fn serve(
     };
     server.serve(input, output, |tool, args| {
         let told = ask(json!({ "plugin": "call", "tool": tool, "args": args }))?;
-        let text = told["text"].as_str();
-        text.map(str::to_owned)
-            .ok_or_else(|| "the app gave no answer".to_owned())
+        let text = |key: &str| told[key].as_str().map(str::to_owned);
+        Ok(Told {
+            text: text("text").ok_or("the app gave no answer")?,
+            png: text("png"),
+        })
     })
 }
 
@@ -371,11 +381,13 @@ mod tests {
             answered(from, ToolAnswer {
                 call: id.clone(),
                 told: Ok(text.to_owned()),
+                picture: None,
             });
         };
         say("other", "Coffee.");
         say("brain", "Tea.");
-        assert_eq!(told.try_iter().collect::<Vec<_>>(), [Ok("Tea.".to_owned())]);
+        let heard: Vec<_> = told.try_iter().map(|answer| answer.told).collect();
+        assert_eq!(heard, [Ok("Tea.".to_owned())]);
         drop(waiting);
         say("brain", "Late.");
         assert!(told.try_recv().is_err());
