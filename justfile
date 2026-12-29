@@ -122,6 +122,11 @@ test-media:
 notes-lockbench:
     cargo test --locked --release -p moonframe-notes --all-features --lib two_apps_bench -- --ignored --nocapture
 
+# What a disk map costs while its folder is measured again: telling it, and
+# drawing it. DISKBENCH_ROOT for a folder of yours, which is only read.
+diskbench:
+    cargo test --locked --release -p moonframe-diskmap diskbench -- --ignored --nocapture
+
 # Measure native listings, previews and real Cabinet Luau selections (100 to 100k files).
 finderbench:
     cargo test --locked --release -p moonframe-fs finderbench -- --ignored --nocapture
@@ -331,9 +336,11 @@ commonplace-plugin-check:
 test-t3:
     python3 -I scripts/test_t3_provider.py
 
-# The machines process provider, against a fake sheprd.
+# The plugins' process providers: machines against a fake sheprd, footprint
+# against a fake ps and the real one.
 test-machines:
     python3 -I scripts/test_machines_provider.py
+    python3 -I scripts/test_footprint_provider.py
 
 # Type-check the app's Luau against types/moonframe.d.luau in strict mode;
 # an app with its own typed providers, against those types too.

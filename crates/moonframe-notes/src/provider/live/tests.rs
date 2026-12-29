@@ -508,7 +508,9 @@ fn a_persons_block_changed_by_another_waits_for_run() {
     // Taken in, as made elsewhere: every line left is the person's, but
     // the block is not one they wrote.
     let vault = provider.vault.as_ref().unwrap();
-    vault.absorb_external().unwrap().unwrap();
+    // Nothing is left to take in where the ticks above took so long that the
+    // provider did it.
+    vault.absorb_external().unwrap();
     let history = vault.history().unwrap();
     let head = history.head_oid().unwrap().unwrap();
     assert_eq!(

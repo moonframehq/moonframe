@@ -21,19 +21,22 @@ DESKTOP = (MAC, LINUX, "ubuntu-24.04-arm", "windows-2025")
 class Product(NamedTuple):
     main: str  # the crate with the app's executable
     runners: tuple[str, ...]
+    released: bool = True  # False: checked, but never packaged or published
 
 
 # The same registry drives local commands, CI and release packaging.
 PRODUCTS = {
     # keep-sorted start
     "moonbase": Product("moonbase-app", DESKTOP),
+    "mooncast": Product("mooncast", DESKTOP, released=False),
     "moonmail": Product("moonmail-app", DESKTOP),
     "moonmap": Product("moonmap-app", DESKTOP),
     "moonmux": Product("moonmux", DESKTOP),
     "msgvault": Product("msgvault-moonframe", DESKTOP),
     # keep-sorted end
 }
-TYPED = {"moonbase", "moonmux"}
+RELEASED = {app for app, product in PRODUCTS.items() if product.released}
+TYPED = {"moonbase", "mooncast", "moonmux"}
 # Framework crates whose behaviour their products' own tests pin, so a change
 # to one runs those products' full checks rather than a smoke launch
 # (Moonmail's reader and fidelity tests cover the HTML engine and its view).
@@ -210,7 +213,7 @@ def plan(files=None, *, nightly=False, release=False):
     apps, packaging, provider_dirs = {}, set(), set()
 
     def package(names, platforms=PACKAGE):
-        for app in names:
+        for app in RELEASED.intersection(names):
             for runner in PRODUCTS[app].runners:
                 family = "macos" if runner == MAC else "windows" if runner.startswith("windows") else "linux"
                 if family in platforms:
@@ -331,8 +334,8 @@ def plan(files=None, *, nightly=False, release=False):
             flags.add("rune")
         elif path in {"scripts/test_t3_provider.py", "app/providers/t3/t3.py"}:
             flags.update(["lint", "t3"])
-        elif path == "scripts/test_machines_provider.py":
-            # The machines provider's test runs with the types step.
+        elif path in {"scripts/test_footprint_provider.py", "scripts/test_machines_provider.py"}:
+            # The plugins' process providers' tests run with the types step.
             flags.update(["lint", "types"])
         elif path.startswith(("scripts/setup-luau-lsp", "scripts/luau-types")):
             flags.update(["lint", "types"])
@@ -476,8 +479,8 @@ def plan(files=None, *, nightly=False, release=False):
                 flags.add("pi")
         elif top == "examples" or top == "assets":
             flags.update(["lint", "build", "rune", "providers", "site"])
-            if path.startswith("examples/plugins/machines/providers/"):
-                flags.add("types")  # runs its test against a fake sheprd
+            if path.startswith(("examples/plugins/machines/providers/", "examples/plugins/memory-usage/providers/")):
+                flags.add("types")  # runs its test, against a fake sheprd or ps
             if top == "assets":
                 select(PRODUCTS, "ui")
         elif path == "deny.toml":

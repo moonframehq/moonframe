@@ -8,7 +8,7 @@ import tempfile
 import textwrap
 import unittest
 
-from plan import PRODUCTS, ROOT, plan
+from plan import RELEASED, ROOT, plan
 
 
 @unittest.skipUnless(sys.platform in ("darwin", "linux") and shutil.which("rustc"), "needs rustc")
@@ -48,7 +48,7 @@ class Symbols(unittest.TestCase):
             self.assertTrue(plan([f"scripts/release/{name}"])["planner"], name)
         packaged = plan(["scripts/release/split-symbols.sh"])
         self.assertEqual(packaged["package"], ["linux", "macos", "windows"])
-        self.assertEqual({row["app"] for row in packaged["products"]}, set(PRODUCTS))
+        self.assertEqual({row["app"] for row in packaged["products"]}, RELEASED)
 
 
 if __name__ == "__main__":

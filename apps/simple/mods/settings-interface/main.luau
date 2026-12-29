@@ -1,0 +1,72 @@
+-- Settings, Interface: which navigation shows on the left. The `chat` provider
+-- keeps it, for every window of the app, and takes it from this page
+-- (`keepers`), so it is `guarded`. An agent asks for one with the shell's
+-- `set_navigation`, which asks the user.
+
+local choice_cards = use "choice-cards"
+local simple_navigation = use "simple-navigation"
+
+local function bars(...: number): Element
+	local column: { [any]: any } = { class = "interface-bars" }
+	for _, width in { ... } do
+		table.insert(column, ui.row { class = "interface-bar", width = width, height = 4, shrink = false })
+	end
+	return ui.column(column)
+end
+
+-- The app's window, small, with `side` on its left.
+local function preview(side: Element?): Element
+	return ui.row { class = "interface-preview", height = 76, gap = "none", align = "stretch", side or ui.row { width = 0 }, ui.row { class = "interface-chat", grow = true } }
+end
+
+type State = { problem: string? }
+
+return mod<<State>> {
+	title = "Interface",
+	region = "settings",
+	order = 1,
+	guarded = true,
+	tab = { title = "Interface", icon = "panel-left" },
+	styles = {
+		[".settings-body"] = { padding = { 20, 24 } },
+		[".interface-preview"] = { background = "secondary", border = "all", border_color = "border", radius = 6, clip = true },
+		[".interface-chat"] = { background = "background" },
+		[".interface-bars"] = { padding = 7, gap = 6 },
+		[".interface-bar"] = { background = "muted-foreground/50", radius = 2 },
+	},
+
+	init = function()
+		return { problem = nil }
+	end,
+
+	update = function(state, msg)
+		if type(msg) ~= "table" then
+			return state, nil
+		elseif msg.navigation then
+			state.problem = nil
+			return state, { { to = "provider:chat", msg = { interface = { navigation = msg.navigation }, id = "interface" } } }
+		elseif msg.reply == "interface" and not msg.ok then
+			state.problem = msg.error or "The setting could not be changed."
+		end
+		return state, nil
+	end,
+
+	view = function(state, app)
+		local navigation: any = simple_navigation { app = app }
+		local options: { any } = {}
+		for _, style in navigation.styles do
+			local side = if style.id == "none" then nil elseif style.id == "icons" then bars(8, 8, 8, 8) else bars(44, 36, 50, 28, 46)
+			table.insert(options, { id = style.id, title = style.title, description = style.about, preview = preview(side), disabled = app.chat == nil })
+		end
+		return ui.column {
+			class = "settings-body",
+			grow = true,
+			scroll = true,
+			gap = "normal",
+			ui.text { "Navigation", weight = "semibold" },
+			ui.text { "What shows on the left of the window. A chat may bring its own while it shows; the button at the top left goes back to yours. Plugins add more.", size = "small", tone = "muted", wrap = true },
+			choice_cards { options = options, selected = navigation.usual, event = "navigation", width = 190 },
+			state.problem and ui.text { state.problem, size = "small", tone = "warning", wrap = true },
+		}
+	end,
+}

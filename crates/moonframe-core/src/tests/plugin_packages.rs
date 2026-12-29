@@ -197,6 +197,86 @@ fn caffeine_holds_until_told_until_chats_finish_or_for_a_time() {
     assert_eq!(holds(&mut ws), [Some(true)]);
 }
 
+#[test]
+fn memory_usage_shows_the_total_and_what_it_is_made_of() {
+    let (_user, mut ws) = simple("memory-usage");
+    let looks = |ws: &mut Workspace| sent(ws, "footprint");
+    assert_eq!(
+        words(&ws, "memory-usage"),
+        "",
+        "nothing before the first look"
+    );
+    let shell =
+        json!({ "topic": "simple/chats", "value": { "titles": { "a": "Trip to Lisbon" } } });
+    tell(&mut ws, SHELL, "memory-usage", shell);
+    let chat =
+        |id: &str, cwd: &str| json!({ "id": id, "owner": "shell", "cwd": cwd, "status": "live" });
+    host(
+        &mut ws,
+        "chat",
+        json!({ "available": true, "chats": [chat("a", "/w/1"), chat("b", "/w/2"), chat("i", "/simple/ideas")] }),
+    );
+    let of = |cwd: &str, memory: u32| json!({ "cwd": cwd, "memory": memory, "processes": 3 });
+    host(
+        &mut ws,
+        "footprint",
+        json!({
+            "available": true, "total": 1536, "app": 300, "helpers": 36, "helper_count": 2,
+            "chats": [of("/w/1", 200), of("/w/2", 900), of("/w/3", 60), of("/simple/ideas", 40)],
+        }),
+    );
+    assert_eq!(words(&ws, "memory-usage"), "1.5 GB");
+
+    // Open, it looks often and names each chat, the largest first.
+    looks(&mut ws);
+    tell(&mut ws, "memory-usage", "memory-usage", json!("toggle"));
+    assert_eq!(looks(&mut ws), [data(json!("watch"))]);
+    assert_eq!(
+        words(&ws, "memory-usage"),
+        "1.5 GB | Memory | 1.5 GB | Simple | 300 MB | Helpers | 36 MB | Chats \
+         | Untitled chat | 900 MB | Trip to Lisbon | 200 MB | Ready for a new chat | 60 MB \
+         | Finding ideas for Home | 40 MB"
+    );
+    // Another window said "rest": this one, still open, asks again.
+    let resting = json!({
+        "available": true, "watching": false, "total": 300, "app": 300, "helpers": 0,
+        "helper_count": 0, "chats": [],
+    });
+    host(&mut ws, "footprint", resting.clone());
+    assert_eq!(looks(&mut ws), [data(json!("watch"))]);
+
+    // Two in one project: neither takes the other's name.
+    host(
+        &mut ws,
+        "chat",
+        json!({ "available": true, "chats": [chat("a", "/code/site"), chat("b", "/code/site")] }),
+    );
+    host(
+        &mut ws,
+        "footprint",
+        json!({
+            "available": true, "total": 600, "app": 300, "helpers": 0, "helper_count": 0,
+            "chats": [of("/code/site", 200), of("/code/site", 100)],
+        }),
+    );
+    assert_eq!(
+        words(&ws, "memory-usage"),
+        "600 MB | Memory | 600 MB | Simple | 300 MB | Chats \
+         | A chat in site | 200 MB | A chat in site | 100 MB"
+    );
+    tell(&mut ws, "memory-usage", "memory-usage", json!("close"));
+    assert_eq!(looks(&mut ws), [data(json!("rest"))]);
+    host(&mut ws, "footprint", resting);
+    assert_eq!(looks(&mut ws), [], "closed, it asks for nothing");
+
+    host(
+        &mut ws,
+        "footprint",
+        json!({ "available": false, "reason": "no ps", "chats": [] }),
+    );
+    assert_eq!(words(&ws, "memory-usage"), "");
+}
+
 fn pull(number: u32, author: &str, reviewers: &[&str]) -> Value {
     json!({
         "number": number, "title": format!("Change {number}"), "state": "open", "draft": false,

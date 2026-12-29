@@ -2,12 +2,15 @@
 //! the middle of a save.
 #![allow(clippy::unwrap_used)]
 
+mod private_dir;
+
 use {
     moonframe_desktop::{
         ConflictChoice, Document, DocumentState, DocumentStore, Documents, Draft, DraftStore,
         Error, FileDocuments, FileDrafts, HostId, Kind, MAX_DOCUMENT_BYTES, ObjectId, ObjectRef,
         ProviderId, Revision, Stored,
     },
+    private_dir::private_dir,
     std::{
         fs,
         io::Write,
@@ -36,7 +39,7 @@ fn documents(store: Arc<dyn DocumentStore>, drafts: Option<Arc<dyn DraftStore>>)
 
 impl Desk {
     fn new() -> Self {
-        Self::at(tempfile::tempdir().unwrap())
+        Self::at(private_dir())
     }
 
     fn at(dir: tempfile::TempDir) -> Self {

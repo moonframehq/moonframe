@@ -123,6 +123,17 @@ pub fn serve(
     name: &str,
     answer: impl Fn(&str) -> String + Send + Sync + 'static,
 ) -> Result<Listening, String> {
+    serve_streams(path, name, move |stream, stop| tell(stream, stop, &answer))
+}
+
+/// As [`serve`], for what is not lines: `talk` has each connection to itself,
+/// on a thread of its own, and leaves it once the flag it is given is set.
+#[cfg(unix)]
+pub fn serve_streams(
+    path: &Path,
+    name: &str,
+    talk: impl Fn(UnixStream, &AtomicBool) + Send + Sync + 'static,
+) -> Result<Listening, String> {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let failed = |error: std::io::Error| format!("cannot listen for agents: {error}");
     if let Some(folder) = path.parent()
@@ -149,7 +160,7 @@ pub fn serve(
         stop: Arc::clone(&stop),
     };
     std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o600)).map_err(failed)?;
-    let (answer, asked_name) = (Arc::new(answer), name.to_owned());
+    let (talk, asked_name) = (Arc::new(talk), name.to_owned());
     std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
@@ -160,10 +171,10 @@ pub fn serve(
                 let Ok(stream) = stream else {
                     continue;
                 };
-                let (answer, stop) = (Arc::clone(&answer), Arc::clone(&stop));
+                let (talk, stop) = (Arc::clone(&talk), Arc::clone(&stop));
                 let answering = std::thread::Builder::new()
                     .name(asked_name.clone())
-                    .spawn(move || tell(stream, &stop, &*answer));
+                    .spawn(move || talk(stream, &stop));
                 if let Err(error) = answering {
                     tracing::warn!("cannot answer an agent: {error}");
                 }
@@ -185,7 +196,7 @@ pub fn serve(
 
 /// Reads the line asked on `stream`, and tells it what `answer` says.
 #[cfg(unix)]
-fn tell(mut stream: UnixStream, stop: &AtomicBool, answer: &dyn Fn(&str) -> String) {
+pub fn tell(mut stream: UnixStream, stop: &AtomicBool, answer: &dyn Fn(&str) -> String) {
     let mut asked = String::new();
     let heard = stream
         .set_read_timeout(Some(ARRIVES))

@@ -31,7 +31,8 @@ pub struct PullRequestView {
     /// `"created" "pushed" "edited" "commented" "reviewed" "ready" "merged"
     /// "closed" "reopened" "other"`, each once, first seen first.
     pub actions: Vec<&'static str>,
-    /// The latest of them, for a badge: `Merged`, `Pushed`.
+    /// How it stands, for a badge: the latest of them, but one merged,
+    /// closed or reopened stays so whatever is done on it after.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<&'static str>,
 }
@@ -70,9 +71,20 @@ pub(crate) fn pull_requests(transcript: &Transcript) -> Vec<PullRequestView> {
                 .iter()
                 .map(|action| action_name(*action))
                 .collect(),
-            state: pull.actions.last().map(|action| action_label(*action)),
+            state: standing(&pull.actions).map(action_label),
         })
         .collect()
+}
+
+/// The one of `actions` that says how a pull request stands.
+fn standing(actions: &[PullRequestAction]) -> Option<PullRequestAction> {
+    use PullRequestAction::{Closed, Merged, Reopened};
+    if actions.contains(&Merged) {
+        return Some(Merged);
+    }
+    // They are in the order first done, so the later of these holds.
+    let ends = actions.iter().rfind(|act| matches!(act, Closed | Reopened));
+    ends.or(actions.last()).copied()
 }
 
 /// The row key of the notice a continued session's earlier conversation
@@ -115,5 +127,26 @@ fn action_label(action: PullRequestAction) -> &'static str {
         PullRequestAction::Reopened => "Reopened",
         PullRequestAction::Viewed => "Viewed",
         PullRequestAction::Other => "Updated",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PullRequestAction as Action, *};
+
+    #[test]
+    fn a_pull_request_merged_closed_or_reopened_stays_so_after_a_comment() {
+        for (actions, stands) in [
+            (&[][..], None),
+            (&[Action::Created, Action::Pushed], Some(Action::Pushed)),
+            (&[Action::Merged, Action::Commented], Some(Action::Merged)),
+            (&[Action::Closed, Action::Commented], Some(Action::Closed)),
+            (&[Action::Closed, Action::Reopened], Some(Action::Reopened)),
+            (&[Action::Reopened, Action::Pushed], Some(Action::Reopened)),
+            (&[Action::Reopened, Action::Closed], Some(Action::Closed)),
+            (&[Action::Reopened, Action::Merged], Some(Action::Merged)),
+        ] {
+            assert_eq!(standing(actions), stands, "{actions:?}");
+        }
     }
 }

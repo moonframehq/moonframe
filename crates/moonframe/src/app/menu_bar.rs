@@ -108,7 +108,7 @@ impl MoonframeApp {
             Hotkey::Release { keys, chord } => hotkeys::release(from, &keys, &chord),
         };
         match done {
-            Ok(()) => share_hotkeys(cx),
+            Ok(()) => cx.defer(share_hotkeys),
             Err(problem) => self
                 .workspace
                 .refuse(from, Error::new(format!("`app:hotkey`: {problem}"))),
@@ -154,7 +154,7 @@ impl MoonframeApp {
             }
         }
         if hotkeys::forget(|owner, keys| sweep.takes_hotkey(owner, keys)) {
-            share_hotkeys(cx);
+            cx.defer(share_hotkeys);
         }
         corners::forget(|owner| sweep.takes_corner(owner));
     }
@@ -240,10 +240,9 @@ impl Sweep<'_> {
     }
 }
 
-/// Shares `app.hotkeys` with every main window, once this update is over.
-fn share_hotkeys(cx: &mut Context<MoonframeApp>) {
-    let data = hotkeys::data();
-    cx.defer(move |cx| hub::share_everywhere("hotkeys", data, cx));
+/// Shares `app.hotkeys` with every main window. Outside any update of theirs.
+pub(crate) fn share_hotkeys(cx: &mut App) {
+    hub::share_everywhere("hotkeys", hotkeys::data(), cx);
 }
 
 /// The lines of a menu the mod `owner` asked for: a line without `to`
@@ -283,6 +282,7 @@ pub(super) fn listen(cx: &mut App) {
         })
         .detach();
     }
+    hotkeys::serve(cx);
     if let Some(mut presses) = hotkeys::listen() {
         cx.spawn(async move |cx| {
             while let Some(press) = presses.next().await {

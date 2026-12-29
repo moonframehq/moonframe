@@ -753,6 +753,34 @@ fn a_chat_asleep_is_still_so_when_opened_again() {
     );
 }
 
+/// It is the real one from before its agent ran, wherever the link it was
+/// started through leads since.
+#[cfg(unix)]
+#[test]
+fn a_chat_opened_again_is_in_the_folder_it_started_in() {
+    use std::{fs, os::unix::fs::symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (work, other, link) = (root.join("work"), root.join("other"), root.join("link"));
+    fs::create_dir(&work).unwrap();
+    fs::create_dir(&other).unwrap();
+    symlink(&work, &link).unwrap();
+    let mut app = App::open(dir.path(), SETTINGS);
+    let started = app.ask(json!({ "start": "claude", "cwd": link }));
+    let id = started["chat"].as_str().unwrap().to_owned();
+    app.turn(&id, "Ask", "Answer");
+    app.end(&id);
+    app.rows("recent");
+    fs::remove_file(&link).unwrap();
+    symlink(&other, &link).unwrap();
+    lock(&app.chats.state).chats = Vec::<Chat>::new();
+    app.ask(json!({ "open_past": id }));
+    let mut state = lock(&app.chats.state);
+    let chat = state.chat_mut(&id).unwrap();
+    assert_eq!(Path::new(&chat.cwd), link);
+    assert_eq!(chat.folder, Some(work));
+}
+
 /// Told that a turn ended and then that nothing runs, both keep the same.
 #[test]
 fn a_turn_told_twice_is_kept_once() {
