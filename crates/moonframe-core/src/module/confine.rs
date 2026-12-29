@@ -21,6 +21,7 @@ impl Definition {
             component: self.component,
             styles: self.styles,
             guarded: self.guarded,
+            saved: self.saved,
             meta: Meta {
                 title: self.meta.title,
                 received_props: self.meta.tab.and_then(|tab| match tab.props {

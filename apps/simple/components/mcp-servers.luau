@@ -18,7 +18,8 @@ type Props = {
 	mcp: any?,
 	-- The number of the chat's window, once it started.
 	window: number?,
-	-- It runs on another computer, whose own Sheprd has its servers.
+	-- It runs on another computer, whose own Sheprd has its servers, or in a
+	-- worktree: picks are kept by a window's folder, and it has none.
 	elsewhere: boolean?,
 	-- The chat's start is on its way with what was picked, so a switch would
 	-- come too late for it and too early for the chat.
@@ -118,7 +119,7 @@ return component {
 	props = {
 		["mcp"] = "stands in for `app.mcp`, for a preview",
 		["window"] = "the number of the chat's window, once started",
-		["elsewhere"] = "the chat runs on another computer: no plug",
+		["elsewhere"] = "the chat runs on another computer or in a worktree: no plug",
 		["starting"] = "the chat is asked for and not there yet: no switch works",
 		["asked"] = "the panel is open though the user did not press the plug",
 	},

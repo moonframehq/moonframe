@@ -31,7 +31,7 @@ impl Run {
                 .iter()
                 .map(|(id, name, kind)| json!({ "id": id, "name": name, "kind": kind }))
                 .collect();
-            json!({ "id": question.rpc, "title": question.title, "options": options })
+            json!({ "id": question.rpc, "title": question.title, "input": question.input, "options": options })
         });
         json!({
             "id": self.id,
@@ -87,6 +87,7 @@ impl Run {
                 allow: Allow::Ask,
                 expected_model: None,
                 cwd: text("cwd").map(PathBuf::from).unwrap_or_default(),
+                meta: None,
                 installed: None,
                 scope: Scope::default(),
                 now: value.get("started").and_then(Value::as_u64).unwrap_or(0),

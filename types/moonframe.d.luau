@@ -421,6 +421,19 @@ export type StackProps = {
 	-- A `ui.list` row with one eases to its new place when the rows change
 	-- order.
 	key: string?,
+	-- Names it in all the mod draws (as `key`, but not only among siblings):
+	-- drawn in another container, or at another position among its siblings,
+	-- it travels there from where it was as its `transition` says (duration,
+	-- curve and `delay`) instead of jumping, over what is between. A card
+	-- that changes columns, an avatar that goes from a list to a card. Lifted
+	-- by a `carry`, it follows the pointer itself and flies from there. A
+	-- size that changes around it moves it at once. The GPUI window only;
+	-- Rune draws it in its new place.
+	fly: string?,
+	-- With `fly`: sent (to `to`, else this mod) once it has had the time to
+	-- arrive in each new place, its first included, seen to move or not, so
+	-- one move can start the next. GPUI only.
+	landed: Data,
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
 	-- and no text field has it, ahead of the mod's own `keys`. A letter or
 	-- symbol (`j`, `/`) too, while no terminal has it either.
@@ -467,7 +480,8 @@ export type StackProps = {
 	-- Dragging it carries this data to a row or column with `accept`: a
 	-- card to another column, a row to another place in its list. A box of
 	-- its size (the `carry` rule) follows the pointer while it dims, or a
-	-- compact chip when `carry_label` is given. Not with `pointer` or `drag`.
+	-- compact chip when `carry_label` is given; with `fly` on it or around
+	-- it, the thing itself does. Not with `pointer` or `drag`.
 	carry: Data,
 	-- Only lift `carry` while this modifier key is held ("cmd", "secondary",
 	-- "alt", "ctrl" or "shift"): lets a whole pane (holding a terminal,
@@ -4515,7 +4529,8 @@ export type AcpRun = {
 	plan: { { content: string, status: string } },
 	-- A permission question waiting on the user; answer with
 	-- `{ answer = id, option = option.id }` (or `option = false`).
-	question: { title: string, options: { { id: string, name: string, kind: string } } }?,
+	-- `input` is what the tool will be given, as JSON, when the agent says.
+	question: { title: string, input: string?, options: { { id: string, name: string, kind: string } } }?,
 	-- It left the app's folders different; undo it with `{ undo = id }`.
 	changed: boolean,
 	-- The app was taken back to before it: by the user, or because the
@@ -4788,8 +4803,9 @@ export type App = {
 	crash: CrashReport?,
 	-- How each system-wide shortcut mods claimed (`app:hotkey`) stands, by
 	-- its keys; nil until a mod first claims one. "taken" when another app
-	-- holds them for itself alone.
-	hotkeys: { [string]: "claimed" | "taken" | "unsupported" }?,
+	-- holds them for itself alone, "unsupported" on a Wayland desktop,
+	-- "asked" for the moment Windows or X11 takes to answer.
+	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
 	mods: { string },
@@ -5142,6 +5158,19 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:show", msg = ... }` shows: where a mod of an installed
+-- package is, `mod` or the sender, by its `region`, with a note that says
+-- `text` (one line, up to 160 characters). Only in the `update` set off by the
+-- topic `app/turned-on`, which a package's mods hear as the user turns it on,
+-- or by the user's own click in the mod, or Enter in its field. The app's
+-- shell hears `{ mod, region, title, text?, turned_on, by }` on `app/show` and
+-- goes there. `reply` comes back as `SuggestMsg`'s.
+export type ShowMsg = {
+	text: string?,
+	mod: string?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`.
@@ -5293,7 +5322,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -6004,6 +6033,10 @@ export type Mod<State> = {
 	-- `"package"` lets the mods of its own package (or app folder) message
 	-- it too: for one made of several.
 	guarded: (boolean | "package")?,
+	-- `false` writes nothing of it to the disk: neither its state nor the
+	-- topics it publishes. For what must not outlive the app, or starts
+	-- anew each time. Components it draws with an `id` still save theirs.
+	saved: boolean?,
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
@@ -7876,6 +7909,7 @@ type UseKanbanColumnProps = {
 	read accept: any,
 	read over: boolean?,
 	read marker: number?,
+	read fly: { string }?,
 	read [number]: any,
 }
 type UseKbdProps = {
@@ -10360,6 +10394,43 @@ end
 -- same but is too complex for the solver at every call.
 declare function use<K>(name: K & ("" | string)): (props: UseOf<K>) -> Element
 -- generated: component props end
+
+-- What each test in a plugin's `tests/*.luau` is given (docs/plugins.md): the
+-- file returns a table of `function(test: PluginTest)`, by what they check.
+export type PluginTest = {
+	-- An app as it first opens, with the plugin in it: `"moonframe"`, the
+	-- starter, or another by its name, such as `"simple"`. Nothing it had
+	-- before is there, and no provider runs.
+	open: (app: string) -> PluginTestApp,
+	-- A JSON file in the plugin's folder, such as a provider's published.json.
+	json: (path: string) -> any,
+	-- Fail unless both are the same, tables by what they hold.
+	equal: (got: any, want: any) -> (),
+	-- Fail unless `text` has `part` in it, as written; `lacks` if it has.
+	has: (text: string, part: string) -> (),
+	lacks: (text: string, part: string) -> (),
+}
+export type PluginTestApp = {
+	-- What the provider `name` publishes: `app.<name>` in views.
+	host: (name: string, value: any) -> (),
+	-- What pressing a control of the mod sends it; with `from`, a message from
+	-- that mod instead.
+	send: (to: string, msg: any, from: string?) -> (),
+	-- What the provider `name` answers the mod `to`.
+	answer: (name: string, msg: any, to: string) -> (),
+	-- What the app's shell says on a topic, such as `simple/chats`.
+	topic: (name: string, value: any) -> (),
+	-- The texts and buttons a mod shows, in order, parted by ` | `. A
+	-- component that keeps state of its own is left out.
+	text: (mod: string) -> string,
+	state: (mod: string) -> any,
+	-- What mods sent the provider since the last look.
+	sent: (provider: string) -> { any },
+	-- What mods asked of the app since the last look: `{ to = "app:notify",
+	-- title, body }`, `{ to = "app:awake", hold, display }`, and anything
+	-- else as text in `shown`.
+	asked: () -> { any },
+}
 
 -- Prints to the terminal that runs the app.
 declare function log(...: any): ()

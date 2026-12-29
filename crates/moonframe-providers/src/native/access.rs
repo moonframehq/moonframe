@@ -20,6 +20,9 @@ pub(super) struct Access {
     refused: Vec<String>,
     #[cfg(feature = "secrets")]
     secrets: std::sync::Mutex<crate::secrets::Secrets>,
+    /// See [`super::Handle::files_dir`].
+    #[cfg(feature = "secrets")]
+    pub(super) files: Option<std::path::PathBuf>,
     #[cfg(feature = "system")]
     system: std::sync::Mutex<Option<crate::system::SystemLoad>>,
 }
@@ -53,9 +56,22 @@ impl Access {
                     .as_ref()
                     .map(|dir| dir.join("secrets")),
             )),
+            #[cfg(feature = "secrets")]
+            files: context.builtin.data_dir.as_ref().map(|dir| {
+                dir.join("files")
+                    .join(crate::builtin::slot(&context.name, &context.dir))
+            }),
             #[cfg(feature = "system")]
             system: std::sync::Mutex::default(),
         }
+    }
+
+    #[cfg(feature = "secrets")]
+    pub(super) fn secrets_in_keyring(&self) -> bool {
+        self.secrets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .in_keyring()
     }
 
     pub(super) fn detach(&self) {

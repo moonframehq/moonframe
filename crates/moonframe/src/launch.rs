@@ -59,6 +59,8 @@ pub struct Moonframe {
     pub(crate) views: Registry,
     /// The mod whose menu bar item the main window hangs under; see [`Moonframe::panel`].
     pub(crate) panel: Option<String>,
+    /// The shortcut that shows the main window; see [`Moonframe::launcher`].
+    pub(crate) launcher: Option<String>,
     pub(crate) log: String,
     /// The app's own log layers, from [`Moonframe::log_layer`].
     pub(crate) log_layers: Vec<LogLayer>,
@@ -154,6 +156,9 @@ impl Moonframe {
             ),
         ];
         errors.extend(own.into_iter().filter_map(Result::err));
+        let natives = crate::natives::natives();
+        #[cfg(feature = "chat")]
+        let natives = windows.helpers.register(natives);
         Self {
             entries: Default::default(),
             view_diagnostics: None,
@@ -172,9 +177,10 @@ impl Moonframe {
             keep: Vec::new(),
             agent: AgentHints::default(),
             log_layers: Vec::new(),
-            natives: crate::natives::natives(),
+            natives,
             views: built_in_views(),
             panel: None,
+            launcher: None,
             assets: None,
             #[cfg(feature = "tokio")]
             runtime: None,
@@ -502,6 +508,20 @@ impl Moonframe {
     /// the `status-item` feature, the window stays a normal one.
     pub fn panel(mut self, owner: &str) -> Self {
         self.panel = Some(owner.to_owned());
+        self
+    }
+
+    /// Runs as a launcher, with the `launcher` feature: no Dock icon, and the
+    /// main window, transparent and without a frame, is shown over any app by
+    /// the system-wide shortcut `keys` (`"alt-space"`) and hidden by it, by a
+    /// click elsewhere and by `close-window`. It stays open while hidden, so
+    /// showing it again waits for nothing.
+    ///
+    /// macOS, Windows and X11. A Wayland desktop lets no app hold keys: with
+    /// [`single_instance`](Self::single_instance), starting the app again
+    /// shows or hides it, for the user to bind to a shortcut there.
+    pub fn launcher(mut self, keys: &str) -> Self {
+        self.launcher = Some(keys.to_owned());
         self
     }
 

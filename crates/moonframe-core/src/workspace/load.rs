@@ -62,6 +62,7 @@ impl Workspace {
         startup_mark("workspace_style_words");
         let component_files = self.roots.entries("components", "luau");
         let component_names: Vec<String> = component_files.keys().cloned().collect();
+        let packaged = self.roots.packaged_components(&component_files);
         startup_mark("workspace_component_discovery");
         self.library = Library::read(component_files)
             .with_features(&self.capabilities)
@@ -81,7 +82,7 @@ impl Workspace {
         self.apply_component_rules();
         mark("catalogue");
         startup_mark("workspace_catalogue");
-        self.load_scopes();
+        self.load_scopes(packaged);
         self.gallery.stale = !self.demos_shown;
         if self.demos_shown {
             self.load_demos();

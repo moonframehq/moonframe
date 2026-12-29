@@ -43,6 +43,24 @@ impl Library {
             })
             .collect()
     }
+
+    /// The default `styles` of the components `names`, in the order given.
+    /// One whose styles do not read brings none, as in the catalogue.
+    pub(crate) fn rules_of<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a String>,
+        sheet: &Stylesheet,
+    ) -> Rules {
+        let mut shared: Option<(Lua, Meter)> = None;
+        let mut all = Rules::default();
+        for name in names {
+            match describe_meta(self, name, sheet, &mut shared).and_then(|(.., rules)| rules) {
+                Ok(rules) => all.layer(&rules),
+                Err(error) => tracing::warn!("no styles of the component {name}: {error}"),
+            }
+        }
+        all
+    }
 }
 
 fn describe_meta(

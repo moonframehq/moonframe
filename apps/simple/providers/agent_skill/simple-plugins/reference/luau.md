@@ -129,6 +129,17 @@ stream: publish no secrets.
   schedule it proposes. The chat gets the newest event since the last check, as
   untrusted data. Your plugin does nothing for this but publish.
 
+## Showing itself once turned on
+
+With `subscribe = { "app/turned-on" }`, `update` hears
+`{ topic = "app/turned-on" }` as the user installs the plugin or turns it on.
+Answer with `{ to = "app:show", msg = { text = "Pick a city to start." } }`: the
+app opens the place the mod's `region` names and shows that line there, with a
+way back. `text` is one line of up to 160 characters: what to do first, not that
+it is on, which the app says. It also works in the `update` a click on what the
+mod drew set off, with `mod = "<name>"` for another mod of the plugin; anywhere
+else it is refused.
+
 ## Permissions
 
 In `moonframe.toml` at the root of the package:

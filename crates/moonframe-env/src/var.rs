@@ -3,13 +3,14 @@
 //! shown, and how a `.env` file is read.
 
 use {
+    crate::SshKey,
     secrecy::{ExposeSecret as _, SecretString},
     serde_json::{Value, json},
     std::path::{Path, PathBuf},
 };
 
 /// Longest name.
-const MAX_NAME: usize = 128;
+pub(crate) const MAX_NAME: usize = 128;
 /// Longest value: a record holds them all, and a keyring keeps 64 KiB.
 pub(crate) const MAX_VALUE: usize = 8 * 1024;
 /// Most variables kept.
@@ -148,6 +149,8 @@ pub struct Var {
     pub value: SecretString,
     pub secret: bool,
     pub scope: Scope,
+    /// It is a key made for agents: its value is the private half's path.
+    pub ssh: Option<SshKey>,
 }
 
 /// Where a variable is given.
@@ -243,6 +246,19 @@ impl Scope {
     }
 }
 
+/// The folder the user wrote, as it is now, with no link left in it.
+pub(crate) fn real_folder(folder: &str) -> Result<String, String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let real = expand(folder, home.as_deref())
+        .and_then(|folder| folder.canonicalize().ok())
+        .filter(|folder| folder.is_dir())
+        .ok_or_else(|| format!("{folder} is no folder here: pick one that exists"))?;
+    let real = real
+        .to_str()
+        .ok_or("the folder has a name that is not text")?;
+    Ok(real.to_owned())
+}
+
 /// `~/code` under `home`; `None` without a home to put it under.
 fn expand(folder: &str, home: Option<&Path>) -> Option<PathBuf> {
     if folder == "~" {
@@ -324,14 +340,25 @@ pub(crate) fn masked(value: &str) -> String {
 }
 
 impl Var {
+    /// Whether programs get the same of it as of `other`.
+    pub(crate) fn gives(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.scope == other.scope
+            && self.value.expose_secret() == other.value.expose_secret()
+    }
+
     pub(crate) fn to_kept(&self) -> Value {
-        json!({
+        let mut kept = json!({
             "id": self.id,
             "name": self.name,
             "value": self.value.expose_secret(),
             "secret": self.secret,
             "scope": self.scope.to_json(),
-        })
+        });
+        if let Some(ssh) = &self.ssh {
+            kept["ssh"] = ssh.to_json();
+        }
+        kept
     }
 
     /// One the record kept; `None` for one it can't read, left out.
@@ -342,6 +369,7 @@ impl Var {
             value: SecretString::from(kept["value"].as_str()?.to_owned()),
             secret: kept["secret"].as_bool().unwrap_or(true),
             scope: Scope::from_json(&kept["scope"]).ok()?,
+            ssh: SshKey::from_json(&kept["ssh"]),
         })
     }
 
@@ -356,6 +384,10 @@ impl Var {
             "shown": if self.secret { masked(value) } else { value.to_owned() },
             "scope": self.scope.to_json(),
         });
+        if let Some(ssh) = &self.ssh {
+            shown["ssh"] = ssh.to_json();
+            shown["ssh"]["path"] = json!(value);
+        }
         if let Err(refused) = check_name(&self.name) {
             shown["refused"] = json!(refused);
         }

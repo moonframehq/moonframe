@@ -246,6 +246,9 @@ fn mcp() -> Box<dyn Native> {
 
 #[cfg(feature = "diskmap")]
 fn diskmap() -> Box<dyn Native> {
+    #[cfg(feature = "fs")]
+    return moonframe_diskmap::native_with_reveal(folder_views::reveal);
+    #[cfg(not(feature = "fs"))]
     moonframe_diskmap::native()
 }
 

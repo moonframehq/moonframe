@@ -35,6 +35,11 @@ fn grants(own: &Path, folder: &Path) -> Grants {
     .unwrap()
 }
 
+/// What the user is told of `asks`.
+fn said(asks: &[plugins::Ask]) -> Vec<String> {
+    asks.iter().map(ToString::to_string).collect()
+}
+
 /// `repo`, committed anew with `manifest`.
 fn publish(repo: &Path, manifest: &str) {
     write(repo, "moonframe.toml", manifest);
@@ -68,7 +73,7 @@ fn a_plugin_that_asks_for_chats_installs_only_once_allowed() {
     let source = source.to_str().unwrap();
     let asked = RefCell::new(Vec::new());
     let refused = install_address(&own, &[], source, &|asks| {
-        *asked.borrow_mut() = asks;
+        *asked.borrow_mut() = said(&asks);
         false
     });
     assert_eq!(refused, Err(DECLINED.to_owned()));
@@ -111,7 +116,7 @@ fn a_plugin_has_jobs_only_while_the_user_allows_them() {
     .unwrap();
     let asked = asked.into_inner();
     assert_eq!(asked.len(), 1, "{asked:?}");
-    assert!(asked[0].contains("at set times"), "{asked:?}");
+    assert!(asked[0].what.contains("at set times"), "{asked:?}");
     let folder = own.join("packages/local/brief");
     let may = || {
         let layers = packages::enabled_layers(&own, false).0;
@@ -276,7 +281,7 @@ fn a_plugin_gives_agents_tools_and_words_only_once_allowed() {
     ]);
     let asked = RefCell::new(Vec::new());
     install_address(&own, &[], source.to_str().unwrap(), &|asks| {
-        *asked.borrow_mut() = asks;
+        *asked.borrow_mut() = said(&asks);
         true
     })
     .unwrap();

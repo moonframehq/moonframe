@@ -1,6 +1,7 @@
 """Selection contracts, including real workspaces and the workflow interface."""
 import json
 import os
+import pathlib
 import re
 import subprocess
 import sys
@@ -10,8 +11,8 @@ import unittest
 from unittest import mock
 
 from framework import command
-from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, ROOT, TYPED, consumers, for_pull_request, luau_app, plan,
-                  required_jobs, without_packages)
+from plan import (MAC, MACOS_LABEL, PACKAGE, PRODUCTS, RELEASED, ROOT, TYPED, consumers, for_pull_request, luau_app, plan,
+                  required_jobs, tested_plugin, without_packages)
 
 
 def selected(*paths):
@@ -35,6 +36,39 @@ class Selection(unittest.TestCase):
         self.assertEqual(jobs["examples"], ["relay"])
         self.assertTrue(jobs["ui"] and jobs["site"])
         self.assertFalse(jobs["build"] or jobs["products"] or jobs["providers"])
+
+    def test_a_plugin_with_its_own_tests_builds_no_framework(self):
+        for path in ("mods/notes/main.luau", "tests/notes.luau", "moonframe.toml"):
+            jobs = plan([f"examples/plugins/notes/{path}"])
+            self.assertEqual(jobs["plugins"], ["notes"], path)
+            self.assertEqual(required_jobs(jobs, "pull_request"), ["repository", "ui"], path)
+        jobs = plan(["examples/plugins/weather/providers/weather/src/lib.rs"])
+        self.assertEqual((jobs["plugins"], jobs["provider_dirs"]), (["weather"], ["examples/plugins/weather"]))
+        self.assertEqual(required_jobs(jobs, "pull_request"), ["lint", "repository", "ui"])
+        self.assertFalse(any(plan(["examples/plugins/README.md"]).values()))
+        # It ships with the app, but for its tests.
+        self.assertEqual(set(plan(["examples/plugins/notes/moonframe.toml"], release=True)["package"]), PACKAGE)
+        self.assertFalse(plan(["examples/plugins/notes/tests/notes.luau"], release=True)["package"])
+        # The crates' own tests cover it beside a change to them.
+        self.assertTrue(plan(["examples/plugins/notes/moonframe.toml", "crates/moonframe-core/src/lib.rs"])["build"])
+
+    def test_a_plugin_the_crates_read_or_without_tests_has_theirs_run(self):
+        # Compiled into a crate, opened by a crate's test, and in neither.
+        for name in ("memories", "caffeine", "tic-tac-toe"):
+            self.assertTrue(plan([f"examples/plugins/{name}/moonframe.toml"])["build"], name)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            for name in ("read", "opened", "alone"):
+                (root / "examples/plugins" / name / "tests").mkdir(parents=True)
+            (root / "crates/one").mkdir(parents=True)
+            (root / "crates/one/lib.rs").write_text('include_str!("../../examples/plugins/read/a.toml"); simple("opened");')
+            for command in (["init", "-q"], ["add", "."]):
+                subprocess.run(["git", *command], cwd=root, check=True)
+            with mock.patch("plan.ROOT", root):
+                tested_plugin.cache_clear()
+                self.assertEqual([tested_plugin(name) for name in ("read", "opened", "alone", "gone")],
+                                 [False, False, True, False])
+            tested_plugin.cache_clear()
 
     def test_tooling_does_not_trigger_unrelated_app_builds(self):
         for file in ["scripts/sealed_plan.py", "scripts/tabbench.py", "scripts/ci-runner-job-started.sh",
@@ -131,13 +165,13 @@ class Selection(unittest.TestCase):
         self.assertEqual(set(plan(["scripts/stage-app.sh"])["package"]), PACKAGE)
         self.assertEqual(plan(["apps/moonmap/scripts/release/package-macos.sh"])["products"],
                          [{"app": "moonmap", "task": "package", "runner": MAC}])
-        self.assertEqual(selected("scripts/release/version.sh"), set(PRODUCTS))
+        self.assertEqual(selected("scripts/release/version.sh"), RELEASED)
         for path in ("scripts/release/make-dmg.sh", "scripts/draw-dmg-background.swift", "assets/macos/dmg/settings.py"):
             with self.subTest(path):
                 jobs = plan([path])
                 self.assertEqual(jobs["package"], ["macos"])
                 self.assertEqual(jobs["products"],
-                                 [{"app": app, "task": "package", "runner": MAC} for app in sorted(PRODUCTS)])
+                                 [{"app": app, "task": "package", "runner": MAC} for app in sorted(RELEASED)])
 
     def pull_request(self, result, *labels):
         """What a pull request with `labels` checks, and whether it asked."""
@@ -150,7 +184,7 @@ class Selection(unittest.TestCase):
         jobs, _ = self.pull_request(everything, "rust")
         self.assertEqual(jobs["package"], ["linux", "windows"])
         self.assertEqual([row for row in everything["products"] if row not in jobs["products"]],
-                         [{"app": app, "task": "package", "runner": MAC} for app in sorted(PRODUCTS)])
+                         [{"app": app, "task": "package", "runner": MAC} for app in sorted(RELEASED)])
         self.assertEqual({key for key in jobs if jobs[key] != everything[key]}, {"package", "products"})
         self.assertEqual(self.pull_request(everything, "rust", MACOS_LABEL), (everything, True))
         # The gate does not wait for what was left out.
@@ -202,13 +236,18 @@ class Selection(unittest.TestCase):
         self.assertEqual({p.parent.name for p in ROOT.glob("apps/*/justfile")}, set(PRODUCTS))
         self.assertEqual(consumers()["moonframe"], set(PRODUCTS))
         # One workspace, one lock: a product has neither of its own. A Luau
-        # app's Wasm providers build on their own, each with its lock.
-        self.assertFalse([path for app in PRODUCTS for path in (ROOT / "apps" / app).glob("**/Cargo.lock")])
+        # app's Wasm providers build on their own, each with its lock, and so
+        # do the plugins a product shows how to write (apps/NAME/plugins).
+        def manifests(app, name):
+            home = ROOT / "apps" / app
+            return [path for path in home.glob(f"**/{name}")
+                    if path.relative_to(home).parts[0] != "plugins" and "target" not in path.parts]
+
         for app in PRODUCTS:
-            for path in (ROOT / "apps" / app).glob("**/Cargo.toml"):
-                if "target" not in path.parts:
-                    self.assertNotIn("workspace", tomllib.loads(path.read_text()), path)
-                    self.assertIn(app, consumers()[tomllib.loads(path.read_text())["package"]["name"]])
+            self.assertFalse(manifests(app, "Cargo.lock"))
+            for path in manifests(app, "Cargo.toml"):
+                self.assertNotIn("workspace", tomllib.loads(path.read_text()), path)
+                self.assertIn(app, consumers()[tomllib.loads(path.read_text())["package"]["name"]])
 
     def test_main_crates(self):
         for app, product in PRODUCTS.items():
@@ -444,6 +483,12 @@ jq --arg status "${status:-}" --arg now "${now:-}" '(.workflow_runs[]?.status | 
         self.assertEqual(jobs["products"], [row for row in everything["products"] if row["task"] == "test"])
         self.assertEqual({key for key in jobs if jobs[key] != everything[key]}, {"package", "products"})
         self.assertNotIn("package", required_jobs(jobs, "push"))
+
+    def test_a_product_not_released_is_checked_and_never_packaged(self):
+        for app in set(PRODUCTS) - RELEASED:
+            rows = [row for row in plan(None)["products"] if row["app"] == app]
+            self.assertEqual([(row["task"], row["runner"]) for row in rows],
+                             [("test", runner) for runner in PRODUCTS[app].runners])
 
     def test_every_folder_in_apps_is_a_product_or_a_luau_app(self):
         folders = {p.name for p in (ROOT / "apps").iterdir() if p.is_dir()}

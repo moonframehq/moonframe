@@ -42,6 +42,8 @@ mod events_told;
 mod explorer;
 mod field_frames;
 mod fit_places;
+mod fly;
+mod fly_frame_bench;
 mod focus_keys;
 mod guard_visibility;
 mod host_views;
