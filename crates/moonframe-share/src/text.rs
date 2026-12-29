@@ -3,7 +3,11 @@ use herdr_chat_protocol::sharing::admission::VIEWER_PATH;
 
 /// Both short and long invitations put the credential after /share/[card]#.
 /// Remove even a partial fragment on each streaming snapshot.
-pub(super) fn public(mut text: &str) -> String {
+pub(super) fn public(input: String) -> String {
+    if !input.contains(VIEWER_PATH) {
+        return input;
+    }
+    let mut text = input.as_str();
     let mut out = String::with_capacity(text.len());
     while let Some((before, rest)) = text.split_once(VIEWER_PATH) {
         out.push_str(before);
@@ -25,7 +29,7 @@ fn base64url(c: char) -> bool {
 
 /// The browser mounts this language automatically, including mixed-case
 /// tags on tilde fences. Keep the code readable under an inert language.
-pub(super) fn agent(text: &str) -> String {
+pub(super) fn agent(text: String) -> String {
     let body = public(text);
     if !body.contains("```") && !body.contains("~~~") {
         return body;
@@ -70,12 +74,15 @@ mod tests {
             let secret = "example-credential_123.more";
             for end in 1..=secret.len() {
                 let prefix = format!("{link}{}", &secret[..end]);
-                assert_eq!(public(&prefix), "https://relay.test/share/[redacted]");
-                assert_eq!(agent(&prefix), public(&prefix));
+                assert_eq!(
+                    public(prefix.clone()),
+                    "https://relay.test/share/[redacted]"
+                );
+                assert_eq!(agent(prefix.clone()), public(prefix));
             }
         }
         assert_eq!(
-            public("/share/file and /share/#abc, /share/id#xyz!"),
+            public("/share/file and /share/#abc, /share/id#xyz!".into()),
             "/share/file and /share/[redacted], /share/[redacted]!"
         );
     }
@@ -84,14 +91,14 @@ mod tests {
     fn viewer_components_are_code_even_with_attributes_or_tildes() {
         for fence in ["```", "~~~~"] {
             let body = format!("{fence} \u{feff}ShEpRd-LuAu title\nreturn 1\n{fence}");
-            assert_eq!(agent(&body), body.replace("ShEpRd-LuAu", "luau"));
+            assert_eq!(agent(body.clone()), body.replace("ShEpRd-LuAu", "luau"));
         }
         for plain in [
             "`sheprd-luau`\n```rust\nlet x = 1;\n```",
             "```sheprd-luau-helper\nsheprd-luau\n```",
             "~~~\nsheprd-luau\n~~~",
         ] {
-            assert_eq!(agent(plain), plain);
+            assert_eq!(agent(plain.into()), plain);
         }
     }
 }

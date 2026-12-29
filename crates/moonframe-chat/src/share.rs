@@ -216,11 +216,13 @@ impl Chats {
             let chat = state
                 .chat(&chat_id)
                 .filter(|chat| !state.detached && available(chat))?;
-            source.snapshot(
+            let pending = source.collect(
                 chat.endpoint.as_ref()?,
                 chat.cursor?,
                 chat.transcript.as_ref()?,
-            )
+            )?;
+            drop(state);
+            Some(pending.finish())
         };
         let origin = host.origin();
         let host = host.clone();
@@ -488,5 +490,104 @@ mod tests {
         let ticket = notice(&mut peer, true);
         drop(chats);
         assert_eq!(notice(&mut peer, false), ticket);
+    }
+
+    /// One worker read per chunk (no coalescing). Excludes relay/network time.
+    #[test]
+    #[ignore = "manual timing of provider lock hold and total snapshot time"]
+    fn streaming_share_cost() {
+        use {
+            herdr_chat_protocol::{Entry, EntryId, EntryKind},
+            moonframe_share::Source,
+            std::{hint::black_box, time::Instant},
+        };
+
+        for sharing in [false, true] {
+            let mut chats = provider();
+            chats.copy_link = Some(|_, _| panic!("unexpected copy"));
+            let dir = tempfile::tempdir().unwrap();
+            let (host, _) = host("{}", dir.path());
+            let mut peer = connect(&chats);
+            // Exercise the active notification path without contacting a relay.
+            // Leave the notice pending and drive one read per chunk below.
+            if sharing {
+                chats
+                    .share(&host, "shell", "live_link", &json!({"live_link":"c1"}))
+                    .unwrap();
+                notice(&mut peer, true);
+            }
+            let source = {
+                let mut state = lock(&chats.state);
+                let chat = &mut state.chats[0];
+                let transcript = chat.transcript.as_mut().unwrap();
+                transcript.entries.clear();
+                let source = Source::capture(
+                    chat.endpoint.as_ref().unwrap(),
+                    chat.cursor.unwrap(),
+                    transcript,
+                )
+                .unwrap();
+                transcript.entries.extend((1..=1024).map(|id| Entry {
+                    id: EntryId(id),
+                    kind: if id % 2 == 0 {
+                        EntryKind::Agent {
+                            text: "reply for today ".repeat(64),
+                        }
+                    } else {
+                        EntryKind::User {
+                            text: "a user question ".repeat(64),
+                            files: 0,
+                            note: None,
+                            guest: None,
+                        }
+                    },
+                }));
+                source
+            };
+            let mut held = Vec::new();
+            let mut elapsed = Vec::new();
+            for i in 0..220 {
+                let mut state = lock(&chats.state);
+                let start = Instant::now();
+                let chat = &mut state.chats[0];
+                chat.cursor.as_mut().unwrap().seq += 1;
+                let transcript = chat.transcript.as_mut().unwrap();
+                let EntryKind::Agent { text } = &mut transcript.entries.last_mut().unwrap().kind
+                else {
+                    unreachable!()
+                };
+                text.push_str("next chunk ");
+                state.touch("c1");
+                drop(state);
+                let mut locked = start.elapsed();
+                if sharing {
+                    let state = lock(&chats.state);
+                    let acquired = Instant::now();
+                    let chat = state.chat("c1").unwrap();
+                    let pending = source
+                        .collect(
+                            chat.endpoint.as_ref().unwrap(),
+                            chat.cursor.unwrap(),
+                            chat.transcript.as_ref().unwrap(),
+                        )
+                        .unwrap();
+                    drop(state);
+                    locked += acquired.elapsed();
+                    black_box(pending.finish());
+                }
+                if i >= 20 {
+                    elapsed.push(start.elapsed());
+                    held.push(locked);
+                }
+            }
+            for (label, mut samples) in [("locked", held), ("total", elapsed)] {
+                samples.sort_unstable();
+                let mean = samples.iter().sum::<std::time::Duration>() / 200;
+                eprintln!(
+                    "sharing={sharing} {label}: mean {mean:?}, p50 {:?}, p95 {:?}",
+                    samples[100], samples[190]
+                );
+            }
+        }
     }
 }

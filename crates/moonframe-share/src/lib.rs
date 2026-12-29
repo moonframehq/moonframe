@@ -106,14 +106,14 @@ impl Source {
         })
     }
 
-    /// Only text is eligible. Simple embeds app context in user messages, which
-    /// the shared-session filter otherwise treats as plain user text.
-    pub fn snapshot(
+    /// Copy only the eligible fields while the provider owns the transcript.
+    /// The worker must release its lock before calling Pending::finish.
+    pub fn collect(
         &self,
         endpoint: &EndpointId,
         cursor: Cursor,
         chat: &Transcript,
-    ) -> Option<Snapshot> {
+    ) -> Option<Pending> {
         if endpoint != &self.endpoint
             || cursor.epoch != self.cursor.epoch
             || cursor.seq < self.cursor.seq
@@ -125,34 +125,26 @@ impl Source {
         let start = self
             .after
             .map_or(0, |id| chat.entries.partition_point(|entry| entry.id <= id));
-        let entries = chat.entries[start..]
-            .iter()
-            .filter_map(|entry| {
-                let kind = match &entry.kind {
-                    // The v0 viewer labels every user entry as Owner.
-                    EntryKind::User {
-                        text,
-                        files,
-                        guest: None,
-                        ..
-                    } if auto::told(text).0 != Some(auto::Sender::Auto) => EntryKind::User {
-                        text: text::public(moonframe_chat_view::unframe(text).1),
-                        files: *files,
-                        guest: None,
-                        note: None,
-                    },
-                    EntryKind::Agent { text } => EntryKind::Agent {
-                        text: text::agent(text),
-                    },
-                    _ => return None,
-                };
-                Some(Entry { id: entry.id, kind })
-            })
-            .collect();
-        Some(Snapshot {
+        let mut lines = Vec::with_capacity(chat.entries.len() - start);
+        for entry in &chat.entries[start..] {
+            let line = match &entry.kind {
+                // The v0 viewer labels every user entry as Owner.
+                EntryKind::User {
+                    text,
+                    files,
+                    guest: None,
+                    ..
+                } => Line::User(text.clone(), *files),
+                EntryKind::Agent { text } => Line::Agent(text.clone()),
+                _ => continue,
+            };
+            lines.push((entry.id, line));
+        }
+        Some(Pending {
             endpoint: endpoint.clone(),
             cursor,
-            transcript: Arc::new(Transcript {
+            lines,
+            transcript: Transcript {
                 agent: chat.agent.clone(),
                 // Binding needs only the session id. Keep paths, titles and the
                 // potentially large map of restored entries out of the feed.
@@ -166,10 +158,62 @@ impl Source {
                 }),
                 status: chat.status.clone(),
                 truncated: chat.truncated && start == 0 && !chat.entries.is_empty(),
-                entries,
                 ..Transcript::default()
-            }),
+            },
         })
+    }
+}
+
+enum Line {
+    // keep-sorted start
+    Agent(String),
+    User(String, usize),
+    // keep-sorted end
+}
+
+/// Private input to redaction. This cannot be sent to the gateway.
+pub struct Pending {
+    endpoint: EndpointId,
+    cursor: Cursor,
+    transcript: Transcript,
+    lines: Vec<(EntryId, Line)>,
+}
+
+impl Pending {
+    /// Strip app context and invitations and neutralize viewer components
+    /// before constructing a snapshot that can leave the provider.
+    pub fn finish(mut self) -> Snapshot {
+        self.transcript.entries.reserve(self.lines.len());
+        for (id, line) in self.lines {
+            let kind = match line {
+                Line::User(text, files) => {
+                    if auto::told(&text).0 == Some(auto::Sender::Auto) {
+                        continue;
+                    }
+                    let (_, prompt) = moonframe_chat_view::unframe(&text);
+                    let body = if prompt.len() == text.len() {
+                        text
+                    } else {
+                        prompt.to_owned()
+                    };
+                    EntryKind::User {
+                        text: text::public(body),
+                        files,
+                        guest: None,
+                        note: None,
+                    }
+                },
+                Line::Agent(text) => EntryKind::Agent {
+                    text: text::agent(text),
+                },
+            };
+            self.transcript.entries.push(Entry { id, kind });
+        }
+        Snapshot {
+            endpoint: self.endpoint,
+            cursor: self.cursor,
+            transcript: Arc::new(self.transcript),
+        }
     }
 }
 

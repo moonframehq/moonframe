@@ -96,16 +96,19 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
         },
     });
     let selection = Source::capture(&chat, cursor, &transcript).unwrap();
-    let first = selection.snapshot(&chat, cursor, &transcript).unwrap();
+    let first = selection
+        .collect(&chat, cursor, &transcript)
+        .unwrap()
+        .finish();
     assert!(first.transcript.entries.is_empty());
     assert!(
         selection
-            .snapshot(&chat, Cursor::new_epoch(), &transcript)
+            .collect(&chat, Cursor::new_epoch(), &transcript)
             .is_none()
     );
     assert!(
         selection
-            .snapshot(&EndpointId::random(), cursor, &transcript)
+            .collect(&EndpointId::random(), cursor, &transcript)
             .is_none()
     );
     // A reply begins after the click but before the gateway starts.
@@ -116,7 +119,10 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
         },
     });
     cursor.seq += 1;
-    let first = selection.snapshot(&chat, cursor, &transcript).unwrap();
+    let first = selection
+        .collect(&chat, cursor, &transcript)
+        .unwrap()
+        .finish();
     let (source, feed) = watch::channel(Some(first.clone()));
     let id = crate::create(&owner, feed).await.unwrap();
     let (latest, current) = watch::channel(first);
@@ -230,9 +236,12 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
         },
     ]);
     cursor.seq += 1;
-    let next = selection.snapshot(&chat, cursor, &transcript).unwrap();
+    let next = selection
+        .collect(&chat, cursor, &transcript)
+        .unwrap()
+        .finish();
     transcript.session.as_mut().unwrap().id = "replacement".into();
-    assert!(selection.snapshot(&chat, cursor, &transcript).is_none());
+    assert!(selection.collect(&chat, cursor, &transcript).is_none());
     latest.send_replace(next);
     live.changed();
     tokio::time::timeout(Duration::from_secs(5), async {
