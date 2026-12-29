@@ -17,8 +17,10 @@
 //! - `{ mend_windows = bool }` turns it off and on: `app.chat.mends`.
 //!
 //! The limits are kept here, where neither the agent nor a window reaches
-//! them: the same files with the same error are tried once, no more than
-//! [`A_DAY`] repairs start in a day, and one rewrites little ([`MOST_CUT`]).
+//! them: what the window holds is not told ([`outside`]), a repair may reach
+//! nothing out of the window that it did not, the same files with the same
+//! error are tried once, no more than [`A_DAY`] repairs start in a day, and one
+//! rewrites little ([`MOST_CUT`]).
 
 use {
     super::{Job, Places, change, files, tell_agent, working},
@@ -41,6 +43,8 @@ use {
         thread,
     },
 };
+
+mod outside;
 
 pub(super) const ACTIONS: &[&str] = &["mend_look", "mend_try", "mend_windows"];
 
@@ -189,6 +193,7 @@ pub(super) fn handle(
             Err(Refused { why, again }) => {
                 let mut told = json!({ "ok": false, "error": why });
                 if again && more {
+                    let why = outside::redacted(&why, &case.files, &case.it);
                     told["ask"] = json!(format!(
                         "{}\nEdits tried before:\n{answer}\n\nWhat came of them:\n{why}\nThe files are as \
                          above, without them.\n",
@@ -369,7 +374,11 @@ fn look(
     if !fails {
         return Err("it does not break that way on its own".to_owned());
     }
-    let ask = prompt(&files, error, it.msg.is_some())?;
+    let ask = prompt(
+        &files,
+        &outside::redacted(error, &files, &it),
+        it.msg.is_some(),
+    )?;
     let mends = &mut state.versions.mends;
     mends.started.push_back(now_ms());
     mends.cases += 1;
@@ -552,6 +561,11 @@ fn drawn_well(
 
 fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Value, Refused> {
     let files = edited(&case.files, answer).map_err(again)?;
+    if let Some(name) = outside::reaches(&case.files, &files) {
+        return Err(again(format!(
+            "Those edits reach what the window did not: `{name}`. A repair may not."
+        )));
+    }
     {
         let work = Arc::clone(&lock(shared).versions.work);
         let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
