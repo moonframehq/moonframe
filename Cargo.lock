@@ -9328,6 +9328,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-properties",
+ "unicode-segmentation",
  "ureq",
  "url",
  "windows 0.62.2",
@@ -9533,6 +9534,7 @@ dependencies = [
  "icu_locale_core",
  "intl-memoizer",
  "mlua",
+ "moonkit-luau",
  "qrcode",
  "roxmltree 0.21.2",
  "serde",
@@ -10325,7 +10327,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
+source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -10334,9 +10336,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-luau"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
+dependencies = [
+ "mlua",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-page"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
+source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
 dependencies = [
  "serde",
  "serde_json",
@@ -10347,7 +10358,7 @@ dependencies = [
 [[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
+source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -10359,7 +10370,7 @@ dependencies = [
 [[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
+source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
 dependencies = [
  "serde",
 ]
@@ -10367,7 +10378,7 @@ dependencies = [
 [[package]]
 name = "moonkit-tokens"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
+source = "git+https://github.com/moonframehq/moonkit?rev=a8bb064f2d2e62f3dd088ac261c5338e5e99f90b#a8bb064f2d2e62f3dd088ac261c5338e5e99f90b"
 dependencies = [
  "moonkit-time",
  "serde",

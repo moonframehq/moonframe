@@ -93,7 +93,7 @@ pub use {
         PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request, Room,
         SETTINGS_CONNECTIONS, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound,
         Splice, StatusEntry, StatusIcon, StatusItem, StatusLook, Suggestion, TextOf, TextRequest,
-        ToolAnswer, TryVariant, WindowRequest, WindowRestoreRequest, WindowStateRequest,
+        ToolAnswer, TryVariant, Update, WindowRequest, WindowRestoreRequest, WindowStateRequest,
         public_address,
     },
     roots::{AppLayer, Grants, Replaces, Roots, mod_name},

@@ -476,9 +476,10 @@ toml.workspace                = true
 tracing.workspace             = true
 tracing-subscriber.workspace  = true
 # Menu labels compared as they read: letters and digits, no marks.
-unicode-properties = { features = ["general-category"], workspace = true }
-ureq               = { optional = true, workspace = true }
-url.workspace      = true
+unicode-properties             = { features = ["general-category"], workspace = true }
+unicode-segmentation.workspace = true
+ureq                           = { optional = true, workspace = true }
+url.workspace                  = true
 
 [dev-dependencies]
 # Checking a content-blocking rule's filter as WebKit reads it.

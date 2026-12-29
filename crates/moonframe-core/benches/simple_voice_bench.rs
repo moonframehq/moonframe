@@ -222,6 +222,14 @@ fn main() -> BenchResult {
     if let Some(base) = std::env::var_os("MOONFRAME_SIMPLE_BASE") {
         let base = PathBuf::from(base);
         scenes.push(Scene::new("base: an answer streams", &base, Mic::None)?);
+        if base
+            .join("apps/simple/components/voice-mode.luau")
+            .is_file()
+        {
+            scenes.push(Scene::new("base: mic off", &base, Mic::Off)?);
+            scenes.push(Scene::new("base: read aloud", &base, Mic::Reading)?);
+            scenes.push(Scene::new("base: level changes", &base, Mic::Louder)?);
+        }
     }
     for (label, mic) in [
         ("an answer streams, no plugin", Mic::None),

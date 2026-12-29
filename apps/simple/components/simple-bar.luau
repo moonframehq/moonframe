@@ -10,14 +10,19 @@ local favorite_pills = use "favorite-pills"
 local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
+local layout_button = use "layout-button"
 local learn_chats = use "learn-chats"
 local learn_year = use "learn-year"
 local simple_ideas = use "simple-ideas"
+local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
+local update_button = use "update-button"
 local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
 local PINNED = { memories = true }
+-- What the buttons take of the bar beside the open chats.
+local BUTTONS = 460
 
 type Props = {
 	app: any,
@@ -38,6 +43,8 @@ type Props = {
 	topics: { any }?,
 	muted: string?,
 	panel: { open: boolean, width: number, lit: boolean }?,
+	-- What components/simple-layout returned.
+	layout: any?,
 }
 
 -- Takes no place until `shown`, then pops in. The seat is drawn before, so
@@ -96,6 +103,24 @@ local function progress(service: any, id: string): (boolean, boolean)
 	return false, false
 end
 
+-- The open chats by name, while a layout shows them together. Each is as wide
+-- as leaves the buttons their room.
+local function open_chats(sheets: { any }, width: number): Element
+	local list: { any } = {}
+	local selected: string? = nil
+	for _, sheet in sheets do
+		local id = tostring(sheet.n)
+		selected = if sheet.current then id else selected
+		table.insert(list, {
+			id = id, label = sheet.title, icon = sheet.icon, tooltip = sheet.title,
+			status = if sheet.waiting then "blocked" elseif sheet.busy then "working" else nil,
+			closable = sheet.chat ~= nil, msg = { sheet = sheet.n },
+		})
+	end
+	local each = math.clamp(math.floor((width - BUTTONS) / #sheets), 56, 180)
+	return ui.row { key = "open-chats", class = "open-chats", align = "center", tabs { tabs = list, selected = selected, close = "shut", width = each, in_bar = true } }
+end
+
 return component {
 	title = "Simple Bar",
 	category = "Simple",
@@ -119,12 +144,15 @@ return component {
 		["listed"] = "Earlier Chats shows, and names itself in place of the title",
 		["muted"] = "the window of the chat shown, once the user muted its popups",
 		["topics"] = "the user's chats, for new ideas, as who asks for an account",
+		["layout"] = "which layout shows, those to pick from, and as `tabs` the open chats it shows together",
 		["panel"] = "there is a panel on the right: whether it is open, how wide the window has to be for it, and whether an agent's tabs are in it",
 	},
 	example = { app = { window = {} }, title = "Three days in Lisbon" },
 
 	build = function(props: Props)
 		local app, chat, star, panel, versions = props.app or {}, props.chat, props.star, props.panel, props.versions
+		local layout = if props.listed or props.home then nil else props.layout
+		local open = layout and layout.tabs
 		local service = app.chat
 		local history = service and service.history
 		local unread = history and history.unread or 0
@@ -160,10 +188,12 @@ return component {
 				then ui.button { "Home", icon = "house", small = true, variant = "ghost", msg = "home" }
 				else icon_button { icon = "house", size = "small", tooltip = "Home", active = props.home, msg = "home" },
 			#pills > 0 and favorite_pills { pills = pills },
+			open and open_chats(open, (app.window and app.window.width) or 0),
 			ui.spacer(),
 			props.listed and ui.text { "Earlier Chats", size = "small", tone = "muted" },
-			props.title and not props.listed and ui.text { props.title, size = "small", tone = "muted", truncate = true },
+			props.title and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
+			popping("update", app.update ~= nil, update_button { id = "update", update = app.update }),
 			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
 			props.custom and icon_button { icon = "settings-2", size = "small", tooltip = "Change home", msg = "show-saved" },
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
@@ -172,7 +202,7 @@ return component {
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
 			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
-			simple_ideas { id = "ideas", app = app, found = "ideas", topics = props.topics or {} },
+			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
 			chat and popping(
@@ -186,6 +216,7 @@ return component {
 			learn_chats { id = "learn" },
 			learn_year { id = "learn" },
 			schedules and schedules_button(schedules),
+			layout and #layout.styles > 1 and (chat or open) and layout_button { id = "layout", styles = layout.styles, shown = layout.shown, usual = layout.usual, asked = layout.asked },
 			history_button { open = props.listed, unread = unread, show_count = config and config.show_unread_count },
 			icon_button { icon = "square-pen", size = "small", tooltip = "New chat (⌘N)", msg = "new" },
 			panel and icon_button {

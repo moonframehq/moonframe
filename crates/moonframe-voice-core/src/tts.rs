@@ -1,7 +1,9 @@
 //! Text to speech: the services that read text aloud, the account naming one
 //! and its voice, and the request for each piece of text ([`request`]).
 
+pub mod coqui;
 pub mod gemini;
+pub mod google;
 mod request;
 
 pub use request::{

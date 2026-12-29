@@ -18,7 +18,16 @@ pub const MAX_VOICES: usize = 100;
 /// Markers a model's name or metadata carries when it speaks.
 const SPEECH: [&str; 4] = ["tts", "text-to-speech", "speak", "kokoro"];
 /// Markers a model's name or metadata carries when it writes speech down.
-const TRANSCRIBE: [&str; 5] = ["transcri", "whisper", "speech-to-text", "stt", "asr"];
+const TRANSCRIBE: [&str; 8] = [
+    "transcri",
+    "whisper",
+    "speech-to-text",
+    "stt",
+    "asr",
+    "parakeet",
+    "canary",
+    "voxtral",
+];
 
 /// One model the service lists, and what it can do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,10 +82,13 @@ pub fn classify(model: &Value) -> Option<FoundModel> {
     }
     let meta = meta.to_lowercase();
     let name = id.to_lowercase();
+    let speech = has(&meta, &SPEECH) || has(&name, &SPEECH);
+    // Voxtral is a family: one that speaks says so in its name.
+    let speaks_only = name.contains("voxtral") && has(&name, &SPEECH);
     Some(FoundModel {
         id: id.to_owned(),
-        speech: has(&meta, &SPEECH) || has(&name, &SPEECH),
-        transcribe: has(&meta, &TRANSCRIBE) || has(&name, &TRANSCRIBE),
+        speech,
+        transcribe: !speaks_only && (has(&meta, &TRANSCRIBE) || has(&name, &TRANSCRIBE)),
     })
 }
 
