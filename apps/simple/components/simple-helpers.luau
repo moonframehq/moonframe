@@ -56,7 +56,7 @@ return component {
 			gap = "none",
 			props.keeper and state_keeper(props.keeper),
 			props.back and went_back(props.back),
-			window_mender { id = "mender", service = service, chats = props.chats or {}, broken = props.broken, shown = props.shown },
+			window_mender { id = "mender", chats = props.chats or {}, broken = props.broken, shown = props.shown },
 			open_copy { id = "open" },
 			-- A few ids, taken in turn: each is kept as saved state.
 			props.fresh and history and history.revision and history_watch { id = `favorites-{history.revision % 97}`, msg = { stale_favorites = true } },

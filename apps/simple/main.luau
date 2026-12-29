@@ -32,6 +32,7 @@ local simple_helpers = use "simple-helpers"
 local simple_layout = use "simple-layout"
 local simple_navigation = use "simple-navigation"
 local simple_palette = use "simple-palette"
+local palette_told = use "palette-told"
 local simple_panes = use "simple-panes"
 local simple_question = use "simple-question"
 local simple_told = use "simple-told"
@@ -606,11 +607,7 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.seed = msg.seed or nil
 		return state, close_history(state)
 	elseif msg.went_back ~= nil then
-		-- A repair names its chat: only said of the window shown; the bookmark of any other lists it.
-		local back, chat = msg.went_back, current(state)
-		if not back or not back.chat or (chat and chat.chat == back.chat) then
-			state.back = back and chat and { title = back.title, version = back.version, replaced = back.replaced, n = chat.n, mended = back.mended } :: any or nil
-		end
+		state.back = msg.went_back and state.current and { title = msg.went_back.title, version = msg.went_back.version, replaced = msg.went_back.replaced, mended = msg.went_back.mended, n = state.current } :: any or nil
 	elseif msg.topic == "app/broken" then
 		state.broken = if #msg.value > 0 then msg.value else nil
 	elseif msg.undo then
@@ -993,7 +990,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			palette = state.palette and simple_palette { id = "palette", app = app, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
+			palette = state.palette and simple_palette { id = "palette", app = palette_told { app = app }, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
 			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,

@@ -23,9 +23,12 @@ local quiet_chat = use "quiet-chat"
 local went_back = use "went-back"
 local quiet: any = quiet_chat {}
 
+-- It reads `app.chat` in its view: given as a prop, every chat would be copied
+-- for each word an agent writes.
+--
 -- `chats`: the shell's own, `{ n, window, chat }`; `broken`: as `app/broken`
 -- has it.
-type Props = { service: any, chats: { any }, broken: { any }?, shown: string? }
+type Props = { chats: { any }, broken: { any }?, shown: string? }
 
 type Run = {
 	-- The chat whose window it is.
@@ -37,6 +40,10 @@ type Run = {
 	quiet: string?,
 	-- That chat was listed: gone from the list, it ended.
 	listed: boolean?,
+	-- How one is started, as `quiet.plan` has it, and those an earlier launch
+	-- left, to end. Its view says so: only that reads the chats.
+	planned: any,
+	left: { string },
 	-- The window: its mod and the copy of it that broke.
 	mod: string,
 	copy: string,
@@ -87,8 +94,8 @@ end
 
 -- The first broken window to see to now: one of a chat of this computer whose
 -- agent neither works on it nor waits for the user. `{ part, chat }`.
-local function next_one(props: Props, seen: { [string]: boolean }): any
-	local broken, service = props.broken, props.service
+local function next_one(service: any, props: Props, seen: { [string]: boolean }): any
+	local broken = props.broken
 	if not broken or #broken == 0 or not service or not service.mends or not quiet.plan(service) then
 		return nil
 	end
@@ -108,13 +115,24 @@ local function next_one(props: Props, seen: { [string]: boolean }): any
 	return nil
 end
 
--- Asks an agent in a chat of its own; nil where none may be.
-local function asks(props: Props, run: Run): any
-	local planned = quiet.plan(props.service)
-	return planned and quiet.start(planned, CWD, BRIEF, `mend-start-{run.step}`) or nil
+-- The chats for a repair that are done, and that no run here waits for.
+local function left(service: any): { string }
+	local ids = {}
+	for _, chat in service.chats or {} do
+		if string.match(chat.cwd or "", "/mends$") and quiet.answer(service, chat.id) ~= nil then
+			table.insert(ids, chat.id)
+		end
+	end
+	return ids
 end
 
--- Ends the run, and its chat.
+-- Asks an agent in a chat of its own.
+local function asks(run: Run): any
+	return quiet.start(run.planned, CWD, BRIEF, `mend-start-{run.step}`)
+end
+
+-- Ends the run, and its chat, with `more` to send; `false` where it went well
+-- and there is nothing to.
 local function done(state: State, more: any?): (State, { any })
 	local run = state.run
 	state.run = nil
@@ -124,7 +142,7 @@ local function done(state: State, more: any?): (State, { any })
 	if run and run.quiet then
 		table.insert(sends, provider { close = run.quiet })
 	end
-	if more ~= nil then
+	if more then
 		table.insert(sends, more :: any)
 	end
 	return state, sends
@@ -147,30 +165,25 @@ local function replied(state: State, run: Run, reply: string, msg: any, props: P
 		return done(state)
 	elseif not msg.ok then
 		-- They did not do; the provider may have another asked.
-		local start = if msg.ask then asks(props, run) else nil
-		if not start then
+		if not msg.ask then
 			return done(state)
 		end
 		run.ask, run.tried = msg.ask, false
-		return state, { start }
+		return state, { asks(run) }
 	elseif reply == "mend-look" and msg.case then
-		local start = asks(props, run)
-		if not start then
-			return done(state)
-		end
 		run.case, run.ask = msg.case, msg.ask
 		-- Said of a repair before this one, in the same place.
 		local sends: { any } = { { to = "parent", msg = { went_back = false } } }
 		-- Any left from a launch that quit meanwhile, once they are done.
-		for _, chat in (props.service and props.service.chats) or {} do
-			if string.match(chat.cwd or "", "/mends$") and quiet.answer(props.service, chat.id) ~= nil then
-				table.insert(sends, provider { close = chat.id })
-			end
+		for _, id in run.left do
+			table.insert(sends, provider { close = id })
 		end
-		table.insert(sends, start)
+		table.insert(sends, asks(run))
 		return state, sends
 	elseif reply == "mend-try" then
-		return done(state, { to = "parent", msg = { went_back = { chat = msg.chat, title = msg.title, version = msg.version, replaced = msg.replaced, mended = true } } })
+		-- Only said of the window shown; the bookmark of any other lists it.
+		local told = { title = msg.title, version = msg.version, replaced = msg.replaced, mended = true }
+		return done(state, if msg.chat == props.shown then { to = "parent", msg = { went_back = told } } else false)
 	end
 	-- A repair was taken back: there is nothing to ask.
 	return done(state)
@@ -183,12 +196,13 @@ return component {
 	description = "Repairs a chat's window that broke, by itself: an agent answers with edits, which the chat provider tries on a copy first. Its window says so meanwhile.",
 	when = "Simple's shell only: it alone hears what broke, may read what a window keeps, and may start chats.",
 	props = {
-		["service"] = "`app.chat`",
 		["chats"] = "the shell's chats, `{ n, window, chat }`",
 		["shown"] = "the chat whose window shows, which says how its repair goes",
-		["broken"] = "what is broken now, from the topic `app/broken`; sends `{ went_back = { chat, title, version, replaced, mended = true } }`",
+		["broken"] = "what is broken now, from the topic `app/broken`; sends `{ went_back = { title, version, replaced, mended = true } }`",
 	},
-	example = { service = {}, chats = {} },
+	example = { chats = {} },
+	-- It is told in messages how a chat may start.
+	guarded = true,
 
 	init = function(previous: any, _: Props, restored: boolean)
 		-- A live reload goes on with the run under way.
@@ -225,7 +239,7 @@ return component {
 			state.n += 1
 			-- The provider remembers for good; this is so none is asked of twice.
 			state.seen[signature(part)] = true
-			local started: any = { chat = msg.chat, mod = part.mod, copy = part.copy, step = state.n }
+			local started: any = { chat = msg.chat, planned = msg.planned, left = msg.left or {}, mod = part.mod, copy = part.copy, step = state.n }
 			state.failed = nil
 			state.run = started
 			return state, { { to = "app:window-state", msg = { mod = part.mod, id = part.copy, reply = { looked = part } } } }
@@ -269,15 +283,16 @@ return component {
 		return nil, nil
 	end,
 
-	build = function(props: Props, state: State)
+	build = function(props: Props, state: State, app: any)
+		local service = app and app.chat
 		local run = state.run
 		local tell: any = nil
 		if not run then
-			local found = next_one(props, state.seen)
-			tell = found and { mend = found.part, chat = found.chat }
+			local found = next_one(service, props, state.seen)
+			tell = found and { mend = found.part, chat = found.chat, planned = quiet.plan(service), left = left(service) }
 		elseif run.quiet and not run.tried then
-			local text = quiet.answer(props.service, run.quiet)
-			local listed = chat_of(props.service, run.quiet) ~= nil
+			local text = quiet.answer(service, run.quiet)
+			local listed = chat_of(service, run.quiet) ~= nil
 			if text ~= nil then
 				tell = { answered = run.quiet, can = text ~= false }
 			elseif listed and not run.listed then

@@ -409,6 +409,21 @@ fn a_repair_being_tried_is_not_stopped_so_what_it_wrote_is_said() {
 }
 
 #[test]
+fn a_repair_of_a_window_not_shown_is_not_said_of_the_one_that_is() {
+    let mut app = App::new();
+    app.asked();
+    assert_eq!(app.quiet("idle", &["EDIT"]).len(), 2);
+    app.reply("mend-try", true, [
+        ("chat", "another".into()),
+        ("title", "Repaired by Simple".into()),
+        ("version", "v1".into()),
+        ("replaced", "v0".into()),
+    ]);
+    let says = app.says();
+    assert!(!says.contains("Fixed a problem") && !says.contains(FAILED));
+}
+
+#[test]
 fn turned_off_a_broken_window_stays_as_it_is() {
     let mut app = App::new();
     app.on = false;
