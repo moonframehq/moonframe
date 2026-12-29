@@ -270,6 +270,18 @@ impl Listing {
     }
 }
 
+/// Other names an app goes by where a plugin says which apps it is for: its
+/// `name`, then the other. Simple is to be called Moonpane, and keeps its
+/// `name`, which its folders, bundle id and releases go by.
+const ALSO_CALLED: &[(&str, &str)] = &[("simple", "moonpane")];
+
+/// Whether `apps`, those a plugin says it is for, has `app`, by its `name`
+/// or by another it goes by.
+pub(super) fn made_for(apps: &[String], app: &str) -> bool {
+    apps.iter()
+        .any(|name| name == app || ALSO_CALLED.contains(&(app, name.as_str())))
+}
+
 /// The plugins in `text`, a list, made for `app`, by title. One entry that
 /// cannot be read is left out, not the whole list: a later Moonframe may
 /// write what this one does not know.
@@ -290,7 +302,7 @@ fn parse(text: &str, app: &str) -> Result<Vec<Listing>, String> {
                 .and_then(|listing| listing.check().map(|()| listing).map_err(str::to_owned))
                 .inspect_err(|problem| tracing::warn!("a listed plugin is left out: {problem}"))
                 .ok()?;
-            let ours = listing.apps.iter().any(|name| name == app);
+            let ours = made_for(&listing.apps, app);
             (ours && seen.insert(listing.id().to_lowercase())).then_some(listing)
         })
         .take(MOST)

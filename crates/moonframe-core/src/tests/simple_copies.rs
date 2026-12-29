@@ -230,7 +230,12 @@ fn a_copy_is_kept_only_once_the_user_says_so_then_shows_with_its_window() {
     assert!(ws.take_outbox().is_empty());
 
     ws.send(SHELL, SHELL, "open-copy".into());
-    assert!(matches!(&ws.take_requests()[..], [(_, Request::Pick(_))]));
+    let asked = ws.take_requests();
+    let [(_, Request::Pick(pick))] = &asked[..] else {
+        panic!("no file is asked for: {asked:?}");
+    };
+    // Those Simple makes now, and once it is called Moonpane.
+    assert_eq!(pick.types, ["simple", "moonpane"]);
     let picked = map([
         ("picked", true.into()),
         ("paths", Data::List(vec!["/in/trip.simple".into()])),

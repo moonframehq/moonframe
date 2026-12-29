@@ -63,6 +63,21 @@ fn only_sound_entries_for_the_app_are_listed_by_title() {
 }
 
 #[test]
+fn a_plugin_for_moonpane_is_one_for_simple() {
+    let text = list(&[
+        entry("a/new", COMMIT, "moonpane", "New"),
+        entry("a/old", COMMIT, "simple", "Old"),
+    ]);
+    let titles = |app: &str| -> Vec<String> {
+        let found = parse(&text, app).unwrap();
+        found.into_iter().map(|found| found.title).collect()
+    };
+    assert_eq!(titles("simple"), ["New", "Old"]);
+    // No other app gets them.
+    assert!(titles("moonframe").is_empty());
+}
+
+#[test]
 fn a_list_without_end_is_cut_short() {
     let entries: Vec<String> = (0..MOST + 5)
         .map(|index| entry(&format!("a/p{index}"), COMMIT, "simple", "Plugin"))

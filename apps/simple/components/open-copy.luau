@@ -1,5 +1,6 @@
--- Opens a chat someone sent, a `.simple` file: the user picks it, reads who
--- it says it is from and what is in it, and only then is it kept.
+-- Opens a chat someone sent, a `.simple` file, or a `.moonpane` one, for the
+-- name Simple is to have: the user picks it, reads who it says it is from and
+-- what is in it, and only then is it kept.
 
 local dialog = use "dialog"
 
@@ -33,7 +34,7 @@ return component {
 	update = function(state: State, msg: any): (State?, { any }?)
 		if msg == "pick" then
 			state.waiting_pick = true
-			return state, { { to = "app:pick", msg = { kind = "open", types = { "simple" }, prompt = "Open", reply = { picked = true } } } }
+			return state, { { to = "app:pick", msg = { kind = "open", types = { "simple", "moonpane" }, prompt = "Open", reply = { picked = true } } } }
 		elseif msg == "cancel" then
 			return { busy = false, waiting_pick = false }, nil
 		elseif msg == "open" then

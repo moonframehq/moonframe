@@ -20,7 +20,7 @@ use {
         super::{
             App,
             manifest::{self, valid_name},
-            plugins::{Listing, MOST, OwnIcon, title_case},
+            plugins::{Listing, MOST, OwnIcon, made_for, title_case},
             printable,
             source::package_name,
         },
@@ -166,7 +166,7 @@ impl Index {
                     .ok()?;
                 let ours = app.is_none_or(|app| {
                     let apps = entry.apps.as_ref().or(every.as_ref());
-                    apps.is_none_or(|apps| apps.iter().any(|name| name == app))
+                    apps.is_none_or(|apps| made_for(apps, app))
                 });
                 if !ours || !seen.insert(entry.name().to_owned()) {
                     return None;

@@ -1,6 +1,7 @@
 -- Links to Simple (`schemes` in its moonframe.toml): `simple://app/<id>` opens
 -- an app of the activity bar, `simple://saved/<id>` a saved UI beside a new
--- chat. It hears them on `app/url` and asks the shell to `go` there, as a
+-- chat. `moonpane://` links, for the name Simple is to have, do the same. It
+-- hears them on `app/url` and asks the shell to `go` there, as a
 -- window does (components/app-go checks that the app or saved UI is there).
 --
 -- Any web page or app can open a link, so it carries no more than that: a

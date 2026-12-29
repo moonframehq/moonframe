@@ -69,6 +69,15 @@ fn a_copy_sent_opens_and_stays_until_it_is_deleted() {
         (&json!("Trip"), &json!("Ana"), &json!(2))
     );
     assert_eq!(read["reply"], json!(path));
+    // What it is called does not matter: Simple is to write `.moonpane`.
+    let renamed = dir.path().join("trip.moonpane");
+    fs::copy(&path, &renamed).unwrap();
+    ask("read_copy", json!({ "read_copy": renamed })).unwrap();
+    let read = answered(&seen, "read_copy");
+    assert_eq!(
+        (&read["ok"], &read["title"]),
+        (&json!(true), &json!("Trip"))
+    );
     // Reading keeps nothing.
     assert_eq!(lock(&shared).copies.shared(), json!([]));
 
