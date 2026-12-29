@@ -12,7 +12,7 @@ pub(super) struct Tick {
 }
 
 pub(super) fn capacity(height: f32, metrics: &TimelineMetrics) -> usize {
-    ((height - 40.0).max(0.0) / metrics.spacing)
+    ((height - 2.0 * metrics.inset).max(0.0) / metrics.spacing)
         .floor()
         .max(1.0) as usize
 }
@@ -39,7 +39,7 @@ pub(super) fn ticks(
         .collect();
     let spread = metrics.spread * (metrics.magnification - 1.0) / 3.5;
     let total: f32 = ticks.iter().map(|tick| 1.0 + spread * tick.influence).sum();
-    let margin = 20.0_f32.min(height.max(0.0) / 2.0);
+    let margin = metrics.inset.min(height.max(0.0) / 2.0);
     let space = (height - 2.0 * margin).max(0.0);
     let mut cursor = margin;
     for tick in &mut ticks {
