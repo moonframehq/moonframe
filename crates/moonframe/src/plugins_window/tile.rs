@@ -15,7 +15,7 @@ use {
 };
 
 /// A square's side, its edge included.
-const SIDE: f32 = 44.;
+pub(super) const SIDE: f32 = 44.;
 /// What is left empty around a page, and between its lines.
 const EDGE: f32 = 4.;
 const GAP: f32 = 3.;

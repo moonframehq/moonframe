@@ -413,6 +413,98 @@ fn nothing_is_fetched_or_heard_before_the_user_says_so() {
 }
 
 #[test]
+fn a_server_is_added_picked_kept_and_taken_off() {
+    let port = servers::tests::serve(|request, _| match request {
+        "GET /v1/models HTTP/1.1" => (200, br#"{"data":[{"id":"whisper-small"}]}"#.to_vec()),
+        _ => (404, Vec::new()),
+    });
+    let mut rig = Rig::new();
+    let address = format!("http://localhost:{port}/v1");
+    let add = json!({ "server": { "add": format!("localhost:{port}") } });
+    // Only from where the user picks.
+    rig.tell("a-window", add.clone());
+    assert_eq!(rig.state["finding"], false);
+    rig.tell("voice-settings", add);
+    assert_eq!(rig.state["finding"], true);
+    // Another meanwhile is told no, not left waiting.
+    rig.tell("voice-settings", json!({ "server": { "add": "gpu" } }));
+    let told = rig.told.pop().unwrap();
+    assert_eq!((&told["add"], &told["ok"]), (&json!("gpu"), &json!(false)));
+    rig.until("found", |rig| rig.state["finding"] == false);
+    let told = rig.told.pop().unwrap();
+    let typed = json!(format!("localhost:{port}"));
+    assert_eq!((&told["add"], &told["ok"]), (&typed, &json!(true)));
+    assert_eq!(
+        rig.state["servers"],
+        json!([
+            { "address": address, "hears": ["whisper-small"], "reads": [] }
+        ])
+    );
+    let engine = format!("{address} whisper-small");
+    rig.until("ready", |rig| {
+        let engines = rig.state["engines"].as_array().unwrap();
+        (engines.iter()).any(|one| one["name"] == engine.as_str() && one["ready"] == true)
+    });
+    let engines = rig.state["engines"].as_array().unwrap();
+    assert!((engines.iter()).any(|one| one["name"] == engine.as_str() && one["remote"] == false));
+    rig.tell("voice-settings", json!({ "use": { "listen": engine } }));
+    assert_eq!(rig.state["listen"], engine);
+    let kept = Choices::load(&rig.folder.path().join("voice.json"));
+    assert_eq!((kept.servers.len(), kept.listen), (1, Some(engine)));
+
+    rig.tell("voice-settings", json!({ "server": { "remove": address } }));
+    assert_eq!(rig.state["servers"], json!([]));
+    assert_eq!(rig.state["listen"], LOCAL);
+    // Taken off while it is looked at again, it stays off.
+    rig.tell("voice-settings", json!({ "server": { "add": address } }));
+    rig.tell("voice-settings", json!({ "server": { "remove": address } }));
+    rig.until("looked", |rig| rig.state["finding"] == false);
+    assert_eq!(rig.state["servers"], json!([]));
+
+    rig.tell(
+        "voice-settings",
+        json!({ "server": { "add": "http://example.com" } }),
+    );
+    rig.until("refused", |rig| rig.state["finding"] == false);
+    let told = rig.told.pop().unwrap();
+    assert_eq!(
+        (&told["ok"], &told["error"]),
+        (&json!(false), &rig.state["server_error"])
+    );
+    assert!(
+        rig.state["server_error"]
+            .as_str()
+            .unwrap()
+            .contains("https")
+    );
+}
+
+#[test]
+fn a_conversation_ends_when_its_server_takes_another_key() {
+    use servers::tests::keyed;
+    let mut rig = Rig::new();
+    let with = |rig: &mut Rig, key| {
+        let next = rig.talk.choices.with_servers(vec![keyed(key)]);
+        rig.talk.keep_servers(&rig.host, next);
+    };
+    rig.begin();
+    with(&mut rig, None);
+    // Not one it uses.
+    with(&mut rig, Some("VOICE_OLD"));
+    assert!(rig.talk.session.is_some());
+    rig.talk.choices.speak = Some("https://example.com/v1 kokoro".into());
+    let known = rig.talk.choices.clone();
+    assert!(!known.asks_otherwise(&known.with_servers(vec![keyed(None)])));
+    assert!(known.asks_otherwise(&known.without("https://example.com/v1")));
+    let next = Choices {
+        speak: known.speak.clone(),
+        ..known.with_servers(vec![keyed(Some("VOICE_NEW"))])
+    };
+    rig.talk.keep_servers(&rig.host, next);
+    assert!(rig.talk.session.is_none());
+}
+
+#[test]
 fn what_is_picked_is_kept() {
     let mut rig = Rig::new();
     rig.tell(

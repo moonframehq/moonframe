@@ -73,3 +73,25 @@ fn a_stream_header_names_its_rate_and_channels() {
         192_000
     );
 }
+
+#[test]
+fn a_long_one_is_cut_where_it_is_quiet() {
+    let rate = 1_000;
+    let mut samples = vec![900; 25_000];
+    // Two pauses, the later one in the last third of the first piece.
+    samples[3_000..3_400].fill(1);
+    samples[8_000..8_400].fill(1);
+    let whole = Wav::new(rate, samples);
+    let pieces = whole.clone().pieces(10);
+    assert!((8_000..8_400).contains(&pieces[0].samples.len()));
+    assert!(pieces.iter().all(|piece| piece.seconds() <= 10.0));
+    let joined: Vec<i16> = pieces.into_iter().flat_map(|piece| piece.samples).collect();
+    assert_eq!(joined, whole.samples);
+
+    let short = Wav::new(rate, vec![900; 10_000]);
+    assert_eq!(short.clone().pieces(10), [short]);
+    // What is left over is long enough to hear.
+    let over = Wav::new(rate, vec![900; 10_001]).pieces(10);
+    assert!(over.len() == 2 && over[1].seconds() >= 1.0);
+    assert_eq!(Wav::default().pieces(10).len(), 1);
+}

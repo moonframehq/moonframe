@@ -14,6 +14,7 @@ fn voice() -> Data {
         "engines": [], "voices": [], "listen": "local", "speak": "local", "language": "fr",
         "languages": [{ "id": "en", "name": "English" }, { "id": "fr", "name": "French" }],
         "speed": 1, "pause": 0.9, "interrupt": false, "sampling": false,
+        "servers": [], "finding": false,
         "models": { "state": "missing", "percent": 0, "size": 1100000000 } }"#;
     data(&serde_json::from_str(json).unwrap())
 }
@@ -303,4 +304,79 @@ fn files_stay_with_the_words_typed_beside_them() {
     let (kept, sent) = files(&ws);
     assert_ne!(sent, kept);
     assert_eq!(sent, serde_json::json!(["/tmp/a.png"]));
+}
+
+#[test]
+fn a_server_is_added_from_the_settings_page_and_listed_there() {
+    const PAGE: &str = "voice-settings";
+    let (_dir, mut ws) = talking();
+    let page = |ws: &mut Workspace| format!("{:?}", ws.slot(PAGE).unwrap().view().unwrap());
+    assert!(page(&mut ws).contains("Find on This Computer"));
+    ws.take_outbox();
+    let typed = |ws: &mut Workspace, field: &str, value: &str| {
+        let msg = serde_json::json!({ "typed": field, "value": value });
+        ws.send(PAGE, PAGE, data(&msg));
+        fine(ws);
+    };
+    let add = |ws: &mut Workspace| {
+        ws.send(PAGE, PAGE, Data::map([("add", true.into())]));
+        sent(ws)
+    };
+    let ended = |ws: &mut Workspace, address: &str, ok: bool| {
+        let msg =
+            serde_json::json!({ "reply": "voice", "action": "server", "add": address, "ok": ok });
+        ws.send("provider:voice", PAGE, data(&msg));
+        fine(ws);
+    };
+    let asked = |address: &str, key: Option<&str>| {
+        let mut server = serde_json::json!({ "add": address });
+        if let Some(key) = key {
+            server["key_env"] = key.into();
+        }
+        [("voice".to_owned(), serde_json::json!({ "server": server }))]
+    };
+    let fields = |ws: &Workspace| {
+        let state = ws.slot(PAGE).unwrap().state().unwrap().unwrap();
+        let text = |key| state.get(key).unwrap().as_str().unwrap().to_owned();
+        (text("address"), text("key"))
+    };
+    let holds = |address: &str, key: &str| (address.to_owned(), key.to_owned());
+    assert_eq!(add(&mut ws), []);
+    typed(&mut ws, "address", "https://gpu");
+    typed(&mut ws, "key", "VOICE_GPU");
+    assert_eq!(add(&mut ws), asked("https://gpu", Some("VOICE_GPU")));
+
+    // Nothing is sent by Enter while a look is under way.
+    let add_msg = format!("{:?}", Data::map([("add", true.into())]));
+    let submits = |ws: &mut Workspace| page(ws).contains(&add_msg);
+    assert!(submits(&mut ws));
+    let mut now = json(&voice());
+    now["finding"] = true.into();
+    ws.set_host("voice", data(&now));
+    assert!(!submits(&mut ws));
+
+    now["finding"] = false.into();
+    now["servers"] = serde_json::json!([
+        { "address": "https://gpu/v1", "hears": ["voxtral-mini"], "reads": [] }
+    ]);
+    ws.set_host("voice", data(&now));
+    fine(&ws);
+    let shown = page(&mut ws);
+    assert!(shown.contains("Hears with voxtral-mini"), "{shown}");
+    ended(&mut ws, "https://gpu", true);
+    assert_eq!(fields(&ws), holds("", ""));
+
+    // One that failed stays, but its key goes to no other address.
+    typed(&mut ws, "address", "https://a");
+    typed(&mut ws, "key", "VOICE_A");
+    add(&mut ws);
+    ended(&mut ws, "https://a", false);
+    assert_eq!(fields(&ws), holds("https://a", "VOICE_A"));
+    typed(&mut ws, "address", "https://b");
+    assert_eq!(add(&mut ws), asked("https://b", None));
+    // Typed while that one is still asked, the next outlives its end.
+    typed(&mut ws, "address", "https://c");
+    typed(&mut ws, "key", "VOICE_C");
+    ended(&mut ws, "https://b", true);
+    assert_eq!(fields(&ws), holds("https://c", "VOICE_C"));
 }

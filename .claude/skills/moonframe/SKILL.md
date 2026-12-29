@@ -1509,6 +1509,9 @@ end,
   terminal closing (SIGINT, SIGTERM, SIGHUP, SIGQUIT) ask as `quit` does,
   and a second one stops the app at once. Quit from the Dock and logging
   out go around it.
+- `app:update`, `msg` `"draw"`, `"install"`, `"cancel"` or `"later"`: the
+  shell, and only it, draws the newer release in `app.update` in place of the
+  app's own pill, and answers it (docs/updates.md, "Drawing the offer").
 - `app:awake`, `msg` `{ hold = true, display = false, reason = "Scanning" }`
   or `{ hold = false }`: keeps the machine from sleeping when idle until
   this mod lets go (`display` starts on); `app.awake` says `held`, `display`
@@ -3713,11 +3716,12 @@ reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 `{ cancel = true }` (answered as a transcript with `cancelled = true`). Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
 engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "remote" "host"),
+}`, each engine `{ name, title, kind ("apple" "command" "host" "remote" "sherpa"),
 remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
-its output is the text), `"remote"` (`provider`: openai, groq, deepgram,
+its output is the text), `"sherpa"` (`model`, the folder of a sherpa-onnx
+model; `command` when it is not `sherpa-onnx-offline`), `"remote"` (`provider`: openai, groq, deepgram,
 elevenlabs, mistral or google, with its own address and default `model`; or
 without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
 request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`
@@ -4095,7 +4099,8 @@ tick. Animation follows `animation_speed` (0 disables it).
 For a compact chat rail, use the same element with `side = "left"`,
 `tick_width = 6`, `magnification = 4`, `radius = 3`, `spread = 0`,
 `dates = false`, `labels = "hover"`, `preview = true`. Entries may omit
-`day` and add `summary` for a three-line preview. `width` includes label/card
+`day` and add `summary` for a three-line preview (`summary_lines` allows up
+to 12, `emphasis = "summary"` brightens it, `inset` makes room above and below). `width` includes label/card
 space; `tick_width`, `tick_height` and `spacing` size the rail independently.
 `labels` can be `all`, `active`, `hover` or `none`; `magnification = 1`
 turns off the lens. The gallery demo has both configurations and live controls.

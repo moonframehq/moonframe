@@ -11,13 +11,15 @@
 //! session can while it is unlocked, and the page says so.
 
 use {
-    crate::{Scope, Var},
+    crate::Var,
     serde_json::{Value, json},
-    std::path::Path,
 };
 
 #[cfg(feature = "provider")]
-use std::{io::Write as _, path::PathBuf};
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+};
 
 /// Most hosts a key names.
 const MAX_HOSTS: usize = 50;
@@ -41,22 +43,6 @@ pub struct SshKey {
 }
 
 impl SshKey {
-    /// [`Scope::fit`] for a key, whose folder is never looked up again; nor
-    /// is `folder`, the asking chat's.
-    pub(crate) fn fit(
-        &self,
-        scope: &Scope,
-        folder: Option<&Path>,
-        agent: Option<&str>,
-    ) -> Option<usize> {
-        if !matches!(scope, Scope::Folder(_)) {
-            return scope.fit(None, agent, None, &|_| None);
-        }
-        let within = Path::new(self.within.as_deref()?);
-        let fits = folder?.starts_with(within);
-        fits.then(|| 1 + within.components().count())
-    }
-
     /// Keeps the `hosts` an agent names that it does not know yet, for the
     /// user to confirm: whether there was one.
     #[cfg(feature = "provider")]
@@ -237,7 +223,7 @@ pub(crate) fn told(path: &Path, key: &SshKey, socket: &Path) -> String {
 
 /// `path` as one word of a shell's.
 #[cfg(feature = "provider")]
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 

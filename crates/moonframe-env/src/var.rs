@@ -149,7 +149,9 @@ pub struct Var {
     pub value: SecretString,
     pub secret: bool,
     pub scope: Scope,
-    /// It is a key made for agents: its value is the private half's path.
+    /// The fingerprint of an agent commit key.
+    pub gpg: Option<GpgKey>,
+    /// The path of the public half of an agent SSH key.
     pub ssh: Option<SshKey>,
 }
 
@@ -339,7 +341,62 @@ pub(crate) fn masked(value: &str) -> String {
     format!("••••••••{end}")
 }
 
+/// The public certificate of a key the user made for agent commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GpgKey {
+    pub public: String,
+    pub fingerprint: String,
+    pub email: String,
+    pub within: Option<String>,
+}
+
+impl GpgKey {
+    fn to_json(&self) -> Value {
+        json!({"public": self.public, "fingerprint": self.fingerprint,
+               "email": self.email, "within": self.within})
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        Some(Self {
+            public: value["public"].as_str()?.to_owned(),
+            fingerprint: value["fingerprint"].as_str()?.to_owned(),
+            email: value["email"].as_str()?.to_owned(),
+            within: value["within"].as_str().map(str::to_owned),
+        })
+    }
+}
+
 impl Var {
+    pub(crate) fn is_key(&self) -> bool {
+        self.gpg.is_some() || self.ssh.is_some()
+    }
+
+    pub(crate) fn within(&self) -> Option<&str> {
+        self.gpg
+            .as_ref()
+            .and_then(|key| key.within.as_deref())
+            .or_else(|| self.ssh.as_ref()?.within.as_deref())
+    }
+
+    pub(crate) fn set_within(&mut self, within: Option<String>) {
+        if let Some(key) = &mut self.gpg {
+            key.within = within;
+        } else if let Some(key) = &mut self.ssh {
+            key.within = within;
+        }
+    }
+
+    /// [`Scope::fit`] for a key, whose folder is never looked up again; nor
+    /// is `folder`, the asking chat's.
+    pub(crate) fn key_fit(&self, folder: Option<&Path>, agent: Option<&str>) -> Option<usize> {
+        if !matches!(self.scope, Scope::Folder(_)) {
+            return self.scope.fit(None, agent, None, &|_| None);
+        }
+        let within = Path::new(self.within()?);
+        let fits = folder?.starts_with(within);
+        fits.then(|| 1 + within.components().count())
+    }
+
     /// Whether programs get the same of it as of `other`.
     pub(crate) fn gives(&self, other: &Self) -> bool {
         self.name == other.name
@@ -355,6 +412,9 @@ impl Var {
             "secret": self.secret,
             "scope": self.scope.to_json(),
         });
+        if let Some(gpg) = &self.gpg {
+            kept["gpg"] = gpg.to_json();
+        }
         if let Some(ssh) = &self.ssh {
             kept["ssh"] = ssh.to_json();
         }
@@ -369,6 +429,7 @@ impl Var {
             value: SecretString::from(kept["value"].as_str()?.to_owned()),
             secret: kept["secret"].as_bool().unwrap_or(true),
             scope: Scope::from_json(&kept["scope"]).ok()?,
+            gpg: GpgKey::from_json(&kept["gpg"]),
             ssh: SshKey::from_json(&kept["ssh"]),
         })
     }
@@ -384,6 +445,9 @@ impl Var {
             "shown": if self.secret { masked(value) } else { value.to_owned() },
             "scope": self.scope.to_json(),
         });
+        if let Some(gpg) = &self.gpg {
+            shown["gpg"] = gpg.to_json();
+        }
         if let Some(ssh) = &self.ssh {
             shown["ssh"] = ssh.to_json();
             shown["ssh"]["path"] = json!(value);

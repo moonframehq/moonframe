@@ -23,6 +23,9 @@ provider = [
   "dep:moonframe-packages",
   "dep:moonframe-providers",
   "dep:nix",
+  "dep:pgp",
+  "dep:rand",
+  "dep:sha2",
   "dep:sysinfo",
   "dep:tracing",
 ]
@@ -34,8 +37,11 @@ getrandom            = { optional = true, workspace = true }
 moonframe-core       = { optional = true, workspace = true }
 moonframe-packages   = { optional = true, workspace = true }
 moonframe-providers  = { features = ["secrets"], optional = true, workspace = true }
+pgp                  = { optional = true, workspace = true }
+rand                 = { optional = true, workspace = true }
 secrecy.workspace    = true
 serde_json.workspace = true
+sha2                 = { optional = true, workspace = true }
 sysinfo              = { optional = true, workspace = true }
 tracing              = { optional = true, workspace = true }
 
