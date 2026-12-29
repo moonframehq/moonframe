@@ -270,6 +270,10 @@ fn buffered_rows_are_checked_before_culling(cx: &mut TestAppContext) {
             r#"if i == 64 then return ui.row { ui.row { key = "nested" } } end"#,
         ),
         (
+            "fly",
+            r#"if i == 64 then return ui.row { fly = "row" } end"#,
+        ),
+        (
             "state",
             r#"if i == 64 then return ui.text { "text", state = "active" } end"#,
         ),

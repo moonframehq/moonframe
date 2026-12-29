@@ -53,6 +53,7 @@ impl Budget {
                     && s.ends.is_none()
                     && s.measure.is_none()
                     && s.scroll_to.is_none()
+                    && s.fly.is_none()
                     && !s.frame.follow
                     && s.frame.scroll == Scroll::No
                     && s.frame.float.is_none()
@@ -189,6 +190,7 @@ impl Buffered {
                 owner: &self.owner,
                 path: self.path.clone(),
                 parent: self.parent,
+                index: 0,
                 crumb: None,
             };
             let mut motion = Motion::default();

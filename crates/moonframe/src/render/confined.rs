@@ -54,6 +54,12 @@ pub(crate) fn flatten(id: WindowId, flat: bool) {
     });
 }
 
+/// Whether the mods in `window` draw no layers now.
+pub(super) fn is_flat(window: &Window) -> bool {
+    let id = window.window_handle().window_id();
+    FLAT.with_borrow(|windows| windows.contains(&id))
+}
+
 /// `child`, a mod's view, with its layers kept within its own box for as
 /// long as it is drawn, until [`unconfine`].
 pub(crate) fn confine(child: AnyElement) -> Confined {
@@ -80,8 +86,7 @@ pub(crate) struct Confined {
 impl Confined {
     /// Whether it is a layer that does not draw now.
     fn is_held(&self, window: &Window) -> bool {
-        let id = window.window_handle().window_id();
-        !self.sets_area && FLAT.with_borrow(|windows| windows.contains(&id))
+        !self.sets_area && is_flat(window)
     }
 }
 
