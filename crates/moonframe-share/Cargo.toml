@@ -1,0 +1,26 @@
+[package]
+description            = "Live read-only links to Simple chats through Sheprd relays"
+edition.workspace      = true
+license.workspace      = true
+name                   = "moonframe-share"
+publish.workspace      = true
+repository.workspace   = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+herdr-chat-protocol.workspace = true
+moonframe-chat-view.workspace = true
+quinn.workspace               = true
+secrecy.workspace             = true
+sheprd-relay                  = { features = ["client"], workspace = true }
+sheprd-share.workspace        = true
+tempfile.workspace            = true
+thiserror.workspace           = true
+tokio                         = { features = ["macros", "rt", "sync", "time"], workspace = true }
+
+[dev-dependencies]
+sheprd-relay = { features = ["server"], workspace = true }

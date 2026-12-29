@@ -122,7 +122,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.2",
 ]
 
 [[package]]
@@ -140,7 +140,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.2",
 ]
 
 [[package]]
@@ -691,7 +691,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 5.19.0",
+ "zbus 5.19.2",
 ]
 
 [[package]]
@@ -709,7 +709,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
- "zbus 6.9.0",
+ "zbus 6.10.0",
 ]
 
 [[package]]
@@ -998,7 +998,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus 5.19.0",
+ "zbus 5.19.2",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -1013,7 +1013,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus 5.19.0",
+ "zbus 5.19.2",
 ]
 
 [[package]]
@@ -1087,6 +1087,59 @@ dependencies = [
  "dunce",
  "fs_extra",
  "pkg-config",
+]
+
+[[package]]
+name = "axum"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
+dependencies = [
+ "axum-core",
+ "base64 0.22.1",
+ "bytes",
+ "form_urlencoded",
+ "futures-util",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "itoa",
+ "matchit",
+ "memchr",
+ "mime",
+ "percent-encoding",
+ "pin-project-lite",
+ "serde_core",
+ "serde_json",
+ "serde_path_to_error",
+ "serde_urlencoded",
+ "sha1 0.10.7",
+ "sync_wrapper",
+ "tokio",
+ "tokio-tungstenite",
+ "tower",
+ "tower-layer",
+ "tower-service",
+]
+
+[[package]]
+name = "axum-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "http-body-util",
+ "mime",
+ "pin-project-lite",
+ "sync_wrapper",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]
@@ -6961,6 +7014,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6986,6 +7045,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -8131,7 +8191,7 @@ dependencies = [
  "objc2-io-kit",
  "thiserror 2.0.21",
  "windows 0.62.2",
- "zbus 5.19.0",
+ "zbus 5.19.2",
 ]
 
 [[package]]
@@ -8936,6 +8996,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2532096657941c2fea9c289d370a250971c689d4f143798ff67113ec042024a5"
 
 [[package]]
+name = "matchit"
+version = "0.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
+
+[[package]]
 name = "maybe-dangling"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9467,8 +9533,11 @@ dependencies = [
  "moonframe-providers",
  "moonframe-reach",
  "moonframe-scheduler",
+ "moonframe-share",
+ "nix 0.31.4",
  "rusqlite",
  "rustix 1.1.6",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -10019,7 +10088,7 @@ dependencies = [
  "toml 1.2.0+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
- "tungstenite",
+ "tungstenite 0.30.0",
  "ureq",
  "url",
  "wasmtime",
@@ -10119,6 +10188,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "moonframe-share"
+version = "1.11.0"
+dependencies = [
+ "moonframe-chat-view",
+ "quinn",
+ "secrecy",
+ "sheprd-chat-protocol",
+ "sheprd-relay",
+ "sheprd-share",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
@@ -10238,7 +10322,7 @@ dependencies = [
  "nix 0.31.4",
  "rusqlite",
  "serde_json",
- "sha1",
+ "sha1 0.11.0",
  "sha2 0.11.1",
  "socket2",
  "sysinfo 0.40.5",
@@ -10900,7 +10984,7 @@ dependencies = [
  "mac-notification-sys",
  "serde",
  "tauri-winrt-notification",
- "zbus 6.9.0",
+ "zbus 6.10.0",
 ]
 
 [[package]]
@@ -11783,8 +11867,8 @@ dependencies = [
  "serde_bytes",
  "sha2 0.10.9",
  "subtle",
- "zbus 5.19.0",
- "zbus_macros 5.19.0",
+ "zbus 5.19.2",
+ "zbus_macros 5.19.2",
  "zeroize",
  "zvariant",
 ]
@@ -11816,7 +11900,7 @@ dependencies = [
  "serde_bytes",
  "sha2 0.11.1",
  "subtle",
- "zbus 6.9.0",
+ "zbus 6.10.0",
  "zeroize",
  "zgvariant",
 ]
@@ -12348,7 +12432,7 @@ dependencies = [
  "replace_with",
  "ripemd",
  "rsa",
- "sha1",
+ "sha1 0.11.0",
  "sha1-checked",
  "sha2 0.11.1",
  "sha3",
@@ -13573,6 +13657,7 @@ checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
 dependencies = [
  "aws-lc-rs",
  "pem",
+ "ring",
  "rustls-pki-types",
  "time",
  "x509-parser",
@@ -14092,7 +14177,7 @@ dependencies = [
  "winit",
  "x11rb",
  "xkbcommon 0.9.0",
- "zbus 6.9.0",
+ "zbus 6.10.0",
  "zeroize",
 ]
 
@@ -14866,6 +14951,17 @@ dependencies = [
 
 [[package]]
 name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
+]
+
+[[package]]
+name = "sha1"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
@@ -14882,7 +14978,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "791ea67ee2842fadd3df7482d5dcd572968573f7c2359adf2328b8d4c271de49"
 dependencies = [
  "digest 0.11.3",
- "sha1",
+ "sha1 0.11.0",
  "zeroize",
 ]
 
@@ -14979,7 +15075,7 @@ dependencies = [
 [[package]]
 name = "sheprd-backend"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "serde",
  "sheprd-protocol",
@@ -14989,7 +15085,7 @@ dependencies = [
 [[package]]
 name = "sheprd-chat-protocol"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -15004,11 +15100,12 @@ dependencies = [
 [[package]]
 name = "sheprd-client"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "base64 0.23.1",
  "crossbeam-channel",
  "interprocess",
+ "libc",
  "libproc",
  "process-wrap",
  "rustix 1.1.6",
@@ -15020,6 +15117,7 @@ dependencies = [
  "sheprd-relay",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.0+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
  "uuid",
@@ -15031,8 +15129,9 @@ dependencies = [
 [[package]]
 name = "sheprd-core-client"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
+ "base64 0.23.1",
  "crossbeam-channel",
  "libproc",
  "rustix 1.1.6",
@@ -15051,7 +15150,7 @@ dependencies = [
 [[package]]
 name = "sheprd-credentials"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -15078,7 +15177,7 @@ dependencies = [
 [[package]]
 name = "sheprd-github"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "chrono",
  "getrandom 0.4.3",
@@ -15098,7 +15197,7 @@ dependencies = [
 [[package]]
 name = "sheprd-i18n"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "fluent",
  "fluent-langneg 0.14.2",
@@ -15112,7 +15211,7 @@ dependencies = [
 [[package]]
 name = "sheprd-machine-screen"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -15121,7 +15220,7 @@ dependencies = [
 [[package]]
 name = "sheprd-mcp"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -15149,7 +15248,7 @@ dependencies = [
 [[package]]
 name = "sheprd-protocol"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "base64 0.23.1",
  "bincode",
@@ -15161,22 +15260,34 @@ dependencies = [
 [[package]]
 name = "sheprd-relay"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
+ "axum",
  "base64 0.23.1",
+ "futures-util",
  "getrandom 0.4.3",
+ "hmac 0.13.0",
  "p256",
+ "percent-encoding",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "ureq",
  "url",
 ]
 
 [[package]]
 name = "sheprd-session"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "serde",
  "serde_json",
@@ -15185,9 +15296,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-share"
+version = "0.1.0"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
+dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "p256",
+ "quinn",
+ "regex",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sheprd-chat-protocol",
+ "sheprd-client",
+ "sheprd-relay",
+ "sheprd-tunnel",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "sheprd-terminal"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -15200,9 +15335,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-tunnel"
+version = "0.1.0"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
+dependencies = [
+ "chacha20poly1305",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "ml-kem",
+ "sha2 0.11.1",
+ "snow",
+ "thiserror 2.0.21",
+ "tokio",
+ "web-time",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
 name = "sheprd-updater"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "chrono",
  "ed25519-dalek 2.2.0",
@@ -15218,12 +15372,13 @@ dependencies = [
  "tracing",
  "ureq",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
 name = "sheprd-usage"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "aes 0.9.3",
  "cbc 0.2.1",
@@ -15235,8 +15390,9 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "sha1",
+ "sha1 0.11.0",
  "sha2 0.11.1",
+ "sheprd-chat-protocol",
  "sheprd-client",
  "thiserror 2.0.21",
  "tracing",
@@ -15250,7 +15406,7 @@ dependencies = [
 [[package]]
 name = "sheprd-vcs"
 version = "0.1.0"
-source = "git+https://github.com/penso/herdr-gpui?rev=17e5b902c879c74c09d571cd6be62edd51525bc5#17e5b902c879c74c09d571cd6be62edd51525bc5"
+source = "git+https://github.com/penso/herdr-gpui?rev=23a8944b45425c9195131cac4890709b4f70a07a#23a8944b45425c9195131cac4890709b4f70a07a"
 dependencies = [
  "secrecy",
  "serde_json",
@@ -15541,6 +15697,24 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "snow"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cdc2f454d9ede9afabf52b058a4b871c856df58efb1ffa8ea1e67e32c40c42f"
+dependencies = [
+ "blake2",
+ "blake3",
+ "chacha20poly1305",
+ "curve25519-dalek 5.1.0",
+ "getrandom 0.4.3",
+ "p256",
+ "ring",
+ "rustc_version",
+ "sha2 0.11.1",
+ "subtle",
 ]
 
 [[package]]
@@ -16399,6 +16573,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
+dependencies = [
+ "futures-util",
+ "log",
+ "tokio",
+ "tungstenite 0.29.0",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16910,6 +17096,22 @@ dependencies = [
 
 [[package]]
 name = "tungstenite"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c01152af293afb9c7c2a57e4b559c5620b421f6d133261c60dd2d0cdb38e6b8"
+dependencies = [
+ "bytes",
+ "data-encoding",
+ "http",
+ "httparse",
+ "log",
+ "rand 0.9.5",
+ "sha1 0.10.7",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tungstenite"
 version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
@@ -16920,7 +17122,7 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.10.3",
- "sha1",
+ "sha1 0.11.0",
  "thiserror 2.0.21",
 ]
 
@@ -19605,6 +19807,7 @@ dependencies = [
  "lazy_static",
  "nom 7.1.3",
  "oid-registry",
+ "ring",
  "rusticata-macros",
  "thiserror 2.0.21",
  "time",
@@ -19821,9 +20024,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -19849,16 +20052,16 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow 1.0.4",
- "zbus_macros 5.19.0",
+ "zbus_macros 5.19.2",
  "zbus_names",
  "zvariant",
 ]
 
 [[package]]
 name = "zbus"
-version = "6.9.0"
+version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
+checksum = "864b30029321e952c93213b115aa6d5f66380f0ae60d2b754acabcf5917cec74"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -19875,7 +20078,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.101.0",
  "winnow 1.0.4",
- "zbus_macros 6.9.0",
+ "zbus_macros 6.10.0",
  "zbus_utils",
  "zcheapstr",
  "zocket",
@@ -19909,9 +20112,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.0"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -19924,9 +20127,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.9.0"
+version = "6.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375"
+checksum = "f55c0c0c70a7ac72d0d9ce68feec806e52223157877989ec2ad2367500962b99"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -19947,9 +20150,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_utils"
-version = "6.2.0"
+version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6"
+checksum = "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -20274,15 +20477,15 @@ dependencies = [
 
 [[package]]
 name = "zruntime"
-version = "0.2.5"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
+checksum = "1b214ddfea2e1470ce2df7c276e778b459c2b5421da8d5164e30b19ebb8d3a9b"
 dependencies = [
  "futures-core",
  "futures-io",
  "libc",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zocket",
 ]
 
@@ -20358,9 +20561,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.15.1"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
@@ -20387,9 +20590,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant_utils"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",

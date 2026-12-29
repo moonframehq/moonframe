@@ -1,9 +1,8 @@
 //! Settings' Security page in Simple (`components/simple-security`): what it
 //! asks the `env` provider for about the keys made for agents, and what it
 //! does with the answers. The provider decides (crates/moonframe-env).
-use {
-    super::{simple_plugins::simple, *},
-    crate::{Acting, Platform, ViewAct, WindowState},
+use crate::{
+    Acting, Data, Platform, ViewAct, WindowState, Workspace, tests::simple_plugins::simple,
 };
 
 const PAGE: &str = "settings-security";
@@ -54,18 +53,19 @@ fn gpg_key() -> Data {
     ])
 }
 
-/// The page on Linux, where any program can read the keyring, with `keys`.
-fn page(keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
-    page_on(Platform::Linux, keys)
-}
-
-fn page_on(platform: Platform, keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
+fn security_window(platform: Platform) -> (tempfile::TempDir, Workspace) {
     let (dir, mut ws) = simple(&[]);
     ws.set_window(WindowState {
         platform,
         size: Some((680, 480)),
         ..WindowState::default()
     });
+    (dir, ws)
+}
+
+/// The page on Linux, where any program can read the keyring, with `keys`.
+fn page(keys: Vec<Data>) -> (tempfile::TempDir, Workspace) {
+    let (dir, mut ws) = security_window(Platform::Linux);
     show(&mut ws, keys);
     ws.take_outbox();
     (dir, ws)
@@ -139,11 +139,22 @@ fn before_any_key_each_card_says_what_makes_one() {
 }
 
 #[test]
-fn windows_omits_the_empty_ssh_card_but_keeps_signing_setup() {
-    let (_dir, ws) = page_on(Platform::Windows, vec![]);
+fn windows_omits_the_empty_ssh_card_and_follows_signing_capability() {
+    let (_dir, mut ws) = security_window(Platform::Windows);
+    ws.set_host("env", Data::map([("vars", list(&[]))]));
     let shown = lines(&ws);
     assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
-    assert!(shown.contains("Set up signing"));
+    assert!(shown.contains("Commit signing") && shown.contains("can't be signed"));
+    assert!(!shown.contains("Set up signing"));
+
+    // The provider controls signing availability independently of the SSH card.
+    ws.set_host(
+        "env",
+        Data::map([("vars", list(&[])), ("commit_signing", true.into())]),
+    );
+    let shown = lines(&ws);
+    assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
+    assert!(shown.contains("Set up signing") && !shown.contains("can't be signed"));
 }
 
 #[test]
