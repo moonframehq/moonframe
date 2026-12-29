@@ -386,6 +386,41 @@ fn a_repair_that_keeps_all_only_after_a_launch_is_refused() {
 }
 
 #[test]
+fn a_repair_that_forgets_at_the_next_launch_is_refused() {
+    let app = app();
+    let case = look(&app, &kept())["case"].clone();
+    let edit = "EDIT main.luau\n<<<<<<<\n  init = function(previous) return previous or\n=======\n  \
+                init = function(previous, _, restored) return not restored and previous or\n>>>>>>>\n";
+    let refused = attempt(&app, &case, &format!("{edit}{GOOD}"));
+    let why = refused["error"].as_str().unwrap();
+    assert!(why.contains("as the app starts"), "{refused}");
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+}
+
+#[test]
+fn a_window_may_start_some_of_it_over_at_each_launch() {
+    let app = App::new();
+    app.file(
+        "window-1/main.luau",
+        r#"return mod {
+  init = function(previous, _, restored)
+    local state = previous or { note = "" }
+    if restored then state.open = false end
+    return state
+  end,
+  view = function(state) return ui.text(string.uper(state.note)) end,
+}
+"#,
+    );
+    app.turn(&["Make a note"], 1);
+    let kept = json!({ "#shown": { "note": "typed", "open": true } });
+    let case = look(&app, &kept)["case"].clone();
+    let edit = "EDIT main.luau\n<<<<<<<\nstring.uper\n=======\nstring.upper\n>>>>>>>\n";
+    let done = attempt(&app, &case, edit);
+    assert_eq!(done["ok"], true, "{done}");
+}
+
+#[test]
 fn a_window_that_breaks_only_as_the_app_starts_is_repaired() {
     let app = App::new();
     let starts = r#"return mod {

@@ -475,38 +475,69 @@ fn again(why: impl Into<String>) -> Refused {
     }
 }
 
+/// Whether `files` end what broke and leave what the user did: as the window
+/// gets them, its files changing while it is drawn, and at the next launch
+/// (`relaunched`), as `init` may do another thing there.
+fn drawn_well(
+    places: &Places,
+    case: &Case,
+    files: &Files,
+    relaunched: bool,
+) -> Result<(), Refused> {
+    let it = Rehearsal {
+        relaunched,
+        ..case.it.clone()
+    };
+    let mut keeps = it.state.clone();
+    let mut known = Vec::new();
+    if relaunched {
+        // What the window itself starts over at a launch, or fails at then, is
+        // not the repair's doing.
+        let was = try_out(places, &case.files, &it)?;
+        for (part, was) in &was.state {
+            if let Some(kept) = keeps.get_mut(part) {
+                *kept = still_there(kept, was);
+            }
+        }
+        if !case.it.relaunched {
+            known = was.errors;
+        }
+    }
+    let when = if relaunched {
+        " as the app starts"
+    } else {
+        ""
+    };
+    let done = try_out(places, files, &it)?;
+    if done.errors.iter().any(|error| !known.contains(error)) {
+        let errors = done.errors.join("\n");
+        return Err(again(format!(
+            "With those edits it still fails{when}:\n{errors}"
+        )));
+    }
+    if let Some(lost) = lost(&it.copy, &keeps, &done.state) {
+        return Err(again(format!(
+            "With those edits it forgets what the user did{when}: `{lost}` of its state is gone or \
+             another."
+        )));
+    }
+    if let Some(after) = &done.after
+        && let Some(field) = dropped(&done.state, after)
+    {
+        return Err(again(format!(
+            "With those edits what the user did takes `{field}` out of its state."
+        )));
+    }
+    Ok(())
+}
+
 fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Value, Refused> {
     let files = edited(&case.files, answer).map_err(again)?;
     {
         let work = Arc::clone(&lock(shared).versions.work);
         let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
-        // As the window gets it: its files change while it is drawn.
-        let reloaded = Rehearsal {
-            relaunched: false,
-            ..case.it.clone()
-        };
-        let done = try_out(&job.places, &files, &reloaded)?;
-        let mut errors = done.errors.clone();
-        if errors.is_empty() && case.it.relaunched {
-            errors = try_out(&job.places, &files, &case.it)?.errors;
-        }
-        if !errors.is_empty() {
-            let errors = errors.join("\n");
-            return Err(again(format!("With those edits it still fails:\n{errors}")));
-        }
-        if let Some(lost) = lost(&case.it, &done.state) {
-            return Err(again(format!(
-                "With those edits it forgets what the user did: `{lost}` of its state is gone or \
-                 another."
-            )));
-        }
-        if let Some(after) = &done.after
-            && let Some(field) = dropped(&done.state, after)
-        {
-            return Err(again(format!(
-                "With those edits what the user did takes `{field}` out of its state."
-            )));
-        }
+        drawn_well(&job.places, case, &files, false)?;
+        drawn_well(&job.places, case, &files, true)?;
     }
     let now = super::Now {
         state: Some(to_json(&Data::Map(case.it.state.clone()))),
@@ -540,19 +571,44 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
     }))
 }
 
-/// Where what the parts of the copy `it` kept is not all there `after`. The
+/// Where what the parts of `copy` kept `before` is not all there `after`. The
 /// mod's other parts are not drawn away from the window, and start as new.
-fn lost(it: &Rehearsal, after: &BTreeMap<String, Data>) -> Option<String> {
-    let copy = format!("#{}", it.copy);
+fn lost(
+    copy: &str,
+    before: &BTreeMap<String, Data>,
+    after: &BTreeMap<String, Data>,
+) -> Option<String> {
+    let copy = format!("#{copy}");
     let own = |part: &str| {
         part.strip_prefix(&copy)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     };
     // A part it does not draw now keeps what it had, saved.
-    it.state
+    before
         .iter()
         .filter(|(part, _)| own(part))
         .find_map(|(part, kept)| missing(kept, after.get(part)?, ""))
+}
+
+/// What of `before` is there `after`, with `Nil` for what is not.
+fn still_there(before: &Data, after: &Data) -> Data {
+    match (before, after) {
+        (Data::Map(before), Data::Map(after)) => {
+            let there = before.iter().map(|(key, value)| {
+                let after = after.get(key).unwrap_or(&Data::Nil);
+                (key.clone(), still_there(value, after))
+            });
+            Data::Map(there.collect())
+        },
+        (Data::List(before), Data::List(after)) => {
+            let there = before.iter().enumerate();
+            let there = there
+                .map(|(index, value)| still_there(value, after.get(index).unwrap_or(&Data::Nil)));
+            Data::List(there.collect())
+        },
+        _ if missing(before, after, "").is_none() => before.clone(),
+        _ => Data::Nil,
+    }
 }
 
 /// The path in `before` of a value that `after` has not: more may be there,
