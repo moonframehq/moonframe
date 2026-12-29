@@ -30,26 +30,26 @@ impl<'a> Deadline<'a> {
     }
 }
 
+/// macOS refuses a timeout (EINVAL) once the other end is closed. What it had
+/// said can still be read, and nothing waits on such a socket. A zero timeout,
+/// the other invalid one, never gets here.
+fn unless_closed(set: io::Result<()>) -> io::Result<()> {
+    match set {
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        set => set,
+    }
+}
+
 impl Read for Deadline<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match self.stream.set_read_timeout(Some(self.left()?)) {
-            Ok(()) => self.stream.read(buf),
-            // macOS rejects socket options after the peer closes. Drain any
-            // queued reply without risking a blocking read with no timeout.
-            #[cfg(target_os = "macos")]
-            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
-                use rustix::net::{RecvFlags, recv};
-                let (read, _) = recv(self.stream, buf, RecvFlags::DONTWAIT)?;
-                Ok(read)
-            },
-            Err(error) => Err(error),
-        }
+        unless_closed(self.stream.set_read_timeout(Some(self.left()?)))?;
+        self.stream.read(buf)
     }
 }
 
 impl Write for Deadline<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.stream.set_write_timeout(Some(self.left()?))?;
+        unless_closed(self.stream.set_write_timeout(Some(self.left()?)))?;
         self.stream.write(buf)
     }
 
@@ -61,21 +61,24 @@ impl Write for Deadline<'_> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use crate::mcp::socket::deadline::{Deadline, Duration, Read, UnixStream, Write, io};
 
     #[test]
-    fn a_reply_remains_readable_after_the_sender_closes() {
+    fn what_was_said_before_the_other_end_closed_is_read() {
         let (one, mut other) = UnixStream::pair().unwrap();
-        other.write_all(b"done\n").unwrap();
+        other.write_all(b"told").unwrap();
         drop(other);
-
-        let mut reply = Deadline::new(&one, Duration::from_secs(5));
-        let mut buf = [0; 2];
-        reply.read_exact(&mut buf).unwrap();
-        assert_eq!(&buf, b"do");
-        let mut rest = String::new();
-        reply.read_to_string(&mut rest).unwrap();
-        assert_eq!(rest, "ne\n");
+        let mut frame = Deadline::new(&one, Duration::from_secs(5));
+        let mut prefix = [0; 2];
+        frame.read_exact(&mut prefix).unwrap();
+        assert_eq!(&prefix, b"to");
+        let mut told = String::new();
+        frame.read_to_string(&mut told).unwrap();
+        assert_eq!(told, "ld");
+        assert_eq!(
+            frame.write_all(b"x").unwrap_err().kind(),
+            io::ErrorKind::BrokenPipe
+        );
     }
 
     #[test]

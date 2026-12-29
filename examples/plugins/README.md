@@ -10,6 +10,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Focus Timer](focus-timer) | Starter, Simple | Time to focus, then a break, in the status line. |
 | [Agent Talk](agent-talk) | Simple | What your agents and their sub-agents say to each other, with the last 24 hours to play again, as an app in the activity bar. |
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
+| [Beside](beside) | Simple | The chats you have open next to each other, as many as fit. |
 | [Chat List](chat-list) | Simple | Your apps and chats by name on the left, in place of the activity bar. |
 | [Commonplace](commonplace) | Simple | Your notes, journal and wiki from your Commonplace vault, as an app in the activity bar. |
 | [Countdown](countdown) | Simple | The days until a trip or a deadline, in the line under the chat. |
@@ -23,6 +24,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
 | [Report Issue](report-issue) | Simple | A bug report on GitHub, filled in with your versions, system and last error, from the line under the chat. On from the start. |
+| [Stacked](stacked) | Simple | The chats you have open as sheets that slide over each other, each with a strip at its left. |
 | [Voice](voice) | Simple | Talk with a chat and hear its agent answer, on your computer with no key. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |

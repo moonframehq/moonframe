@@ -445,7 +445,7 @@ impl Env {
         self.refresh();
         if let Some(unread) = &self.unread {
             return Err(format!(
-                "the app can't read what it keeps: {unread}. Ask the user to unlock the keyring, then press Try again in Settings, Environment"
+                "the app can't read what it keeps: {unread}. Ask the user to unlock the keyring, then press Try again in Settings, Security"
             ));
         }
         let worked = ssh::hosts(hosts)?;
@@ -458,7 +458,7 @@ impl Env {
         let id = match given {
             Some(id) => id,
             None if self.vars.iter().any(|var| var.ssh.is_some()) => {
-                return Err("the user keeps an SSH key for agents, but not for you in this folder: ask them, they change that in Settings, Environment".to_owned());
+                return Err("the user keeps an SSH key for agents, but not for you in this folder: ask them, they change that in Settings, Security".to_owned());
             },
             None => self.make_key()?,
         };
@@ -468,7 +468,7 @@ impl Env {
         let public = key.public.clone();
         if self.private(&public)?.is_none() {
             return Err(format!(
-                "the keyring no longer has the private half of {0}: ask the user to delete {0} in Settings, Environment, then ask for a new one",
+                "the keyring no longer has the private half of {0}: ask the user to delete {0} in Settings, Security, then ask for a new one",
                 var.name
             ));
         }
@@ -484,7 +484,7 @@ impl Env {
         let mut told = ssh::told(&path, key.ok_or("the key is gone")?, &socket);
         if noted {
             told.push_str(
-                "\n\nNoted. The user confirms it in Settings, Environment before later chats are told.",
+                "\n\nNoted. The user confirms it in Settings, Security before later chats are told.",
             );
         }
         Ok(told)

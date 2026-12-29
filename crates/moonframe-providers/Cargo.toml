@@ -92,7 +92,6 @@ webpki-roots                 = { optional = true, workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 block2.workspace    = true
 dispatch2.workspace = true
-rustix              = { features = ["net"], workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { features = ["event", "time"], workspace = true }

@@ -329,6 +329,30 @@ impl Pointer {
         Some(with_fields(msg, fields))
     }
 
+    /// Opt in on the press message. Existing drags must not receive a
+    /// synthetic release, which could commit an unfinished edit.
+    pub fn cancel_on_loss(&self) -> bool {
+        matches!(
+            self.press
+                .as_ref()
+                .and_then(|msg| msg.get("cancel_on_loss")),
+            Some(Data::Bool(true))
+        )
+    }
+
+    pub fn cancel_message(&self, travel: &Travel, button: &str, clicks: usize) -> Option<Data> {
+        if !self.cancel_on_loss() {
+            return None;
+        }
+        let Data::Map(mut fields) =
+            self.press_message(PointerPhase::Up, travel, button, clicks, Held::default())?
+        else {
+            return None;
+        };
+        fields.insert("cancelled".into(), Data::Bool(true));
+        Some(Data::Map(fields))
+    }
+
     /// What `wheel` sends: `{ x, y, width, height, dx, dy, zoom, ... }`,
     /// `dx` and `dy` the pixels scrolled, `zoom` a pinch's change (0.1 is
     /// 10 % larger), 0 for a scroll.
