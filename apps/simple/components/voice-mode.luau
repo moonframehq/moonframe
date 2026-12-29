@@ -153,24 +153,31 @@ local function mic(voice: any, active: boolean, pending: boolean): any
 	local look = now.look
 	-- The light behind the mic swells with whoever talks.
 	local side = if not active then 26 else 20 + math.floor(6 * math.clamp(voice.level or 0, 0, 1))
+	local action = if pending then nil elseif not active then "mic" elseif voice.finishing then "end" elseif voice.state == "speaking" then "hush" else "finish"
+	-- VoiceOver activates the named button directly. Its full-size child
+	-- takes mouse-down and stops it before the button can arm a click.
 	return ui.row {
-		width = 26,
-		height = 26,
-		shrink = false,
-		align = "center",
-		justify = "center",
-		cursor = "pointer",
-		pointer = { press = if pending then "wait" elseif not active then "mic" elseif voice.finishing then "end" elseif voice.state == "speaking" then "hush" else "finish" },
+		msg = action,
 		tooltip = now.tip,
+		shrink = false,
 		ui.row {
-			class = if active then "voice-mic" else "voice-idle",
-			state = look,
-			width = side,
-			height = side,
+			width = 26,
+			height = 26,
 			shrink = false,
 			align = "center",
 			justify = "center",
-			ui.icon { class = if active then "voice-mic-icon" else nil, state = look, name = if look == "muted" then "mic-off" else "mic", size = "small" },
+			cursor = "pointer",
+			pointer = { press = action or "wait" },
+			ui.row {
+				class = if active then "voice-mic" else "voice-idle",
+				state = look,
+				width = side,
+				height = side,
+				shrink = false,
+				align = "center",
+				justify = "center",
+				ui.icon { class = if active then "voice-mic-icon" else nil, state = look, name = if look == "muted" then "mic-off" else "mic", size = "small" },
+			},
 		},
 	}
 end

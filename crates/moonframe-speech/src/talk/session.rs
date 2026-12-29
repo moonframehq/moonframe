@@ -37,11 +37,21 @@ const NO_WORDS: &str = "No words were heard in what you said. Try again, closer 
 /// Something that listens until dropped: the microphone, or a test's.
 pub(super) trait Ear: Send {
     fn send_now(&self);
+    fn finish(&self);
+    fn finished(&self) -> bool;
 }
 
 impl Ear for Listener {
     fn send_now(&self) {
         Listener::send_now(self);
+    }
+
+    fn finish(&self) {
+        Listener::finish(self);
+    }
+
+    fn finished(&self) -> bool {
+        Listener::finished(self)
     }
 }
 
@@ -226,7 +236,9 @@ impl Session {
         self.hush();
         self.missed = false;
         self.finishing.get_or_insert_with(Instant::now);
-        self.send_now();
+        if let Some(ear) = &self.ear {
+            ear.finish();
+        }
     }
 
     pub(super) fn finishing(&self) -> bool {
@@ -299,21 +311,22 @@ impl Session {
         if !self.held() && !self.words.is_empty() {
             news.push(News::Said(std::mem::take(&mut self.words)));
         }
-        self.take_in(choices, &mut news);
-        self.write_down(&mut news);
-        let ready = matches!(*crate::lock(&self.loaded), Some(Ok(())));
-        let aloud = sampling || self.speaking();
+        // Close before draining events: a worker that finished between
+        // ticks may have queued audio without ever reporting Speaking.
         if let Some(since) = self.finishing
-            && (!self.hearing || since.elapsed() >= HANDING_OVER)
+            && (self.ear.as_ref().is_some_and(|ear| ear.finished())
+                || since.elapsed() >= HANDING_OVER)
         {
             self.ear = None;
             self.hearing = false;
-            return news;
         }
+        self.take_in(choices, &mut news);
+        self.write_down(&mut news);
         if self.finishing() {
-            self.send_now();
             return news;
         }
+        let ready = matches!(*crate::lock(&self.loaded), Some(Ok(())));
+        let aloud = sampling || self.speaking();
         // Capture from button down, even during cold model startup.
         // Transcription waits for the recognizer on its own worker.
         let wanted = (ready || self.held() || self.ear.is_some())

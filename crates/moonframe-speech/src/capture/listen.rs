@@ -61,6 +61,8 @@ struct Control {
     /// Quiet frames that end an utterance.
     pause: usize,
     send_now: AtomicBool,
+    finish: AtomicBool,
+    finished: AtomicBool,
 }
 
 /// Lets events through until closed, and closing waits for one under way:
@@ -128,6 +130,8 @@ impl Listener {
             gate: Gate::default(),
             pause,
             send_now: AtomicBool::new(false),
+            finish: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
         });
         let worker = Arc::clone(&control);
         thread::Builder::new()
@@ -138,6 +142,7 @@ impl Listener {
                 if let Err(error) = listen(&worker, &report) {
                     report(Heard::Failed(error.to_string()));
                 }
+                worker.finished.store(true, Ordering::Release);
             })?;
         Ok(Self { control })
     }
@@ -145,6 +150,17 @@ impl Listener {
     /// Ends the utterance under way now, without waiting for a pause.
     pub fn send_now(&self) {
         self.control.send_now.store(true, Ordering::Release);
+    }
+
+    /// Flush the last audio and exit, even during detector warmup.
+    #[cfg(feature = "talk")]
+    pub(crate) fn finish(&self) {
+        self.control.finish.store(true, Ordering::Release);
+    }
+
+    #[cfg(feature = "talk")]
+    pub(crate) fn finished(&self) -> bool {
+        self.control.finished.load(Ordering::Acquire)
     }
 
     /// Stops listening. Called from `events`, the event under way is the
@@ -192,9 +208,14 @@ fn listen(control: &Control, report: &dyn Fn(Heard)) -> Result<(), CaptureError>
     stream.play().map_err(|error| {
         CaptureError::Device(format!("Could not start the microphone: {error}"))
     })?;
-    let result = run(control, &input, &failure, config.sample_rate, report);
-    drop(stream);
-    result
+    run(
+        control,
+        &input,
+        &failure,
+        config.sample_rate,
+        report,
+        || drop(stream),
+    )
 }
 
 fn open<T>(
@@ -293,7 +314,9 @@ fn run(
     failure: &Failure,
     rate: u32,
     report: &dyn Fn(Heard),
+    close: impl FnOnce(),
 ) -> Result<(), CaptureError> {
+    let mut close = Some(close);
     let mut resampler = Resampler::new(rate, RATE);
     let mut vad = Vad::with_pause(control.pause);
     let mut pending: Vec<f32> = Vec::new();
@@ -311,15 +334,30 @@ fn run(
                 "The microphone stopped: {error}"
             )));
         }
-        if control.send_now.swap(false, Ordering::AcqRel)
-            && let Some(samples) = vad.end_now()
-        {
-            send(samples);
-        }
-        let samples = match input.recv_timeout(WAIT) {
-            Ok(samples) => samples,
-            Err(RecvTimeoutError::Timeout) => Vec::new(),
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        let samples = if control.finish.load(Ordering::Acquire) {
+            // Stop the stream on this worker first so the last callback
+            // can finish. Drain its queued blocks before flushing the VAD.
+            if let Some(stop) = close.take() {
+                stop();
+            }
+            let Ok(samples) = input.try_recv() else {
+                if let Some(samples) = vad.end_now() {
+                    send(samples);
+                }
+                return Ok(());
+            };
+            samples
+        } else {
+            if control.send_now.swap(false, Ordering::AcqRel)
+                && let Some(samples) = vad.end_now()
+            {
+                send(samples);
+            }
+            match input.recv_timeout(WAIT) {
+                Ok(samples) => samples,
+                Err(RecvTimeoutError::Timeout) => Vec::new(),
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
         };
         if let Some(silent) = silence.hears(&samples, Instant::now()) {
             report(Heard::Silent(silent));
@@ -360,6 +398,44 @@ mod tests {
             time::{Duration, Instant},
         },
     };
+
+    #[test]
+    fn finish_drains_a_short_recording_before_speaking_is_announced() {
+        use super::{Control, FRAME, Failure, Heard, Listener, PAUSE_FRAMES, RATE, run};
+        let listener = Listener {
+            control: Arc::new(Control {
+                gate: Gate::default(),
+                pause: PAUSE_FRAMES,
+                send_now: false.into(),
+                finish: false.into(),
+                finished: false.into(),
+            }),
+        };
+        let (tx, rx) = mpsc::sync_channel(2);
+        tx.send(vec![0.; FRAME * 2]).unwrap();
+        listener.control.finish.store(true, Ordering::Release);
+        let (events, received) = mpsc::channel();
+        run(
+            &listener.control,
+            &rx,
+            &Failure::default(),
+            RATE,
+            &|event| {
+                events.send(event).unwrap();
+            },
+            // The last callback is still in flight when release arrives.
+            move || tx.send(vec![0.2; FRAME * 18]).unwrap(),
+        )
+        .unwrap();
+        let mut audio = received
+            .try_iter()
+            .filter(|event| !matches!(event, Heard::Level(_)));
+        let Some(Heard::Utterance(wav)) = audio.next() else {
+            panic!("expected the warmup audio without a Speaking event")
+        };
+        assert_eq!(wav.samples.len(), FRAME * 20);
+        assert!(audio.next().is_none());
+    }
 
     #[test]
     fn only_a_stream_that_ended_is_a_failure() {

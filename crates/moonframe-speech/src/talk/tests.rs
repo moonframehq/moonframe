@@ -74,6 +74,12 @@ struct Microphone(Shared<Option<Hears>>);
 
 impl Ear for Microphone {
     fn send_now(&self) {}
+
+    fn finish(&self) {}
+
+    fn finished(&self) -> bool {
+        crate::lock(&self.0).is_none()
+    }
 }
 
 impl Drop for Microphone {
@@ -219,6 +225,10 @@ impl Rig {
         crate::lock(&self.ear).as_ref().unwrap()(heard);
     }
 
+    fn handed_over(&self) {
+        crate::lock(&self.ear).take();
+    }
+
     fn say_aloud(&mut self, words: &'static str) {
         crate::lock(&self.writes).push(words);
         self.hear(Heard::Speaking);
@@ -336,13 +346,17 @@ fn holding_collects_pauses_and_the_last_words_in_one_text_only_on_release() {
         json!({"say":"early","text":"Don't read this.","done":true}),
     );
     assert!(!rig.talk.session.as_ref().unwrap().speaking());
-    rig.hear(Heard::Speaking);
     thread::sleep(crate::HOLD);
     rig.tell("shell/other", json!({"release":true}));
     assert_eq!(rig.state["finishing"], false);
     rig.tell(CHAT, json!({"release":true}));
     assert_eq!(rig.state["finishing"], true);
-    rig.say_aloud("Second part.");
+    // A short final word need not be announced by a Speaking event.
+    rig.talk.tick(&rig.host);
+    assert!(rig.open());
+    crate::lock(&rig.writes).push("Second part.");
+    rig.hear(Heard::Utterance(Wav::new(16_000, vec![9000; 6400])));
+    rig.handed_over();
     rig.until("off", |rig| rig.state["state"] == "off");
     assert_eq!(rig.said(), ["First part. Second part."]);
     assert_eq!(
@@ -390,6 +404,7 @@ fn finishing_keeps_what_was_being_said() {
         "the user is done listening"
     );
     rig.say_aloud("Look at the disk");
+    rig.handed_over();
     rig.until("ended", |rig| rig.state["state"] == "off");
     assert_eq!(rig.said(), ["Look at the disk"]);
     let last = rig.told.last().unwrap();
@@ -408,6 +423,7 @@ fn finishing_ends_at_once_with_nothing_said_and_never_waits_for_a_stuck_micropho
     rig.say_aloud("Um.");
     rig.until("missed", |rig| rig.state["missed"] == true);
     rig.tell(CHAT, json!({ "finish": true }));
+    rig.handed_over();
     rig.until("ended", |rig| rig.state["state"] == "off");
     assert_eq!(rig.told.last().unwrap()["error"], Value::Null);
 
@@ -432,6 +448,7 @@ fn nothing_heard_is_never_silent() {
     rig.until("heard again", |rig| rig.state["missed"] == false);
     rig.tell(CHAT, json!({ "finish": true }));
     rig.say_aloud("[BLANK_AUDIO]");
+    rig.handed_over();
     rig.until("ended", |rig| rig.state["state"] == "off");
     let why = |rig: &Rig| {
         rig.told.last().unwrap()["error"]
@@ -444,6 +461,7 @@ fn nothing_heard_is_never_silent() {
     rig.begin();
     rig.hear(Heard::Silent(true));
     rig.tell(CHAT, json!({ "finish": true }));
+    rig.handed_over();
     rig.until("ended", |rig| rig.state["state"] == "off");
     assert!(why(&rig).contains("no sound"));
 }

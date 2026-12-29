@@ -98,8 +98,27 @@ fn sent(ws: &mut Workspace) -> Vec<(String, serde_json::Value)> {
         .collect()
 }
 
+fn mic_button(ws: &Workspace) -> &crate::Stack {
+    let Node::Stack(row) = ws.slot(MIC).unwrap().view().unwrap() else {
+        panic!("mic row")
+    };
+    let Node::Stack(button) = &row.children[0] else {
+        panic!("mic button")
+    };
+    button
+}
+
+fn activate_mic(ws: &mut Workspace) {
+    let button = mic_button(ws);
+    assert!(!button.accessible_name().is_empty());
+    let Some(Action::Send { to: None, msg }) = &button.action else {
+        panic!("missing accessible mic action")
+    };
+    ws.send(MIC, MIC, msg.clone());
+}
+
 fn on(ws: &mut Workspace) {
-    ws.send(MIC, MIC, "mic".into());
+    activate_mic(ws);
     let asked = sent(ws);
     assert_eq!(asked, [(
         "voice".into(),
@@ -197,7 +216,7 @@ fn a_tap_that_ends_it_keeps_what_was_said_and_shows_what_went_wrong() {
     let (_, chat) = shown(&mut ws, "listening", "missed");
     assert!(chat.contains("No words in that"));
     ws.take_outbox();
-    ws.send(MIC, MIC, "finish".into());
+    activate_mic(&mut ws);
     assert_eq!(sent(&mut ws), [(
         "voice".into(),
         serde_json::json!({ "finish": true })
@@ -211,12 +230,10 @@ fn a_hold_sends_text_even_for_a_spoken_stop_and_keeps_the_draft() {
     let press = |ws: &mut Workspace, phase: PointerPhase, button: &str| {
         // As in the renderer, look up the same path after each redraw,
         // including a release outside the original bounds.
-        let Node::Stack(row) = ws.slot(MIC).unwrap().view().unwrap() else {
-            panic!("mic row")
-        };
-        let Node::Stack(icon) = &row.children[0] else {
+        let Node::Stack(icon) = &mic_button(ws).children[0] else {
             panic!("mic target")
         };
+        assert!(!icon.clickable(), "only the parent has a click action");
         let travel = Travel {
             x: if phase == PointerPhase::Down {
                 0.5
