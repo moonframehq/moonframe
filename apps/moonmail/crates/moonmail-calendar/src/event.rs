@@ -9,6 +9,112 @@ pub struct Calendar {
     pub id: String,
     pub name: String,
 }
+/// Maximum length in Unicode scalar values for `Event::notes_preview`.
+pub const MAX_NOTES_PREVIEW_CHARS: usize = 2048;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RsvpStatus {
+    Accepted,
+    Tentative,
+    Declined,
+    NeedsAction,
+    #[default]
+    Unknown,
+}
+
+impl RsvpStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Tentative => "tentative",
+            Self::Declined => "declined",
+            Self::NeedsAction => "needs_action",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Participant {
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub status: RsvpStatus,
+    #[serde(default)]
+    pub is_organizer: bool,
+    #[serde(default)]
+    pub is_resource: bool,
+}
+
+pub(crate) fn sanitize_text(raw: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(raw.len().min(max_chars));
+    let mut count = 0usize;
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        let mapped = match ch {
+            '\r' | '\n' | '\t' => ' ',
+            c if c.is_control() => continue,
+            c => c,
+        };
+        if mapped.is_whitespace() {
+            if prev_space {
+                continue;
+            }
+            if count >= max_chars {
+                break;
+            }
+            out.push(' ');
+            count += 1;
+            prev_space = true;
+            continue;
+        }
+        if count >= max_chars {
+            break;
+        }
+        out.push(mapped);
+        count += 1;
+        prev_space = false;
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
+}
+
+pub(crate) fn sanitize_notes_preview(raw: &str) -> String {
+    sanitize_text(raw, MAX_NOTES_PREVIEW_CHARS)
+}
+
+pub(crate) fn sanitize_location(raw: &str) -> String {
+    sanitize_text(raw, 512)
+}
+
+pub(crate) fn upsert_participant(participants: &mut Vec<Participant>, mut incoming: Participant) {
+    let email = incoming.email.trim();
+    if email.is_empty() {
+        return;
+    }
+    incoming.email = email.to_owned();
+    incoming.name = sanitize_text(&incoming.name, 256);
+    if let Some(existing) = participants
+        .iter_mut()
+        .find(|p| p.email.eq_ignore_ascii_case(&incoming.email))
+    {
+        if existing.name.is_empty() && !incoming.name.is_empty() {
+            existing.name = incoming.name;
+        }
+        if existing.status == RsvpStatus::Unknown && incoming.status != RsvpStatus::Unknown {
+            existing.status = incoming.status;
+        }
+        existing.is_organizer |= incoming.is_organizer;
+        existing.is_resource |= incoming.is_resource;
+        return;
+    }
+    participants.push(incoming);
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Event {
     pub id: String,
@@ -20,6 +126,12 @@ pub struct Event {
     pub end: String,
     pub pending: bool,
     pub accepted_guests: Vec<String>,
+    #[serde(default)]
+    pub participants: Vec<Participant>,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub notes_preview: String,
     /// Authenticated attendee address when a provider requires it for RSVP.
     #[serde(skip)]
     pub own_attendee: String,

@@ -452,6 +452,7 @@ impl Archive {
             hash,
             attachments,
             list,
+            subscription,
         } = stored;
         let text = display_text(&mut parsed);
         let snippet = text
@@ -486,6 +487,7 @@ impl Archive {
             params![account, remote_id],
         )?;
         crate::lists::record(&tx, id, list.as_ref())?;
+        crate::subscriptions::record(&tx, id, subscription.as_ref())?;
         tx.execute("INSERT INTO changes(message_id) VALUES (?1)", [id])?;
         tx.commit()?;
         Ok(MessageId(id as u64))

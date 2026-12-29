@@ -69,6 +69,9 @@ impl Mail {
         laps.lap("security+thread warnings");
         self.identity_snapshot(&mut snapshot)?;
         self.related_snapshot(&mut snapshot);
+        snapshot["meeting_brief"] = self.meeting_brief.snapshot(now);
+        self.reply_zero.write_snapshot(&mut snapshot);
+        snapshot["subscriptions"] = self.subscriptions.snapshot(self.demo);
         laps.lap("identities");
         Ok(snapshot)
     }

@@ -49,6 +49,7 @@ pub struct StoredMime {
     /// None when the structure could not be inspected (unknown, not "no files").
     pub(crate) attachments: Option<bool>,
     pub(crate) list: Option<crate::lists::ListId>,
+    pub(crate) subscription: Option<crate::subscriptions::ExtractedSubscription>,
 }
 
 impl StoredMime {
@@ -63,11 +64,23 @@ impl StoredMime {
         let parsed = parser.parse(raw).map_err(IngestError::Parser)?;
         let hash = blobs.put(raw).map_err(IngestError::Blob)?;
         let attachments = moonmail_mime::has_attachments(raw).ok();
+        let sender = parsed
+            .from
+            .first()
+            .map(|s| s.name.as_deref().unwrap_or(&s.address))
+            .unwrap_or("");
+        let address = parsed
+            .from
+            .first()
+            .map(|s| s.address.as_str())
+            .unwrap_or("");
+        let subscription = crate::subscriptions::extract_subscription(raw, sender, address);
         Ok(Self {
             parsed,
             hash,
             attachments,
             list: crate::lists::extract(raw),
+            subscription,
         })
     }
 }
@@ -427,8 +440,11 @@ impl Archive {
         transaction.execute_batch(include_str!("gmail_rest.sql"))?;
         transaction.execute_batch(include_str!("graph.sql"))?;
         transaction.execute_batch(include_str!("hooks.sql"))?;
+        transaction.execute_batch(include_str!("meeting_briefs.sql"))?;
         transaction.execute_batch(include_str!("mute.sql"))?;
+        transaction.execute_batch(include_str!("reply_zero.sql"))?;
         transaction.execute_batch(include_str!("spamsieve.sql"))?;
+        transaction.execute_batch(include_str!("subscriptions.sql"))?;
         transaction.commit()?;
         connection.execute_batch(
             "PRAGMA temp_store=FILE;
@@ -709,6 +725,7 @@ impl Archive {
             hash,
             attachments,
             list,
+            subscription,
         } = incoming.raw;
         let text = display_text(&mut parsed);
         let snippet = text
@@ -799,6 +816,7 @@ impl Archive {
             }
             transaction.execute("INSERT INTO changes(message_id) VALUES (?1)", [id])?;
             crate::lists::record(&transaction, id, list.as_ref())?;
+            crate::subscriptions::record(&transaction, id, subscription.as_ref())?;
             crate::thread_graph::update(&transaction, id)?;
             id
         };
