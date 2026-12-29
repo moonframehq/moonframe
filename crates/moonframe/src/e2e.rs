@@ -86,6 +86,7 @@ mod paste;
 mod pick_block;
 mod pictures_frame_bench;
 mod plugins;
+mod pointer_cancel;
 mod press_starts_chat;
 mod project_editor;
 #[cfg(all(target_os = "linux", feature = "alacritty"))]
@@ -120,6 +121,7 @@ mod settings_pages;
 mod shared_documents;
 mod simple_drag;
 mod simple_fit;
+mod simple_layouts;
 mod simple_palette;
 mod simple_subagents;
 mod spinner;

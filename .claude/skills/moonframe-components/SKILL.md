@@ -114,7 +114,8 @@ Also configurable: `tick_height` (2, 0.5–16 px), `spacing` (9, 4–64 px),
 and `preview` to false. Preview cards are noninteractive and stay inside the component's box.
 For cards about their `summary`, `summary_lines` (3, 1–12) allows more of it, `emphasis = "summary"`
 draws it brighter than the label, and `inset` (20, 0–1000 px above and below the ticks) makes room
-for a card taller than the ticks.
+for a card taller than the ticks. `card_width` (48–640 px) lets the card reach past the component's
+box, over what is beside it, which keeps its clicks and scrolling.
 
 | Element | Use it for | Keys |
 | --- | --- | --- |
@@ -2344,6 +2345,7 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
@@ -9625,6 +9627,7 @@ A whole mod using it, with state: `app/components/demos/rail.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `card_width` | preview card width in pixels, 48–640; the card may then reach past the box, over what is beside it; without it the card stays inside |
 | `class` | extra stylesheet classes; revision-timeline's color sets the selected tick |
 | `dates` | show day labels and longer day markers, default true; dates can also be omitted from entries |
 | `disabled` | show the ruler without accepting selection |

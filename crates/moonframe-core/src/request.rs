@@ -35,6 +35,7 @@ mod show;
 mod status_item;
 mod suggest;
 mod text;
+mod update;
 mod variants;
 mod web_window;
 mod window;
@@ -73,6 +74,7 @@ pub use {
     status_item::{MAX_DROPPED, StatusEntry, StatusIcon, StatusItem, StatusLook},
     suggest::{MAX_SUGGESTED, MAX_SUGGESTED_LINES, Suggestion},
     text::{Selected, TextOf, TextRequest},
+    update::Update,
     variants::TryVariant,
     window::{PaneWindow, SETTINGS_CONNECTIONS, ScratchWindow, WindowRequest},
     window_state::{WindowRestoreRequest, WindowStateRequest},
@@ -209,6 +211,9 @@ pub enum Request {
     /// `app:web-window`: an https address opened in a window of its own
     /// that shares the app's browsers' sign-ins.
     WebWindow(String),
+    /// `app:update`: the shell draws the offer of a newer release itself, or
+    /// answers it.
+    Update(Update),
     /// `app:variants`: opens one version of the app from a variants
     /// folder live, in a window of its own (Developer Mode only).
     Variants(TryVariant),
@@ -351,6 +356,7 @@ requests! {
     "text" => |msg| text::text(msg).map(Request::Text),
     "grow" => |msg| grow::grow(msg).map(Request::Grow),
     "zoom" => |msg| zoom::zoom(msg).map(Request::Zoom),
+    "update" => |msg| update::update(msg).map(Request::Update),
     "variants" => |msg| variants::variants(msg).map(Request::Variants),
     "web-window" => |msg| web_window::web_window(msg).map(Request::WebWindow),
 }

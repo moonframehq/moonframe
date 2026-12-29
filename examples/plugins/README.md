@@ -10,6 +10,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Focus Timer](focus-timer) | Starter, Simple | Time to focus, then a break, in the status line. |
 | [Agent Talk](agent-talk) | Simple | What your agents and their sub-agents say to each other, with the last 24 hours to play again, as an app in the activity bar. |
 | [Agents](agents) | Simple | A live map of every coding-agent session over the last week, with timeline playback and search. On from the start. |
+| [Beside](beside) | Simple | The chats you have open next to each other, as many as fit. |
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
 | [Calendars](calendars) | Simple | Your Mac's calendars, read-only, for chat windows and the `calendar_events` tool. On from the start. |
 | [Chat List](chat-list) | Simple | Your apps and chats by name on the left, in place of the activity bar. |
@@ -34,6 +35,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
 | [Video Editor](media) | Simple | Play, trim, annotate and export videos in a chat's window. On from the start. |
 | [Report Issue](report-issue) | Simple | A bug report on GitHub, filled in with your versions, system and last error, from the line under the chat. On from the start. |
+| [Stacked](stacked) | Simple | The chats you have open as sheets that slide over each other, each with a strip at its left. |
 | [Voice](voice) | Simple | Talk with a chat and hear its agent answer, on your computer with no key. |
 | [Weather](weather) | Simple | The week ahead in the places you pick, in the panel on the right. |
 | [Tic-tac-toe](tic-tac-toe) | Simple | A game for two, as an app in the activity bar. |

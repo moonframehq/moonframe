@@ -79,6 +79,9 @@ pub struct RevisionTimeline {
     pub labels: TimelineLabels,
     pub dates: bool,
     pub preview: bool,
+    /// A preview card's width, which may reach past the ruler's box; without
+    /// one the card stays inside.
+    pub card_width: Option<f32>,
     /// Lines of summary a preview card shows at most.
     pub summary_lines: usize,
     pub emphasis: TimelineEmphasis,

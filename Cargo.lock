@@ -9327,6 +9327,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-properties",
+ "unicode-segmentation",
  "ureq",
  "url",
  "windows 0.62.2",

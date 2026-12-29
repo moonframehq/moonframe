@@ -262,6 +262,12 @@ local function closers(paragraph: string): string
 	end
 	local i, length = 1, #paragraph
 	while i <= length do
+		-- Straight to the next mark: most of an answer is plain words.
+		local mark = string.find(paragraph, "[\\`*_]", i)
+		if not mark then
+			break
+		end
+		i = mark
 		local c = string.sub(paragraph, i, i)
 		local pair = string.sub(paragraph, i, i + 1)
 		if c == "\\" then
@@ -336,7 +342,9 @@ local function growing(text: string): string
 	if closed then
 		return `{kept}\n\n[](cursor:)`
 	end
-	local last = string.match(kept, ".*\n%s*\n(.*)$") or kept
+	-- From the start only: unanchored, an answer of one paragraph is tried
+	-- again from each of its characters, at every word it grows by.
+	local last = string.match(kept, "^.*\n%s*\n(.*)$") or kept
 	local closing = closers(last)
 	-- A `*` alone at the start of a line is a list about to begin.
 	if string.match(last, "^%s*[%*%-%+]%s*$") then

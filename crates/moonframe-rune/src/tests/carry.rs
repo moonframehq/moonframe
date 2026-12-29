@@ -81,6 +81,48 @@ fn hovering_a_row_says_so_and_leaving_it_too() {
     assert!(shows(&window, "hovered leave"));
 }
 
+#[test]
+fn a_press_inside_a_button_cancels_on_blur_without_clicking() {
+    let dir = folder(
+        r#"
+return mod {
+    init = function() return { log = "" } end,
+    update = function(state, msg)
+        local event = if type(msg) == "string" then msg elseif msg.cancelled then "cancel" else msg.phase
+        state.log ..= "|" .. event
+        return state
+    end,
+    view = function(state)
+        return ui.column {
+            ui.row { msg = "activate", tooltip = "Speak",
+                ui.row { width = 40, height = 40, pointer = { cancel_on_loss = true }, ui.text "Mic" },
+            },
+            ui.text { "log" .. state.log },
+        }
+    end,
+}"#,
+    );
+    let mut window = Runtime::new(
+        Ui::open(dir.path().to_owned(), None),
+        view,
+        (600., 400.),
+        Env::new(true, 2.),
+    );
+    window.window_focus(true);
+    settle(&mut window);
+    let (x, y) = centre_of(&window, "Mic");
+    window.pointer_down(x, y);
+    window.pointer_up(x, y);
+    settle(&mut window);
+    assert!(shows(&window, "log|down|up"));
+    window.pointer_down(x, y);
+    settle(&mut window);
+    window.window_focus(false);
+    window.pointer_up(x, y);
+    settle(&mut window);
+    assert!(shows(&window, "log|down|up|down|cancel"));
+}
+
 const GATED_BOARD: &str = r#"
 return mod {
 	init = function() return { log = "" } end,

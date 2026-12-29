@@ -13,6 +13,7 @@ plugins = [
   # keep-sorted start
   "../../examples/plugins/agent-talk",
   "../../examples/plugins/agents",
+  "../../examples/plugins/beside",
   "../../examples/plugins/caffeine",
   "../../examples/plugins/calendars",
   "../../examples/plugins/chat-list",
@@ -36,6 +37,7 @@ plugins = [
   "../../examples/plugins/past-chats",
   "../../examples/plugins/project-editor",
   "../../examples/plugins/report-issue",
+  "../../examples/plugins/stacked",
   "../../examples/plugins/trip-map",
   "../../examples/plugins/usage",
   "../../examples/plugins/voice",
