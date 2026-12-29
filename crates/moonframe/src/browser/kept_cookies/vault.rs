@@ -98,11 +98,12 @@ impl Vault {
     /// The keyring's record, moved there from the private file if a release
     /// from before used that.
     fn read_keyring(&self) -> Result<Option<SecretString>, herdr_credentials::Error> {
-        let kept = keyring_read(SERVICE, &self.account)?;
-        if !signed::ADOPTS || !self.folder.is_dir() {
-            return Ok(kept);
+        let kept = || keyring_read(SERVICE, &self.account);
+        if !signed::ADOPTS {
+            return kept();
         }
         signed::adopt(
+            (&self.folder, &Self::name()),
             kept,
             || file::read_checked(&self.folder, &Self::name(), validate),
             |text| keyring_save(SERVICE, SERVICE, Some(text), &self.account),
@@ -141,13 +142,13 @@ impl Vault {
         let text = record::encode(kept, forgotten, now(), LIMIT).map(SecretString::from);
         let written = match self.store {
             Store::Keyring => {
-                let saved = keyring_save(SERVICE, SERVICE, text.as_ref(), &self.account);
-                // One the read could not remove would bring them back.
-                let left = signed::ADOPTS && text.is_none() && self.folder.is_dir();
-                let saved = saved.and_then(|()| match left {
-                    true => self.forget_file(),
-                    false => Ok(()),
-                });
+                let save = || keyring_save(SERVICE, SERVICE, text.as_ref(), &self.account);
+                let saved = if signed::ADOPTS {
+                    let place = (self.folder.as_path(), &*Self::name());
+                    signed::change(place, text.is_none(), save, || self.forget_file())
+                } else {
+                    save()
+                };
                 saved.map_err(|_| ())
             },
             Store::File => std::fs::create_dir_all(&self.folder)

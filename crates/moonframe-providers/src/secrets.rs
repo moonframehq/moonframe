@@ -106,12 +106,12 @@ impl Secrets {
     /// The keyring's record, moved there from the private file if a release
     /// from before used that.
     fn read_keyring(&self) -> Result<Option<SecretString>, herdr_credentials::Error> {
-        let kept = keyring_read(SERVICE, &self.slot)?;
-        let left = self.file().ok().filter(|(dir, _)| dir.is_dir());
-        let Some((dir, name)) = left.filter(|_| signed::ADOPTS) else {
-            return Ok(kept);
+        let kept = || keyring_read(SERVICE, &self.slot);
+        let Some((dir, name)) = self.file().ok().filter(|_| signed::ADOPTS) else {
+            return kept();
         };
         signed::adopt(
+            (&dir, &name),
             kept,
             || file::read_checked(&dir, &name, validate),
             |record| keyring_save(SERVICE, SERVICE, Some(record), &self.slot),
@@ -164,15 +164,12 @@ impl Secrets {
             |_| "secrets: the keyring refused the change; unlock it and try again".to_owned();
         match self.store {
             Store::Keyring => {
-                keyring_save(SERVICE, SERVICE, record.as_ref(), &self.slot).map_err(unwritable)?;
-                // One the read could not remove would bring them back.
-                let left = self.file().ok().filter(|(dir, _)| dir.is_dir());
-                match left.filter(|_| signed::ADOPTS && record.is_none()) {
-                    Some((dir, name)) => {
-                        file::store_checked(&dir, &name, None, true, validate).map_err(unwritable)
-                    },
-                    None => Ok(()),
-                }
+                let save = || keyring_save(SERVICE, SERVICE, record.as_ref(), &self.slot);
+                let Some((dir, name)) = self.file().ok().filter(|_| signed::ADOPTS) else {
+                    return save().map_err(unwritable);
+                };
+                let drop = || file::store_checked(&dir, &name, None, true, validate);
+                signed::change((&dir, &name), record.is_none(), save, drop).map_err(unwritable)
             },
             Store::File => {
                 let (dir, name) = self.file()?;

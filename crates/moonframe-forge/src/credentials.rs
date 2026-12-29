@@ -188,19 +188,18 @@ impl Saved {
             create_private(&self.directory)?;
         }
         let read = |store| herdr_credentials::read_entry(store, self.entry(), &self.directory);
-        let mut record = read(self.store)?;
-        if self.left() {
+        let record = if self.moves() {
             // A release from before kept it in the private file.
-            record = signed::adopt(
-                record,
+            signed::adopt(
+                (&self.directory, self.entry().file),
+                || read(self.store),
                 || read(Store::File),
-                |record| {
-                    let (entry, directory) = (self.entry(), &self.directory);
-                    herdr_credentials::save_entry(self.store, entry, directory, Some(record))
-                },
+                |record| self.save_entry(Some(record)),
                 || self.forget_file(),
-            )?;
-        }
+            )?
+        } else {
+            read(self.store)?
+        };
         Ok(record
             .and_then(|record| serde_json::from_str::<Value>(record.expose_secret()).ok())
             .and_then(|value| match value {
@@ -216,17 +215,24 @@ impl Saved {
         }
         let record = (!records.is_empty())
             .then(|| SecretString::from(Value::Object(records.clone()).to_string()));
-        herdr_credentials::save_entry(self.store, self.entry(), &self.directory, record.as_ref())?;
-        // One the read could not remove would sign in again.
-        if record.is_none() && self.left() {
-            self.forget_file()?;
+        if !self.moves() {
+            return self.save_entry(record.as_ref());
         }
-        Ok(())
+        signed::change(
+            (&self.directory, self.entry().file),
+            record.is_none(),
+            || self.save_entry(record.as_ref()),
+            || self.forget_file(),
+        )
+    }
+
+    fn save_entry(&self, record: Option<&SecretString>) -> Result<(), StoreError> {
+        herdr_credentials::save_entry(self.store, self.entry(), &self.directory, record)
     }
 
     /// Whether the private file may hold what now goes in the Keychain.
-    fn left(&self) -> bool {
-        signed::ADOPTS && self.store == Store::Keyring && self.directory.is_dir()
+    fn moves(&self) -> bool {
+        signed::ADOPTS && self.store == Store::Keyring
     }
 
     fn forget_file(&self) -> Result<(), StoreError> {
