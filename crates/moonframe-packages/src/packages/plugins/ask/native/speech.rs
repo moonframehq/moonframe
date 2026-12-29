@@ -3,9 +3,9 @@
 //! plain-English [`Ask`] rows without trusting plugin-authored labels.
 
 use {
-    super::{Ask, join_or, printable},
+    super::{Ask, join_or, printable, token},
     serde_json::{Map, Value},
-    std::collections::BTreeSet,
+    std::collections::{BTreeMap, BTreeSet},
 };
 
 /// Remote speech providers known to `moonframe-speech`, with their canonical
@@ -24,7 +24,8 @@ const SPEECH_SERVICES: &[(&str, &str, &str)] = &[
 ];
 
 /// Summarizes `[settings.engines]` and `[settings.voices]` into dedicated rows
-/// for online services and local commands, preserving unrecognized entries.
+/// for online services and local commands, preserving unrecognized entries and
+/// reflecting `prefer` defaults so remote or command defaults are never hidden.
 pub(super) fn collect(
     provider_name: &str,
     table: &Map<String, Value>,
@@ -32,10 +33,40 @@ pub(super) fn collect(
     notes: &mut Vec<String>,
     extra_rows: &mut Vec<Ask>,
 ) {
+    let mut preferred = BTreeSet::new();
+    if matches!(provider_name, "speech" | "words") {
+        if let Some(list) = table.get("prefer").and_then(Value::as_array)
+            && list.iter().all(Value::is_string)
+        {
+            handled.insert("prefer".to_owned());
+            let ordered: Vec<String> = list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|name| {
+                    preferred.insert(name.to_owned());
+                    token(name)
+                })
+                .collect();
+            if !ordered.is_empty() {
+                notes.push(format!("default engine order: {}", ordered.join(", ")));
+            }
+        }
+        if let Some(cache) = table.get("cache") {
+            handled.insert("cache".to_owned());
+            if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
+                notes.push(format!("caches transcripts in {}", token(path)));
+            } else if !cache.is_string() {
+                notes.push(format!("cache = {}", printable(&cache.to_string())));
+            }
+        }
+    }
+
     let mut standard_services = BTreeSet::new();
     let mut standard_uses_keys = false;
     let mut custom_services = BTreeSet::new();
-    let mut commands = BTreeSet::new();
+    let mut remote_preferred = false;
+    // Command line -> whether at least one engine running it is in `prefer`.
+    let mut commands: BTreeMap<String, bool> = BTreeMap::new();
 
     for section in ["engines", "voices"] {
         if section == "voices" && provider_name != "voice" {
@@ -49,14 +80,16 @@ pub(super) fn collect(
             let Some(obj) = entry.as_object() else {
                 notes.push(format!(
                     "{section}.{}: {}",
-                    printable(entry_name),
+                    token(entry_name),
                     printable(&entry.to_string())
                 ));
                 continue;
             };
+            let is_preferred = section == "engines" && preferred.contains(entry_name);
             match obj.get("kind").and_then(Value::as_str) {
                 Some("apple" | "local" | "system") => {},
                 Some("remote") => {
+                    remote_preferred |= is_preferred;
                     collect_remote(
                         obj,
                         &mut standard_services,
@@ -68,14 +101,15 @@ pub(super) fn collect(
                     let mut found = false;
                     for key in ["command", "words"] {
                         if let Some(cmd) = obj.get(key).and_then(command_line) {
-                            commands.insert(cmd);
+                            let entry = commands.entry(cmd).or_insert(false);
+                            *entry |= is_preferred;
                             found = true;
                         }
                     }
                     if !found {
                         notes.push(format!(
                             "{section}.{}: {}",
-                            printable(entry_name),
+                            token(entry_name),
                             printable(&entry.to_string())
                         ));
                     }
@@ -83,7 +117,7 @@ pub(super) fn collect(
                 _ => {
                     notes.push(format!(
                         "{section}.{}: {}",
-                        printable(entry_name),
+                        token(entry_name),
                         printable(&entry.to_string())
                     ));
                 },
@@ -91,30 +125,14 @@ pub(super) fn collect(
         }
     }
 
-    // Benign configuration keys on `speech` and `words`.
-    if matches!(provider_name, "speech" | "words") {
-        for benign in ["prefer", "max_seconds", "max_hours"] {
-            if table.contains_key(benign) {
-                handled.insert(benign.to_owned());
-            }
-        }
-        if let Some(cache) = table.get("cache") {
-            handled.insert("cache".to_owned());
-            if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
-                notes.push(format!("caches transcripts in {}", printable(path)));
-            } else if !cache.is_string() {
-                notes.push(format!("cache = {}", printable(&cache.to_string())));
-            }
-        }
-    }
-
     let mut targets: Vec<String> = standard_services.into_iter().collect();
     targets.extend(custom_services);
     if !targets.is_empty() {
-        let pick = if targets.len() == 1 {
-            "Only if you pick it"
-        } else {
-            "Only if you pick one"
+        let pick = match (remote_preferred, targets.len() == 1) {
+            (true, true) => "Can run by default",
+            (true, false) => "Can run by default or if you pick one",
+            (false, true) => "Only if you pick it",
+            (false, false) => "Only if you pick one",
         };
         let payload = if provider_name == "voice" {
             "audio or text"
@@ -137,10 +155,15 @@ pub(super) fn collect(
         ));
     }
 
-    for cmd in commands {
+    for (cmd, is_preferred) in commands {
+        let when = if is_preferred {
+            "Can run by default"
+        } else {
+            "Only if you pick it"
+        };
         extra_rows.push(Ask::new(
             ("Run a program", "terminal"),
-            format!("Only if you pick it: runs {cmd} with your access."),
+            format!("{when}: runs {cmd} with your access."),
         ));
     }
 }
@@ -176,20 +199,34 @@ fn collect_remote(
     }
 
     let base = match (known, provider, url) {
-        (Some((_, display, _)), _, Some(url)) => format!("{display} via {}", printable(url)),
+        (Some((_, display, _)), _, Some(url)) => format!("{display} via {}", token_url(url)),
         (Some((_, display, _)), _, None) => (*display).to_owned(),
-        (None, Some(other), Some(url)) => {
-            format!("{} via {}", printable(other), printable(url))
-        },
-        (None, Some(other), None) => printable(other),
-        (None, None, Some(url)) => printable(url),
+        (None, Some(other), Some(url)) => format!("{} via {}", token(other), token_url(url)),
+        (None, Some(other), None) => token(other),
+        (None, None, Some(url)) => token_url(url),
         (None, None, None) => "a remote server".to_owned(),
     };
     let label = match key_env {
-        Some(env) => format!("{base} (reading {})", printable(env)),
+        Some(env) => format!("{base} (reading {})", token(env)),
         None => base,
     };
     custom.insert(label);
+}
+
+/// Formats a URL safely, keeping normal URL characters unquoted while quoting
+/// anything with whitespace, quotes, or escaped characters.
+fn token_url(url: &str) -> String {
+    let safe = printable(url);
+    let plain = !safe.is_empty()
+        && safe == url
+        && !safe
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ',' | ';' | '(' | ')'));
+    if plain {
+        safe
+    } else {
+        format!("{safe:?}")
+    }
 }
 
 /// Formats a command array safely for display, quoting any argument that is

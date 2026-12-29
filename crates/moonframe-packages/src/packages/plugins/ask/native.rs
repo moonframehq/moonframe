@@ -315,18 +315,19 @@ const ACCESS_ROLES: &[(&str, &str)] = &[
     ("folders", "folder"),
 ];
 
-/// Other gate keys naming mods by what they do.
+/// Other gate keys naming mods by what they do. Every phrase is unique so
+/// distinct gate keys can never render identically and bypass update approval.
 const ACTION_ROLES: &[(&str, &str)] = &[
-    ("talkers", "started by"),
+    ("talkers", "voice started by"),
     ("starters", "started by"),
-    ("runners", "started by"),
+    ("runners", "commands run by"),
     ("recorders", "recorded by"),
     ("managers", "managed by"),
     ("keepers", "kept by"),
     ("openers", "opened by"),
     ("owners", "owned by"),
-    ("askers", "used by"),
-    ("components", "used by"),
+    ("askers", "asked by"),
+    ("components", "allowed components:"),
     ("within", "scoped to"),
 ];
 
@@ -441,9 +442,9 @@ fn gate_notes(table: &Map<String, Value>, handled: &mut BTreeSet<String>, notes:
                 .map(|(mod_name, level)| {
                     let level = level
                         .as_str()
-                        .map(printable)
+                        .map(token)
                         .unwrap_or_else(|| printable(&level.to_string()));
-                    format!("{} ({level})", printable(mod_name))
+                    format!("{} ({level})", token(mod_name))
                 })
                 .collect();
             notes.push(format!("unasked tool access: {}", entries.join(", ")));
@@ -462,19 +463,37 @@ fn other_notes(table: &Map<String, Value>, handled: &BTreeSet<String>, notes: &m
         let shown = match value {
             Value::String(s) if s.is_empty() => continue,
             Value::Array(list) if list.is_empty() => continue,
-            Value::String(s) => printable(s),
+            Value::String(s) => token(s),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => n.to_string(),
             Value::Array(_) => match string_list(value) {
-                Some(items) => items.join(", "),
+                Some(items) => format!("[{}]", items.join(", ")),
                 None => printable(&value.to_string()),
             },
             _ => printable(&value.to_string()),
         };
-        extras.push(format!("{} = {shown}", printable(key)));
+        extras.push(format!("{} = {shown}", token(key)));
     }
     if !extras.is_empty() {
         notes.push(format!("sets {}", extras.join(", ")));
+    }
+}
+
+/// Formats an untrusted identifier or value unambiguously: plain tokens with
+/// only identifier characters stay unquoted; anything containing spaces,
+/// punctuation, quotes, or escaped characters is double-quoted so list
+/// boundaries cannot be spoofed across updates.
+fn token(text: &str) -> String {
+    let safe = printable(text);
+    let plain = !safe.is_empty()
+        && safe == text
+        && safe
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '#' | '/' | '*'));
+    if plain {
+        safe
+    } else {
+        format!("{safe:?}")
     }
 }
 
@@ -482,7 +501,7 @@ fn string_list(value: &Value) -> Option<Vec<String>> {
     value
         .as_array()?
         .iter()
-        .map(|item| item.as_str().map(printable))
+        .map(|item| item.as_str().map(token))
         .collect()
 }
 

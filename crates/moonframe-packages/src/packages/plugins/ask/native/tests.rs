@@ -33,7 +33,7 @@ fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
     assert_eq!(
         got[0].what,
         "Listens to your microphone and reads answers aloud, on this computer by default. \
-         Started by shell; managed by shell and voice-settings."
+         Voice started by shell; managed by shell and voice-settings."
     );
     assert_eq!(
         got[1].what,
@@ -81,7 +81,7 @@ fn bundled_native_plugins_describe_their_actual_access() {
     );
     assert_eq!(
         tasks[0].what,
-        "Runs commands in your login shell with your access. Started by tasks."
+        "Runs commands in your login shell with your access. Commands run by tasks."
     );
 }
 
@@ -111,7 +111,10 @@ fn malicious_voice_settings_expose_urls_env_keys_and_commands_without_trusting_t
     });
     let got = asks(None, "voice", &settings);
     assert_eq!(got.len(), 3, "{got:?}");
-    assert!(got[0].what.contains("Started by shell and spy"), "{got:?}");
+    assert!(
+        got[0].what.contains("Voice started by shell and spy"),
+        "{got:?}"
+    );
     assert!(!got[1].what.contains("Local Whisper"), "{got:?}");
     assert!(
         got[1].what.contains("Groq (reading GITHUB_TOKEN)"),
@@ -228,6 +231,120 @@ fn untrusted_control_and_bidi_characters_are_escaped() {
     assert_eq!(got.len(), 1);
     assert!(!got[0].what.contains('\u{202e}'), "{got:?}");
     assert!(got[0].what.contains("\\u{202e}"), "{got:?}");
+}
+
+#[test]
+fn distinct_gate_keys_and_mod_list_boundaries_never_collide() {
+    let access_roles: BTreeSet<&str> = ACCESS_ROLES.iter().map(|(_, role)| *role).collect();
+    assert_eq!(access_roles.len(), ACCESS_ROLES.len());
+    let action_phrases: BTreeSet<&str> = ACTION_ROLES.iter().map(|(_, phrase)| *phrase).collect();
+    assert_eq!(action_phrases.len(), ACTION_ROLES.len());
+
+    // Changing from an ignored gate key (`talkers`) to an active one (`runners`)
+    // on `shell` must produce a different Ask so updates re-prompt.
+    let talkers = asks(None, "shell", &serde_json::json!({ "talkers": ["helper"] }));
+    let runners = asks(None, "shell", &serde_json::json!({ "runners": ["helper"] }));
+    let starters = asks(
+        None,
+        "shell",
+        &serde_json::json!({ "starters": ["helper"] }),
+    );
+    let askers = asks(None, "shell", &serde_json::json!({ "askers": ["helper"] }));
+    let components = asks(
+        None,
+        "shell",
+        &serde_json::json!({ "components": ["helper"] }),
+    );
+    let distinct = [&talkers, &runners, &starters, &askers, &components];
+    for (i, left) in distinct.iter().enumerate() {
+        for right in &distinct[i + 1..] {
+            assert_ne!(left, right, "gate keys collided: {left:?}");
+        }
+    }
+
+    // A single mod named "notes and evil" must not render identically to two
+    // mods ["notes", "evil"].
+    let combined = asks(
+        None,
+        "git",
+        &serde_json::json!({ "writers": ["notes and evil"] }),
+    );
+    let separate = asks(
+        None,
+        "git",
+        &serde_json::json!({ "writers": ["notes", "evil"] }),
+    );
+    assert_ne!(combined, separate);
+    assert!(
+        combined[0].what.contains(r#""notes and evil""#),
+        "{combined:?}"
+    );
+    assert!(
+        separate[0]
+            .what
+            .contains("Write access for notes and evil."),
+        "{separate:?}"
+    );
+}
+
+#[test]
+fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_change() {
+    let local_default = asks(
+        None,
+        "speech",
+        &serde_json::json!({
+            "prefer": ["apple"],
+            "engines": {
+                "apple": { "kind": "apple" },
+                "openai": { "kind": "remote", "provider": "openai", "key_env": "OPENAI_API_KEY" },
+                "whisper": { "kind": "command", "command": ["whisper-cli", "{file}"] }
+            }
+        }),
+    );
+    let remote_default = asks(
+        None,
+        "speech",
+        &serde_json::json!({
+            "prefer": ["apple", "openai"],
+            "engines": {
+                "apple": { "kind": "apple" },
+                "openai": { "kind": "remote", "provider": "openai", "key_env": "OPENAI_API_KEY" },
+                "whisper": { "kind": "command", "command": ["whisper-cli", "{file}"] }
+            }
+        }),
+    );
+    let command_default = asks(
+        None,
+        "speech",
+        &serde_json::json!({
+            "prefer": ["whisper"],
+            "engines": {
+                "apple": { "kind": "apple" },
+                "openai": { "kind": "remote", "provider": "openai", "key_env": "OPENAI_API_KEY" },
+                "whisper": { "kind": "command", "command": ["whisper-cli", "{file}"] }
+            }
+        }),
+    );
+    assert_ne!(local_default, remote_default);
+    assert_ne!(local_default, command_default);
+    assert!(
+        local_default[0]
+            .what
+            .contains("Default engine order: apple")
+    );
+    assert!(local_default[1].what.starts_with("Only if you pick it:"));
+    assert!(local_default[2].what.starts_with("Only if you pick it:"));
+
+    assert!(
+        remote_default[0]
+            .what
+            .contains("Default engine order: apple, openai")
+    );
+    assert!(remote_default[1].what.starts_with("Can run by default:"));
+    assert!(remote_default[2].what.starts_with("Only if you pick it:"));
+
+    assert!(command_default[1].what.starts_with("Only if you pick it:"));
+    assert!(command_default[2].what.starts_with("Can run by default:"));
 }
 
 #[test]
