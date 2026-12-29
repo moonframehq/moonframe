@@ -9,9 +9,11 @@
 //! - `{ read_chat = chat, words?, at? }` for a page of what was said in one
 //!   (moonframe-providers' `said`);
 //! - `{ open_past = chat, wake? }` loads one, as `focus` shows one that is;
-//! - `{ viewing = chat | false, open? }` says what the user sees in the window,
-//!   which is read, and with `open` the chat it has open behind another window
-//!   or a list, which is not: neither is deleted for being old;
+//! - `{ viewing = chat | false, open?, beside?, tabs? }` says what the user sees in the
+//!   window, which is read, `beside` the chats that show next to it, and
+//!   `open` the chat, or list of chats, it has open, also behind another window
+//!   or a list, where they are not read, and `tabs` those it has open and does
+//!   not draw: none of them is deleted for being old;
 //! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
 //!   `keep_chats`, as `folders` and `retention` have them.
 //!
@@ -158,6 +160,9 @@ struct Wake {
     chat: String,
 }
 
+/// The most chats taken as seen, or open, beside the one viewed.
+const MAX_BESIDE: usize = 8;
+
 #[derive(Default)]
 pub(crate) struct History {
     /// None without a history.
@@ -170,6 +175,8 @@ pub(crate) struct History {
     viewing: Vec<((Origin, String), String)>,
     /// What each has open, seen or not.
     open: Vec<((Origin, String), String)>,
+    /// What each has open without drawing what is said in it.
+    tabs: Vec<((Origin, String), String)>,
     /// Chats whose turn ended while no window showed them, until one does:
     /// `unread` in `app.chat`. Not kept across launches.
     unseen: Vec<String>,
@@ -218,11 +225,12 @@ impl History {
         self.send(Job::Ask(ask));
     }
 
-    /// The mod of a window shows `chat` now, or none.
-    fn view(&mut self, window: (Origin, String), chat: Option<&str>) {
+    /// The mod of a window shows these `chats` now, and no other.
+    fn view(&mut self, window: (Origin, String), chats: impl IntoIterator<Item: AsRef<str>>) {
         self.viewing.retain(|(at, _)| *at != window);
-        if let Some(id) = chat {
-            self.viewing.push((window, id.to_owned()));
+        for id in chats {
+            let id = id.as_ref();
+            self.viewing.push((window.clone(), id.to_owned()));
             self.unseen.retain(|unseen| unseen != id);
             self.send(Job::Seen(id.to_owned()));
         }
@@ -260,14 +268,22 @@ impl History {
     pub(crate) fn closed(&mut self, window: Origin) {
         self.viewing.retain(|((at, _), _)| *at != window);
         self.open.retain(|((at, _), _)| *at != window);
+        self.tabs.retain(|((at, _), _)| *at != window);
     }
 
-    /// The mod of a window has `chat` open now, or none.
-    fn opens(&mut self, window: (Origin, String), chat: Option<&str>) {
-        self.open.retain(|(at, _)| *at != window);
-        if let Some(id) = chat {
-            self.open.push((window, id.to_owned()));
-        }
+    /// The mod of a window has these `chats` open now, and no other, `tabs`
+    /// without drawing them.
+    fn opens<'a>(
+        &mut self,
+        window: &(Origin, String),
+        chats: impl Iterator<Item = &'a str>,
+        tabs: impl Iterator<Item = &'a str>,
+    ) {
+        let of = |id: &str| (window.clone(), id.to_owned());
+        self.open.retain(|(at, _)| at != window);
+        self.open.extend(chats.map(of));
+        self.tabs.retain(|(at, _)| at != window);
+        self.tabs.extend(tabs.map(of));
     }
 
     /// Whether the user sees the chat `id` in a window.
@@ -275,9 +291,14 @@ impl History {
         self.viewing.iter().any(|(_, chat)| chat == id)
     }
 
-    /// Whether a window has the chat `id` open, seen or not.
-    pub(crate) fn is_open(&self, id: &str) -> bool {
+    /// Whether a window draws the chat `id`, seen or not.
+    pub(crate) fn is_drawn(&self, id: &str) -> bool {
         self.sees(id) || self.open.iter().any(|(_, chat)| chat == id)
+    }
+
+    /// Whether a window has the chat `id` open, if only as a tab.
+    pub(crate) fn is_open(&self, id: &str) -> bool {
+        self.is_drawn(id) || self.tabs.iter().any(|(_, chat)| chat == id)
     }
 
     /// Whether a chat in `cwd` is the app's own errand and not the user's: it
@@ -559,9 +580,17 @@ impl Chats {
         }
         if action == "viewing" {
             let window = (host.origin(), from.to_owned());
-            let open = message.get("open").and_then(Value::as_str);
-            state.history.opens(window.clone(), open);
-            state.history.view(window, named);
+            let open = message.get("open");
+            let several = open.and_then(Value::as_array).into_iter().flatten();
+            let open = open.into_iter().chain(several).filter_map(Value::as_str);
+            let tabs = message.get("tabs").and_then(Value::as_array);
+            let tabs = tabs.into_iter().flatten().filter_map(Value::as_str);
+            let (open, tabs) = (open.take(MAX_BESIDE + 1), tabs.take(MAX_BESIDE));
+            state.history.opens(&window, open, tabs);
+            let beside = message.get("beside").and_then(Value::as_array);
+            let beside = beside.into_iter().flatten().filter_map(Value::as_str);
+            let chats = named.into_iter().chain(beside.take(MAX_BESIDE));
+            state.history.view(window, chats);
             return Ok(Some(json!({})));
         }
         if action == "open_past"
@@ -586,7 +615,13 @@ impl Chats {
 impl State {
     /// A view shows the chat `id` now, and the next launch opens on it.
     pub(crate) fn show(&mut self, id: &str) {
-        self.unsaved |= self.shown.show(id);
+        self.unsaved |= self.shown.show(id, |id| self.history.is_drawn(id));
+    }
+
+    /// A view shows the chat `id` next to the one shown last.
+    pub(crate) fn show_beside(&mut self, id: &str) {
+        let open = |id: &str| self.history.is_drawn(id);
+        self.unsaved |= self.shown.show_beside(id, open);
     }
 
     /// Shows in `chat`, back from the last launch, what was read of it as the

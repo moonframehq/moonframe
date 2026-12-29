@@ -49,6 +49,9 @@ fn revision_timeline_rejects_ambiguous_and_invalid_records() {
         "tick_height = 0",
         "side = 'top'",
         "labels = 'sometimes'",
+        "inset = -1",
+        "summary_lines = 0",
+        "emphasis = 'day'",
     ] {
         assert!(timeline(props).is_err(), "accepted {props}");
     }
@@ -59,7 +62,8 @@ fn revision_timeline_configures_an_undated_chat_rail() {
     let ruler = timeline(
         r#"entries = { { id = 'turn-1', label = 'Hello', summary = 'A longer preview' } },
         side = 'left', labels = 'hover', dates = false, preview = true,
-        tick_width = 6, tick_height = 1, spacing = 12, magnification = 3, radius = 2, spread = 0"#,
+        tick_width = 6, tick_height = 1, spacing = 12, magnification = 3, radius = 2, spread = 0,
+        inset = 60, summary_lines = 8, emphasis = 'summary'"#,
     )
     .unwrap();
     assert_eq!(ruler.side, crate::TimelineSide::Left);
@@ -77,5 +81,11 @@ fn revision_timeline_configures_an_undated_chat_rail() {
         magnification: 3.0,
         radius: 2.0,
         spread: 0.0,
+        inset: 60.0,
     });
+    assert_eq!(ruler.summary_lines, 8);
+    assert_eq!(ruler.emphasis, crate::TimelineEmphasis::Summary);
+    let plain = timeline("").unwrap();
+    assert_eq!(plain.summary_lines, 3);
+    assert_eq!(plain.emphasis, crate::TimelineEmphasis::Label);
 }

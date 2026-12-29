@@ -2135,6 +2135,7 @@ type Props = {
 	accept: any,
 	over: boolean?,
 	marker: number?,
+	fly: { string }?,
 	[number]: any,
 }
 
@@ -2173,6 +2174,7 @@ return component {
 		["accept"] = "message sent as a carried card moves over the column, leaves it and is dropped on it, with `phase`, `carry` and `y` added (see `carry` on `ui.row`)",
 		["over"] = "a card is over it: tint the column",
 		["marker"] = "draw a drop line before the card at this index (one past the last for the end)",
+		["fly"] = "a name for each card, in their order and each its own on the board (its id): a card drawn at another place or in another column then travels there, the others make way, and one dragged with `carry` is itself under the pointer",
 		["[children]"] = "the cards",
 	},
 	styles = {
@@ -2182,6 +2184,7 @@ return component {
 		[".kanban-column-count"] = { size = "small", color = "muted-foreground", background = "background", radius = 6, padding = { 0, 6 } },
 		[".kanban-column-total"] = { size = "small", color = "muted-foreground" },
 		[".kanban-column-cards"] = { gap = 8 },
+		[".kanban-column-card"] = { transition = "420ms cubic-bezier(0.3, 1.15, 0.45, 1)" },
 		[".kanban-column-add"] = { padding = { 6, 8 }, radius = 8, gap = 6, color = "muted-foreground" },
 		[".kanban-column-add:hover"] = { background = "list-hover" },
 		[".kanban-column:over"] = { background = "accent/8" },
@@ -2206,6 +2209,8 @@ kanban_column {
 			local before = marker == index
 			local after = index == #cards and marker == #cards + 1
 			cards[index] = ui.column {
+				class = "kanban-column-card",
+				fly = props.fly and props.fly[index],
 				gap = "none",
 				card,
 				(before or after) and ui.row {

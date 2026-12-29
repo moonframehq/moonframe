@@ -2792,6 +2792,12 @@ export type RevisionTimelineProps = {
 	labels: ("all" | "active" | "hover" | "none")?,
 	dates: boolean?,
 	preview: boolean?,
+	-- Pixels above the first tick and below the last, for a card taller than the ticks.
+	inset: number?,
+	-- Lines of summary the preview card shows at most.
+	summary_lines: number?,
+	-- Which of the card's texts is drawn in the foreground color.
+	emphasis: ("label" | "summary")?,
 	class: Class?,
 	style: Style?,
 	state: string?,
@@ -4674,6 +4680,11 @@ export type Voice = {
 	pause: number,
 	-- Listens while it reads.
 	interrupt: boolean,
+	-- The speech servers the user added, with the models of each that hear and
+	-- read; whether one is being looked for, and why the last look failed.
+	servers: { { address: string, hears: { string }, reads: { string } } },
+	finding: boolean,
+	server_error: string?,
 	-- A voice is being tried.
 	sampling: boolean,
 	-- The models of `local`; `size` in bytes.
@@ -6224,6 +6235,7 @@ type UseAgentChatProps = {
 	read link: any,
 	read to: string?,
 	read view: any,
+	read focus: boolean?,
 }
 type UseAgentChatState = any
 type UseAgentRunTool = any
