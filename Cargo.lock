@@ -8973,6 +8973,7 @@ dependencies = [
  "moonframe-providers",
  "moonframe-runs",
  "moonframe-scheduler",
+ "moonframe-shared-page",
  "moonframe-shell",
  "moonframe-speech",
  "moonframe-store",
@@ -8982,6 +8983,7 @@ dependencies = [
  "moonframe-torrent",
  "moonframe-transcripts",
  "moonframe-usage",
+ "moonkit-page",
  "notify",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -9843,6 +9845,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-shared-page"
+version = "1.11.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "moonkit-page",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-web-kit",
+]
+
+[[package]]
 name = "moonframe-shell"
 version = "1.11.0"
 dependencies = [
@@ -9997,6 +10013,17 @@ dependencies = [
  "moonkit-time",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "moonkit-page"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=acaf89498da2da4959bc2568443ad88f80a3491d#acaf89498da2da4959bc2568443ad88f80a3491d"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-segmentation",
 ]
 
 [[package]]

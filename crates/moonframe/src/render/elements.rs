@@ -33,6 +33,14 @@ impl<'w> Draw<'w> for Stack {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
         let in_drag = painter.in_drag;
         painter.in_drag |= self.drag;
+        let fly = self.fly.as_deref().and_then(|fly| {
+            let key = super::fly::key(fly, painter, place)?;
+            Some((fly, key))
+        });
+        let flier = painter.flier.clone();
+        if let Some((_, key)) = &fly {
+            painter.flier = Some(key.clone());
+        }
         let in_fit = painter.in_fit;
         painter.in_fit |= self.fit.is_some();
         let inside = self.outside.as_ref().map(|_| {
@@ -198,7 +206,9 @@ impl<'w> Draw<'w> for Stack {
             Some(pointer) => super::carry::attach(element, pointer, painter, place, cx),
             None => element.into_any_element(),
         };
-        super::anchor::wrap(element, anchoring, &handle, painter, place)
+        let element = super::anchor::wrap(element, anchoring, &handle, painter, place);
+        painter.flier = flier;
+        super::fly::wrap(element, fly, &look.base, painter, place, cx)
     }
 }
 

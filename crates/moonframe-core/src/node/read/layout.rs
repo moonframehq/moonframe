@@ -38,8 +38,10 @@ impl Build for Stack {
             "selection",
             "declaration",
             "drag",
+            "fly",
             "key",
             "keys",
+            "landed",
             "once",
             "scroll_to",
             "measure",
@@ -89,6 +91,7 @@ impl Build for Stack {
             extras: Extras::default(),
             drag: false,
             key: None,
+            fly: None,
             keys: crate::keys::Keys::default(),
             keys_to: None,
             pointer: None,
@@ -131,6 +134,7 @@ impl Build for Stack {
             stack.selected = stack.extras.selected(fields)?;
             stack.drag = fields.get("drag")?.unwrap_or(false);
             stack.key = fields.get::<PlainId>("key")?.map(|key| key.0);
+            stack.fly = fly(fields)?.map(Box::new);
             stack.keys = crate::keys::Keys::from_fields(fields, true)?;
             if !stack.keys.is_empty() {
                 stack.keys_to = fields.get("to")?;
@@ -155,6 +159,28 @@ impl Build for Stack {
         );
         Ok(stack)
     }
+}
+
+/// `fly` and the `landed` that goes with it.
+fn fly(fields: &Fields) -> Result<Option<Fly>, Error> {
+    let landed = fields.get::<Data>("landed")?;
+    let Some(PlainId(name)) = fields.get("fly")? else {
+        return match landed {
+            Some(_) => Err(fields
+                .cx()
+                .key("landed")
+                .fail("`landed` says a `fly` has arrived; give it `fly`")),
+            None => Ok(None),
+        };
+    };
+    let landed = match landed {
+        Some(msg) => Some(Action::Send {
+            to: fields.get("to")?,
+            msg,
+        }),
+        None => None,
+    };
+    Ok(Some(Fly { name, landed }))
 }
 
 /// Luau tables may be changed after binding. Check the final click against
