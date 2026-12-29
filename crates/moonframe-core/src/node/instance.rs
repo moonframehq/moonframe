@@ -6,6 +6,11 @@ use super::*;
 pub(crate) const EDITOR: &str = "editor";
 pub(crate) const EXPLORER: &str = "explorer";
 
+/// The id the shell mounts the app it shows with (`linear#shown`). Providers
+/// let some of those do on a click what they ask about elsewhere, by this
+/// name, so only the shell mounts it as itself ([`Instance::key`]).
+pub(crate) const SHOWN: &str = "shown";
+
 /// Whether `name` is a mod an agent writes as its chat's window, which apps
 /// name `window-<number>`. Providers let one do what the user allowed that
 /// chat, so only the shell mounts it as itself ([`Instance::key`]).
@@ -52,15 +57,17 @@ impl Instance {
     /// components); any other mod's mount stays under its own owner prefix
     /// (`other/explorer#2`) so it cannot collide with a real tab or inherit
     /// `explorer`'s `provider:files` trust. A chat's window
-    /// ([`chat_window`]) is itself only where `shell` mounts it, so no other
-    /// mod uses what the user allowed that chat. A component's belongs to the
+    /// ([`chat_window`]) and an app the shell shows ([`SHOWN`]) are themselves
+    /// only where `shell` mounts them, so no other mod uses what the user
+    /// allowed that chat or app. A component's belongs to the
     /// module that drew it (`editor/tabbed#main`), so two mods' tab bars
     /// differ.
     pub fn key(&self, owner: &str) -> String {
         match &self.of {
             // A preview's or a scratch mod's instances stay inside it: never
             // a real one's state. Untrusted mounts of `explorer` stay scoped
-            // to their owner for the same reason, and of a chat's window.
+            // to their owner for the same reason, and of a chat's window or
+            // an app as the shell shows it.
             InstanceOf::Mod(name)
                 if owner.starts_with(crate::workspace::DEMO)
                     || crate::workspace::scratch(owner)
@@ -69,7 +76,7 @@ impl Instance {
                             owner.split('/').next(),
                             Some(crate::workspace::SHELL | EDITOR)
                         ))
-                    || (chat_window(name)
+                    || ((chat_window(name) || self.id == SHOWN)
                         && owner.split('/').next() != Some(crate::workspace::SHELL)) =>
             {
                 format!("{owner}/{name}#{}", self.id)
@@ -98,7 +105,22 @@ mod tests {
             assert_eq!(window.key(other), format!("{other}/window-7#shown"));
         }
         for plain in ["window-", "window-notes", "window-7b", "my-window-7"] {
-            assert_eq!(mount(plain).key("evil"), format!("{plain}#shown"));
+            let mut mount = mount(plain);
+            mount.id = "mine".to_owned();
+            assert_eq!(mount.key("evil"), format!("{plain}#mine"));
+        }
+    }
+
+    #[test]
+    fn an_app_is_as_the_shell_shows_it_only_in_the_shell() {
+        let app = Instance {
+            of: InstanceOf::Mod("linear".to_owned()),
+            id: SHOWN.to_owned(),
+            props: Data::Nil,
+        };
+        assert_eq!(app.key("shell/app-chat#c"), "linear#shown");
+        for other in ["evil", "editor", "linear", "shell#x"] {
+            assert_eq!(app.key(other), format!("{other}/linear#shown"));
         }
     }
 

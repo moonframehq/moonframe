@@ -73,7 +73,7 @@ mod machine;
 mod main_window;
 mod measuring;
 mod menu;
-mod menu_bar;
+pub(crate) mod menu_bar;
 mod notifications;
 mod omarchy;
 mod panes;

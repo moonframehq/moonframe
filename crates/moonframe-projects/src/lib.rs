@@ -54,7 +54,8 @@
 //! "<message>", id = ...` stages everything in the open project and commits
 //! it; `pull = true`, `push = true`; `worktree = "<name>", repo = "<path>"`
 //! adds a work tree on a new branch `<name>`, in
-//! `~/.moonframe/worktrees/<repo>/<name>`.
+//! `~/.moonframe/worktrees/<repo>/<name>`. The mods named in `[settings]
+//! adders` may do that last one alone.
 //!
 //! Saves, only from the mods named in `[settings] editors` and their
 //! instances: `save = "<path>", project = "<path>", text = "...", version =
@@ -65,8 +66,8 @@
 //! places it cannot write through it.
 //!
 //! The project folders are `MOONFRAME_PROJECTS` (colon-separated), else those
-//! of `~/code ~/dev ~/src ~/Projects ~/projects ~/work ~/.herdr/worktrees`
-//! that exist, at each look. Each is searched two levels deep. Only what that finds, and
+//! of `~/code ~/dev ~/src ~/Projects ~/projects ~/work ~/.herdr/worktrees
+//! ~/.moonframe/worktrees` that exist, at each look. Each is searched two levels deep. Only what that finds, and
 //! the work trees of it, can be opened or get a work tree: a mod cannot point
 //! the provider at another folder to read it.
 
@@ -194,6 +195,8 @@ struct Config {
     roots: Vec<String>,
     /// The mods that may write.
     writers: Vec<String>,
+    /// The mods that may add a work tree, and write nothing else.
+    adders: Vec<String>,
     /// The mods whose instances may save files.
     editors: Vec<String>,
     /// The file what the app asked for is kept in.
@@ -217,6 +220,7 @@ impl Config {
                     "projects",
                     "work",
                     ".herdr/worktrees",
+                    ".moonframe/worktrees",
                 ]
                 .map(|folder| format!("{home}/{folder}"))
                 .to_vec()
@@ -239,14 +243,18 @@ impl Config {
                     .collect()
             },
         );
-        let editors = settings.get("editors").and_then(Value::as_array);
-        let editors = editors.into_iter().flatten().filter_map(Value::as_str);
-        let editors = editors.map(str::to_owned).collect();
+        let named = |key: &str| -> Vec<String> {
+            let mods = settings.get(key).and_then(Value::as_array);
+            let mods = mods.into_iter().flatten().filter_map(Value::as_str);
+            mods.map(str::to_owned).collect()
+        };
+        let (adders, editors) = (named("adders"), named("editors"));
         let kept = kept::file(&home, profile());
         Self {
             home,
             roots,
             writers,
+            adders,
             editors,
             kept,
         }
@@ -368,6 +376,12 @@ impl Projects {
         });
     }
 
+    /// Whether the mod `from` may do the write `name`.
+    fn may_write(&self, from: &str, name: &str) -> bool {
+        let named = |mods: &[String]| mods.iter().any(|named| named == from);
+        named(&self.config.writers) || (name == "worktree" && named(&self.config.adders))
+    }
+
     /// Runs `work` as the write `name`, if `from` may and none is under way.
     fn write(
         &mut self,
@@ -376,7 +390,7 @@ impl Projects {
         id: Option<Value>,
         work: impl FnOnce() -> Value + Send + 'static,
     ) {
-        if !self.config.writers.iter().any(|writer| writer == from) {
+        if !self.may_write(from, name) {
             let error = format!("`{from}` may not write; see MOONFRAME_PROJECTS_WRITERS");
             self.record_action(name, id, json!({ "ok": false, "error": error }));
         } else if let Some(running) = &self.running {

@@ -20,7 +20,12 @@
 #[cfg(all(feature = "status-item", target_os = "macos"))]
 mod macos;
 
+#[cfg(not(all(feature = "status-item", target_os = "macos")))]
+use left_out as item;
+#[cfg(all(feature = "status-item", target_os = "macos"))]
+use macos as item;
 use {
+    crate::launcher,
     gpui_kit::{App, Application, Window},
     moonframe_core::Command,
 };
@@ -51,40 +56,50 @@ fn route_for(command: Command, on: bool, from_panel: bool) -> Option<Route> {
 }
 
 /// Turns panel mode on for the mod `owner`'s item. Before the window opens.
-#[cfg(all(feature = "status-item", target_os = "macos"))]
 pub(crate) fn start(owner: &str, cx: &mut App) {
-    macos::start(owner, cx);
+    item::start(owner, cx);
 }
 
-/// Whether the app runs as a panel: asked for, and its item is there.
-#[cfg(all(feature = "status-item", target_os = "macos"))]
+/// Whether the app runs as a panel: asked for, and its item is there. A
+/// launcher is one too, on every system.
 pub(crate) fn on() -> bool {
-    macos::on()
+    launcher::on() || item::on()
 }
 
 /// Whether `window` is the panel, and the app runs as one.
-#[cfg(all(feature = "status-item", target_os = "macos"))]
 pub(crate) fn is(window: &Window) -> bool {
-    macos::is(window)
+    if launcher::on() {
+        return launcher::is(window);
+    }
+    item::is(window)
 }
 
 /// Makes `window`, the main window, the panel: hidden, and hiding itself when
-/// it loses focus. Without its AppKit window, it stays a normal one.
-#[cfg(all(feature = "status-item", target_os = "macos"))]
-pub(crate) fn attach(window: &Window, cx: &mut App) {
-    macos::attach(window, cx);
+/// it loses focus. Without its system window, it stays a normal one.
+pub(crate) fn attach(window: &mut Window, cx: &mut App) {
+    if launcher::on() {
+        launcher::attach(window, cx);
+        return;
+    }
+    item::attach(window, cx);
 }
 
 /// Shows the panel under its item, in front, and gives it the keys.
-#[cfg(all(feature = "status-item", target_os = "macos"))]
 pub(crate) fn show() {
-    macos::show();
+    if launcher::on() {
+        launcher::show();
+        return;
+    }
+    item::show();
 }
 
 /// Hides the panel. The window stays open.
-#[cfg(all(feature = "status-item", target_os = "macos"))]
 pub(crate) fn hide() {
-    macos::hide();
+    if launcher::on() {
+        launcher::hide();
+        return;
+    }
+    item::hide();
 }
 
 /// Shows the panel, or the window hidden in place of closing (`stay_open`),
@@ -103,36 +118,33 @@ pub(crate) fn listen(application: &Application) {
 
 /// Once the mods' requests ran: a normal window while the owner shows no
 /// item, and a panel again once it does.
-#[cfg(all(feature = "status-item", target_os = "macos"))]
 pub(crate) fn check(cx: &mut App) {
-    macos::check(cx);
+    item::check(cx);
 }
 
-// Elsewhere there is no panel, and the window is a normal one.
+/// Elsewhere there is no item, and the window is a normal one.
 #[cfg(not(all(feature = "status-item", target_os = "macos")))]
-pub(crate) fn start(_: &str, _: &mut App) {}
+mod left_out {
+    use gpui_kit::{App, Window};
 
-#[cfg(not(all(feature = "status-item", target_os = "macos")))]
-pub(crate) fn on() -> bool {
-    false
+    pub(super) fn start(_: &str, _: &mut App) {}
+
+    pub(super) fn on() -> bool {
+        false
+    }
+
+    pub(super) fn is(_: &Window) -> bool {
+        false
+    }
+
+    pub(super) fn attach(_: &Window, _: &mut App) {}
+
+    pub(super) fn show() {}
+
+    pub(super) fn hide() {}
+
+    pub(super) fn check(_: &mut App) {}
 }
-
-#[cfg(not(all(feature = "status-item", target_os = "macos")))]
-pub(crate) fn is(_: &Window) -> bool {
-    false
-}
-
-#[cfg(not(all(feature = "status-item", target_os = "macos")))]
-pub(crate) fn attach(_: &Window, _: &mut App) {}
-
-#[cfg(not(all(feature = "status-item", target_os = "macos")))]
-pub(crate) fn show() {}
-
-#[cfg(not(all(feature = "status-item", target_os = "macos")))]
-pub(crate) fn hide() {}
-
-#[cfg(not(all(feature = "status-item", target_os = "macos")))]
-pub(crate) fn check(_: &mut App) {}
 
 #[cfg(test)]
 mod tests {

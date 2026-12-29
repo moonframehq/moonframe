@@ -202,6 +202,66 @@ fn strokes() -> BenchResult {
     )
 }
 
+/// Worktrees: a chat's line of news among 200 worktrees with 50 chats, and
+/// the repositories read again. Both redraw its whole sidebar.
+fn worktrees() -> BenchResult {
+    const PLUGIN: &str = "worktrees";
+    let path = |n: usize| format!("/trees/{}/{n}", n / 10);
+    let projects = |i: usize| {
+        let list: Vec<Value> = (0..200)
+            .map(|n| {
+                let first = n / 10 * 10;
+                let trees: Vec<Value> = (first..first + 10)
+                    .map(|n| json!({ "path": path(n), "branch": format!("branch-{n}"), "primary": n == first }))
+                    .collect();
+                json!({ "path": path(n), "name": format!("{n}"), "branch": format!("branch-{n}"), "added": i % 90,
+                    "deleted": 3, "time": 60, "subject": "Last commit", "worktrees": trees })
+            })
+            .collect();
+        json!({ "available": true, "now": 3_660, "projects": list })
+    };
+    let chats = |i: usize| {
+        let list: Vec<Value> = (0..50)
+            .map(|n| {
+                json!({ "id": format!("c{n}"), "owner": "shell", "status": "live", "cwd": path(n * 4),
+                    "view": { "title": format!("Chat {n}"), "status": "working", "newest": format!("{}", i * usize::from(n == 0)) } })
+            })
+            .collect();
+        json!({ "available": true, "chats": list })
+    };
+    for (label, key, other) in [
+        ("one of 50 chats going on", "chat", "projects"),
+        ("200 worktrees read again", "projects", "chat"),
+    ] {
+        let value = |key: &str, i: usize| {
+            if key == "chat" {
+                chats(i)
+            } else {
+                projects(i)
+            }
+        };
+        for with in [None, Some(PLUGIN)] {
+            let mut workspace = open(true, with)?;
+            workspace.set_host(other, data(&value(other, 0)));
+            // Simple draws a sidebar only while it is open.
+            workspace.send("shell", "shell", data(&json!({ "sidebar": true })));
+            let side = if with.is_some() {
+                "with it"
+            } else {
+                "without"
+            };
+            time(
+                &format!("Worktrees, {label}, {side}"),
+                &mut workspace,
+                |workspace, i| {
+                    workspace.set_host(key, data(&value(key, i)));
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Report Issue, on in Simple from the start: one of 50 chats going on
 /// without it, with its panel closed and open, then a key typed in the panel.
 fn report_issue() -> BenchResult {
@@ -277,6 +337,7 @@ fn report_issue() -> BenchResult {
 }
 
 fn main() -> BenchResult {
+    worktrees()?;
     strokes()?;
     report_issue()?;
 
@@ -307,6 +368,23 @@ fn main() -> BenchResult {
                 })
                 .collect();
             json!({ "available": true, "chats": chats })
+        },
+    )?;
+
+    publications(
+        "Chat List, a new entry in one of 50 chats",
+        true,
+        "chat-list",
+        "chat",
+        &[],
+        |i| {
+            let chats: Vec<Value> = (0..50)
+                .map(|n| {
+                    json!({ "id": format!("c{n}"), "owner": "shell", "status": "live", "cwd": format!("/mods/window-{n}"),
+                        "view": { "title": format!("Chat {n}"), "status": "working", "newest": format!("{}", i * usize::from(n == 0)) } })
+                })
+                .collect();
+            json!({ "available": true, "chats": chats, "interface": { "navigation": "chat-list" } })
         },
     )?;
 

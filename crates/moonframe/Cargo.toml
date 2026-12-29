@@ -195,9 +195,12 @@ speech = ["dep:moonframe-speech"]
 # `app:guard`: a mod holds back closing and quitting. Off by default; the
 # starter turns it on.
 guard = []
-# `app:hotkey`: system-wide shortcuts for mods (macOS). Off by default; the
+# `app:hotkey`: system-wide shortcuts for mods (macOS, Windows, X11). Off by default; the
 # starter turns it on.
 hotkey = []
+# `Moonframe::launcher`: the main window as a launcher one system-wide
+# shortcut shows at once (macOS, Windows, X11). Off by default.
+launcher = ["hotkey", "status-item"]
 # `ui.html`: HTML documents laid out by litehtml (moonframe-html) off the UI
 # thread and painted by moonframe-html-view, with no JavaScript, no network
 # and bounded input. Off by default; the starter turns it on.
@@ -531,6 +534,15 @@ secrecy               = { optional = true, workspace = true }
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # `protocol` answers a folder app's pages from its folder.
 wry = { features = ["protocol"], optional = true, workspace = true }
+
+# Holding a system-wide shortcut, and the launcher's window (hotkeys/, launcher/).
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle.workspace = true
+x11rb                       = { features = ["randr"], workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
+windows                     = { features = ["Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"], workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # The signals that ask a window to leave (signals.rs).

@@ -12,11 +12,13 @@ local progress_board = use "progress-board"
 local skill_offer = use "skill-offer"
 local helper_team = use "helper-team"
 local subagents_pill = use "subagents-pill"
+local simple_navigation = use "simple-navigation"
 local voice_mode = use "voice-mode"
 local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
+local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, warm: boolean?, sending: any }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, locates: boolean?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -177,6 +179,45 @@ A window can open another app of the bar or a saved UI, say for a hub whose card
 An app can have a chat panel of the shell's beside it, like a desk's "Coding" panel: send `{ to = "topic:simple/app-chat", msg = { n = heard + 1, app = "<its mod>", key = <the key>, show = "side", context = { title = "Scenario", text = "..." } } }`. The key is `props.chat_key` in `build`, which `update` doesn't get: put it in the button's `msg` and send that one; it changes after each ask. `heard` comes from the topic `simple/app-chat-shown` (`{ heard, app, show, refused? }`, which says why an ask was not done). `show` is "side", "full" (over the app, with a way back) or false to close it; `context` puts words in its message box, for the user to read and send: it never sends them, nor starts an agent. Only the app shown is heard. Use it for a button such as "Ask about this" or "Copy scenario".
 For a link to it, the link button of its top bar copies `simple://app/<id>`, and a saved UI's menu `simple://saved/<id>`: opened anywhere, it brings Simple there. A link only opens what is there; it never starts a chat or sends anything.
 
+# The left of the app
+What shows on the left is the navigation. The user has one everywhere, which you are told as `navigation` in `look`; leave it be unless this chat is better off with another. Then say which in `props`, and it shows only while this chat, or the app it is, does:
+- `navigation = "none"`: nothing, for what wants all the room or no distraction: a game, a text to write, a wide table.
+- `navigation = "icons"`: their apps as icons.{navigations}
+- `navigation = "own"`: you draw it, in the same file, when `props.navigation` is true. For an app with places of its own (a mailbox's folders, a project's parts), so that one column leads everywhere. `navigation_width` is 48 to 400 pixels, 240 unless you say.
+```lua
+return mod {
+	tab = { title = "Desk", icon = "inbox", props = { app = true, navigation = "own", navigation_width = 220 } },
+	agents = true,
+	subscribe = { "desk/page" },
+	init = function(previous)
+		return previous or { page = "inbox" }
+	end,
+	update = function(state, msg, props)
+		if type(msg) ~= "table" then
+			return
+		elseif msg.topic == "desk/page" then
+			state.page = msg.value or state.page
+		elseif msg.page then
+			return state, { { to = "topic:desk/page", msg = msg.page } }
+		elseif msg.go then
+			return state, { { to = "topic:simple/go", msg = msg.go } }
+		end
+	end,
+	view = function(state, app, props)
+		if props and props.navigation then
+			local rows = { ui.button { "Chats", icon = "message-circle", variant = "ghost", msg = { go = { chats = true } } } }
+			for _, each in props.apps do
+				table.insert(rows, ui.button { each.title, icon = each.icon, variant = "ghost", msg = { go = { app = each.id } } })
+			end
+			table.insert(rows, ui.button { "Inbox", icon = "inbox", variant = "ghost", msg = { page = "inbox" } })
+			return ui.column { grow = true, scroll = true, gap = "small", padding = "normal", table.unpack(rows) }
+		end
+		return ui.text { state.page } -- the window
+	end,
+}
+```
+It keeps a `state` of its own, so tell the window what was picked on a topic, as here, named after your window. `props` has `apps` and `recent` ({ id, title, icon, dot }), `app` (the one shown) and `chat`. Always give a way to the chats and to their apps. They can go back to their usual one with a button at the top left; don't undo that. To make one theirs in every chat, only when they ask, run `set_navigation`: it asks them.
+
 {machines}# Ready-made
 Call these as written here; there is no need to read them.
 - `use "trip-map"`: { id, stops = { { name, lat, lon, note?, place?, about?, warning?, facts?, link? } }, travel? = "car" | "bike" | "walk", title? }. Draws the roads and works out the driving times itself; don't write times.
@@ -184,6 +225,7 @@ Call these as written here; there is no need to read them.
   Put what you find out on the card too: `facts = { { label = "Trail", value = "2.5 mi, easy" }, { label = "Hours", value = "8 am to sunset" }, { label = "Parking", value = "$10" } }`, `warning = "Backcountry trails are closed after the rain."`, `link` to the page it is from. Show the map first, then look things up and save the file again with them. In the chat, say why you picked it and what to decide; don't list again what the card shows.
 - `use "project-window"`: { id, path = "/abs/folder", file? = "src/main.rs", terminal? }. Files, a code editor and a shell. They can type in the files, which are saved as they leave one, so read a file again before you change it. Your own changes to the files show by themselves. The folder must be a git repository directly in one of ~/code, ~/dev, ~/src, ~/Projects or ~/work: put new projects in the first that exists (else make ~/code), and create it before you write the window. Use `tab = { title = "Code", icon = "code", props = { chat = "right", width = 380 } }`.
 - `use "folder-window"`: { id, path = "~/Downloads" }. Any folder of theirs, live, as the Finder's columns: they walk through it, see a preview of the file they pick, and open it in its own app. `path` may be a file: its folder shows, with it picked. When they say "open ..." and name a folder or a file, write this window straight away with your best guess of the path (`~/Downloads`, `~/Desktop`, `~/Documents`), with no command first: it says so itself when nothing is there. What is in it stays between the app and them: you can't see it, not with `look` either, so don't say what is there; if you need to know, ask, or list the folder yourself, which asks them. It moves, renames and deletes nothing. Use `tab = { title = "Downloads", icon = "folder", props = { chat = "right", width = 360 } }`. For a coding project use `project-window`.
+- `use "disk-window"`: { id, path? = "~" }. What takes the space in a folder of theirs, measured live, as boxes as large as what they hold: they click one to go into it, switch to a list, and see what could be freed. For "what's taking the most space", "why is my disk full", "how big is my Downloads", write this window straight away, with no command first (`du` and the like): it measures by itself, and shows how far it is. Never draw such a chart of your own. As with `folder-window`, you can't see what it shows, so don't say what is large; if you need to know, ask, or measure one folder yourself. It deletes nothing. Use `tab = { title = "Disk", icon = "hard-drive", props = { chat = "right", width = 360 } }`.
 {diagrams}{sketches}- `use "calendar-window"`: { id, view? = "day" | "week" | "month" }. The user's own calendar, live. It fetches the events itself: write none in the file. {calendars}
 - An office, for a company, a product or agents they run: a page for each of these they need, never all by default. Give it `app = true` in `props`, as they come back to it.
   Its pages are at the left: `use "side-nav"` { selected = state.page, event = "page", header? = element, sections = { { items = { { id, icon, label, count? } } } } } sends `{ page = id }`. Add `styles = { [".side-nav:full"] = { width = 176 } }` to the mod, as it is 252 wide by itself. Give each part below an `event` of its own too: most send `{ select = id }` without one, and you could not tell them apart.
@@ -322,6 +364,21 @@ local EMPTY = "It isn't there yet, and its folder is empty: write it straight aw
 local SEEDED = [[It is there already: a copy of a window they saved earlier, "{saved}", with what they ticked and typed in it. Read it first. Then fit it to what they ask here: keep its layout and how it works, and change what it is about. The saved one stays as it is.]]
 local OPENED = [[It is there already: a window they saved earlier, "{saved}", as they left it. They see it beside this chat and ask about it. Read it first, and go on from it: change only what they ask for.]]
 
+-- The navigations packages add, for a chat's window to pick from.
+local function navigations(app: any): string
+	local out = ""
+	for _, style in (simple_navigation { app = app } :: any).styles do
+		if style.id ~= "icons" and style.id ~= "none" and not string.match(style.id, "^window%-") then
+			-- Their words are a package's: a line of them, and no more.
+			local about = string.gsub(`{style.title}. {style.about or ""}`, "%c", " ")
+			local cut = utf8.offset(about, 161)
+			about = if cut then string.sub(about, 1, cut - 1) else about
+			out ..= `\n- \`navigation = "{style.id}"\`: {about}`
+		end
+	end
+	return out
+end
+
 local function brief(app: any, name: string, locates: boolean?, seed: any): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
@@ -359,6 +416,7 @@ local function brief(app: any, name: string, locates: boolean?, seed: any): stri
 		diagrams = if app.boards and app.boards.available then BOARDS else PAGES,
 		sketches = if sketches then SKETCHES else "",
 		plugins = plugins,
+		navigations = navigations(app),
 		machines = if app.machines and app.machines.available then MACHINES else "",
 		there = EMPTY,
 	}
@@ -632,6 +690,7 @@ return component {
 		["sending"] = "sent as a first prompt asks for a new chat, as `agent-chat` takes it",
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
+		["folder"] = "the worktree a new chat is to work in, { path, sure }: it writes no window (components/tree-chat)",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
 	example = { seat = 1 },
@@ -648,10 +707,13 @@ return component {
 			-- the app's windows may have deleted this one.
 			title = if service and not props.loading then "This chat was deleted" else ""
 		end
+		-- A chat of a worktree, new or started, has no window to write.
+		local tree = if props.folder and not props.chat then tree_chat { folder = props.folder, projects = app.projects } else nil
+		local windowless = tree ~= nil or props.window == 0
 		local mic = `voice-{props.seat}`
 		local spoken = aloud(app.voice, mic, (app.window or {}).id)
 		local notes: { string } = {}
-		local blank = props.blank and not elsewhere(service, props.chat)
+		local blank = props.blank and not windowless and not elsewhere(service, props.chat)
 		if blank then
 			table.insert(notes, BLANK)
 		elseif props.inside then
@@ -661,31 +723,39 @@ return component {
 			table.insert(notes, spoken)
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
+		if tree then
+			title = if props.launcher then "" else `What should change in {tree.name}?`
+			-- An agent's card may show, but one there already waits for the
+			-- worktree too.
+			if tree.setup then
+				setup = { card = (setup or tree.setup).card, waits = (setup and setup.waits) or tree.setup.waits }
+			end
+		end
 		return agent_chat {
 			id = `talk-{props.seat}`,
 			chat = props.chat,
 			compact = true,
 			asks = not props.launcher,
 			-- One started before the user signed in would ask for that again.
-			warm = props.warm ~= false and setup == nil,
+			warm = props.warm ~= false and setup == nil and tree == nil,
 			-- Its own window's folder and no other: once the user lets an
 			-- agent write without asking, that covers its folder, and a mod
 			-- under another name could get the rights a provider grants it.
-			cwd = `user:mods/{window}`,
+			cwd = if tree then tree.path else `user:mods/{window}`,
 			title = title,
-			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" else "Ask anything, or change this window",
+			placeholder = if spoken then HEARD[app.voice.state] or HEARD.listening elseif props.launcher then "What's the idea?" elseif windowless then "Ask anything" else "Ask anything, or change this window",
 			room = props.room,
 			-- One whose agent was started again is still the same chat.
 			continued = true,
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
-			brief = brief(app, window, props.locates, props.seed) .. if #notes > 0 and not (blank or props.chat) then `\n\n{together(notes)}` else "",
+			brief = (if tree then tree.brief else brief(app, window, props.locates, props.seed)) .. if #notes > 0 and not (blank or props.chat) then `\n\n{together(notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
-			machines = props.seed == nil and not props.blank,
+			machines = props.seed == nil and not props.blank and tree == nil,
 			remote_brief = REMOTE,
 			context = if blank or props.chat then together(notes) else nil,
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
-			chip = props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
+			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
 			modes = modes_of(app),
 			started = props.started,
@@ -695,10 +765,10 @@ return component {
 			card = card_of(app, props.chat, window),
 			setup = setup,
 			above = above(props, service),
-			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = elsewhere(service, props.chat) },
+			tools = mcp_servers { id = `tools-{props.seat}`, window = props.window, asked = props.tools, elsewhere = windowless or elsewhere(service, props.chat) },
 			voice = app.voice and voice_mode { id = mic, chat = props.chat, window = (app.window or {}).id, mac = (app.window or {}).platform == "macos" },
 			no_agents = true,
-			suggestions = fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
+			suggestions = if tree then {} else fitting(offered(props, service), ((app.window and app.window.width) or 680) - 40),
 		}
 	end,
 }

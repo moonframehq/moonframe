@@ -9,6 +9,7 @@ pub(crate) mod guard;
 mod kept;
 mod list_rows;
 mod reads;
+mod saved;
 // keep-sorted end
 
 pub(crate) use list_rows::{ListRefresh, find_list, find_list_mut, visit_lists_mut};
@@ -229,6 +230,8 @@ struct Definition {
     /// terminal has focus.
     paste: Option<Data>,
     guarded: Guard,
+    /// Whether what it keeps outlives the app: see `module/saved.rs`.
+    saved: bool,
     /// What agents may do with it.
     agents: Option<agents::Agents>,
     meta: Meta,
@@ -262,6 +265,7 @@ impl Definition {
             keys: Keys::default(),
             paste: None,
             guarded: Guard::of_component(&table.get("guarded")?)?,
+            saved: true,
             agents: None,
             meta: Meta::default(),
         })
@@ -292,6 +296,7 @@ impl Definition {
             "once",
             "paste",
             "guarded",
+            "saved",
             "agents",
         ]])?;
         // Never turn a filtered subscription into an unrestricted one.
@@ -325,6 +330,7 @@ impl Definition {
             keys: Keys::from_fields(&fields, false)?,
             paste: fields.get("paste")?,
             guarded,
+            saved: fields.get("saved")?.unwrap_or(true),
             agents,
             meta: Meta {
                 region: fields.get("region")?,
@@ -968,17 +974,6 @@ impl Module {
     pub(crate) fn state_field(&self, key: &str) -> Option<Data> {
         let value = self.state.as_table()?.raw_get::<Value>(key).ok()?;
         Data::read(&value).ok()
-    }
-
-    /// Skip conversion for modules untouched since the previous save. A
-    /// failed read stays pending; inspecting state never consumes this flag.
-    pub(crate) fn state_for_save(&mut self) -> Option<Result<Data, Error>> {
-        if !self.needs_save {
-            return None;
-        }
-        let state = self.state();
-        self.needs_save = state.is_err();
-        Some(state)
     }
 
     /// The state as plain data, to carry over a reload; an error when it

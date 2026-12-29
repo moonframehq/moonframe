@@ -19,10 +19,10 @@ const MAX_OWNERS: usize = 64;
 const KEEPERS: &str = "app/keepers";
 
 /// One of the things a package may ask, once the user allowed it.
-struct Leave {
+pub(super) struct Leave {
     request: &'static str,
     /// What the shell hears it on: what was asked, and `by`.
-    topic: &'static str,
+    pub(super) topic: &'static str,
     permission: &'static str,
     granted: fn(Grants) -> bool,
     /// What an app whose shell doesn't hear it lacks.
@@ -51,7 +51,16 @@ const KEEP: Leave = Leave {
     lacks: "this app keeps no chats",
 };
 
-type Sent = (String, String, Data);
+pub(super) const SHOW: Leave = Leave {
+    request: "app:show",
+    topic: "app/show",
+    // Drawing is all it takes: no permission is asked for.
+    permission: "",
+    granted: |_| true,
+    lacks: "this app does not go to its plugins",
+};
+
+pub(super) type Sent = (String, String, Data);
 
 impl Workspace {
     /// The messages that carry out `asked`, of the module `from`: its text to
@@ -101,7 +110,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn hand_over(
+    pub(super) fn hand_over(
         &self,
         from: &str,
         leave: &Leave,

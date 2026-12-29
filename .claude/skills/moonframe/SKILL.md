@@ -262,6 +262,12 @@ refusing everything else without asking, `"all"` every tool, each
 allowed once, never always. A mod can't ask for more; leave that setting
 to the user (as shipped, `feedback = "app"`). Like git's
 `writers`, a new mod goes in `starters` of a copy of `app/providers/acp`.
+`[settings.session.<mod>.<agent>]` is what that mod's sessions open with
+(`session/new`'s `_meta`): for Claude, `claudeCode.options` with `model`,
+`settingSources = []` and `strictMcpConfig = true` makes a quick helper that
+skips the user's own MCP servers and settings, as `apps/mooncast` does.
+`mode = "default"` beside it sets the session's permission mode before the first
+prompt; without it Claude may start in `auto`, which runs tools without asking.
 
 `app = true` marks a run that changes the app itself, as Make it yours
 (`mods/feedback`) does. The window says which app that is (any app: the
@@ -1448,9 +1454,10 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   `init`. Keys held here, by another mod or under another spelling
   (`secondary` is `cmd` on macOS), are the sender's error. Views read how
   each stands in `app.hotkeys`: `{ ["ctrl-alt-l"] = "claimed" | "taken" |
-  "unsupported" }`, `"taken"` when another app holds them for itself alone
+  "unsupported" | "asked" }`, `"taken"` when another app holds them for itself alone
   (say so in the menu: `"Capture (shortcut taken)"`; claiming again tries
-  again), `"unsupported"` off macOS. Apps that share their keys, and
+  again), `"unsupported"` on a Wayland desktop, which lets no app hold keys
+  (macOS, Windows and X11 do), `"asked"` until Windows or X11 answers. Apps that share their keys, and
   system shortcuts (Spotlight's ⌘Space), may win without saying so: pick
   keys with ctrl and alt.
 
@@ -1681,6 +1688,13 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:show`, `msg` `{ text?, mod?, reply? }`: the app goes to where the mod is
+  (or `mod`, another of its package), by its `region`, with a note that says
+  `text` (one line, 160 characters). Only a mod of an installed package may, in
+  the `update` set off by the topic `app/turned-on`, which its mods hear as the
+  user turns it on, or by the user's click in it. The shell hears `app/show`
+  with `{ mod, region, title, text?, turned_on, by }` (docs/plugins.md,
+  "Showing itself").
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for
@@ -2038,7 +2052,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws; `"package"` lets the mods of its own package), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws; `"package"` lets the mods of its own package), `saved` (`false` keeps its state and topics off the disk), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {
@@ -2539,6 +2553,33 @@ for _, note in state.notes do
 end
 -- style: [".note"] = { transition = "slide-fade fast ease-out" }
 ```
+
+**Flying to a new place.** A `ui.row` or `ui.column` with `fly = "<name>"`,
+unique in all the mod draws, travels when the view draws it in another
+container or at another position among its siblings: a card that changes
+columns lifts over the board and crosses it, and the cards that make way
+slide along. The view only says where each thing is now. Its `transition`
+gives the duration and curve (one that goes a little past 1 lands with a
+bounce), and an inline `delay` has several set out one after another. A
+divider dragged or a window resized is not a move. `landed = msg` is sent
+once it has arrived in a new place, its first included (after the same time
+when motion is reduced or it was hidden), so a view can start its next move
+with no timer. A thing that flies inside another that does goes along with
+it. Lifted by a `carry` (its own, or one of a row in it, with no
+`carry_label`), it follows the pointer itself instead of a box of its size,
+leaves a faint place behind, and once let go sets out from there: to where
+the view draws it next, or back. In the GPUI window; Rune draws it in its new
+place and sends no `landed`.
+
+```lua
+for _, card in lane.cards do
+	ui.column { fly = `card-{card.id}`, class = "card", ui.text { card.title } }
+end
+-- style: [".card"] = { transition = "600ms cubic-bezier(0.3, 1.15, 0.45, 1)" }
+```
+
+Simple's factory example (`apps/simple/examples/factory`) plays a day this way.
+On a board of `kanban-column`s, give each its cards' names: `fly = ids`.
 
 **Colors.**
 - `#rgb`, `#rrggbb` or `#rrggbbaa`.
