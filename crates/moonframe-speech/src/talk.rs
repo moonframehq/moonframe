@@ -26,8 +26,10 @@
 //!   accepted by asking; `{ remove = true }` deletes them.
 //! - `{ refresh = true }` looks at the engines again.
 //! - `{ server = { add = address, key_env? } }` asks a speech server what it
-//!   has and adds it, `{ server = { find = true } }` the ones running on this
-//!   computer, and `{ server = { remove = address } }` takes one off.
+//!   has and adds it, answered with `{ reply = "voice", action = "server", add
+//!   = address, ok, error? }`; `{ server = { find = true } }` asks the ones
+//!   running on this computer, and `{ server = { remove = address } }` takes
+//!   one off.
 //!
 //! What it shares as `app.voice` is typed in types/moonframe.d.luau (`Voice`).
 
@@ -56,7 +58,7 @@ use {
     local::{Local, Recognizer},
     models::{Models, State},
     moonframe_core::Data,
-    moonframe_providers::{Handle, Mods, Native, from_json, to_json},
+    moonframe_providers::{Handle, Mods, Native, Origin, from_json, to_json},
     mouth::{Mouth, OpenOutput, Reader},
     player::Player,
     serde_json::{Value, json},
@@ -119,6 +121,8 @@ struct Talk {
     removed: Vec<String>,
     found: Shared<Option<Result<Vec<Server>, String>>>,
     server_error: Option<String>,
+    /// Who is told how the look for the address they gave went.
+    adding: Option<Adding>,
     session: Option<Session>,
     sample: Option<Mouth>,
     /// The local models were there at the last look.
@@ -145,6 +149,7 @@ impl Talk {
             removed: Vec::new(),
             found: Shared::default(),
             server_error: None,
+            adding: None,
             session: None,
             sample: None,
             had_models: false,
@@ -170,7 +175,7 @@ impl Talk {
     }
 
     /// What the settings page asks about servers.
-    fn servers(&mut self, host: &Handle, asked: &Value) {
+    fn servers(&mut self, host: &Handle, from: &str, asked: &Value) {
         let text = |key: &str| asked.get(key).and_then(Value::as_str).map(str::to_owned);
         if let Some(address) = text("remove") {
             let next = self.choices.without(&address);
@@ -178,7 +183,15 @@ impl Talk {
             self.keep_servers(host, next);
             return;
         }
+        let adding = text("add").map(|address| Adding {
+            address,
+            to: from.to_owned(),
+            origin: host.origin(),
+        });
         if self.looking {
+            if let Some(adding) = adding {
+                adding.tell(host, Some("Another server is being looked for"));
+            }
             return;
         }
         let (add, key_env) = (text("add"), text("key_env"));
@@ -205,8 +218,15 @@ impl Talk {
             Ok(_) => {
                 self.looking = true;
                 self.removed.clear();
+                self.adding = adding;
             },
-            Err(error) => self.server_error = Some(format!("Could not look: {error}")),
+            Err(error) => {
+                let problem = format!("Could not look: {error}");
+                if let Some(adding) = adding {
+                    adding.tell(host, Some(&problem));
+                }
+                self.server_error = Some(problem);
+            },
         }
     }
 
@@ -222,6 +242,9 @@ impl Talk {
                 self.keep_servers(host, next);
             },
             Err(problem) => self.server_error = Some(problem),
+        }
+        if let Some(adding) = self.adding.take() {
+            adding.tell(host, self.server_error.as_deref());
         }
     }
 
@@ -600,7 +623,7 @@ impl Native for Talk {
             } else if on("remove") {
                 self.remove(host);
             } else if let Some(asked) = message.get("server") {
-                self.servers(host, asked);
+                self.servers(host, from, asked);
             } else if on("refresh") {
                 // A voice may have come to a folder of them.
                 self.read_engines(host);
@@ -650,6 +673,25 @@ impl Drop for Talk {
 /// As JSON shows it: 0.9, not 0.8999999761581421.
 fn tenths(value: f32) -> f64 {
     (f64::from(value) * 100.0).round() / 100.0
+}
+
+/// An address someone asked to add, and who.
+struct Adding {
+    address: String,
+    to: String,
+    origin: Origin,
+}
+
+impl Adding {
+    fn tell(self, host: &Handle, problem: Option<&str>) {
+        let answer = json!({
+            "reply": "voice", "action": "server", "add": self.address,
+            "ok": problem.is_none(), "error": problem,
+        });
+        if let Ok(data) = from_json(&answer) {
+            host.send_to_origin(self.origin, &self.to, data);
+        }
+    }
 }
 
 fn tell(host: &Handle, session: &Session, value: &Value) {

@@ -99,9 +99,11 @@ impl Remote {
         })
     }
 
-    /// A server of the user's own on this machine keeps the voice here.
+    /// A server of the user's own on this machine keeps the voice here. A
+    /// service's address here is a proxy, which passes it on.
     pub(super) fn on_this_computer(&self) -> bool {
         (self.account.address.as_deref())
+            .filter(|_| self.account.provider == TranscriptionProvider::Compatible)
             .and_then(|address| service_base(address, LocalHttp::Loopback))
             .is_some_and(|base| base.host_str().is_some_and(loopback_host))
     }
@@ -177,4 +179,25 @@ fn login_shell(name: &str) -> Option<String> {
 #[cfg(not(unix))]
 fn login_shell(_: &str) -> Option<String> {
     None
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::*, serde_json::json};
+
+    #[test]
+    fn a_proxy_on_this_computer_still_sends_the_voice_on() {
+        let here = |value: Value| Remote::read(&value).unwrap().on_this_computer();
+        assert!(here(
+            json!({ "url": "http://localhost:8000/v1", "model": "whisper" })
+        ));
+        assert!(!here(
+            json!({ "url": "https://example.com/v1", "model": "whisper" })
+        ));
+        let proxy = json!({
+            "provider": "openai", "url": "http://localhost:4000", "key_env": "OPENAI_API_KEY",
+        });
+        assert!(!here(proxy));
+    }
 }

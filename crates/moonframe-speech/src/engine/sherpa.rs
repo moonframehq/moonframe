@@ -1,5 +1,5 @@
 //! sherpa-onnx (`sherpa-onnx-offline`), which runs many open recognizers from
-//! ONNX files: Whisper, Zipformer, Parakeet and SenseVoice.
+//! ONNX files: Whisper, Zipformer, Parakeet, Paraformer and SenseVoice.
 //! Each family is named to it in its own way, so the user only says the
 //! folder a model was unpacked in, and its files tell which it is.
 //!
@@ -9,6 +9,7 @@
 use {
     super::{Cancel, command::resolve, expand},
     crate::run,
+    moonframe_voice_core::Wav,
     serde_json::Value,
     std::{
         fs::File,
@@ -19,7 +20,11 @@ use {
 };
 
 const PROGRAM: &str = "sherpa-onnx-offline";
+/// How long it may take over one file.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// The most seconds of a file given to Whisper, which hears no more than 29.5
+/// of it and says so to nobody.
+const WHISPER_SECONDS: u32 = 28;
 
 #[derive(Clone, Debug)]
 pub(super) struct Sherpa {
@@ -52,46 +57,141 @@ impl Sherpa {
         let program =
             resolve(&self.program).ok_or_else(|| format!("`{}` isn't installed", self.program))?;
         let mut words = arguments(&self.model)?;
-        words.push(file.to_string_lossy().into_owned());
-        let ran = run::run(&self.program, &program, words, cancel, TIMEOUT, &|_| {})?;
-        text(&ran.ok(&self.program)?).ok_or_else(|| format!("`{}` gave no text", self.program))
+        let whisper = words.iter().any(|word| word.starts_with(WHISPER));
+        // Kept until it has read them.
+        let pieces = if whisper {
+            Some(Pieces::of(file)?)
+        } else {
+            None
+        };
+        let files = match &pieces {
+            Some(pieces) if !pieces.files.is_empty() => pieces.files.as_slice(),
+            _ => &[file.to_owned()],
+        };
+        words.extend(files.iter().map(|file| file.to_string_lossy().into_owned()));
+        let many = u32::try_from(files.len()).unwrap_or(1);
+        let ran = run::run(
+            &self.program,
+            &program,
+            words,
+            cancel,
+            TIMEOUT * many,
+            &|_| {},
+        )?;
+        text(&ran.ok(&self.program)?, files.len())
+            .ok_or_else(|| format!("`{}` gave no text", self.program))
     }
 }
 
-/// What it heard: a line of JSON for the one file it was given.
-fn text(stdout: &str) -> Option<String> {
-    stdout.lines().find_map(|line| {
-        let answer: Value = serde_json::from_str(line).ok()?;
-        Some(answer.get("text")?.as_str()?.trim().to_owned())
-    })
+/// A recording in files short enough for Whisper; none when it is itself.
+struct Pieces {
+    files: Vec<PathBuf>,
+    _folder: Option<tempfile::TempDir>,
+}
+
+impl Pieces {
+    fn of(file: &Path) -> Result<Self, String> {
+        let audio =
+            std::fs::read(file).map_err(|error| format!("Could not read the take: {error}"))?;
+        let pieces = Wav::parse(&audio)
+            .map_err(|error| error.to_string())?
+            .pieces(WHISPER_SECONDS);
+        if pieces.len() < 2 {
+            return Ok(Self {
+                files: Vec::new(),
+                _folder: None,
+            });
+        }
+        let failed = |error: std::io::Error| format!("Could not cut the take: {error}");
+        let folder = tempfile::Builder::new()
+            .prefix("moonframe-voice-")
+            .tempdir()
+            .map_err(failed)?;
+        let mut files = Vec::new();
+        for (at, piece) in pieces.iter().enumerate() {
+            let file = folder.path().join(format!("{at}.wav"));
+            std::fs::write(&file, piece.to_bytes()).map_err(failed)?;
+            files.push(file);
+        }
+        Ok(Self {
+            files,
+            _folder: Some(folder),
+        })
+    }
+}
+
+/// What it heard: a line of JSON for each of the `files` it was given, in
+/// their order. None unless all are there, as half of it reads as whole.
+fn text(stdout: &str, files: usize) -> Option<String> {
+    let heard: Vec<String> = (stdout.lines())
+        .filter_map(|line| {
+            let answer: Value = serde_json::from_str(line).ok()?;
+            Some(answer.get("text")?.as_str()?.trim().to_owned())
+        })
+        .collect();
+    let said: Vec<&str> = (heard.iter().map(String::as_str))
+        .filter(|text| !text.is_empty())
+        .collect();
+    (heard.len() == files).then(|| said.join(" "))
 }
 
 /// How much of a model's end holds what it says of itself.
 const TAIL: u64 = 64 * 1024;
 
-/// Whether the model in `file` is one of `families`: by what it says of
-/// itself (`model_type`, after its graph), else by its folder's name.
-fn is_of(file: &Path, families: &[&str]) -> bool {
-    let tail = || {
-        let mut file = File::open(file).ok()?;
-        let start = file.metadata().ok()?.len().saturating_sub(TAIL);
-        file.seek(SeekFrom::Start(start)).ok()?;
-        let mut tail = Vec::new();
-        file.take(TAIL).read_to_end(&mut tail).ok()?;
-        let at = tail
-            .windows(MODEL_TYPE.len())
-            .rposition(|part| part == MODEL_TYPE)?;
-        let said = tail.get(at + MODEL_TYPE.len()..)?;
-        Some(String::from_utf8_lossy(&said[..said.len().min(48)]).to_lowercase())
+/// What the model in `file` says it is: its `model_type`, after its graph.
+fn said(file: &Path) -> Option<String> {
+    let mut file = File::open(file).ok()?;
+    let start = file.metadata().ok()?.len().saturating_sub(TAIL);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    file.take(TAIL).read_to_end(&mut tail).ok()?;
+    let at = tail
+        .windows(MODEL_TYPE.len())
+        .rposition(|part| part == MODEL_TYPE)?;
+    // Its value as Protocol Buffers write it: a tag, its length and itself.
+    let [0x12, length, value @ ..] = tail.get(at + MODEL_TYPE.len()..)? else {
+        return None;
     };
-    let named = || {
-        let folder = file.parent().and_then(Path::file_name).unwrap_or_default();
-        folder.to_string_lossy().to_lowercase().replace('-', "_")
-    };
-    let said = tail().unwrap_or_else(named);
-    families.iter().any(|family| said.contains(family))
+    let value = value.get(..usize::from(*length))?;
+    Some(String::from_utf8_lossy(value).into_owned())
 }
 
+/// The kind of model in `file`: what it says it is, else its folder's name.
+struct Family {
+    name: String,
+    /// It said so itself.
+    sure: bool,
+}
+
+impl Family {
+    fn of(file: &Path) -> Self {
+        if let Some(name) = said(file) {
+            return Self { name, sure: true };
+        }
+        let folder = file.parent().and_then(Path::file_name).unwrap_or_default();
+        Self {
+            name: folder.to_string_lossy().into_owned(),
+            sure: false,
+        }
+    }
+
+    fn is(&self, families: &[&str]) -> bool {
+        let name = self.name.to_lowercase().replace('-', "_");
+        families.iter().any(|family| name.contains(family))
+    }
+
+    fn unknown(&self) -> String {
+        format!(
+            "This engine does not know its kind of model, {}: use a Whisper, Zipformer, Parakeet, Paraformer or SenseVoice one",
+            self.name
+        )
+    }
+}
+
+/// How the argument naming a Whisper model's first file begins.
+const WHISPER: &str = "--whisper-encoder=";
+/// Kinds in the same two files as Whisper's, which it is told of otherwise.
+const NOT_WHISPER: [&str; 3] = ["canary", "fire_red", "cohere"];
 const MODEL_TYPE: &[u8] = b"model_type";
 
 /// Where the model is: `folder`, or the first folder in it that holds one, as
@@ -140,11 +240,15 @@ fn arguments(folder: &Path) -> Result<Vec<String>, String> {
                 at("joiner", joiner),
             ]);
             // NVIDIA's are read another way than Zipformer's.
-            if is_of(&folder.join(encoder), &["encdec", "nemo", "parakeet"]) {
+            if Family::of(&folder.join(encoder)).is(&["encdec", "nemo", "parakeet"]) {
                 words.push("--model-type=nemo_transducer".to_owned());
             }
         },
         (Some(encoder), Some(decoder), None) => {
+            let family = Family::of(&folder.join(encoder));
+            if !family.is(&["whisper"]) && (family.sure || family.is(&NOT_WHISPER)) {
+                return Err(family.unknown());
+            }
             words.extend([
                 at("whisper-encoder", encoder),
                 at("whisper-decoder", decoder),
@@ -152,12 +256,15 @@ fn arguments(folder: &Path) -> Result<Vec<String>, String> {
         },
         _ => {
             let model = part("model").ok_or_else(|| format!("{shown} holds no model it knows"))?;
-            let file = folder.join(model);
-            let flag = if is_of(&file, &["sense_voice"]) {
+            let family = Family::of(&folder.join(model));
+            let flag = if family.is(&["sense_voice"]) {
                 "sense-voice-model"
-            } else if is_of(&file, &["paraformer"]) {
+            } else if family.is(&["paraformer"]) {
                 "paraformer"
+            } else if family.sure && !family.is(&["encdec", "ctc", "tdnn"]) {
+                return Err(family.unknown());
             } else {
+                // Any with this kind of output: it reads which from the file.
                 "nemo-ctc-model"
             };
             words.push(at(flag, model));
@@ -224,28 +331,88 @@ mod tests {
         std::fs::write(folder.join("tokens.txt"), "").unwrap();
         let last = |file: &str, says: &str| {
             let mut bytes = vec![0; 100_000];
-            bytes.extend_from_slice(b"r\x1f\n\nmodel_type\x12\x11");
+            bytes.extend_from_slice(b"r\x1f\n\nmodel_type\x12");
+            bytes.push(u8::try_from(says.len()).unwrap());
             bytes.extend_from_slice(says.as_bytes());
+            bytes.extend_from_slice(b"r\x10\n\x07comment\x12\x07whisper");
             std::fs::write(folder.join(file), bytes).unwrap();
             // Found in the folder it was unpacked in too.
-            let word = arguments(dir.path()).unwrap().pop().unwrap();
-            word.split_once('=').unwrap().0.to_owned()
+            let word = arguments(dir.path())?.pop().unwrap();
+            Ok::<_, String>(word.split_once('=').unwrap().0.to_owned())
         };
         let model = "model.int8.onnx";
-        assert_eq!(last(model, "sense_voice_ctc"), "--sense-voice-model");
-        assert_eq!(last(model, "paraformer"), "--paraformer");
-        assert_eq!(last(model, "EncDecCTCModelBPE"), "--nemo-ctc-model");
-        for part in ["decoder.onnx", "joiner.onnx"] {
-            std::fs::write(folder.join(part), "").unwrap();
+        let known = |file, says, flag: &str| assert_eq!(last(file, says).unwrap(), flag);
+        let unknown = |file, says: &str| assert!(last(file, says).unwrap_err().contains(says));
+        known(model, "sense_voice_ctc", "--sense-voice-model");
+        known(model, "paraformer", "--paraformer");
+        known(model, "EncDecCTCModelBPE", "--nemo-ctc-model");
+        known(model, "zipformer2_ctc", "--nemo-ctc-model");
+        unknown(model, "dolphin");
+        std::fs::write(folder.join("decoder.onnx"), "").unwrap();
+        known("encoder.onnx", "whisper-tiny.en", "--whisper-decoder");
+        unknown("encoder.onnx", "EncDecMultiTaskModel");
+        std::fs::write(folder.join("joiner.onnx"), "").unwrap();
+        known("encoder.onnx", "zipformer2", "--joiner");
+        known("encoder.onnx", "EncDecRNNTBPEModel", "--model-type");
+        let parts = ["encoder.onnx", "decoder.onnx", "tokens.txt"];
+        assert!(named("sherpa-onnx-fire-red-asr-large", &parts).is_err());
+        assert!(named("mine", &parts).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn whisper_hears_all_of_a_long_take() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        // Answers with the size of each recording, as the real one does with
+        // its words: a line for each.
+        let program = dir.path().join("sherpa");
+        let script = "#!/bin/sh\nfor word; do case $word in *.wav) echo \"{\\\"text\\\": \\\"$(($(wc -c < \"$word\")))\\\"}\";; esac; done\n";
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for file in ["encoder.onnx", "decoder.onnx", "tokens.txt"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
         }
-        assert_eq!(last("encoder.onnx", "zipformer2"), "--joiner");
-        assert_eq!(last("encoder.onnx", "EncDecRNNTBPEModel"), "--model-type");
+        let take = dir.path().join("take.wav");
+        let sizes = |seconds: usize| -> Vec<usize> {
+            let wav = Wav::new(16_000, vec![900; 16_000 * seconds]);
+            std::fs::write(&take, wav.to_bytes()).unwrap();
+            let sherpa = Sherpa {
+                program: program.display().to_string(),
+                model: dir.path().to_owned(),
+            };
+            let heard = sherpa.transcribe(&take, &Cancel::default()).unwrap();
+            heard.split(' ').map(|size| size.parse().unwrap()).collect()
+        };
+        let bytes = |seconds: usize| 32_000 * seconds;
+        assert_eq!(sizes(20), [bytes(20) + 44]);
+        let long = sizes(75);
+        assert!(long.len() > 2 && long.iter().all(|size| *size <= bytes(28) + 44));
+        assert_eq!(long.iter().map(|size| size - 44).sum::<usize>(), bytes(75));
+    }
+
+    /// `SHERPA=program SHERPA_MODEL=folder SHERPA_WAV=file cargo test
+    /// -p moonframe-speech the_real_sherpa -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs sherpa-onnx, a model and a recording"]
+    fn the_real_sherpa_hears_a_recording() {
+        let from = |name: &str| std::env::var(name).unwrap();
+        let sherpa = Sherpa {
+            program: from("SHERPA"),
+            model: from("SHERPA_MODEL").into(),
+        };
+        assert_eq!(sherpa.check(), None);
+        let heard = sherpa.transcribe(Path::new(&from("SHERPA_WAV")), &Cancel::default());
+        println!("{}", heard.unwrap());
     }
 
     #[test]
     fn its_answer_is_a_line_of_json() {
         let said = "{\"lang\": \"\", \"text\": \" Hello there. \", \"tokens\": []}\n";
-        assert_eq!(text(said).as_deref(), Some("Hello there."));
-        assert_eq!(text("Hello\n"), None);
+        assert_eq!(text(said, 1).as_deref(), Some("Hello there."));
+        assert_eq!(text("Hello\n", 1), None);
+        let more = format!("{said}{{\"text\": \"\"}}\n{{\"text\": \"And bye.\"}}\n");
+        assert_eq!(text(&more, 3).as_deref(), Some("Hello there. And bye."));
+        assert_eq!(text(said, 2), None);
     }
 }

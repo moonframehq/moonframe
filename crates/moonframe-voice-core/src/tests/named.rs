@@ -58,8 +58,16 @@ fn a_coqui_server_is_told_by_how_it_lists_voices() {
     assert_eq!(listed.unwrap(), ["tacotron2-DDC"]);
     let several = names("Claribel Dervla multilingual u\n\np225 en u\n");
     assert_eq!(several.unwrap(), ["Claribel Dervla", "p225"]);
+    let broken = coqui::parse_voices(b"ED\n en u\np225 en u\n").unwrap();
+    let broken: Vec<_> = (broken.iter())
+        .map(|voice| (voice.voice_id.as_str(), voice.name.as_str()))
+        .collect();
+    assert_eq!(broken, [("ED\n", "ED"), ("p225", "p225")]);
     for other in [
         "",
+        "not found\np225 en u\n",
+        "p225 en u\nnot found\n",
+        " en u\n",
         "[\"a\"]",
         "<html lang=en>\n",
         "not found",

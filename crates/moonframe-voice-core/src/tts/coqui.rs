@@ -15,25 +15,44 @@ pub fn voices_request(base: &url::Url) -> HttpRequest {
 }
 
 /// The voices in an answer to [`voices_request`]: `name locale gender` lines,
-/// where only the name may have spaces. None if it is no such answer, which
-/// tells a Coqui server from another.
+/// where only the name may have spaces, or end in a line break: VCTK's first
+/// speaker is `"ED\n"`, and is asked for by that. None if it is no such
+/// answer, which tells a Coqui server from another.
 pub fn parse_voices(body: &[u8]) -> Option<Vec<VoiceChoice>> {
     let text = std::str::from_utf8(body).ok()?;
-    let voices: Option<Vec<VoiceChoice>> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .take(MAX_VOICES)
-        .map(|line| {
-            let (rest, gender) = line.rsplit_once(' ')?;
-            let (name, locale) = rest.rsplit_once(' ')?;
-            let known = matches!(gender, "u" | "male" | "female" | "m" | "f")
-                && locale.len() <= 12
-                && !locale.contains(['<', '{', '"']);
-            known.then(|| VoiceChoice::new(name.trim(), name.trim()))
-        })
-        .collect();
-    voices.filter(|voices| !voices.is_empty())
+    let mut voices = Vec::new();
+    // A name whose line ended before its locale.
+    let mut broken: Option<&str> = None;
+    for line in text.lines().map(str::trim_end) {
+        if voices.len() == MAX_VOICES {
+            return Some(voices);
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let (name, id) = match (voice_in(line), broken.take()) {
+            (Some(""), Some(name)) => (name, format!("{name}\n")),
+            (Some(name), None) if !name.is_empty() => (name, name.to_owned()),
+            (None, None) => {
+                broken = Some(line);
+                continue;
+            },
+            _ => return None,
+        };
+        voices.push(VoiceChoice::new(id, name));
+    }
+    (broken.is_none() && !voices.is_empty()).then_some(voices)
+}
+
+/// The name in a `name locale gender` line, if it is one.
+fn voice_in(line: &str) -> Option<&str> {
+    let (rest, gender) = line.rsplit_once(' ')?;
+    let (name, locale) = rest.rsplit_once(' ')?;
+    let known = matches!(gender, "u" | "male" | "female" | "m" | "f")
+        && !locale.is_empty()
+        && locale.len() <= 12
+        && !locale.contains(['<', '{', '"']);
+    known.then(|| name.trim())
 }
 
 /// The request reading `text`, answered by a WAV file. A server with one voice

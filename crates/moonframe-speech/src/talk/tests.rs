@@ -426,7 +426,14 @@ fn a_server_is_added_picked_kept_and_taken_off() {
     assert_eq!(rig.state["finding"], false);
     rig.tell("voice-settings", add);
     assert_eq!(rig.state["finding"], true);
+    // Another meanwhile is told no, not left waiting.
+    rig.tell("voice-settings", json!({ "server": { "add": "gpu" } }));
+    let told = rig.told.pop().unwrap();
+    assert_eq!((&told["add"], &told["ok"]), (&json!("gpu"), &json!(false)));
     rig.until("found", |rig| rig.state["finding"] == false);
+    let told = rig.told.pop().unwrap();
+    let typed = json!(format!("localhost:{port}"));
+    assert_eq!((&told["add"], &told["ok"]), (&typed, &json!(true)));
     assert_eq!(
         rig.state["servers"],
         json!([
@@ -459,6 +466,11 @@ fn a_server_is_added_picked_kept_and_taken_off() {
         json!({ "server": { "add": "http://example.com" } }),
     );
     rig.until("refused", |rig| rig.state["finding"] == false);
+    let told = rig.told.pop().unwrap();
+    assert_eq!(
+        (&told["ok"], &told["error"]),
+        (&json!(false), &rig.state["server_error"])
+    );
     assert!(
         rig.state["server_error"]
             .as_str()

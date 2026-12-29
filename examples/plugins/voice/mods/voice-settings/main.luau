@@ -19,9 +19,8 @@ type State = {
 	-- A speech server being typed: its address, and its key's variable.
 	address: string,
 	key: string,
-	-- The address last added, until another is typed: once it was, both fields
-	-- let go of theirs.
-	added: string?,
+	-- The address last sent to be added, until another is typed.
+	sent: string?,
 }
 
 local PROVIDER = "provider:voice"
@@ -131,15 +130,8 @@ local function servers_part(voice: any, state: State): any
 			ui.button { "Remove", small = true, variant = "outline", msg = { forget = server.address } },
 		})
 	end
-	-- One that failed stays, to be mended.
-	local done = state.added == state.address and not voice.finding and not voice.server_error
-	-- What is typed after an add, even before it ends, is the next server: the
-	-- key goes with the address, never on to that one.
-	local fresh = state.added ~= nil and not voice.server_error
-	local address = if done then "" else state.address
-	local key = if done then "" else state.key
-	local add = { add = address, key = key }
-	local typed = string.match(address, "%S") ~= nil
+	-- One at a time: Enter waits for a look to end, as the button does.
+	local add = if voice.finding == true or string.match(state.address, "%S") == nil then nil else { add = true }
 	return ui.column {
 		class = "voice-settings-servers",
 		gap = "small",
@@ -154,9 +146,9 @@ local function servers_part(voice: any, state: State): any
 		ui.row {
 			gap = "small",
 			align = "center",
-			ui.input { id = "server-address", grow = true, value = address, placeholder = "localhost:8000 or https://…", change = { typed = "address", fresh = fresh }, submit = add },
-			ui.input { id = "server-key", width = 190, value = key, placeholder = "VOICE_… key, if any", change = { typed = "key", fresh = fresh }, submit = add },
-			ui.button { "Add", small = true, variant = "outline", disabled = voice.finding == true or not typed, msg = add },
+			ui.input { id = "server-address", grow = true, value = state.address, placeholder = "localhost:8000 or https://…", change = { typed = "address" }, submit = add },
+			ui.input { id = "server-key", width = 190, value = state.key, placeholder = "VOICE_… key, if any", change = { typed = "key" }, submit = add },
+			ui.button { "Add", small = true, variant = "outline", disabled = add == nil, msg = add },
 		},
 	}
 end
@@ -193,21 +185,28 @@ return mod<<State>> {
 		elseif msg.forget then
 			return state, { tell { server = { remove = msg.forget } } }
 		elseif msg.typed then
-			if msg.fresh then
-				state.address, state.key, state.added = "", "", nil
-			end
-			if msg.typed == "address" then
-				state.address = msg.value
-			else
+			if msg.typed == "key" then
 				state.key = msg.value
+				return state
+			end
+			-- The key goes with the address it was sent with, whether that one
+			-- was added, failed or is still asked: never on to another.
+			if state.sent ~= nil and state.sent ~= msg.value then
+				state.key, state.sent = "", nil
+			end
+			state.address = msg.value
+			return state
+		elseif msg.reply == "voice" then
+			if msg.action == "server" and msg.ok and state.sent == msg.add then
+				state.address, state.key, state.sent = "", "", nil
 			end
 			return state
 		elseif msg.add then
-			if string.match(msg.add, "%S") == nil then
+			if string.match(state.address, "%S") == nil then
 				return state
 			end
-			state.added = msg.add
-			return state, { tell { server = { add = msg.add, key_env = if msg.key ~= "" then msg.key else nil } } }
+			state.sent = state.address
+			return state, { tell { server = { add = state.address, key_env = if state.key ~= "" then state.key else nil } } }
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.interrupt ~= nil then
