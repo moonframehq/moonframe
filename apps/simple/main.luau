@@ -107,7 +107,7 @@ type State = {
 	-- The panel on the right shows, where there is room for it: until the
 	-- user says, when it has a tab.
 	panel: boolean?,
-	panel_width: number?, -- as the user dragged it
+	panel_width: number?, sidebar_width: number?, -- as the user dragged them
 	-- What of a chat's sub-agents was last asked for, to show in it.
 	progress: any, questions: any, progress_front: boolean?,
 	agents: { n: number, job: string?, chat: string, pick: (string | boolean)? }?,
@@ -686,6 +686,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, nil
 	elseif msg.msg == "resized" then
 		state.panel_width = msg.sizes[2]
+	elseif msg.msg == "sidebar_resized" then
+		state.sidebar_width = msg.sizes[1]
 	elseif msg.opened or msg.copy then
 		return state, open_shared(state, "copy", msg.opened or msg.copy)
 	elseif msg.delete_copy then
@@ -930,7 +932,8 @@ return mod<<State>> {
 		local versions = chat and written and versions_of(app, chat)
 		local blank = chat ~= nil and state.blank ~= nil and state.blank[chat.chat] ~= nil
 		local working = live and live.view and live.view.status == "working"
-		local taken = { width = rail + (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0), height = if status then STATUS else 0, wanted = around }
+		local side = rail + (if sidebar then state.sidebar_width or SIDEBAR else 0)
+		local taken = { width = side + (if panel then math.min(state.panel_width or PANEL, (app.window.width or CHAT.width) - side - 280) else 0), height = if status then STATUS else 0, wanted = around }
 		local progress = if chat and state.progress and state.progress.board and state.progress.window == `window-{chat.window}` then { data = state.progress, questions = state.questions, chat = chat.chat, window = chat.window, agents = live and live.view and live.view.subagents, folded = panel and state.progress_front } else nil
 		local layout: any = simple_layout { app = app, state = state, window = beside, alone = launcher or home or state.history or received ~= nil or copy ~= nil or opened ~= nil, taken = taken }
 		local body = simple_body { app = app, layout = layout, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
@@ -979,7 +982,7 @@ return mod<<State>> {
 			not framed and line and status_line(line),
 		}
 		local agents = if chat and (progress or (live and live.view and live.view.subagents)) then (if state.agents and state.agents.chat == chat.chat then state.agents else { n = 0 }) else nil
-		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil, progress = progress, agents = agents, front = state.front and state.front.at == state.current and state.front or nil }
+		local chats = simple_panes { framed = framed, bar = bar, main = main, lights = lights, toggle = toggle, sidebar = sidebar, panel = panel, sizes = { sidebar = SIDEBAR, panel = PANEL }, panel_width = state.panel_width, sidebar_width = state.sidebar_width, kinds = app.kinds, plugins = regions.right, chat = chat and chat.chat, blank = blank, mod = window_mod, listed = tabs, views = placed and placed.views or nil, progress = progress, agents = agents, front = state.front and state.front.at == state.current and state.front or nil }
 		return simple_frame {
 			framed = framed,
 			bar = bar,

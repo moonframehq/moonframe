@@ -323,6 +323,44 @@ fn the_current_chat_and_one_that_asks_are_laid_out_as_wide_as_they_show() {
     assert!(!laid_out(&ws, 7777) && laid_out(&ws, 400));
 }
 
+/// Two chats in Beside, a mod of the user's here, with something in `regions`.
+fn beside_in(regions: &[&str], width: u32) -> Opened {
+    let (dir, mut ws) = bare(regions);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("examples/plugins/beside/mods/beside/main.luau");
+    let source = fs::read_to_string(source).unwrap();
+    write(&dir.path().join("user"), "mods/beside/main.luau", &source);
+    ws.reload();
+    publish(&mut ws, Some("beside"));
+    sized(&mut ws, width, 800);
+    show(&mut ws, 1);
+    show(&mut ws, 2);
+    (dir, ws)
+}
+
+/// The panel and the sidebar take what the user dragged them to.
+#[test]
+fn the_chats_fill_what_a_wider_panel_and_sidebar_leave() {
+    let (_dir, mut ws) = beside_in(&["sidebar", "right"], 1900);
+    let across = |ws: &Workspace| {
+        let layout = state(ws, "layout").unwrap();
+        let arranged = layout.get("arranged").unwrap();
+        let Some(Data::List(columns)) = arranged.get("columns") else {
+            panic!("no columns");
+        };
+        let widths = columns.iter().map(|column| column.get("width").unwrap());
+        widths.filter_map(Data::as_f64).sum::<f64>()
+    };
+    let before = across(&ws);
+    assert_eq!(drawn(&ws), [1, 2]);
+    send(&mut ws, json!({ "msg": "resized", "sizes": [900, 640] }));
+    assert_eq!(across(&ws), before - 320.0);
+    let sizes = json!([360, 1540]);
+    send(&mut ws, json!({ "msg": "sidebar_resized", "sizes": sizes }));
+    assert_eq!(across(&ws), before - 440.0);
+    assert!(view(&ws).contains("size: Some(360.0)"));
+}
+
 /// What the chat provider was last told the user sees beside the current chat.
 fn beside(ws: &mut Workspace) -> Option<Data> {
     let sent = ws.take_outbox().into_iter().rev();
@@ -348,19 +386,9 @@ fn chats_no_longer_beside_the_current_one_are_no_longer_seen() {
     sized(&mut ws, 600, 700);
     assert_eq!((drawn(&ws), beside(&mut ws)), (vec![2], None));
     // And with the last layout plugin gone.
-    let (dir, mut ws) = bare(&[]);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source = root.join("examples/plugins/beside/mods/beside/main.luau");
-    let source = fs::read_to_string(source).unwrap();
-    let user = dir.path().join("user");
-    write(&user, "mods/beside/main.luau", &source);
-    ws.reload();
-    publish(&mut ws, Some("beside"));
-    sized(&mut ws, 1200, 800);
-    show(&mut ws, 1);
-    show(&mut ws, 2);
+    let (dir, mut ws) = beside_in(&[], 1200);
     assert_eq!(beside(&mut ws), one);
-    fs::remove_dir_all(user.join("mods/beside")).unwrap();
+    fs::remove_dir_all(dir.path().join("user/mods/beside")).unwrap();
     ws.reload();
     sized(&mut ws, 1200, 801);
     assert_eq!(drawn(&ws), [2]);
