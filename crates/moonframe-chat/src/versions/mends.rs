@@ -191,9 +191,10 @@ pub(super) fn handle(
         Box::new(move |shared| match attempt(shared, &job, &case, &answer) {
             Ok(answer) => answer,
             Err(Refused { why, again }) => {
+                // Neither the log nor the agent gets what the window holds.
+                let why = outside::redacted(&why, &case.files, &case.it);
                 let mut told = json!({ "ok": false, "error": why });
                 if again && more {
-                    let why = outside::redacted(&why, &case.files, &case.it);
                     told["ask"] = json!(format!(
                         "{}\nEdits tried before:\n{answer}\n\nWhat came of them:\n{why}\nThe files are as \
                          above, without them.\n",
