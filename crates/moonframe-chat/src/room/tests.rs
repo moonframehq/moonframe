@@ -61,6 +61,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        folder: None,
         host: None,
         past: crate::history::Past::default(),
         ran: Default::default(),

@@ -165,6 +165,7 @@ mod subagents;
 mod versions;
 mod wake;
 mod warm;
+mod words;
 // keep-sorted end
 
 pub use copies::{Fill, set_copy_fill};
@@ -205,6 +206,8 @@ pub(crate) struct Chat {
     pub(crate) agent: String,
     /// A path on `host`, when that is set: never to be read here.
     pub(crate) cwd: String,
+    /// `cwd` as it was before its agent first ran, with no link left in it.
+    pub(crate) folder: Option<PathBuf>,
     /// The computer its agent runs on, when that is another (see `remote`).
     pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
@@ -248,6 +251,7 @@ impl Chat {
             owner,
             agent,
             cwd,
+            folder: None,
             host: None,
             created: now_ms(),
             pid: None,
@@ -472,6 +476,7 @@ pub struct Chats {
 impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         caller::offer(&self.state);
+        caller::offer_running(&self.state);
         self.bridge.bind(host, &self.state);
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
@@ -888,28 +893,6 @@ impl Chats {
             send_command(&mut state, from, id, command, (reply.clone(), action))?;
         }
         Ok(None)
-    }
-
-    /// `context`, after the words the app has for new chats while `id` is one.
-    fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
-        // They are of the app's own tools, which an agent elsewhere has not.
-        let fresh = lock(&self.state)
-            .chat(id)
-            .is_some_and(|chat| chat.fresh && chat.host.is_none());
-        let words = fresh.then(moonframe_providers::mcp::words).flatten();
-        match (words, context) {
-            (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
-            (words, context) => words.or(context),
-        }
-    }
-
-    /// The context `start` gave chat `id`, while its first prompt is unsent.
-    fn start_context(&self, owner: &str, id: &str) -> Option<String> {
-        let state = lock(&self.state);
-        state
-            .chat(id)
-            .filter(|chat| chat.owner == owner)
-            .and_then(|chat| chat.context.clone())
     }
 }
 
