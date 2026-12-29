@@ -55,7 +55,7 @@ fn app(dir: &Path) -> (Roots, PathBuf) {
 
 fn call(ws: &Workspace, tool: &str, args: Data, asked: bool) -> Result<Data, String> {
     let tool = ws.agent_tool("brain", tool)?;
-    ws.agent_call(("brain", tool), args, "c1", asked)
+    ws.agent_call(("brain", tool), args, ("c1", "window-3"), asked)
 }
 
 /// The user's yes is to the tool they were shown.
@@ -65,7 +65,7 @@ fn a_tool_that_changed_since_it_was_shown_is_not_called() {
     let (roots, plugin) = app(dir.path());
     let ws = Workspace::open(roots.granting(&plugin, ALL), false);
     let shown = ws.agent_tool("brain", "wipe").unwrap().clone();
-    let run = |tool: &AgentTool| ws.agent_call(("brain", tool), Data::Nil, "c1", true);
+    let run = |tool: &AgentTool| ws.agent_call(("brain", tool), Data::Nil, ("c1", ""), true);
     assert!(run(&shown).is_ok());
     for then in [
         AgentTool {
@@ -159,6 +159,7 @@ fn a_call_reaches_the_mod_and_is_answered() {
 
     let args = Data::map([("query", "drinks".into()), ("most", 3.into())]);
     let msg = call(&ws, "recall", args, false).unwrap();
+    assert_eq!(msg.get("by"), Some(&"window-3".into()));
     ws.send("brain", "brain", msg);
     let asked = ws.slot("brain").unwrap().state().unwrap().unwrap();
     assert_eq!(asked.get("asked"), Some(&"drinks".into()));

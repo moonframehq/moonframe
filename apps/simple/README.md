@@ -521,9 +521,13 @@ its own with `region`:
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
 | `home` | at the top of Home, unless a saved UI is your Home |
+| `stage` | beside a chat, as large as its own window and in its place, for the chats the mod names on `simple/stage` |
 | `chat` | right over the message box of the chat shown, once it has started. What another chat asks comes first |
 
 - Nothing of a place shows until a mod asks for it.
+- A mod of `stage` publishes `{ windows = { "window-3" } }` on `simple/stage`: the chats
+  it has something to show beside, each by the `window` `simple/chats` gives for the
+  one shown. Its view draws what is for that one.
 - A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
   its mod.
 - Drag a tab to put it elsewhere in the strip, and what is on the status line
@@ -641,7 +645,7 @@ moonframe --profile simple mod link examples/simple-threads
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
-`{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
+`{ current?, window?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
 deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
 on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
 `folder = <path>` the new chat is to work in that git worktree, one of those in

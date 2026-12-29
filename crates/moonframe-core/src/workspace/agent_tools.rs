@@ -69,12 +69,13 @@ impl Workspace {
     /// The message for the mod `name` when an agent calls `tool` with `args`:
     /// it answers `call`. `tool` is as it was looked up, which the user may
     /// have been asked about since: one that changed is refused. `asked` says
-    /// they said yes, which a tool that asks is refused without.
+    /// they said yes, which a tool that asks is refused without. `by` is the
+    /// window of the chat it is from, if it is one's.
     pub fn agent_call(
         &self,
         (name, tool): (&str, &AgentTool),
         args: Data,
-        call: &str,
+        (call, by): (&str, &str),
         asked: bool,
     ) -> Result<Data, String> {
         if self.agent_tool(name, &tool.name)? != tool {
@@ -83,11 +84,19 @@ impl Workspace {
         if tool.asks && !asked {
             return Err(format!("the user has to say yes to `{}` first", tool.name));
         }
-        Ok(Data::map([
+        let mut msg = vec![
             ("tool", tool.name.as_str().into()),
             ("args", tool.args(args)?),
             ("call", call.into()),
-        ]))
+        ];
+        if !by.is_empty() {
+            msg.push(("by", by.into()));
+        }
+        Ok(Data::Map(
+            msg.into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        ))
     }
 
     /// Keeps what the mod `name` tells new chats from now on, if it may

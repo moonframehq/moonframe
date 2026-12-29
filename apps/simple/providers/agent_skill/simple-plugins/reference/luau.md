@@ -106,7 +106,7 @@ picker.
   `view` with `title` and `status`. What is said in them needs `chats.read`, below.
 - `app.<provider>`: what your provider published; nil until it has.
 - `subscribe = { "simple/chats" }` in the mod: `update` hears
-  `{ topic = "simple/chats", value = { current, titles } }`, the chat on screen.
+  `{ topic = "simple/chats", value = { current, window, titles } }`, the chat on screen.
 
 Test each field for nil: a build may lack what fills it.
 

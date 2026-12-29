@@ -32,7 +32,9 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         crate::presence::still_may_act(who)?;
-        let msg = self.workspace.agent_call((name, tool), args, id, asked)?;
+        let msg = self
+            .workspace
+            .agent_call((name, tool), args, (id, who), asked)?;
         self.deliver(name, msg, cx);
         Ok(())
     }

@@ -30,14 +30,14 @@ end
 -- is to work in, how each of this window's began, and the `n` to count its next ask from.
 local function told(state: any): any
 	local titles = {}
-	local showing = nil
+	local showing, window = nil, nil
 	for _, chat in state.chats do
 		titles[chat.chat] = chat.title
 		if chat.n == state.current then
-			showing = chat.chat
+			showing, window = chat.chat, `window-{chat.window or chat.n}`
 		end
 	end
-	return { to = "topic:simple/chats", msg = { current = showing, folder = state.folder and state.folder.path, titles = titles, heard = state.heard } }
+	return { to = "topic:simple/chats", msg = { current = showing, window = window, folder = state.folder and state.folder.path, titles = titles, heard = state.heard } }
 end
 
 local all = { hear = hear, told = told }

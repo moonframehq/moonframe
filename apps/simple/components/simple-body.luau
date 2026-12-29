@@ -22,6 +22,7 @@ type Props = {
 	linked: boolean?,
 	mod: string?,
 	there: boolean,
+	staged: boolean?,
 	main: boolean?,
 	panes: { any }?,
 	shown: boolean,
@@ -55,6 +56,7 @@ return component {
 		["linked"] = "and it shows beside the chat",
 		["mod"] = "the window's mod",
 		["there"] = "the window is written",
+		["staged"] = "a plugin shows in its place",
 		["main"] = "false while its own view shows elsewhere (components/window-places)",
 		["panes"] = "its panes that show here",
 		["shown"] = "and shows",
@@ -136,6 +138,6 @@ return component {
 				warm = not (state.opened and state.from and state.from.asked),
 			}
 		end
-		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
+		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
 	end,
 }

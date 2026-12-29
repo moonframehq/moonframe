@@ -5122,6 +5122,8 @@ export type PdfMsg = {
 -- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
 -- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
 -- needs a `profile`, and a web address: not a file. `act` is
+-- "go": to `url`, an http or https address, even the one it shows; "back": to
+--   the page before. `navigate` says when it loaded;
 -- "read": the page as `text` for an agent, with `title` and `url`. What can
 --   be used in it has a name such as `s1e2`, good until the page is read again
 --   or changes;
@@ -5137,7 +5139,8 @@ export type PdfMsg = {
 -- `pages.control`, or of a mod the app ships.
 export type PageMsg = {
 	browser: string,
-	act: "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	act: "go" | "back" | "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	url: string?,
 	element: string?,
 	text: string?,
 	key: ("enter" | "escape" | "up" | "down" | "left" | "right")?,
@@ -9098,6 +9101,22 @@ type UseShareBarProps = {
 	read width: number?,
 	read height: number?,
 }
+type UseSharedPageStep = any
+type UseSharedPagePage = any
+type UseSharedPageProps = {
+	read id: string?,
+	read url: string?,
+	read profile: string?,
+	read page: UseSharedPagePage?,
+	read navigate: any,
+	read agent: string?,
+	read at: { read x: number, read y: number }?,
+	read paused: boolean?,
+	read pause: any,
+	read close: any,
+	read steps: { UseSharedPageStep }?,
+	read event: string?,
+}
 type UseSheetProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -10244,6 +10263,7 @@ type UseProps = {
 	["settings-page"]: UseSettingsPageProps,
 	["settings-row"]: UseSettingsRowProps,
 	["share-bar"]: UseShareBarProps,
+	["shared-page"]: UseSharedPageProps,
 	["sheet"]: UseSheetProps,
 	["shortcut-field"]: UseShortcutFieldProps,
 	["shortcuts"]: UseShortcutsProps,

@@ -20,6 +20,7 @@ local palette_asks = use "palette-asks"
 local app_bar = use "app-bar"
 local new_worktree = use "new-worktree"
 local plugin_show = use "plugin-show"
+local plugin_stage = use "plugin-stage"
 local simple_apps = use "simple-apps"
 local simple_bar = use "simple-bar"
 local simple_commands = use "simple-commands"
@@ -37,6 +38,7 @@ local work_chats = use "work-chats"
 local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
 local shows: any = plugin_show { data = true }
+local stages: any = plugin_stage { data = true }
 local palette: any = palette_asks { data = true }
 local navigating: any = navigation_asks { data = true }
 local trees: any = tree_asks { data = true }
@@ -132,6 +134,7 @@ type State = {
 	placed: { [string]: { views: { any }, panes: { any }, tabs: { [string]: boolean }?, out: { [string]: boolean } } },
 	-- What a package last suggested sending, for the chat shown then.
 	suggested: { n: number, seat: number, text: string, by: string, key: string? }?,
+	stage: any, -- the chats a plugin shows a page beside (components/plugin-stage)
 	-- Which chat works on which item of a list (components/work-chats).
 	work: { any }?,
 }
@@ -617,6 +620,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, navigating.hear(state, msg.value, { fresh = fresh, size = CHAT, tree = trees.ask, home = go_home, history = open_history, open = open })
 	elseif msg.topic == "simple/go" or msg.go then -- components/app-go checks it; a window's ask is kept, so cleared
 		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
+	elseif msg.topic == "simple/stage" then
+		state.stage = msg.value
 	elseif msg.topic == "work/ask" then
 		return state, work.hear(state, msg.value, { open = open, fresh = fresh, size = CHAT })
 	elseif msg.topic == "app/suggested" then
@@ -815,7 +820,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/open", "simple/go", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "work/ask" },
+	subscribe = { "app/window", "simple/open", "simple/go", "simple/stage", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "work/ask" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.
@@ -882,7 +887,8 @@ return mod<<State>> {
 			end
 		end
 		-- An agent may show only tabs, and no window of the chat's own.
-		local there = main_view or #panes > 0
+		local staged = stages.has(state.stage, app.regions, chat and chat.window)
+		local there = staged or main_view or #panes > 0
 		local beside = there and not state.alone and not state.history
 		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
@@ -920,7 +926,7 @@ return mod<<State>> {
 		local working = live and live.view and live.view.status == "working"
 		local taken = { width = rail + (if sidebar then SIDEBAR else 0) + (if panel then PANEL else 0), height = if status then STATUS else 0, wanted = around }
 		local progress = if chat and state.progress and state.progress.board and state.progress.window == `window-{chat.window}` then { data = state.progress, questions = state.questions, chat = chat.chat, window = chat.window, agents = live and live.view and live.view.subagents, folded = panel and state.progress_front } else nil
-		local body = simple_body { app = app, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
+		local body = simple_body { app = app, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, staged = staged, main = not chat or main_view, panes = panes, shown = beside, place = if staged then stages.place else place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local swap = navigation.brought ~= nil and not launcher and icon_button { icon = "compass", size = "small", tooltip = if navigation.brought then "Use my usual navigation" else "Use the navigation this chat brings", active = navigation.brought, msg = "usual-navigation" }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }

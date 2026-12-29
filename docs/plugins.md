@@ -200,6 +200,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
+| `stage` | | beside a chat, as large as its own window: for the chats `simple/stage` names |
 | `chat` | | right over the message box of the chat shown: `shell/panel-chat` if it has one, else `current` of `simple/chats` |
 
 One that uses only `status`, `status-right` and `right` can list both apps:
@@ -506,6 +507,8 @@ return mod {
 - Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
   `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
+- `msg.by` is the window of the chat whose agent calls, such as `window-3`: the `window`
+  of `simple/chats` while that chat shows. An agent that is no chat's has none.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it
@@ -573,6 +576,8 @@ return state, { { to = "app:page", msg = {
 } } }
 ```
 
+- `go` takes a web address as `url`, and `back` goes to the page before. The first page
+  is the element's own `url`.
 - `read` gives the page's text and what can be used in it, each with a name such as
   `s1e2`. `click`, `fill` and `press` take that name as `element`. One that is gone,
   hidden, disabled or covered is refused, and the error says so.
@@ -585,7 +590,8 @@ return state, { { to = "app:page", msg = {
   that draw it may. An agent's call comes to the mod itself, so put a page it works
   where the app draws the mod.
 
-`PageMsg` in the types lists all of it.
+`PageMsg` in the types lists all of it. [Browser](../examples/plugins/browser) does all
+of this with the component `shared-page`.
 
 ## Its version
 

@@ -439,6 +439,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`memories`](#memories) | Agents | In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself. |
 | [`memory-find`](#memory-find) | Agents | Inside a component that shows older memories, as `memory-lines` does; put `app.memories.revision` in its id to ask again as they change. |
 | [`memory-lines`](#memory-lines) | Agents | `tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`. |
+| [`shared-page`](#shared-page) | Agents | An agent works a page the person can see and use too (`app:page`). For a page only the person uses, use `browser`. |
 | [`accordion`](#accordion) | Containers | A stack of foldable sections of the same kind: a merge request's checks, files and activity, or groups of settings. The mod decides whether opening one closes the others. For one foldable block use `collapsible`; for sidebar groups use `sidebar-section`; for switching between views use `tabs`. |
 | [`card`](#card) | Containers | A titled box around related content inside a panel or page; for a whole sidebar section use `ui.panel`, for a plain heading use `section`. |
 | [`channel-details`](#channel-details) | Containers | Inspecting a chat channel or direct message beside a conversation: topic, description, notification level, pinned messages, shared files, and member directory. For a generic sliding side drawer use `sheet`; for message search use `search-results`; for an activity inbox use `activity-feed`. |
@@ -1085,6 +1086,40 @@ memory_find { ask = { get = { "1" } }, id = "example", to = "demo" }
 local memory_lines = use "memory-lines"
 
 memory_lines { calls = { { detail = "[memories 1]", id = "a", status = "done", title = "memory_search" }, { detail = "[memories 2]", id = "b", status = "done", title = "memory_add" } }, id = "example", memories = { list = { { every = false, id = "1", pinned = false, text = "Takes the train rather than a flight." }, { agent = "claude", every = false, id = "2", pinned = false, text = "Prefers small hotels near the station.", waiting = true } } }, to = "demo" }
+```
+
+#### `shared-page`
+
+**Shared Page.** A web page a person and an agent both use: an address bar, a button that pauses the agent, its pointer over the page, and a row of what it did with pictures.
+
+**When:** An agent works a page the person can see and use too (`app:page`). For a page only the person uses, use `browser`.
+
+| Prop | Meaning |
+| --- | --- |
+| `agent` | what the pointer is called (default "Agent") |
+| `at` | where the agent did its last thing, in the page: { x, y } |
+| `close` | sent by ×; nil for none |
+| `event` | key of the message a click on a step with a picture sends: { [event] = index } |
+| `id` | the page, which `app:page` names as `browser` |
+| `navigate` | sent as the page goes somewhere; keep it and pass it as `page` |
+| `page` | the last `navigate` message |
+| `pause` | sent, with `paused`, by the button that pauses it or lets it go on; nil for no button |
+| `paused` | the agent may not use the page now |
+| `profile` | the name its sign-ins are kept under, apart from other pages' |
+| `steps` | what the agent did, oldest first: { label, icon?, picture?, busy?, failed? } |
+| `url` | address to load first; nil shows the bar over an empty page |
+
+**Styles:** `.shared-page-address` `.shared-page-bar` `.shared-page-name` `.shared-page-now` `.shared-page-shot` `.shared-page-step` `.shared-page-steps`
+
+```lua
+local shared_page = use "shared-page"
+
+shared_page {
+	id = "agent", url = state.url, profile = "agent", page = state.page, navigate = { navigated = true },
+	paused = state.paused, pause = { pause = true }, steps = state.steps, at = state.at,
+}
+-- update: msg.navigated keeps msg as state.page; msg.pause sends `app:page`
+-- { browser = "agent", act = "pause", paused = msg.paused }.
 ```
 
 ### Containers
