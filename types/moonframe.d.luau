@@ -2794,6 +2794,8 @@ export type RevisionTimelineProps = {
 	preview: boolean?,
 	-- Pixels above the first tick and below the last, for a card taller than the ticks.
 	inset: number?,
+	-- Width of the preview card, which may then reach past the timeline's box.
+	card_width: number?,
 	-- Lines of summary the preview card shows at most.
 	summary_lines: number?,
 	-- Which of the card's texts is drawn in the foreground color.

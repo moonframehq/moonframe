@@ -99,7 +99,8 @@ Also configurable: `tick_height` (2, 0.5–16 px), `spacing` (9, 4–64 px),
 and `preview` to false. Preview cards are noninteractive and stay inside the component's box.
 For cards about their `summary`, `summary_lines` (3, 1–12) allows more of it, `emphasis = "summary"`
 draws it brighter than the label, and `inset` (20, 0–1000 px above and below the ticks) makes room
-for a card taller than the ticks.
+for a card taller than the ticks. `card_width` (48–640 px) lets the card reach past the component's
+box, over what is beside it, which keeps its clicks and scrolling.
 
 | Element | Use it for | Keys |
 | --- | --- | --- |

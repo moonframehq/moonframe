@@ -114,7 +114,8 @@ Also configurable: `tick_height` (2, 0.5–16 px), `spacing` (9, 4–64 px),
 and `preview` to false. Preview cards are noninteractive and stay inside the component's box.
 For cards about their `summary`, `summary_lines` (3, 1–12) allows more of it, `emphasis = "summary"`
 draws it brighter than the label, and `inset` (20, 0–1000 px above and below the ticks) makes room
-for a card taller than the ticks.
+for a card taller than the ticks. `card_width` (48–640 px) lets the card reach past the component's
+box, over what is beside it, which keeps its clicks and scrolling.
 
 | Element | Use it for | Keys |
 | --- | --- | --- |
@@ -9624,6 +9625,7 @@ A whole mod using it, with state: `app/components/demos/rail.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `card_width` | preview card width in pixels, 48–640; the card may then reach past the box, over what is beside it; without it the card stays inside |
 | `class` | extra stylesheet classes; revision-timeline's color sets the selected tick |
 | `dates` | show day labels and longer day markers, default true; dates can also be omitted from entries |
 | `disabled` | show the ruler without accepting selection |

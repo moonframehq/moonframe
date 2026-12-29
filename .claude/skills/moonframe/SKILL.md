@@ -4089,7 +4089,8 @@ For a compact chat rail, use the same element with `side = "left"`,
 `tick_width = 6`, `magnification = 4`, `radius = 3`, `spread = 0`,
 `dates = false`, `labels = "hover"`, `preview = true`. Entries may omit
 `day` and add `summary` for a three-line preview (`summary_lines` allows up
-to 12, `emphasis = "summary"` brightens it, `inset` makes room above and below). `width` includes label/card
+to 12, `emphasis = "summary"` brightens it, `inset` makes room above and below,
+`card_width` lets it reach past the box). `width` includes label/card
 space; `tick_width`, `tick_height` and `spacing` size the rail independently.
 `labels` can be `all`, `active`, `hover` or `none`; `magnification = 1`
 turns off the lens. The gallery demo has both configurations and live controls.

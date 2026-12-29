@@ -310,6 +310,8 @@ pub(crate) struct Painter<'w, 'm> {
     /// The paint priority of the layer being drawn: 0 for the window, an
     /// overlay's while drawing its content.
     layer: usize,
+    /// Priority of the enclosing popover or its lifted anchor, if any.
+    popover_priority: usize,
     /// Open popovers and overlays, for the keys they take.
     key_layers: Vec<KeyLayer>,
     /// Rows and columns with keys, for those taken while focus is inside.
@@ -416,6 +418,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             backdrops: Vec::new(),
             overlays: Vec::new(),
             layer: 0,
+            popover_priority: 0,
             key_layers: Vec::new(),
             focus_keys: Vec::new(),
             sink,
