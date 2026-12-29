@@ -295,9 +295,9 @@ mod tests {
             assert!(keep(images.path(), "browser", b"2").unwrap().1.is_empty());
         }
         let (_, expired) = keep(images.path(), "browser", b"3").unwrap();
-        assert_eq!(expired, [first.clone()]);
         let kept = fs::read_dir(first.parent().unwrap()).unwrap().count();
         assert_eq!(kept, MOST);
         assert!(!first.exists());
+        assert_eq!(expired, [first]);
     }
 }
