@@ -881,18 +881,9 @@ return mod<<State>> {
 		local out: { [string]: boolean } = if placed then placed.out else {}
 		local panes: { any } = if placed then placed.panes else {}
 		local main_view = opened ~= nil or (window_mod ~= nil and place.window ~= false and not out.main)
-		local tabs: { any } = {}
-		for _, tab in if window_mod ~= nil and type(place.tabs) == "table" then place.tabs else {} do
-			if type(tab) ~= "table" or not out[`tab-{tab.id}`] then
-				table.insert(tabs, tab)
-			end
-		end
 		-- A standalone copy has no chat to show instead of its window or tabs.
 		local standalone = copy ~= nil and copy.messages ~= nil and #copy.messages == 0 and (copy.earlier or 0) == 0
-		local primary_tabs = nil
-		if standalone and not main_view and #tabs > 0 then
-			primary_tabs, tabs = tabs, {}
-		end
+		local tabs, primary_tabs = look.window_tabs(window_mod and place.tabs, out, standalone and not main_view)
 		-- An agent may show only tabs, and no window of the chat's own.
 		local there = main_view or #panes > 0
 		local hidden = there and state.alone and not standalone
