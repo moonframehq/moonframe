@@ -32,7 +32,7 @@ struct Queue {
 /// Where a voice is heard: the speaker, or a test's.
 pub(super) trait Output: Send {
     /// Queues mono samples at `rate`.
-    fn push(&mut self, samples: &[f32], rate: u32);
+    fn push(&mut self, samples: &[f32], rate: u32) -> Result<(), String>;
     /// Seconds still to play.
     fn left(&self) -> f32;
     /// How loud it is now, from 0 to 1.
@@ -52,6 +52,17 @@ pub(super) struct Player {
 }
 
 impl Player {
+    #[cfg(test)]
+    pub(super) fn without_device(rate: u32) -> Self {
+        let (stop, _) = mpsc::channel();
+        Self {
+            queue: Shared::default(),
+            rate,
+            resampler: None,
+            _stop: stop,
+        }
+    }
+
     pub(super) fn open() -> Result<Box<dyn Output>, String> {
         let queue = Shared::<Queue>::default();
         let held = Arc::clone(&queue);
@@ -84,25 +95,21 @@ impl Player {
 }
 
 impl Output for Player {
-    fn push(&mut self, samples: &[f32], rate: u32) {
+    fn push(&mut self, samples: &[f32], rate: u32) -> Result<(), String> {
         if self
             .resampler
             .as_ref()
             .is_none_or(|(from, _)| *from != rate)
         {
-            match Resampler::new(rate, self.rate) {
-                Ok(resampler) => self.resampler = Some((rate, resampler)),
-                Err(error) => {
-                    crate::lock(&self.queue).problem = Some(error.to_string());
-                    return;
-                },
-            }
+            let resampler = Resampler::new(rate, self.rate).map_err(|error| error.to_string())?;
+            self.resampler = Some((rate, resampler));
         }
         let mut out = Vec::with_capacity(samples.len());
         if let Some((_, resampler)) = &mut self.resampler {
             resampler.push(samples, &mut out);
         }
         crate::lock(&self.queue).samples.extend(out);
+        Ok(())
     }
 
     fn left(&self) -> f32 {
@@ -189,25 +196,28 @@ where
 
 #[cfg(test)]
 mod tests {
-    use {
-        crate::talk::player::{Output, Player},
-        std::sync::mpsc,
-    };
+    use crate::talk::player::{Output, Player};
 
     #[test]
-    fn unsupported_playback_rate_reports_a_problem_without_queuing_audio() {
-        let (stop, _receiver) = mpsc::channel();
-        let mut player = Player {
-            queue: Default::default(),
-            rate: 48_000,
-            resampler: None,
-            _stop: stop,
-        };
-        player.push(&[0.5; 160], 16_000);
+    fn unsupported_playback_rates_leave_the_queue_and_device_intact() {
+        let mut player = Player::without_device(48_000);
+        assert_eq!(player.push(&[0.5; 160], 16_000), Ok(()));
         let before = player.left();
         assert!(before > 0.0);
-        player.push(&[0.5; 160], 0);
+        assert_eq!(
+            player.push(&[0.5; 160], 0),
+            Err("unsupported sample rate 0 Hz".into())
+        );
         assert_eq!(player.left(), before);
-        assert!(player.problem().is_some());
+        assert!(player.problem().is_none());
+        assert_eq!(player.push(&[0.5; 160], 16_000), Ok(()));
+        assert!(player.left() > before);
+
+        let mut player = Player::without_device(384_000);
+        assert_eq!(
+            player.push(&[0.5; 160], 16_000),
+            Err("unsupported sample rate 384000 Hz".into())
+        );
+        assert_eq!(player.left(), 0.0);
     }
 }
