@@ -47,7 +47,7 @@ pub enum MenuEntry {
 impl MenuEntry {
     /// Whether the menu bar has a row for it.
     pub fn listed(&self) -> bool {
-        !matches!(self, Self::Item(item) if item.hidden)
+        !matches!(self, Self::Item(item) if item.hidden || !item.available)
     }
 }
 
@@ -69,6 +69,10 @@ pub struct MenuCommand {
     /// Left out of the menu bar (`hidden = true`): only its shortcut runs
     /// it, in a text field too, where a mod's `keys` do not reach.
     pub hidden: bool,
+    /// `mod = "<name>"`: only listed and active while that mod is loaded.
+    pub requires_mod: Option<String>,
+    /// Whether `requires_mod`, if any, is currently loaded in the workspace.
+    pub available: bool,
     /// `checked = { layout = "library" }`: checked while the shell's state
     /// has each of these values, so a choice the shell keeps shows as
     /// ticked. None for an item checked always or never.
@@ -163,7 +167,7 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         };
     }
     let fields = Fields::read(item, cx, &[&[
-        "label", "msg", "to", "command", "shortcut", "checked", "once", "hidden",
+        "label", "msg", "to", "command", "shortcut", "checked", "once", "hidden", "mod",
     ]])?;
     let label: String = fields.need("label")?;
     let action = Action::from_fields(&fields)?
@@ -204,6 +208,7 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
                 .fail("checked is true, false, or { key = value } of the shell's state"));
         },
     };
+    let requires_mod = fields.get::<String>("mod")?;
     Ok(MenuEntry::Item(MenuCommand {
         label,
         action,
@@ -212,5 +217,7 @@ fn entry(item: &mlua::Value, cx: &Cx) -> Result<MenuEntry, Error> {
         check,
         once: fields.get("once")?.unwrap_or(false),
         hidden,
+        requires_mod,
+        available: true,
     }))
 }

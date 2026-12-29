@@ -802,5 +802,7 @@ fn snapshot_hot_path_caches_keymap_and_agent_settings() -> Result<()> {
     Ok(())
 }
 
+#[path = "provider_perf_tests_features.rs"]
+mod features;
 #[path = "provider_perf_tests_listing.rs"]
 mod listing;

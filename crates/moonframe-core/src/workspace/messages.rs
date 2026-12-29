@@ -710,7 +710,7 @@ impl Workspace {
     }
 
     /// Whether `key` is an instance drawn, at any depth, by `owner`.
-    fn owned_by(&self, key: &str, owner: &str) -> bool {
+    pub(super) fn owned_by(&self, key: &str, owner: &str) -> bool {
         let mut at = key;
         while let Some(mounted) = self.instances.get(at) {
             if mounted.owner == owner {

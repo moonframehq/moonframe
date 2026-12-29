@@ -231,9 +231,17 @@ class Plan:
                 self.scan(layer / "style.luau")
         for folder in self.entries["mods"].values():
             self.scan(folder / "main.luau")
+        # A component one of the app's plugins brings ships with that plugin,
+        # and is there only while it is on.
+        absent = self.plugin_components() - self.entries["components"].keys()
         # Components may import components and read providers in any branch.
         done = set()
-        while pending := self.chosen["components"] - done:
+        while True:
+            # A nested import can also name a disabled plugin's component.
+            self.chosen["components"].difference_update(absent)
+            pending = self.chosen["components"] - done
+            if not pending:
+                break
             for name in sorted(pending):
                 file = self.require("components", name)
                 self.scan(file)
@@ -278,6 +286,16 @@ class Plan:
             features.add("alacritty")
         if features & {"alacritty", "ghostty"}:
             features.add("terminal")
+
+    def plugin_components(self):
+        found = set()
+        for plugin in self.metadata.get("plugins", []):
+            if not isinstance(plugin, str):
+                raise ValueError("app.plugins lists folders")
+            folder = (self.app / plugin).resolve()
+            for path in (folder / "components").glob("*.luau"):
+                found.add(path.stem)
+        return found
 
     def plugin_providers(self):
         found = set()
