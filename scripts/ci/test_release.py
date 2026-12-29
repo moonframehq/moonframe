@@ -38,6 +38,12 @@ class AppNotes(unittest.TestCase):
                          "* A live map of your disk by @penso in https://github.com/o/r/pull/871")
         self.assertEqual(app_notes.app_notes("", "Simple"), "")
 
+    def test_they_start_from_the_app_s_own_last_release(self):
+        tags = ["apps-v1.11.150", "v1.11.150", "simple-v1.11.99", "simple-v1.11.148", "cabinet-v1.12.0"]
+        self.assertEqual(app_notes.since("simple", tags), "simple-v1.11.148")
+        self.assertEqual(app_notes.since("folio", tags), "apps-v1.11.150")
+        self.assertEqual(app_notes.since("folio", []), "")
+
 
 class ReleasePlan(unittest.TestCase):
     tags = ["v1.9.0", "v1.11.7", "v1.11.43", "v2.0.0-beta.1", "apps-v1.11.43", "vnext",

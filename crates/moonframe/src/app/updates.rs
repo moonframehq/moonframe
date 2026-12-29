@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(feature = "updates")]
 mod drawn;
+#[cfg(all(test, not(feature = "updates")))]
+mod left_out;
 #[cfg(feature = "updates")]
 mod pill;
 

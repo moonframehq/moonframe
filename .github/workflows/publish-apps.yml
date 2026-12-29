@@ -382,10 +382,8 @@ jobs:
             notes="Built on Moonframe $MOONFRAME, to install on its own."
             # What the app lists as it offers this release: the pull requests
             # named for it since its last one. Without them it still goes out.
-            # Its own last one in production: a release of all the apps lists
-            # nothing new, so it only counts for an app never out alone.
             since=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --exclude-drafts --exclude-pre-releases \
-              --json tagName --jq "[.[].tagName] | map(select(startswith(\"$APP-v\")))[0] // map(select(startswith(\"apps-v\")))[0] // empty") || since=
+              --json tagName --jq '.[].tagName' | python3 -I source/scripts/release/app-notes.py --since "$APP") || since=
             if [[ -n "$since" ]] && news=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
               -X POST -f "tag_name=$TAG" -f "previous_tag_name=$since" --jq .body |
               python3 -I source/scripts/release/app-notes.py "$APP_TITLE"); then
