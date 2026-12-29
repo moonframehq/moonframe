@@ -4,7 +4,6 @@ exclude = [
   "apps/mooncast/plugins",
   "crates/moonframe-media/engine",
   "crates/moonframe-provider",
-  "crates/moonframe-speech/third_party/tinyasr",
   "examples/portable/app/providers",
   "examples/portable/bench/providers",
 ]

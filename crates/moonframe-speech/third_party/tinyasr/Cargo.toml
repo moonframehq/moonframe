@@ -15,4 +15,5 @@ std     = []
 all = "allow"
 
 [lints.rust]
-dead_code = "allow"
+# Some of it is only for processors other than the one built for.
+unused = "allow"
