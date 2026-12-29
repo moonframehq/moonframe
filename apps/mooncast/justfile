@@ -1,0 +1,47 @@
+nightly_toolchain := "nightly-2026-06-20"
+calculator := "plugins/calculator/providers/calculator/Cargo.toml"
+
+default:
+    @just --list
+
+# Start Mooncast. It opens hidden: press its shortcut, or run this again, to show it.
+run *args:
+    cargo run --locked --release -p mooncast -- {{args}}
+
+build:
+    cargo build --locked --release -p mooncast
+
+# Load the app headlessly: every mod, component and provider, without a window.
+check:
+    cargo run --locked -p mooncast -- --check --no-user
+
+# Type-check the app's Luau against ../../types/moonframe.d.luau in strict mode.
+types:
+    just --justfile ../../justfile types apps/mooncast/app
+
+# Lint, test and build the example plugin's WebAssembly provider.
+plugins:
+    cargo clippy --locked --release --target wasm32-wasip2 --manifest-path {{calculator}} --target-dir ../../target/providers -- -D warnings
+    cargo build --locked --release --target wasm32-wasip2 --manifest-path {{calculator}} --target-dir ../../target/providers
+    cargo test --locked --manifest-path {{calculator}} --target-dir ../../target/providers
+
+# Format Rust and TOML.
+format:
+    cargo +{{nightly_toolchain}} fmt --all
+    cargo +{{nightly_toolchain}} fmt --manifest-path {{calculator}}
+    taplo fmt
+
+# Check Rust and TOML formatting without writing.
+format-check:
+    cargo +{{nightly_toolchain}} fmt --all -- --check
+    cargo +{{nightly_toolchain}} fmt --manifest-path {{calculator}} -- --check
+    taplo fmt --check
+
+lint:
+    cargo clippy --locked -p mooncast --all-targets -- -D warnings
+
+test:
+    cargo test --locked -p mooncast
+
+# What CI runs.
+ci: format-check lint test plugins check types

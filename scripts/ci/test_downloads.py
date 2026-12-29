@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 import unittest
 
-from plan import PRODUCTS, ROOT, plan
+from plan import RELEASED, ROOT, plan
 
 sys.path.insert(0, str(ROOT / "website/tools"))
 import downloads  # noqa: E402
@@ -60,7 +60,7 @@ class Downloads(unittest.TestCase):
         self.assertTrue(links["/download/t3-overview/windows"].endswith("/T3-Overview-1.11.43-x86_64-pc-windows-msvc-setup.exe"))
 
     def test_products_follow_their_own_releases(self):
-        self.assertEqual(set(downloads.PRODUCTS), set(PRODUCTS))
+        self.assertEqual(set(downloads.PRODUCTS), RELEASED)
         apps = release("apps-v1.11.43", "Simple")
         links = self.links(apps)
         self.assertEqual(links["/download/moonmail/mac"], GITHUB)
