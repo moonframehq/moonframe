@@ -73,8 +73,8 @@ read to the two lists. It works with:
 
 Add a server again to have it looked at again, as after it got a new model.
 
-It has two parts: `mods/voice-settings`, the page in Settings, and
-`providers/voice`, which starts the Rust provider built into Moonframe
-(`crates/moonframe-speech`, the `voice` feature). The mic is Simple's own
-(`apps/simple/components/voice-mode.luau`): no plugin can send a message in a
-chat that is there.
+The plugin provides the Settings page in `mods/voice-settings` and the native
+provider in `providers/voice` (`crates/moonframe-speech`, the `voice` feature).
+Simple requires the `voice-chat` components directly because the mic sends
+messages as the shell. It mounts them only while Voice is on and the
+provider is available.

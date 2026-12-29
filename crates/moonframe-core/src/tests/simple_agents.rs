@@ -1,4 +1,4 @@
-//! Simple's app Agents (`apps/simple/mods/agents`): the map of sessions,
+//! Simple's app Agents (`examples/plugins/agents/mods/agents`): the map of sessions,
 //! what it asks of its providers and what it draws of what the map tells.
 use {
     super::{simple_plugins::sized, *},

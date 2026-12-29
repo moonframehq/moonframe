@@ -31,6 +31,7 @@ type Props = {
 	apps: any,
 	-- The chat shown, left out.
 	current: string?,
+	mute_popups: boolean?,
 	-- How often each entry was chosen, the later ones counting more.
 	used: { [string]: number }?,
 	-- Nothing but the field to write in shows behind it.
@@ -83,7 +84,7 @@ local function lines_of(props: Props, state: State): ({ Line }, boolean)
 		end
 	end
 	local chats = entries.chats(props.app, rows, props.current)
-	local rest = entries.rest(props.app, props.apps, props.current)
+	local rest = entries.rest(props.app, props.apps, props.current, props.mute_popups)
 	local words = trimmed(state.query)
 	if words ~= "" then
 		local all = table.move(rest, 1, #rest, #chats + 1, table.clone(chats))
@@ -216,6 +217,7 @@ return component<<Props>> {
 		["app"] = "the shell's `app`",
 		["apps"] = "what `simple-apps` returned",
 		["current"] = "the id of the chat shown, left out",
+		["mute_popups"] = "agent popups are muted in this window",
 		["used"] = "how often each entry was chosen, which the shell keeps",
 		["launcher"] = "Simple is only the field to write in: the palette takes its place",
 	},

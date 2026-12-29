@@ -64,8 +64,10 @@ impl Workspace {
         let component_names: Vec<String> = component_files.keys().cloned().collect();
         let packaged = self.roots.packaged_components(&component_files);
         startup_mark("workspace_component_discovery");
+        let was_bundled = self.library.bundled_components.clone();
         self.library = Library::read(component_files)
             .with_features(&self.capabilities)
+            .with_bundled_components(&self.roots)
             .with_words(self.words.clone());
         mark("sources");
         startup_mark("workspace_sources");
@@ -162,6 +164,22 @@ impl Workspace {
         // Instances run the new source too, keeping their state.
         let keys: Vec<String> = self.instances.keys().cloned().collect();
         for key in keys {
+            // Keep the original instance for `leave` when its plugin goes
+            // away. A same-named user component must not inherit its state
+            // or run its init in the shell before the next render drops it.
+            if let Some(mounted) = self.instances.get(&key)
+                && let InstanceOf::Component(name) = &mounted.of
+                && was_bundled.as_data().get(name).is_some()
+                && self
+                    .library
+                    .bundled_components
+                    .as_data()
+                    .get(name)
+                    .is_none()
+                && self.owned_by(&key, SHELL)
+            {
+                continue;
+            }
             self.load_instance(&key);
         }
         mark("mods_instances");

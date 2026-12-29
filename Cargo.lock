@@ -9541,6 +9541,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.0+spec-1.1.0",
  "tracing",
  "unic-langid",
  "url",

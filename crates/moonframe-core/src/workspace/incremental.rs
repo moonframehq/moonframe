@@ -136,6 +136,7 @@ impl ShellLoader {
         let (words, _) = Words::read(&self.roots, &self.languages);
         let library = Library::read(self.roots.entries("components", "luau"))
             .with_features(&self.capabilities)
+            .with_bundled_components(&self.roots)
             .with_words(words);
         previews.install();
         Some(PreparedCatalogue(Box::new(Catalogue {

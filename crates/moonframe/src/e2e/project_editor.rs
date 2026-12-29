@@ -1,4 +1,4 @@
-//! Simple's project editor (`apps/simple/mods/project-editor`), typed in
+//! Simple's project editor (`examples/plugins/project-editor/mods/project-editor`), typed in
 //! as a user does, with the `projects` provider's side played by the test.
 
 use {

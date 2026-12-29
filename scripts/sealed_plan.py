@@ -233,10 +233,15 @@ class Plan:
             self.scan(folder / "main.luau")
         # A component one of the app's plugins brings ships with that plugin,
         # and is there only while it is on.
-        self.chosen["components"] -= self.plugin_components() - self.entries["components"].keys()
+        absent = self.plugin_components() - self.entries["components"].keys()
         # Components may import components and read providers in any branch.
         done = set()
-        while pending := self.chosen["components"] - done:
+        while True:
+            # A nested import can also name a disabled plugin's component.
+            self.chosen["components"].difference_update(absent)
+            pending = self.chosen["components"] - done
+            if not pending:
+                break
             for name in sorted(pending):
                 file = self.require("components", name)
                 self.scan(file)

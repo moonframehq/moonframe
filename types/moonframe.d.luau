@@ -4861,6 +4861,8 @@ export type App = {
 	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
+	-- Components available to the shell from the app's trusted packages.
+	bundled_components: { [string]: boolean },
 	mods: { string },
 	regions: { [string]: { string } },
 	-- Nil until each provider first publishes.

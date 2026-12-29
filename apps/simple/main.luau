@@ -142,7 +142,7 @@ type State = {
 	suggested: { n: number, seat: number, text: string, by: string, key: string? }?,
 	-- Which chat works on which item of a list (components/work-chats).
 	work: { any }?,
-	popups: any, -- what agents show over it all (components/popup-desk)
+	mute_popups: boolean?, popups: any, -- what agents show over it all (components/popup-desk)
 }
 
 -- What the app's window grows to as a chat's window first shows.
@@ -485,6 +485,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "app:grow", msg = CHAT } }
 	elseif msg == "usual-navigation" then
 		simple_navigation { state = state, toggle = true }
+	elseif msg == "mute-popups" then
+		return state, popups.toggle_mute(state)
 	elseif msg == "alone" then
 		state.alone = not state.alone
 	elseif msg == "show-chats" then
@@ -955,7 +957,7 @@ return mod<<State>> {
 				listed = state.history,
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
 				topics = state.chats,
-				layout = layout, muted = if chat and popups.muted(state, `window-{chat.window}`) then `window-{chat.window}` else nil,
+				layout = layout, muted = if chat and not state.mute_popups and popups.muted(state, `window-{chat.window}`) then `window-{chat.window}` else nil,
 				panel = if has_panel then { open = panel, width = with_panel, lit = agent_tabs } else nil,
 			}
 		local main = ui.column {
@@ -991,7 +993,7 @@ return mod<<State>> {
 			open = open,
 			state = state,
 			status = line,
-			palette = state.palette and simple_palette { id = "palette", app = app, apps = apps, used = state.picks, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
+			palette = state.palette and simple_palette { id = "palette", app = app, apps = apps, used = state.picks, mute_popups = state.mute_popups, current = chat and not state.history and not open and chat.chat or nil, launcher = empty and not state.history and not state.roomy },
 			window = app.window, saved = app.chat and app.chat.saved, mods = app.mods, ready = app.chat ~= nil,
 		}
 	end,

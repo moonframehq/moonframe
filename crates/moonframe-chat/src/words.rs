@@ -1,12 +1,16 @@
 //! What a new chat's first prompt is told besides what the user wrote.
 
 use {
-    crate::{Chats, lock},
-    std::path::PathBuf,
+    crate::{Chats, lock, place},
+    std::path::{Path, PathBuf},
 };
 
-/// Whether `cwd` is a chat's own window folder (`.../window-<digits>`).
-fn is_window_cwd(cwd: &std::path::Path) -> bool {
+/// Only windows in this profile. A worktree may also be named `window-3`.
+/// Compare the paths as supplied by `place::own` without touching the disk.
+fn is_window_cwd(cwd: &Path, user: &Path) -> bool {
+    if cwd.strip_prefix(user).ok().and_then(Path::parent) != Some(Path::new("mods")) {
+        return false;
+    }
     let Some(name) = cwd.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
@@ -30,7 +34,9 @@ impl Chats {
         let Some((cwd, agent, tool)) = fresh else {
             return context;
         };
-        let window_words = is_window_cwd(&cwd)
+        let window_words = moonframe_providers::editable()
+            .and_then(place::user)
+            .is_some_and(|user| is_window_cwd(&cwd, user))
             .then(moonframe_providers::mcp::window_words)
             .flatten();
         let told = [
@@ -60,12 +66,15 @@ mod tests {
 
     #[test]
     fn window_cwd_matches_only_numbered_window_folders() {
-        assert!(is_window_cwd(Path::new("/tmp/mods/window-1")));
-        assert!(is_window_cwd(Path::new("/tmp/mods/window-42")));
-        assert!(!is_window_cwd(Path::new("/tmp/mods/window-")));
-        assert!(!is_window_cwd(Path::new("/tmp/mods/window-abc")));
-        assert!(!is_window_cwd(Path::new("/tmp/worktree-project")));
-        assert!(!is_window_cwd(Path::new("/tmp/user/learn")));
-        assert!(!is_window_cwd(Path::new("/tmp/user/ideas")));
+        let user = Path::new("/tmp/profile");
+        let window = |path: &str| is_window_cwd(&user.join(path), user);
+        assert!(window("mods/window-1"));
+        assert!(window("mods/window-42"));
+        assert!(!window("mods/window-"));
+        assert!(!window("mods/window-abc"));
+        assert!(!window("worktrees/window-42"));
+        assert!(!window("worktrees/mods/window-42"));
+        assert!(!window("learn"));
+        assert!(!window("ideas"));
     }
 }

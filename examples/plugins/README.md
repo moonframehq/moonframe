@@ -24,11 +24,12 @@ package of its own: one mod, and a provider where it needs one.
 | [Linear](linear) | Simple | Your Linear issues as a list or a board, with a chat beside them, as an app in the activity bar. |
 | [Location](location) | Simple | Share your Mac's current location with agents and trip maps when asked. On from the start. |
 | [Mail Archive](msgvault) | Simple | Search your local msgvault mail archive from a chat and view results in a window. On from the start. |
-| [Memories](memories) | Simple | What you and your agents asked to remember, behind a brain in the header. On from the start. |
+| [Memories](memories) | Simple | Review and edit memories, or learn from past chats. On from the start. |
 | [Memory Usage](memory-usage) | Simple | How much memory Simple and each chat's agent use, in the line under the chat. On from the start. |
 | [Past Chats](past-chats) | Simple | Search, filter and continue every chat you had with an agent across Simple and other apps. On from the start. |
 | [Project Editor](project-editor) | Simple | Project files, a code editor that saves on leave, and a live shell, ready for any chat's window. On from the start. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |
+| [Schedules](schedules) | Simple | Review proposals, manage reminders and see the week ahead. On from the start. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Trip Map](trip-map) | Simple | Routes, driving times and place cards on a street map, ready for any chat's window. On from the start. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |

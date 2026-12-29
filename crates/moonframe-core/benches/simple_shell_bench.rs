@@ -151,35 +151,8 @@ enum Scene {
     // keep-sorted end
 }
 
-/// The `plugins_on` folders declared by `apps/simple/moonframe.toml` in `repo`.
-fn default_plugins(repo: &std::path::Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(repo.join("apps/simple/moonframe.toml")) else {
-        return Vec::new();
-    };
-    let mut in_list = false;
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if !in_list {
-            if trimmed.starts_with("plugins_on") && trimmed.contains('[') {
-                in_list = true;
-            }
-            continue;
-        }
-        if trimmed.starts_with(']') {
-            break;
-        }
-        let name = trimmed.trim_end_matches(',').trim().trim_matches('"');
-        if name.is_empty() || name.starts_with('#') {
-            continue;
-        }
-        let path = repo.join("examples/plugins").join(name);
-        if path.is_dir() {
-            out.push(path);
-        }
-    }
-    out
-}
+#[path = "../tests/support/simple.rs"]
+mod simple;
 
 fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> BenchResult {
     if let Some(filter) = std::env::args().skip(1).find(|arg| !arg.starts_with('-'))
@@ -205,34 +178,15 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
             "return mod { tab = { title = 'App', props = { app = true } }, view = function() return ui.text 'app' end }",
         )?;
     }
-    // The plugins Simple ships turned on (`plugins_on` in apps/simple/moonframe.toml),
-    // whatever this checkout lists.
-    let plugins_on = default_plugins(&repo);
-    let mut layers = vec![repo.join("app")];
-    layers.extend(plugins_on.iter().cloned());
-    layers.extend([
-        repo.join("examples/projects"),
-        repo.join("apps/simple"),
-        user.path().to_owned(),
-    ]);
     let crew = matches!(scene, Scene::HomeCrew);
-    let plugin = repo.join("examples/plugins/crew");
-    if crew && !plugin.is_dir() {
+    if crew && !repo.join("examples/plugins/crew").is_dir() {
         return Ok(());
     }
-    let roots = if crew {
-        let app = AppLayer {
-            path: repo.join("apps/simple"),
-            keep: Vec::new(),
-        };
-        let mut packages = vec![repo.join("examples/projects"), plugin];
-        packages.extend(plugins_on);
-        let user = user.path().to_owned();
-        Roots::profile(repo.join("app"), packages, Some(app), None, user)
-    } else {
-        Roots::new(layers)
-    };
-    let mut workspace = Workspace::open(roots, false);
+    let mut plugins = simple::defaults(&repo)?;
+    if crew {
+        plugins.push("crew".to_owned());
+    }
+    let mut workspace = simple::open(&repo, user.path(), plugins.iter().map(String::as_str))?;
     workspace.set_window(WindowState {
         size: Some((1180, 760)),
         ..WindowState::default()
@@ -344,13 +298,8 @@ fn palette(chats: usize) -> BenchResult {
         return Ok(());
     }
     let user = tempfile::tempdir()?;
-    let roots = Roots::new(vec![
-        repo.join("app"),
-        repo.join("examples/projects"),
-        repo.join("apps/simple"),
-        user.path().to_owned(),
-    ]);
-    let mut workspace = Workspace::open(roots, false);
+    let plugins = simple::defaults(&repo)?;
+    let mut workspace = simple::open(&repo, user.path(), plugins.iter().map(String::as_str))?;
     workspace.set_window(WindowState {
         size: Some((1180, 760)),
         ..WindowState::default()

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from sealed_luau import references
-from sealed_plan import RESERVED_SCHEMES, Plan, local_packages, profile_paths
+from sealed_plan import RESERVED_SCHEMES, Plan, local_packages, manifest, profile_paths
 
 
 class ScannerTests(unittest.TestCase):
@@ -122,8 +122,16 @@ class PlanTests(unittest.TestCase):
         # A sealed app can't turn a plugin on: it has those Simple has on.
         self.assertIn(repo / "examples/plugins/memories", packages)
         plan = Plan(repo / "app", repo / "apps/simple", packages)
+        self.assertLessEqual({"popup-desk", "agent-popups"}, plan.chosen["components"])
+        self.assertIn("schedules", plan.entries["mods"])
+        self.assertIn("schedule-week", plan.chosen["components"])
+        self.assertLessEqual({"subagents-pill", "subagents-panel", "subagent-details", "subagent-row"},
+                             plan.chosen["components"])
+        self.assertNotIn("voice", plan.chosen["providers"])
         self.assertIn("memories", plan.entries["mods"])
         self.assertIn("memories", plan.chosen["features"])
+        self.assertLessEqual({"learn-chats", "learn-year", "learn-data", "learn-offer", "learn-computers"},
+                             plan.chosen["components"])
         self.assertIn(repo / "examples/plugins/report-issue", packages)
         self.assertIn("report-issue", plan.entries["mods"])
         self.assertIn("about", plan.chosen["providers"])
@@ -144,41 +152,47 @@ class PlanTests(unittest.TestCase):
         self.assertIn("own-chats", plan.entries["mods"])
         self.assertLessEqual({"chats-window", "chats-reader", "chats-table"}, plan.chosen["components"])
 
-    def test_simple_can_be_sealed_with_its_memories_turned_off(self):
+    def simple_without(self, plugin):
         repo = Path(__file__).resolve().parent.parent
+        app = repo / "apps/simple"
+        requires = manifest(app / "moonframe.toml")["app"]["requires"]
+        layers = [app] + [(app / path).resolve() for path in requires]
+        linked = "".join(
+            f'[package."local/{path.name}"]\nurl = {json.dumps(str(path))}\nlink = true\n'
+            for path in layers
+        )
         folder = self.root / "user/profiles/simple"
-        self.write(folder / "packages.toml", f'''[package."local/simple"]
-url = {json.dumps(str(repo / "apps/simple"))}
-link = true
-[package."local/projects"]
-url = {json.dumps(str(repo / "examples/projects"))}
-link = true
-[package."bundled/memories"]
-url = "memories"
-bundled = true
-enabled = false
-''')
-        plan = Plan(repo / "app", *profile_paths(self.root / "user", "simple"))
+        self.write(folder / "packages.toml", linked + (
+            f'[package."bundled/{plugin}"]\nurl = "{plugin}"\nbundled = true\nenabled = false\n'
+        ))
+        return Plan(repo / "app", *profile_paths(self.root / "user", "simple"))
+
+    def test_simple_can_be_sealed_with_its_memories_turned_off(self):
+        plan = self.simple_without("memories")
         self.assertNotIn("memories", plan.chosen["providers"] | plan.chosen["features"])
+        self.assertFalse(any(name.startswith("learn-") for name in plan.chosen["components"]))
+        self.assertIn("quiet-chat", plan.chosen["components"])
+        self.assertIn("past", plan.chosen["providers"])
 
     def test_simple_can_be_sealed_with_a_default_on_window_plugin_turned_off(self):
-        repo = Path(__file__).resolve().parent.parent
-        folder = self.root / "user/profiles/simple"
-        self.write(folder / "packages.toml", f'''[package."local/simple"]
-url = {json.dumps(str(repo / "apps/simple"))}
-link = true
-[package."local/projects"]
-url = {json.dumps(str(repo / "examples/projects"))}
-link = true
-[package."bundled/disk-map"]
-url = "disk-map"
-bundled = true
-enabled = false
-''')
-        plan = Plan(repo / "app", *profile_paths(self.root / "user", "simple"))
+        plan = self.simple_without("disk-map")
         self.assertNotIn("disk-map", plan.entries["mods"])
         self.assertNotIn("disk-window", plan.chosen["components"])
         self.assertNotIn("diskmap", plan.chosen["providers"] | plan.chosen["features"])
+
+    def test_simple_can_be_sealed_with_schedules_turned_off(self):
+        plan = self.simple_without("schedules")
+        self.assertNotIn("schedules", plan.entries["mods"])
+        self.assertNotIn("schedule-week", plan.chosen["components"])
+        self.assertIn("chat", plan.chosen["providers"])
+
+    def test_simple_can_be_sealed_with_voice_on(self):
+        repo = Path(__file__).resolve().parent.parent
+        app = repo / "apps/simple"
+        plan = Plan(repo / "app", app, [*local_packages(app), repo / "examples/plugins/voice"])
+        self.assertIn("voice", plan.chosen["providers"])
+        self.assertIn("voice-settings", plan.entries["mods"])
+        self.assertLessEqual({"voice-chat", "voice-mode", "voice-answers"}, plan.chosen["components"])
 
     def test_document_capabilities_can_be_requested_explicitly(self):
         for feature in ("math", "syntax"):

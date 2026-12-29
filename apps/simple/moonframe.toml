@@ -37,6 +37,7 @@ plugins = [
   "../../examples/plugins/past-chats",
   "../../examples/plugins/project-editor",
   "../../examples/plugins/report-issue",
+  "../../examples/plugins/schedules",
   "../../examples/plugins/stacked",
   "../../examples/plugins/trip-map",
   "../../examples/plugins/usage",
@@ -62,10 +63,13 @@ plugins_on = [
   "past-chats",
   "project-editor",
   "report-issue",
+  "schedules",
   "trip-map",
   # keep-sorted end
 ]
-requires = ["../../examples/projects"]
+# The mic sends messages as the shell. Load its code from the reviewed
+# app dependency even when Voice was installed before it included the mic.
+requires = ["../../examples/plugins/voice/voice-chat", "../../examples/projects"]
 # Links to Simple (simple://app/<id>, simple://saved/<id>) open that app or
 # saved UI: components/simple-links. They never start an agent.
 schemes = ["simple"]
