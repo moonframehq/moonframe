@@ -38,6 +38,9 @@ type Run = {
 	-- That chat was listed: gone from the list, it ended.
 	listed: boolean?,
 	mod: string,
+	-- In the ids of what it sends, another for each answer tried: a late reply
+	-- to a run or a chat that ended is no reply to this one.
+	step: number,
 	-- Its answer is being tried.
 	tried: boolean?,
 	-- The user ended it before its chat was there to close.
@@ -104,9 +107,9 @@ local function next_one(props: Props, seen: { [string]: boolean }): any
 end
 
 -- Asks an agent in a chat of its own; nil where none may be.
-local function asks(props: Props): any
+local function asks(props: Props, run: Run): any
 	local planned = quiet.plan(props.service)
-	return planned and quiet.start(planned, CWD, BRIEF, "mend-start") or nil
+	return planned and quiet.start(planned, CWD, BRIEF, `mend-start-{run.step}`) or nil
 end
 
 -- Ends the run, and its chat.
@@ -126,30 +129,30 @@ local function done(state: State, more: any?): (State, { any })
 end
 
 -- The answer to one of the messages sent to the provider.
-local function replied(state: State, run: Run, msg: any, props: Props): (State, { any }?)
+local function replied(state: State, run: Run, reply: string, msg: any, props: Props): (State, { any }?)
 	if run.stopped then
 		run.quiet = msg.chat
 		local _, sends = done(state)
 		state.failed = nil
 		return state, sends
-	elseif msg.reply == "mend-start" and msg.ok and msg.chat then
+	elseif reply == "mend-start" and msg.ok and msg.chat then
 		run.quiet, run.listed = msg.chat, false
-		return state, { provider { prompt = run.ask, chat = msg.chat, id = "mend-prompt" } }
-	elseif msg.reply == "mend-prompt" then
+		return state, { provider { prompt = run.ask, chat = msg.chat, id = `mend-prompt-{run.step}` } }
+	elseif reply == "mend-prompt" then
 		if msg.ok then
 			return state, nil
 		end
 		return done(state)
 	elseif not msg.ok then
 		-- They did not do; the provider may have another asked.
-		local start = if msg.ask then asks(props) else nil
+		local start = if msg.ask then asks(props, run) else nil
 		if not start then
 			return done(state)
 		end
 		run.ask, run.tried = msg.ask, false
 		return state, { start }
-	elseif msg.reply == "mend-look" and msg.case then
-		local start = asks(props)
+	elseif reply == "mend-look" and msg.case then
+		local start = asks(props, run)
 		if not start then
 			return done(state)
 		end
@@ -164,7 +167,7 @@ local function replied(state: State, run: Run, msg: any, props: Props): (State, 
 		end
 		table.insert(sends, start)
 		return state, sends
-	elseif msg.reply == "mend-try" then
+	elseif reply == "mend-try" then
 		return done(state, { to = "parent", msg = { mended = { chat = msg.chat, title = msg.title, version = msg.version, replaced = msg.replaced } } })
 	end
 	-- A repair was taken back: there is nothing to ask.
@@ -220,7 +223,7 @@ return component {
 			state.n += 1
 			-- The provider remembers for good; this is so none is asked of twice.
 			state.seen[signature(part)] = true
-			local started: any = { chat = msg.chat, mod = part.mod }
+			local started: any = { chat = msg.chat, mod = part.mod, step = state.n }
 			state.failed = nil
 			state.run = started
 			return state, { { to = "app:window-state", msg = { mod = part.mod, id = part.copy, reply = { looked = part } } } }
@@ -228,7 +231,7 @@ return component {
 			return nil, nil
 		elseif msg.looked then
 			local part = msg.looked
-			return state, { provider { mend_look = run.chat, copy = part.copy, key = part.key, error = part.error, props = part.props, msg = part.msg, state = msg.state, id = "mend-look" } }
+			return state, { provider { mend_look = run.chat, copy = part.copy, key = part.key, error = part.error, props = part.props, msg = part.msg, state = msg.state, id = `mend-look-{run.step}` } }
 		elseif msg.listed then
 			if msg.listed ~= run.quiet then
 				return nil, nil
@@ -242,13 +245,17 @@ return component {
 			elseif not msg.can then
 				return done(state)
 			end
-			-- The provider has read it by the time it closes the chat.
-			local try, close = provider { mend_try = run.case, by = run.quiet, id = "mend-try" }, provider { close = run.quiet }
-			run.quiet, run.tried = nil, true
 			state.n += 1
+			run.step = state.n
+			-- The provider has read it by the time it closes the chat.
+			local try, close = provider { mend_try = run.case, by = run.quiet, id = `mend-try-{run.step}` }, provider { close = run.quiet }
+			run.quiet, run.tried = nil, true
 			return state, { try, close }
-		elseif type(msg.reply) == "string" and string.match(msg.reply, "^mend%-") then
-			return replied(state, run, msg, props)
+		elseif type(msg.reply) == "string" then
+			local reply, step = string.match(msg.reply, "^(mend%-%a+)%-(%d+)$")
+			if reply and tonumber(step) == run.step then
+				return replied(state, run, reply, msg, props)
+			end
 		end
 		return nil, nil
 	end,

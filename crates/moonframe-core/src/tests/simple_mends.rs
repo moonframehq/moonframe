@@ -25,6 +25,13 @@ fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
     Data::map(fields)
 }
 
+fn id(msg: &Data) -> String {
+    match msg.get("id") {
+        Some(Data::String(id)) => id.to_string(),
+        _ => String::new(),
+    }
+}
+
 struct App {
     ws: Workspace,
     _user: tempfile::TempDir,
@@ -33,6 +40,8 @@ struct App {
     on: bool,
     /// The hidden chat's status and its answers.
     quiet: Option<(&'static str, Vec<&'static str>)>,
+    /// The ids of what was sent, the latest last.
+    ids: Vec<String>,
 }
 
 impl App {
@@ -58,6 +67,7 @@ impl App {
             current: "v1",
             on: true,
             quiet: None,
+            ids: Vec::new(),
         };
         app.publish();
         let (to, msg) = app
@@ -120,10 +130,11 @@ impl App {
                 ["mend_look", "mend_try", "close", "prompt"]
                     .iter()
                     .any(|key| msg.get(key).is_some())
-                    || msg.get("id") == Some(&"mend-start".into())
+                    || id(msg).starts_with("mend-start-")
             }));
             let requests = self.ws.take_requests();
             if requests.is_empty() {
+                self.ids.extend(sent.iter().map(id));
                 return sent;
             }
             for (from, request) in requests {
@@ -141,9 +152,25 @@ impl App {
         self.settle()
     }
 
+    /// The latest id sent of those named `to`.
+    fn sent_as(&self, to: &str) -> String {
+        let named = self.ids.iter().rev().find(|id| id.starts_with(to));
+        named.unwrap().clone()
+    }
+
     fn reply<const N: usize>(
         &mut self,
         to: &'static str,
+        ok: bool,
+        with: [(&'static str, Data); N],
+    ) -> Vec<Data> {
+        let to = self.sent_as(to);
+        self.reply_to(&to, ok, with)
+    }
+
+    fn reply_to<const N: usize>(
+        &mut self,
+        to: &str,
         ok: bool,
         with: [(&'static str, Data); N],
     ) -> Vec<Data> {
@@ -310,6 +337,36 @@ fn stop_ends_it_and_what_comes_after_is_not_heard() {
     assert!(app.quiet("idle", &["EDIT"]).is_empty());
     let says = app.says();
     assert!(!says.contains(FIXING) && !says.contains(FAILED));
+}
+
+#[test]
+fn a_late_reply_to_a_stopped_repair_leaves_the_next_one() {
+    let mut app = App::new();
+    app.breaks();
+    app.reply("mend-look", true, [
+        ("case", "c1".into()),
+        ("ask", "The error".into()),
+    ]);
+    app.reply("mend-start", true, [("chat", "q".into())]);
+    // Stopped while its prompt has no answer yet.
+    let late = app.sent_as("mend-prompt");
+    app.ws
+        .send(MENDER, MENDER, map([("mend_stop", true.into())]));
+    app.settle();
+    // Another error is taken up.
+    app.ws.send(WINDOW, WINDOW, map([("tick", 4.into())]));
+    app.settle();
+    app.ws.send(WINDOW, WINDOW, map([("tick", true.into())]));
+    app.settle();
+    app.reply("mend-look", true, [
+        ("case", "c2".into()),
+        ("ask", "Another".into()),
+    ]);
+    assert!(app.says().contains(FIXING));
+    assert!(app.reply_to(&late, false, []).is_empty());
+    assert!(app.says().contains(FIXING));
+    let asked = app.reply("mend-start", true, [("chat", "r".into())]);
+    assert_eq!(asked[0].get("prompt"), Some(&"Another".into()));
 }
 
 #[test]
