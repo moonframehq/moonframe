@@ -481,3 +481,53 @@ fn live_links_follow_the_provider_across_panel_reopens() {
     );
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn the_sender_is_suggested_once_and_can_be_edited_or_cleared() {
+    let (_user, mut ws) = simple(&Entries::default());
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    ws.send(SHARE, SHARE, "open".into());
+    assert_eq!(
+        sent(&mut ws, "share_name").get("share_name"),
+        Some(&true.into())
+    );
+    let suggestion = map([
+        ("action", "share_name".into()),
+        ("ok", true.into()),
+        ("name", "Ana Lee".into()),
+    ]);
+    ws.send("provider:chat", SHARE, suggestion.clone());
+    let panel = |ws: &Workspace| format!("{:?}", ws.slot(SHARE).unwrap().view().unwrap());
+    assert!(panel(&ws).contains("Ana Lee"));
+    for name in ["Alex", ""] {
+        ws.send(
+            SHARE,
+            SHARE,
+            map([("msg", "from".into()), ("value", name.into())]),
+        );
+        ws.send(SHARE, SHARE, "close".into());
+        ws.send(SHARE, SHARE, "open".into());
+        assert!(
+            ws.take_outbox()
+                .iter()
+                .all(|(_, _, msg)| msg.get("share_name").is_none())
+        );
+        ws.send("provider:chat", SHARE, suggestion.clone());
+        assert!(!panel(&ws).contains("Ana Lee"));
+        if !name.is_empty() {
+            assert!(panel(&ws).contains(name));
+        }
+    }
+    ws.take_requests();
+    ws.send(SHARE, SHARE, "share".into());
+    for (_, request) in ws.take_requests() {
+        if let Request::WindowState(asked) = request {
+            ws.send(SHARE, SHARE, asked.answer(None, None));
+        }
+    }
+    assert!(sent(&mut ws, "send_copy").get("from").is_none());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}

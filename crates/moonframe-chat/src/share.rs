@@ -1,6 +1,8 @@
 //! One live link per provider. The guarded share panel asks the native
 //! host to copy the invitation, so no Luau state ever contains the URL.
 
+mod name;
+
 use {
     crate::{Chat, Chats, Phase, lock, send_to},
     moonframe_providers::{Handle, to_json},
@@ -83,6 +85,14 @@ impl Chats {
             .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
         if from != "shell" && !panel {
             return Err("Only the shell may share a chat".into());
+        }
+        // This is a private reply to the guarded panel in the originating
+        // window. A local account name is never part of app.chat.
+        if action == "share_name" {
+            if !panel {
+                return Err("Only the share panel may ask for a sender name".into());
+            }
+            return Ok(Some(json!({ "name": name::suggestion() })));
         }
         let id = message[action].as_str().ok_or("Choose a chat")?;
         let mut state = lock(&self.state);
@@ -203,6 +213,29 @@ mod tests {
         herdr_chat_protocol::{Cursor, EndpointId, SessionInfo},
         serde_json::json,
     };
+
+    #[test]
+    fn only_the_guarded_share_panel_can_request_the_account_name() {
+        let mut chats = provider();
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _) = host("{}", dir.path());
+        let ask = json!({"share_name": true});
+        for from in [
+            "shell",
+            "window-1",
+            "shell/chat-share#share-1/child",
+            "shell#2/chat-share#share-1",
+        ] {
+            assert!(chats.handle(&host, from, &ask).unwrap().1.is_err());
+        }
+        let reply = chats
+            .handle(&host, "shell/chat-share#share-1", &ask)
+            .unwrap()
+            .1
+            .unwrap()
+            .unwrap();
+        assert!(reply.get("name").is_some());
+    }
 
     #[test]
     fn an_explicit_relay_never_falls_back_to_public_ones() {

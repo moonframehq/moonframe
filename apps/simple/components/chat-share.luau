@@ -9,8 +9,8 @@ type State = {
 	open: boolean,
 	copied: number?,
 	link_error: string?,
-	-- The name it is sent under.
-	from: string,
+	-- nil until suggested or edited. An empty string is a deliberate omission.
+	from: string?,
 	busy: boolean,
 	-- Pending save destination and in-flight host replies; never read `to` from
 	-- an incoming `kept` message.
@@ -39,7 +39,7 @@ end
 -- Writes the copy, once what its window keeps is known: `to` a file the user
 -- named, or for the share menu.
 local function send(props: Props, state: State, to: string?, kept: any): { any }
-	local from = string.match(state.from, "^%s*(.-)%s*$")
+	local from = string.match(state.from or "", "^%s*(.-)%s*$")
 	return { { to = "provider:chat", msg = {
 		id = if to then "save" else "share",
 		send_copy = props.chat,
@@ -129,7 +129,7 @@ return component {
 
 	init = function(previous: any): State
 		local state = previous or {}
-		return { open = state.open == true, from = state.from or "", busy = false, waiting_pick = false, waiting_state = false, left_out = {} }
+		return { open = state.open == true, from = state.from, busy = false, waiting_pick = false, waiting_state = false, left_out = {} }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -138,6 +138,9 @@ return component {
 			state.copied = nil
 			state.link_error = nil
 			clear_results(state)
+			if state.open and state.from == nil then
+				return state, { { to = "provider:chat", msg = { share_name = true } } }
+			end
 		elseif msg == "close" then
 			state.open = false
 		elseif msg == "start-link" or msg == "stop-link" or msg == "copy-link" then
@@ -172,6 +175,11 @@ return component {
 			return state, { { to = "app:pick", msg = { kind = "save", name = file_name(props.title), prompt = "Save", reply = { picked = true } } } }
 		elseif type(msg) ~= "table" then
 			return nil, nil
+		elseif msg.action == "share_name" then
+			if not state.open or state.from ~= nil or state.busy or state.waiting_pick or not msg.ok then
+				return nil, nil
+			end
+			state.from = msg.name or ""
 		elseif msg.msg == "from" then
 			state.from = msg.value or ""
 		elseif msg.picked then
@@ -244,7 +252,12 @@ return component {
 					props.mod and has("check", "The window, as it looks now", "success"),
 					has("close", "Files you sent and what tools printed", "muted"),
 				},
-				ui.input { id = "from", class = "chat-share-name", value = state.from, placeholder = "Your name, for them to see (optional)", change = "from" },
+				ui.row {
+					align = "center",
+					gap = "small",
+					ui.text { "From", size = "small", tone = "muted" },
+					ui.input { id = "from", grow = true, class = "chat-share-name", value = state.from or "", placeholder = "Your name (optional)", change = "from" },
+				},
 				ui.text { "Keys it recognizes and your home path are hidden, but read the chat over before you send it.", size = "small", tone = "muted", wrap = true },
 				state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
 				#state.left_out > 0 and ui.text { `Left out: {table.concat(state.left_out, ", ")}`, size = "small", tone = "muted", wrap = true },

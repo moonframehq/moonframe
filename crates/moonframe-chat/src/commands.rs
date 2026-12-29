@@ -43,6 +43,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "keep_only",
     "close",
     "export",
+    "share_name",
     "live_link",
     "copy_live_link",
     "stop_sharing",

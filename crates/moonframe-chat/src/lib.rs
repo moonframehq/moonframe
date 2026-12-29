@@ -672,7 +672,7 @@ impl Native for Chats {
             }
             send(host, from, &answer);
             // What it answers with is no part of `app.chat`.
-            if matches!(action, "earlier" | "tool_output") {
+            if matches!(action, "earlier" | "tool_output" | "share_name") {
                 return;
             }
         }
@@ -810,7 +810,7 @@ impl Chats {
                 return None;
             },
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
-            "live_link" | "copy_live_link" | "stop_sharing" => {
+            "share_name" | "live_link" | "copy_live_link" | "stop_sharing" => {
                 self.share(host, from, action, message)
             },
             "export" => export::start(
