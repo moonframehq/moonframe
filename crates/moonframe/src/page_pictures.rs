@@ -186,7 +186,9 @@ pub(crate) fn read(images: &Path, owner: &str, path: &str) -> Result<Vec<u8>, St
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use {super::*, std::fs};
+    use super::*;
+    #[cfg(unix)]
+    use std::fs;
 
     #[cfg(unix)]
     #[test]
