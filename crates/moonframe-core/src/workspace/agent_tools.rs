@@ -118,6 +118,11 @@ impl Workspace {
             .collect()
     }
 
+    /// Whether the mod `name` may work the pages it shows (`app:page`).
+    pub fn may_work_pages(&self, name: &str) -> Result<(), String> {
+        self.speaks(name, |grants| grants.pages, "pages.control")
+    }
+
     fn may_brief(&self, name: &str) -> Result<(), String> {
         self.speaks(name, |grants| grants.brief, "chats.brief")
     }
@@ -172,7 +177,7 @@ impl Workspace {
                  moonframe.toml, which asks them as it is installed"
             )),
             None if self.roots.is_the_apps(source) => Ok(()),
-            None => Err("only plugins and the app's own mods speak to every chat".to_owned()),
+            None => Err("only plugins and the app's own mods may".to_owned()),
         }
     }
 }

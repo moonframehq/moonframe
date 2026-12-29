@@ -101,6 +101,7 @@ mod movie;
 mod natives;
 mod opening;
 mod overlay;
+mod page_pictures;
 mod panel;
 mod panes;
 mod paste;

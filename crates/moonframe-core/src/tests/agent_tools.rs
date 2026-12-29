@@ -32,6 +32,7 @@ const ALL: Grants = Grants {
     brief: true,
     start_chats: false,
     keep_chats: false,
+    pages: false,
 };
 
 /// An app with `BRAIN` as a plugin of the user's, and one in their folder.
@@ -109,6 +110,20 @@ fn a_plugin_gives_tools_only_once_allowed() {
     // One the app turns on is the app's.
     let ws = Workspace::open(roots.trusting(&plugin), false);
     assert_eq!(ws.agent_tools().len(), given.len());
+}
+
+#[test]
+fn a_mod_works_its_pages_only_once_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
+    let refused = ws.may_work_pages("brain").unwrap_err();
+    assert!(refused.contains("pages.control"), "{refused}");
+    let pages = Grants { pages: true, ..ALL };
+    let ws = Workspace::open(roots.granting(&plugin, pages), false);
+    assert!(ws.may_work_pages("brain").is_ok());
+    // An agent can write one in the user's folder.
+    assert!(ws.may_work_pages("window-1").is_err());
 }
 
 #[test]

@@ -20,16 +20,19 @@ pub struct ToolAnswer {
     pub call: String,
     /// What the agent reads: the tool's answer, or why there is none.
     pub told: Result<String, String>,
+    /// A picture `app:page` took for the mod, which the agent sees too.
+    pub picture: Option<String>,
 }
 
-/// `{ call = msg.call, text = "<answer>" }`, or `error` for `text`.
+/// `{ call = msg.call, text = "<answer>", picture = "<path>" }`, or `error`
+/// alone.
 pub(super) fn answer(msg: &Data) -> Result<ToolAnswer, Error> {
     let shape = || {
         Error::new(format!(
-            "`{APP}answer`: takes {{ call = msg.call, text = \"<answer>\" }}, or `error` for `text`"
+            "`{APP}answer`: takes {{ call = msg.call, text = \"<answer>\" }}, or `error` for `text`, and `picture` beside `text`"
         ))
     };
-    let fields = only(msg, &["call", "text", "error"]).ok_or_else(shape)?;
+    let fields = only(msg, &["call", "text", "error", "picture"]).ok_or_else(shape)?;
     let Some(Data::String(call)) = fields.get("call") else {
         return Err(shape());
     };
@@ -42,9 +45,15 @@ pub(super) fn answer(msg: &Data) -> Result<ToolAnswer, Error> {
         (None, Some(Data::String(error))) => Err(error.chars().take(1000).collect()),
         _ => return Err(shape()),
     };
+    let picture = match fields.get("picture") {
+        None | Some(Data::Nil) => None,
+        Some(Data::String(picture)) if told.is_ok() => Some(picture.clone()),
+        Some(_) => return Err(shape()),
+    };
     Ok(ToolAnswer {
         call: call.clone(),
         told,
+        picture,
     })
 }
 
@@ -106,6 +115,15 @@ mod tests {
                 .is_err()
         );
         assert!(read("say", "x").is_err());
+        let seen = |key: &str| {
+            answer(&Data::map([
+                ("call", "c1".into()),
+                (key, "x".into()),
+                ("picture", "/p.png".into()),
+            ]))
+        };
+        assert_eq!(seen("text").unwrap().picture.as_deref(), Some("/p.png"));
+        assert!(seen("error").is_err());
         assert!(answer(&Data::map([("text", "x".into())])).is_err());
     }
 

@@ -365,6 +365,7 @@ said in them, unless you allow it as you install it:
 | `chats.brief` | Tell the agent of each new chat something before your first message, which may change how it works. | `app:brief` |
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
+| `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
 The question lists each with an icon, a short name and these words, whether you
 install the plugin or an agent in a chat asks to turn it on. Enter alone never
@@ -502,7 +503,8 @@ return mod {
   each taking up to 16 values, with 8000 characters in all their names and
   descriptions. More is your mod's error. The mods of one plugin share these
   limits, and the brief's: those past them, by name, give none.
-- Answer within a minute, with `text` (up to 32 KB) or `error`. The answer may
+- Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
+  `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
@@ -556,6 +558,31 @@ A plugin can bring a web app, such as an editor, and show it with `ui.web_view`
 has no network, and knows only what its mod tells it, so it needs no
 permission. [Excalidraw](../examples/plugins/excalidraw) is one, and the
 moonframe skill's "A page of your own" has how the two talk.
+
+## A web page an agent works
+
+With `pages.control`, a mod lets an agent work a web page it shows (macOS so
+far): a `ui.browser` with a `profile` of its own, never one with the user's
+other sign-ins, and never a file.
+
+```lua
+return state, { { to = "app:page", msg = {
+	browser = "agent", -- the element's id
+	act = "read",
+	reply = { call = msg.call }, -- heard back with `text`, or `error`
+} } }
+```
+
+- `read` gives the page's text and what can be used in it, each with a name such as
+  `s1e2`. `click`, `fill` and `press` take that name as `element`. One that is gone,
+  hidden, disabled or covered is refused, and the error says so.
+- `picture` takes one of what shows: a path for `ui.image`, and for `app:answer`'s
+  `picture`.
+- `pause` stops the agent for the user. While a page is paused, every other act is
+  refused, and what was asked before is not heard.
+- What a page says is its own. Give it to the agent as data, as `read` words it.
+
+`PageMsg` in the types lists all of it.
 
 ## Its version
 
