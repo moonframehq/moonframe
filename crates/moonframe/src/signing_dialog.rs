@@ -1,5 +1,8 @@
 //! Signing decisions stay in GPUI. No Luau component receives the text,
 //! clipboard material, button events or the callback to the provider.
+//!
+//! The button that approves answers only once the dialog has been up for
+//! [`ARMS`]: a click meant for what was there before signs nothing.
 
 use {
     futures::{
@@ -19,11 +22,25 @@ use {
     std::{
         ops::Range,
         sync::{Arc, OnceLock},
-        time::Instant,
+        time::{Duration, Instant},
     },
 };
 
 static PROMPTS: OnceLock<UnboundedSender<SigningPrompt>> = OnceLock::new();
+static COPIES: OnceLock<UnboundedSender<String>> = OnceLock::new();
+
+/// How long the dialog shows before its approving button answers.
+const ARMS: Duration = Duration::from_millis(600);
+/// How long what was copied stays on the clipboard.
+const CLEARS: Duration = Duration::from_secs(60);
+
+/// Puts `text`, which the user approved copying, on the clipboard, and
+/// takes it off after [`CLEARS`] if it is still there.
+pub(crate) fn copy(text: String) {
+    if let Some(sender) = COPIES.get() {
+        let _ = sender.unbounded_send(text);
+    }
+}
 
 pub(crate) fn show(prompt: SigningPrompt) {
     let Some(sender) = PROMPTS.get() else {
@@ -39,6 +56,24 @@ pub(crate) fn install(cx: &mut App) {
     if PROMPTS.set(sender).is_err() {
         return;
     }
+    let (sender, mut copies) = unbounded::<String>();
+    let _ = COPIES.set(sender);
+    cx.spawn(async move |cx| {
+        while let Some(text) = copies.next().await {
+            cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(CLEARS).await;
+                cx.update(|cx| {
+                    let there = cx.read_from_clipboard().and_then(|item| item.text());
+                    if there.as_deref() == Some(text.as_str()) {
+                        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                    }
+                });
+            })
+            .detach();
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| {
         while let Some(SigningPrompt {
             question,
@@ -58,9 +93,6 @@ pub(crate) fn install(cx: &mut App) {
                 Some(answer) => answer.await == Ok(1) && Instant::now() < deadline,
                 None => false,
             };
-            if approved && let Some(text) = &question.certificate {
-                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
-            }
             finish(approved);
         }
     })
@@ -98,6 +130,8 @@ struct Dialog {
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
     more: bool,
+    armed: bool,
+    _arms: Task<()>,
     _expiry: Task<()>,
 }
 
@@ -116,6 +150,11 @@ impl Dialog {
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
             more: false,
+            armed: false,
+            _arms: cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ARMS).await;
+                let _ = this.update(cx, |this, _| this.armed = true);
+            }),
             _expiry: cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(deadline.saturating_duration_since(Instant::now()))
@@ -126,6 +165,9 @@ impl Dialog {
     }
 
     fn confirm(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.armed {
+            return;
+        }
         if self.scroll.0.borrow().base_handle.bounds().size.height < px(20.)
             || self.scroll.is_scrolled_to_end() == Some(false)
         {
@@ -291,7 +333,6 @@ mod tests {
                 note: "Check every byte.",
                 action: "Sign this commit",
                 rows: vec!["commit row".to_owned(); count],
-                certificate: None,
                 commit: Some(1),
             });
             let mut answer = cx
@@ -308,6 +349,12 @@ mod tests {
             cx.simulate_keystrokes("enter");
             assert!(answer.try_recv().unwrap().is_none());
             let at = cx.debug_bounds("confirm-signing").unwrap().center();
+            // A click that was on its way before the dialog showed.
+            cx.simulate_click(at, Modifiers::default());
+            cx.run_until_parked();
+            assert!(answer.try_recv().unwrap().is_none());
+            cx.executor().advance_clock(super::ARMS);
+            cx.run_until_parked();
             cx.simulate_click(at, Modifiers::default());
             cx.run_until_parked();
             if count > 3 {

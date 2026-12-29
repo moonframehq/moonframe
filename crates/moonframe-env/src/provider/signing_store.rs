@@ -65,11 +65,9 @@ impl Env {
             Scope::Folder(folder) => Some(real_folder(folder)?),
             _ => None,
         };
-        let keep = self
-            .keep
-            .as_ref()
-            .filter(|k| k.keyring())
-            .ok_or("Signing requires the system keyring")?;
+        if self.keep.as_ref().is_none_or(|keep| !keep.keyring()) {
+            return Err("Signing requires the system keyring".into());
+        }
         if cfg!(target_os = "linux") && save["acknowledge"] != true {
             return Err("Acknowledge that other programs can copy this key on Linux".into());
         }
@@ -87,26 +85,34 @@ impl Env {
                 action: "Create signing key",
                 note,
                 rows: rows(format!("Email  {email}").as_bytes()),
-                certificate: None,
                 commit: None,
             }
             .scope(name, &scope, within.as_deref()),
         )?;
         let (key, secret) = GpgKey::generate(email, within)?;
         let kept_as = key.name();
-        keep.set_private(&kept_as, Some(&secret))?;
         let before = self.vars.clone();
+        // The row first, then the key it names. Stopped between the two, the
+        // row signs nothing and the user can delete it. The other way round
+        // would leave a private key that no row names and nothing deletes.
         let saved = self
             .add(name.into(), &key.fingerprint, false, scope)
             .and_then(|id| {
                 self.vars.last_mut().ok_or("No key row")?.gpg = Some(key);
                 self.persist_gpg(id)?;
+                let keep = self.keep.as_ref().ok_or("No keyring")?;
+                keep.set_private(&kept_as, Some(&secret))?;
                 Ok(id)
             });
         if saved.is_err() {
             self.vars = before;
+            self.base.retain(|v| v.gpg.is_none());
+            share(self.owner, &self.vars);
             if let Some(keep) = &self.keep {
-                keep.set_private(&kept_as, None)?;
+                // Either may not be there. The key goes first: a row left
+                // behind is shown, and deleted from the page.
+                let _ = keep.set_private(&kept_as, None);
+                let _ = keep.set_private(META, None);
             }
         }
         saved
@@ -167,20 +173,21 @@ impl Env {
             .find(|var| var.id == id)
             .and_then(|var| var.gpg.as_ref())
             .ok_or("No such signing key")?;
+        let question = Question::key(
+            "Copy certificate",
+            "This copies a revocation certificate to the system clipboard. Anyone with it can revoke the key. Store it privately. It is cleared from the clipboard after one minute if it is still there.",
+            key,
+        );
+        // The keyring is read only once the user said so in the dialog.
+        gate.check(question)?;
+        let copy = self.copy.ok_or("No native signing dialog is available")?;
         let keep = self
             .keep
             .as_ref()
             .filter(|k| k.keyring())
             .ok_or("No keyring")?;
         let secret = keep.private(&key.name())?.ok_or("No private key")?;
-        let certificate = gpg::revocation(&secret, &key.fingerprint)?;
-        let mut question = Question::key(
-            "Copy certificate",
-            "This copies a revocation certificate to the system clipboard. Anyone with it can revoke the key. Store it privately and clear the clipboard afterwards.",
-            key,
-        );
-        question.certificate = Some(certificate);
-        gate.check(question)?;
+        copy(gpg::revocation(&secret, &key.fingerprint)?);
         Ok(json!({"copied":id}))
     }
 }

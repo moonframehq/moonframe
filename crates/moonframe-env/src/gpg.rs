@@ -213,6 +213,19 @@ pub(crate) fn commit(data: &[u8], email: &str) -> bool {
         })
 }
 
+/// The tree and the parents of a commit [`commit`] took.
+pub(crate) fn objects(data: &[u8]) -> Option<(String, Vec<String>)> {
+    let end = data.windows(2).position(|w| w == b"\n\n")?;
+    let headers = String::from_utf8_lossy(&data[..end]);
+    let mut lines = headers.split('\n');
+    let tree = lines.next()?.strip_prefix("tree ")?.to_owned();
+    let parents = lines
+        .map_while(|line| line.strip_prefix("parent "))
+        .map(str::to_owned)
+        .collect();
+    Some((tree, parents))
+}
+
 fn identity(line: &str) -> Option<&str> {
     let (name, rest) = line.split_once(" <")?;
     let (mail, date) = rest.split_once("> ")?;

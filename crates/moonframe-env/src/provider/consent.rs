@@ -12,14 +12,13 @@ use {
 };
 
 /// All text is prepared on the provider thread. Only the native host ever
-/// receives the review bytes or the certificate for the clipboard.
+/// receives the review bytes.
 #[derive(PartialEq, Eq)]
 pub struct Question {
     pub title: &'static str,
     pub action: &'static str,
     pub note: &'static str,
     pub rows: Vec<String>,
-    pub certificate: Option<String>,
     /// Public request identifier, never proof of approval.
     pub commit: Option<u64>,
 }
@@ -33,7 +32,6 @@ impl Question {
             action,
             note,
             rows,
-            certificate: None,
             commit: None,
         }
     }
@@ -129,7 +127,7 @@ impl Env {
             return fail("Finish the open signing dialog first");
         }
         let budget = match question.commit {
-            Some(_) => self.pending.as_ref()?.left(),
+            Some(id) => self.pending.iter().find(|p| p.id == id)?.left(),
             None => crate::gpg::REVIEW,
         };
         let deadline = Instant::now() + budget;
@@ -181,9 +179,6 @@ impl Env {
                 &message,
                 json!({"error":"Signing action cancelled"}),
             ))
-        } else if question.certificate.is_some() {
-            // The native dialog copied the certificate directly.
-            None
         } else {
             self.process(&message, &mut Gate {
                 asked: None,

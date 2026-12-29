@@ -35,7 +35,7 @@ impl Fixture {
         own
     }
 
-    fn kept(name: &str, keep: Option<Box<dyn Keep>>) -> Self {
+    pub(super) fn kept(name: &str, keep: Option<Box<dyn Keep>>) -> Self {
         let root =
             std::env::temp_dir().join(format!("moonframe-ssh-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

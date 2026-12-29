@@ -3,7 +3,9 @@
 
 use {
     super::{
-        Chat, Env, Question, Value, chats,
+        Chat, Env, Question, Value,
+        changes::Changes,
+        chats,
         consent::{Gate, rows},
         given_to, json, new_id,
     },
@@ -15,6 +17,10 @@ use {
     sha2::{Digest as _, Sha256},
     std::time::{Duration, Instant},
 };
+
+/// Most commits awaiting review, one a chat: a chat that keeps asking holds
+/// its own place, not the others'.
+const MAX_PENDING: usize = 4;
 
 pub(super) struct Grant {
     chat: Chat,
@@ -29,6 +35,7 @@ pub(super) struct Pending {
     pub(super) id: u64,
     grant: Grant,
     data: Vec<u8>,
+    changes: Changes,
     submitted: Instant,
     tell: Tell<String>,
 }
@@ -59,14 +66,14 @@ impl Pending {
             )
             .as_bytes(),
         );
+        text.extend(self.changes.rows());
         text.push(format!("Unsigned commit   {} bytes", self.data.len()));
         text.extend(rows(&self.data));
         Question {
             title: "Review Git commit",
             action: "Sign this commit",
-            note: "Any program in this chat can request a signature for any repository. Check the tree and parents. Line endings and non-ASCII bytes are escaped.",
+            note: "Any program in this chat can request a signature for any repository. Check the changed files, tree and parents. Line endings and non-ASCII bytes are escaped.",
             rows: text,
-            certificate: None,
             commit: Some(self.id),
         }
     }
@@ -153,12 +160,19 @@ impl Env {
                 "Expected an unsigned Git commit with the signing key's committer email".into(),
             );
         }
-        if self.pending.is_some() {
-            return Err("A commit is already awaiting review in Settings, Environment".into());
+        if self.pending.iter().any(|p| p.grant.chat.pid == chat.pid) {
+            return Err(
+                "A commit of this chat is already awaiting review in Settings, Environment".into(),
+            );
         }
-        self.pending = Some(Pending {
+        if self.pending.len() >= MAX_PENDING {
+            return Err("Too many commits are awaiting review in Settings, Environment".into());
+        }
+        let (tree, parents) = gpg::objects(&data).ok_or("Invalid commit")?;
+        self.pending.push(Pending {
             id: new_id()?,
             grant,
+            changes: Changes::read(chat.folder.clone(), tree, parents),
             data,
             submitted: Instant::now(),
             tell,
@@ -169,15 +183,16 @@ impl Env {
     pub(super) fn review_commit(&self, id: u64, gate: &mut Gate) {
         if let Some(pending) = self
             .pending
-            .as_ref()
-            .filter(|p| p.id == id && !p.left().is_zero())
+            .iter()
+            .find(|p| p.id == id && !p.left().is_zero())
         {
             let _ = gate.check(pending.review());
         }
     }
 
     pub(super) fn decide_commit(&mut self, id: u64, approve: bool) -> Option<Value> {
-        let pending = self.pending.take_if(|p| p.id == id)?;
+        let at = self.pending.iter().position(|p| p.id == id)?;
+        let pending = self.pending.remove(at);
         if !approve {
             let _ = pending.tell.send(Err("Commit declined".into()));
             return None;
@@ -207,14 +222,18 @@ impl Env {
     }
 
     pub(super) fn expire_review(&mut self) {
-        if let Some(pending) = self.pending.take_if(|p| p.left().is_zero()) {
+        self.pending.retain(|pending| {
+            if !pending.left().is_zero() {
+                return true;
+            }
             let _ = pending.tell.send(Err("Commit approval timed out".into()));
-        }
+            false
+        });
     }
 
     pub(super) fn cancel_signing(&mut self) {
         self.grants.clear();
-        if let Some(pending) = self.pending.take() {
+        for pending in self.pending.drain(..) {
             let _ = pending.tell.send(Err("Signing settings changed".into()));
         }
     }

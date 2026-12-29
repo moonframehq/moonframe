@@ -3,6 +3,7 @@
 //! be shown of them, and takes the page's changes.
 
 // keep-sorted start
+mod changes;
 mod commits;
 mod consent;
 mod signing_store;
@@ -54,9 +55,9 @@ pub fn native() -> Box<dyn Native> {
 }
 
 /// Only an embedding host can provide this confirmation channel.
-pub fn native_with_signing(show: fn(SigningPrompt)) -> Box<dyn Native> {
+pub fn native_with_signing(show: fn(SigningPrompt), copy: fn(String)) -> Box<dyn Native> {
     let mut env = Env::new(None);
-    env.show = Some(show);
+    (env.show, env.copy) = (Some(show), Some(copy));
     Box::new(env)
 }
 
@@ -152,8 +153,10 @@ pub(crate) struct Env {
     /// The chats that may log in with one now.
     opens: Vec<Open>,
     grants: Vec<commits::Grant>,
-    pending: Option<commits::Pending>,
+    pending: Vec<commits::Pending>,
     pub(crate) show: Option<fn(SigningPrompt)>,
+    /// Puts what the user approved copying on the clipboard.
+    pub(crate) copy: Option<fn(String)>,
     waiting: Option<consent::Waiting>,
     pub(crate) vars: Vec<Var>,
     /// The variables as last read or saved: what differs is not saved yet.
@@ -177,8 +180,9 @@ impl Env {
             listens: None,
             opens: Vec::new(),
             grants: Vec::new(),
-            pending: None,
+            pending: Vec::new(),
             show: None,
+            copy: None,
             waiting: None,
             vars: Vec::new(),
             base: Vec::new(),
@@ -313,7 +317,7 @@ impl Env {
     pub(crate) fn snapshot(&self) -> Value {
         let vars: Vec<Value> = self.vars.iter().map(Var::shown).collect();
         let mut shown = json!({ "vars": vars });
-        if let Some(pending) = &self.pending {
+        if let Some(pending) = self.pending.first() {
             shown["pending_commit"] = json!(pending.id);
         }
         if let Some(error) = &self.unsaved {
@@ -942,7 +946,7 @@ impl Native for Env {
 
     /// Close idle sockets and expire unanswered reviews.
     fn needs_tick(&self) -> bool {
-        !self.opens.is_empty() || self.pending.is_some() || self.waiting.is_some()
+        !self.opens.is_empty() || !self.pending.is_empty() || self.waiting.is_some()
     }
 
     fn next_tick(&self) -> Option<Duration> {

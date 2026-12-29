@@ -25,6 +25,7 @@ use {
     },
     serde_json::{Value, json},
     std::{
+        collections::HashMap,
         io::{BufRead, Write},
         path::{Path, PathBuf},
         sync::{Mutex, PoisonError, mpsc},
@@ -41,6 +42,59 @@ const ANSWERS: Duration = Duration::from_secs(20);
 
 /// Where agents ask, and the socket behind it, while the provider listens.
 static SOCKET: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+
+/// Most questions waiting for the provider. A chat has at most [`PER_CHAT`]
+/// here and one for each login of its key's socket, so it takes several
+/// chats to fill.
+const MAX_ASKS: usize = 64;
+
+/// Most questions one chat may have open at once: the rest of the workers
+/// stay for the other chats.
+const PER_CHAT: usize = 4;
+
+/// One of a chat's [`PER_CHAT`] places, until dropped.
+struct Place<'a>(&'a Mutex<HashMap<u32, usize>>, u32);
+
+impl<'a> Place<'a> {
+    fn take(open: &'a Mutex<HashMap<u32, usize>>, pid: u32) -> Option<Self> {
+        let mut places = open.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken = places.entry(pid).or_default();
+        if *taken >= PER_CHAT {
+            return None;
+        }
+        *taken += 1;
+        Some(Self(open, pid))
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let mut places = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(taken) = places.get_mut(&self.1) {
+            *taken -= 1;
+            if *taken == 0 {
+                places.remove(&self.1);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_keeps_its_places_from_no_other() {
+        let open = Mutex::new(HashMap::new());
+        let held: Vec<_> = (0..PER_CHAT).map(|_| Place::take(&open, 7)).collect();
+        assert!(held.iter().all(Option::is_some));
+        assert!(Place::take(&open, 7).is_none());
+        assert!(Place::take(&open, 8).is_some());
+        drop(held);
+        assert!(Place::take(&open, 7).is_some());
+        assert!(open.lock().is_ok_and(|places| places.is_empty()));
+    }
+}
 
 pub(crate) type Tell<T> = mpsc::Sender<Result<T, String>>;
 
@@ -82,7 +136,7 @@ pub(crate) struct Asker {
 
 impl Asker {
     pub(crate) fn new(host: &Handle) -> (Self, mpsc::Receiver<Ask>) {
-        let (sender, asks) = mpsc::sync_channel(16);
+        let (sender, asks) = mpsc::sync_channel(MAX_ASKS);
         let waker = host.clone();
         (Self { sender, waker }, asks)
     }
@@ -130,12 +184,16 @@ impl Listens {
     pub(crate) fn start(host: &Handle) -> Result<Self, String> {
         let (asker, asks) = Asker::new(host);
         let asks_key = asker.clone();
+        let open = Mutex::new(HashMap::new());
         let listening = socket::serve_limited(
             &address(host.dir(), host.files_dir().as_deref()),
             "ssh-key",
             16,
             move |stream, stop| {
                 let Some(chat) = chats::asks(&stream) else {
+                    return;
+                };
+                let Some(_place) = Place::take(&open, chat.pid) else {
                     return;
                 };
                 socket::tell(stream, stop, &|line| {

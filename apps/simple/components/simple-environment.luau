@@ -514,6 +514,8 @@ return component {
 		elseif msg.backup then
 			state.menu, state.problem = nil, nil
 			return state, { { to = PROVIDER, msg = { export_revocation = msg.backup } } }
+		elseif msg.copied then
+			state.told = "Revocation certificate copied. It is cleared from the clipboard after one minute."
 		elseif msg.saved or (msg.error and msg.request and msg.request ~= state.waiting) then
 			local draft = state.draft
 			if not draft or not msg.request or msg.request ~= draft.request then

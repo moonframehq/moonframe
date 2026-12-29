@@ -23,12 +23,19 @@ const COMMIT: &str = "tree 0123456789012345678901234567890123456789\nauthor Othe
 
 thread_local! {
     static DIALOG: std::cell::RefCell<Option<SigningPrompt>> = const { std::cell::RefCell::new(None) };
+    static COPIED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What the native host was last given for the clipboard.
+fn copied() -> Option<String> {
+    COPIED.with(|copied| copied.take())
 }
 
 fn native(own: &mut Fixture, message: Value, yes: bool) -> Arc<crate::Question> {
     let host = Handle::new("env", &own.root, Data::Nil, Arc::new(|_| {}));
     own.env.show =
         Some(|request| DIALOG.with(|dialog| assert!(dialog.replace(Some(request)).is_none())));
+    own.env.copy = Some(|text| COPIED.with(|copied| *copied.borrow_mut() = Some(text)));
     let reply = own.env.request(&host, "settings-environment", message);
     assert!(reply.is_none(), "{reply:?}");
     let prompt = DIALOG.with(|dialog| dialog.take().unwrap());
@@ -147,8 +154,13 @@ fn only_the_certificate_and_fingerprint_are_shared() {
     own.record.save(&"{\"vars\":[]}".to_owned().into()).unwrap();
     own.env.load();
     assert_eq!(own.env.vars[0].id, id);
+    // Declined, the keyring is not read and nothing is copied.
+    native(&mut own, json!({"export_revocation":id}), false);
+    assert!(copied().is_none());
     let prompt = native(&mut own, json!({"export_revocation":id}), true);
-    let armor = prompt.certificate.as_deref().unwrap();
+    assert!(!prompt.rows.concat().contains("BEGIN PGP"));
+    let armor = copied().unwrap();
+    let armor = armor.as_str();
     let (key, _) = SignedPublicKey::from_armor_single(armor.as_bytes()).unwrap();
     key.verify_bindings().unwrap();
     assert!(!key.details.revocation_signatures.is_empty());
@@ -182,6 +194,99 @@ fn ordinary_variables_cannot_restore_a_deleted_signing_key() {
     assert!(own.env.vars.is_empty());
 }
 
+/// A keyring that takes the signing row but not the key it names.
+struct NoKey(super::ssh::Record);
+
+impl Keep for NoKey {
+    fn keyring(&self) -> bool {
+        true
+    }
+
+    fn load(&self) -> Result<Option<SecretString>, String> {
+        self.0.load()
+    }
+
+    fn save(&self, record: &SecretString) -> Result<(), String> {
+        self.0.save(record)
+    }
+
+    fn private(&self, name: &str) -> Result<Option<SecretString>, String> {
+        self.0.private(name)
+    }
+
+    fn set_private(&self, name: &str, private: Option<&SecretString>) -> Result<(), String> {
+        if name.starts_with("gpg ") && private.is_some() {
+            return Err("the keyring is full".into());
+        }
+        self.0.set_private(name, private)
+    }
+}
+
+#[test]
+fn a_key_that_cannot_be_kept_leaves_no_row_and_no_key() {
+    let record = super::ssh::Record::default();
+    let mut own = Fixture::kept("no-key", Some(Box::new(NoKey(record.clone()))));
+    native(&mut own, setup(), true);
+    assert!(own.env.vars.is_empty());
+    assert!(record.privates().is_empty());
+    own.env.load();
+    assert!(own.env.vars.is_empty());
+    assert!(own.env.snapshot().get("unread").is_none());
+}
+
+#[test]
+fn a_chat_has_one_commit_awaiting_review_at_a_time() {
+    let _serial = super::CHAT_TEST.lock().unwrap();
+    let mut own = Fixture::new("queue");
+    std::fs::create_dir_all(&own.root).unwrap();
+    let host = Handle::new("env", &own.root, Data::Nil, Arc::new(|_| {}));
+    own.env.listen(Listens::start(&host).unwrap());
+    offer_chats(|| vec![chat("codex")]);
+    create(&mut own);
+    let told = ask(&mut own);
+    let (path, line) = request(&own, &told, COMMIT);
+    let first = thread::spawn(move || socket::ask(&path, &line).unwrap());
+    let pending = |own: &Fixture| own.env.snapshot()["pending_commit"].as_u64();
+    while pending(&own).is_none() {
+        own.env.answer_agents();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let id = pending(&own).unwrap();
+    // Asking again, without the review `ask` would give.
+    let path = agents::address(&own.root, None);
+    let again =
+        thread::spawn(move || socket::ask(&path, &json!({"tool":"gpg_key"}).to_string()).unwrap());
+    while !again.is_finished() {
+        own.env.answer_agents();
+        thread::sleep(Duration::from_millis(5));
+    }
+    let told: Value = serde_json::from_str(&again.join().unwrap()).unwrap();
+    let (path, line) = request(&own, told["text"].as_str().unwrap(), COMMIT);
+    let second = thread::spawn(move || socket::ask(&path, &line).unwrap());
+    while !second.is_finished() {
+        own.env.answer_agents();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(second.join().unwrap().contains("already awaiting review"));
+    assert_eq!(own.env.snapshot()["pending_commit"], id);
+    native(&mut own, json!({"review_commit":id}), false);
+    assert!(first.join().unwrap().contains("declined"));
+    offer_chats(Vec::new);
+}
+
+fn request(own: &Fixture, told: &str, commit: &str) -> (std::path::PathBuf, String) {
+    let token = told
+        .split_once("MOONFRAME_GPG_TOKEN=")
+        .unwrap()
+        .1
+        .split_once(' ')
+        .unwrap()
+        .0;
+    let key = own.env.vars[0].gpg.as_ref().unwrap();
+    let request = json!({"token":token, "fingerprint":key.fingerprint, "sign_commit":STANDARD.encode(commit)});
+    (agents::address(&own.root, None), request.to_string())
+}
+
 fn serve<T: Send + 'static>(
     own: &mut Fixture,
     approve: bool,
@@ -196,6 +301,7 @@ fn serve<T: Send + 'static>(
             let prompt = native(own, json!({"review_commit":id}), approve);
             assert!(prompt.rows.concat().contains("committer Dev"));
             assert!(prompt.rows.concat().contains("SHA-256"));
+            assert!(prompt.rows.concat().contains("Changed files"));
             assert!(own.env.snapshot().get("pending_commit").is_none());
         }
         thread::sleep(Duration::from_millis(5));
@@ -222,18 +328,9 @@ fn sign(own: &mut Fixture, told: &str, commit: &str) -> Value {
 }
 
 fn submit(own: &mut Fixture, told: &str, commit: &str, approve: bool) -> Value {
-    let path = agents::address(&own.root, None);
-    let token = told
-        .split_once("MOONFRAME_GPG_TOKEN=")
-        .unwrap()
-        .1
-        .split_once(' ')
-        .unwrap()
-        .0;
-    let key = own.env.vars[0].gpg.as_ref().unwrap();
-    let request = json!({"token":token, "fingerprint":key.fingerprint, "sign_commit":STANDARD.encode(commit)});
+    let (path, request) = request(own, told, commit);
     serve(own, approve, move || {
-        serde_json::from_str(&socket::ask(&path, &request.to_string()).unwrap()).unwrap()
+        serde_json::from_str(&socket::ask(&path, &request).unwrap()).unwrap()
     })
 }
 
@@ -352,12 +449,8 @@ fn a_chat_can_sign_one_commit_and_loses_access_when_scope_changes() {
 // MOONFRAME_TEST_GPG=/absolute/path/to/moonframe, with the env feature.
 fn real_git(own: &mut Fixture, exe: &Path, public: &str) {
     let id = own.env.vars[0].id;
-    let prompt = native(own, json!({"export_revocation":id}), true);
-    std::fs::write(
-        own.root.join("revoked.asc"),
-        prompt.certificate.as_deref().unwrap(),
-    )
-    .unwrap();
+    native(own, json!({"export_revocation":id}), true);
+    std::fs::write(own.root.join("revoked.asc"), copied().unwrap()).unwrap();
     std::fs::write(own.root.join("public.asc"), public).unwrap();
     for encoded in [false, true] {
         let command = ask(own).lines().nth(1).unwrap().replace(
