@@ -124,6 +124,7 @@ mod simple_fit;
 mod simple_layouts;
 mod simple_palette;
 mod simple_subagents;
+mod simple_window_pane;
 mod spinner;
 mod split_resize;
 mod stack_anchor;
