@@ -278,16 +278,14 @@ end
 
 -- Leaves what shows for an empty new chat, which starts from nothing yet.
 local function fresh(state: State)
-	state.opening = nil
+	state.loading, state.opening = nil, nil
 	state.home, state.plain = nil, nil
-	state.app = nil
-	state.current = nil
-	state.copy = nil
-	state.example = nil
+	state.app, state.current = nil, nil
+	state.copy, state.example = nil, nil
 	state.opened = nil
 	state.seed, state.folder = nil, nil
 	state.back = nil
-	state.loading, state.tools = nil, false
+	state.tools = false
 end
 
 local function go_home(state: State): { any }
