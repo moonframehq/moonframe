@@ -26,6 +26,7 @@ moonframe-providers.workspace   = true
 moonframe-reach.workspace       = true
 moonframe-share.workspace       = true
 rusqlite.workspace              = true
+secrecy.workspace               = true
 serde.workspace                 = true
 serde_json.workspace            = true
 sheprd-client.workspace         = true

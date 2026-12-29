@@ -17,6 +17,30 @@ fn relay_requires_secure_transport_and_a_pin() {
     assert!(Relay::pinned("https://example.org", "bad").is_none());
 }
 
+#[test]
+fn public_relays_have_distinct_endpoints_and_pins() {
+    let relays = Relay::public();
+    assert!(relays.len() >= 2);
+    for (i, relay) in relays.iter().enumerate() {
+        assert!(relay.endpoint.is_secure() && relay.endpoint.is_public());
+        for other in &relays[..i] {
+            assert_ne!(relay.endpoint, other.endpoint);
+            assert_ne!(relay.pin, other.pin);
+        }
+    }
+}
+
+/// Verify the deployed viewer and QUIC pins without registering any route.
+#[tokio::test]
+#[ignore = "contacts Sheprd's public relays"]
+async fn deployed_public_relays_accept_pinned_connections() {
+    for relay in Relay::public() {
+        let (endpoint, connection) = crate::connect(vec![relay]).await.unwrap();
+        assert!(endpoint.is_public());
+        connection.close(0u32.into(), b"");
+    }
+}
+
 #[tokio::test]
 async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
     let (socket, info) =

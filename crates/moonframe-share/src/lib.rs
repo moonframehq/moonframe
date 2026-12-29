@@ -25,6 +25,24 @@ pub struct Relay {
 }
 
 impl Relay {
+    /// Sheprd's built-in endpoints and QUIC pins from its signed relays.json
+    /// at the workspace revision. Never learn a replacement pin from /v1/info.
+    pub fn public() -> Vec<Self> {
+        [
+            (
+                "https://sfo3.relay.sheprd.org",
+                "CwavFJ088phCb422oqSczCoLrBYTe4rOm1L5pvaSmj4",
+            ),
+            (
+                "https://ams3.relay.sheprd.org",
+                "EPheL3TQ_cfMtzIEHjaV1lPx2Ynm-ygKbPRJcyfoj5U",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(address, pin)| Self::pinned(address, pin))
+        .collect()
+    }
+
     pub fn pinned(address: &str, pin: &str) -> Option<Self> {
         let endpoint = Endpoint::parse(address).ok()?;
         if !endpoint.is_secure() {
@@ -37,7 +55,7 @@ impl Relay {
     }
 }
 
-/// The invitation belongs only in the initiating window's reply.
+/// The invitation stays in native memory until the user copies it.
 pub enum Event<'a> {
     Ready { link: &'a str, expires_ms: u64 },
     Ended(Result<(), Error>),
@@ -45,6 +63,8 @@ pub enum Event<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("No sharing relay is available")]
+    Unavailable,
     #[error("The chat is no longer connected")]
     Disconnected,
     #[error("Could not start the sharing worker")]
@@ -146,7 +166,7 @@ impl Live {
     /// The source runs on the sharing thread. Multiple notifications before
     /// the next read cost one snapshot, with no queue of transcripts.
     pub fn start(
-        relay: Relay,
+        relays: Vec<Relay>,
         read: impl Fn() -> Option<Snapshot> + Send + 'static,
         report: impl Fn(Event<'_>) + Send + 'static,
     ) -> Result<Self, Error> {
@@ -155,7 +175,7 @@ impl Live {
         thread::Builder::new()
             .name("simple-share".into())
             .spawn(move || {
-                let result = run(relay, read, &report, changed, stopped);
+                let result = run(relays, read, &report, changed, stopped);
                 report(Event::Ended(result));
             })?;
         Ok(Self {
@@ -167,14 +187,10 @@ impl Live {
     pub fn changed(&self) {
         let _ = self.updates.try_send(());
     }
-
-    pub fn ended(&self) -> bool {
-        self.updates.is_closed()
-    }
 }
 
 fn run(
-    relay: Relay,
+    relays: Vec<Relay>,
     read: impl Fn() -> Option<Snapshot>,
     report: impl Fn(Event<'_>),
     changed: mpsc::Receiver<()>,
@@ -190,20 +206,41 @@ fn run(
             .create(feed, History::FromNow, Content::default(), MAX_LIFETIME)
             .await?;
         let serve = async {
-            let (connection, info) = client::reach_share(&relay.endpoint, Some(relay.pin)).await?;
-            if info.listen_token {
-                return Err(client::Error::ListenTokenRequired.into());
-            }
+            let (endpoint, connection) = connect(relays).await?;
             let session = Session {
                 owner: &owner,
                 id,
-                endpoint: &relay.endpoint,
+                endpoint: &endpoint,
                 connection,
             };
             session.serve(source, changed, read, report).await
         };
         until_stopped(&owner, id, stopped, serve).await
     })
+}
+
+// Probe both regions only on an explicit start. Only the winning relay
+// gets a listener. An explicit private relay is the sole candidate.
+async fn connect(relays: Vec<Relay>) -> Result<(Endpoint, quinn::Connection), Error> {
+    let mut attempts = tokio::task::JoinSet::new();
+    for relay in relays {
+        attempts.spawn(async move {
+            let (connection, info) = client::reach_share(&relay.endpoint, Some(relay.pin)).await?;
+            if info.listen_token {
+                return Err(client::Error::ListenTokenRequired);
+            }
+            Ok((relay.endpoint, connection))
+        });
+    }
+    let mut last = Error::Unavailable;
+    while let Some(result) = attempts.join_next().await {
+        match result {
+            Ok(Ok(connected)) => return Ok(connected),
+            Ok(Err(error)) => last = Error::Relay(error),
+            Err(_) => continue,
+        }
+    }
+    Err(last)
 }
 
 async fn until_stopped(

@@ -50,6 +50,10 @@ impl Chats {
         if self.scheduler.is_some() {
             published["scheduler"] = state.scheduler.badge.clone();
         }
+        if self.copy_link.is_some() {
+            published["live_links"] = json!(true);
+            published["sharing"] = state.sharing.status();
+        }
         if !helpers.is_empty() {
             published["helpers"] = json!(helpers);
         }

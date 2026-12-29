@@ -1,8 +1,8 @@
 # Sharing a Simple chat
 
 Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
-of step 0. Step 2 has a read-only chat backend. The controls and shared
-window are still planned. See `design/simple-sharing/mockups.luau` for the
+of step 0. Step 2 has read-only chat links and controls. The shared
+window is still planned. See `design/simple-sharing/mockups.luau` for the
 agreed design.
 
 You share a Simple chat with people, live: they read the conversation, use the
@@ -287,23 +287,30 @@ text only. The host omits prior entries, app context, file attachments,
 tools and reasoning. The link lasts up to 12 hours and ends on stop, chat
 disconnect, session replacement or app exit.
 
-To enable it, set `share_relay` under `[settings]` in
-`apps/simple/providers/chat/provider.toml`. Use a trusted HTTPS relay with
-the browser viewer enabled and no listen token. Supply its QUIC certificate
-pin in unpadded base64url. There is no default relay yet.
+In Simple, open Share beside a local chat's name and choose **Create Link**.
+Once the bar says **Live**, choose **Copy Link**. Anyone with that link can
+read new messages. The desktop clears the clipboard after a minute if the
+link is still there. **Stop Sharing** disconnects readers. **Cancel** stops
+a connection in progress.
+
+Only an explicit start contacts the relays. Simple tries Sheprd's San
+Francisco and Amsterdam relays concurrently with their built-in QUIC
+certificate pins. The first successful connection hosts the link. To use
+only a private HTTPS relay, set the following under `[settings]` in
+`apps/simple/providers/chat/provider.toml`. The relay must serve the browser
+viewer without requiring a listen token. Use its unpadded base64url pin.
 
 ```toml
 share_relay = { address = "https://relay.example.org", pin = "<QUIC certificate pin>" }
 ```
 
-Only the shell can send `{ live_link = chat, id = request }` to
-`provider:chat`. Use a fresh request ID for each start. The originating
-window gets `link` and `expires_ms` on success, then `ended = true` when
-the worker exits. Match `reply` to the original request and check `ok` on
-each response. Keep this bearer link out of logs and shared state. Send
-`{ stop_sharing = chat }` to cancel setup or revoke access. Run
-`cargo test --locked -p moonframe-share --lib` for a local relay and guest
-test without a public relay.
+The guarded shell's share panel sends `live_link`, `copy_live_link` and
+`stop_sharing` to `provider:chat`, each with the chat ID. The native provider
+keeps the invitation in memory. Only the active chat ID and link expiry
+are published in `app.chat.sharing`. The expiry is absent while connecting.
+Run `cargo test --locked -p moonframe-share --lib` for the local relay and
+guest test and `cargo test --locked -p moonframe-core --lib simple_copies`
+for the panel.
 
 **Still to build**
 
@@ -320,11 +327,8 @@ test without a public relay.
   limited per guest. Only tiles of the map's own source can be asked for, by
   zoom and position, never by address. The page's policy stays closed to
   outside servers.
-- The relays are Sheprd's public ones, compiled in with their pins, or ones
-  added in Simple's settings with their listen token, kept in the keychain.
-- "Live" in the title bar opens the people list, with Stop Sharing.
-- The link ends after at most 12 hours, on Stop, or when Simple quits, which
-  asks first.
+- Add private relays in Settings and keep listen tokens in the keychain.
+- Show who is connected in the Live panel and ask before quitting while live.
 
 Done when a browser follows a chat and its map, and stopping cuts it off at once.
 

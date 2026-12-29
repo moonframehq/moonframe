@@ -440,6 +440,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    copy_link: Option<fn(String)>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
@@ -809,7 +810,9 @@ impl Chats {
                 return None;
             },
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
-            "live_link" | "stop_sharing" => share::handle(&self.state, host, from, action, message),
+            "live_link" | "copy_live_link" | "stop_sharing" => {
+                self.share(host, from, action, message)
+            },
             "export" => export::start(
                 &self.state,
                 host,

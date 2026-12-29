@@ -9556,6 +9556,7 @@ dependencies = [
  "moonframe-share",
  "rusqlite",
  "rustix 1.1.6",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",

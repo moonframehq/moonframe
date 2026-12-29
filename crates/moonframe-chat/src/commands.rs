@@ -44,6 +44,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "close",
     "export",
     "live_link",
+    "copy_live_link",
     "stop_sharing",
     "send_copy",
     "read_copy",
