@@ -399,6 +399,29 @@ impl Archive {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Distinct accounts owning any linked auto-archive rule for `sender_key`
+    /// (both per-account `subscription_rules` and legacy `subscription_state.rule_id`),
+    /// even if that account no longer has live non-Junk/non-Trash messages.
+    pub fn subscription_rule_accounts(&self, sender_key: &str) -> Result<Vec<String>> {
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT account FROM subscription_rules WHERE sender_key=?1 \
+             UNION \
+             SELECT b.account FROM subscription_rules sr \
+               JOIN keyword_rules kr ON kr.id=sr.rule_id \
+               JOIN mailboxes b ON b.id=kr.mailbox_id \
+              WHERE sr.sender_key=?1 \
+             UNION \
+             SELECT b.account FROM subscription_state s \
+               JOIN keyword_rules kr ON kr.id=s.rule_id \
+               JOIN mailboxes b ON b.id=kr.mailbox_id \
+              WHERE s.sender_key=?1 AND s.rule_id IS NOT NULL \
+             ORDER BY 1",
+        )?;
+        Ok(stmt
+            .query_map([sender_key], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Disable every auto-archive `KeywordRule` linked to `sender_key` (both
     /// per-account `subscription_rules` and legacy `subscription_state.rule_id`)
     /// and clear `subscription_state` in one atomic transaction.

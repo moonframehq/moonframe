@@ -5,7 +5,7 @@
 //! unsubscribe requests. One-click unsubscribe stays strictly user-confirmed in
 //! the Moonmail UI with `moonmail_network::WriteAccess`.
 
-use super::*;
+use {super::*, std::collections::BTreeSet};
 
 const TRANSFER_BATCH: usize = 100;
 const MAX_ARCHIVE_PER_SENDER: usize = 500;
@@ -38,12 +38,18 @@ pub(super) fn decide_subscription(call: Call<'_>) -> Result<WriteOutcome> {
     }
 
     let accounts = archive.subscription_accounts(&sender_key)?;
+    let rule_accounts = archive.subscription_rule_accounts(&sender_key)?;
+    let affected_accounts: BTreeSet<String> = accounts
+        .iter()
+        .chain(rule_accounts.iter())
+        .cloned()
+        .collect();
     match decision {
         Decision::Approve | Decision::Restore => {
-            if accounts.is_empty() {
+            if affected_accounts.is_empty() {
                 access.require_all_known(root, &archive, Capability::Rules)?;
             } else {
-                for account in &accounts {
+                for account in &affected_accounts {
                     access.require(account, Capability::Rules)?;
                 }
             }
@@ -70,8 +76,8 @@ pub(super) fn decide_subscription(call: Call<'_>) -> Result<WriteOutcome> {
                 ),
                 Decision::AutoArchive => unreachable!(),
             };
-            let account = if accounts.len() == 1 {
-                accounts[0].clone()
+            let account = if affected_accounts.len() == 1 {
+                affected_accounts.iter().next().cloned().unwrap_or_default()
             } else {
                 String::new()
             };
@@ -91,11 +97,13 @@ pub(super) fn decide_subscription(call: Call<'_>) -> Result<WriteOutcome> {
             if accounts.is_empty() {
                 bail!("No subscription found for `{sender_key}`");
             }
-            // Verify per-account Rules (and Move when archiving existing mail)
-            // BEFORE creating any rule, updating subscription_state, or moving mail.
-            for account in &accounts {
+            // Verify per-account Rules across both live-mail and existing linked-rule
+            // accounts (plus Move when archiving existing mail) BEFORE mutating anything.
+            for account in &affected_accounts {
                 access.require(account, Capability::Rules)?;
-                if archive_existing {
+            }
+            if archive_existing {
+                for account in &accounts {
                     access.require(account, Capability::Move)?;
                 }
             }
@@ -735,6 +743,150 @@ mod tests {
             Archive::open(dir.path())?
                 .subscription_rule_ids(shared.1)?
                 .is_empty()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn subscription_decide_blocks_disabling_linked_rules_in_ungranted_account_after_trash()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let blobs = FileBlobs::new(dir.path());
+        let mut archive = Archive::open(dir.path())?;
+        let (work, personal) = ("work@example.org", "personal@example.org");
+        let (in_w, arch_w) = (
+            archive.mailbox(work, "INBOX")?,
+            archive.mailbox(work, "Archive")?,
+        );
+        let (in_p, arch_p, trash_p) = (
+            archive.mailbox(personal, "INBOX")?,
+            archive.mailbox(personal, "Archive")?,
+            archive.mailbox(personal, "Trash")?,
+        );
+        for (mb, role) in [
+            (in_w, MailboxRole::Inbox),
+            (arch_w, MailboxRole::Archive),
+            (in_p, MailboxRole::Inbox),
+            (arch_p, MailboxRole::Archive),
+            (trash_p, MailboxRole::Trash),
+        ] {
+            archive.mailbox_server_role(mb, Some(role))?;
+        }
+        let shared = ("Shared", "shared@news.example");
+        let hdr = "List-Unsubscribe: <https://news.example/u>\r\n";
+        seed(
+            &mut archive,
+            &blobs,
+            work,
+            in_w,
+            "w1",
+            false,
+            100,
+            shared,
+            hdr,
+        )?;
+        seed(
+            &mut archive,
+            &blobs,
+            personal,
+            in_p,
+            "p1",
+            false,
+            200,
+            shared,
+            hdr,
+        )?;
+        let (agent, key) =
+            archive.create_agent("Work Rules Only", AgentPreset::ReadOnly, &[work.into()])?;
+        archive.set_agent_account_capability(&agent.id, work, Capability::Rules, true)?;
+        drop(archive);
+
+        // Auto-archive creates linked rules in BOTH accounts via local CLI.
+        tools::call(
+            dir.path(),
+            "cli",
+            "subscription_decide",
+            json!({"sender_key": shared.1, "decision": "auto_archive"})
+                .as_object()
+                .context("args")?,
+        )?;
+
+        // Move personal's copy into Trash so `subscription_accounts` only sees `work`.
+        let mut archive = Archive::open(dir.path())?;
+        let personal_ids = archive.subscription_message_ids(shared.1, true, 10)?;
+        let personal_msg = personal_ids
+            .into_iter()
+            .find(|id| archive.message_account(*id).ok().as_deref() == Some(personal))
+            .context("personal message")?;
+        archive.queue_moves(
+            &[personal_msg],
+            Some(in_p),
+            moonmail_store::MoveTarget::Folder(trash_p),
+        )?;
+        assert_eq!(archive.subscription_accounts(shared.1)?, vec![work]);
+        assert_eq!(
+            archive.subscription_rule_accounts(shared.1)?,
+            vec![personal.to_owned(), work.to_owned()]
+        );
+        drop(archive);
+
+        // Work-only agent cannot restore or approve while personal owns a linked rule.
+        for decision in ["restore", "approve"] {
+            assert!(
+                call_as(
+                    dir.path(),
+                    &key,
+                    "subscription_decide",
+                    json!({"sender_key": shared.1, "decision": decision}),
+                )
+                .is_err(),
+                "expected `{decision}` to be refused for ungranted linked rule account"
+            );
+        }
+        let rules = Archive::open(dir.path())?.keyword_rules()?;
+        assert_eq!(rules.len(), 2);
+        assert!(
+            rules.iter().all(|r| r.enabled),
+            "personal's auto-archive rule must remain enabled"
+        );
+
+        // Also test legacy `subscription_state.rule_id` with no `subscription_rules` row.
+        let personal_rule_id = rules
+            .iter()
+            .find(|r| r.mailbox == in_p)
+            .context("personal rule")?
+            .id;
+        let conn = rusqlite::Connection::open(dir.path().join("archive.sqlite3"))?;
+        conn.execute(
+            "DELETE FROM subscription_rules WHERE sender_key = ?1",
+            [shared.1],
+        )?;
+        conn.execute(
+            "UPDATE subscription_state SET rule_id = ?1 WHERE sender_key = ?2",
+            rusqlite::params![personal_rule_id, shared.1],
+        )?;
+        drop(conn);
+
+        for decision in ["restore", "approve"] {
+            assert!(
+                call_as(
+                    dir.path(),
+                    &key,
+                    "subscription_decide",
+                    json!({"sender_key": shared.1, "decision": decision}),
+                )
+                .is_err(),
+                "expected `{decision}` to be refused for legacy subscription_state.rule_id"
+            );
+        }
+        let legacy_rule = Archive::open(dir.path())?
+            .keyword_rules()?
+            .into_iter()
+            .find(|r| r.id == personal_rule_id)
+            .context("legacy personal rule")?;
+        assert!(
+            legacy_rule.enabled,
+            "legacy linked rule in ungranted account must remain enabled"
         );
         Ok(())
     }
