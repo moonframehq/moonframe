@@ -47,15 +47,16 @@ impl Pointer {
     /// or up; `here` when it came to this app rather than another.
     fn hear(&self, event: &NSEvent, here: bool) {
         let kind = event.r#type();
+        let own = here && event.windowNumber() == self.native.windowNumber();
         if matches!(
             kind,
             NSEventType::LeftMouseDown | NSEventType::RightMouseDown
         ) {
-            let own = here && event.windowNumber() == self.native.windowNumber();
             self.held.set(own);
             self.beside.set(None);
         }
-        if !here {
+        // GPUI tells of those this window gets itself.
+        if !own {
             self.hear_click(kind);
         }
         let released = match kind {
@@ -66,8 +67,8 @@ impl Pointer {
         self.look_past(released);
     }
 
-    /// Tells what waits for a click outside it of one another app got where
-    /// this window is empty.
+    /// Tells what waits for a click outside it of one that another window,
+    /// this app's or another's, got where this one is empty.
     fn hear_click(&self, kind: NSEventType) {
         if kind == NSEventType::LeftMouseDown {
             self.beside.set(self.at().filter(|at| !self.drew(*at)));
