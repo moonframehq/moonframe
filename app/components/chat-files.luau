@@ -2,7 +2,7 @@
 -- context chip from the app beside the chat, and what a new chat starts from.
 
 type Chip = { icon: string?, label: string, msg: any }
-type Pin = { id: string?, icon: string?, label: string, text: string, by: string?, msg: any }
+type Pin = { id: string?, icon: string?, label: string, text: string?, by: string?, msg: any }
 
 type Props = { files: { string }, start: Chip?, pin: Pin?, pin_open: boolean? }
 
@@ -10,7 +10,8 @@ local function pin_chip(pin: Pin, open: boolean): any
 	local dismiss_to = if pin.msg ~= nil then "parent" else nil
 	local dismiss_msg = if pin.msg ~= nil then pin.msg else { unpin = pin.id or pin.label }
 	local icon_name = (pin.icon or "layers") :: any
-	local inspect_tip = if pin.by and pin.by ~= "" then `{pin.by} · Click to inspect` else "Click to inspect context"
+	local body = pin.text or pin.label
+	local inspect_tip = if pin.by and pin.by ~= "" then `{pin.by} · Sent with your next message` else "Sent with your next message"
 	local pill = ui.row {
 		class = "agent-chat-pin",
 		max_width = 320,
@@ -50,7 +51,7 @@ local function pin_chip(pin: Pin, open: boolean): any
 			ui.column {
 				max_height = 220,
 				scroll = true,
-				ui.text { pin.text, size = "small", wrap = true },
+				ui.text { body, size = "small", wrap = true },
 			},
 			ui.text { "Sent with your next message.", size = "small", tone = "muted" },
 		},
@@ -67,11 +68,12 @@ return component {
 	props = {
 		["files"] = "their paths; the × of the one at `index` sends `{ unfile = index }`",
 		["start"] = "one more chip before them, { icon?, label, msg }; its × sends `msg` to the parent of the module that draws it",
-		["pin"] = "live surface context chip, { id?, icon?, label, text, by?, msg? }; clicking opens an inspect popover, × removes it",
+		["pin"] = "live surface context chip, { id?, icon?, label, text?, by?, msg? }; extra `text` beyond `label` shows visibly under the chips so nothing reaches the agent unread",
 		["pin_open"] = "true while the pinned context popover is open",
 	},
 	styles = {
 		[".agent-chat-pin"] = { background = "accent/10", border = true, border_color = "accent/25", radius = 6, padding = { 2, 4, 2, 8 } },
+		[".agent-chat-pin-detail"] = { background = "secondary", border = true, border_color = "border", radius = 8, padding = { 6, 10 } },
 		[".chat-pin-popover"] = { padding = 12 },
 	},
 	example = {
@@ -89,8 +91,9 @@ return component {
 			local icon = start.icon and ui.icon { name = start.icon :: any, size = "small", tone = "accent" }
 			table.insert(chips, chip(icon, start.label, ui.button { icon = "close", small = true, variant = "ghost", msg = start.msg, to = "parent" }))
 		end
-		if props.pin then
-			table.insert(chips, pin_chip(props.pin, props.pin_open == true))
+		local pin = props.pin
+		if pin then
+			table.insert(chips, pin_chip(pin, props.pin_open == true))
 		end
 		for index, path in props.files do
 			local name = string.match(path, "[^/\\]+$") or path
@@ -100,6 +103,18 @@ return component {
 			end
 			table.insert(chips, chip(ui.icon { name = "paperclip", size = "small" }, name, ui.button { icon = "close", small = true, variant = "ghost", msg = { unfile = index } }))
 		end
-		return ui.row { gap = "small", wrap = true, table.unpack(chips) }
+		local extra: string? = if pin and pin.text and pin.text ~= "" and pin.text ~= pin.label then pin.text else nil
+		if not extra then
+			return ui.row { gap = "small", wrap = true, table.unpack(chips) }
+		end
+		-- Show extra pinned text visibly over the box so nothing rides along unread.
+		return ui.column {
+			gap = "small",
+			ui.row { gap = "small", wrap = true, table.unpack(chips) },
+			ui.column {
+				class = "agent-chat-pin-detail",
+				ui.text { extra, size = "small", tone = "muted", wrap = true },
+			},
+		}
 	end,
 }

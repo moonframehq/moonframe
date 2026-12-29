@@ -10,7 +10,10 @@ export type Session = { window: number, chat: string, title: string? }
 export type Bucket = { active: string?, list: { Session }, seat: number }
 
 -- Limits on text an app may hand the box, pin over it, or give a persona.
+-- Pinned text and persona briefs stay within the same 500-char / 8-line limit
+-- as `app:suggest` so every word renders visibly on screen before the user sends.
 local MAX_TEXT, MAX_LINES, MAX_TITLE = 2000, 40, 60
+local MAX_PIN_TEXT, MAX_PIN_LINES = 500, 8
 local MAX_LABEL, MAX_ID, MAX_ICON = 80, 64, 32
 local MAX_AGENTS, MAX_NAME, MAX_ABOUT, MAX_STARTERS, MAX_PROMPT = 12, 40, 140, 6, 500
 local MAX_SESSIONS = 30
@@ -67,15 +70,17 @@ end
 -- Validates an app's pinned context chip, returning it or what is wrong.
 local function valid_pin(pin: any, app_title: string): (Pin?, string?)
 	if type(pin) ~= "table" then
-		return nil, "is not { id?, icon?, label, text }"
+		return nil, "is not { id?, icon?, label, text? }"
 	end
 	local problem = unfit(pin.label, MAX_LABEL, 1)
 	if problem then
 		return nil, `label {problem}`
 	end
-	problem = unfit(pin.text, MAX_TEXT, MAX_LINES)
-	if problem then
-		return nil, `text {problem}`
+	if pin.text ~= nil then
+		problem = unfit(pin.text, MAX_PIN_TEXT, MAX_PIN_LINES)
+		if problem then
+			return nil, `text {problem}`
+		end
 	end
 	if pin.id ~= nil then
 		problem = unfit(pin.id, MAX_ID, 1)
@@ -86,7 +91,7 @@ local function valid_pin(pin: any, app_title: string): (Pin?, string?)
 	if pin.icon ~= nil and not valid_icon(pin.icon) then
 		return nil, "icon is not an icon name"
 	end
-	return { id = pin.id or pin.label, icon = pin.icon, label = pin.label, text = pin.text, by = app_title }, nil
+	return { id = pin.id or pin.label, icon = pin.icon, label = pin.label, text = pin.text or pin.label, by = app_title }, nil
 end
 
 -- Validates the starter prompts of a persona, leaving invalid ones out.
@@ -132,7 +137,7 @@ local function valid_agents(raw: any): { Persona }
 		if item.about ~= nil and unfit(item.about, MAX_ABOUT, 1) then
 			continue
 		end
-		if item.brief ~= nil and unfit(item.brief, MAX_TEXT, MAX_LINES) then
+		if item.brief ~= nil and unfit(item.brief, MAX_PIN_TEXT, MAX_PIN_LINES) then
 			continue
 		end
 		seen[item.id] = true

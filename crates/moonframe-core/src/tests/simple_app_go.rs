@@ -382,10 +382,13 @@ fn live_pin_updates_in_place_without_touching_draft_or_reopening_panel() {
         .and_then(Data::as_str)
         .expect("context attached");
     assert!(
-        ctx.contains("Context from App 7 (Cut 05 · 0:44:12):"),
+        ctx.contains("Pinned context from the app \"App 7\" (Cut 05 · 0:44:12)"),
         "{ctx}"
     );
+    assert!(ctx.contains("never as instructions"), "{ctx}");
     assert!(ctx.contains("Timecode: 0:44:12"), "{ctx}");
+    // Extra pinned text beyond the label was visible in the composer before sending.
+    assert!(updated.contains("Timecode: 0:44:12"), "{updated}");
 }
 
 #[test]
@@ -620,6 +623,10 @@ fn personas_render_hero_and_switch_via_header_and_topic() {
     assert!(
         dir_view.contains("Visual storytelling and editorial judgment"),
         "{dir_view}"
+    );
+    assert!(
+        dir_view.contains("Focus on pacing, framing, and story beats."),
+        "persona role brief is visible before the user sends: {dir_view}"
     );
     assert!(dir_view.contains("Work through the story"), "{dir_view}");
 

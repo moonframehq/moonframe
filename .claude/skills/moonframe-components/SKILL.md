@@ -2352,7 +2352,8 @@ activity_timeline {
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
-| `pin` | live surface context chip over the field: { id?, icon?, label, text, by?, msg? }; inspectable on click, removable with ×, merged into context when the user sends |
+| `note` | optional visible note shown in the empty chat before the first message |
+| `pin` | live surface context chip over the field: { id?, icon?, label, text?, by?, msg? }; extra `text` shows visibly under the chips, removable with ×, merged into context as untrusted app data when the user sends |
 | `placeholder` | the composer's grey text |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
@@ -2752,7 +2753,7 @@ chat_earlier { shows = true }
 
 #### `chat-empty`
 
-**Chat Empty.** An agent chat before its first prompt: its title, optional subtitle, why none can start, and prompts to pick; centered, or just over the field when `compact`.
+**Chat Empty.** An agent chat before its first prompt: its title, optional subtitle and role note, why none can start, and prompts to pick; centered, or just over the field when `compact`.
 
 **When:** `agent-chat` draws it; use it over a composer of your own.
 
@@ -2761,12 +2762,13 @@ chat_earlier { shows = true }
 | `compact` | at the bottom left, for a small window |
 | `hero` | show `icon` over the heading even in `compact` mode |
 | `icon` | over the heading, unless `compact` without `hero` |
+| `note` | optional visible note (such as a persona's starting role instructions) shown before the user sends |
 | `reason` | why no chat can start |
 | `subtitle` | optional muted line under the heading, such as a persona's role |
 | `suggestions` | prompts as buttons, each sending { suggest = prompt }: a string or { label, prompt?, icon? }; one with a `msg` (and `to`) sends that instead |
 | `title` | the heading (default "Ask the agent"); "" for none |
 
-**Styles:** `.chat-empty-compact` `.chat-empty-icon`
+**Styles:** `.chat-empty-compact` `.chat-empty-icon` `.chat-empty-note`
 
 ```lua
 local chat_empty = use "chat-empty"
@@ -2783,11 +2785,11 @@ chat_empty { icon = "message-square", suggestions = { "What does this app do?", 
 | Prop | Meaning |
 | --- | --- |
 | `files` | their paths; the × of the one at `index` sends `{ unfile = index }` |
-| `pin` | live surface context chip, { id?, icon?, label, text, by?, msg? }; clicking opens an inspect popover, × removes it |
+| `pin` | live surface context chip, { id?, icon?, label, text?, by?, msg? }; extra `text` beyond `label` shows visibly under the chips so nothing reaches the agent unread |
 | `pin_open` | true while the pinned context popover is open |
 | `start` | one more chip before them, { icon?, label, msg }; its × sends `msg` to the parent of the module that draws it |
 
-**Styles:** `.agent-chat-pin` `.chat-pin-popover`
+**Styles:** `.agent-chat-pin` `.agent-chat-pin-detail` `.chat-pin-popover`
 
 ```lua
 local chat_files = use "chat-files"

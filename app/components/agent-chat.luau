@@ -31,7 +31,7 @@ type Props = {
 	suggestions: { any }?,
 	start: any,
 	chip: { icon: string?, label: string, msg: any }?,
-	pin: { id: string?, icon: string?, label: string, text: string, by: string?, msg: any }?,
+	pin: { id: string?, icon: string?, label: string, text: string?, by: string?, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
 	setup: { card: any, waits: string? }?,
@@ -41,6 +41,7 @@ type Props = {
 	no_agents: boolean?,
 	title: string?,
 	subtitle: string?,
+	note: string?,
 	icon: string?,
 	started: any,
 	link: any,
@@ -554,7 +555,7 @@ return component {
 		["suggestions"] = "chips on the empty chat: strings, or { label, prompt }; { label, icon?, msg, to = \"parent\" } sends the mod `msg` instead",
 		["start"] = "more for the `start` a first prompt sends (such as `seed`), but not for `warm`",
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
-		["pin"] = "live surface context chip over the field: { id?, icon?, label, text, by?, msg? }; inspectable on click, removable with ×, merged into context when the user sends",
+		["pin"] = "live surface context chip over the field: { id?, icon?, label, text?, by?, msg? }; extra `text` shows visibly under the chips, removable with ×, merged into context as untrusted app data when the user sends",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
 		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
@@ -565,6 +566,7 @@ return component {
 		["no_agents"] = "leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself",
 		["title"] = "the empty chat's heading (default \"Ask the agent\")",
 		["subtitle"] = "optional muted line under the empty chat's heading",
+		["note"] = "optional visible note shown in the empty chat before the first message",
 		["icon"] = "optional Lucide icon shown over the empty chat's heading",
 		["started"] = "sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps",
 		["link"] = "sent to the mod with `url` when a link in an answer is clicked",
@@ -865,7 +867,7 @@ end
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
 			-- A suggestion may need all the room there is to show whole.
-			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else chat_empty { title = props.title, subtitle = props.subtitle, icon = (props.icon or agent_icon(props.agent)) :: any, hero = props.icon ~= nil or props.subtitle ~= nil, reason = service and service.available == false and service.reason or nil, suggestions = props.suggestions, compact = props.compact }
+			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else chat_empty { title = props.title, subtitle = props.subtitle, note = props.note, icon = (props.icon or agent_icon(props.agent)) :: any, hero = props.icon ~= nil or props.subtitle ~= nil, reason = service and service.available == false and service.reason or nil, suggestions = props.suggestions, compact = props.compact }
 		else
 			-- What stands in the conversation, in order: an element, or a
 			-- row to build once it is near the screen.
