@@ -283,6 +283,31 @@ fn a_server_ready_while_others_are_asked_is_asked_too() {
     });
 }
 
+/// Without another look at the page.
+#[test]
+#[cfg_attr(windows, ignore = "would write to the user's Credential Manager")]
+fn the_tools_are_counted_once_a_key_is_typed_or_the_server_turned_on() {
+    let mut harness = Harness::new();
+    let url = format!("{}/mcp", serve());
+    let add = json!({ "name": "typed", "url": url, "auth": "bearer" });
+    harness.send("shell", json!({ "add": add }));
+    let view = harness.send("shell", json!({ "disable": "typed" }));
+    assert_eq!(server(&view, "typed")["tools"], Value::Null);
+    harness.send("shell", json!({ "account": "typed", "token": "granted" }));
+    harness.send("shell", json!({ "enable": "typed" }));
+    until(&mut harness, "counted once on", |view| {
+        server(view, "typed")["tools"] == 1
+    });
+
+    let url = format!("{}/mcp", serve());
+    let add = json!({ "name": "other", "url": url, "auth": "bearer" });
+    harness.send("shell", json!({ "add": add }));
+    harness.send("shell", json!({ "account": "other", "token": "granted" }));
+    until(&mut harness, "counted once typed", |view| {
+        server(view, "other")["tools"] == 1
+    });
+}
+
 #[test]
 fn why_a_sign_in_did_not_work_is_said() {
     let mut harness = Harness::new();
@@ -302,7 +327,7 @@ fn why_a_sign_in_did_not_work_is_said() {
 fn a_typed_key_is_kept_and_never_published() {
     let mut harness = Harness::new();
     for (name, auth) in [("token", "bearer"), ("key", "header")] {
-        let add = json!({ "name": name, "url": "https://mcp.example.com", "auth": auth, "header": "X-Key" });
+        let add = json!({ "name": name, "url": "http://127.0.0.1:9/mcp", "auth": auth, "header": "X-Key" });
         harness.send("shell", json!({ "add": add }));
         let view = harness.send("shell", json!({ "account": name, "token": " " }));
         assert_eq!(harness.answer()["ok"], false);

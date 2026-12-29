@@ -83,6 +83,10 @@ const ACTIONS: &[&str] = &[
     // keep-sorted end
 ];
 
+/// Those after which a server may be ready to say what tools it has. A browser
+/// sign-in (`sign_in` alone) asks at its own end.
+const READY_AFTER: &[&str] = &["add", "enable", "fields", "import", "sign_in", "token"];
+
 struct Provider {
     config: Config,
     managers: Mods,
@@ -287,6 +291,10 @@ impl Native for Provider {
                 self.refresh();
                 shared().changed();
                 moonframe_providers::mcp::changed();
+            }
+            // One that is ready now, by its key or as it needs none.
+            if result.is_ok() && READY_AFTER.contains(&action) {
+                self.servers(host).count_tools();
             }
             result
         } else {

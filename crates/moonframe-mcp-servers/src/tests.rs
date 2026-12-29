@@ -450,7 +450,7 @@ fn a_url_by_hand_says_how_it_signs_in() {
     assert_eq!(server(&view, "example")["auth"], "header");
     let view = harness.send(
         "shell",
-        json!({ "add": { "name": "open", "url": url, "auth": "none" } }),
+        json!({ "add": { "name": "open", "url": "http://127.0.0.1:9/mcp", "auth": "none" } }),
     );
     assert_eq!(server(&view, "open")["state"], "ready");
 }

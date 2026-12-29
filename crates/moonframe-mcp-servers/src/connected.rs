@@ -89,6 +89,9 @@ impl Service for Servers {
             _ => Err("a server can't do that".to_owned()),
         };
         self.told()();
+        if done.is_ok() && matches!(act, Act::Turn(true)) {
+            self.count_tools();
+        }
         done
     }
 
