@@ -4515,7 +4515,8 @@ export type AcpRun = {
 	plan: { { content: string, status: string } },
 	-- A permission question waiting on the user; answer with
 	-- `{ answer = id, option = option.id }` (or `option = false`).
-	question: { title: string, options: { { id: string, name: string, kind: string } } }?,
+	-- `input` is what the tool will be given, as JSON, when the agent says.
+	question: { title: string, input: string?, options: { { id: string, name: string, kind: string } } }?,
 	-- It left the app's folders different; undo it with `{ undo = id }`.
 	changed: boolean,
 	-- The app was taken back to before it: by the user, or because the
@@ -4788,8 +4789,9 @@ export type App = {
 	crash: CrashReport?,
 	-- How each system-wide shortcut mods claimed (`app:hotkey`) stands, by
 	-- its keys; nil until a mod first claims one. "taken" when another app
-	-- holds them for itself alone.
-	hotkeys: { [string]: "claimed" | "taken" | "unsupported" }?,
+	-- holds them for itself alone, "unsupported" on a Wayland desktop,
+	-- "asked" for the moment Windows or X11 takes to answer.
+	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
 	mods: { string },
@@ -5140,6 +5142,19 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:show", msg = ... }` shows: where a mod of an installed
+-- package is, `mod` or the sender, by its `region`, with a note that says
+-- `text` (one line, up to 160 characters). Only in the `update` set off by the
+-- topic `app/turned-on`, which a package's mods hear as the user turns it on,
+-- or by the user's own click in the mod, or Enter in its field. The app's
+-- shell hears `{ mod, region, title, text?, turned_on, by }` on `app/show` and
+-- goes there. `reply` comes back as `SuggestMsg`'s.
+export type ShowMsg = {
+	text: string?,
+	mod: string?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`.
@@ -5309,7 +5324,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5926,6 +5941,10 @@ export type Mod<State> = {
 	-- `"package"` lets the mods of its own package (or app folder) message
 	-- it too: for one made of several.
 	guarded: (boolean | "package")?,
+	-- `false` writes nothing of it to the disk: neither its state nor the
+	-- topics it publishes. For what must not outlive the app, or starts
+	-- anew each time. Components it draws with an `id` still save theirs.
+	saved: boolean?,
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers

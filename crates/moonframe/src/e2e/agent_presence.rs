@@ -119,6 +119,40 @@ fn agents_in_one_view_have_pills_that_do_not_cover_each_other(cx: &mut TestAppCo
     assert!(may_act(who[0]).is_ok() && may_act(who[1]).is_ok());
 }
 
+#[cfg(feature = "chat")]
+#[gpui_kit::test]
+fn stopping_a_paused_helper_cancels_only_its_own_pointer(cx: &mut TestAppContext) {
+    let mut window = open(cx, CHORES);
+    let app = window.app.clone();
+    let (tx, rx) = mpsc::channel();
+    for (slot, name) in ["Review", "Tests"].into_iter().enumerate() {
+        let who = format!("helper:{slot}:{name}:native-stop");
+        let chore = if slot == 0 {
+            "chore-1"
+        } else {
+            "chore-2"
+        };
+        window.ticks(&who, chore, &format!("[ ] Chore {}", slot + 1));
+        let tx = tx.clone();
+        window.cx.read_entity(&app, |app, _| {
+            app.presence.on_stop(&who, move || tx.send(name).unwrap());
+        });
+    }
+    let pills = window.cx.read_entity(&app, |app, _| app.presence.pills());
+    let tests = pills[1];
+    window.click_at(point(tests.right() - px(75.), tests.center().y));
+    assert!(window.shows("agent-Resume"));
+    assert!(rx.try_recv().is_err());
+    window.click_at(point(tests.right() - px(20.), tests.center().y));
+    assert_eq!(rx.try_recv().unwrap(), "Tests");
+    assert!(rx.try_recv().is_err());
+    assert!(!window.shows("agent-Allow"));
+    assert!(window.shows("agent-Stop"));
+    window.click("agent-Stop");
+    assert_eq!(rx.try_recv().unwrap(), "Review");
+    assert!(!window.shows("agent-Stop"));
+}
+
 #[gpui_kit::test]
 fn a_row_of_a_list_comes_into_view_too(cx: &mut TestAppContext) {
     let mut window = open(cx, LISTED);

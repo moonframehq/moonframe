@@ -24,6 +24,7 @@ mod gallery;
 mod history;
 mod incremental;
 mod kept;
+mod languages;
 mod limited;
 mod load;
 mod look;
@@ -34,6 +35,7 @@ mod preview;
 mod render;
 mod scope;
 mod sent_state;
+mod show;
 mod slot;
 mod suggest;
 mod text;
@@ -198,7 +200,8 @@ pub struct Workspace {
     /// When each key of `app` last changed, for views to tell whether
     /// what they read is still current.
     versions: Versions,
-    /// The same, for modules that may not read the user's chats.
+    unsaved_topics: BTreeSet<String>, // cleared on disk: see `Module::is_saved`
+    /// As `app`, for modules that may not read the user's chats.
     limited: limited::Limited,
     /// Counts stylesheet loads: every view draws again after one.
     style_generation: u64,
@@ -353,8 +356,8 @@ pub struct Slot {
     module: Option<Module>,
     /// The file it was last loaded from.
     source: Option<PathBuf>,
-    /// Whether `source` may read the user's chats, once asked.
-    limited: std::cell::OnceCell<bool>,
+    /// What `source` may not read, once asked.
+    limited: std::cell::OnceCell<limited::Withheld>,
     view: Option<Node>,
     /// The mod's own `styles`, which apply only to what it draws, over
     /// `scoped`.
@@ -505,12 +508,13 @@ impl Workspace {
             appearance: (Appearance::System, BTreeMap::new()),
             topics: persist
                 .as_ref()
-                .map(|persist| persist.topics())
+                .map(|persist| crate::persist::saved_topics(&**persist))
                 .unwrap_or_default(),
             persist,
             returned: sent_state::Returned::default(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
+            unsaved_topics: BTreeSet::new(),
             limited: limited::Limited::default(),
             style_generation: 0,
             views_run: 0,
@@ -933,26 +937,6 @@ impl Workspace {
 
     pub fn style_error(&self) -> Option<&Error> {
         self.style_error.as_ref()
-    }
-
-    /// The language the app's words are shown in, as a BCP 47 tag.
-    pub fn locale(&self) -> String {
-        self.words.locale()
-    }
-
-    /// Shows the app in the first of `tags` (BCP 47, most preferred first)
-    /// it has words in, reloading when that changes the list. Tags that do
-    /// not parse are skipped; none left means the system's languages.
-    pub fn set_languages(&mut self, tags: &[&str]) {
-        let mut languages: Vec<unic_langid::LanguageIdentifier> =
-            tags.iter().filter_map(|tag| tag.parse().ok()).collect();
-        if languages.is_empty() {
-            languages = crate::words::requested();
-        }
-        if languages != self.languages {
-            self.languages = languages;
-            self.reload();
-        }
     }
 
     /// The shell, each mod and each mounted copy of a mod (a tab's

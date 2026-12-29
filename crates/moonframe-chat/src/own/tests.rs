@@ -291,7 +291,7 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
             .extend(more.as_object().unwrap().clone());
         rig.answers_with(tool, json!({}))
     };
-    for name in ["look", "act", "appear", "run"] {
+    for name in ["look", "act", "appear", "helpers", "run"] {
         assert!(
             tool(&format!("mcp__moonframe-app__{name}"), json!({})),
             "{name}"
@@ -314,6 +314,7 @@ fn an_agent_manages_the_app_with_the_apps_own_tools_only() {
         let name = format!("mcp__moonframe-memories__{name}");
         assert!(tool(&name, json!({})), "{name}");
     }
+    assert!(tool("mcp__moonframe-ssh__ssh_key", json!({})));
     for name in [
         "mcp__moonframe-boards__progress_answer",
         "mcp__moonframe-accounts__answer",

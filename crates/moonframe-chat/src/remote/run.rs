@@ -39,12 +39,14 @@ fn script(place: &Place, command: &str, limit: u64) -> String {
     // `timeout` is not on every computer, so a watchdog of its own. It runs
     // in a process group of its own, so that all it starts ends with it:
     // `setsid` where there is one, else the shell's job control. What it
-    // prints goes through `tail`, which keeps the end of it and no more.
+    // prints goes through `tail`, which keeps the end of it and no more, and
+    // `cat` before it: the `tail` of uutils (Ubuntu's) opens a named pipe
+    // again, and waits for good once the command has ended.
     format!(
         "{lines}cd \"$dir\" || exit 1
 tmp=$(mktemp -d) || exit 1
 mkfifo \"$tmp/pipe\" || exit 1
-tail -c {MAX_OUTPUT} <\"$tmp/pipe\" >\"$tmp/out\" &
+cat <\"$tmp/pipe\" | tail -c {MAX_OUTPUT} >\"$tmp/out\" &
 keep=$!
 own=
 if command -v setsid >/dev/null 2>&1; then own=setsid; else set -m; fi

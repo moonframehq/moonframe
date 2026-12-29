@@ -31,6 +31,7 @@ mod pick_block;
 mod privacy;
 mod selection;
 mod share;
+mod show;
 mod status_item;
 mod suggest;
 mod text;
@@ -68,6 +69,7 @@ pub use {
     privacy::{PrivacyPane, PrivacyRequest},
     selection::{AccessibilityRequest, FrontApp, FrontSelection, MAX_SELECTION, SelectionRequest},
     share::Share,
+    show::Show,
     status_item::{MAX_DROPPED, StatusEntry, StatusIcon, StatusItem, StatusLook},
     suggest::{MAX_SUGGESTED, MAX_SUGGESTED_LINES, Suggestion},
     text::{Selected, TextOf, TextRequest},
@@ -183,6 +185,9 @@ pub enum Request {
     /// `app:start-chat` and `app:keep-chat`: what else an installed package
     /// asks of the chats, which the workspace hands to the shell too.
     Chats(ChatAsk),
+    /// `app:show`: an installed package has the shell show where one of its
+    /// mods is, which the workspace hands to the shell itself.
+    Show(Show),
     /// `app:suggest`: an installed package's words for the user's message
     /// box, which the workspace hands to the shell itself.
     Suggest(Suggestion),
@@ -341,6 +346,7 @@ requests! {
     "brief" => |msg| agents::brief(msg).map(Request::Brief),
     "keep-chat" => |msg| chat_asks::keep(msg).map(Request::Chats),
     "start-chat" => |msg| chat_asks::start(msg).map(Request::Chats),
+    "show" => |msg| show::show(msg).map(Request::Show),
     "suggest" => |msg| suggest::suggest(msg).map(Request::Suggest),
     "text" => |msg| text::text(msg).map(Request::Text),
     "grow" => |msg| grow::grow(msg).map(Request::Grow),

@@ -1,6 +1,8 @@
 //! A miniapp entry's own components and stylesheet: its `use` finds
 //! `<entry>/components/<name>.luau` before the app's, and the `rules` of its
 //! `<entry>/style.luau` apply only to what it draws, under its own `styles`.
+//! A mod of an installed package has a scope too where another package brings a
+//! component of the same name: its `use` finds its own package's.
 
 use {
     super::*,
@@ -15,8 +17,11 @@ use {
 /// How far up an instance's owners a scope is looked for.
 const MAX_OWNERS: usize = 32;
 
-/// What one entry brings beside its mod.
+/// What one entry, or an installed package, brings beside its mod.
 pub(super) struct Scope {
+    /// For a mod of an installed package. Its components are for that mod
+    /// alone: in another one it mounts they would run as that one.
+    package: bool,
     library: Library,
     rules: Rules,
     /// Why its stylesheet did not load; the last good rules stay.
@@ -27,9 +32,24 @@ pub(super) struct Scope {
 
 impl Workspace {
     /// Reads every entry's components and stylesheet again, over the app's
-    /// library and stylesheet, which must be loaded first.
-    pub(super) fn load_scopes(&mut self) {
+    /// library and stylesheet, which must be loaded first; and the components
+    /// of `packaged`, by mod ([`Roots::packaged_components`]).
+    pub(super) fn load_scopes(&mut self, packaged: BTreeMap<String, BTreeMap<String, PathBuf>>) {
         let mut scopes = BTreeMap::new();
+        for (name, files) in packaged {
+            let names: Vec<String> = files.keys().cloned().collect();
+            let library = self.library.with(files).with_features(&self.capabilities);
+            let own = names.iter().filter(|name| library.file(name).is_some());
+            // The app has the styles of the components used everywhere alone.
+            let rules = library.rules_of(own, &self.stylesheet);
+            scopes.insert(name, Scope {
+                package: true,
+                library,
+                rules,
+                style_error: None,
+                style_name: String::new(),
+            });
+        }
         for (name, entry) in self.roots.external_entries() {
             let previous = self.scopes.remove(name);
             let (rules, style_error) = match read_style(&entry.style_file(), &self.stylesheet) {
@@ -40,6 +60,7 @@ impl Workspace {
                 ),
             };
             scopes.insert(name.clone(), Scope {
+                package: false,
                 library: self.library.with(entry.components()),
                 rules,
                 style_error,
@@ -126,17 +147,26 @@ impl Workspace {
     }
 
     /// The scope the module or instance `key` draws in: its entry's, or that
-    /// of whatever drew it.
+    /// of whatever drew it. A package's reaches its mod and the components in
+    /// it, and no other mod mounted there.
     fn scope_of(&self, key: &str) -> Option<&Scope> {
         let mut key = key;
+        let mut in_another = false;
         for _ in 0..MAX_OWNERS {
-            if let Some(scope) = self.scopes.get(key) {
+            let reaches = |scope: &&Scope| !(scope.package && in_another);
+            if let Some(scope) = self.scopes.get(key).filter(reaches) {
                 return Some(scope);
             }
             let mounted = self.instances.get(key)?;
             key = match &mounted.of {
-                InstanceOf::Mod(name) if self.scopes.contains_key(name) => name,
-                _ => &mounted.owner,
+                InstanceOf::Mod(name) if self.scopes.get(name).is_some_and(|one| reaches(&one)) => {
+                    name
+                },
+                InstanceOf::Mod(_) => {
+                    in_another = true;
+                    &mounted.owner
+                },
+                InstanceOf::Component(_) => &mounted.owner,
             };
         }
         None

@@ -25,6 +25,7 @@ type Props = {
 	-- Where each of the chat's views shows (components/window-places).
 	views: { any }?,
 	agents: { n: number, job: string?, pick: (string | boolean)? }?,
+	front: { n: number, mod: string }?,
 }
 
 return component {
@@ -51,6 +52,7 @@ return component {
 		["mod"] = "the window whose agent may list tabs",
 		["listed"] = "the tabs it lists",
 		["agents"] = "its sub-agents have a tab: what of them was last asked for, { n, pick }",
+		["front"] = "the plugin whose tab was last asked for, { n, mod }",
 		["views"] = "where each of its views shows: { id, title, at }",
 	},
 	example = { main = ui.text "The chat", sidebar = false, panel = false, sizes = { sidebar = 240, panel = 320 } },
@@ -99,7 +101,7 @@ return component {
 						visible = props.panel,
 						lazy = true,
 						gap = "none",
-						side_panel { id = "side", progress = props.progress, width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed, views = props.views, agents = props.agents },
+						side_panel { id = "side", progress = props.progress, width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed, views = props.views, agents = props.agents, wanted = props.front },
 					},
 				},
 			},

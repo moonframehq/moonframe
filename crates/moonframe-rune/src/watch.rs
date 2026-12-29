@@ -26,17 +26,17 @@ enum Reload {
 }
 
 impl Reload {
-    // A reviewed save moves main.luau aside to check the displaced bytes.
-    // Linux can deliver that rename before the replacement is published.
-    // Let a missing entry settle on the notify thread before preparing
-    // a revision. A failed prepare invalidates any outstanding snapshot.
-    // A real deletion or ineligible replacement still needs a full reload.
+    // A reviewed save moves main.luau aside before publishing its replacement.
+    // The move can race the read itself. Retry a failed preparation once on
+    // the notify thread before a full reload becomes sticky for this burst.
     fn edit(loader: &ShellLoader, path: &Path, settle: impl FnOnce()) -> Self {
-        if path.file_name().is_some_and(|name| name == "main.luau")
-            && matches!(path.try_exists(), Ok(false))
-        {
-            settle();
+        if let Some(edit) = loader.prepare_edit(path) {
+            return Self::Prepared(edit);
         }
+        if !path.ends_with("main.luau") {
+            return Self::Full;
+        }
+        settle();
         loader.prepare_edit(path).map_or(Self::Full, Self::Prepared)
     }
 }
@@ -418,6 +418,20 @@ mod tests {
         };
         assert_eq!(edit.module_name(), Some("left"));
         assert_eq!(workspace.apply_module_reload(edit), ShellReload::Applied);
+        // A rename can also race a read after the entry was found. Force
+        // the read to fail while the path exists, then restore valid source.
+        let restored = "return mod {view=function() return ui.text 'restored' end}";
+        fs::write(&path, [0xff]).unwrap();
+        let Reload::Prepared(edit) =
+            Reload::edit(&loader, &path, || fs::write(&path, restored).unwrap())
+        else {
+            panic!("the replacement after a failed read should stay local");
+        };
+        assert_eq!(edit.source(), restored);
+        assert_eq!(workspace.apply_module_reload(edit), ShellReload::Applied);
+        fs::write(&path, [0xff]).unwrap();
+        assert!(matches!(Reload::edit(&loader, &path, || {}), Reload::Full));
+
         fs::remove_file(&path).unwrap();
         assert!(matches!(Reload::edit(&loader, &path, || {}), Reload::Full));
     }

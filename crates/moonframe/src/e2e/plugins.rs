@@ -4,8 +4,11 @@
 // keep-sorted start
 mod frames;
 mod made;
+mod repositories;
 mod rivals;
 mod unasked;
+mod updates;
+mod welcome;
 // keep-sorted end
 
 use {
@@ -327,7 +330,7 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
     let older = cx.update(|cx| read_ahead(folders.clone(), cx)).unwrap();
     let older = older.await;
     fs::write(&list, off).unwrap();
-    packages_changed(folders, &mut cx.to_async()).await;
+    packages_changed(folders, false, &mut cx.to_async()).await;
     assert_eq!(runs(cx), (false, false));
     assert!(!cx.update(|cx| lay_over_read(older, cx)));
     assert_eq!(runs(cx), (false, false));

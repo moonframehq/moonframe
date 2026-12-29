@@ -12,11 +12,15 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 LIST = Path(__file__).resolve().parents[1] / "site/plugins.json"
 REQUIRED = {"repository", "commit", "apps", "title", "description"}
-LONGEST = {"title": 40, "description": 160, "access": 160}
+LONGEST = {"title": 40, "description": 160, "access": 160, "news": 300}
+# As its moonframe.toml has them.
+VERSIONS = ("version", "news", "moonframe")
+VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,2}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*")
 # What `moonframe mod icon` prints: the icon a plugin brings, or its view.
 ICONS = {"icon", "miniature"}
@@ -30,7 +34,7 @@ def problems(entry):
         return
     for field in sorted(REQUIRED - entry.keys()):
         yield f"has no `{field}`"
-    for field in sorted(entry.keys() - REQUIRED - {"access"} - ICONS):
+    for field in sorted(entry.keys() - REQUIRED - {"access", *VERSIONS} - ICONS):
         yield f"has a field `{field}` no app reads"
     if not REPOSITORY.fullmatch(str(entry.get("repository", "a/b"))):
         yield "`repository` is not a GitHub owner/repo"
@@ -43,6 +47,9 @@ def problems(entry):
         text = entry.get(field, "-")
         if not (isinstance(text, str) and text.strip() and len(text) <= longest and text.isprintable()):
             yield f"`{field}` is not 1 to {longest} plain characters"
+    for field in ("version", "moonframe"):
+        if not (isinstance(entry.get(field, "1"), str) and VERSION.fullmatch(entry.get(field, "1"))):
+            yield f"`{field}` is not a version such as 1.2.0"
     if ICONS <= entry.keys():
         yield "has both `icon` and `miniature`"
     if not re.match(r"data:image/png;base64,|\s*<", str(entry.get("icon", "<"))):
@@ -50,6 +57,21 @@ def problems(entry):
     miniature = entry.get("miniature", {"mark": []})
     if not (isinstance(miniature, dict) and miniature.keys() in ({"mark"}, {"page"})):
         yield "`miniature` is not what `moonframe mod icon` prints"
+
+
+def told(entry, manifest):
+    """Where an entry says other than the `moonframe.toml` of its commit."""
+    try:
+        manifest = tomllib.loads(manifest)
+    except tomllib.TOMLDecodeError as error:
+        yield f"has a moonframe.toml that cannot be read: {error}"
+        return
+    if "app" in manifest:
+        yield "is a whole app ([app] in moonframe.toml), not a plugin"
+    plugin = manifest.get("plugin", {})
+    for field in VERSIONS:
+        if entry.get(field) != plugin.get(field):
+            yield f"`{field}` is not what its moonframe.toml has"
 
 
 def fetch(entry):
@@ -62,11 +84,11 @@ def fetch(entry):
             git("init", "--quiet")
             git("fetch", "--quiet", "--depth=1", f"https://github.com/{entry['repository']}", entry["commit"])
             files = git("ls-tree", "-r", "--name-only", "FETCH_HEAD").splitlines()
+            manifest = git("show", "FETCH_HEAD:moonframe.toml") if "moonframe.toml" in files else ""
         except subprocess.CalledProcessError as error:
             yield f"cannot be fetched: {error.stderr.strip()}"
             return
-    if "moonframe.toml" in files:
-        yield "is a whole app (moonframe.toml), not a plugin"
+    yield from told(entry, manifest)
     if not any(file.startswith(HOLDS) for file in files):
         yield "holds no mods, providers, components or style"
     providers = sorted({file.split("/")[1] for file in files if re.fullmatch(r"providers/[^/]+/provider\.toml", file)})

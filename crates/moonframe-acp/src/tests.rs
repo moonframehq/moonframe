@@ -817,6 +817,8 @@ reply '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 mod app;
 mod bench;
 #[cfg(unix)]
+mod mode;
+#[cfg(unix)]
 mod quit;
 mod replies;
 #[cfg(unix)]

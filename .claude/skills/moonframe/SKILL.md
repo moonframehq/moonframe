@@ -262,6 +262,12 @@ refusing everything else without asking, `"all"` every tool, each
 allowed once, never always. A mod can't ask for more; leave that setting
 to the user (as shipped, `feedback = "app"`). Like git's
 `writers`, a new mod goes in `starters` of a copy of `app/providers/acp`.
+`[settings.session.<mod>.<agent>]` is what that mod's sessions open with
+(`session/new`'s `_meta`): for Claude, `claudeCode.options` with `model`,
+`settingSources = []` and `strictMcpConfig = true` makes a quick helper that
+skips the user's own MCP servers and settings, as `apps/mooncast` does.
+`mode = "default"` beside it sets the session's permission mode before the first
+prompt; without it Claude may start in `auto`, which runs tools without asking.
 
 `app = true` marks a run that changes the app itself, as Make it yours
 (`mods/feedback`) does. The window says which app that is (any app: the
@@ -1448,9 +1454,10 @@ ui.button { icon = "share", tooltip = "Share", to = "app:share",
   `init`. Keys held here, by another mod or under another spelling
   (`secondary` is `cmd` on macOS), are the sender's error. Views read how
   each stands in `app.hotkeys`: `{ ["ctrl-alt-l"] = "claimed" | "taken" |
-  "unsupported" }`, `"taken"` when another app holds them for itself alone
+  "unsupported" | "asked" }`, `"taken"` when another app holds them for itself alone
   (say so in the menu: `"Capture (shortcut taken)"`; claiming again tries
-  again), `"unsupported"` off macOS. Apps that share their keys, and
+  again), `"unsupported"` on a Wayland desktop, which lets no app hold keys
+  (macOS, Windows and X11 do), `"asked"` until Windows or X11 answers. Apps that share their keys, and
   system shortcuts (Spotlight's ⌘Space), may win without saying so: pick
   keys with ctrl and alt.
 
@@ -1681,6 +1688,13 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   package's name as the app knows it, and passes `{ n, text, by }` to its
   `agent-chat` as `suggested` (apps/simple/main.luau): it fills an empty
   box, or waits above one the user writes in. It never sends.
+- `app:show`, `msg` `{ text?, mod?, reply? }`: the app goes to where the mod is
+  (or `mod`, another of its package), by its `region`, with a note that says
+  `text` (one line, 160 characters). Only a mod of an installed package may, in
+  the `update` set off by the topic `app/turned-on`, which its mods hear as the
+  user turns it on, or by the user's click in it. The shell hears `app/show`
+  with `{ mod, region, title, text?, turned_on, by }` (docs/plugins.md,
+  "Showing itself").
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for
@@ -2043,7 +2057,7 @@ Rules that trip agents up:
 - The keys allowed on the `mod { }` table are only `init`, `update`, `view`,
   `region`, `order`, `title`, `styles`, `subscribe` (see "Topics"), `tab`
   (see "Tabs"), `guarded` (no other mod may message it, nor the
-  components it draws; `"package"` lets the mods of its own package), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
+  components it draws; `"package"` lets the mods of its own package), `saved` (`false` keeps its state and topics off the disk), `agents` (see "Agents that manage the app") and `window`, plus `menus` and `about` in `main.luau` only
   (see "Menus and About"). In `main.luau`, `window` is the main window's
   frame (see "Window and title bar"); in another mod it is the size of the
   mod's own window, `window = { size = { width, height }, min_size = {
@@ -4143,7 +4157,13 @@ moonframe mod install github.com/owner/repo   # or owner/repo, a git URL, a fold
 moonframe mod list | update [NAME] | remove NAME | enable NAME | disable NAME
 moonframe mod new ~/code/my-mod                # a git repo with one mod and a README
 moonframe mod link ~/code/my-mod               # use a folder in place, to develop it live
+moonframe mod index                            # in a repository of several plugins: write its list
 ```
+
+A **plugin repository** holds several, each in a folder of its own with a
+`moonframe.toml`; `moonframe-plugins.json` at its root, optional, lists them so
+a large one loads faster. `mod install` adds it, and then
+installs its plugins by name; `docs/plugins.md` has the format.
 
 Installs clone into `~/.config/moonframe/packages/<host>/<owner>/<repo>`
 and are listed in `~/.config/moonframe/packages.toml`; an open window

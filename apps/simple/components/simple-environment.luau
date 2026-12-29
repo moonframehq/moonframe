@@ -8,6 +8,7 @@ local checkbox = use "checkbox"
 local chips = use "chips"
 local icon_button = use "icon-button"
 local menu = use "menu"
+local notice = use "notice"
 local pill = use "pill"
 local segmented = use "segmented"
 
@@ -23,6 +24,11 @@ type Draft = {
 	kind: string,
 	folder: string,
 	agents: { [string]: boolean },
+	-- The SSH key made for agents: it has hosts, and no value to type.
+	ssh: boolean,
+	-- Its hosts as the user typed them; nil until they do, and then not sent:
+	-- they may have changed since the editor opened.
+	hosts: string?,
 }
 
 type State = {
@@ -64,6 +70,15 @@ local function find(env: any, id: number): any
 	return nil
 end
 
+-- The hosts typed, apart by commas or spaces.
+local function hosts_of(text: string): { string }
+	local hosts: { string } = {}
+	for host in string.gmatch(text, "[^%s,]+") do
+		table.insert(hosts, host)
+	end
+	return hosts
+end
+
 local function draft_of(var: any?): Draft
 	-- A plain value shows whole, so it is edited in place.
 	typed.value = if var and not var.secret then var.shown else ""
@@ -80,6 +95,7 @@ local function draft_of(var: any?): Draft
 		kind = scope.kind or "everywhere",
 		folder = scope.folder or "",
 		agents = agents,
+		ssh = var ~= nil and var.ssh ~= nil,
 	}
 end
 
@@ -109,18 +125,65 @@ local function scope_pill(scope: any): any
 end
 
 local function shows(state: State, var: any): boolean
-	if state.filter == "secret" and not var.secret then
+	local secret = var.secret or var.ssh ~= nil
+	if state.filter == "secret" and not secret then
 		return false
-	elseif state.filter == "plain" and var.secret then
+	elseif state.filter == "plain" and secret then
 		return false
 	end
 	local query = string.lower(state.query)
 	return query == "" or string.find(string.lower(var.name), query, 1, true) ~= nil
 end
 
+-- What puts the key on a host.
+local function key_steps(ssh: any): any
+	return ui.column {
+		key = "key-steps",
+		gap = "small",
+		ui.text { "The app made this key for agents, which ask for it when they need a host. A host takes it once this is in its ~/.ssh/authorized_keys:", size = "small", tone = "muted", wrap = true },
+		ui.row {
+			class = "env-key",
+			gap = "small",
+			align = "center",
+			ui.row { grow = true, ui.text { ssh.public, truncate = true, class = "env-mono", size = "small" } },
+			ui.button { "Copy public key", icon = "copy", small = true, variant = "outline", copy = ssh.public },
+		},
+	}
+end
+
+-- The hosts agents say they reached, which other chats are told of only once
+-- the user confirms them.
+local function hosts_waiting(id: number, hosts: { string }): any
+	local rows: { any } = {}
+	for at, host in hosts do
+		table.insert(
+			rows,
+			ui.row {
+				-- A host has characters a key may not.
+				key = `waiting-{at}`,
+				class = "env-key",
+				gap = "small",
+				align = "center",
+				-- Whole: what is cut off may be whose host it is.
+				ui.column { grow = true, ui.text { host, wrap = true, class = "env-mono", size = "small" } },
+				ui.button { "Dismiss", small = true, variant = "ghost", msg = { settle = host, id = id, keep = false } },
+				ui.button { "Confirm", small = true, variant = "outline", msg = { settle = host, id = id, keep = true } },
+			}
+		)
+	end
+	return ui.column {
+		key = "waiting",
+		gap = "small",
+		ui.text { "An agent says it logged in here with this key. Confirm only a host of yours: later chats are then told they can use it.", size = "small", tone = "warning", wrap = true },
+		table.unpack(rows),
+	}
+end
+
 local function editor(state: State, props: Props): any
 	local draft = state.draft :: Draft
 	local kept = draft.kept_secret
+	local var = if draft.id then find(props.env, draft.id) else nil
+	local made = var and var.ssh
 	local agents: { any } = {}
 	local selected: { string } = {}
 	local offered = if props.agents and #props.agents > 0 then props.agents else AGENTS
@@ -136,11 +199,14 @@ local function editor(state: State, props: Props): any
 		key = "editor",
 		class = "env-editor",
 		gap = "small",
+		made and key_steps(made),
+		made and #(made.waiting or {}) > 0 and hosts_waiting(var.id, made.waiting),
 		ui.row {
 			gap = "small",
 			align = "center",
 			ui.input { id = "env-name", value = draft.name, placeholder = "NAME", mono = true, width = 220, change = { field = "name" } },
-			ui.input {
+			draft.ssh and ui.input { id = "env-hosts", value = draft.hosts or table.concat((made and made.hosts) or {}, ", "), placeholder = "Hosts it works on: deploy@web1, db", mono = true, grow = true, change = { field = "hosts" }, submit = "save" },
+			not draft.ssh and ui.input {
 				id = if draft.secret then "env-secret" else "env-value",
 				value = typed.value,
 				placeholder = if kept and draft.secret then "Leave empty to keep the current value" elseif kept then "Type the value again to show it" else "Value",
@@ -162,16 +228,17 @@ local function editor(state: State, props: Props): any
 				options = { { id = "everywhere", label = "Everywhere" }, { id = "folder", label = "A folder" }, { id = "agents", label = "Some agents" } },
 			},
 			ui.row { grow = true },
-			checkbox { label = "Secret", checked = draft.secret, msg = "secret" },
+			not draft.ssh and checkbox { label = "Secret", checked = draft.secret, msg = "secret" },
 		},
 		draft.kind == "folder" and ui.input { id = "env-folder", value = draft.folder, placeholder = "~/code/project", mono = true, change = { field = "folder" } },
 		draft.kind == "agents" and chips { chips = agents, selected = selected, event = "agent" },
 		ui.text {
-			if draft.kind == "agents" then "Only those agents' chats get it. Terminals never do."
+			if draft.ssh then `Simple keeps the private half in the system's keyring, and logs in with it only for chats it is given to, once one asks, until 10 minutes pass unused. {if props.env.open_keyring then "On Linux any program you run, agents too, can read the keyring while it is unlocked: limiting who gets the key holds back Simple, not a program that copies it. " else ""}On the hosts, give it a user that can do only what agents should.`
+			elseif draft.kind == "agents" then "Only those agents' chats get it. Terminals never do."
 			elseif draft.kind == "folder" then "Terminals and agents started in that folder or under it get it."
 			else "Every terminal and agent Simple starts gets it, and anything they run can read it.",
 			size = "small",
-			tone = if draft.kind == "everywhere" and draft.secret then "warning" else "muted",
+			tone = if draft.ssh or (draft.kind == "everywhere" and draft.secret) then "warning" else "muted",
 			wrap = true,
 		},
 		state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
@@ -205,6 +272,7 @@ local function more(state: State, var: any): any
 				-- `edit` closes an open editor, and what is typed in it.
 				{ id = "edit", label = "Edit", icon = "pencil", msg = if state.open == var.id then "close-menu" else { edit = var.id } },
 				{ id = "copy", label = "Copy name", icon = "copy", copy = var.name, msg = "close-menu" },
+				var.ssh and { id = "copy-key", label = "Copy public key", icon = "key-round", copy = var.ssh.public, msg = "close-menu" },
 				"separator",
 				{ id = "delete", label = "Delete", icon = "trash-2", danger = true, msg = { delete = var.id } },
 			},
@@ -214,6 +282,14 @@ local function more(state: State, var: any): any
 end
 
 local function row(state: State, var: any): any
+	local shown = var.shown
+	if var.ssh then
+		local waiting = #(var.ssh.waiting or {})
+		shown = if waiting > 0
+			then (if waiting == 1 then "1 host to confirm" else `{waiting} hosts to confirm`)
+			elseif #var.ssh.hosts > 0 then table.concat(var.ssh.hosts, ", ")
+			else "Not on a host yet"
+	end
 	return ui.row {
 		key = `var-{var.id}`,
 		class = if state.open == var.id or state.menu == var.id then "env-row env-row-open" else "env-row",
@@ -225,10 +301,10 @@ local function row(state: State, var: any): any
 			width = 200,
 			gap = "small",
 			align = "center",
-			ui.icon { if var.secret then "lock" else "variable", tone = "muted" },
+			ui.icon { if var.ssh then "key-round" elseif var.secret then "lock" else "variable", tone = "muted" },
 			ui.text { var.name, truncate = true, class = "env-mono" },
 		},
-		ui.row { grow = true, ui.text { var.shown, truncate = true, tone = "muted", class = "env-mono" } },
+		ui.row { grow = true, ui.text { shown, truncate = true, tone = "muted", class = "env-mono" } },
 		ui.row { width = 170, if var.refused then pill { label = "Not given", icon = "ban", tone = "warning", tooltip = `{var.refused}. Delete it, or rename it.` } else scope_pill(var.scope) },
 		ui.row { width = 28, shrink = false, justify = "end", more(state, var) },
 	}
@@ -312,6 +388,7 @@ return component {
 		[".env-menu"] = { padding = 4, radius = 10 },
 		[".env-row"] = { padding = { 6, 8 }, border = "top", border_color = "border" },
 		[".env-row:hover"] = { background = "list-hover" },
+		[".env-key"] = { padding = { 6, 8 }, background = "muted-foreground/8", radius = 8 },
 		[".env-row-open"] = { background = "list-hover" },
 		[".env-editor"] = { padding = { 12, 12 }, background = "muted-foreground/5", radius = 10, margin = { 4, 0, 8, 0 } },
 	},
@@ -321,6 +398,7 @@ return component {
 			vars = {
 				{ id = 1, name = "GITHUB_TOKEN", secret = true, shown = "••••••••Q7aF", scope = { kind = "everywhere" } },
 				{ id = 2, name = "OPENAI_API_KEY", secret = true, shown = "••••••••x2Lm", scope = { kind = "agents", agents = { "codex" } } },
+				{ id = 4, name = "AGENT_SSH_KEY", secret = false, shown = "/home/me/.local/state/simple/agent_ed25519.pub", scope = { kind = "agents", agents = { "claude" } }, ssh = { public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample agents-of-me@laptop", hosts = { "deploy@web1", "db" }, waiting = {}, path = "/home/me/.local/state/simple/agent_ed25519.pub" } },
 				{ id = 3, name = "RUST_LOG", secret = false, shown = "moonframe=debug", scope = { kind = "folder", folder = "~/code/moonframe" } },
 			},
 		},
@@ -351,6 +429,14 @@ return component {
 			if not draft then
 				return nil, nil
 			end
+			if draft.ssh then
+				if type(msg) == "table" and msg.value ~= nil then
+					draft.hosts = msg.value
+				end
+				state.busy, state.problem = true, nil
+				local key = { id = draft.id, name = draft.name, hosts = if draft.hosts then hosts_of(draft.hosts) else nil, scope = scope_of(draft) }
+				return state, { { to = PROVIDER, msg = { save = key } } }
+			end
 			if type(msg) == "table" and msg.value ~= nil then
 				typed.value = msg.value
 			end
@@ -377,10 +463,18 @@ return component {
 			state.told = told(msg)
 		elseif msg.asks then
 			state.asks, state.problem, state.waiting = msg.asks, nil, nil
+		elseif msg.settle then
+			local draft = state.draft
+			if msg.keep and draft and draft.hosts then
+				-- What they typed is sent whole: it keeps this one too.
+				draft.hosts = `{draft.hosts}, {msg.settle}`
+			end
+			state.problem = nil
+			return state, { { to = PROVIDER, msg = { host = { id = msg.id, name = msg.settle, keep = msg.keep } } } }
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.delete then
-			state.menu = nil
+			state.menu, state.problem = nil, nil
 			if state.open == msg.delete then
 				state.open, state.draft, state.problem = nil, nil, nil
 				typed.value = ""
@@ -412,6 +506,8 @@ return component {
 			typed.value = msg.value or ""
 		elseif msg.field == "name" and state.draft then
 			state.draft.name = msg.value or ""
+		elseif msg.field == "hosts" and state.draft then
+			state.draft.hosts = msg.value or ""
 		elseif msg.field == "folder" and state.draft then
 			state.draft.folder = msg.value or ""
 		elseif msg.saved then
@@ -433,7 +529,7 @@ return component {
 		local vars = env.vars or {}
 		local secrets = 0
 		for _, var in vars do
-			if var.secret then
+			if var.secret or var.ssh then
 				secrets += 1
 			end
 		end
@@ -469,7 +565,13 @@ return component {
 		end
 		return ui.column {
 			gap = "normal",
-			ui.text { "Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. Secrets stay in the Keychain; a change reaches what starts next.", size = "small", tone = "muted", wrap = true },
+			ui.text { `Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. {if env.in_file then "A" else "Secrets stay in the Keychain; a"} change reaches what starts next.`, size = "small", tone = "muted", wrap = true },
+			env.in_file and notice {
+				id = "in-file",
+				tone = "warning",
+				title = "This development build can't use the Keychain",
+				text = "Secrets you add here are kept in a file that any program you run can read. Agents can't get an SSH key, as it could be copied to log in to your hosts. Use a released version of Simple for both.",
+			},
 			trouble and ui.row {
 				gap = "small",
 				align = "center",
@@ -490,6 +592,7 @@ return component {
 				ui.button { "Import .env", icon = "file-down", small = true, variant = "ghost", msg = "show-import" },
 			},
 			state.importing and importer(state),
+			state.problem and not state.draft and not state.importing and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
 			state.told and ui.text { state.told, size = "small", tone = "muted", wrap = true },
 			not (empty and state.importing) and ui.column { gap = "none", table.unpack(rows) },
 			idle and ui.row {

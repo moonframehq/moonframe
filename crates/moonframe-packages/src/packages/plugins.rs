@@ -7,7 +7,13 @@
 //! main thread.
 
 use {
-    super::{App, List, beside, contents::Asking, printable, source::package_name},
+    super::{
+        App, Contents, List, beside,
+        contents::Asking,
+        printable,
+        repositories::{self, Origin},
+        source::package_name,
+    },
     moonframe_core::Miniature,
     serde::{Deserialize, Deserializer},
     std::{
@@ -28,6 +34,7 @@ mod managed;
 mod on;
 mod rivals;
 mod rules;
+mod updates;
 // keep-sorted end
 
 pub(crate) use on::{layers, named, turn};
@@ -40,8 +47,17 @@ pub use {
     managed::{Agreed, Managed, Parts, managed, package_asks, pick},
     on::{installed_with, set_enabled_with},
     rivals::{Meets, Rival, rivals},
+    updates::{
+        Newer, Updated, Versions, any_copied, go_back, set_automatic, update, update_address,
+        update_all, versions,
+    },
 };
-pub(super) use {ask::asks, bundled::refresh, on::id as shipped_id};
+pub(super) use {
+    ask::asks,
+    bundled::{refresh, title_case},
+    on::id as shipped_id,
+    updates::{forget, installed as noted},
+};
 
 /// Where the reviewed list is published: `website/site/plugins.json`.
 const LIST: &str = "https://moonframe.dev/plugins.json";
@@ -53,12 +69,14 @@ const LIST_FILE: &str = "MOONFRAME_PLUGINS";
 const LARGEST: u64 = 4 * 1024 * 1024;
 
 /// The most plugins shown from the list: each is a row to lay out.
-const MOST: usize = 500;
+pub(super) const MOST: usize = 500;
 
 /// The most characters of a plugin's title, and of its description or what
 /// it reaches.
 const TITLE: usize = 40;
 const WORDS: usize = 160;
+/// The most characters of what is new in a version.
+const NEWS: usize = 300;
 
 /// Whether `text` is plain words of at most `most` characters, safe to show.
 fn fits(text: &str, most: usize) -> bool {
@@ -82,6 +100,14 @@ pub struct Listing {
     /// what the package really holds, whatever this says.
     #[serde(default)]
     pub access: Option<String>,
+    /// Its version, what is new in it, and the oldest Moonframe it works
+    /// with, as its `moonframe.toml` at that commit has them.
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub news: Option<String>,
+    #[serde(default)]
+    pub moonframe: Option<String>,
     /// The icon it brings, and its view in miniature for one that brings
     /// none, both made at the review. What this app cannot read is as good
     /// as none: a later Moonframe may have written it.
@@ -93,6 +119,10 @@ pub struct Listing {
     /// (not a GitHub repository); `repository` holds its plain plugin name.
     #[serde(skip)]
     bundled: Option<PathBuf>,
+    /// When set, it is one of a repository the user added, not of the
+    /// reviewed list; `repository` holds its plain name.
+    #[serde(skip)]
+    pub(super) origin: Option<Origin>,
 }
 
 fn own_icon<'de, D: Deserializer<'de>>(from: D) -> Result<Option<OwnIcon>, D::Error> {
@@ -122,24 +152,74 @@ impl Listing {
             title,
             description,
             access,
+            version: None,
+            news: None,
+            moonframe: None,
             icon,
             miniature,
             bundled: Some(folder),
+            origin: None,
         }
+    }
+
+    /// One a plugin repository lists; none where its words can't be shown.
+    pub(super) fn from_repository(
+        origin: Origin,
+        entry: repositories::Entry,
+    ) -> Result<Self, &'static str> {
+        let name = entry.name().to_owned();
+        let title = entry.title.unwrap_or_else(|| title_case(&name));
+        let description = entry.description.unwrap_or_default();
+        if !fits(&title, TITLE) {
+            return Err("`title` must be 1 to 40 plain characters");
+        }
+        if !description.is_empty() && !fits(&description, WORDS) {
+            return Err("`description` must be up to 160 plain characters");
+        }
+        if (entry.access.as_deref()).is_some_and(|text| !fits(text, WORDS)) {
+            return Err("`access` must be 1 to 160 plain characters");
+        }
+        Ok(Self {
+            repository: name,
+            commit: String::new(),
+            apps: Vec::new(),
+            title,
+            description,
+            access: entry.access,
+            icon: entry.icon.and_then(|text| OwnIcon::parse(&text).ok()),
+            miniature: (entry.miniature)
+                .and_then(|value| serde_json::from_value(value).ok())
+                .filter(Miniature::sound),
+            version: None,
+            news: None,
+            moonframe: None,
+            bundled: None,
+            origin: Some(origin),
+        })
     }
 
     /// The id it installs as.
     pub fn id(&self) -> String {
-        if self.bundled.is_some() {
+        if let Some(origin) = &self.origin {
+            repositories::plugin_id(&origin.repository, &self.repository)
+        } else if self.bundled.is_some() {
             format!("bundled/{}", self.repository)
         } else {
             format!("github.com/{}", self.repository.trim_end_matches(".git"))
         }
     }
 
-    /// Its GitHub repository, for people; `None` for a plugin shipped with the app.
+    /// Its GitHub repository, for people; `None` for a plugin shipped with the
+    /// app, or one of a repository the user added.
     pub fn repository(&self) -> Option<&str> {
-        self.bundled.is_none().then_some(self.repository.as_str())
+        (self.bundled.is_none() && self.origin.is_none()).then_some(self.repository.as_str())
+    }
+
+    /// The repository the user added that lists it, which nobody reviewed.
+    pub fn unreviewed(&self) -> Option<&str> {
+        self.origin
+            .as_ref()
+            .map(|origin| origin.repository.as_str())
     }
 
     /// Whether this listing is shipped inside the app.
@@ -176,6 +256,14 @@ impl Listing {
             .is_some_and(|text| !fits(text, WORDS))
         {
             Err("`access` must be 1 to 160 plain characters")
+        } else if [&self.version, &self.moonframe]
+            .into_iter()
+            .flatten()
+            .any(|version| !super::manifest::is_version(version))
+        {
+            Err("`version` and `moonframe` must be versions such as 1.2.0")
+        } else if self.news.as_deref().is_some_and(|text| !fits(text, NEWS)) {
+            Err("`news` must be 1 to 300 plain characters")
         } else {
             Ok(())
         }
@@ -356,7 +444,10 @@ impl Drop for Changing {
 }
 
 /// Runs `change` on the packages in `own`, alone there.
-fn alone<T>(own: &Path, change: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub(super) fn alone<T>(
+    own: &Path,
+    change: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     let Some(_held) = Changing::claim(own) else {
         return Err("another plugin is being changed; try again when it is done".to_owned());
     };
@@ -378,6 +469,9 @@ pub fn install_with(
 ) -> Result<(), String> {
     if let Some(folder) = &listing.bundled {
         return bundled::install(own, shipped, &listing.repository, folder, ask, meets);
+    }
+    if let Some(origin) = &listing.origin {
+        return repositories::install(own, shipped, &listing.id(), origin, ask, meets);
     }
     listing.check()?;
     let source = format!("{}@{}", listing.id(), listing.commit);
@@ -409,21 +503,37 @@ fn install_from(
         let id = super::source_id(source)?;
         let writers = super::writers_over(own, shipped);
         super::install(own, source, &|contents| {
-            debug_assert_eq!(contents.asking, Asking::Fresh);
-            if contents.app.is_some() {
-                return Err("it is a whole app, not a plugin".to_owned());
-            }
-            let asks = asks(contents, &writers);
-            if (always || !asks.is_empty()) && !ask(asks) {
-                return Err(DECLINED.to_owned());
-            }
-            meets.agree(own, &id, contents)?;
-            super::replaced::keep(contents, own, &writers)?;
-            // Every capability was on the list the user just allowed.
-            super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
-        })
-        .map(drop)
+            agree(own, &id, &writers, contents, always, ask, meets)
+        })?;
+        // One nobody reviewed is always asked about.
+        updates::installed(own, &id, !always);
+        Ok(())
     })
+}
+
+/// Has the user agree to `contents`, a plugin to be installed in `own` as
+/// `id`, and keeps their answers.
+pub(super) fn agree(
+    own: &Path,
+    id: &str,
+    writers: &[String],
+    contents: &Contents,
+    always: bool,
+    ask: &dyn Fn(Vec<Ask>) -> bool,
+    meets: &Meets,
+) -> Result<(), String> {
+    debug_assert_eq!(contents.asking, Asking::Fresh);
+    if contents.app.is_some() {
+        return Err("it is a whole app, not a plugin".to_owned());
+    }
+    let asks = asks(contents, writers);
+    if (always || !asks.is_empty()) && !ask(asks) {
+        return Err(DECLINED.to_owned());
+    }
+    meets.agree(own, id, contents)?;
+    super::replaced::keep(contents, own, writers)?;
+    // Every capability was on the list the user just allowed.
+    super::consent::choose(contents, own, true, &mut |_, _, _| Ok(true))
 }
 
 /// The problem [`install`] gives when `ask` answered no.
