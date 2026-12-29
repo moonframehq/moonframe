@@ -158,6 +158,7 @@ mod simple_popups;
 mod simple_remote;
 mod simple_reopen;
 mod simple_saved;
+mod simple_security;
 mod simple_setup;
 mod simple_skill;
 mod simple_stack;
