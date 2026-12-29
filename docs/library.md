@@ -152,8 +152,9 @@ ship only their selected components.
 | `displays` | `app.displays`, and a mod's window placed with `display` and `fullscreen`. Off by default; without it such a window opens where it would have, and the mod hears why. |
 | `dock` | `app:dock`: a badge and a progress bar on the Dock icon (macOS). Off by default. |
 | `guard` | `app:guard`: a mod holds back closing and quitting. Off by default. |
-| `hotkey` | `app:hotkey` and `app.hotkeys`: system-wide shortcuts for mods (macOS, with Carbon's hot keys: no permission to ask for). Off by default. |
+| `hotkey` | `app:hotkey` and `app.hotkeys`: system-wide shortcuts for mods (macOS, Windows and X11, with no permission to ask for; a Wayland desktop lets no app hold keys). Off by default. |
 | `http` | The `http` capability: wasm providers reach the hosts their provider.toml names, or a mod grants them with `app:allow-http`, over https with addresses checked after every redirect. Off by default; without it each request is refused. |
+| `launcher` | `Moonframe::launcher`: the main window as a launcher's, shown over any app by one system-wide shortcut (macOS, Windows, Linux). Turns on `hotkey` and `status-item`. Off by default, and not in the starter, which is no launcher. |
 | `status-item` | `app:status-item`: a mod's item in the menu bar, with its menu (macOS). Off by default. |
 | `restart` | `app:restart`, and `restart = "on-failure"` for process providers. Off by default; without it a process that goes stays gone. |
 | `share` | `app:share`: the system's share menu for a web address, text or the app's files (macOS). Off by default. |
@@ -337,6 +338,7 @@ fn main() -> std::process::ExitCode {
 | `.hand_over_if_running()` | for a `single_instance` app, at the very top of `main`, before its own start-up: `Some(code)` when the app already runs (asked to come forward with the command line's links: return the code), else `None` and this launch holds the lock (start up, then `run()` the same builder). Commands that open no window (`--check`, `mod`, ...) always get `None` |
 | `.option(name, takes)` | a command-line option of the app's own (below): `OptionTakes::Flag` (`--name`) or `OptionTakes::Value` (`--name=value` or `--name value`); Moonframe leaves it to the app, and still refuses any option nobody declared |
 | `.on_options(hook)` | runs with the app's options (`AppOptions`) before anything else (in `hand_over_if_running`, when the app calls it): before logging starts, the instance lock is taken or any state is opened; an `Err` ends the launch with its message |
+| `.launcher("alt-space")` | the app is a launcher (macOS, Windows and Linux, with the `launcher` feature): no Dock icon, and its main window, transparent and frameless, is shown over any app by that shortcut and hidden by it, a click elsewhere or `close-window`. It stays open while hidden, so nothing is made at the press. The shell draws the launcher's shape in it. With `single_instance`, starting the app again shows or hides it: on a Wayland desktop, which lets no app hold keys, that is what to bind a shortcut to in the desktop's settings, and the window goes through XWayland. See [Mooncast](../apps/mooncast) |
 | `.run()` | the command line: the window, `--check`, `--release`, `--profile`, `mod`, `app`, `init`, `bundle`; see `--help` |
 
 An app's own options, chosen before anything is opened (a profile of its

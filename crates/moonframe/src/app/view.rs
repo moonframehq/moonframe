@@ -226,7 +226,8 @@ impl Render for MoonframeApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            // A launcher draws its own shape in a transparent window.
+            .when(!crate::launcher::on(), |root| root.bg(theme.background))
             .text_color(theme.foreground)
             .font_family(theme.font_family.clone())
             .text_size(theme.font_size)
