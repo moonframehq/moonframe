@@ -207,7 +207,7 @@ fn only_a_key_made_for_it_goes_to_a_server() {
     assert_eq!(keyed(Some("OPENAI_API_KEY")).variable(), None);
 }
 
-fn keyed(name: Option<&str>) -> Server {
+pub(in super::super) fn keyed(name: Option<&str>) -> Server {
     let base = Url::parse("https://example.com/v1").unwrap();
     Server {
         key_env: name.map(str::to_owned),

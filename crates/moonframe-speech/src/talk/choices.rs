@@ -95,6 +95,19 @@ impl Choices {
         next
     }
 
+    /// Whether a server picked here is asked another way in `next`, such as
+    /// with another key.
+    pub(super) fn asks_otherwise(&self, next: &Self) -> bool {
+        let picked = |server: &&Server| {
+            let names = [&self.listen, &self.speak];
+            (names.into_iter().flatten()).any(|name| server.has(name))
+        };
+        (self.servers.iter().filter(picked)).any(|server| {
+            let now = next.servers.iter().find(|one| one.same(server));
+            now.is_none_or(|now| !now.asked_as(server))
+        })
+    }
+
     fn bounded(mut self) -> Self {
         self.speed = self.speed.clamp(0.5, 2.0);
         self.pause = self.pause.clamp(0.3, 3.0);

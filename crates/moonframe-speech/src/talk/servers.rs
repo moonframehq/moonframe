@@ -221,6 +221,11 @@ impl Server {
         self.address == other.address
     }
 
+    /// Whether its requests are made as `other`'s: only their models differ.
+    pub(super) fn asked_as(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.key_env == other.key_env
+    }
+
     /// As it answered now, with the key `known` had when it was asked without
     /// one: many say what they have to anyone, and want a key to do it.
     pub(super) fn in_place_of(self, known: &Self) -> Self {

@@ -252,7 +252,10 @@ impl Talk {
         if next == self.choices {
             return;
         }
-        let picked = (next.listen != self.choices.listen) || (next.speak != self.choices.speak);
+        // A conversation has its own copy of what it was started with.
+        let picked = (next.listen != self.choices.listen)
+            || (next.speak != self.choices.speak)
+            || self.choices.asks_otherwise(&next);
         self.choices = next;
         self.server_error = self.choices.save(&self.file).err();
         if picked {

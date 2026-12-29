@@ -480,6 +480,31 @@ fn a_server_is_added_picked_kept_and_taken_off() {
 }
 
 #[test]
+fn a_conversation_ends_when_its_server_takes_another_key() {
+    use servers::tests::keyed;
+    let mut rig = Rig::new();
+    let with = |rig: &mut Rig, key| {
+        let next = rig.talk.choices.with_servers(vec![keyed(key)]);
+        rig.talk.keep_servers(&rig.host, next);
+    };
+    rig.begin();
+    with(&mut rig, None);
+    // Not one it uses.
+    with(&mut rig, Some("VOICE_OLD"));
+    assert!(rig.talk.session.is_some());
+    rig.talk.choices.speak = Some("https://example.com/v1 kokoro".into());
+    let known = rig.talk.choices.clone();
+    assert!(!known.asks_otherwise(&known.with_servers(vec![keyed(None)])));
+    assert!(known.asks_otherwise(&known.without("https://example.com/v1")));
+    let next = Choices {
+        speak: known.speak.clone(),
+        ..known.with_servers(vec![keyed(Some("VOICE_NEW"))])
+    };
+    rig.talk.keep_servers(&rig.host, next);
+    assert!(rig.talk.session.is_none());
+}
+
+#[test]
 fn what_is_picked_is_kept() {
     let mut rig = Rig::new();
     rig.tell(
