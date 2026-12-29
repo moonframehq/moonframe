@@ -170,6 +170,23 @@ fn an_answer_that_does_not_repair_it_never_reaches_the_window() {
     assert_eq!(app.versions().len(), 1);
 }
 
+/// Checked again as it is written, as trying it took a while.
+#[test]
+fn a_repair_is_not_written_once_the_agent_works_again() {
+    let app = app();
+    let seen = look(&app, &kept());
+    let case = lock(&app.shared).versions.mends.case.clone().unwrap();
+    assert_eq!(seen["case"], case.id);
+    let job = job(&app.shared, "a", "shell").unwrap();
+    lock(&app.shared).chats[0].transcript = Some(transcript("working", &["More"]));
+    let refused = super::attempt(&app.shared, &job, &case, GOOD)
+        .err()
+        .unwrap();
+    assert!(refused.why.contains("again"), "{}", refused.why);
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    assert_eq!(app.versions().len(), 1);
+}
+
 #[test]
 fn a_repair_that_empties_what_was_there_is_refused() {
     let app = App::new();
@@ -363,4 +380,53 @@ fn edits_replace_what_is_there_once_and_take_out_little() {
     assert!(edit("moonframe.toml", "name = 1", "name = 2").is_err());
     assert!(edited(&files, "I would rewrite it.").is_err());
     assert!(edited(&files, "EDIT main.luau\n<<<<<<<\na\n=======\nx").is_err());
+}
+
+#[test]
+fn what_a_window_held_is_there_as_it_was() {
+    let gone = |before: Value, after: Value| {
+        missing(
+            &from_json(&before).unwrap(),
+            &from_json(&after).unwrap(),
+            "",
+        )
+    };
+    // More may be there, and a number may become its text or the reverse.
+    for (before, after) in [
+        (json!({ "a": [1, 2] }), json!({ "a": [1, 2, 3], "b": 1 })),
+        (json!({ "a": "2.50" }), json!({ "a": 2.5 })),
+        (json!({ "a": 3 }), json!({ "a": "3" })),
+        (json!({ "a": "-0.5" }), json!({ "a": -0.5 })),
+        (json!({ "a": null, "b": [] }), json!({ "b": { "c": 1 } })),
+    ] {
+        assert_eq!(
+            gone(before.clone(), after.clone()),
+            None,
+            "{before} {after}"
+        );
+    }
+    for (before, after, path) in [
+        (json!({ "a": [1, 2] }), json!({ "a": [1] }), "a.2"),
+        (json!({ "a": { "b": 1 } }), json!({ "a": {} }), "a.b"),
+        (json!({ "a": "note" }), json!({ "a": "" }), "a"),
+        // The text of an id, or a price, is what it is.
+        (json!({ "a": "00123" }), json!({ "a": "123" }), "a"),
+        (json!({ "a": "2.50" }), json!({ "a": "2.5" }), "a"),
+        (json!({ "a": "00123" }), json!({ "a": 123 }), "a"),
+        (json!({ "a": "+1" }), json!({ "a": 1 }), "a"),
+        (json!({ "a": "1e3" }), json!({ "a": 1000 }), "a"),
+        (json!({ "a": " 7" }), json!({ "a": 7 }), "a"),
+        (
+            json!({ "a": "9007199254740993" }),
+            json!({ "a": 9007199254740992_i64 }),
+            "a",
+        ),
+        (json!({ "a": true }), json!({ "a": 1 }), "a"),
+    ] {
+        assert_eq!(
+            gone(before.clone(), after).as_deref(),
+            Some(path),
+            "{before}"
+        );
+    }
 }

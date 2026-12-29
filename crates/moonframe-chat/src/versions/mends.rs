@@ -60,6 +60,9 @@ const MAX_EDITS: usize = 12;
 /// How much of its lines a window may lose, as one in this many: taking out
 /// what fails would end any error.
 const MOST_CUT: usize = 10;
+/// Up to where a number holds each whole one, and the digits it surely keeps.
+const EXACT: f64 = 9_007_199_254_740_992.0;
+const EXACT_DIGITS: usize = 15;
 /// Where a copy is drawn, beside the versions.
 const STAGE: &str = ".rehearsal";
 
@@ -254,6 +257,19 @@ fn job(shared: &Shared, id: &str, owner: &str) -> Result<Job, String> {
     state.versions.job(chat)
 }
 
+/// Whether the window of `id` may still be written: trying a repair takes a
+/// while, in which its agent may have begun, or the user turned this off.
+fn still(shared: &Shared, id: &str) -> Result<(), String> {
+    let state = lock(shared);
+    if state.versions.mends.off {
+        return Err("windows are not repaired: it is off in Settings".to_owned());
+    }
+    if state.chat(id).is_none_or(working) {
+        return Err("the agent is changing the window again".to_owned());
+    }
+    Ok(())
+}
+
 /// What `message` says of the copy that broke, one of the window's own.
 fn asked(job: &Job, message: &Value) -> Result<Rehearsal, String> {
     let (copy, key) = (text(message, "copy"), text(message, "key"));
@@ -359,6 +375,7 @@ fn take_back(shared: &Shared, job: &Job, chat: &str, before: &str) -> Result<Val
             return Err("the window changed meanwhile".to_owned());
         }
         let earlier = job.files_of(before)?;
+        still(shared, chat)?;
         files::write(&job.folder(), &earlier)?;
         before.clone_into(&mut window.current);
         Ok([fault(files, None), fault(&earlier, None)])
@@ -453,6 +470,7 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
         if *current != case.files {
             return Err("the window changed meanwhile".to_owned());
         }
+        still(shared, &case.chat)?;
         let replaced = window.current.clone();
         job.add(window, &files, TITLE, &super::Now::default())?;
         if let Some(version) = window.list.last_mut() {
@@ -517,6 +535,8 @@ fn missing(before: &Data, after: &Data, path: &str) -> Option<String> {
             })
         },
         _ if before == after => None,
+        // Two texts that differ are two values, whatever they count.
+        (Data::String(_), Data::String(_)) => Some(path.to_owned()),
         _ => match (number(before), number(after)) {
             (Some(one), Some(other)) if one == other => None,
             _ => Some(path.to_owned()),
@@ -524,11 +544,22 @@ fn missing(before: &Data, after: &Data, path: &str) -> Option<String> {
     }
 }
 
+/// The number that `value` is, or is the text of. Not of text that says more
+/// than its number does: an id such as `00123`, or one too long to be exact.
 fn number(value: &Data) -> Option<f64> {
-    match value {
-        Data::String(text) => text.trim().parse().ok(),
-        _ => to_json(value).as_f64(),
+    let Data::String(text) = value else {
+        return to_json(value)
+            .as_f64()
+            .filter(|number| number.abs() < EXACT);
+    };
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, part) = digits.split_once('.').unwrap_or((digits, "0"));
+    let all = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let plain = all(whole) && all(part) && (whole == "0" || !whole.starts_with('0'));
+    if !plain || whole.len() + part.len() > EXACT_DIGITS {
+        return None;
     }
+    text.parse().ok()
 }
 
 /// A field that a part had `before` a message and has no more `after` it. What
