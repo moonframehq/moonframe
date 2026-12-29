@@ -887,15 +887,16 @@ return mod<<State>> {
 				table.insert(tabs, tab)
 			end
 		end
-		-- A received UI with only tabs needs them in the main area, even
-		-- when the panel is closed or the window is too narrow for it.
+		-- A standalone copy has no chat to show instead of its window or tabs.
+		local standalone = copy ~= nil and copy.messages ~= nil and #copy.messages == 0 and (copy.earlier or 0) == 0
 		local primary_tabs = nil
-		if copy and not main_view and #tabs > 0 and copy.messages and #copy.messages == 0 and (copy.earlier or 0) == 0 then
+		if standalone and not main_view and #tabs > 0 then
 			primary_tabs, tabs = tabs, {}
 		end
 		-- An agent may show only tabs, and no window of the chat's own.
 		local there = main_view or #panes > 0
-		local beside = there and not state.alone and not state.history
+		local hidden = there and state.alone and not standalone
+		local beside = there and not hidden and not state.history
 		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
 		local function filled(region: string): boolean
@@ -934,7 +935,7 @@ return mod<<State>> {
 		local taken = { width = side + (if panel then math.min(state.panel_width or PANEL, (app.window.width or CHAT.width) - side - 280) else 0), height = if status then STATUS else 0, wanted = around }
 		local progress = if chat and state.progress and state.progress.board and state.progress.window == `window-{chat.window}` then { data = state.progress, questions = state.questions, chat = chat.chat, window = chat.window, agents = live and live.view and live.view.subagents, folded = panel and state.progress_front } else nil
 		local layout: any = simple_layout { app = app, state = state, window = beside, alone = launcher or home or state.history or received ~= nil or copy ~= nil or opened ~= nil, taken = taken }
-		local body = simple_body { app = app, layout = layout, primary_tabs = primary_tabs, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
+		local body = simple_body { app = app, layout = layout, standalone = standalone, primary_tabs = primary_tabs, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, main = not chat or main_view, panes = panes, shown = beside, place = place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local swap = navigation.brought ~= nil and not launcher and icon_button { icon = "compass", size = "small", tooltip = if navigation.brought then "Use my usual navigation" else "Use the navigation this chat brings", active = navigation.brought, msg = "usual-navigation" }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
@@ -949,7 +950,7 @@ return mod<<State>> {
 				title = if custom then custom.name else title,
 				home = home, custom = custom and custom.id,
 				joined = (beside or panel) and not framed,
-				hidden = there and state.alone,
+				hidden = hidden,
 				places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
 				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
 				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, kept = (apps.all[`window-{chat.window}`] or {}).kept } else nil,

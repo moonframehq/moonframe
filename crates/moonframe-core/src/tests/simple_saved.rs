@@ -946,8 +946,19 @@ fn a_received_ui_has_no_chat_pane_and_stays_confined() {
         ("messages", Data::List(vec![])),
     ]);
     ws.set_host("chat", map([("copies", Data::List(vec![item]))]));
+    // "Show Only the Chat" can already be set or invoked while the copy is open.
+    ws.send(SHELL, SHELL, "alone".into());
     ws.send(SHELL, SHELL, map([("copy", "snapshot".into())]));
-    assert!(text(&ws, "received:snapshot#shown").contains("alone true chat nil count 7"));
-    assert!(!text(&ws, SHELL).contains("A copy someone sent"));
+    let check = |ws: &Workspace| {
+        let visible = ws.drawn_text(&crate::TextOf::Mod(SHELL.into())).unwrap();
+        assert!(visible.contains("alone true chat nil count 7"), "{visible}");
+        assert!(!visible.contains("A copy someone sent"));
+        assert!(!text(ws, SHELL).contains("Show the window again"));
+    };
+    check(&ws);
+    for command in ["alone", "alone", "show-window", "hide-window"] {
+        ws.send(SHELL, SHELL, command.into());
+        check(&ws);
+    }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

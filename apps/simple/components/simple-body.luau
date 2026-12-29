@@ -28,6 +28,7 @@ type Props = {
 	panes: { any }?,
 	shown: boolean,
 	place: any,
+	standalone: boolean?,
 	primary_tabs: { any }?,
 	launcher: boolean?,
 	blank: boolean?,
@@ -63,6 +64,7 @@ return component {
 		["main"] = "false while its own view shows elsewhere (components/window-places)",
 		["panes"] = "its panes that show here",
 		["shown"] = "and shows",
+		["standalone"] = "a received UI without a conversation",
 		["primary_tabs"] = "tabs that make up the entire received UI",
 		["place"] = "the window's `tab.props`",
 		["launcher"] = "the app's window is only as high as the field",
@@ -120,7 +122,7 @@ return component {
 			-- give the window the space its empty transcript would take.
 			if props.primary_tabs then
 				return side_panel { id = "received-tabs", plugins = {}, mod = props.mod, listed = props.primary_tabs }
-			elseif props.shown and props.mod and copy.messages and #copy.messages == 0 and (copy.earlier or 0) == 0 then
+			elseif props.standalone and props.shown and props.mod then
 				return ui.mount { props.mod, id = "shown", props = { shown = true, alone = true } }
 			end
 			seat, talk = `copy-{copy.id}`, received_chat { copy = copy, link = "link" }
