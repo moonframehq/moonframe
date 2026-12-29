@@ -186,6 +186,9 @@ export type Range = {
 -- beyond while dragging outside); `dx` and `dy` pixels since then.
 export type PointerMsg = {
 	phase: "down" | "move" | "up" | "hover" | "leave",
+	-- With `pointer = { cancel_on_loss = true, ... }`, an interrupted
+	-- press gets an up with cancelled set. Discard the operation.
+	cancelled: boolean?,
 	x: number,
 	y: number,
 	dx: number,
@@ -4676,6 +4679,14 @@ export type Voice = {
 	chosen: boolean,
 	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
 	muted: boolean,
+	-- A press is collecting one text message, including while it finishes.
+	held: boolean,
+	-- The user is done, and what they said last is being written down.
+	finishing: boolean,
+	-- The microphone gave no sound at all: refused, or switched off.
+	silent: boolean,
+	-- What was said last had no words in it.
+	missed: boolean,
 	-- How loud whoever talks is, from 0 to 1, in eighths.
 	level: number,
 	-- The mod talking, while it is on.
