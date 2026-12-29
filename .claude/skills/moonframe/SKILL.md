@@ -3337,6 +3337,11 @@ time and again (30 s, then later each time, and at each launch) until you send
 ok, error? }`, else only of failures. Guard a mod that follows. Limits and an
 example: docs/plugins.md, "Events".
 
+**The app and the computer.** `about` is native too, for a bug report:
+`app.about = { app, moonframe, system? }`, the app's version, that of the
+Moonframe it is built on, and "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM". It is
+read once, as a mod first reads it. `examples/plugins/report-issue` uses it.
+
 **Built-in providers.** `git` is native (Rust in the app); `system` is
 wasm; the rest are process providers in bash (3.2 or later), macOS and
 Linux; on Windows they need a bash such as Git Bash, and `agents` does

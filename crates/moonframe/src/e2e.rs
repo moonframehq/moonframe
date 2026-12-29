@@ -118,6 +118,7 @@ mod settings_pages;
 mod shared_documents;
 mod simple_drag;
 mod simple_fit;
+mod simple_palette;
 mod simple_subagents;
 mod spinner;
 mod split_resize;

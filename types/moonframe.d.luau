@@ -4814,6 +4814,7 @@ export type App = {
 	-- Each provider with a types.luau beside its provider.toml (`system`,
 	-- `agents`, ...), nil until it first publishes.
 	-- generated: provider fields (just provider-types) start
+	about: ProviderAboutPublished?,
 	agents: ProviderAgentsPublished?,
 	audio: ProviderAudioPublished?,
 	clock: ProviderClockPublished?,
@@ -5299,6 +5300,15 @@ export type Send = {
 }
 
 -- generated: provider types (just provider-types) start
+type ProviderAboutPublished = {
+	-- The app's own version, "1.11.0".
+	app: string,
+	-- That of the Moonframe it is built on.
+	moonframe: string,
+	-- "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM"; nil in a build without the
+	-- `system` capability.
+	system: string?,
+}
 type ProviderAgentsAgent = {
 	pid: number,
 	ppid: number,
