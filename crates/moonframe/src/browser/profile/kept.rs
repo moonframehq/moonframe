@@ -29,7 +29,7 @@ use {
     std::{
         cell::{Cell, RefCell},
         fs,
-        io::{self, Read as _},
+        io::{self, Write as _},
         path::{Path, PathBuf},
         sync::{Mutex, PoisonError, mpsc},
         time::Duration,
@@ -55,9 +55,6 @@ const FLUSH: Duration = Duration::from_secs(1);
 
 /// Hears that the last sign-out marked its stores.
 static MARKING: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
-
-/// Held while a store is written down, so two at once count each other.
-static WRITING: Mutex<()> = Mutex::new(());
 
 /// Where a mod's stores are written down.
 #[derive(Clone, Debug)]
@@ -99,12 +96,16 @@ pub(in crate::browser) fn written_down(
     async move {
         let writing = executor.spawn(async move {
             let place = place.ok_or_else(|| io::Error::other("no folder to keep it in"))?;
-            write(&place, identifier).map(|leaving| leaving.then_some(place.folder))
+            prepare(&place, identifier).map(|mark| mark.map(|mark| (place, mark)))
         });
         let cleared = match writing.await {
             Ok(None) => Ok(()),
-            Ok(Some(folder)) => match cleared(identifier).await {
-                Ok(()) => unmark(folder, identifier, &executor).await,
+            Ok(Some((place, mark))) => match cleared(identifier).await {
+                Ok(()) => {
+                    executor
+                        .spawn(async move { restore(&place, identifier, &mark) })
+                        .await
+                },
                 Err(error) => Err(error),
             },
             Err(error) => Err(error),
@@ -155,7 +156,6 @@ fn clear_kept(
     mods: Option<Vec<String>>,
     executor: &BackgroundExecutor,
 ) -> LocalBoxFuture<'static, ()> {
-    let unmarks = mods.is_none();
     let (marked, marking) = mpsc::channel();
     *MARKING.lock().unwrap_or_else(PoisonError::into_inner) = Some(marking);
     let reading = executor.spawn({
@@ -167,19 +167,14 @@ fn clear_kept(
             identifiers
         }
     });
-    let executor = executor.clone();
     async move {
         let identifiers = reading.await.unwrap_or_else(|error| {
             tracing::warn!("browser: profiles were not signed out: {error}");
             Vec::new()
         });
-        let clearing = identifiers.into_iter().map(async |identifier| {
-            cleared(identifier).await?;
-            if unmarks {
-                unmark(folder.clone(), identifier, &executor).await?;
-            }
-            io::Result::Ok(())
-        });
+        // Keep the marks until reuse. A still-open page can write new data
+        // even after this clear, and a later uninstall must not lose its mark.
+        let clearing = identifiers.into_iter().map(cleared);
         for error in futures::future::join_all(clearing)
             .await
             .into_iter()
@@ -246,17 +241,6 @@ async fn cleared(identifier: [u8; 16]) -> io::Result<()> {
         .map_err(|_| io::Error::other("WebKit did not say it was cleared"))
 }
 
-/// Takes the mark off a store that was cleared.
-async fn unmark(
-    folder: PathBuf,
-    identifier: [u8; 16],
-    executor: &BackgroundExecutor,
-) -> io::Result<()> {
-    executor
-        .spawn(async move { fs::write(file(&folder, identifier), []) })
-        .await
-}
-
 /// Deletes everything in the store. The store itself stays, as a page may be
 /// using it, and so does its file. Answers once WebKit has.
 fn clear(store: Retained<WKWebsiteDataStore>, main: MainThreadMarker) -> oneshot::Receiver<()> {
@@ -291,54 +275,148 @@ fn owner(folder: &Path, identifier: [u8; 16]) -> PathBuf {
     file(folder, identifier).with_extension(OWNER)
 }
 
-/// Writes a store down, and says whether it is still to be cleared. An error
-/// when it would be one too many for its mod.
-fn write(place: &Place, identifier: [u8; 16]) -> io::Result<bool> {
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let folder = place.folder.as_path();
-    fs::create_dir_all(folder.join(FOLDER))?;
-    if !file(folder, identifier).exists() && kept_by(place)? >= MOST {
-        return Err(io::Error::other(format!(
-            "`{}` already keeps {MOST} profiles",
-            place.owner
-        )));
-    }
-    // First, so no store is ever without.
-    fs::write(owner(folder, identifier), &place.owner)?;
-    let mut file = fs::OpenOptions::new()
-        .read(true)
+/// Serialize admission, restoration and removal across both the app and
+/// CLI. Only background tasks and the standalone CLI touch these files.
+/// No lock spans WebKit work.
+fn lock(folder: &Path) -> io::Result<fs::File> {
+    let root = folder.join(FOLDER);
+    fs::create_dir_all(&root)?;
+    let lock = fs::OpenOptions::new()
         .append(true)
         .create(true)
-        .open(file(folder, identifier))?;
-    // Any content is a mark, one cut short by a crash too.
-    Ok(file.read(&mut [0])? > 0)
+        .open(root.join(".lock"))?;
+    lock.lock()?;
+    Ok(lock)
 }
 
-/// How many stores the mod of `place` has, but for those to be cleared.
-fn kept_by(place: &Place) -> io::Result<usize> {
-    let folder = place.folder.as_path();
-    let mine = read(folder)?.into_iter().filter(|identifier| {
-        is_of(folder, *identifier, std::slice::from_ref(&place.owner))
-            && fs::metadata(file(folder, *identifier)).is_ok_and(|file| file.len() == 0)
-    });
-    Ok(mine.count())
+/// Older versions recorded only the opaque store identifier. Remember
+/// removals by mod until its old stores reveal their owner on first use.
+fn retired(folder: &Path, name: &str) -> PathBuf {
+    file(folder, super::identifier(folder, name, "")).with_extension("retired")
 }
 
-fn is_of(folder: &Path, identifier: [u8; 16], mods: &[String]) -> bool {
-    fs::read_to_string(owner(folder, identifier)).is_ok_and(|owner| mods.contains(&owner))
-}
-
-/// Marks the stores written down, or only those of `mods`, as to be cleared,
-/// and lists them.
-fn mark(folder: &Path, mods: Option<&[String]>) -> io::Result<Vec<[u8; 16]>> {
-    let mut identifiers = read(folder)?;
-    if let Some(mods) = mods {
-        identifiers.retain(|identifier| is_of(folder, *identifier, mods));
+fn check_room(place: &Place) -> io::Result<()> {
+    if kept_by(place)? < MOST {
+        return Ok(());
     }
-    for identifier in &identifiers {
-        // One that cannot be marked is still cleared now.
-        if let Err(error) = fs::write(file(folder, *identifier), LEAVING) {
+    Err(io::Error::other(format!(
+        "`{}` already keeps {MOST} profiles",
+        place.owner
+    )))
+}
+
+/// Never truncate an existing sign-out mark while replacing it. A crash
+/// between truncation and writing would make a signed-out store look live.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let root = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing profile folder"))?;
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    temp.write_all(bytes)?;
+    temp.persist(path).map_err(|err| err.error)?;
+    Ok(())
+}
+
+/// A nonempty mark must survive until WebKit confirms the clear. Record a
+/// new value on each removal so a late completion cannot undo a newer one.
+fn leave(path: &Path) -> io::Result<()> {
+    let mut mark = LEAVING.to_vec();
+    mark.extend_from_slice(&NSUUID::new().as_bytes());
+    replace(path, &mark)
+}
+
+fn prepare(place: &Place, identifier: [u8; 16]) -> io::Result<Option<Vec<u8>>> {
+    let folder = &place.folder;
+    let _lock = lock(folder)?;
+    let path = file(folder, identifier);
+    let label = owner(folder, identifier);
+    let exists = path.try_exists()?;
+    let known = label.try_exists()?;
+    if known && fs::read_to_string(&label)? != place.owner {
+        return Err(io::Error::other("the profile owner changed"));
+    }
+    if exists && known && fs::metadata(&path)?.len() == 0 {
+        return Ok(None);
+    }
+    // Both new and previously uncounted stores take a slot. Do not adopt a
+    // legacy store before recording its pending clear, even across a crash.
+    check_room(place)?;
+    if exists && !known && retired(folder, &place.owner).try_exists()? {
+        leave(&path)?;
+    }
+    if !known {
+        replace(&label, place.owner.as_bytes())?;
+    }
+    if !exists {
+        replace(&path, &[])?;
+        return Ok(None);
+    }
+    let mark = fs::read(path)?;
+    Ok((!mark.is_empty()).then_some(mark))
+}
+
+/// Two restores can have observed the same free slot before their clears.
+/// Count again under the lock at the point the store becomes persistent.
+fn restore(place: &Place, identifier: [u8; 16], mark: &[u8]) -> io::Result<()> {
+    let _lock = lock(&place.folder)?;
+    let path = file(&place.folder, identifier);
+    let current = fs::read(&path)?;
+    if current.is_empty() {
+        return Ok(());
+    }
+    if current != mark {
+        return Err(io::Error::other("the profile was signed out again"));
+    }
+    check_room(place)?;
+    replace(&path, &[])
+}
+
+fn kept_by(place: &Place) -> io::Result<usize> {
+    let folder = &place.folder;
+    let mut count = 0;
+    for id in read(folder)? {
+        let label = owner(folder, id);
+        if label.try_exists()?
+            && fs::read_to_string(label)? == place.owner
+            && fs::metadata(file(folder, id))?.len() == 0
+        {
+            count += 1;
+            if count == MOST {
+                break;
+            }
+        }
+    }
+    Ok(count)
+}
+
+/// Mark the stores before asking WebKit to clear them. Only a real removal
+/// needs a legacy tombstone, and only while unlabelled stores still exist.
+fn mark(folder: &Path, mods: Option<&[String]>) -> io::Result<Vec<[u8; 16]>> {
+    if mods.is_some_and(<[String]>::is_empty) || !folder.join(FOLDER).try_exists()? {
+        return Ok(Vec::new());
+    }
+    let _lock = lock(folder)?;
+    let mut identifiers = Vec::new();
+    let mut legacy = false;
+    for id in read(folder)? {
+        if let Some(mods) = mods {
+            let label = owner(folder, id);
+            if !label.try_exists()? {
+                legacy = true;
+                continue;
+            }
+            if !mods.contains(&fs::read_to_string(label)?) {
+                continue;
+            }
+        }
+        identifiers.push(id);
+        if let Err(error) = leave(&file(folder, id)) {
             tracing::warn!("browser: a sign-out is lost if the app quits now: {error}");
+        }
+    }
+    if legacy && let Some(mods) = mods {
+        for name in mods {
+            replace(&retired(folder, name), &[])?;
         }
     }
     Ok(identifiers)
@@ -368,6 +446,10 @@ fn read(folder: &Path) -> io::Result<Vec<[u8; 16]>> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn write(place: &Place, id: [u8; 16]) -> io::Result<bool> {
+        prepare(place, id).map(|mark| mark.is_some())
+    }
 
     fn place(folder: &Path, owner: &str) -> Place {
         Place::new(folder, owner)
@@ -404,6 +486,56 @@ mod tests {
         assert!(!write(&place(folder, "docs-more"), [3; 16]).unwrap());
         // They no longer count against it.
         assert_eq!(kept_by(&place(folder, "docs")).unwrap(), 0);
+    }
+
+    #[test]
+    fn legacy_stores_only_sign_out_for_the_removed_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path();
+        fs::create_dir_all(folder.join(FOLDER)).unwrap();
+        for id in [1, 2] {
+            fs::write(file(folder, [id; 16]), []).unwrap();
+        }
+        mark(folder, Some(&["docs".into()])).unwrap();
+        let docs = place(folder, "docs#two");
+        assert!(!write(&place(folder, "other"), [2; 16]).unwrap());
+        let pending = prepare(&docs, [1; 16]).unwrap().unwrap();
+        assert!(write(&docs, [1; 16]).unwrap());
+        restore(&docs, [1; 16], &pending).unwrap();
+        assert!(!write(&docs, [1; 16]).unwrap());
+        assert!(!write(&docs, [3; 16]).unwrap());
+    }
+
+    #[test]
+    fn only_one_restore_can_take_the_last_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = place(dir.path(), "docs");
+        for id in [1, 2] {
+            write(&docs, [id; 16]).unwrap();
+        }
+        mark(dir.path(), Some(&["docs".into()])).unwrap();
+        for n in 0..MOST - 1 {
+            write(&docs, [u8::try_from(n).unwrap() + 3; 16]).unwrap();
+        }
+        let first = prepare(&docs, [1; 16]).unwrap().unwrap();
+        let second = prepare(&docs, [2; 16]).unwrap().unwrap();
+        restore(&docs, [1; 16], &first).unwrap();
+        assert!(restore(&docs, [2; 16], &second).is_err());
+        assert!(write(&docs, [2; 16]).is_err());
+        assert!(!write(&docs, [1; 16]).unwrap());
+        assert_eq!(kept_by(&docs).unwrap(), MOST);
+    }
+
+    #[test]
+    fn a_late_clear_cannot_undo_another_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = place(dir.path(), "docs");
+        write(&docs, [1; 16]).unwrap();
+        mark(dir.path(), None).unwrap();
+        let first = prepare(&docs, [1; 16]).unwrap().unwrap();
+        mark(dir.path(), Some(&["docs".into()])).unwrap();
+        assert!(restore(&docs, [1; 16], &first).is_err());
+        assert!(write(&docs, [1; 16]).unwrap());
     }
 
     #[test]

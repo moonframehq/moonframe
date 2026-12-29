@@ -22,6 +22,8 @@ use {
 #[derive(Default)]
 pub(crate) struct Profile {
     name: Option<String>,
+    // The page holds the session through async creation and native teardown.
+    _session: Option<std::rc::Rc<super::apart::Session>>,
     // Only the native web views read it; Linux has none yet.
     #[cfg_attr(
         not(all(feature = "browser", any(target_os = "macos", windows))),
@@ -47,7 +49,12 @@ pub(crate) enum Store {
 impl Profile {
     /// The profile `element` of the mod `owner` names. `kept` is the folder
     /// the app keeps pages' storage in, one for each profile of the app.
-    pub(super) fn new(element: &Browser, owner: &str, kept: Option<&Path>) -> Self {
+    pub(super) fn new(
+        element: &Browser,
+        owner: &str,
+        kept: Option<&Path>,
+        session: Option<std::rc::Rc<super::apart::Session>>,
+    ) -> Self {
         let store = match (&element.profile, kept) {
             (None, _) => Store::Shared,
             (Some(name), Some(kept)) => Store::Own(identifier(kept, owner, name)),
@@ -55,6 +62,7 @@ impl Profile {
         };
         Self {
             name: element.profile.clone(),
+            _session: session,
             store,
             #[cfg(all(feature = "browser", target_os = "macos"))]
             kept: kept.map(|folder| kept::Place::new(folder, owner)),

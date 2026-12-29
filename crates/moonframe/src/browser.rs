@@ -619,6 +619,7 @@ pub(crate) struct Browsers {
     /// rate limiting.
     room: room::Room,
     agents: agents::Agents,
+    profiles: Option<Rc<apart::Window>>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Where folder apps' storage is kept, by mod and key; none keeps it
     /// while each page is open only.
@@ -644,6 +645,7 @@ impl Browsers {
             next_generation: 0,
             room: room::Room::default(),
             agents: agents::Agents::default(),
+            profiles: cfg!(windows).then(|| apart::Window::new(wake.clone())),
             wake,
             storage: None,
             keepers: HashMap::new(),
@@ -737,11 +739,15 @@ impl Browsers {
                 page.asked.set(self.room.asked());
                 return Ok(page.clone());
             }
-            self.room.can_create(owner)?;
-            self.keep_apart(owner, element)?;
+        }
+        // No eviction, including of another window's idle profile, before
+        // the rate limit has admitted this creation.
+        self.room.can_create(owner)?;
+        let replacing = self.pages.contains_key(&key);
+        let session = self.keep_apart(owner, element, &key)?;
+        if replacing {
             self.close(&key);
         } else {
-            self.keep_apart(owner, element)?;
             self.make_room(owner)?;
         }
         let folder = element.folder.as_ref().map(|root| {
@@ -804,7 +810,7 @@ impl Browsers {
             dark: Cell::new(None),
             folder,
             popups: popups::Popups::new(&element.popups),
-            profile: profile::Profile::new(element, owner, self.storage.as_deref()),
+            profile: profile::Profile::new(element, owner, self.storage.as_deref(), session),
             blocking: blocking::Blocker::new(element),
             window: Cell::new(None),
             wanted: Cell::new(None),
@@ -896,7 +902,7 @@ impl MoonframeApp {
         for (page, keystroke) in keys {
             app_keys::dispatch(page, keystroke, cx);
         }
-        if failed {
+        if self.browsers.profile_retry() || failed {
             cx.notify();
         }
     }
