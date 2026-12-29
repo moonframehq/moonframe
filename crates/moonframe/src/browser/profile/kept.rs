@@ -16,11 +16,14 @@ use {
     block2::RcBlock,
     futures::{FutureExt as _, channel::oneshot, future::LocalBoxFuture},
     gpui_kit::BackgroundExecutor,
-    objc2::MainThreadMarker,
+    objc2::{
+        MainThreadMarker,
+        rc::{Retained, Weak},
+    },
     objc2_foundation::{NSDate, NSUUID},
-    objc2_web_kit::WKWebsiteDataStore,
+    objc2_web_kit::{WKWebView, WKWebsiteDataStore},
     std::{
-        cell::Cell,
+        cell::{Cell, RefCell},
         fs,
         io::{self, Read as _},
         path::{Path, PathBuf},
@@ -41,6 +44,11 @@ const FLUSH: Duration = Duration::from_secs(1);
 
 /// Hears that the last sign-out marked its stores.
 static MARKING: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+
+thread_local! {
+    /// The stores that last while their pages are open, which no file names.
+    static FLEETING: RefCell<Vec<Weak<WKWebsiteDataStore>>> = const { RefCell::new(Vec::new()) };
+}
 
 /// `store`, once it is written down in `folder` if WebKit will keep it: one
 /// that cannot be lasts while the page is open.
@@ -116,6 +124,28 @@ pub(in crate::browser) fn sign_out(
     .boxed_local()
 }
 
+/// Notes that the store of `view` is kept nowhere, for [`sign_out_open`].
+pub(in crate::browser) fn is_fleeting(view: &WKWebView) {
+    // SAFETY: on the main thread, where a view is.
+    let store = unsafe { view.configuration().websiteDataStore() };
+    FLEETING.with_borrow_mut(|stores| {
+        stores.retain(|store| store.load().is_some());
+        stores.push(Weak::from_retained(&store));
+    });
+}
+
+/// Deletes what the open pages' profiles that are kept nowhere hold.
+pub(in crate::browser) fn sign_out_open(main: MainThreadMarker) {
+    for store in open() {
+        // It goes with the page or the app, so nobody waits for the answer.
+        drop(clear(store, main));
+    }
+}
+
+fn open() -> Vec<Retained<WKWebsiteDataStore>> {
+    FLEETING.with_borrow(|stores| stores.iter().filter_map(Weak::load).collect())
+}
+
 /// Waits a moment for the stores a sign-out just asked for to be marked, as
 /// the app quits.
 pub(in crate::browser) fn flush() {
@@ -141,7 +171,12 @@ async fn cleared(
         if !objc2::available!(macos = 14.0) {
             return Err(unsupported());
         }
-        clear(identifier, main)
+        // SAFETY: on the main thread, on macOS 14 or later, with an
+        // identifier that is not zero, being part of a hash.
+        let store = unsafe {
+            WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(identifier), main)
+        };
+        clear(store, main)
     };
     deleted
         .await
@@ -153,12 +188,7 @@ async fn cleared(
 
 /// Deletes everything in the store. The store itself stays, as a page may be
 /// using it, and so does its file. Answers once WebKit has.
-fn clear(identifier: [u8; 16], main: MainThreadMarker) -> oneshot::Receiver<()> {
-    // SAFETY: on the main thread, on macOS 14 or later, with an identifier
-    // that is not zero, being part of a hash.
-    let store = unsafe {
-        WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(identifier), main)
-    };
+fn clear(store: Retained<WKWebsiteDataStore>, main: MainThreadMarker) -> oneshot::Receiver<()> {
     let held = store.clone();
     let (sender, deleted) = oneshot::channel();
     let sender = Cell::new(Some(sender));

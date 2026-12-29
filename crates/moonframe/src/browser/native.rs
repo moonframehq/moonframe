@@ -35,6 +35,9 @@ mod platform {
         wry::{NewWindowResponse, PageLoadEvent, Rect, RequestAsyncResponder, WebViewBuilder},
     };
 
+    #[cfg(target_os = "macos")]
+    use super::super::profile::{Store, kept};
+
     /// This platform shows pages.
     pub(crate) const SUPPORTED: bool = true;
 
@@ -360,11 +363,7 @@ mod platform {
                 store,
                 kept,
             } => {
-                profile = Some(super::super::profile::kept::written_down(
-                    store,
-                    kept,
-                    cx.background_executor(),
-                ));
+                profile = Some(kept::written_down(store, kept, cx.background_executor()));
                 builder(url, outbox, local, popups, shared.leaving())
             },
             #[cfg(windows)]
@@ -383,15 +382,21 @@ mod platform {
                     restored.await;
                 }
                 #[cfg(target_os = "macos")]
-                let builder = match profile {
-                    Some(profile) => profile.await.apply(builder),
-                    None => builder,
+                let (builder, fleeting) = match profile {
+                    Some(profile) => {
+                        let store = profile.await;
+                        (store.apply(builder), store == Store::Fleeting)
+                    },
+                    None => (builder, false),
                 };
                 #[cfg(target_os = "macos")]
                 let _ = cx.update(|window, cx| {
                     let built = macos::build(builder, window, cx);
                     page.built(built.map(|mut native| {
                         native.shared = shared;
+                        if fleeting {
+                            kept::is_fleeting(&native.web_view());
+                        }
                         native
                     }));
                     if sealed {

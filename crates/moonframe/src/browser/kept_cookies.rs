@@ -204,6 +204,9 @@ pub(crate) fn ask_to_forget(profiles: Option<PathBuf>, window: &mut Window, cx: 
             let agreed = answer.await.ok() == Some(0);
             ASKING.store(false, Ordering::SeqCst);
             if agreed {
+                if let Some(main) = MainThreadMarker::new() {
+                    super::profile::kept::sign_out_open(main);
+                }
                 // Together, as each begins what quitting waits for.
                 let profiles =
                     profiles.map(|folder| super::profile::kept::sign_out(folder, &executor));
