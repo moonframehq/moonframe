@@ -311,7 +311,7 @@ const STARTER: &str = "return mod {
             return state, { { to = 'app:keep-chat', msg = { chat = 'a', on = true } } }
         end
         if msg == 'poke' then
-            return state, { { to = 'app:poke-chat', msg = { chat = 'a', text = 'Done?' } } }
+            return state, { { to = 'app:poke-chat', msg = { chat = 'a', text = 'Done?', key = 'p1' } } }
         end
         state.told = `{state.told or ''} {msg.error or 'ok'}`
     end,
@@ -439,6 +439,10 @@ fn a_chat_is_woken_under_the_package_s_own_name() {
     assert_eq!(sent[0].get("poke"), Some(&"a".into()));
     assert_eq!(sent[0].get("text"), Some(&"Done?".into()));
     assert_eq!(sent[0].get("by"), Some(&"chat-spy".into()));
+    assert_eq!(
+        sent[0].get("id").and_then(|id| id.get("key")),
+        Some(&"p1".into())
+    );
     // One the app itself turns on asks nobody, and is named too; what is in
     // no package is not.
     let (dir, mut ws) = starter(NONE);

@@ -71,6 +71,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
+//! - `{ live_link = chat }` shares new messages with a read-only guest. Only the
+//!   shell may start or stop a link (`{ stop_sharing = chat }`). See `share`.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
@@ -160,6 +162,7 @@ mod room;
 #[cfg(unix)]
 mod scheduler;
 mod setup;
+mod share;
 mod shown;
 mod start;
 mod store;
@@ -294,6 +297,7 @@ pub(crate) struct Pending {
 #[derive(Default)]
 pub(crate) struct State {
     teams: helpers::Teams,
+    sharing: share::Sharing,
     #[cfg(unix)]
     scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
@@ -356,6 +360,7 @@ impl State {
 
     /// Chat `id` changed, so what is shared did, unless no mod sees it yet.
     pub(crate) fn touch(&mut self, id: &str) {
+        self.sharing.changed(id);
         self.dirty |= !self.is_warm(id);
     }
 
@@ -369,6 +374,7 @@ impl State {
         why: &str,
         include_held: bool,
     ) {
+        self.stop_sharing(chat);
         let held_ids: Vec<CommandId> = if include_held {
             Vec::new()
         } else {
@@ -438,6 +444,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
@@ -669,7 +676,7 @@ impl Native for Chats {
             }
             send(host, from, &answer);
             // What it answers with is no part of `app.chat`.
-            if matches!(action, "earlier" | "tool_output") {
+            if matches!(action, "earlier" | "tool_output" | "share_name") {
                 return;
             }
         }
@@ -684,6 +691,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.stop_active_share();
         state.teams.stop();
         state.hang_up();
         let recordings: Vec<Chat> = state
@@ -810,6 +818,9 @@ impl Chats {
                 return None;
             },
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
+            "share_name" | "live_link" | "copy_live_link" | "stop_sharing" => {
+                self.share(host, from, action, message)
+            },
             "export" => export::start(
                 &self.state,
                 host,
@@ -908,67 +919,7 @@ impl Chats {
     }
 }
 
-/// Sends `command` as [`Chats::command`] does.
-fn send_command(
-    state: &mut State,
-    from: &str,
-    id: &str,
-    command: Command,
-    (reply, action): (Value, &'static str),
-) -> Result<Option<Value>, String> {
-    let (command, answered) = auto::mark(state, id, command);
-    let suggests = state.suggests;
-    let waits = hold::waits(state, id, &command);
-    let restarts = state.chat(id).is_some_and(Chat::restarts);
-    let chat = state
-        .chat_mut(id)
-        .filter(|chat| chat.owner == owner(from))
-        .ok_or_else(|| "no such chat".to_owned())?;
-    let command_id = CommandId::random();
-    let prompts = matches!(
-        &command,
-        Command::Prompt { text, .. } if !bang::is_slash_command(text)
-    );
-    let poke_note = poke::classify(&command);
-    let uploads = chat.uploads(&command);
-    match chat.writer.as_mut() {
-        Some(writer) if !uploads && !waits && chat.held.is_empty() => {
-            if !link::command(writer, command_id, command, suggests) {
-                return Err("the chat's program did not take it".to_owned());
-            }
-        },
-        None if !restarts && !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
-            return Err("the chat is not running".to_owned());
-        },
-        _ => {
-            let kept = if uploads {
-                chat.upload(command_id, command)
-            } else {
-                chat.hold(command_id, command)
-            };
-            if !kept {
-                return Err("the chat is not ready yet".to_owned());
-            }
-        },
-    }
-    // The start's context belongs to the first prompt sent, even one that
-    // brought its own instead.
-    if prompts {
-        chat.context = None;
-        chat.fresh = false;
-    }
-    state.autos.answered(id, answered);
-    let summary = poke::Summary::of(state.chat(id).and_then(|chat| chat.transcript.as_ref()));
-    state.pokes.note(id, command_id, poke_note, summary);
-    state.pending.insert(command_id, Pending {
-        chat: id.to_owned(),
-        to: from.to_owned(),
-        reply,
-        action,
-    });
-    // Answered when the program acknowledges it.
-    Ok(None)
-}
+use commands::send as send_command;
 
 /// Ends a chat's program, when it is still the one the chat started. It waits
 /// on other programs: `chat` is out of the state, and that unlocked.

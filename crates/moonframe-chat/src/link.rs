@@ -251,6 +251,7 @@ pub(crate) fn session(
                 if rejected.is_some() {
                     state.pokes.rejected(id, command);
                 }
+                state.sharing.acknowledge(id, command, rejected.is_none());
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({

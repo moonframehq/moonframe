@@ -612,4 +612,32 @@ return {
 		test.equal(#posts < 360, true)
 		test.equal(posts[#posts].n, 360)
 	end,
+
+	["concurrent pokes to the same chat match results by key even when answered out of order"] = function(test: PluginTest)
+		local app = opened(test)
+		app.host("chat", { available = true, chats = {
+			{ id = "a", owner = "shell", agent = "claude", cwd = "/mods/window-1", status = "live", view = { title = "Cart totals", status = "working" } },
+			{ id = "b", owner = "shell", agent = "codex", cwd = "/mods/window-2", status = "live", view = { title = "Checkout tests", status = "working" } },
+			{ id = "c", owner = "shell", agent = "codex", cwd = "/mods/window-3", status = "live", view = { title = "Discount codes", status = "working" } },
+		} })
+		called(app, "post", { kind = "doing", text = "Rounding." }, "window-1")
+		app.sent "chat"
+		-- Two agents poke the same chat before either answer returns.
+		app.asked()
+		app.send("forum", { tool = "poke", args = { post = 1, text = "First?" }, call = "c-first", by = "window-2", at = 1000 })
+		app.send("forum", { tool = "poke", args = { post = 1, text = "Second?" }, call = "c-second", by = "window-3", at = 1001 })
+		local sent = pokes(app)
+		test.equal(#sent, 2)
+		test.equal(sent[1].id.key ~= nil and sent[2].id.key ~= nil and sent[1].id.key ~= sent[2].id.key, true)
+		-- Second poke is rejected immediately while the first is still waiting for Ack.
+		local second = woken(app, sent[2], "a poke waits in that chat already")
+		test.has(second, "c-second")
+		test.has(second, "Not woken: a poke waits in that chat already. It is kept as #3")
+		-- First poke then succeeds and answers its own caller, not the second.
+		local first = woken(app, sent[1])
+		test.has(first, "c-first")
+		test.has(first, "Poked, as #2")
+		test.equal(app.state("forum").posts[2].unheard, nil)
+		test.equal(app.state("forum").posts[3].unheard, "a poke waits in that chat already")
+	end,
 }

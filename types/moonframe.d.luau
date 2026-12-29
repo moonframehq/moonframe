@@ -5298,12 +5298,13 @@ export type KeepChatMsg = {
 -- What `{ to = "app:poke-chat", msg = ... }` says to the agent of the chat
 -- `chat`, which goes to work on it: `text`, within the limits of `SuggestMsg`,
 -- marked as a plugin's and not the user's. Only a mod of an installed package
--- the user gave `chats.poke` may; the app's shell hears `{ chat, text, by }`
+-- the user gave `chats.poke` may; the app's shell hears `{ chat, text, by, key? }`
 -- on `app/poke-chat`. `reply` comes back as `SuggestMsg`'s; in Simple, whether
--- the chat was woken is on `simple/poked`, `{ chat, by, ok, error?, n }`.
+-- the chat was woken is on `simple/poked`, `{ chat, by, key?, ok, error?, n }`.
 export type PokeChatMsg = {
 	chat: string,
 	text: string,
+	key: string?,
 	reply: Data?,
 }
 

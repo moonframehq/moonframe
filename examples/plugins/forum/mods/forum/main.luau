@@ -45,8 +45,9 @@ end
 local function waking(state: State, sends: { any }): { any }
 	for _, wake in threads.due(state, chats, desk.chat_of, desk.stand) do
 		state.sent += 1
-		table.insert(state.pokes, { key = state.sent, posts = wake.posts, chat = wake.chat })
-		table.insert(sends, { to = "app:poke-chat", msg = { chat = wake.chat, text = wake.text, reply = { asked = state.sent } } })
+		local key = tostring(state.sent)
+		table.insert(state.pokes, { key = key, posts = wake.posts, chat = wake.chat })
+		table.insert(sends, { to = "app:poke-chat", msg = { chat = wake.chat, text = wake.text, key = key, reply = { asked = key } } })
 	end
 	return sends
 end
@@ -171,13 +172,19 @@ local function keep(state: State, msg: any): (State?, { any }?)
 		end
 		-- Answered once the app says whether the chat was woken.
 		state.sent += 1
-		table.insert(state.pokes, { key = state.sent, n = made.n, call = msg.call, chat = wake.chat })
-		wake.reply = { asked = state.sent }
+		local key = tostring(state.sent)
+		table.insert(state.pokes, { key = key, n = made.n, call = msg.call, chat = wake.chat })
+		wake.key = key
+		wake.reply = { asked = key }
 		return state, { { to = "app:poke-chat", msg = wake } }
 	elseif msg.asked and not msg.ok then
 		return went(state, function(one: any) return one.key == msg.asked end, msg.error)
 	elseif msg.topic == "simple/poked" and type(msg.value) == "table" and msg.value.by == MINE then
-		return went(state, function(one: any) return one.chat == msg.value.chat end, if msg.value.ok then nil else msg.value.error or "the app did not say why")
+		local key = msg.value.key
+		local is = if key ~= nil
+			then function(one: any) return one.key == key end
+			else function(one: any) return one.chat == msg.value.chat end
+		return went(state, is, if msg.value.ok then nil else msg.value.error or "the app did not say why")
 	elseif msg.tool == "read" then
 		return state, { { to = "app:answer", msg = { call = msg.call, text = desk.read(state, chats, msg) } } }
 	end

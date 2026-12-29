@@ -12,12 +12,12 @@ local function step(state: any, msg: any, close_history: (any) -> { any }?): { a
 	elseif msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
 		return { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
 	elseif msg.topic == "app/poke-chat" then
-		return { { to = "provider:chat", msg = { poke = msg.value.chat, text = msg.value.text, by = msg.value.by, id = { chat = msg.value.chat, by = msg.value.by } } } }
+		return { { to = "provider:chat", msg = { poke = msg.value.chat, text = msg.value.text, by = msg.value.by, id = { chat = msg.value.chat, by = msg.value.by, key = msg.value.key } } } }
 	elseif msg.action == "poke" then
 		-- For the plugin that asked. `n`: a topic keeps its last value.
 		state.poked = (state.poked or 0) + 1
 		local asked: any = msg.reply
-		return { { to = "topic:simple/poked", msg = { n = state.poked, chat = asked.chat, by = asked.by, ok = msg.ok, error = msg.error } } }
+		return { { to = "topic:simple/poked", msg = { n = state.poked, chat = asked.chat, by = asked.by, key = asked.key, ok = msg.ok, error = msg.error } } }
 	end
 	return nil
 end

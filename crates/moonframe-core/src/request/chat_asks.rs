@@ -60,16 +60,22 @@ pub(super) fn keep(msg: &Data) -> Result<ChatAsk, Error> {
     })
 }
 
-/// `{ chat = "<id>", text = "<words>", reply? = <msg> }`.
+/// `{ chat = "<id>", text = "<words>", key? = "<id>", reply? = <msg> }`.
 pub(super) fn poke(msg: &Data) -> Result<ChatAsk, Error> {
     read(ChatAskKind::Poke, msg, |fields| {
         let chat = chat_in(fields)?;
+        let key = key_in(fields)?;
         let mut rest = fields.clone();
         rest.remove("chat");
-        Ok(BTreeMap::from([
+        rest.remove("key");
+        let mut out = BTreeMap::from([
             ("chat".to_owned(), chat.into()),
             ("text".to_owned(), words(&rest)?.into()),
-        ]))
+        ]);
+        if let Some(key) = key {
+            out.insert("key".to_owned(), key.into());
+        }
+        Ok(out)
     })
 }
 
@@ -82,6 +88,20 @@ fn chat_in(fields: &BTreeMap<String, Data>) -> Result<&str, String> {
         return Err("`chat` is not a chat's id".into());
     }
     Ok(chat)
+}
+
+/// The optional caller correlation key in `fields`.
+fn key_in(fields: &BTreeMap<String, Data>) -> Result<Option<&str>, String> {
+    let Some(value) = fields.get("key") else {
+        return Ok(None);
+    };
+    let Data::String(key) = value else {
+        return Err("`key` is text".into());
+    };
+    if key.is_empty() || key.len() > MAX_CHAT || key.chars().any(char::is_control) {
+        return Err("`key` is not a key".into());
+    }
+    Ok(Some(key))
 }
 
 fn read(
@@ -131,6 +151,24 @@ mod tests {
         let one = asked(vec![("chat", "a".into()), ("text", " Done? ".into())]).unwrap();
         assert_eq!(one.get("text"), Some(&"Done?".into()));
         assert_eq!(one.get("chat"), Some(&"a".into()));
+        assert_eq!(one.get("key"), None);
+        let keyed = asked(vec![
+            ("chat", "a".into()),
+            ("text", "Done?".into()),
+            ("key", "p1".into()),
+        ])
+        .unwrap();
+        assert_eq!(keyed.get("key"), Some(&"p1".into()));
+        for bad in ["".into(), "a\nb".into(), Data::Integer(1)] {
+            assert!(
+                asked(vec![
+                    ("chat", "a".into()),
+                    ("text", "a".into()),
+                    ("key", bad)
+                ])
+                .is_err()
+            );
+        }
         assert!(asked(vec![("text", "Done?".into())]).is_err());
         assert!(asked(vec![("chat", "a".into())]).is_err());
         assert!(asked(vec![("chat", "a".into()), ("text", "a\u{200B}".into())]).is_err());
