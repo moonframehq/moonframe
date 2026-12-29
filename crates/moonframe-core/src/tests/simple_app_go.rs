@@ -105,14 +105,18 @@ fn a_window_opens_another_app_and_its_bar_leads_back() {
 #[test]
 fn a_simple_link_opens_an_app_and_nothing_else() {
     let (_dir, mut ws) = two_apps();
-    let link = |host: &str, path: &str| {
+    let link_of = |scheme: &str, host: &str, path: &str| {
         Data::map([
-            ("url", format!("simple://{host}{path}").as_str().into()),
-            ("scheme", "simple".into()),
+            ("url", format!("{scheme}://{host}{path}").as_str().into()),
+            ("scheme", scheme.into()),
             ("host", host.into()),
             ("path", path.into()),
         ])
     };
+    let link = |host: &str, path: &str| link_of("simple", host, path);
+    // By the name it is to have too.
+    ws.app_news("url", link_of("moonpane", "app", "/window-7"));
+    assert_eq!(shown(&ws).as_deref(), Some("window-7"));
     ws.app_news("url", link("app", "/window-8"));
     assert_eq!(shown(&ws).as_deref(), Some("window-8"));
     for (host, path) in [

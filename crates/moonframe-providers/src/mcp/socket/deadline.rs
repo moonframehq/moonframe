@@ -35,7 +35,9 @@ impl<'a> Deadline<'a> {
 /// the other invalid one, never gets here.
 fn unless_closed(set: io::Result<()>) -> io::Result<()> {
     match set {
-        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        Err(error) if cfg!(target_os = "macos") && error.kind() == io::ErrorKind::InvalidInput => {
+            Ok(())
+        },
         set => set,
     }
 }
@@ -61,7 +63,14 @@ impl Write for Deadline<'_> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use {
+        crate::mcp::socket::Deadline,
+        std::{
+            io::{self, Read as _, Write as _},
+            os::unix::net::UnixStream,
+            time::Duration,
+        },
+    };
 
     #[test]
     fn what_was_said_before_the_other_end_closed_is_read() {

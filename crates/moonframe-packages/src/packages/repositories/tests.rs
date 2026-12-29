@@ -147,6 +147,17 @@ fn one_repository_lists_its_plugins_and_fetches_only_the_one_installed() {
 }
 
 #[test]
+fn a_repository_for_moonpane_is_one_for_simple() {
+    let place = Place::new();
+    let list = LIST.replace("\"simple\"", "\"moonpane\"");
+    assert_ne!(list, LIST);
+    place.change(INDEX, &list);
+    let found = place.add();
+    let titles: Vec<&str> = found.plugins.iter().map(|one| &*one.title).collect();
+    assert_eq!(titles, ["Tally", "The Clock"]);
+}
+
+#[test]
 fn what_was_fetched_shows_without_the_network() {
     let place = Place::new();
     let before = place.add();
