@@ -4,10 +4,34 @@ use {
         Cursor, EndpointId, Entry, EntryId, EntryKind, SessionInfo, Transcript, sharing::Update,
     },
     sheprd_relay::{Endpoint, client, endpoint::decode_pin},
-    sheprd_share::{Content, History, gateway::peer::Peer, link, worker::Owner},
+    sheprd_share::{gateway::peer::Peer, link, worker::Owner},
     std::time::Duration,
     tokio::sync::{mpsc, oneshot, watch},
 };
+
+#[test]
+fn only_an_accepted_notice_opens_the_source() {
+    for accepted in [false, true] {
+        let (sent, received) = std::sync::mpsc::channel();
+        let mut live = Live::start(
+            Vec::new(),
+            || None,
+            move |event| {
+                if let Event::Ended(result) = event {
+                    sent.send(result).unwrap();
+                }
+            },
+        )
+        .unwrap();
+        live.acknowledge(accepted);
+        let result = received.recv_timeout(Duration::from_secs(5)).unwrap();
+        if accepted {
+            assert!(matches!(result, Err(crate::Error::Disconnected)));
+        } else {
+            assert!(matches!(result, Err(crate::Error::Unconfirmed)));
+        }
+    }
+}
 
 #[test]
 fn relay_requires_secure_transport_and_a_pin() {
@@ -84,20 +108,22 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
             .snapshot(&EndpointId::random(), cursor, &transcript)
             .is_none()
     );
+    // A reply begins after the click but before the gateway starts.
+    transcript.entries.push(Entry {
+        id: EntryId(2),
+        kind: EntryKind::Agent {
+            text: "Starting".into(),
+        },
+    });
+    cursor.seq += 1;
+    let first = selection.snapshot(&chat, cursor, &transcript).unwrap();
     let (source, feed) = watch::channel(Some(first.clone()));
-    let id = owner
-        .create(
-            feed,
-            History::FromNow,
-            Content::default(),
-            Duration::from_secs(60),
-        )
-        .await
-        .unwrap();
+    let id = crate::create(&owner, feed).await.unwrap();
     let (latest, current) = watch::channel(first);
     let (updates, changed) = mpsc::channel(1);
     let (stop, stopped) = oneshot::channel();
     let live = Live {
+        approval: None,
         updates,
         _stop: stop,
     };
@@ -134,12 +160,17 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
     else {
         panic!()
     };
-    assert!(before.entries.is_empty());
-    let framed = moonframe_chat_view::frame("private app context", "Plan a trip");
+    assert_eq!(before.entries.len(), 1);
+    assert!(matches!(&before.entries[0].kind, EntryKind::Agent { text } if text == "Starting"));
+    transcript.entries[1].kind = EntryKind::Agent {
+        text: "Starting here".into(),
+    };
+    let framed =
+        moonframe_chat_view::frame("private app context", "Plan a trip /share/card#private");
     let text = moonframe_chat_view::auto::tell(moonframe_chat_view::auto::Sender::User, &framed);
     transcript.entries.extend([
         Entry {
-            id: EntryId(2),
+            id: EntryId(3),
             kind: EntryKind::User {
                 text: format!("{text}\n{}private-file", herdr_chat_protocol::ATTACHED),
                 files: 1,
@@ -148,13 +179,13 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
             },
         },
         Entry {
-            id: EntryId(3),
+            id: EntryId(4),
             kind: EntryKind::Thought {
                 text: "private reasoning".into(),
             },
         },
         Entry {
-            id: EntryId(4),
+            id: EntryId(5),
             kind: EntryKind::Tool(herdr_chat_protocol::Tool {
                 call_id: "private-call".into(),
                 content: vec![herdr_chat_protocol::ToolContent::Text {
@@ -169,9 +200,32 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
             }),
         },
         Entry {
-            id: EntryId(5),
+            id: EntryId(6),
+            kind: EntryKind::User {
+                text: moonframe_chat_view::auto::tell(
+                    moonframe_chat_view::auto::Sender::Auto,
+                    "auto only",
+                ),
+                files: 0,
+                guest: None,
+                note: None,
+            },
+        },
+        Entry {
+            id: EntryId(7),
+            kind: EntryKind::User {
+                text: "guest only".into(),
+                files: 0,
+                guest: Some(herdr_chat_protocol::Guest::new("Ada", "web")),
+                note: None,
+            },
+        },
+        Entry {
+            id: EntryId(8),
             kind: EntryKind::Agent {
-                text: "Visit Lisbon".into(),
+                text:
+                    "Visit Lisbon\n~~~sheprd-luau\nreturn 1\n~~~\nhttps://relay.test/share/#secret"
+                        .into(),
             },
         },
     ]);
@@ -184,12 +238,13 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let Update::Snapshot { transcript: shown, .. } = peer.read(None).await.unwrap() else { panic!() };
-            if shown.entries.is_empty() { continue; }
+            if shown.entries == before.entries { continue; }
             assert!(shown.read_only);
             assert!(shown.session.is_none());
-            assert_eq!(shown.entries.len(), 2);
-            assert!(matches!(&shown.entries[0].kind, EntryKind::User { text, files: 0, note: None, .. } if text == "Plan a trip"));
-            assert!(matches!(&shown.entries[1].kind, EntryKind::Agent { text } if text == "Visit Lisbon"));
+            assert_eq!(shown.entries.len(), 3);
+            assert!(matches!(&shown.entries[0].kind, EntryKind::Agent { text } if text == "Starting here"));
+            assert!(matches!(&shown.entries[1].kind, EntryKind::User { text, files: 0, note: None, .. } if text == "Plan a trip /share/[redacted]"));
+            assert!(matches!(&shown.entries[2].kind, EntryKind::Agent { text } if text == "Visit Lisbon\n~~~luau\nreturn 1\n~~~\nhttps://relay.test/share/[redacted]"));
             break;
         }
     }).await.unwrap();

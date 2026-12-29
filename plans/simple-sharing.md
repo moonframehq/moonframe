@@ -282,16 +282,21 @@ and a hostile archive is refused.
 
 **Available in the chat provider.** The native `moonframe-share` crate runs
 Sheprd's v0 gateway on a worker thread. It allows one live link at a time
-to a connected local chat owned by the shell. Guests see new user and agent
-text only. The host omits prior entries, app context, file attachments,
-tools and reasoning. The link lasts up to 12 hours and ends on stop, chat
-disconnect, session replacement or app exit.
+to a connected local chat owned by the shell. The chat program must
+acknowledge the sharing notice before the host contacts a relay. Guests see
+owner and agent text starting at the click, including replies begun during
+setup. The host omits prior entries, Auto and guest prompts, app context,
+attachments, tools and reasoning. Agent components appear as inert code.
+Recognized invitation fragments are masked, but other secrets can still
+appear in conversation text. The link lasts up to 12 hours and ends on
+stop, chat disconnect, session replacement or app exit.
 
 In Simple, open Share beside a local chat's name and choose **Create Link**.
 Once the bar says **Live**, choose **Copy Link**. Anyone with that link can
-read new messages. The desktop clears the clipboard after a minute if the
-link is still there. **Stop Sharing** disconnects readers. **Cancel** stops
-a connection in progress.
+read new messages. Simple asks macOS and Windows to exclude the invitation
+from clipboard history and device sync. While running, it tries to clear
+the link after a minute if still present. Clipboard managers may keep it.
+**Stop Sharing** disconnects readers. **Cancel** stops a connection in progress.
 
 Only an explicit start contacts the relays. Simple tries Sheprd's San
 Francisco and Amsterdam relays concurrently with their built-in QUIC
@@ -305,9 +310,11 @@ share_relay = { address = "https://relay.example.org", pin = "<QUIC certificate 
 ```
 
 The guarded shell's share panel sends `live_link`, `copy_live_link` and
-`stop_sharing` to `provider:chat`, each with the chat ID. The native provider
-keeps the invitation in memory. Only the active chat ID and link expiry
-are published in `app.chat.sharing`. The expiry is absent while connecting.
+`stop_sharing` to `provider:chat`, each with the chat ID. The panel offers
+creation for IDs in `app.chat.live_links`. Copy and stop include the generation
+shown when the button was drawn. The native provider keeps the invitation
+in memory. Only the active chat ID, generation and link expiry are published
+in `app.chat.sharing`. The expiry is absent while connecting.
 Run `cargo test --locked -p moonframe-share --lib` for the local relay and
 guest test and `cargo test --locked -p moonframe-core --lib simple_copies`
 for the panel.

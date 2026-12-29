@@ -4,7 +4,8 @@
 mod name;
 
 use {
-    crate::{Chat, Chats, Phase, lock, send_to},
+    crate::{Chat, Chats, Phase, State, link, lock, send_to},
+    herdr_chat_protocol::{Command, CommandId},
     moonframe_providers::{Handle, to_json},
     moonframe_share::{Event, Live, Relay, Source},
     secrecy::{ExposeSecret as _, SecretString},
@@ -12,9 +13,11 @@ use {
     std::sync::Arc,
 };
 
+pub(crate) type CopyLink = fn(String, Box<dyn FnOnce(bool) + Send>);
+
 struct Active {
     chat: String,
-    ticket: Arc<()>,
+    ticket: CommandId,
     live: Live,
     invitation: Option<(SecretString, u64)>,
 }
@@ -29,7 +32,7 @@ impl Sharing {
         let Some(active) = &self.active else {
             return Value::Null;
         };
-        json!({ "chat": active.chat, "expires_ms": active.invitation.as_ref().map(|(_, expiry)| expiry) })
+        json!({ "chat": active.chat, "generation": active.ticket, "expires_ms": active.invitation.as_ref().map(|(_, expiry)| expiry) })
     }
 
     pub(crate) fn changed(&self, id: &str) {
@@ -40,17 +43,65 @@ impl Sharing {
         }
     }
 
-    pub(crate) fn stop(&mut self, id: &str) -> bool {
-        self.active.take_if(|active| active.chat == id).is_some()
+    pub(crate) fn acknowledge(&mut self, id: &str, command: CommandId, accepted: bool) {
+        if let Some(active) = &mut self.active
+            && active.chat == id
+            && active.ticket == command
+        {
+            active.live.acknowledge(accepted);
+        }
+    }
+
+    fn current(&self, id: &str, message: &Value) -> Option<&Active> {
+        self.active
+            .as_ref()
+            .filter(|active| active.chat == id && message["generation"] == json!(active.ticket))
     }
 }
 
-fn available(chat: &Chat) -> bool {
+impl State {
+    pub(crate) fn stop_sharing(&mut self, id: &str) {
+        if self
+            .sharing
+            .active
+            .as_ref()
+            .is_some_and(|active| active.chat == id)
+        {
+            self.stop_active_share();
+        }
+    }
+
+    pub(crate) fn stop_active_share(&mut self) {
+        let Some(active) = self.sharing.active.take() else {
+            return;
+        };
+        drop(active.live);
+        // The chat program also clears notices on disconnect. Use the
+        // original ID so a delayed stop cannot affect another share.
+        if let Some(writer) = self
+            .chat_mut(&active.chat)
+            .and_then(|chat| chat.writer.as_mut())
+        {
+            let off = Command::SetShared {
+                share: active.ticket.0,
+                on: false,
+                tools: false,
+            };
+            link::command(writer, CommandId::random(), off, false);
+        }
+        self.dirty = true;
+    }
+}
+
+pub(crate) fn available(chat: &Chat) -> bool {
     chat.owner == "shell"
         && !chat.closing
         && chat.host.is_none()
         && chat.phase == Phase::Live
         && chat.writer.is_some()
+        && chat.endpoint.is_some()
+        && chat.cursor.is_some()
+        && chat.transcript.as_ref().and_then(Source::session).is_some()
 }
 
 fn relays(settings: &Value) -> Result<Vec<Relay>, String> {
@@ -67,7 +118,7 @@ fn relays(settings: &Value) -> Result<Vec<Relay>, String> {
 
 impl Chats {
     /// Use the desktop's short-lived clipboard for invitations.
-    pub fn with_link_copy(copy: fn(String)) -> Self {
+    pub fn with_link_copy(copy: CopyLink) -> Self {
         let mut chats = Self::default();
         chats.copy_link = Some(copy);
         chats
@@ -97,26 +148,45 @@ impl Chats {
         let id = message[action].as_str().ok_or("Choose a chat")?;
         let mut state = lock(&self.state);
         if action == "stop_sharing" {
-            if !state.sharing.stop(id) {
-                return Err("This chat is not shared".into());
-            }
-            state.dirty = true;
+            state
+                .sharing
+                .current(id, message)
+                .ok_or("The live link has changed")?;
+            state.stop_active_share();
             return Ok(Some(json!({ "chat": id })));
         }
         let copy = self
             .copy_link
             .ok_or("Live links need the desktop clipboard")?;
         if action == "copy_live_link" {
-            let (link, expiry) = state
+            let active = state
                 .sharing
-                .active
+                .current(id, message)
+                .ok_or("The live link has changed")?;
+            let (link, _) = active
+                .invitation
                 .as_ref()
-                .filter(|active| active.chat == id)
-                .and_then(|active| active.invitation.as_ref())
                 .filter(|(_, expires)| *expires > crate::now_ms())
                 .ok_or("The live link is no longer available")?;
-            copy(link.expose_secret().to_owned());
-            return Ok(Some(json!({ "chat": id, "expires_ms": expiry })));
+            let link = link.expose_secret().to_owned();
+            let ticket = active.ticket;
+            drop(state);
+            let origin = host.origin();
+            let host = host.clone();
+            let chat = id.to_owned();
+            let to = from.to_owned();
+            copy(
+                link,
+                Box::new(move |ok| {
+                    let mut answer =
+                        json!({ "action": action, "chat": chat, "generation": ticket, "ok": ok });
+                    if !ok {
+                        answer["error"] = json!("Could not copy the link to the clipboard");
+                    }
+                    send_to(&host, origin, &to, &answer);
+                }),
+            );
+            return Ok(None);
         }
         let source = state
             .chat(id)
@@ -134,11 +204,15 @@ impl Chats {
         }
 
         let relays = relays(&to_json(host.settings()))?;
+        let ticket = CommandId::random();
         let weak = Arc::downgrade(&self.state);
         let chat_id = id.to_owned();
         let read = move || {
             let shared = weak.upgrade()?;
             let state = lock(&shared);
+            if state.sharing.active.as_ref()?.ticket != ticket {
+                return None;
+            }
             let chat = state
                 .chat(&chat_id)
                 .filter(|chat| !state.detached && available(chat))?;
@@ -154,8 +228,6 @@ impl Chats {
         let chat = id.to_owned();
         let weak = Arc::downgrade(&self.state);
         // The same chat may already have another link when a worker exits.
-        let ticket = Arc::new(());
-        let current = ticket.clone();
         let live = Live::start(relays, read, move |event| {
             let Some(shared) = weak.upgrade() else {
                 return;
@@ -165,7 +237,7 @@ impl Chats {
                 .sharing
                 .active
                 .as_mut()
-                .filter(|active| Arc::ptr_eq(&active.ticket, &current))
+                .filter(|active| active.ticket == ticket)
             else {
                 return;
             };
@@ -175,7 +247,7 @@ impl Chats {
                     None
                 },
                 Event::Ended(result) => {
-                    state.sharing.active = None;
+                    state.stop_active_share();
                     result.err()
                 },
             };
@@ -194,6 +266,18 @@ impl Chats {
             }
         })
         .map_err(|error| error.to_string())?;
+        let notice = Command::SetShared {
+            share: ticket.0,
+            on: true,
+            tools: false,
+        };
+        let writer = state
+            .chat_mut(id)
+            .and_then(|chat| chat.writer.as_mut())
+            .ok_or("Choose a connected local chat")?;
+        if !link::command(writer, ticket, notice, false) {
+            return Err("Could not notify the chat program about sharing".into());
+        }
         state.sharing.active = Some(Active {
             chat: id.to_owned(),
             ticket,
@@ -210,7 +294,9 @@ impl Chats {
 mod tests {
     use {
         crate::{auto::tests::provider, connection, lock, tests::host},
-        herdr_chat_protocol::{Cursor, EndpointId, SessionInfo},
+        herdr_chat_protocol::{
+            ClientMessage, Command, CommandId, Cursor, EndpointId, SessionInfo, read_frame,
+        },
         serde_json::json,
     };
 
@@ -249,7 +335,7 @@ mod tests {
     #[test]
     fn live_links_require_the_guarded_panel_a_connected_chat_and_valid_settings() {
         let mut chats = provider();
-        chats.copy_link = Some(drop);
+        chats.copy_link = Some(|_, _| panic!("unexpected clipboard write"));
         let dir = tempfile::tempdir().unwrap();
         let (host, _) = host(r#"{"share_relay":{}}"#, dir.path());
         let ask = json!({"live_link": "c1", "share_relay": {"address": "https://127.0.0.1:1", "pin": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}});
@@ -265,22 +351,7 @@ mod tests {
             chats.handle(&host, "shell", &ask).unwrap().1.unwrap_err(),
             "Choose a connected local chat"
         );
-        let ((_, writer), _peer) = connection::pair();
-        {
-            let mut state = lock(&chats.state);
-            let chat = &mut state.chats[0];
-            chat.writer = Some(writer);
-            chat.cursor = Some(Cursor::new_epoch());
-            chat.endpoint = Some(EndpointId::random());
-            chat.transcript.as_mut().unwrap().session = Some(SessionInfo {
-                restored_entries: Default::default(),
-                can_steer: false,
-                id: "local".into(),
-                cwd: None,
-                title: None,
-                continued: None,
-            });
-        }
+        let _peer = connect(&chats);
         assert_eq!(
             chats
                 .handle(&host, "shell/chat-share#share-1", &ask)
@@ -296,5 +367,126 @@ mod tests {
                 .1
                 .is_err()
         );
+    }
+
+    fn connect(chats: &crate::Chats) -> sheprd_client::private_endpoint::Reader {
+        let ((_, writer), (mut peer, _)) = connection::pair();
+        {
+            let mut state = lock(&chats.state);
+            let chat = &mut state.chats[0];
+            chat.writer = Some(writer);
+            assert!(!crate::share::available(chat));
+            chat.cursor = Some(Cursor::new_epoch());
+            chat.endpoint = Some(EndpointId::random());
+            chat.transcript.as_mut().unwrap().session = None;
+            assert!(!crate::share::available(chat));
+            chat.transcript.as_mut().unwrap().session = Some(SessionInfo {
+                restored_entries: Default::default(),
+                can_steer: false,
+                id: "local".into(),
+                cwd: None,
+                title: None,
+                continued: None,
+            });
+            assert!(crate::share::available(chat));
+        }
+        peer.set_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        peer
+    }
+
+    fn notice(peer: &mut impl std::io::Read, on: bool) -> CommandId {
+        let Some(ClientMessage::Command {
+            id,
+            command:
+                Command::SetShared {
+                    share,
+                    on: active,
+                    tools,
+                },
+        }) = read_frame(peer).unwrap()
+        else {
+            panic!("missing sharing notice")
+        };
+        assert_eq!(active, on);
+        assert!(!tools);
+        assert_eq!(id.0 == share, on);
+        CommandId(share)
+    }
+
+    #[test]
+    fn stale_requests_and_acks_cannot_affect_a_replacement_share() {
+        let mut chats = provider();
+        chats.copy_link = Some(|_, _| panic!("stale copy reached the clipboard"));
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _) = host("{}", dir.path());
+        let mut peer = connect(&chats);
+        let start = json!({"live_link": "c1"});
+        chats.share(&host, "shell", "live_link", &start).unwrap();
+        let first = notice(&mut peer, true);
+        let stop = json!({"stop_sharing": "c1", "generation": first});
+        chats.share(&host, "shell", "stop_sharing", &stop).unwrap();
+        assert_eq!(notice(&mut peer, false), first);
+
+        chats.share(&host, "shell", "live_link", &start).unwrap();
+        let second = notice(&mut peer, true);
+        assert_ne!(first, second);
+        {
+            let mut state = lock(&chats.state);
+            state.sharing.acknowledge("c1", first, false);
+            assert_eq!(state.sharing.status()["generation"], json!(second));
+            state.sharing.active.as_mut().unwrap().invitation =
+                Some((String::from("private").into(), u64::MAX));
+        }
+        for action in ["stop_sharing", "copy_live_link"] {
+            for stale in [
+                json!({action: "c1"}),
+                json!({action: "c1", "generation": first}),
+            ] {
+                assert!(chats.share(&host, "shell", action, &stale).is_err());
+            }
+        }
+        // The program refuses the new notice. No relay may be contacted.
+        lock(&chats.state).sharing.acknowledge("c1", second, false);
+        assert_eq!(notice(&mut peer, false), second);
+        assert!(lock(&chats.state).sharing.active.is_none());
+    }
+
+    #[test]
+    fn published_eligibility_tracks_the_session_and_history_boundary() {
+        let mut chats = provider();
+        chats.copy_link = Some(|_, _| panic!("unexpected copy"));
+        let dir = tempfile::tempdir().unwrap();
+        let (host, seen) = host("{}", dir.path());
+        let eligible = || {
+            lock(&chats.state).dirty = true;
+            chats.publish(&host);
+            crate::tests::published(&seen)["live_links"]["c1"] == true
+        };
+        assert!(!eligible());
+        let _peer = connect(&chats);
+        assert!(eligible());
+        {
+            let mut state = lock(&chats.state);
+            let transcript = state.chats[0].transcript.as_mut().unwrap();
+            transcript.entries.clear();
+            transcript.truncated = true;
+        }
+        assert!(!eligible());
+    }
+
+    #[test]
+    fn dropping_the_provider_cancels_a_pending_notice() {
+        let mut chats = provider();
+        chats.copy_link = Some(|_, _| panic!("unexpected copy"));
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _) = host("{}", dir.path());
+        let mut peer = connect(&chats);
+        chats
+            .share(&host, "shell", "live_link", &json!({"live_link": "c1"}))
+            .unwrap();
+        let ticket = notice(&mut peer, true);
+        drop(chats);
+        assert_eq!(notice(&mut peer, false), ticket);
     }
 }

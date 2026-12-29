@@ -91,7 +91,7 @@ local function progress(service: any, id: string): (boolean, boolean, boolean)
 		local failed = record.status == "failed"
 			or record.status == "ended"
 			or (view ~= nil and (view.status == "failed" or view.status == "exited"))
-		local local_live = service.live_links == true and record.status == "live" and record.owner == "shell" and not record.host
+		local local_live = type(service.live_links) == "table" and service.live_links[id] == true
 		return kept, kept or failed or (view ~= nil and view.ended == true), local_live
 	end
 	return false, false, false

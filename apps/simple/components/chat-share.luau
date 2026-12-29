@@ -1,13 +1,13 @@
 -- Simple's guarded share panel. The chat provider owns the live link and
--- copies it on request. Only the chat id and expiry reach this view.
+-- copies it on request. Only the chat id, generation and expiry reach this view.
 
 local icon_button = use "icon-button"
 
-type Props = { can_link: boolean?, sharing: { chat: string, expires_ms: number? }?, chat: string, title: string?, mod: string?, mac: boolean?, hidden: boolean?, bare: boolean? }
+type Props = { can_link: boolean?, sharing: { chat: string, generation: string, expires_ms: number? }?, chat: string, title: string?, mod: string?, mac: boolean?, hidden: boolean?, bare: boolean? }
 
 type State = {
 	open: boolean,
-	copied: number?,
+	copied: string?,
 	link_error: string?,
 	-- nil until suggested or edited. An empty string is a deliberate omission.
 	from: string?,
@@ -74,6 +74,7 @@ local function live_panel(props: Props, state: State): Element?
 	if not props.can_link and not active then
 		return nil
 	end
+	local generation = if active and sharing then sharing.generation else nil
 	local expires = if active and sharing then sharing.expires_ms else nil
 	return ui.column {
 		gap = "small",
@@ -83,7 +84,7 @@ local function live_panel(props: Props, state: State): Element?
 			ui.icon { name = if expires then "radio" else "link", size = "small", tone = if expires then "success" else "muted" },
 			ui.text { "Live Link", weight = "semibold" },
 			ui.spacer(),
-			if active then ui.button { if expires then "Stop Sharing" else "Cancel", variant = "outline", small = true, msg = "stop-link", asks = "Stop sharing this chat?" }
+			if active then ui.button { if expires then "Stop Sharing" else "Cancel", variant = "outline", small = true, msg = { link = "stop", generation = generation }, asks = "Stop sharing this chat?" }
 			elseif not sharing then ui.button { "Create Link", variant = "primary", small = true, msg = "start-link", asks = "Create a live link to new messages in this chat?" }
 			else nil,
 		},
@@ -96,9 +97,10 @@ local function live_panel(props: Props, state: State): Element?
 		else ui.text { "Anyone with the link can read new messages for up to 12 hours while this chat stays connected.", size = "small", tone = "muted", wrap = true },
 		expires and ui.row {
 			gap = "small", align = "center",
-			ui.button { "Copy Link", icon = "copy", small = true, variant = "primary", msg = "copy-link", asks = "Copy the private live link to the clipboard?" },
-			state.copied == expires and ui.text { "Copied for 1 minute", tone = "success", size = "small" },
+			ui.button { "Copy Link", icon = "copy", small = true, variant = "primary", msg = { link = "copy", generation = generation }, asks = "Copy the private live link to the clipboard?" },
+			state.copied == generation and ui.text { "Copied", tone = "success", size = "small" },
 		},
+		expires and ui.text { "Simple tries to clear the link after 1 minute. Clipboard history may keep a copy.", size = "small", tone = "muted", wrap = true },
 		state.link_error and ui.text { state.link_error, size = "small", tone = "danger", wrap = true },
 		ui.divider(),
 	}
@@ -114,7 +116,7 @@ return component {
 	props = {
 		["chat"] = "the `app.chat` chat",
 		["can_link"] = "this is a connected local chat",
-		["sharing"] = "the provider's active chat and its link expiry, once ready",
+		["sharing"] = "the active chat, link generation and expiry once ready",
 		["title"] = "its name, for the file and its reader",
 		["mod"] = "its window's mod, when it has one",
 		["mac"] = "the system has a share menu",
@@ -143,7 +145,7 @@ return component {
 			end
 		elseif msg == "close" then
 			state.open = false
-		elseif msg == "start-link" or msg == "stop-link" or msg == "copy-link" then
+		elseif msg == "start-link" or (type(msg) == "table" and (msg.link == "stop" or msg.link == "copy")) then
 			if not state.open or props.hidden then
 				return nil, nil
 			end
@@ -152,13 +154,16 @@ return component {
 				if not props.can_link or sharing then
 					return nil, nil
 				end
-			elseif not sharing or sharing.chat ~= props.chat or (msg == "copy-link" and not sharing.expires_ms) then
+			elseif not sharing or sharing.chat ~= props.chat or sharing.generation ~= msg.generation or (msg.link == "copy" and not sharing.expires_ms) then
 				return nil, nil
 			end
 			state.link_error = nil
 			state.copied = nil
-			local action = if msg == "start-link" then "live_link" elseif msg == "stop-link" then "stop_sharing" else "copy_live_link"
-			return state, { { to = "provider:chat", msg = { [action] = props.chat } } }
+			if msg == "start-link" then
+				return state, { { to = "provider:chat", msg = { live_link = props.chat } } }
+			end
+			local action = if msg.link == "stop" then "stop_sharing" else "copy_live_link"
+			return state, { { to = "provider:chat", msg = { [action] = props.chat, generation = msg.generation } } }
 		elseif msg == "debug" then
 			state.open = false
 			return state, { { to = "parent", msg = "export-debug" } }
@@ -199,13 +204,13 @@ return component {
 			state.waiting_state = false
 			return state, send(props, state, to, msg.state)
 		elseif msg.action == "live_link" or msg.action == "copy_live_link" or msg.action == "stop_sharing" then
-			if msg.chat and msg.chat ~= props.chat then
+			if (msg.chat and msg.chat ~= props.chat) or (msg.generation and (not props.sharing or msg.generation ~= props.sharing.generation)) then
 				return nil, nil
 			end
 			if not msg.ok then
 				state.link_error = msg.error or "The live link is unavailable."
-			elseif msg.action == "copy_live_link" then
-				state.copied = msg.expires_ms
+			elseif msg.action == "copy_live_link" and type(msg.generation) == "string" then
+				state.copied = msg.generation
 			end
 		elseif msg.action == "send_copy" then
 			state.busy = false

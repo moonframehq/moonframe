@@ -371,7 +371,7 @@ impl State {
         why: &str,
         include_held: bool,
     ) {
-        self.sharing.stop(chat);
+        self.stop_sharing(chat);
         let held_ids: Vec<CommandId> = if include_held {
             Vec::new()
         } else {
@@ -440,7 +440,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
-    copy_link: Option<fn(String)>,
+    copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
@@ -687,7 +687,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
-        state.sharing = share::Sharing::default();
+        state.stop_active_share();
         state.teams.stop();
         state.hang_up();
         let recordings: Vec<Chat> = state

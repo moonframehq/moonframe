@@ -146,7 +146,7 @@ fn calendars() -> Box<dyn Native> {
 fn chat() -> Box<dyn Native> {
     #[cfg(feature = "env")]
     return Box::new(moonframe_chat::Chats::with_link_copy(
-        crate::signing_dialog::copy,
+        crate::signing_dialog::copy_link,
     ));
     #[cfg(not(feature = "env"))]
     moonframe_chat::native()

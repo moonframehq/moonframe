@@ -416,26 +416,40 @@ fn live_links_follow_the_provider_across_panel_reopens() {
         let Data::Map(mut service) = service(&[]) else {
             panic!()
         };
-        service.insert("live_links".into(), true.into());
+        service.insert("live_links".into(), map([("a", true.into())]));
         service.insert("sharing".into(), sharing);
         ws.set_host("chat", Data::Map(service));
     };
     let panel = |ws: &Workspace| format!("{:?}", ws.slot(SHARE).unwrap().view().unwrap());
-    status(&mut ws, Data::Nil);
     let (to, msg) = ws
         .agent_command(SHELL, "show_chat", Some("1:a"), false)
         .unwrap();
     ws.send(&to, &to, msg);
     ws.send(SHARE, SHARE, "toggle".into());
+    // The connection is live but the provider has no usable session yet.
+    assert!(!panel(&ws).contains("Create Link"));
+    ws.send(SHARE, SHARE, "start-link".into());
+    assert!(
+        ws.take_outbox()
+            .iter()
+            .all(|(_, _, msg)| msg.get("live_link").is_none())
+    );
+    status(&mut ws, Data::Nil);
     assert!(panel(&ws).contains("Create Link"));
+    let press = |link: &str, generation: &str| {
+        map([("link", link.into()), ("generation", generation.into())])
+    };
     ws.send(SHARE, SHARE, "start-link".into());
     assert_eq!(
         sent(&mut ws, "live_link").get("live_link"),
         Some(&"a".into())
     );
-    status(&mut ws, map([("chat", "a".into())]));
+    status(
+        &mut ws,
+        map([("chat", "a".into()), ("generation", "first".into())]),
+    );
     assert!(panel(&ws).contains("Connecting to the relay"));
-    ws.send(SHARE, SHARE, "copy-link".into());
+    ws.send(SHARE, SHARE, press("copy", "first"));
     assert!(
         ws.take_outbox()
             .iter()
@@ -444,36 +458,58 @@ fn live_links_follow_the_provider_across_panel_reopens() {
     ws.send(SHARE, SHARE, "close".into());
     status(
         &mut ws,
-        map([("chat", "a".into()), ("expires_ms", Data::Integer(123))]),
+        map([
+            ("chat", "a".into()),
+            ("generation", "first".into()),
+            ("expires_ms", Data::Integer(123)),
+        ]),
     );
     assert!(panel(&ws).contains("Manage live link"));
     ws.send(SHARE, SHARE, "toggle".into());
     assert!(panel(&ws).contains("Stop Sharing"));
-    ws.send(SHARE, SHARE, "copy-link".into());
-    assert_eq!(
-        sent(&mut ws, "copy_live_link").get("copy_live_link"),
-        Some(&"a".into())
-    );
-    ws.send(
-        SHARE,
-        SHARE,
+    ws.send(SHARE, SHARE, press("copy", "first"));
+    let copy = sent(&mut ws, "copy_live_link");
+    assert_eq!(copy.get("copy_live_link"), Some(&"a".into()));
+    assert_eq!(copy.get("generation"), Some(&"first".into()));
+    assert!(!panel(&ws).contains("Copied"));
+    let reply = |ok: bool| {
         map([
             ("action", "copy_live_link".into()),
-            ("ok", true.into()),
+            ("generation", "first".into()),
+            ("ok", ok.into()),
+        ])
+    };
+    ws.send(SHARE, SHARE, reply(false));
+    assert!(panel(&ws).contains("unavailable"));
+    ws.send(SHARE, SHARE, press("copy", "first"));
+    sent(&mut ws, "copy_live_link");
+    ws.send(SHARE, SHARE, reply(true));
+    assert!(panel(&ws).contains("Copied"));
+    ws.send(SHARE, SHARE, press("stop", "first"));
+    let stop = sent(&mut ws, "stop_sharing");
+    assert_eq!(stop.get("stop_sharing"), Some(&"a".into()));
+    assert_eq!(stop.get("generation"), Some(&"first".into()));
+    status(
+        &mut ws,
+        map([
+            ("chat", "a".into()),
+            ("generation", "second".into()),
             ("expires_ms", Data::Integer(123)),
         ]),
     );
-    assert!(panel(&ws).contains("Copied for 1 minute"));
-    ws.send(SHARE, SHARE, "stop-link".into());
-    assert_eq!(
-        sent(&mut ws, "stop_sharing").get("stop_sharing"),
-        Some(&"a".into())
-    );
+    ws.send(SHARE, SHARE, reply(true));
+    assert!(!panel(&ws).contains("Copied"));
+    for action in ["copy", "stop"] {
+        ws.send(SHARE, SHARE, press(action, "first"));
+    }
+    assert!(ws.take_outbox().iter().all(
+        |(_, _, msg)| msg.get("stop_sharing").is_none() && msg.get("copy_live_link").is_none()
+    ));
     status(&mut ws, Data::Nil);
     assert!(panel(&ws).contains("Create Link"));
     status(&mut ws, map([("chat", "b".into())]));
     assert!(panel(&ws).contains("Another chat is live"));
-    ws.send(SHARE, SHARE, "stop-link".into());
+    ws.send(SHARE, SHARE, press("stop", "first"));
     assert!(
         ws.take_outbox()
             .iter()

@@ -1,8 +1,11 @@
 //! Read-only links to a running Simple chat. A link owns its relay task.
 //! Dropping it stops setup or serving without waiting on the UI thread.
 
+mod text;
+
 use {
     herdr_chat_protocol::{Cursor, EndpointId, Entry, EntryId, EntryKind, SessionInfo, Transcript},
+    moonframe_chat_view::auto,
     secrecy::ExposeSecret,
     sheprd_relay::{Endpoint, client, endpoint::decode_pin},
     sheprd_share::{
@@ -63,6 +66,8 @@ pub enum Event<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("The chat program did not confirm the sharing notice")]
+    Unconfirmed,
     #[error("No sharing relay is available")]
     Unavailable,
     #[error("The chat is no longer connected")]
@@ -85,15 +90,18 @@ pub struct Source {
 }
 
 impl Source {
+    /// A fully truncated transcript has lost its history boundary.
+    pub fn session(chat: &Transcript) -> Option<&str> {
+        let id = chat.session.as_ref()?.id.as_str();
+        (!id.is_empty() && (!chat.truncated || !chat.entries.is_empty())).then_some(id)
+    }
+
     pub fn capture(endpoint: &EndpointId, cursor: Cursor, chat: &Transcript) -> Option<Self> {
-        let session = &chat.session.as_ref()?.id;
-        if session.is_empty() || (chat.truncated && chat.entries.is_empty()) {
-            return None;
-        }
+        let session = Self::session(chat)?;
         Some(Self {
             endpoint: endpoint.clone(),
             cursor,
-            session: session.clone(),
+            session: session.to_owned(),
             after: chat.last_entry_id(),
         })
     }
@@ -121,13 +129,21 @@ impl Source {
             .iter()
             .filter_map(|entry| {
                 let kind = match &entry.kind {
-                    EntryKind::User { text, files, .. } => EntryKind::User {
-                        text: moonframe_chat_view::unframe(text).1.to_owned(),
+                    // The v0 viewer labels every user entry as Owner.
+                    EntryKind::User {
+                        text,
+                        files,
+                        guest: None,
+                        ..
+                    } if auto::told(text).0 != Some(auto::Sender::Auto) => EntryKind::User {
+                        text: text::public(moonframe_chat_view::unframe(text).1),
                         files: *files,
                         guest: None,
                         note: None,
                     },
-                    EntryKind::Agent { text } => EntryKind::Agent { text: text.clone() },
+                    EntryKind::Agent { text } => EntryKind::Agent {
+                        text: text::agent(text),
+                    },
                     _ => return None,
                 };
                 Some(Entry { id: entry.id, kind })
@@ -158,6 +174,7 @@ impl Source {
 }
 
 pub struct Live {
+    approval: Option<std::sync::mpsc::Sender<bool>>,
     updates: mpsc::Sender<()>,
     _stop: oneshot::Sender<()>,
 }
@@ -170,23 +187,47 @@ impl Live {
         read: impl Fn() -> Option<Snapshot> + Send + 'static,
         report: impl Fn(Event<'_>) + Send + 'static,
     ) -> Result<Self, Error> {
+        let (approval, confirmed) = std::sync::mpsc::channel();
         let (updates, changed) = mpsc::channel(1);
         let (stop, stopped) = oneshot::channel();
         thread::Builder::new()
             .name("simple-share".into())
             .spawn(move || {
-                let result = run(relays, read, &report, changed, stopped);
+                // Never start a relay session until the chat program has
+                // acknowledged the agent's sharing notice on this connection.
+                let result = match confirmed.recv_timeout(std::time::Duration::from_secs(10)) {
+                    Ok(true) => run(relays, read, &report, changed, stopped),
+                    _ => Err(Error::Unconfirmed),
+                };
                 report(Event::Ended(result));
             })?;
         Ok(Self {
+            approval: Some(approval),
             updates,
             _stop: stop,
         })
     }
 
+    pub fn acknowledge(&mut self, accepted: bool) {
+        if let Some(approval) = self.approval.take() {
+            let _ = approval.send(accepted);
+        }
+    }
+
     pub fn changed(&self) {
         let _ = self.updates.try_send(());
     }
+}
+
+async fn create(
+    owner: &Owner,
+    feed: watch::Receiver<Option<Snapshot>>,
+) -> Result<sheprd_share::ShareId, Error> {
+    // Source already excludes everything before the click. A second cutoff
+    // would lose messages received while awaiting the sharing notice.
+    Ok(owner
+        .create(feed, History::All, Content::default(), MAX_LIFETIME)
+        .await?)
 }
 
 fn run(
@@ -202,9 +243,7 @@ fn run(
     let runtime = Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let (source, feed) = watch::channel(Some(read().ok_or(Error::Disconnected)?));
-        let id = owner
-            .create(feed, History::FromNow, Content::default(), MAX_LIFETIME)
-            .await?;
+        let id = create(&owner, feed).await?;
         let serve = async {
             let (endpoint, connection) = connect(relays).await?;
             let session = Session {
