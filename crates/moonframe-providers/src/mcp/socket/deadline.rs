@@ -32,8 +32,18 @@ impl<'a> Deadline<'a> {
 
 impl Read for Deadline<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.stream.set_read_timeout(Some(self.left()?))?;
-        self.stream.read(buf)
+        match self.stream.set_read_timeout(Some(self.left()?)) {
+            Ok(()) => self.stream.read(buf),
+            // macOS rejects socket options after the peer closes. Drain any
+            // queued reply without risking a blocking read with no timeout.
+            #[cfg(target_os = "macos")]
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                use rustix::net::{RecvFlags, recv};
+                let (read, _) = recv(self.stream, buf, RecvFlags::DONTWAIT)?;
+                Ok(read)
+            },
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -52,6 +62,21 @@ impl Write for Deadline<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_remains_readable_after_the_sender_closes() {
+        let (one, mut other) = UnixStream::pair().unwrap();
+        other.write_all(b"done\n").unwrap();
+        drop(other);
+
+        let mut reply = Deadline::new(&one, Duration::from_secs(5));
+        let mut buf = [0; 2];
+        reply.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"do");
+        let mut rest = String::new();
+        reply.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "ne\n");
+    }
 
     #[test]
     fn short_reads_and_writes_do_not_renew_the_budget() {
