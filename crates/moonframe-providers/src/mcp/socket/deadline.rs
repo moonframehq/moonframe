@@ -61,7 +61,7 @@ impl Write for Deadline<'_> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use crate::mcp::socket::deadline::{Deadline, Duration, Read, UnixStream, Write, io};
 
     #[test]
     fn what_was_said_before_the_other_end_closed_is_read() {
@@ -69,9 +69,12 @@ mod tests {
         other.write_all(b"told").unwrap();
         drop(other);
         let mut frame = Deadline::new(&one, Duration::from_secs(5));
+        let mut prefix = [0; 2];
+        frame.read_exact(&mut prefix).unwrap();
+        assert_eq!(&prefix, b"to");
         let mut told = String::new();
         frame.read_to_string(&mut told).unwrap();
-        assert_eq!(told, "told");
+        assert_eq!(told, "ld");
         assert_eq!(
             frame.write_all(b"x").unwrap_err().kind(),
             io::ErrorKind::BrokenPipe
