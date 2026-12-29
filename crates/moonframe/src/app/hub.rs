@@ -951,6 +951,7 @@ fn take_panes(folders: &Folders, cx: &mut App) {
         return;
     };
     let inbox = crate::panes::inbox(user, folders.profile.as_deref());
+    let mut again = crate::launcher::Again::new(&inbox);
     cx.spawn(async move |cx| {
         loop {
             cx.update(|cx| {
@@ -961,7 +962,9 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                 let requests = crate::panes::take(&inbox);
                 app.update(cx, |app, cx| {
                     for request in requests {
-                        if request.forward {
+                        if request.forward && request.links.is_empty() && crate::launcher::on() {
+                            crate::launcher::toggle();
+                        } else if request.forward {
                             // Another launch of this app, which runs once.
                             app.come_forward(cx);
                             links::opened(request.links);
@@ -971,7 +974,7 @@ fn take_panes(folders: &Folders, cx: &mut App) {
                     }
                 });
             });
-            cx.background_executor().timer(crate::panes::POLL).await;
+            again.wait(cx).await;
         }
     })
     .detach();

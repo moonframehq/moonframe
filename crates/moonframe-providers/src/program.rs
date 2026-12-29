@@ -77,6 +77,32 @@ pub fn find(program: &str, path: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path).find_map(|dir| executable(&dir, program))
 }
 
+/// The first of `places` that is there: each a whole path, one from the
+/// user's folder (`~/…`), or a name to look for in `path`, a `PATH`-style
+/// list. Sheprd's own programs are found where its Windows installer puts
+/// them too.
+pub fn first<'a>(places: impl IntoIterator<Item = &'a str>, path: &OsStr) -> Option<PathBuf> {
+    let at = |place: &Path| executable(place.parent()?, place.file_name()?.to_str()?);
+    places.into_iter().find_map(|place| {
+        if let Some(rest) = place.strip_prefix("~/") {
+            return at(&home()?.join(rest));
+        }
+        if Path::new(place).is_absolute() {
+            return at(Path::new(place));
+        }
+        // A path from who knows where is no name.
+        if place.contains(['/', '\\']) {
+            return None;
+        }
+        find(place, path).or_else(|| sheprd(place))
+    })
+}
+
+/// [`first`] in this process's own search path.
+pub fn first_installed<'a>(places: impl IntoIterator<Item = &'a str>) -> Option<PathBuf> {
+    first(places, &default_search_path())
+}
+
 #[cfg(unix)]
 fn executable(dir: &Path, program: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
@@ -97,6 +123,25 @@ fn executable(dir: &Path, program: &str) -> Option<PathBuf> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_program_there_is_taken() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, mode) in [("tool", 0o755), ("notes", 0o644)] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let (path, tool) = (dir.path().as_os_str(), dir.path().join("tool"));
+        let found = |places: &[&str]| first(places.iter().copied(), path);
+        assert_eq!(found(&["/nowhere/tool", "tool"]), Some(tool.clone()));
+        assert_eq!(found(&[tool.to_str().unwrap()]), Some(tool));
+        for none in ["notes", "./tool", "~/no such tool"] {
+            assert_eq!(found(&[none]), None, "{none}");
+        }
+    }
 
     #[test]
     fn a_home_is_found_where_windows_keeps_it() {

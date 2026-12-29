@@ -1,0 +1,7 @@
+# Works out the sums typed in the launcher, shared as `app.calculator`. A Rust
+# crate built to a WebAssembly component and run sandboxed: it asks for no
+# capability, so it reaches no file, no network and no other app.
+capabilities = []
+interval     = 3600
+kind         = "wasm"
+start        = "always"

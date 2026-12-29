@@ -1,6 +1,12 @@
 //! Which modules may read the user's chats, and what the others get as
 //! `app` (see [`crate::chats`]): a snapshot of their own, with counts of its
 //! own, so what they may not read neither reaches them nor draws them again.
+//!
+//! A provider whose data says `private = true` at its top is kept whole from
+//! every installed package, whatever the user allowed it: a clipboard, the
+//! answers of the user's tools. A package gets `{ private = true }` for it,
+//! hears nothing on its topic, and reads no text the rest draws, as that may
+//! show it.
 
 use {
     super::{messages::topic_message, *},
@@ -10,12 +16,25 @@ use {
 /// How far up an instance's owners is looked.
 const MAX_OWNERS: usize = 64;
 
-/// What modules without leave to read chats see.
+/// Set by a provider at the top of its data to keep it from packages.
+const PRIVATE: &str = "private";
+
+/// What a module's source may not read.
+#[derive(Clone, Copy)]
+pub(super) struct Withheld {
+    chats: bool,
+    private: bool,
+}
+
+/// What modules without leave to read chats, or what is private, see.
 pub(super) struct Limited {
     /// Whether the app has chats, as its folders say.
     chats: bool,
     /// Mods the provider names, which get only the list.
     names: Vec<String>,
+    /// The providers that said their data is private, and what is shown for
+    /// it. Never taken back: an answer without the word is a slip.
+    private: BTreeMap<String, SharedData>,
     /// The chats as last shared, and their list.
     list: Option<(SharedData, SharedData)>,
     /// The whole `app` that `app` was made from.
@@ -29,6 +48,7 @@ impl Default for Limited {
         Self {
             chats: false,
             names: Vec::new(),
+            private: BTreeMap::new(),
             list: None,
             of: None,
             app: Rc::default(),
@@ -65,6 +85,11 @@ impl Limited {
             self.list = Some((chat.clone(), list.clone()));
             *chat = list;
         }
+        for (key, shown) in &self.private {
+            if let Some(value) = limited.get_mut(key) {
+                *value = shown.clone();
+            }
+        }
         let limited = Rc::new(limited);
         self.versions.compare(&self.app, &limited);
         self.versions.sources.clone_from(&whole.sources);
@@ -87,13 +112,14 @@ impl Limited {
 }
 
 impl Slot {
-    /// Whether its source is one that may not read chats, as `roots` say:
-    /// asked once a load.
-    fn is_from_afar(&self, roots: &Roots) -> bool {
+    /// What its source may not read, as `roots` say: asked once a load.
+    fn withheld(&self, roots: &Roots) -> Withheld {
         *self.limited.get_or_init(|| {
-            self.source
-                .as_ref()
-                .is_some_and(|source| !roots.reads_chats(source))
+            let source = self.source.as_ref();
+            Withheld {
+                chats: source.is_some_and(|source| !roots.reads_chats(source)),
+                private: source.is_some_and(|source| !roots.reads_private(source)),
+            }
         })
     }
 }
@@ -111,20 +137,33 @@ impl Workspace {
         }
     }
 
-    /// Notes which mods get only the list, before anyone hears `value`, the
-    /// provider `key`'s new data.
+    /// Notes which mods get only the list, and whether it is private, before
+    /// anyone hears `value`, the provider `key`'s new data.
     pub(super) fn note_limits(&mut self, key: &str, value: &Data) {
+        if value.get(PRIVATE) == Some(&Data::Bool(true)) && !self.is_private(key) {
+            let shown = SharedData::new(Data::map([(PRIVATE, true.into())]));
+            self.limited.private.insert(key.to_owned(), shown);
+            // What was made for packages before may hold it.
+            self.limited.of = None;
+        }
         if key == chats::PROVIDER {
             self.limited.names = chats::listed(value);
         }
     }
 
-    /// Whether this app has chats to keep from anyone.
-    fn has_chats(&self) -> bool {
-        self.limited.chats || self.host.contains_key(chats::PROVIDER)
+    /// Whether this app has chats, or anything private, to keep from anyone.
+    fn withholds(&self) -> bool {
+        self.limited.chats
+            || !self.limited.private.is_empty()
+            || self.host.contains_key(chats::PROVIDER)
     }
 
-    /// Whether the instance or mod `key`, by itself, may not read chats.
+    fn is_private(&self, provider: &str) -> bool {
+        self.limited.private.contains_key(provider)
+    }
+
+    /// Whether the instance or mod `key`, by itself, may not read chats, or
+    /// what is private where anything is.
     pub(super) fn limited_itself(&self, key: &str) -> bool {
         let named = match self.instances.get(key).map(|mounted| &mounted.of) {
             Some(InstanceOf::Mod(name)) => Some(name.as_str()),
@@ -134,14 +173,17 @@ impl Workspace {
         named.is_some_and(|name| chats::names(&self.limited.names, name))
             || self
                 .slot(key)
-                .is_some_and(|slot| slot.is_from_afar(&self.roots))
+                .map(|slot| slot.withheld(&self.roots))
+                .is_some_and(|kept| {
+                    kept.chats || (kept.private && !self.limited.private.is_empty())
+                })
     }
 
     /// Whether the module `key` gets the list of chats, not what is in
     /// them: a package the user did not allow, a mod the provider names, or
     /// whatever either drew, however deep, and any component of theirs.
     pub(super) fn list_only(&self, key: &str) -> bool {
-        if !self.has_chats() {
+        if !self.withholds() {
             return false;
         }
         let mut at = key;
@@ -159,7 +201,7 @@ impl Workspace {
 
     /// The mods and previews that get only the list, by name.
     pub(super) fn limited_mods(&self) -> BTreeSet<String> {
-        if !self.has_chats() {
+        if !self.withholds() {
             return BTreeSet::new();
         }
         self.mods
@@ -178,7 +220,7 @@ impl Workspace {
         owner: &str,
         limited: &mut BTreeSet<String>,
     ) -> bool {
-        let is = self.has_chats() && (limited.contains(owner) || self.limited_itself(key));
+        let is = self.withholds() && (limited.contains(owner) || self.limited_itself(key));
         if is {
             limited.insert(key.to_owned());
         }
@@ -186,12 +228,12 @@ impl Workspace {
     }
 
     /// The modules a provider in `folder` may neither read nor act on with
-    /// `moonframe.view`: for an installed package's, in an app with chats, all
+    /// `moonframe.view`: for an installed package's, in an app with any, all
     /// but its own and those that get only the list. The rest may show a
     /// chat, and a click there sends to it or answers what its agent asks,
     /// which is the user's to do whatever they allowed the package.
     pub fn kept_from_provider(&self, folder: &Path) -> BTreeSet<String> {
-        let Some(plugin) = self.roots.plugin(folder).filter(|_| self.has_chats()) else {
+        let Some(plugin) = self.roots.plugin(folder).filter(|_| self.withholds()) else {
             return BTreeSet::new();
         };
         let own = |key: &str| {
@@ -230,17 +272,22 @@ impl Workspace {
         if let Some(chat) = app.get_mut(chats::PROVIDER) {
             *chat = SharedData::new(chats::list(chat));
         }
+        for (key, shown) in &self.limited.private {
+            if let Some(value) = app.get_mut(key) {
+                *value = shown.clone();
+            }
+        }
         (Rc::new(app), &self.limited.versions)
     }
 
     /// The host's `name` as the module `key` may see it.
     pub(super) fn host_seen_by(&self, key: &str, name: &str) -> Option<Data> {
         let value = self.host_value(name)?;
-        Some(if name == chats::PROVIDER && self.list_only(key) {
-            chats::list(value)
-        } else {
-            value.clone()
-        })
+        let shown = self.limited.private.get(name);
+        if (shown.is_none() && name != chats::PROVIDER) || !self.list_only(key) {
+            return Some(value.clone());
+        }
+        Some(shown.map_or_else(|| chats::list(value), |shown| (**shown).clone()))
     }
 
     /// `value`, published on the topic `name`, for the module `key` if it
@@ -252,10 +299,11 @@ impl Workspace {
         (key, module): (&str, &Module),
         list: &std::cell::OnceCell<Data>,
     ) -> Option<(String, String, Data)> {
-        let withheld = name
-            .strip_prefix(PROVIDER_TOPIC)
-            .is_some_and(|name| name == chats::PROVIDER)
-            && self.list_only(key);
+        let provider = name.strip_prefix(PROVIDER_TOPIC);
+        if provider.is_some_and(|name| self.is_private(name)) && self.list_only(key) {
+            return None;
+        }
+        let withheld = provider == Some(chats::PROVIDER) && self.list_only(key);
         let value = if withheld {
             list.get_or_init(|| chats::list(value))
         } else {
