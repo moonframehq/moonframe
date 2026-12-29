@@ -1,0 +1,224 @@
+//! Simple with long conversations: what draws beside them reads `app.chat`
+//! itself. Given it as a prop, a component copies every chat for each word
+//! an agent writes, and draws nothing past 10,000 values.
+
+use {
+    super::*,
+    crate::{AppLayer, Roots, SHELL},
+};
+
+const IDEAS: &str = "shell/simple-ideas#ideas";
+
+fn simple(user: &Path) -> Workspace {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let app = AppLayer {
+        path: root.join("apps/simple"),
+        keep: Vec::new(),
+    };
+    let packages = vec![root.join("examples/projects")];
+    let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
+    Workspace::open(roots, false)
+}
+
+/// A chat of `rows` answers; `waiting`, it asks the user something.
+fn chat(id: &str, cwd: &str, status: &str, rows: &[String], waiting: bool) -> Data {
+    let row = |(index, text): (usize, &String)| {
+        Data::map([
+            ("type", "answer".into()),
+            ("key", format!("a{index}").into()),
+            ("text", text.as_str().into()),
+        ])
+    };
+    let asked = Data::map([
+        ("id", Data::Integer(1)),
+        ("title", "Run the tests".into()),
+        ("options", Data::List(Vec::new())),
+    ]);
+    let permissions = waiting.then_some(asked).into_iter().collect();
+    let view = Data::map([
+        ("status", status.into()),
+        ("title", format!("Trip {id}").into()),
+        ("accepts", true.into()),
+        (
+            "rows",
+            Data::List(rows.iter().enumerate().map(row).collect()),
+        ),
+        ("permissions", Data::List(permissions)),
+    ]);
+    Data::map([
+        ("id", id.into()),
+        ("owner", SHELL.into()),
+        ("cwd", cwd.into()),
+        ("status", "live".into()),
+        ("waiting", waiting.into()),
+        ("created", Data::Integer(1_798_000_000_000)),
+        ("view", view),
+    ])
+}
+
+/// Four chats, more than a prop may hold together; `waiting`, the second
+/// asks the user something.
+fn long(waiting: bool) -> Vec<Data> {
+    let rows = vec!["Said.".to_owned(); 1_500];
+    ["a", "b", "c", "d"]
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            let cwd = format!("/mods/window-{}", index + 1);
+            chat(id, &cwd, "idle", &rows, waiting && *id == "b")
+        })
+        .collect()
+}
+
+/// What an agent that wants a sign-in offers.
+fn signed_out() -> Data {
+    let method = Data::map([
+        ("id", "oauth".into()),
+        ("kind", "browser".into()),
+        ("label", "Sign in with Claude".into()),
+    ]);
+    Data::map([
+        ("agent", "claude".into()),
+        ("name", "Claude".into()),
+        ("auth", Data::map([("status", "signed_out".into())])),
+        ("methods", Data::List(vec![method])),
+    ])
+}
+
+fn publish(ws: &mut Workspace, chats: Vec<Data>) {
+    publish_with(ws, chats, Data::Nil);
+}
+
+fn publish_with(ws: &mut Workspace, chats: Vec<Data>, setup: Data) {
+    let service = Data::map([
+        ("available", true.into()),
+        ("default", "claude".into()),
+        ("agents", Data::List(vec!["claude".into()])),
+        ("chats", Data::List(chats)),
+        ("setup", setup),
+    ]);
+    ws.set_host("chat", service);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+/// What the ideas' own chat was told since the last call.
+fn told(ws: &mut Workspace) -> Vec<Data> {
+    (ws.take_outbox().into_iter())
+        .filter(|(provider, from, _)| provider == "chat" && from == IDEAS)
+        .map(|(.., msg)| msg)
+        .collect()
+}
+
+#[test]
+fn long_conversations_break_nothing_beside_them() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    publish(&mut ws, long(false));
+    let open = Data::map([("chat", "a".into()), ("window", Data::Integer(1))]);
+    ws.send(SHELL, SHELL, Data::map([("open", open)]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    publish(&mut ws, long(true));
+    let bar = ws
+        .slot("shell/agent-chat#talk-1/asks-bar#asks-1")
+        .and_then(|slot| slot.view());
+    assert!(format!("{bar:?}").contains("Trip b would like to"));
+
+    ws.send(SHELL, SHELL, "palette".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let palette = ws
+        .slot("shell/simple-palette#palette")
+        .and_then(|slot| slot.view());
+    assert!(format!("{palette:?}").contains("Needs you"));
+
+    ws.send(SHELL, SHELL, "home".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let home = ws
+        .slot("shell/simple-home#home")
+        .and_then(|slot| slot.view());
+    assert!(format!("{home:?}").contains("Waiting for you"));
+}
+
+/// The words of a sign-in card, "" when it does not show.
+fn card(ws: &Workspace, setup: &str) -> String {
+    let form = format!("shell/agent-chat#talk-1/agent-setup#{setup}/sign-in#sign-in-claude");
+    ws.slot(&form)
+        .and_then(|slot| slot.view())
+        .map_or_else(String::new, |view| format!("{view:?}"))
+}
+
+#[test]
+fn long_conversations_break_no_sign_in() {
+    // A new chat's: this computer's.
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let setup = Data::map([("looked", "ready".into()), ("sign_in", signed_out())]);
+    publish_with(&mut ws, long(false), setup);
+    assert!(card(&ws, "setup").contains("Sign in with Claude"));
+
+    // The one the chat shown asks for.
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    publish(&mut ws, long(false));
+    let open = Data::map([("chat", "a".into()), ("window", Data::Integer(1))]);
+    ws.send(SHELL, SHELL, Data::map([("open", open)]));
+    assert_eq!(card(&ws, "sign-in-1"), "");
+    let mut chats = long(false);
+    let Data::Map(shown) = &mut chats[0] else {
+        panic!("a chat is a map");
+    };
+    shown.insert("sign_in".to_owned(), signed_out());
+    publish(&mut ws, chats);
+    assert!(card(&ws, "sign-in-1").contains("Sign in with Claude"));
+}
+
+#[test]
+fn ideas_ask_with_the_chats_there_are_and_end_their_own() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let left = chat("old", "/user/ideas", "idle", &["No ideas.".into()], false);
+    publish(&mut ws, vec![left]);
+    let asked = told(&mut ws);
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0].get("close"), Some(&"old".into()));
+    assert_eq!(asked[1].get("start"), Some(&"claude".into()));
+    // Nobody sees this chat: it may only read.
+    assert_eq!(asked[1].get("mode"), Some(&"plan".into()));
+
+    let started = Data::map([
+        ("reply", "ideas-start".into()),
+        ("ok", true.into()),
+        ("chat", "new".into()),
+    ]);
+    ws.send("provider:chat", IDEAS, started);
+    let asked = told(&mut ws);
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0].get("chat"), Some(&"new".into()));
+    let prompt = format!("{:?}", asked[0].get("prompt"));
+    assert!(prompt.contains("none yet"), "{asked:?}");
+
+    let answer = "IDEA: Plan a trip | Plan a weekend in Porto.".to_owned();
+    publish(&mut ws, vec![chat(
+        "new",
+        "/user/ideas",
+        "idle",
+        &[answer],
+        false,
+    )]);
+    let asked = told(&mut ws);
+    assert_eq!(asked, [Data::map([("close", "new".into())])]);
+    let state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    assert!(format!("{:?}", state.get("ideas")).contains("Plan a weekend in Porto."));
+}
+
+#[test]
+fn no_other_mod_can_have_ideas_start_an_agent() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = simple(user.path());
+    let plan = Data::map([("agent", "claude".into()), ("mode", "bypass".into())]);
+    let forged = Data::map([("ask", Data::Integer(1)), ("plan", plan)]);
+    ws.send("settings-general", IDEAS, forged.clone());
+    assert_eq!(told(&mut ws), []);
+    // The shell's own would be heard.
+    ws.send(SHELL, IDEAS, forged);
+    assert_eq!(told(&mut ws).len(), 1);
+}

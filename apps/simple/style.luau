@@ -15,7 +15,10 @@ return style {
 
 	rules = {
 		-- A chat's window, sliding in as the app's window grows for it.
-		[".window-pane"] = { transition = "slide-fade 320ms cubic-bezier(0.2, 0, 0, 1)" },
+		-- One wider than its pane is cut there, not drawn on over the chat.
+		[".window-pane"] = { transition = "slide-fade 320ms cubic-bezier(0.2, 0, 0, 1)", clip = true },
+		-- And one of its views, beside another.
+		[".window-part"] = { clip = true },
 		-- The bar over the window: `border` once there is something beside the chat.
 		[".simple-bar"] = { padding = { 0, 10, 0, 14 } },
 		[".simple-bar:joined"] = { border = "bottom", border_color = "border" },

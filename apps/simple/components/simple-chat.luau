@@ -581,6 +581,18 @@ local function others_ask(service: any, current: string?): boolean
 	return false
 end
 
+-- What `agent-setup` reads of `app.chat`. The whole of it as a prop would copy
+-- every chat for each word an agent writes.
+local function sign_ins(service: any): any
+	local chats: { any } = {}
+	for _, chat in service.chats or {} do
+		if chat.sign_in then
+			table.insert(chats, { id = chat.id, sign_in = chat.sign_in })
+		end
+	end
+	return { setup = service.setup, hosts = service.hosts, chats = chats }
+end
+
 -- What is right over the message box: what other chats ask, answered without
 -- leaving this one, the chat's sub-agents, once it has had any, and the
 -- sign-in its agent asks for, which a launcher makes room for.
@@ -590,7 +602,7 @@ local function above(props: Props, service: any): { any }
 	local rows: { any } = {}
 	for _, chat in if props.chat and service then service.chats or {} else {} do
 		if chat.id == props.chat and chat.sign_in then
-			table.insert(rows, agent_setup { id = `sign-in-{props.seat}`, service = service, chat = chat.id, room = props.room })
+			table.insert(rows, agent_setup { id = `sign-in-{props.seat}`, service = sign_ins(service), chat = chat.id, room = props.room })
 		end
 		if chat.id == props.chat and chat.sheprds then
 			table.insert(rows, sheprds_servers { id = `sheprds-{chat.id}`, app = "Simple", machine = chat.host and chat.host.name })
@@ -604,7 +616,7 @@ local function above(props: Props, service: any): { any }
 		if not props.progress or props.progress.data.board.id ~= q.board then table.insert(pending, q) end
 	end
 	if not props.beside and (#pending > 0 or others_ask(service, props.chat)) then
-		table.insert(rows, asks_bar { questions = pending, id = `asks-{props.seat}`, app = props.app, current = props.chat })
+		table.insert(rows, asks_bar { questions = pending, id = `asks-{props.seat}`, current = props.chat })
 	elseif not props.beside and props.chat and #((props.app.regions or {}).chat or {}) > 0 then
 		-- What packages say there waits for that.
 		table.insert(rows, ui.region "chat")
@@ -699,7 +711,7 @@ local function setup_of(service: any, room: any): any
 	elseif setup.sign_in then
 		waits = "Your message is kept: sign in first, or press Not now."
 	end
-	return { card = agent_setup { id = "setup", service = service, room = room }, waits = waits }
+	return { card = agent_setup { id = "setup", service = sign_ins(service), room = room }, waits = waits }
 end
 
 return component {
