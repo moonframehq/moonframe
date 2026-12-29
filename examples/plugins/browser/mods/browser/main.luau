@@ -209,12 +209,13 @@ local KEYS = { enter = true, escape = true, up = true, down = true, left = true,
 
 local function tool(state: State, msg: any): { any }
 	local args, call = msg.args, msg.call
-	local window = if msg.by and msg.by ~= "" then msg.by else state.window
+	local window = msg.by
 	local function refuse(why: string): { any }
 		return { answer(call, nil, { error = why }) }
 	end
-	if not window then
-		return refuse "There is no chat to open a page beside."
+	-- Never the page of the chat that happens to show: that one is not its own.
+	if type(window) ~= "string" or window == "" then
+		return refuse "Only the agent of a chat can use the browser: each page is beside its own chat."
 	end
 	local page = page_of(state, window)
 	if page.paused then

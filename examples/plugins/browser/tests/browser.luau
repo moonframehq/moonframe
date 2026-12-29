@@ -82,6 +82,18 @@ return {
 		test.has(asked(), "it is gone")
 	end,
 
+	["an agent that is no chat's gets no page"] = function(test: PluginTest)
+		local app, ask, asked = open(test)
+		ask("open", { url = "localhost:3000" })
+		asked()
+		for _, by in { "", false } do
+			app.send("browser", { tool = "read", args = {}, call = "x", by = by or nil })
+			local said = asked()
+			test.has(said, "Only the agent of a chat")
+			test.lacks(said, "app:page")
+		end
+	end,
+
 	["a paused agent does nothing until it may go on"] = function(test: PluginTest)
 		local app, ask, asked, _, show = open(test)
 		ask("open", { url = "localhost:3000" })
