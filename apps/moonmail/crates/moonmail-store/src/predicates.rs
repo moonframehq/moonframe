@@ -111,6 +111,15 @@ fn expression(
         MailPredicate::Starred => {
             "EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=m.id AND o.flagged=1)".into()
         },
+        MailPredicate::ToReply => {
+            "EXISTS(SELECT 1 FROM reply_threads rt WHERE rt.last_message_id=m.id AND rt.state='to_reply' AND rt.dismissed_at_message_id IS NULL AND (rt.snoozed_until IS NULL OR rt.snoozed_until<=CAST(strftime('%s','now') AS INTEGER)))".into()
+        },
+        MailPredicate::AwaitingReply => {
+            "EXISTS(SELECT 1 FROM reply_threads rt WHERE rt.last_message_id=m.id AND rt.state='awaiting_reply' AND rt.dismissed_at_message_id IS NULL AND (rt.snoozed_until IS NULL OR rt.snoozed_until<=CAST(strftime('%s','now') AS INTEGER)))".into()
+        },
+        MailPredicate::Overdue => {
+            "EXISTS(SELECT 1 FROM reply_threads rt LEFT JOIN reply_zero_settings rzs ON rzs.singleton=1 WHERE rt.last_message_id=m.id AND rt.state IN ('to_reply','awaiting_reply') AND rt.dismissed_at_message_id IS NULL AND (rt.snoozed_until IS NULL OR rt.snoozed_until<=CAST(strftime('%s','now') AS INTEGER)) AND ((((CAST(strftime('%s','now') AS INTEGER)/86400+3)/7)*5+MIN(((CAST(strftime('%s','now') AS INTEGER)/86400+3)%7)+1,5))-(((MAX(rt.last_at,0)/86400+3)/7)*5+MIN(((MAX(rt.last_at,0)/86400+3)%7)+1,5)))>=CASE rt.state WHEN 'to_reply' THEN COALESCE(rzs.to_reply_days,3) ELSE COALESCE(rzs.awaiting_days,3) END)".into()
+        },
         MailPredicate::After(value) => {
             out.arguments.push((*value).into());
             "m.date>=?".into()

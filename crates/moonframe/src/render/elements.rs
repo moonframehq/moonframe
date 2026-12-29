@@ -207,6 +207,11 @@ impl<'w> Draw<'w> for Stack {
             None => element.into_any_element(),
         };
         let element = super::anchor::wrap(element, anchoring, &handle, painter, place);
+        // Inside what flies, so that its box is where it is on its way.
+        let element = match &painter.solid {
+            Some(notes) => notes.noting_stack(element, self, &look, place, cx),
+            None => element,
+        };
         painter.flier = flier;
         super::fly::wrap(element, fly, &look.base, painter, place, cx)
     }
@@ -222,7 +227,9 @@ fn draggable(element: Stateful<Div>, cx: Cx) -> Stateful<Div> {
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, window, _| {
                 this.drag = event.click_count < 2;
-                if event.click_count == 2 {
+                // One on the desktop has no size to zoom to.
+                let zooms = !super::solid::is_noted(window.window_handle().window_id());
+                if event.click_count == 2 && zooms {
                     if cfg!(target_os = "macos") {
                         // Zoom or minimize, as the user's settings say.
                         window.titlebar_double_click();

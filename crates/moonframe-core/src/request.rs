@@ -25,6 +25,7 @@ mod hotkey;
 mod icon;
 mod mailto;
 mod now_playing;
+mod page;
 mod pdf;
 mod pick;
 mod pick_block;
@@ -45,7 +46,7 @@ mod zoom;
 
 pub(crate) use desktop::Desktop;
 pub use {
-    agents::{MAX_BRIEF, ToolAnswer},
+    agents::{Brief, MAX_BRIEF, ToolAnswer},
     allow_files::AllowFiles,
     allow_http::AllowHttp,
     awake::Awake,
@@ -64,6 +65,7 @@ pub use {
     hotkey::Hotkey,
     icon::{AppIcon, ICON_TYPES},
     now_playing::NowPlaying,
+    page::{PageAct, PageKey, PageRequest},
     pdf::{Paper, Pdf, PdfSource, public_address},
     pick::{Pick, PickKind},
     pick_block::{PickBlock, PickedBlock},
@@ -176,6 +178,8 @@ pub enum Request {
     /// `app:pdf`: a page rendered to a PDF file under the app's cache or
     /// state; the file's path (or why not) goes back to the mod.
     Pdf(Pdf),
+    /// `app:page`: an agent's side of the page of a `ui.browser` of the mod's.
+    Page(PageRequest),
     /// `app:privacy`: whether the app is allowed what a pane of System
     /// Settings' Privacy & Security guards, or opening it there.
     Privacy(PrivacyRequest),
@@ -183,7 +187,7 @@ pub enum Request {
     Answer(ToolAnswer),
     /// `app:brief`: what the agent of each new chat is told, none to say
     /// nothing more.
-    Brief(Option<String>),
+    Brief(Option<Brief>),
     /// `app:start-chat` and `app:keep-chat`: what else an installed package
     /// asks of the chats, which the workspace hands to the shell too.
     Chats(ChatAsk),
@@ -345,6 +349,7 @@ requests! {
     "status-item" => |msg| status_item::status_item(msg).map(Request::StatusItem),
     "hotkey" => |msg| hotkey::hotkey(msg).map(Request::Hotkey),
     "corner" => |msg| corner::corner(msg).map(Request::Corner),
+    "page" => |msg| page::page(msg).map(Request::Page),
     "pdf" => |msg| pdf::pdf(msg).map(Request::Pdf),
     "privacy" => |msg| privacy::privacy(msg).map(Request::Privacy),
     "answer" => |msg| agents::answer(msg).map(Request::Answer),

@@ -18,10 +18,14 @@ fn simple(files: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
         path: std::env::var_os("SIMPLE").map_or(root.join("apps/simple"), Into::into),
         keep: Vec::new(),
     };
-    // As it runs: without the starter's own mods.
+    // As it runs: without the starter's own mods, with default-on plugins used here.
     let roots = Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        [
+            root.join("examples/projects"),
+            root.join("examples/plugins/project-editor"),
+            root.join("examples/plugins/trip-map"),
+        ],
         Some(app),
         None,
         user.path().to_owned(),

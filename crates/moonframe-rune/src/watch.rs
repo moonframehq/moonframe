@@ -350,6 +350,7 @@ impl Ui {
             },
             ShellReload::Applied => {},
         }
+        crate::briefs::sync(&workspace);
         self.touched.set(true);
         self.shared.loaded.set(true);
         true

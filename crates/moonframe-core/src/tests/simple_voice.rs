@@ -27,29 +27,39 @@ fn voice() -> Data {
     data(&serde_json::from_str(json).unwrap())
 }
 
-/// Simple on a new chat, with the plugin on.
-fn talking() -> (tempfile::TempDir, Workspace) {
+fn simple(enabled: bool) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
         path: root.join("apps/simple"),
         keep: Vec::new(),
     };
-    let packages = [
-        root.join("examples/projects"),
-        root.join("examples/plugins/voice"),
-    ];
+    let controls = root.join("examples/plugins/voice/voice-chat");
+    let mut packages = vec![controls.clone(), root.join("examples/projects")];
+    if enabled {
+        packages.push(root.join("examples/plugins/voice"));
+    }
     let folder = user.path().join("user");
     let roots = Roots::profile(root.join("app"), packages, Some(app), None, folder);
-    let mut ws = Workspace::open(roots, false);
+    let mut ws = Workspace::open(roots.trusting(&controls), false);
     sized(&mut ws, 900, 700);
     assert!(ws.slot(TALK).is_some());
     assert!(ws.slot(MIC).is_none(), "a mic with nothing to listen");
     ws.set_host("voice", voice());
     fine(&ws);
-    assert!(ws.slot(MIC).is_some());
+    assert_eq!(ws.slot(MIC).is_some(), enabled);
     ws.take_outbox();
     (user, ws)
+}
+
+#[test]
+fn a_lingering_provider_cannot_put_the_mic_back_when_voice_is_off() {
+    let (_dir, ws) = simple(false);
+    assert!(ws.slot(TALK).is_some());
+}
+
+fn talking() -> (tempfile::TempDir, Workspace) {
+    simple(true)
 }
 
 fn data(value: &serde_json::Value) -> Data {
@@ -461,7 +471,9 @@ return mod {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "main.luau", source);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let text = fs::read_to_string(root.join("apps/simple/components/voice-answers.luau"));
+    let text = fs::read_to_string(
+        root.join("examples/plugins/voice/voice-chat/components/voice-answers.luau"),
+    );
     write(dir.path(), "components/voice-answers.luau", &text.unwrap());
     let mut ws = Workspace::open(dir.path(), false);
     fine(&ws);

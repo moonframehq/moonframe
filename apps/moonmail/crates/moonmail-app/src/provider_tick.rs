@@ -83,6 +83,24 @@ impl Mail {
         changed.calendar |= self.noted(remote);
         laps.lap("calendar");
         changed.other |= self.poll_unsubscribe();
+        changed.other |= self.meeting_brief.poll_brief();
+        let subs_done = (|| -> Result<bool> {
+            let mut sub_changed = false;
+            if self.subscriptions.is_running() {
+                let mut writable = Archive::open(&self.root)?;
+                sub_changed |= self.subscriptions.poll_one_click(&mut writable)?;
+            }
+            if let Some(archive) = self.archive.as_ref() {
+                sub_changed |= self.subscriptions.poll_backfill(
+                    archive,
+                    &self.root,
+                    self.writer_handle.as_ref(),
+                    &self.wake,
+                )?;
+            }
+            Ok(sub_changed)
+        })();
+        changed.other |= self.noted(subs_done);
         let security = self.poll_security();
         changed.other |= self.noted(security);
         laps.lap("unsubscribe+security");
@@ -348,6 +366,7 @@ impl Mail {
         if self.calendar_slot.is_active() {
             self.last_calendar_mail_publish = Some(std::time::Instant::now());
         }
+        self.refresh_reply_zero_if_loaded();
         let start = std::time::Instant::now();
         self.related_cache.invalidate();
         self.related_dirty = true;

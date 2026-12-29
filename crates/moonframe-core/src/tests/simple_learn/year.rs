@@ -74,6 +74,24 @@ fn gathering(ws: &mut Workspace) -> Data {
     one(&tell(ws, go()), "past", "gather")
 }
 
+#[test]
+fn switching_off_memories_closes_the_running_chat_even_with_a_user_copy() {
+    let (_dir, mut ws) = simple_default_plugins::open_simple(&["memories"]);
+    chats(&mut ws, &json!([]));
+    let gather = gathering(&mut ws);
+    let begun = says(&mut ws, "past", &gather, chats_told());
+    prompted(&mut ws, &begun, "c1");
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/memories");
+    ws.set_roots(ws.roots().clone().granting(&plugin, Default::default()));
+    assert!(ws.slot(YEAR).is_none());
+    let messages = sent(&mut ws);
+    assert_eq!(
+        one(&messages, "chat", "close").get("close"),
+        Some(&"c1".into())
+    );
+    assert!(!messages.iter().any(|(to, _)| to == "past"));
+}
+
 fn list(data: &Data, key: &str) -> Vec<String> {
     let Some(Data::List(all)) = data.get(key) else {
         panic!("no {key}: {data:?}");
@@ -289,6 +307,7 @@ end, view = function() return ui.text "" end }"#,
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let layers = [
         root.join("app"),
+        root.join("examples/plugins/memories"),
         root.join("examples/projects"),
         root.join("apps/simple"),
         dir.path().to_owned(),
