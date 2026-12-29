@@ -125,12 +125,14 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
 # What agents say to each other (moonframe-runs, moonframe-agent-map), a page
-# an agent works (moonframe-shared-page) and when jobs run
-# (moonframe-scheduler), shared with Moltis and Sheprd. To work on them beside
-# this app, patch them to a local checkout as below.
-moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "ec3f285689b378782916564878040d6d6fabc405" }
-moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "ec3f285689b378782916564878040d6d6fabc405" }
-moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "ec3f285689b378782916564878040d6d6fabc405" }
+# an agent works (moonframe-shared-page), the sandbox Luau runs in
+# (moonframe-core) and when jobs run (moonframe-scheduler), shared with Moltis
+# and Sheprd. To work on them beside this app, patch them to a local checkout
+# as below.
+moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"
@@ -327,6 +329,7 @@ tracing-subscriber = { default-features = false, features = ["ansi", "env-filter
 tungstenite           = { default-features = false, features = ["handshake"], version = "0.30" }
 unicode-normalization = "0.1"
 unicode-properties    = { default-features = false, version = "0.1" }
+unicode-segmentation  = "1"
 # Check for Updates: GitHub's releases API and the download (moonframe).
 # Without the default `gzip`: on anywhere in a build, ureq decodes every gzip
 # answer for every crate in it and drops its Content-Encoding, with no way to

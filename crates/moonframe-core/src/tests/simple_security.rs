@@ -139,13 +139,22 @@ fn before_any_key_each_card_says_what_makes_one() {
 }
 
 #[test]
-fn windows_omits_the_empty_ssh_card_and_explains_unavailable_signing() {
+fn windows_omits_the_empty_ssh_card_and_follows_signing_capability() {
     let (_dir, mut ws) = security_window(Platform::Windows);
     ws.set_host("env", Data::map([("vars", list(&[]))]));
     let shown = lines(&ws);
     assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
     assert!(shown.contains("Commit signing") && shown.contains("can't be signed"));
     assert!(!shown.contains("Set up signing"));
+
+    // The provider controls signing availability independently of the SSH card.
+    ws.set_host(
+        "env",
+        Data::map([("vars", list(&[])), ("commit_signing", true.into())]),
+    );
+    let shown = lines(&ws);
+    assert!(!shown.contains("SSH key") && !shown.contains("No key yet"));
+    assert!(shown.contains("Set up signing") && !shown.contains("can't be signed"));
 }
 
 #[test]
