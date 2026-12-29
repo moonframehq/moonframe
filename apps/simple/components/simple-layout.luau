@@ -11,7 +11,9 @@
 -- that is not there gives way to the next, and at last to `single`.
 
 local chat_lookup = use "chat-lookup"
+local layout_asks = use "layout-asks"
 local look: any = chat_lookup {}
+local asks: any = layout_asks { data = true }
 
 type Style = { id: string, title: string, icon: string?, about: string? }
 type Props = {
@@ -94,7 +96,11 @@ return component {
 		end
 		local out: any = { usual = usual, styles = styles, shown = shown, asked = if there[asked] then asked else nil }
 		if #styles == 1 then
-			-- With no plugin there is nothing to ask, nor to look up.
+			-- With no plugin there is nothing to ask, nor to look up. What the
+			-- last one placed goes.
+			if kept.ask and kept.ask.layout ~= SINGLE then
+				out.ask = { id = "layout-gone", msg = { arrange = { layout = SINGLE, chats = {}, width = 0, height = 0 } } }
+			end
 			return out
 		end
 
@@ -135,13 +141,8 @@ return component {
 		mark ..= ` {taken.width} {taken.height} {on}`
 		out.ask = { id = stamp(mark), msg = { arrange = { layout = if on then shown else SINGLE, chats = told, width = taken.width, height = taken.height } } }
 
-		local arranged = kept.arranged
-		if on and arranged and arranged.layout == shown then
-			for _, column in arranged.columns do
-				if table.find(column.chats, current) then
-					out.columns = arranged.columns
-				end
-			end
+		if on and kept.ask and kept.ask.layout == shown then
+			out.columns = asks.shown(state)
 		end
 		return out
 	end,

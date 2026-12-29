@@ -217,22 +217,24 @@ fn a_layout_is_told_numbers_alone() {
 }
 
 #[test]
-fn an_answer_that_leaves_no_room_for_the_current_chat_is_not_taken() {
+fn an_answer_that_leaves_no_room_for_the_current_chat_shows_it_alone() {
     let (_dir, mut ws) = with("stacked", 3);
-    let before = drawn(&ws);
     for columns in [
         json!([{ "chats": [3], "width": 100 }]),
         json!([{ "chats": [1], "width": 900 }]),
         json!([{ "chats": [3], "width": "wide" }, 7]),
         json!("none"),
         json!([{ "chats": [3], "width": 38, "strip": 38 }]),
+        // Enough for the current one, but for what the other takes.
+        json!([{ "chats": [1], "width": 1000 }, { "chats": [3], "width": 400 }]),
+        json!([{ "chats": [1], "width": 890 }, { "chats": [3], "width": 330, "strip": 50 }]),
     ] {
         let answer = json!({ "layout": "stacked", "columns": columns });
         send(
             &mut ws,
             json!({ "topic": "simple/arranged", "value": answer }),
         );
-        assert_eq!(drawn(&ws), before, "{columns}");
+        assert_eq!((drawn(&ws), sheets(&ws)), (vec![3], vec![]), "{columns}");
     }
     // One that names chats twice, or that are not there, shows each once.
     let columns = json!([
@@ -244,6 +246,60 @@ fn an_answer_that_leaves_no_room_for_the_current_chat_is_not_taken() {
         json!({ "topic": "simple/arranged", "value": answer }),
     );
     assert_eq!((drawn(&ws), sheets(&ws)), (vec![2, 3], vec![2, 3]));
+    // Another layout's is no answer.
+    let answer = json!({ "layout": "beside", "columns": [] });
+    send(
+        &mut ws,
+        json!({ "topic": "simple/arranged", "value": answer }),
+    );
+    assert_eq!(drawn(&ws), [2, 3]);
+}
+
+/// The strips alone may leave the current chat too little.
+#[test]
+fn a_window_too_narrow_for_the_strips_shows_the_current_chat_alone() {
+    let (_dir, mut ws) = with("stacked", 6);
+    assert_eq!(sheets(&ws), [1, 2, 3, 4, 5, 6]);
+    sized(&mut ws, 500, 700);
+    assert_eq!((drawn(&ws), sheets(&ws)), (vec![6], vec![]));
+    sized(&mut ws, 1200, 800);
+    assert_eq!(drawn(&ws), [5, 6]);
+}
+
+/// What the chat provider was last told the user sees beside the current chat.
+fn beside(ws: &mut Workspace) -> Option<Data> {
+    let sent = ws.take_outbox().into_iter().rev();
+    let mut seen = sent.filter(|(_, _, msg)| msg.get("viewing").is_some());
+    let (_, _, msg) = seen.next().expect("what the user sees");
+    msg.get("beside").cloned()
+}
+
+#[test]
+fn chats_no_longer_beside_the_current_one_are_no_longer_seen() {
+    let one = Some(Data::List(vec!["c1".into()]));
+    // With no room for them.
+    let (_dir, mut ws) = with("beside", 2);
+    assert_eq!(beside(&mut ws), one);
+    sized(&mut ws, 600, 700);
+    assert_eq!(beside(&mut ws), None);
+    // And with the last layout plugin gone.
+    let (dir, mut ws) = bare(&[]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = root.join("examples/plugins/beside/mods/beside/main.luau");
+    let source = fs::read_to_string(source).unwrap();
+    let user = dir.path().join("user");
+    write(&user, "mods/beside/main.luau", &source);
+    ws.reload();
+    publish(&mut ws, Some("beside"));
+    sized(&mut ws, 1200, 800);
+    show(&mut ws, 1);
+    show(&mut ws, 2);
+    assert_eq!(beside(&mut ws), one);
+    fs::remove_dir_all(user.join("mods/beside")).unwrap();
+    ws.reload();
+    sized(&mut ws, 1200, 801);
+    assert_eq!(drawn(&ws), [2]);
+    assert_eq!(beside(&mut ws), None);
 }
 
 #[test]

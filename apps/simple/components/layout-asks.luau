@@ -48,10 +48,33 @@ local function whole(value: any, least: number, most: number): number?
 	return if type(value) == "number" and value == value then math.clamp(math.floor(value), least, most) else nil
 end
 
--- What a plugin answered, kept to what can show; nil when it can't.
+-- The columns that show: those last answered for the layout that is on, while
+-- the current chat is in one and has room left beside the others. Nil shows it
+-- alone.
+local function shown(state: any): { any }?
+	local layout = state.layout or {}
+	local ask, arranged = layout.ask, layout.arranged
+	if not ask or not arranged or arranged.layout ~= ask.layout or not layout.width then
+		return nil
+	end
+	local current = state.current or state.last + 1
+	local left = layout.width - ask.width
+	local has_current = false
+	for _, column in arranged.columns do
+		if table.find(column.chats, current) and not column.shut then
+			has_current = true
+			left -= column.strip or 0
+		else
+			left -= column.width
+		end
+	end
+	return if has_current and left >= LEAST then arranged.columns else nil
+end
+
+-- What the plugin asked answered, kept to what can show; nil when nothing can.
 local function read(state: any, answer: any): any
 	local layout = kept(state)
-	if type(answer) ~= "table" or type(answer.columns) ~= "table" or not layout.ask or answer.layout ~= layout.ask.layout then
+	if type(answer.columns) ~= "table" then
 		return nil
 	end
 	local there: { [number]: boolean } = {}
@@ -60,7 +83,6 @@ local function read(state: any, answer: any): any
 	end
 	local current = state.current or state.last + 1
 	local columns: { any } = {}
-	local room = 0
 	local count = 0
 	for _, column in answer.columns do
 		local width = type(column) == "table" and whole(column.width, NARROWEST, 10000)
@@ -85,7 +107,6 @@ local function read(state: any, answer: any): any
 			if shut or width - (strip or 0) < LEAST then
 				return nil
 			end
-			room = 1
 		elseif not shut then
 			-- One place is the current chat's, wherever it comes.
 			count += #chats
@@ -99,7 +120,7 @@ local function read(state: any, answer: any): any
 		end
 		table.insert(columns, { chats = chats, width = width, full = if shut then nil else whole(column.full, width, 10000), strip = strip, shut = shut, current = has_current })
 	end
-	return if room > 0 then { layout = answer.layout, columns = columns } else nil
+	return { layout = answer.layout, columns = columns }
 end
 
 -- What of a message is about the chats open together: the click on one, the
@@ -112,7 +133,12 @@ local function hear(state: any, msg: any, open: (state: any, chat: any, wake: bo
 	local layout = kept(state)
 	local current = state.current or state.last + 1
 	if msg.topic then
-		layout.arranged = read(state, msg.value) or layout.arranged
+		-- One that is no use goes with the last one, which was for another
+		-- room or other chats. Another layout's is not an answer.
+		local answer = msg.value
+		if type(answer) == "table" and layout.ask and answer.layout == layout.ask.layout then
+			layout.arranged = read(state, answer)
+		end
 	elseif msg.arrange then
 		layout.ask = msg.arrange
 		if msg.arrange.layout == "single" then
@@ -199,10 +225,8 @@ end
 -- The chats that show whole beside the current one, by id: the user sees those
 -- too, so what they answer is read.
 local function beside(state: any): { string }
-	local layout = kept(state)
 	local ids: { string } = {}
-	local columns = layout.arranged and layout.ask and layout.ask.layout == layout.arranged.layout and layout.arranged.columns or {}
-	for _, column in columns do
+	for _, column in shown(state) or {} do
 		for _, chat in if column.shut then {} else state.chats do
 			if chat.n ~= state.current and table.find(column.chats, chat.n) then
 				table.insert(ids, chat.chat)
@@ -212,7 +236,7 @@ local function beside(state: any): { string }
 	return ids
 end
 
-local all = { beside = beside, covered = covered, follow = follow, hear = hear, hears = hears, sized = sized }
+local all = { beside = beside, covered = covered, follow = follow, hear = hear, hears = hears, shown = shown, sized = sized }
 
 return component {
 	title = "Layout Asks",

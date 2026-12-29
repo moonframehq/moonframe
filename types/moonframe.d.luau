@@ -6201,6 +6201,7 @@ type UseAgentChatProps = {
 	read link: any,
 	read to: string?,
 	read view: any,
+	read focus: boolean?,
 }
 type UseAgentChatState = any
 type UseAgentRunTool = any
