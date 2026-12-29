@@ -2,7 +2,7 @@
 
 use {
     gpui_kit::{component::ActiveTheme as _, *},
-    moonframe_core::Revision,
+    moonframe_core::{Revision, TimelineEmphasis},
 };
 
 fn run(text: &str, color: Hsla, cx: &App) -> TextRun {
@@ -67,9 +67,6 @@ pub(super) fn label(
     );
 }
 
-/// Lines of summary a card shows.
-const SUMMARY_LINES: usize = 3;
-
 /// `text`, or its longest start that `fits` once an ellipsis ends it, cut
 /// between words; just the ellipsis when not even one word does. Searches
 /// the word ends by halves, so a long summary costs a few checks.
@@ -111,6 +108,8 @@ fn wrapped_lines(lines: &[WrappedLine]) -> usize {
 pub(super) fn card(
     entry: &Revision,
     dates: bool,
+    summary_lines: usize,
+    emphasis: TimelineEmphasis,
     anchor: Pixels,
     y: Pixels,
     room: f32,
@@ -125,8 +124,11 @@ pub(super) fn card(
     }
     let text_width = width - 20.0;
     let theme = cx.theme();
-    let foreground = theme.foreground;
     let muted = theme.muted_foreground;
+    let (label_color, summary_color) = match emphasis {
+        TimelineEmphasis::Label => (theme.foreground, muted),
+        TimelineEmphasis::Summary => (muted, theme.foreground),
+    };
     let background = theme.popover;
     let border = theme.border;
     let day = entry.day.as_deref().filter(|_| dates);
@@ -136,7 +138,7 @@ pub(super) fn card(
             .shape_text(
                 text.to_owned().into(),
                 px(11.0),
-                &[run(text, muted, cx)],
+                &[run(text, summary_color, cx)],
                 Some(px(text_width)),
                 None,
             )
@@ -145,7 +147,7 @@ pub(super) fn card(
     // A clamp would leave the rest of the text unwrapped on its last line,
     // past the card's edge: the summary is cut to the lines instead.
     let summary = clamp_words(entry.summary.as_deref().unwrap_or(""), |text| {
-        wrapped_lines(&shape(text, window)) <= SUMMARY_LINES
+        wrapped_lines(&shape(text, window)) <= summary_lines
     });
     let lines = shape(&summary, window);
     let body_height: Pixels = lines.iter().map(|line| line.size(px(17.0)).height).sum();
@@ -191,7 +193,7 @@ pub(super) fn card(
         text_y,
         text_width,
         true,
-        foreground,
+        label_color,
         window,
         cx,
     );

@@ -184,6 +184,12 @@ impl TimelineView {
             return true;
         }
         let bounds = self.bounds.get();
+        // A larger inset leaves room for the card, not more rail to point at.
+        let y = f32::from(point.y - bounds.top());
+        let beyond = self.model.metrics.inset - 20.0;
+        if beyond > 0.0 && !(beyond..=f32::from(bounds.size.height) - beyond).contains(&y) {
+            return false;
+        }
         let distance = if self.model.side == TimelineSide::Left {
             point.x - bounds.left()
         } else {
