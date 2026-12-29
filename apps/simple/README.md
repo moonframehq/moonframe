@@ -549,14 +549,32 @@ its own with `region`:
   in. A panel shows all of it first, and nothing is posted until you submit it
   there. It can't read your chats. It is the plugin
   [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
-- Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
-  others stay in the menu. Memories starts pinned.
+- Pin a plugin in the header's menu to keep its icon in the bar. Up to four
+  show there. Agent Inbox and Memories start pinned.
+- [Agent Inbox](../../examples/plugins/agent-inbox) keeps alerts from agents
+  and plugins across chats and restarts. Ask a new chat to “notify me in Agent
+  Inbox when the build finishes”. Each new alert shows who sent it and
+  when it arrived. Click an alert with a chevron to open its chat and mark
+  it read, or choose **Mark read** to stay where you are. The dot stays
+  while any alerts are unread.
 - A plugin you turn on can open where it is, Home for Crew, with a note that
   says so and leads back to your chat (components/plugin-show). After that only
   your click in it can ([Plugins](../../docs/plugins.md#showing-itself)).
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
-- An agent can write one. A chat's own agent knows how; Claude Code, Codex and
+- To make a private plugin, ask a chat, for example, “Make a private plugin
+  with a pane showing when Codex limits reset. Check hourly and alert me in
+  Agent Inbox when the time changes.” Simple ships a
+  [working example](providers/agent_skill/simple-plugins/reference/reset-watch/main.luau).
+  The agent writes a local folder and links it to this profile. Nothing needs
+  to be published. A new provider or permission needs your approval.
+- To share it, ask a chat to “Publish my reset-watch plugin to a public
+  GitHub repository at my-account/reset-watch.” The agent previews the
+  files with `simple mod publish reset-watch my-account/reset-watch`.
+  After you approve the upload, anyone can install it with **Plugins… →
+  Add from Git…**. Later edits stay local until you publish again.
+  See [publishing a linked plugin](../../docs/plugins.md#publishing-a-linked-plugin).
+- A chat's own agent knows how to write plugins. Claude Code, Codex and
   others learn it from the `simple-plugins` skill, which Settings, under
   General, installs in `~/.claude/skills` and `~/.agents/skills`, or removes.
   Simple offers it once, in the chat, after the first plugin you link. Its

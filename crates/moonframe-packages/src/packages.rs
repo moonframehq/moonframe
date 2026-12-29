@@ -6,9 +6,8 @@
 //!
 //! A repository is either one mod, with `main.luau` at its root, or laid
 //! out like an app folder: `mods/`, `providers/`, `components/`, and
-//! `style.luau`. A package never replaces the shell, and ships source only:
-//! no `provider.wasm` or other binaries, so the user, or an agent, can
-//! review all it runs.
+//! `style.luau`. A package never replaces the shell. It can ship source,
+//! images and sandboxed WebAssembly provider components.
 //!
 //! A repository with a `moonframe.toml` naming an `[app]` is a whole app:
 //! its own shell, mods, and the packages it requires. It installs into a
@@ -28,6 +27,7 @@ mod install;
 mod manifest;
 pub(crate) mod permissions;
 pub mod plugins;
+mod publish;
 mod replaced;
 pub mod repositories;
 mod source;

@@ -17,7 +17,7 @@ local ui_bookmark = use "ui-bookmark"
 local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
-local PINNED = { memories = true }
+local PINNED = { ["agent-inbox"] = true, memories = true }
 
 type Props = {
 	app: any,

@@ -90,6 +90,77 @@ impl Workspace {
         ]))
     }
 
+    /// Built-in tools can link back to the calling chat. Its identity comes
+    /// from the window's pass and the chat service, never the tool arguments.
+    pub fn agent_call_from(
+        &self,
+        window: &str,
+        (name, tool): (&str, &AgentTool),
+        args: Data,
+        call: &str,
+        asked: bool,
+    ) -> Result<Data, String> {
+        let mut msg = self.agent_call((name, tool), args, call, asked)?;
+        if let Data::Map(fields) = &mut msg {
+            if name == SHELL {
+                fields.insert("by".to_owned(), window.into());
+            } else if let Some(source) = self.gives(name).and_then(Slot::source)
+                && self.roots.is_the_apps(source)
+                && let Some(service) = self.host_value("chat")
+                && let Some(chat) = Self::calling_chat(service, window)
+            {
+                if let Some(agent) = Self::agent_name(service, chat) {
+                    fields.insert("agent".to_owned(), agent.into());
+                }
+                if let Some(id) = chat.get("id").and_then(Data::as_str)
+                    && let Some(number) = window
+                        .strip_prefix("window-")
+                        .and_then(|n| n.parse::<u32>().ok())
+                {
+                    let origin =
+                        Data::map([("chat", id.into()), ("window", i64::from(number).into())]);
+                    fields.insert("origin".to_owned(), origin);
+                }
+            }
+        }
+        Ok(msg)
+    }
+
+    fn calling_chat<'a>(service: &'a Data, window: &str) -> Option<&'a Data> {
+        let Data::List(chats) = service.get("chats")? else {
+            return None;
+        };
+        if window.is_empty() {
+            return None;
+        }
+        let folder = Path::new(service.get("cwd")?.as_str()?).join(window);
+        chats.iter().find(|chat| {
+            chat.get("owner").and_then(Data::as_str) == Some(SHELL)
+                && chat
+                    .get("cwd")
+                    .and_then(Data::as_str)
+                    .is_some_and(|cwd| Path::new(cwd) == folder)
+        })
+    }
+
+    fn agent_name<'a>(service: &'a Data, chat: &'a Data) -> Option<&'a str> {
+        // A handoff changes the current agent, not the original launch id.
+        if let Some(Data::List(agents)) = chat.get("view").and_then(|view| view.get("agents"))
+            && let Some(current) = agents
+                .iter()
+                .find(|a| a.get("current").and_then(Data::as_bool) == Some(true))
+        {
+            return current.get("name")?.as_str();
+        }
+        let id = chat.get("agent")?.as_str()?;
+        service
+            .get("controls")
+            .and_then(|controls| controls.get(id))
+            .and_then(|agent| agent.get("name"))
+            .and_then(Data::as_str)
+            .or(Some(id))
+    }
+
     /// Keeps what the mod `name` tells new chats from now on, if it may
     /// (`app:brief`); none forgets it. A plugin's mods share one's length.
     pub fn brief(&mut self, name: &str, text: Option<String>) -> Result<(), String> {

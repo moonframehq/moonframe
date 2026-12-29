@@ -589,6 +589,9 @@ impl<'a> Change<'a> {
         if asked && !ask(lines) {
             return Err(DECLINED.to_owned());
         }
+        if !self.entry.bundled {
+            contents.build_providers(incoming)?;
+        }
         if self.untouched && !self.as_installed() {
             return Err(DECLINED.to_owned());
         }

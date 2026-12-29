@@ -657,6 +657,7 @@ fn update_one(
             return Err("it is now a whole app, not a plugin".to_owned());
         }
         approve(&contents)?;
+        contents.build_providers(&incoming)?;
         let had = folder.is_dir();
         if had {
             // Again, as the answer may have taken a while.

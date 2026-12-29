@@ -14,9 +14,9 @@
 //!   refuses the provider's own build hooks (a build script, in it or in a
 //!   local crate it uses, and a toolchain named by path) and runs Cargo
 //!   outside its folders, so no Cargo config there applies; proc macros and
-//!   published dependencies' build scripts still run. A provider from
-//!   elsewhere ships its source, which can be reviewed; packages are
-//!   refused with any `provider.wasm`. The runtime is the `wasm` feature:
+//!   published dependencies' build scripts still run. A prebuilt package
+//!   ships `provider.wasm` beside its manifest and never invokes Cargo.
+//!   The runtime is the `wasm` feature:
 //!   without it a wasm provider publishes nothing and fails only when a mod
 //!   messages it.
 //! - **native**: Rust built into the app (see [`native`]), for git, forges
@@ -144,6 +144,8 @@ pub use {
 
 #[cfg(feature = "tokio")]
 pub use capability::AsyncHostCapability;
+#[cfg(feature = "wasm")]
+pub use wasm::{build_wasm, check_wasm_source, validate_wasm};
 pub use {
     discovery::Discovery,
     run_state::{RunState, State as RunStage, Why as RunEnd},

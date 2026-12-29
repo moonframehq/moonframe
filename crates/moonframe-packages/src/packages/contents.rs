@@ -1,12 +1,12 @@
-//! What a package holds, read from its folder, and the check that it ships
-//! source only.
+//! What a package holds and which files it can ship.
 
 use {
     super::{App, DRAWN, git::git, printable, source::beside},
     moonframe_core::mod_name,
-    moonframe_providers::{Kind, Manifest},
+    moonframe_providers::{Kind, Manifest, PREBUILT},
     std::{
         fmt, fs,
+        io::Read as _,
         path::{Path, PathBuf},
     },
 };
@@ -73,8 +73,7 @@ pub(crate) enum Provider {
     /// A Rust crate the app builds with Cargo, which runs its build code
     /// with the user's access; the component it builds runs sandboxed.
     Source,
-    /// A prebuilt WebAssembly component shipped with the app, run sandboxed
-    /// without Cargo; only accepted from the app's own bundled plugins.
+    /// A prebuilt WebAssembly component run sandboxed without Cargo.
     Prebuilt,
     /// The app's own built-in provider of that name, run with the
     /// package's `[settings]`, which may widen what it does (git's
@@ -155,8 +154,8 @@ impl Contents {
         Self::read_one(folder, name, true)
     }
 
-    fn read_one(folder: &Path, name: &str, allow_prebuilt_wasm: bool) -> Result<Self, String> {
-        refuse_binaries(folder, allow_prebuilt_wasm)?;
+    fn read_one(folder: &Path, name: &str, bundled: bool) -> Result<Self, String> {
+        refuse_binaries(folder, bundled)?;
         let mut contents = Self {
             app: App::read(folder)?,
             permissions: super::permissions::declared(folder)?,
@@ -210,10 +209,7 @@ impl Contents {
                 }) => Provider::Static(file),
                 Ok(Manifest {
                     kind: Kind::Wasm, ..
-                }) if allow_prebuilt_wasm
-                    && !dir.join("Cargo.toml").is_file()
-                    && dir.join("provider.wasm").is_file() =>
-                {
+                }) if !dir.join("Cargo.toml").is_file() && dir.join(PREBUILT).is_file() => {
                     Provider::Prebuilt
                 },
                 Ok(_) => Provider::Source,
@@ -281,6 +277,71 @@ impl Contents {
         self.providers.iter().map(|(name, _)| name.as_str())
     }
 
+    /// Check the files selected for publication without executing anything.
+    pub(super) fn check_publication(&self, folder: &Path) -> Result<(), String> {
+        if folder.join("main.luau").is_file() && folder.join("providers").is_dir() {
+            return Err("Move main.luau to mods/<name>/main.luau to include providers.".into());
+        }
+        for (name, how) in &self.providers {
+            if let Provider::Broken(problem) = how {
+                return Err(format!(
+                    "providers/{}: {}",
+                    printable(name),
+                    printable(problem)
+                ));
+            }
+            if matches!(how, Provider::Prebuilt) {
+                validate_prebuilt(folder, name)?;
+            }
+            #[cfg(feature = "wasm")]
+            if matches!(how, Provider::Source) {
+                let dir = folder.join("providers").join(name);
+                moonframe_providers::check_wasm_source(&dir)
+                    .map_err(|error| format!("providers/{}: {error}", printable(name)))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Only for an approved download, before it becomes a live layer.
+    /// A linked working folder keeps building on demand as it is edited.
+    pub(super) fn build_providers(&self, folder: &Path) -> Result<(), String> {
+        for (relative, part) in self.parts() {
+            let root = folder.join(relative.unwrap_or_default());
+            for (name, how) in &part.providers {
+                match how {
+                    Provider::Prebuilt => validate_prebuilt(&root, name)?,
+                    Provider::Broken(problem)
+                        if declares_wasm(&root.join("providers").join(name)) =>
+                    {
+                        return Err(format!(
+                            "providers/{}: {}",
+                            printable(name),
+                            printable(problem)
+                        ));
+                    },
+                    #[cfg(feature = "wasm")]
+                    Provider::Source => {
+                        let provider = Path::new("providers").join(name);
+                        let dir = root.join(&provider);
+                        let destination = part.at.join(&provider);
+                        let cache = crate::paths::builds();
+                        moonframe_providers::build_wasm(&dir, &destination, &cache).map_err(
+                            |error| {
+                                format!(
+                                    "Cannot build {} for wasm32-wasip2: {error}",
+                                    printable(name)
+                                )
+                            },
+                        )?;
+                    },
+                    _ => {},
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The providers that would run code with the user's access.
     pub(crate) fn trusted(&self) -> impl Iterator<Item = (&str, &Provider)> {
         self.providers
@@ -328,6 +389,30 @@ impl Contents {
     }
 }
 
+/// Only compile for validation when publishing or installing, never
+/// while listing installed packages.
+fn validate_prebuilt(root: &Path, name: &str) -> Result<(), String> {
+    let path = root.join("providers").join(name).join(PREBUILT);
+    #[cfg(feature = "wasm")]
+    let result = moonframe_providers::validate_wasm(&path);
+    #[cfg(not(feature = "wasm"))]
+    let result: Result<(), String> = Err("this build lacks Wasm support".into());
+    result.map_err(|error| {
+        format!(
+            "{}: {}",
+            printable(&path.display().to_string()),
+            printable(&error)
+        )
+    })
+}
+
+fn declares_wasm(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("provider.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_some_and(|file| file.get("kind").and_then(toml::Value::as_str) == Some("wasm"))
+}
+
 /// The capability names a provider.toml in `dir` lists, as written.
 fn listed_capabilities(dir: &Path) -> Vec<String> {
     fs::read_to_string(dir.join("provider.toml"))
@@ -368,13 +453,9 @@ fn is_image(bytes: &[u8], extension: &str) -> bool {
     bytes.starts_with(magic) && (extension != "webp" || bytes.get(8..12) == Some(b"WEBP"))
 }
 
-/// Refuses a package holding anything but source and images, such as a
-/// prebuilt `provider.wasm` or an executable a provider's command could
-/// run: everything a package runs must be readable, by its users and their
-/// agents, before it is installed. A wasm provider ships its crate, which
-/// the app builds. A link is refused too: what it points to, outside the
-/// package, is not what was reviewed.
-fn refuse_binaries(folder: &Path, allow_prebuilt_wasm: bool) -> Result<(), String> {
+/// Allow text, recognized images and sandboxed provider components. A
+/// link can point outside the reviewed package, so never follow one.
+fn refuse_binaries(folder: &Path, bundled: bool) -> Result<(), String> {
     let mut opaque: Vec<String> = files(folder)
         .into_iter()
         .filter_map(|relative| {
@@ -388,7 +469,7 @@ fn refuse_binaries(folder: &Path, allow_prebuilt_wasm: bool) -> Result<(), Strin
                 .and_then(|extension| extension.to_str())
                 .map(str::to_ascii_lowercase);
             if extension.as_deref() == Some("wasm") {
-                if allow_prebuilt_wasm && is_staged_provider_wasm(folder, &relative) {
+                if is_staged_provider_wasm(folder, &relative, bundled) {
                     return None;
                 }
                 return Some(shown);
@@ -406,25 +487,40 @@ fn refuse_binaries(folder: &Path, allow_prebuilt_wasm: bool) -> Result<(), Strin
     }
     opaque.sort();
     Err(format!(
-        "a package ships source only, so it can be reviewed before it runs; {} holds {}. \
-         A wasm provider ships its crate (Cargo.toml and src/), which the app builds",
+        "{} holds unsupported files: {}. Ship source, images or a Wasm component at \
+         providers/<name>/provider.wasm beside a wasm provider.toml without a sibling Cargo.toml",
         folder.display(),
         opaque.join(", ")
     ))
 }
 
-/// Whether `relative` is `providers/<name>/provider.wasm` beside a
-/// `provider.toml`, starting with the WebAssembly magic header.
-fn is_staged_provider_wasm(folder: &Path, relative: &Path) -> bool {
-    let parts: Vec<&std::ffi::OsStr> = relative.components().map(|c| c.as_os_str()).collect();
-    if parts.len() != 3 || parts[0] != "providers" || parts[2] != "provider.wasm" {
+/// The sole bytecode location accepted by both publication and installation.
+pub(super) fn prebuilt_path(relative: &Path) -> bool {
+    relative.file_name().is_some_and(|name| name == PREBUILT)
+        && relative.parent().and_then(Path::parent) == Some(Path::new("providers"))
+}
+
+/// Check only the header when listing packages. Reserve the full interface
+/// check for publication and installation.
+fn is_staged_provider_wasm(folder: &Path, relative: &Path, bundled: bool) -> bool {
+    if !prebuilt_path(relative) {
         return false;
     }
-    let dir = folder.join("providers").join(parts[1]);
-    if !dir.join("provider.toml").is_file() {
+    let path = folder.join(relative);
+    let Some(dir) = path.parent() else {
+        return false;
+    };
+    let mut header = [0; 8];
+    if fs::File::open(&path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_err()
+    {
         return false;
     }
-    fs::read(folder.join(relative)).is_ok_and(|bytes| bytes.starts_with(b"\0asm"))
+    if bundled {
+        return header.starts_with(b"\0asm") && dir.join("provider.toml").is_file();
+    }
+    header == *b"\0asm\x0d\0\x01\0" && !dir.join("Cargo.toml").exists() && declares_wasm(dir)
 }
 
 /// Every file and link in `folder`, relative to it: in a git repository,

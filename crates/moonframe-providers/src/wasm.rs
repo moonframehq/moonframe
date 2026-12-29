@@ -6,8 +6,9 @@ use {
     crate::{Capability, Context, PREBUILT, json, system::SystemLoad},
     state::Handoff,
     std::{
-        collections::HashSet,
+        collections::{HashSet, hash_map::DefaultHasher},
         env, fs,
+        hash::{Hash as _, Hasher as _},
         path::{Component as Part, Path, PathBuf},
         process::{Command, Stdio},
         sync::mpsc::RecvTimeoutError,
@@ -61,6 +62,25 @@ pub(crate) fn run(context: &Context) {
     }
 }
 
+/// Check the component, its imports and the required provider exports
+/// without instantiating it or running any of its code.
+pub fn validate_wasm(path: &Path) -> Result<(), String> {
+    let (_, component, linker) = load(path)?;
+    let instance = linker.instantiate_pre(&component).map_err(text)?;
+    ProviderPre::new(instance).map(|_| ()).map_err(text)
+}
+
+fn load(wasm: &Path) -> Result<(Engine, Component, Linker<State>), String> {
+    let mut config = Config::new();
+    config.consume_fuel(true);
+    let engine = Engine::new(&config).map_err(text)?;
+    let component = Component::from_file(&engine, wasm).map_err(text)?;
+    let mut linker = Linker::new(&engine);
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(text)?;
+    Provider::add_to_linker::<State, HasSelf<State>>(&mut linker, |state| state).map_err(text)?;
+    Ok((engine, component, linker))
+}
+
 /// Builds and runs it; `started` says whether it got as far as running.
 fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
     context.status(moonframe_core::entries::EntryState::Building, None);
@@ -68,13 +88,7 @@ fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
     if context.stopped() {
         return Ok(());
     }
-    let mut config = Config::new();
-    config.consume_fuel(true);
-    let engine = Engine::new(&config).map_err(text)?;
-    let component = Component::from_file(&engine, &wasm).map_err(text)?;
-    let mut linker = Linker::new(&engine);
-    wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(text)?;
-    Provider::add_to_linker::<State, HasSelf<State>>(&mut linker, |state| state).map_err(text)?;
+    let (engine, component, linker) = load(&wasm)?;
     let mut store = Store::new(&engine, State::new(context));
     store.limiter(|state| &mut state.limits);
 
@@ -220,17 +234,18 @@ fn component(context: &Context) -> Result<PathBuf, String> {
             .map_err(|e| e.to_string())?;
     }
     let prebuilt = context.dir.join(PREBUILT);
-    let source = context.dir.join("Cargo.toml").is_file();
-    match (source, cargo()) {
-        (true, Some(cargo)) => build(context, &cargo),
-        _ if prebuilt.is_file() => {
-            tracing::info!(provider = %context.name, "loading {PREBUILT}");
-            Ok(prebuilt)
-        },
-        _ => Err(format!(
-            "cannot build it: Cargo is not installed, and there is no {PREBUILT}"
-        )),
+    if context.dir.join("Cargo.toml").is_file()
+        && let Some(cargo) = cargo()
+    {
+        return build(&context.dir, &context.build_dir, &cargo, None);
     }
+    if prebuilt.is_file() {
+        tracing::info!(provider = %context.name, "loading {PREBUILT}");
+        return Ok(prebuilt);
+    }
+    Err(format!(
+        "cannot build it: Cargo is not installed, and there is no {PREBUILT}"
+    ))
 }
 
 /// Cargo: the one running this build, else on `PATH` or in the usual
@@ -249,6 +264,40 @@ fn cargo() -> Option<PathBuf> {
         .or_else(|| crate::program::find("cargo", &path))
 }
 
+/// Checks the source in a publication preview without running Cargo.
+pub fn check_wasm_source(dir: &Path) -> Result<(), String> {
+    check_hooks(dir)?;
+    toolchain(dir)?;
+    let manifest = read_manifest(dir)?;
+    let types = manifest
+        .get("lib")
+        .and_then(|lib| lib.get("crate-type"))
+        .and_then(toml::Value::as_array);
+    if !types.is_some_and(|types| types.iter().any(|kind| kind.as_str() == Some("cdylib"))) {
+        return Err(
+            "Cargo.toml needs a [lib] with crate-type = [\"cdylib\"] to produce a Wasm component"
+                .into(),
+        );
+    }
+    let source = manifest
+        .get("lib")
+        .and_then(|lib| lib.get("path"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or("src/lib.rs");
+    if !dir.join(source).is_file() {
+        return Err(format!("missing Wasm library source {source}"));
+    }
+    Ok(())
+}
+
+/// Builds an approved, staged provider in the same cache as the running
+/// app. The caller must be off the UI thread. No component is started here.
+pub fn build_wasm(dir: &Path, installed_at: &Path, build_dir: &Path) -> Result<PathBuf, String> {
+    let cargo =
+        cargo().ok_or("install Rust with Cargo and run `rustup target add wasm32-wasip2`")?;
+    build(dir, build_dir, &cargo, Some(installed_at))
+}
+
 /// Builds the crate in the provider's folder and returns its component.
 /// This runs Cargo with the user's access; only the component it produces is
 /// sandboxed. Code of the provider's own that would run while building is
@@ -257,29 +306,40 @@ fn cargo() -> Option<PathBuf> {
 /// folder, so no Cargo config in the provider's folders applies either.
 /// What is left is what any crate can do: proc macros, and the build
 /// scripts of published dependencies.
-fn build(context: &Context, cargo: &Path) -> Result<PathBuf, String> {
-    tracing::info!(provider = %context.name, "building");
-    check_hooks(&context.dir)?;
-    let toolchain = toolchain(&context.dir)?;
-    let manifest = context.dir.join("Cargo.toml");
-    let package = read_manifest(&context.dir)?
-        .get("package")
-        .and_then(|package| package.get("name"))
-        .and_then(|name| name.as_str())
-        .map(str::to_owned)
-        .ok_or("Cargo.toml has no [package] name")?;
-    fs::create_dir_all(&context.build_dir)
-        .map_err(|error| format!("cannot make {}: {error}", context.build_dir.display()))?;
+fn build(
+    dir: &Path,
+    cache: &Path,
+    cargo: &Path,
+    installed_at: Option<&Path>,
+) -> Result<PathBuf, String> {
+    tracing::info!(provider = %dir.display(), "building");
+    check_hooks(dir)?;
+    let toolchain = toolchain(dir)?;
+    let manifest = dir
+        .join("Cargo.toml")
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    // Cargo names its final output after the crate alone. Two plugins can
+    // use the same name, and one may rebuild while the other is loading.
+    let mut key = DefaultHasher::new();
+    installed_at.unwrap_or(dir).hash(&mut key);
+    let build_dir = cache.join(format!("{:016x}", key.finish()));
+    fs::create_dir_all(&build_dir)
+        .map_err(|error| format!("cannot make {}: {error}", build_dir.display()))?;
     let mut command = Command::new(cargo);
+    command.args(["build", "--lib"]);
+    if installed_at.is_some() && dir.join("Cargo.lock").is_file() {
+        command.arg("--locked");
+    }
     if let Some(toolchain) = toolchain {
         // Found as rustup would from the provider's folder, which Cargo no
         // longer runs in.
         command.env("RUSTUP_TOOLCHAIN", toolchain);
     }
     let output = command
-        .current_dir(&context.build_dir)
+        .current_dir(&build_dir)
         .args([
-            "build",
+            "--message-format=json-render-diagnostics",
             "--quiet",
             "--release",
             "--target",
@@ -288,9 +348,8 @@ fn build(context: &Context, cargo: &Path) -> Result<PathBuf, String> {
         ])
         .arg(&manifest)
         .arg("--target-dir")
-        .arg(&context.build_dir)
+        .arg(&build_dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
         .output()
         .map_err(|error| format!("cannot run cargo: {error}"))?;
     if !output.status.success() {
@@ -299,11 +358,32 @@ fn build(context: &Context, cargo: &Path) -> Result<PathBuf, String> {
         let tail = lines[lines.len().saturating_sub(BUILD_LINES)..].join("\n");
         return Err(format!("build failed:\n{tail}"));
     }
-    Ok(context
-        .build_dir
-        .join(TARGET)
-        .join("release")
-        .join(format!("{}.wasm", package.replace('-', "_"))))
+    // Use the artifact Cargo reported for this crate. A successful build
+    // may have produced only an rlib, or used a custom [lib] name.
+    #[derive(serde::Deserialize)]
+    struct Artifact {
+        manifest_path: PathBuf,
+        filenames: Vec<PathBuf>,
+    }
+    for line in output.stdout.split(|byte| *byte == b'\n').rev() {
+        let Ok(artifact) = serde_json::from_slice::<Artifact>(line) else {
+            continue;
+        };
+        if artifact.manifest_path != manifest {
+            continue;
+        }
+        if let Some(wasm) = artifact
+            .filenames
+            .into_iter()
+            .find(|path| path.extension().is_some_and(|ext| ext == "wasm") && path.is_file())
+        {
+            return Ok(wasm);
+        }
+    }
+    Err(
+        "Cargo produced no Wasm component. Set [lib] crate-type = [\"cdylib\"] in Cargo.toml."
+            .into(),
+    )
 }
 
 /// How deep local path dependencies are followed.

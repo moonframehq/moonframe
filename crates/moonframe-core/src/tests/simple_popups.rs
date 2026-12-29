@@ -7,13 +7,21 @@ use {
 };
 
 fn simple(user: &Path) -> Workspace {
+    with_plugins(user, &[])
+}
+
+fn with_plugins(user: &Path, plugins: &[&str]) -> Workspace {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
         path: root.join("apps/simple"),
         keep: Vec::new(),
     };
-    let packages = vec![root.join("examples/projects")];
+    let bundled = plugins
+        .iter()
+        .map(|name| root.join("examples/plugins").join(name));
+    let packages = std::iter::once(root.join("examples/projects")).chain(bundled.clone());
     let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
+    let roots = bundled.fold(roots, |roots, folder| roots.trusting(&folder));
     let mut ws = Workspace::open(roots, false);
     let chat = |id: &str, window: u32| {
         let title = format!("Trip {id}");
@@ -46,11 +54,7 @@ fn simple(user: &Path) -> Workspace {
 fn call(ws: &mut Workspace, by: &str, tool: &str, args: &[(&str, Data)]) -> Result<String, String> {
     let found = ws.agent_tool(SHELL, tool).unwrap().clone();
     let args = Data::map(args.iter().cloned());
-    let mut msg = ws.agent_call((SHELL, &found), args, "c1", false)?;
-    // As the app adds it, from the chat's pass.
-    if let Data::Map(fields) = &mut msg {
-        fields.insert("by".to_owned(), by.into());
-    }
+    let msg = ws.agent_call_from(by, (SHELL, &found), args, "c1", false)?;
     ws.send(SHELL, SHELL, msg);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let mut answers = ws.take_requests().into_iter().filter_map(|(from, asked)| {
@@ -116,6 +120,47 @@ fn prompts_in(out: &[(String, String, Data)]) -> Vec<(String, String)> {
         .filter(|(provider, ..)| provider == "chat")
         .filter_map(|(_, _, msg)| Some((text(msg, "chat")?, text(msg, "prompt")?)))
         .collect()
+}
+
+#[test]
+fn clicking_an_inbox_alert_returns_to_the_calling_chat() {
+    const INBOX: &str = "agent-inbox";
+    const HEADER: &str = "shell/header-plugins#plugins";
+    fn link(node: &Node) -> Option<&Action> {
+        let Node::Stack(stack) = node else {
+            return None;
+        };
+        if stack.extras.tooltip.as_deref() == Some("Open originating chat") {
+            return stack.action.as_ref();
+        }
+        stack.children.iter().find_map(link)
+    }
+
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = with_plugins(user.path(), &[INBOX]);
+    let tool = ws.agent_tool(INBOX, "notify").unwrap();
+    let args = Data::map([("title", "Build".into()), ("body", "Finished.".into())]);
+    let msg = ws
+        .agent_call_from("window-2", (INBOX, tool), args, "c1", true)
+        .unwrap();
+    ws.send(INBOX, INBOX, msg);
+    ws.send(HEADER, HEADER, Data::map([("open", INBOX.into())]));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let row = link(ws.slot(INBOX).unwrap().view().unwrap())
+        .unwrap()
+        .clone();
+    assert!(
+        !ws.take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("open_past").is_some())
+    );
+    ws.dispatch(INBOX, &row);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let out = ws.take_outbox();
+    assert!(out.iter().any(|(provider, _, msg)| provider == "chat"
+        && msg.get("open_past") == Some(&"b".into())
+        && msg.get("wake") == Some(&false.into())));
+    assert!(prompts_in(&out).is_empty());
 }
 
 #[test]

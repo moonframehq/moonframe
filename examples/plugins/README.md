@@ -8,6 +8,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Notes](notes) | Starter, Simple | A scratchpad beside your work, in the panel on the right. |
 | [Checklist](checklist) | Simple | A to-do list for each of your chats, in the panel on the right. |
 | [Focus Timer](focus-timer) | Starter, Simple | Time to focus, then a break, in the status line. |
+| [Agent Inbox](agent-inbox) | Simple | Persistent alerts from agents and plugins in the header. On from the start. |
 | [Agent Talk](agent-talk) | Simple | What your agents and their sub-agents say to each other, with the last 24 hours to play again, as an app in the activity bar. |
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
 | [Chat List](chat-list) | Simple | Your apps and chats by name on the left, in place of the activity bar. |

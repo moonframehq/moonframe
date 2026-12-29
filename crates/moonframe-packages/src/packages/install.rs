@@ -80,6 +80,7 @@ pub(super) fn put(
         contents.asking = super::contents::Asking::Fresh;
         contents.placed(&target);
         approve(&contents)?;
+        contents.build_providers(&incoming)?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
         }
@@ -298,7 +299,10 @@ fn update_one(
                 _ => Ok(contents),
             }
         })
-        .and_then(|contents| approve(&contents));
+        .and_then(|contents| {
+            approve(&contents)?;
+            contents.build_providers(&incoming)
+        });
     let _ = git(folder, &["worktree", "remove", "--force", &shown]);
     let _ = fs::remove_dir_all(&incoming);
     let _ = git(folder, &["worktree", "prune"]);

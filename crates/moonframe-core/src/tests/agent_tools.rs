@@ -57,6 +57,67 @@ fn call(ws: &Workspace, tool: &str, args: Data, asked: bool) -> Result<Data, Str
     ws.agent_call(("brain", tool), args, "c1", asked)
 }
 
+#[test]
+fn only_built_in_tools_see_the_calling_agent_after_a_handoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let (roots, plugin) = app(dir.path());
+    let mut ws = Workspace::open(roots.trusting(&plugin), false);
+    let current = Data::map([("current", true.into()), ("name", "Codex".into())]);
+    let view = Data::map([("agents", Data::List(vec![current]))]);
+    let chat = |id: &str, cwd: &str, view| {
+        Data::map([
+            ("id", id.into()),
+            ("owner", SHELL.into()),
+            ("cwd", cwd.into()),
+            ("agent", "claude".into()),
+            ("view", view),
+        ])
+    };
+    let chats = Data::List(vec![
+        chat("other", "/work/mods/window-2", Data::Nil),
+        chat("first", "/mods/window-12", Data::Nil),
+        chat("second", "/mods/window-2", view),
+    ]);
+    let claude = Data::map([("name", "Claude Code".into())]);
+    let service = Data::map([
+        ("cwd", "/mods".into()),
+        ("chats", chats),
+        ("controls", Data::map([("claude", claude)])),
+    ]);
+    let message = |ws: &Workspace, window: &str| {
+        let tool = ws.agent_tool("brain", "recall").unwrap();
+        let args = Data::map([("query", "tea".into())]);
+        let msg = ws
+            .agent_call_from(window, ("brain", tool), args, "c1", false)
+            .unwrap();
+        assert!(msg.get("by").is_none());
+        msg
+    };
+    ws.set_host("chat", service.clone());
+    let msg = message(&ws, "window-2");
+    assert_eq!(msg.get("agent"), Some(&"Codex".into()));
+    assert_eq!(
+        msg.get("origin"),
+        Some(&Data::map([
+            ("chat", "second".into()),
+            ("window", 2_i64.into())
+        ]))
+    );
+    assert_eq!(
+        message(&ws, "window-12").get("agent"),
+        Some(&"Claude Code".into())
+    );
+    assert!(message(&ws, "window-1").get("agent").is_none());
+    assert!(message(&ws, "window-1").get("origin").is_none());
+    assert!(message(&ws, "").get("origin").is_none());
+
+    let (roots, plugin) = app(dir.path());
+    let mut ws = Workspace::open(roots.granting(&plugin, ALL), false);
+    ws.set_host("chat", service);
+    assert!(message(&ws, "window-2").get("agent").is_none());
+    assert!(message(&ws, "window-2").get("origin").is_none());
+}
+
 /// The user's yes is to the tool they were shown.
 #[test]
 fn a_tool_that_changed_since_it_was_shown_is_not_called() {

@@ -6,6 +6,8 @@ use {
 
 const SHELL: &str = r#"return mod { view = function() return ui.region "right" end }"#;
 
+pub(super) const WASM_CRATE: &str = "[package]\nname = 'test-provider'\nversion = '0.1.0'\nedition = '2024'\n[lib]\ncrate-type = ['cdylib']\n[workspace]\n";
+
 fn yes(_: &Contents) -> Result<(), String> {
     Ok(())
 }
@@ -349,7 +351,7 @@ fn a_broken_list_loads_no_packages() {
 }
 
 #[test]
-fn a_package_ships_source_only() {
+fn a_package_rejects_malformed_wasm_and_native_binaries() {
     let dir = tempfile::tempdir().unwrap();
     let user = dir.path().join("user");
     let provider = "kind = \"wasm\"\n";
@@ -393,7 +395,7 @@ fn a_package_ships_source_only() {
         &remote,
         &[
             ("providers/load/provider.toml", provider),
-            ("providers/load/Cargo.toml", "[package]\nname = \"load\"\n"),
+            ("providers/load/Cargo.toml", WASM_CRATE),
             ("providers/load/src/lib.rs", "// a provider\n"),
         ],
         "Source",
