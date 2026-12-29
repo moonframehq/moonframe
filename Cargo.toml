@@ -157,6 +157,10 @@ ed25519-dalek = { default-features = false, features = ["std", "zeroize"], versi
 # Speech to text (Parakeet) and text to speech (Supertonic) on this computer's
 # processor, with no key and no service (moonframe-speech's `talk`).
 speech-engine = { git = "https://github.com/badlogic/pi-roam-voice", rev = "3f6ba0f8657dcfe75f9c5135968b4db49070acfe" }
+# TinyASR, the smaller recognizer (moonframe-speech's `tinyasr`). Its only
+# release on crates.io is GPL-3.0 and older; the repository is Apache-2.0. It
+# carries its models, so the first fetch takes about 3.3 GB of disk.
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
 # The MP3 some voice services answer with (moonframe-speech's `talk`).
 symphonia = { default-features = false, features = ["mp3"], version = "0.5" }
 # Session IDs for the Web API Riptide serves (moonframe-torrent).

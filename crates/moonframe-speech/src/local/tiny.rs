@@ -1,6 +1,6 @@
-//! TinyASR (Apache-2.0, <https://github.com/dkaraush/tinyasr>, vendored in
-//! `third_party/tinyasr`): 78 languages in packs of about 35 MB, with about
-//! 120 MB of memory. It hears one language at a time, the one it is told.
+//! TinyASR (Apache-2.0, <https://github.com/dkaraush/tinyasr>): 78 languages
+//! in packs of about 35 MB, with about 120 MB of memory. It hears one language
+//! at a time, the one it is told.
 
 use {
     super::{

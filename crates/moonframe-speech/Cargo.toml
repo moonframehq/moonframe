@@ -38,7 +38,7 @@ speech-engine                  = { optional = true, workspace = true }
 symphonia                      = { optional = true, workspace = true }
 tempfile.workspace             = true
 thiserror.workspace            = true
-tinyasr                        = { optional = true, path = "third_party/tinyasr", version = "0.1.0" }
+tinyasr                        = { optional = true, workspace = true }
 tracing.workspace              = true
 ureq.workspace                 = true
 
