@@ -491,9 +491,17 @@ fn chats_open_behind_another_window_are_not_read_and_stay_shared_whole() {
         }
         assert!(!state.history.is_open(&ids[5]));
     }
-    app.ask(json!({ "viewing": false, "open": ids[0] }));
+    // As tabs they are kept, and make room for others that are drawn.
+    app.ask(json!({ "viewing": ids[0], "open": ids[0], "tabs": ids[1..5] }));
     app.send(&json!({ "focus": ids[5] }));
-    assert_eq!(lock(&app.chats.state).shown.ids().len(), 4);
+    {
+        let state = lock(&app.chats.state);
+        assert_eq!(state.shown.ids().len(), 4);
+        assert!(ids[..5].iter().all(|id| state.history.is_open(id)));
+        assert!(!state.history.sees(&ids[1]));
+    }
+    app.ask(json!({ "viewing": ids[0], "open": ids[0] }));
+    assert!(!lock(&app.chats.state).history.is_open(&ids[1]));
 }
 
 /// Such as the one that thinks of what to ask next, in `user:ideas`.

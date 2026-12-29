@@ -553,3 +553,59 @@ fn a_resize_leaves_what_went_wrong_to_read() {
     sized(&mut ws, 1300, 800);
     assert_eq!(state(&ws, "refused"), refused);
 }
+
+/// Nor are those with a strip or a tab alone, also while a list shows.
+#[test]
+fn chats_open_without_showing_whole_are_told_as_tabs() {
+    let tabs = |ws: &mut Workspace| {
+        let sent = ws.take_outbox().into_iter().rev().map(|(_, _, msg)| msg);
+        let mut told = sent.filter(|msg| msg.get("viewing").is_some());
+        told.next().expect("what is open").get("tabs").cloned()
+    };
+    let ids = |numbers: &[usize]| {
+        let ids = numbers.iter().map(|n| format!("c{n}").as_str().into());
+        Some(Data::List(ids.collect()))
+    };
+    let sorted = |tabs: Option<Data>| {
+        let Some(Data::List(mut tabs)) = tabs else {
+            return tabs;
+        };
+        tabs.sort_by_key(|id| id.as_str().map(str::to_owned));
+        Some(Data::List(tabs))
+    };
+    let (_dir, mut ws) = with("stacked", 4);
+    assert_eq!(drawn(&ws), [3, 4]);
+    assert_eq!(sorted(tabs(&mut ws)), ids(&[1, 2]));
+    send(&mut ws, json!("history"));
+    assert_eq!(sorted(tabs(&mut ws)), ids(&[1, 2, 3]));
+    send(&mut ws, json!("history"));
+    send(&mut ws, json!({ "shut": "1" }));
+    assert_eq!(sorted(tabs(&mut ws)), ids(&[2]));
+    // With one chat at a time there are no tabs.
+    send(&mut ws, json!({ "pick_layout": "single" }));
+    assert_eq!(tabs(&mut ws), None);
+}
+
+/// A layout picked for one chat alone is not Home's, which has no chat.
+#[test]
+fn tabs_of_a_layout_picked_for_one_chat_stay_open_behind_home() {
+    let (_dir, mut ws) = with("stacked", 0);
+    publish(&mut ws, None);
+    for number in 1..=4 {
+        show(&mut ws, number);
+    }
+    send(&mut ws, json!({ "pick_layout": "stacked" }));
+    assert_eq!(drawn(&ws), [3, 4]);
+    ws.take_outbox();
+    send(&mut ws, json!("home"));
+    assert_eq!(told(&ws).0, "single");
+    sized(&mut ws, 1200, 801);
+    let sent = ws.take_outbox().into_iter().rev().map(|(_, _, msg)| msg);
+    let mut said = sent.filter(|msg| msg.get("viewing").is_some());
+    let Some(Data::List(tabs)) = said.next().and_then(|msg| msg.get("tabs").cloned()) else {
+        panic!("no tabs");
+    };
+    for id in ["c1", "c2", "c3", "c4"] {
+        assert!(tabs.contains(&id.into()), "{id}: {tabs:?}");
+    }
+}

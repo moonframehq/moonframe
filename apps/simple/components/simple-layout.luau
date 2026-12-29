@@ -140,8 +140,10 @@ return component {
 		local on = shown ~= SINGLE and not props.alone
 		-- Another than the user's own, which goes on in a chat clicked in it.
 		local other = shown ~= usual
-		mark ..= ` {taken.width} {taken.height} {on} {other}`
-		out.ask = { id = stamp(mark), msg = { arrange = { layout = if on then shown else SINGLE, chats = told, other = other, width = taken.width, height = taken.height } } }
+		-- Their tabs are open also while something else shows.
+		local several = shown ~= SINGLE
+		mark ..= ` {taken.width} {taken.height} {on} {other} {several}`
+		out.ask = { id = stamp(mark), msg = { arrange = { layout = if on then shown else SINGLE, chats = told, other = other, several = several, width = taken.width, height = taken.height } } }
 
 		if on and kept.ask and kept.ask.layout == shown then
 			out.columns = asks.shown(state)

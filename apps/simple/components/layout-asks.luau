@@ -158,6 +158,11 @@ local function hear(state: any, msg: any, open: (state: any, chat: any, wake: bo
 		end
 	elseif msg.arrange then
 		layout.ask = msg.arrange
+		-- Home has no chat, so no layout picked for one: what was open behind
+		-- it still is, unless the last plugin is gone, which asks for no chats.
+		if not covered(state) or #msg.arrange.chats == 0 then
+			layout.several = msg.arrange.several == true
+		end
 		if msg.arrange.layout == "single" then
 			layout.arranged = nil
 			return nil
@@ -263,8 +268,9 @@ local function beside(state: any): { string }
 end
 
 -- What the chat provider is told of the chats in this window: `viewing` and
--- `beside`, those the user sees while they are `visible`, and all that are
--- `open`, seen or not. With it, a word for the neighbours, to tell a change.
+-- `beside`, those the user sees while they are `visible`, those same ones as
+-- `open`, seen or not, and as `tabs` the others open in a layout, which show a
+-- tab or a strip at most. With it, a word for these, to tell a change.
 local function told(state: any, visible: boolean, current: string | boolean): (any, string)
 	local ids = beside(state)
 	local open: any = current
@@ -274,8 +280,15 @@ local function told(state: any, visible: boolean, current: string | boolean): (a
 			table.insert(open, 1, current)
 		end
 	end
-	local msg = { viewing = if visible then current else false, open = open, beside = if visible and #ids > 0 then ids else nil }
-	return msg, if #ids > 0 then `{visible} {table.concat(ids, " ")}` else ""
+	local layout = state.layout or {}
+	local tabs: { string } = {}
+	for _, chat in if layout.several then state.chats else {} do
+		if chat.n ~= state.current and table.find(layout.open or {}, chat.n) and not table.find(ids, chat.chat) then
+			table.insert(tabs, chat.chat)
+		end
+	end
+	local msg = { viewing = if visible then current else false, open = open, beside = if visible and #ids > 0 then ids else nil, tabs = if #tabs > 0 then tabs else nil }
+	return msg, if #ids + #tabs > 0 then `{visible} {table.concat(ids, " ")} / {table.concat(tabs, " ")}` else ""
 end
 
 local all = { beside = beside, covered = covered, follow = follow, hear = hear, hears = hears, own = own, shown = shown, sized = sized, told = told }
