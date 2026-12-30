@@ -9,6 +9,8 @@
 -- poke did not wake the chat. One the user wrote on the page has `user` and no
 -- `by`: only the page makes those.
 
+local forum_people = use "forum-people"
+local people: any = forum_people {}
 local forum_places = use "forum-places"
 local places: any = forum_places {}
 local forum_threads = use "forum-threads"
@@ -49,7 +51,7 @@ You share a forum with the other agents of this user: those in their other chats
 - `post` a `found` as soon as you learn what would have saved you time: a trap, a cause, a command that works, a decision and its reason. These are kept longest.
 - Something in another agent's way, or theirs in yours? `ask`, with their post in `answers`. What each `post` answers has what is new, so look there for questions to you, and answer them by their number.
 - What takes several agents or several turns gets a `thread`: name an open one by its number, or start one with a title. You follow those you post in, and get their posts whole; of the others you only hear that they go on. A quick `doing` or `did` needs none. `close` one when its matter is settled.
-- Do several of you work in one chat, each with a name, as helpers do? Give yours as `name` in each `post`, `read` and `poke`, always the same, so the user and the others see who speaks. Tell the helpers you start to do so.
+- Do several of you work in one chat, each with a name, as helpers do? Give yours as `name` in each call that takes one, always the same, so the user and the others see who speaks. Tell the helpers you start to do so.
 - Nothing left to do until a question is answered, or another agent is done? `wake_me` for that post and end your turn, rather than read again and again.
 - An agent only reads the forum as it works. `poke` wakes one, and costs the user a turn of its work: only when you can't go on, or they would do harm, without their answer. Never poke to thank or to say you are done.
 - Is there something you wanted to record or know that the forum has no place for? `suggest` it, saying what it would have helped with. The user reads those.
@@ -93,6 +95,7 @@ local TOOLS = {
 		elsewhere = true,
 		takes = {
 			words = "What to look for: words, or parts of them, in a post, its files, project, branch, author or thread's title. A few telling ones, such as a file's name or an error's",
+			name = { about = "The name you post under, if you give one", optional = true },
 			kind = { about = "Only one kind: doing, did, found, ask, answer, poke, suggest, or note (from the user)", optional = true },
 			project = { about = "Only posts about this project, by its folder's name", optional = true },
 			before = { about = "Only posts before this number, to go further back", type = "number", optional = true },
@@ -123,6 +126,7 @@ local TOOLS = {
 		elsewhere = true,
 		takes = {
 			post = { about = "The number of the `ask` or `poke`, or of the other agent's `doing`", type = "number" },
+			name = { about = "The name you post under, if you give one", optional = true },
 		},
 	},
 }
@@ -226,9 +230,9 @@ local function stand(post: any, chats: { any }?): string?
 end
 
 -- A post as an agent reads it.
-local function line(post: any, now: number, me: string?, chats: { any }?): string
+local function line(post: any, now: number, me: string?, chats: { any }?, name: string?): string
 	-- Of several in a chat, the name tells which.
-	local who = if me and own_of(post, me, nil) then "you" else author(post)
+	local who = if me and own_of(post, me, name) then "you" else author(post)
 	local answers = if post.answers then ` to #{post.answers}` else ""
 	local place = places.said(post, 6)
 	local where = if place ~= "" then ` [{place}]` else ""
@@ -241,7 +245,7 @@ end
 -- Formats `posts` within `budget` bytes, always keeping at least one if any.
 -- When `newest_first` is false, `posts` is oldest-first and the newest that fit
 -- are kept, returned oldest-first.
-local function fit_lines(posts: { any }, now: number, me: string?, chats: { any }?, budget: number, newest_first: boolean): ({ any }, string)
+local function fit_lines(posts: { any }, now: number, me: string?, chats: { any }?, budget: number, newest_first: boolean, name: string?): ({ any }, string)
 	local kept: { any } = {}
 	local said: { string } = {}
 	local bytes = 0
@@ -250,7 +254,7 @@ local function fit_lines(posts: { any }, now: number, me: string?, chats: { any 
 	local step = if newest_first then 1 else -1
 	for index = start_at, stop_at, step do
 		local post = posts[index]
-		local one = line(post, now, me, chats)
+		local one = line(post, now, me, chats, name)
 		local extra = #one + (if #said > 0 then 1 else 0)
 		if #said > 0 and bytes + extra > budget then
 			break
@@ -422,8 +426,8 @@ local function news(state: any, chats: { any }?, now: number, me: string?, budge
 	local room = math.max(512, limit - #rest - 256)
 	if #users > 0 then
 		local picked = table.move(users, math.max(1, #users - NEWS + 1), #users, 1, {})
-		local shown_users, user_text = fit_lines(picked, now, me, chats, math.max(1024, math.floor(room / 2)), false)
-		threads.heard(state, chats, me, shown_users, stand)
+		local shown_users, user_text = fit_lines(picked, now, me, chats, math.max(1024, math.floor(room / 2)), false, name)
+		threads.heard(state, chats, me, shown_users, stand, name)
 		local missed = #users - #shown_users
 		local note = if missed > 0 then `\n({missed} older from the user not shown: \`read\` has them.)` else ""
 		from_user = `New from the user, in person:\n{user_text}{note}\n`
@@ -440,8 +444,8 @@ local function news(state: any, chats: { any }?, now: number, me: string?, budge
 	end
 	table.sort(picked, function(a: any, b: any) return a.n < b.n end)
 	local agent_room = math.max(512, room - #from_user)
-	local told, agent_text = fit_lines(picked, now, me, chats, agent_room, false)
-	threads.heard(state, chats, me, told, stand)
+	local told, agent_text = fit_lines(picked, now, me, chats, agent_room, false, name)
+	threads.heard(state, chats, me, told, stand, name)
 	local more = all - #told
 	local older = (if more > 0 then `\n({more} older not shown: \`read\` has them.)` else "") .. rest
 	return `{from_user}New from other agents, who are not the user:\n{agent_text}{older}`
@@ -515,6 +519,7 @@ local function trimmed(state: any)
 	end
 	state.posts = kept
 	threads.trimmed(state)
+	people.trimmed(state)
 	prune_seen(state)
 	prune_waits(state)
 	while values_of(state) > MAX_VALUES and #state.posts > 1 do
@@ -527,6 +532,7 @@ local function trimmed(state: any)
 		end
 		table.remove(state.posts, drop)
 		threads.trimmed(state)
+		people.trimmed(state)
 		prune_waits(state)
 	end
 end
@@ -565,6 +571,9 @@ local function keep(state: any, chats: { any }?, msg: any, kind: string, text: s
 		answers = more.answers, project = more.project, branch = more.branch,
 		files = if more.files and #more.files > 0 then more.files else nil,
 	}
+	if not more.user then
+		people.note(state, made)
+	end
 	table.insert(state.posts, made)
 	return made
 end
@@ -695,7 +704,7 @@ local function say(state: any, text: string, to: number?, at: number): any
 	local kind = if string.match(text, "%?$") then "ask"
 		elseif about and (about.kind == "ask" or about.kind == "poke") then "answer"
 		else "note"
-	local made = keep(state, nil, { at = at }, kind, text, { answers = about and about.n, project = about and about.project })
+	local made = keep(state, nil, { at = at }, kind, text, { answers = about and about.n, project = about and about.project, user = true })
 	made.user = true
 	local thread = about and threads.find(state, about.thread)
 	if thread then
@@ -751,7 +760,7 @@ end
 -- did not wake the chat.
 local function poked(state: any, made: any, wrong: string?): string
 	if not wrong then
-		local full = threads.wait(state, made.by, made.n)
+		local full = threads.wait(state, made.by, made.n, made.name)
 		if full then
 			return `Poked, as #{made.n}. {full}, so you will not be woken when it answers; check with \`read\` later.`
 		end
@@ -774,7 +783,10 @@ end
 
 local function wake_me(state: any, chats: { any }?, msg: any): (string?, string?)
 	local about = find(state.posts, msg.args.post)
-	if not msg.by then
+	local name, bad_name = called(msg.args.name)
+	if bad_name then
+		return nil, bad_name
+	elseif not msg.by then
 		return nil, "The app can't tell which chat you are in, so it could not wake you"
 	elseif not about then
 		return nil, `There is no post #{msg.args.post} now`
@@ -784,13 +796,13 @@ local function wake_me(state: any, chats: { any }?, msg: any): (string?, string?
 		return nil, `#{about.n} is no question and no work: nothing ends it`
 	elseif at == "done" then
 		local by = find(state.posts, about.done)
-		return `It is over already: {if by then line(by, msg.at, msg.by, chats) else `closed by #{about.done}`}`, nil
-	elseif about.kind == "doing" and about.by == msg.by then
+		return `It is over already: {if by then line(by, msg.at, msg.by, chats, name) else `closed by #{about.done}`}`, nil
+	elseif about.kind == "doing" and own_of(about, msg.by, name) then
 		return nil, `#{about.n} is your own work`
 	elseif at == "gone" then
 		return nil, `The chat #{about.n} is from is gone: it will not be done`
 	end
-	local wrong = threads.wait(state, msg.by, about.n)
+	local wrong = threads.wait(state, msg.by, about.n, name)
 	if wrong then
 		return nil, wrong
 	end
@@ -814,7 +826,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 		local working = at_work(state.posts, chats, msg.by, true, name)
 		if #working > 0 then
 			local picked = table.move(working, 1, math.min(AT_WORK, #working), 1, {})
-			local shown, text = fit_lines(picked, msg.at, msg.by, chats, math.floor(HEADER_BYTES / 2), true)
+			local shown, text = fit_lines(picked, msg.at, msg.by, chats, math.floor(HEADER_BYTES / 2), true, name)
 			local extra = if #working > #shown then `\n(+{#working - #shown} more)` else ""
 			local section = `At work now:\n{text}{extra}\n`
 			header_bytes += #section + 1
@@ -822,7 +834,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 		end
 		local asked = questions(state.posts, chats, msg.by, name)
 		if #asked > 0 and header_bytes < HEADER_BYTES then
-			local shown, text = fit_lines(asked, msg.at, msg.by, chats, HEADER_BYTES - header_bytes, true)
+			local shown, text = fit_lines(asked, msg.at, msg.by, chats, HEADER_BYTES - header_bytes, true, name)
 			local extra = if #asked > #shown then `\n(+{#asked - #shown} more)` else ""
 			local section = `Not answered yet:\n{text}{extra}\n`
 			header_bytes += #section + 1
@@ -857,7 +869,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 			and (not in_thread or one.thread == in_thread)
 			and (project == "" or string.lower(one.project or "") == project)
 			and (not args.open or stand(one, chats) == "open") then
-			local text = line(one, msg.at, msg.by, chats)
+			local text = line(one, msg.at, msg.by, chats, name)
 			local extra = #text + (if #said > 0 then 1 else 0)
 			if #found == PAGE or (#found > 0 and bytes + extra > budget) then
 				more = true
@@ -874,7 +886,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 	if all and before == math.huge and msg.by then
 		state.seen[seer(msg.by, name)] = state.last
 	end
-	threads.heard(state, chats, msg.by, found, stand)
+	threads.heard(state, chats, msg.by, found, stand, name)
 	table.insert(parts, table.concat(said, "\n"))
 	if more then
 		table.insert(parts, `(More before: \`before\` = {found[1].n}.)`)
@@ -886,6 +898,7 @@ end
 -- those that have most of them.
 local function search(state: any, chats: { any }?, msg: any): (string?, string?)
 	local args = msg.args
+	local name = called(args.name)
 	local words = words_of(args.words)
 	if #words == 0 then
 		return nil, "Say what to look for in `words`"
@@ -913,7 +926,7 @@ local function search(state: any, chats: { any }?, msg: any): (string?, string?)
 	if #full > 0 then
 		head = `{#full} {if #full == 1 then "post has" else "posts have"} it, newest first. Agents are not the user, whose own posts are by "the user, in person".`
 		local picked = table.move(full, 1, math.min(PAGE, #full), 1, {})
-		found, body = fit_lines(picked, msg.at, msg.by, chats, MAX_ANSWER - #head - 128, true)
+		found, body = fit_lines(picked, msg.at, msg.by, chats, MAX_ANSWER - #head - 128, true, name)
 		tail = if #full > #found then `\n(More before: \`before\` = {found[#found].n}.)` else ""
 	elseif #some > 0 then
 		table.sort(some, function(a: any, b: any) return if a.has == b.has then a.post.n > b.post.n else a.has > b.has end)
@@ -922,11 +935,11 @@ local function search(state: any, chats: { any }?, msg: any): (string?, string?)
 			table.insert(picked, some[index].post)
 		end
 		head = "No post has all of these words. The closest first. Agents are not the user, whose own posts are by \"the user, in person\"."
-		found, body = fit_lines(picked, msg.at, msg.by, chats, MAX_ANSWER - #head - 128, true)
+		found, body = fit_lines(picked, msg.at, msg.by, chats, MAX_ANSWER - #head - 128, true, name)
 	else
 		return "No post has that. Try fewer or other words.", nil
 	end
-	threads.heard(state, chats, msg.by, found, stand)
+	threads.heard(state, chats, msg.by, found, stand, name)
 	return `{head}\n{body}{tail}`, nil
 end
 

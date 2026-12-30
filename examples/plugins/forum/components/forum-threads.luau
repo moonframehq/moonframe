@@ -4,7 +4,7 @@
 -- A thread is `{ n, title, by, at, project, files, host, closed, followers }`,
 -- shown as `T3`; `followers` are windows, `closed` the post that closed it, or
 -- true for the user. A follower gets its posts whole in what is new, as it next
--- looks: nothing wakes it. Only a wait does, once: `{ by, post, from }`, for an
+-- looks: nothing wakes it. Only a wait does, once: `{ by, name, post, from }`, for an
 -- answer after the post `from`, or the end of some work.
 
 local forum_places = use "forum-places"
@@ -166,7 +166,7 @@ local function met(state: any, chats: { any }?, wait: any, stand: any): any
 	for _, post in state.posts do
 		if post.n == wait.post then
 			about = post
-		elseif about and about.kind ~= "doing" and post.answers == wait.post and post.n > wait.from and post.by ~= wait.by and post.kind ~= "ask" and post.kind ~= "poke" then
+		elseif about and about.kind ~= "doing" and post.answers == wait.post and post.n > wait.from and not (post.by == wait.by and post.name == wait.name) and post.kind ~= "ask" and post.kind ~= "poke" then
 			return post
 		end
 	end
@@ -185,12 +185,12 @@ local function met(state: any, chats: { any }?, wait: any, stand: any): any
 end
 
 -- Has the chat `by` woken once the post `n` is answered or done.
-local function wait(state: any, by: string, n: number): string?
+local function wait(state: any, by: string, n: number, name: string?): string?
 	local count = 0
 	for _, one in state.waits do
 		if one.by == by then
 			count += 1
-			if one.post == n then
+			if one.post == n and one.name == name then
 				return nil
 			end
 		end
@@ -198,12 +198,12 @@ local function wait(state: any, by: string, n: number): string?
 	if count >= WAITS then
 		return `You wait for {WAITS} posts already`
 	end
-	table.insert(state.waits, { by = by, post = n, from = state.last })
+	table.insert(state.waits, { by = by, name = name, post = n, from = state.last })
 	return nil
 end
 
--- The agent `by` was just shown `posts`: it need not be woken for them.
-local function heard(state: any, chats: { any }?, by: string?, posts: { any }, stand: any)
+-- The agent `name` of the chat `by` was just shown `posts`: it need not be woken for them.
+local function heard(state: any, chats: { any }?, by: string?, posts: { any }, stand: any, name: string?)
 	if not by or #state.waits == 0 then
 		return
 	end
@@ -213,7 +213,7 @@ local function heard(state: any, chats: { any }?, by: string?, posts: { any }, s
 	end
 	for index = #state.waits, 1, -1 do
 		local one = state.waits[index]
-		local over = if one.by == by then met(state, chats, one, stand) else nil
+		local over = if one.by == by and one.name == name then met(state, chats, one, stand) else nil
 		if over and shown[over] then
 			table.remove(state.waits, index)
 		end
@@ -252,10 +252,16 @@ local function due(state: any, chats: { any }?, chat_of: any, stand: any): { any
 				by_chat[chat.id] = wake
 				table.insert(wakes, wake)
 			end
-			table.insert(wake.posts, one.post)
+			-- Two of one chat may have waited for the same.
+			local told = table.find(wake.posts, one.post) ~= nil
+			if not told then
+				table.insert(wake.posts, one.post)
+			end
 			-- The first in words, the others by their number: a wake is short.
 			local first = #wake.said == 0
-			if over == true then
+			if told then
+				continue
+			elseif over == true then
 				table.insert(wake.said, `#{one.post} will not be: its chat is gone.`)
 			elseif first then
 				table.insert(wake.said, `#{over.n}, on #{one.post}, from {if over.user then "the user, in person" else cut(over.name or over.title or "another agent", 40)}: {cut(over.text, TOLD)}`)

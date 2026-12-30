@@ -15,7 +15,7 @@ local topics: any = forum_topics {}
 local lines: any = console_lines {}
 local mono, cell = lines.mono, lines.cell
 
-type Props = { posts: { any }, threads: { any }?, chats: { any }?, old: number?, state: any, width: number }
+type Props = { posts: { any }, who: { [string]: any }, threads: { any }?, chats: { any }?, old: number?, state: any, width: number }
 
 -- Each kind's color, so that a question stands out among the rest.
 local TONES: { [string]: string } = { doing = "accent", found = "success", ask = "danger", answer = "success", note = "accent", poke = "danger", suggest = "accent" }
@@ -194,6 +194,7 @@ return component {
 	when = "Inside the Forum plugin only.",
 	props = {
 		["posts"] = "the posts, the oldest first",
+		["who"] = "who wrote them, as `forum-people` gathers them",
 		["threads"] = "the threads they are in",
 		["chats"] = "the app's chats, for which posts are still open",
 		["old"] = "the number of the last post there was as the page was last left",
@@ -205,6 +206,10 @@ return component {
 			{ n = 1, at = 1798500000, by = "window-1", title = "Cart totals", agent = "claude", kind = "doing", project = "shop", branch = "main", files = { "src/cart.ts" }, text = "Moving the rounding into one place." },
 			{ n = 2, at = 1798500300, by = "window-2", title = "Checkout tests", name = "Ada", agent = "codex", host = "Studio", kind = "found", project = "shop", text = "The tests need TZ=UTC, or two fail after midnight." },
 		},
+		who = {
+			["|window-1|"] = { name = "Claude", color = "#e3814f", icon = "agent-claude" },
+			["Studio|window-2|Ada"] = { name = "Ada", color = "#5b8def", initial = "A" },
+		},
 		state = {},
 		width = 900,
 	},
@@ -212,7 +217,7 @@ return component {
 	build = function(props: Props)
 		local state = props.state
 		local old = props.old or 0
-		local who = people.gather(props.posts)
+		local who = props.who
 		local found = desk.matching(props.posts, state.text, props.threads)
 		local list = topics.gather(props.posts, found, props.threads)
 		local rows = topics.rows(list, state)

@@ -548,6 +548,41 @@ return {
 		test.equal(#app.state("forum").posts, 6)
 	end,
 
+	["a name tells one's own posts and waits from those of others in the chat"] = function(test: PluginTest)
+		local app = opened(test)
+		called(app, "post", { kind = "ask", text = "Which color?", thread = "Colors" }, "window-1")
+		-- Its agent is at work, so it is not woken yet.
+		called(app, "wake_me", { post = 1 }, "window-1")
+		called(app, "post", { text = "Blue.", answers = 1, name = "Ada" }, "window-1")
+		-- Another of the chat hears the answer: who waits for it did not.
+		local told = called(app, "post", { kind = "found", text = "Paint is dry.", name = "Bo" }, "window-1")
+		test.has(told, "Blue.")
+		test.lacks(told, "you, ")
+		test.equal(#app.state("forum").waits, 1)
+		local read = called(app, "read", { name = "Ada" }, "window-1")
+		test.has(read, "you, answer to #1 in T1: Blue.")
+		test.has(read, "Cart totals (claude), ask")
+		test.has(called(app, "search", { words = "dry", name = "Bo" }, "window-1"), "you, found")
+		test.equal(#app.state("forum").waits, 1)
+		called(app, "read", {}, "window-1")
+		test.equal(#app.state("forum").waits, 0)
+	end,
+
+	["who speaks keeps their number as old posts go"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.host("chat", { available = true, chats = {
+			{ id = "a", owner = "shell", agent = "claude", cwd = "/mods/window-1", status = "live", view = { status = "working" } },
+			{ id = "b", owner = "shell", agent = "claude", cwd = "/mods/window-2", status = "live", view = { status = "working" } },
+		} })
+		called(app, "post", { kind = "did", text = "First." }, "window-1")
+		for index = 1, 400 do
+			called(app, "post", { kind = "did", text = `Step {index}.` }, "window-2")
+		end
+		local voices = app.state("forum").voices
+		test.equal(voices["|window-1|"], nil)
+		test.equal(voices["|window-2|"], { n = 2, agent = "claude", nth = 2 })
+	end,
+
 	["the page names who speaks, not the title of their chat"] = function(test: PluginTest)
 		local app = test.open "simple"
 		app.host("chat", { available = true, chats = {

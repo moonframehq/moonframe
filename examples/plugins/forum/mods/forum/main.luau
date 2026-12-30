@@ -9,6 +9,8 @@
 local forum_desk = use "forum-desk"
 local forum_here = use "forum-here"
 local forum_page = use "forum-page"
+local forum_people = use "forum-people"
+local people: any = forum_people {}
 local forum_places = use "forum-places"
 local desk: any = forum_desk {}
 local places: any = forum_places {}
@@ -34,11 +36,13 @@ local known: { any } = {}
 -- What `forum#shown` draws. It is not in its state, which would save it twice.
 local posts: { any } = {}
 local in_threads: { any } = {}
+-- Who wrote them, made once here and not each time the page is drawn.
+local who: { [string]: any } = people.gather {}
 -- The last post there was as the page was last left: those after it are new.
 local old = 0
 
 local function told(state: State): any
-	return { to = SHOWN, msg = { posts = state.posts, threads = state.threads, old = state.old } }
+	return { to = SHOWN, msg = { posts = state.posts, threads = state.threads, voices = state.voices, old = state.old } }
 end
 
 -- `sends`, and the wakes that are due now.
@@ -108,7 +112,7 @@ local function keep(state: State, msg: any): (State?, { any }?)
 		return state, if state.here then { told(state) } else {}
 	elseif msg.clear then
 		-- Numbers go on, so none ever means another post.
-		state.posts, state.seen, state.threads, state.waits = {}, {}, {}, {}
+		state.posts, state.seen, state.threads, state.waits, state.voices = {}, {}, {}, {}, {}
 		return state, if state.here then { told(state) } else {}
 	elseif msg.say then
 		if desk.unfit_own(msg.say.text) then
@@ -336,6 +340,15 @@ return mod<<State>> {
 		state.posts = state.posts or {}
 		state.seen = state.seen or {}
 		state.last = state.last or 0
+		if not state.voices then
+			-- Posts of a version that kept none.
+			state.voices = {}
+			for _, post in state.posts do
+				if not post.user then
+					people.note(state, post)
+				end
+			end
+		end
 		-- Those not answered yet; a call does not outlive the app, but stays across a reload.
 		state.pokes = if restored or type(state.pokes) ~= "table" then {} else state.pokes
 		state.sent = state.sent or 0
@@ -372,6 +385,7 @@ return mod<<State>> {
 			return state, nil
 		elseif msg.posts then
 			posts, in_threads, old = msg.posts, msg.threads or {}, msg.old or 0
+			who = people.gather(msg.voices or {})
 			if msg.said then
 				-- Where the user's own went.
 				local list = listed(state)
@@ -435,7 +449,7 @@ return mod<<State>> {
 		return ui.column {
 			grow = true, gap = "none", keys = KEYS,
 			forum_here { id = "here" },
-			forum_page { posts = posts, threads = in_threads, chats = chats, old = old, state = state, width = app.window and app.window.width or 1000 },
+			forum_page { posts = posts, who = who, threads = in_threads, chats = chats, old = old, state = state, width = app.window and app.window.width or 1000 },
 		}
 	end,
 }
