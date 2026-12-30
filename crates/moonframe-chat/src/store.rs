@@ -135,7 +135,11 @@ impl Chats {
                     Phase::Ended(wake::ASLEEP.to_owned())
                 },
                 given: serde_json::from_value(record["given"].clone()).unwrap_or_default(),
-                sheprds: record.get("sheprds") == Some(&Value::Bool(true)),
+                // A version that didn't save this never left Sheprd's out, and
+                // the program it started still runs. One started anew says.
+                sheprds: record
+                    .get("sheprds")
+                    .map_or(running, |saved| *saved == Value::Bool(true)),
                 favorite: record.get("favorite") == Some(&Value::Bool(true)),
                 ..Chat::starting(id, owner, agent, cwd)
             };
