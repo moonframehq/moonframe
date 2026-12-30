@@ -158,6 +158,17 @@ fn a_delivery_that_never_ended_does_not_hide_the_next_prompt() {
 }
 
 #[test]
+fn a_delivery_shown_before_its_turn_is_announced_stays_running() {
+    let entries = [
+        delivery(),
+        // Steered in once the turn had started.
+        asked("and then?"),
+        answered("secret"),
+    ];
+    assert!(seen(&entries, 1, false).is_empty());
+}
+
+#[test]
 fn a_link_started_after_the_prompt_was_cut_hides_the_rest_of_that_turn() {
     let chat = EndpointId::random();
     let cursor = Cursor::new_epoch();

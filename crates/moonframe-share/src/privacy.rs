@@ -26,8 +26,13 @@ impl Privacy {
             privacy.shows(&entry.kind);
         }
         // With no turn running, a missing boundary is not coming: the chat
-        // program stopped mid-turn, or replayed history without one.
-        if matches!(privacy, Self::Running) && chat.turn.is_none() {
+        // program stopped mid-turn, or replayed history without one. A prompt
+        // with nothing after it may be a turn that has yet to say it started.
+        let unanswered = chat
+            .entries
+            .last()
+            .is_some_and(|entry| matches!(entry.kind, EntryKind::User { .. }));
+        if matches!(privacy, Self::Running) && chat.turn.is_none() && !unanswered {
             return Self::Ended;
         }
         privacy
