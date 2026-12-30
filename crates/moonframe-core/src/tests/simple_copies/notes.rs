@@ -7,6 +7,27 @@ use crate::{
 
 const PANEL: &str = "shell/shared-note#live";
 
+fn enable_notes(ws: &mut crate::Workspace) {
+    let Data::Map(mut service) = crate::tests::simple_copies::service(&[]) else {
+        panic!("expected a service")
+    };
+    service.insert("shared_notes".into(), true.into());
+    ws.set_host("chat", Data::Map(service));
+}
+
+#[test]
+fn older_chat_providers_do_not_offer_an_unusable_note() {
+    let (_dir, mut ws) = simple(&Entries::default());
+    let (to, msg) = ws
+        .agent_command(SHELL, "show_chat", Some("1:a"), false)
+        .unwrap();
+    ws.send(&to, &to, msg);
+    assert!(ws.slot(PANEL).is_none());
+    enable_notes(&mut ws);
+    assert!(ws.slot(PANEL).is_some());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
 #[test]
 fn optimistic_typing_stays_visible_and_conflicts_keep_the_draft() {
     let (_dir, mut ws) = simple(&Entries::default());
@@ -14,6 +35,7 @@ fn optimistic_typing_stays_visible_and_conflicts_keep_the_draft() {
         .agent_command(SHELL, "show_chat", Some("1:a"), false)
         .unwrap();
     ws.send(&to, &to, msg);
+    enable_notes(&mut ws);
     ws.send(PANEL, PANEL, "toggle".into());
     assert_eq!(sent(&mut ws, "note").get("note"), Some(&"name".into()));
     ws.send("provider:chat", PANEL, map([("suggested", "Anna".into())]));

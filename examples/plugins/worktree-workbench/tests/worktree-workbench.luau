@@ -256,11 +256,11 @@ return {
 		app.host("projects", PROJECTS)
 		show(app, "chat-wt1", "wt1")
 
-		local ok1, err1 = pcall(app.send, "worktree-workbench", { dismiss = "chat-wt1" }, "settings-general")
+		local ok1, err1 = pcall(app.send, "worktree-workbench", { dismiss = "chat-wt1" }, "settings-chats")
 		test.equal(ok1, false)
 		test.has(tostring(err1), "guarded")
 
-		local ok2, err2 = pcall(app.send, "worktree-workbench-button", { toggle = "chat-wt1" }, "settings-general")
+		local ok2, err2 = pcall(app.send, "worktree-workbench-button", { toggle = "chat-wt1" }, "settings-chats")
 		test.equal(ok2, false)
 		test.has(tostring(err2), "guarded")
 	end,
