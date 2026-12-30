@@ -4,11 +4,11 @@
 mod models;
 
 use {
-    super::*,
     crate::{
         Cancel, SpeechEngine,
         capture::Heard,
         local::{NO_VOICE, NOT_READY, State},
+        talk::*,
         voice::Wav,
     },
     moonframe_providers::Event,
@@ -56,8 +56,9 @@ impl Speak for Reads {
 struct Speaker(Shared<usize>, Shared<Option<String>>);
 
 impl Output for Speaker {
-    fn push(&mut self, samples: &[f32], _: u32) {
+    fn push(&mut self, samples: &[f32], _: u32) -> Result<(), String> {
         *crate::lock(&self.0) += samples.len();
+        Ok(())
     }
 
     fn left(&self) -> f32 {
@@ -507,6 +508,21 @@ fn nothing_heard_is_never_silent() {
     rig.handed_over();
     rig.until("ended", |rig| rig.state["state"] == "off");
     assert!(why(&rig).contains("no sound"));
+}
+
+#[test]
+fn the_first_block_can_fail_before_any_sound_is_queued() {
+    let mut rig = Rig::new();
+    // Reads supplies 100 Hz. Let the real player reject that rate.
+    rig.talk.output = Arc::new(|| Ok(Box::new(Player::without_device(48_000))));
+    rig.begin();
+    rig.tell(CHAT, json!({ "say": "a1", "text": "Hello.", "done": true }));
+    rig.until("reader finished", |rig| {
+        !crate::lock(&rig.read).is_empty() && rig.talk.session.as_ref().unwrap().mouth.made()
+    });
+    rig.talk.tick(&rig.host);
+    rig.collect();
+    assert_eq!(rig.state["error"], "unsupported sample rate 100 Hz");
 }
 
 #[test]

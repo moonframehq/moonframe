@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 moonframe-core.workspace = true
+moonkit-sqlite.workspace = true
 rusqlite.workspace       = true
 serde_json.workspace     = true
 tempfile.workspace       = true
