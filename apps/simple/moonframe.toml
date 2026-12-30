@@ -17,6 +17,7 @@ plugins = [
   "../../examples/plugins/agents",
   "../../examples/plugins/audio-studio",
   "../../examples/plugins/beside",
+  "../../examples/plugins/browser",
   "../../examples/plugins/caffeine",
   "../../examples/plugins/calendars",
   "../../examples/plugins/chat-list",

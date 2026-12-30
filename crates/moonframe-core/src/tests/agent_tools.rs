@@ -88,11 +88,8 @@ fn only_built_in_tools_see_the_calling_agent_after_a_handoff() {
     let message = |ws: &Workspace, window: &str| {
         let tool = ws.agent_tool("brain", "recall").unwrap();
         let args = Data::map([("query", "tea".into())]);
-        let msg = ws
-            .agent_call_from(window, ("brain", tool), args, "c1", false)
-            .unwrap();
-        assert!(msg.get("by").is_none());
-        msg
+        ws.agent_call_from(window, ("brain", tool), args, "c1", false)
+            .unwrap()
     };
     ws.set_host("chat", service.clone());
     let msg = message(&ws, "window-2");
@@ -113,10 +110,18 @@ fn only_built_in_tools_see_the_calling_agent_after_a_handoff() {
     assert!(message(&ws, "").get("origin").is_none());
 
     let (roots, plugin) = app(dir.path());
-    let mut ws = Workspace::open(roots.granting(&plugin, ALL), false);
-    ws.set_host("chat", service);
-    assert!(message(&ws, "window-2").get("agent").is_none());
-    assert!(message(&ws, "window-2").get("origin").is_none());
+    for pages in [false, true] {
+        let grants = Grants { pages, ..ALL };
+        let mut ws = Workspace::open(roots.clone().granting(&plugin, grants), false);
+        ws.set_host("chat", service.clone());
+        let msg = message(&ws, "window-2");
+        assert_eq!(
+            msg.get("by").and_then(Data::as_str),
+            pages.then_some("window-2")
+        );
+        assert!(msg.get("agent").is_none());
+        assert!(msg.get("origin").is_none());
+    }
 }
 
 /// The user's yes is to the tool they were shown.
@@ -180,9 +185,11 @@ fn a_mod_works_its_pages_only_once_allowed() {
     let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
     let refused = ws.may_work_pages("brain").unwrap_err();
     assert!(refused.contains("pages.control"), "{refused}");
+    assert!(ws.hears_who_calls(SHELL) && !ws.hears_who_calls("brain"));
     let pages = Grants { pages: true, ..ALL };
     let ws = Workspace::open(roots.granting(&plugin, pages), false);
     assert_eq!(ws.may_work_pages("brain").as_deref(), Ok("brain"));
+    assert!(ws.hears_who_calls("brain"));
     // An agent can write one in the user's folder.
     assert!(ws.may_work_pages("window-1").is_err());
 }

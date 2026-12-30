@@ -389,6 +389,27 @@ struct Sent {
     replace: bool,
 }
 
+/// Only the file the user picked may be replaced.
+pub(crate) fn picked(from: &str, to: PathBuf) -> Result<(PathBuf, bool), String> {
+    if !to.is_absolute() {
+        return Err("`to` is a whole path".to_owned());
+    }
+    if !moonframe_providers::take_save(from, &to) {
+        return Err(export::NOT_PICKED.to_owned());
+    }
+    // Without it the file would not open in the app. When we append
+    // `.simple`, the Save dialog did not confirm replacing that
+    // different filename, so refuse to overwrite an existing file.
+    if to.extension().is_none_or(|found| found != EXTENSION) {
+        let mut name = to.into_os_string();
+        name.push(".");
+        name.push(EXTENSION);
+        Ok((PathBuf::from(name), false))
+    } else {
+        Ok((to, true))
+    }
+}
+
 impl Sent {
     fn of(
         shared: &Shared,
@@ -399,23 +420,7 @@ impl Sent {
         let text = |key: &str| message.get(key).and_then(Value::as_str);
         let title = text("title").unwrap_or_default().trim();
         let (to, replace) = match text("to").map(PathBuf::from) {
-            Some(to) if !to.is_absolute() => return Err("`to` is a whole path".to_owned()),
-            Some(to) => {
-                if !moonframe_providers::take_save(from, &to) {
-                    return Err(export::NOT_PICKED.to_owned());
-                }
-                // Without it the file would not open in the app. When we append
-                // `.simple`, the Save dialog did not confirm replacing that
-                // different filename, so refuse to overwrite an existing file.
-                if to.extension().is_none_or(|found| found != EXTENSION) {
-                    let mut name = to.into_os_string();
-                    name.push(".");
-                    name.push(EXTENSION);
-                    (PathBuf::from(name), false)
-                } else {
-                    (to, true)
-                }
-            },
+            Some(to) => picked(from, to)?,
             None => (
                 moonframe_packages::paths::shared()
                     .join("chats")

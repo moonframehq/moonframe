@@ -105,9 +105,11 @@ impl Workspace {
     ) -> Result<Data, String> {
         let mut msg = self.agent_call((name, tool), args, call, asked)?;
         if let Data::Map(fields) = &mut msg {
-            if name == SHELL {
+            if self.hears_who_calls(name) {
                 fields.insert("by".to_owned(), window.into());
-            } else if let Some(source) = self.gives(name).and_then(Slot::source)
+            }
+            if name != SHELL
+                && let Some(source) = self.gives(name).and_then(Slot::source)
                 && self.roots.is_the_apps(source)
                 && let Some(service) = self.host_value("chat")
                 && let Some(chat) = Self::calling_chat(service, window)
@@ -224,6 +226,13 @@ impl Workspace {
             at = &mounted.owner;
         }
         Err("it is drawn too deep".to_owned())
+    }
+
+    /// Whether the module `name` is told which chat calls its tools. The app's
+    /// own shell shows whose words these are, and a mod that works pages has
+    /// one beside each chat. No other is.
+    pub fn hears_who_calls(&self, name: &str) -> bool {
+        name == SHELL || self.may_work_pages(name).is_ok()
     }
 
     fn may_brief(&self, name: &str) -> Result<(), String> {
