@@ -151,9 +151,7 @@ pub fn run(
                 })
             })
         },
-        ["remove" | "uninstall", name] => {
-            super::remove(user, name).map(|id| println!("Removed {id}"))
-        },
+        ["remove" | "uninstall", name] => remove_cli(user, name),
         ["enable", name] => super::set_enabled(user, name, true).map(|id| {
             println!("Enabled {id}");
             warn_of_rivals(user, on, &id);
@@ -213,6 +211,17 @@ pub fn all_mods(contents: &Contents) -> Vec<String> {
             )
         })
         .collect()
+}
+
+fn remove_cli(user: &Path, name: &str) -> Result<(), String> {
+    let list = super::List::read(user)?;
+    let id = list.find(name)?;
+    if super::plugins::needed(user)?.contains(&id) {
+        return Err(format!(
+            "{id} is required by the app; `moonframe mod disable {name}` turns it off"
+        ));
+    }
+    super::remove(user, name).map(|id| println!("Removed {id}"))
 }
 
 fn list(user: &Path, on: &[PathBuf]) -> Result<(), String> {
