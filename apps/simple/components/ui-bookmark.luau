@@ -41,6 +41,8 @@ type State = {
 	-- The chat's name as typed, and as it was when the panel opened.
 	called: string,
 	was: string,
+	-- What `was` goes back to if the name sent is refused.
+	before: string?,
 	select: { number }?,
 	-- What the history says of it: the user named it, and its folder.
 	about: { named: boolean?, folder: string? }?,
@@ -92,7 +94,7 @@ local function close(state: State, props: Props): { any }?
 	if name == trimmed(state.was) or (name == "" and not (state.about and state.about.named)) then
 		return nil
 	end
-	state.was = state.called
+	state.before, state.was = state.was, state.called
 	return { chat { rename_chat = props.chat, name = name } }
 end
 
@@ -130,6 +132,10 @@ local function form(state: State, msg: any, props: Props): { any }?
 		if not msg.ok then
 			state.open = true
 			state.problem = msg.error or "It could not be done."
+			if msg.action == "rename_chat" then
+				-- The same name can be sent again.
+				state.was = state.before or state.was
+			end
 			return {}
 		end
 		state.problem = nil
@@ -314,7 +320,7 @@ return component {
 			end
 			return state, sends
 		elseif msg == "cancel" then
-			state.open = false
+			state.open, state.called = false, state.was
 		elseif msg == "all" then
 			state.all = not state.all
 		elseif msg == "new" then

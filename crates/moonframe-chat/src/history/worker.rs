@@ -534,7 +534,7 @@ impl Worker {
                 let (title, name) = self.db.rename(&ask.owner, id, name)?;
                 let mut state = lock(&self.shared);
                 if let Some(chat) = state.chat_mut(id) {
-                    chat.past.name.clone_from(&name);
+                    chat.call(name.as_deref(), &title);
                     state.dirty = true;
                 }
                 drop(state);
@@ -578,8 +578,8 @@ impl Worker {
     /// Loads the chat `id` among the others, with what was said in it.
     fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
         let found = self.db.one(
-            "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
-                hosts.id, hosts.name, pinned.folder, names.name
+            "SELECT n, owner, agent, cwd, created, session, favorite, asleep,
+                coalesce(names.was, title), hosts.id, hosts.name, pinned.folder, names.name
              FROM chats LEFT JOIN hosts ON hosts.chat = n LEFT JOIN pinned ON pinned.chat = n
                 LEFT JOIN names ON names.chat = n
              WHERE chats.id = ?",

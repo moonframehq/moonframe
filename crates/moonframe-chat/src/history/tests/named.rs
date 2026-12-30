@@ -75,6 +75,25 @@ fn a_name_is_there_at_the_next_launch_and_in_a_chat_that_was_not_loaded() {
 }
 
 #[test]
+fn a_name_taken_back_in_a_chat_opened_again_shows_its_own_title_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ids) = filled(dir.path(), 6);
+    let id = &ids[0];
+    app.ask(json!({ "rename_chat": id, "name": "Mine" }));
+    drop(app);
+    let db = rusqlite::Connection::open(dir.path().join("chats.sqlite")).unwrap();
+    db.execute("UPDATE chats SET session = 's' WHERE id = ?", [id])
+        .unwrap();
+    drop(db);
+    let mut app = App::open(dir.path(), SETTINGS);
+    app.ask(json!({ "open_past": id }));
+    assert_eq!(shown(&app, id), "Mine");
+    // Its agent does not run, so nothing else says what it is called.
+    app.ask(json!({ "rename_chat": id, "name": "" }));
+    assert_eq!(shown(&app, id), "Ask number0");
+}
+
+#[test]
 fn only_a_chat_there_is_takes_a_name() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, ids) = filled(dir.path(), 1);

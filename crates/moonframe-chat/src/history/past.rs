@@ -62,6 +62,16 @@ impl Chat {
         Some(self.past.drawn.get_or_init(|| self.join()))
     }
 
+    /// The user calls it `name`, or no longer calls it anything, and then it
+    /// is `title` again until its agent says another.
+    pub(super) fn call(&mut self, name: Option<&str>, title: &str) {
+        self.past.name = name.map(str::to_owned);
+        if name.is_none() {
+            self.past.title = Some(title.to_owned());
+            self.past.drawn = OnceLock::new();
+        }
+    }
+
     /// Shows `words`, all that was kept, where the agent tells less; whether
     /// that changes anything.
     pub(super) fn recall(&mut self, words: Vec<Said>) -> bool {

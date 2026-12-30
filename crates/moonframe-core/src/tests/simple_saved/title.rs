@@ -124,3 +124,32 @@ fn a_name_typed_before_an_older_version_is_picked_is_kept_too() {
         Some(&"Morning runs".into())
     );
 }
+
+#[test]
+fn a_name_let_go_stays_so_after_undo_and_one_refused_can_be_sent_again() {
+    let (_user, mut ws) = launched();
+    open(&mut ws);
+    typed(&mut ws, "Morning runs");
+    ws.send(BOOKMARK, BOOKMARK, "cancel".into());
+    let undone = answer("use_version", [
+        ("mod", "window-1".into()),
+        ("reply", "undo".into()),
+    ]);
+    ws.send(BOOKMARK, BOOKMARK, undone);
+    let sent = settle(&mut ws);
+    assert!(sent.iter().all(|msg| msg.get("rename_chat").is_none()));
+
+    open(&mut ws);
+    typed(&mut ws, "Morning runs");
+    ws.send(BOOKMARK, BOOKMARK, "rename".into());
+    find(&settle(&mut ws), "rename_chat");
+    let refused = map([
+        ("action", "rename_chat".into()),
+        ("ok", false.into()),
+        ("error", "The disk is full".into()),
+    ]);
+    ws.send(BOOKMARK, BOOKMARK, refused);
+    assert!(text(&ws, BOOKMARK).contains("The disk is full"));
+    ws.send(BOOKMARK, BOOKMARK, "rename".into());
+    find(&settle(&mut ws), "rename_chat");
+}
