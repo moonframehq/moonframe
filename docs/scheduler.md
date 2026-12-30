@@ -24,19 +24,26 @@ Reordering, a title change or removal can count as a change. Read and
 star flags are omitted. The protected local database keeps the most recent
 snapshot. The source is available once the feeds provider has published.
 For a fixed check every morning regardless of changes, use a reminder
-with a wake on success. For a reminder without an agent, choose **New**
-and leave the wake option off.
+with a wake on success.
+
+**New** makes one without an agent's help: a reminder for you, or a question
+for one of your open chats, on the days you pick, every few minutes, hours or
+days, once, or only by hand. **Edit** on a schedule opens the same form, also
+for one an agent proposed; what the form does not show, such as the source it
+checks and its limits, stays as it was. Saving applies at once and turns on a
+schedule that was paused or over. A chat is asked for at most 30 days, counted
+from the save.
 
 Reviews expire in ten minutes. Only the guarded Schedules activity can
 enable or approve in Simple. **Agenda** lists schedules by when they run next, and **Week** lays out the
 seven days from today, both in your own time zone. A job expands to show its
 plan, its last twenty runs and their outcomes. **Run now**, **Pause**,
-**Resume** and **Delete** there apply at once, as the click is your decision;
+**Resume**, **Delete** and saving the form there apply at once, as the click is your decision;
 **Delete** asks first. The same asked by an agent waits for your review.
 **Run now** checks the same approved conversation settings as the recurring
 job. If the model or permission mode has changed, restore it or review an
-updated schedule before running. **Resume** after such a change waits for
-your review.
+updated schedule before running. **Resume**, or saving an edit for the same
+chat, after such a change waits for your review.
 The inbox combines local notifications
 and passive chat results labeled with their destination. A new result
 while open requests a generic desktop notification without its contents.

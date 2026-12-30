@@ -137,6 +137,7 @@ impl Worker {
             }
             job["last"] = local(&job["last_at"]);
             job["next"] = local(&job["next_at"]);
+            job["once"] = form::once(&job["plan"]["trigger"], &Local);
             job["ends"] = local(&job["expires_at"]);
             job["week"] = json!(week(job, &now));
             job["spent"] = json!(spent(job, &now));

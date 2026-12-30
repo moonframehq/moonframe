@@ -14,11 +14,14 @@ pub(super) fn plainly(op: &str, error: &anyhow::Error) -> String {
         return why;
     };
     match (code, op) {
+        ("conflict", "save") => {
+            "This schedule changed while you were editing it. Save again to replace it with yours."
+        },
         // The click was on what the page showed before a change.
         ("conflict", _) => "This schedule has just changed. Look at it and try again.",
         ("invalid", "resume") => "This schedule has no runs left, so it cannot be resumed.",
-        ("invalid", "create") => {
-            "The scheduler cannot use this schedule. Check its time and time zone."
+        ("invalid", "save") => {
+            "The scheduler cannot use this schedule. Check when it runs, and that it does before it stops."
         },
         ("not found", _) => "This is no longer there.",
         ("rate limited", _) => "The scheduler has too much waiting. Try again in a few minutes.",
@@ -35,16 +38,29 @@ impl Worker {
             &format!("schedule_{op}"),
             json!({"request_id":request(),"job_id":m["job_id"],"if_revision":m["revision"]}),
         )?;
-        let done = self.pin(&r).and_then(|pin| {
+        self.settle_own(&r, |_| {
             // Resuming approves the chat's agent, model and mode anew. If they
             // are not those approved before, the review stays, to be read.
-            if op == "resume" && pin.is_some() && !self.as_approved(&r) {
-                if self.waits_already(&r)? {
+            (op == "resume" && !self.as_approved(&r)).then_some(CHANGED)
+        })
+    }
+
+    /// Approves what the person has just asked for themselves. If `unsure`
+    /// gives a reason, the review waits for them instead, only once. One that
+    /// fails leaves nothing behind.
+    pub(super) fn settle_own(
+        &self,
+        r: &V,
+        unsure: impl Fn(&V) -> Option<&'static str>,
+    ) -> Result<Option<&'static str>> {
+        let done = self.pin(r).and_then(|pin| {
+            if let Some(why) = pin.as_ref().and_then(&unsure) {
+                if self.waits_already(r)? {
                     self.home.admin("decline", json!({"id":r["review_id"]}))?;
                 }
-                return Ok(Some(CHANGED));
+                return Ok(Some(why));
             }
-            self.settle(&r, pin)?;
+            self.settle(r, pin)?;
             Ok(None)
         });
         if done.is_err() {
@@ -58,20 +74,26 @@ impl Worker {
         let reviews = self.home.admin("reviews", json!({}))?;
         Ok(reviews.as_array().into_iter().flatten().any(|other| {
             other["review_id"] != r["review_id"]
-                && ["job_id", "revision", "operation"]
+                && ["job_id", "revision", "operation", "plan"]
                     .iter()
                     .all(|key| other[key] == r[key])
         }))
     }
 
-    /// Whether the chat a paused job wakes is still as it was approved, which
-    /// was for the revision before the pause.
-    fn as_approved(&self, r: &V) -> bool {
-        let Some(before) = r["revision"].as_u64().and_then(|n| n.checked_sub(1)) else {
+    /// Whether the chat a job wakes is still as it was approved: for the
+    /// revision it has or, as pausing makes one of its own, the one before.
+    pub(super) fn as_approved(&self, r: &V) -> bool {
+        let Some(revision) = r["revision"].as_u64() else {
             return false;
         };
-        let path = self.pin_path(&json!({"job_id":r["job_id"],"revision":before}));
-        let Ok(pin) = path.and_then(|path| read(&path)) else {
+        let pin = [Some(revision), revision.checked_sub(1)]
+            .into_iter()
+            .flatten()
+            .find_map(|n| {
+                let path = self.pin_path(&json!({"job_id":r["job_id"],"revision":n}));
+                read(&path.ok()?).ok()
+            });
+        let Some(pin) = pin else {
             return false;
         };
         let Some(chat) = pin["chat"].as_str() else {
