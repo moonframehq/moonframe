@@ -307,7 +307,9 @@ fn search(root: &Path, inside: &str, deep: usize, found: &mut Vec<String>) -> Re
             if deep > 1 {
                 search(root, &path, deep - 1, found)?;
             }
-        } else if App::read(&entry.path())?.is_none() {
+        } else if manifest::listed(&entry.path())?.is_some() || App::read(&entry.path())?.is_none()
+        {
+            // Also a plugin this Moonframe is too old for.
             found.push(path);
         }
     }

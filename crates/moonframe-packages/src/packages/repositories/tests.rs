@@ -613,4 +613,12 @@ fn a_plugin_for_a_later_moonframe_is_listed_as_such_and_not_fetched() {
     place.change(INDEX, &list);
     let listed = refresh(&place.own, &place.cache, &found.id, Some("simple")).unwrap();
     assert_eq!(needs(&listed).as_deref(), Some("a newer Moonframe"));
+
+    // As does one that names it, with what only that one can read.
+    let manifest = "[plugin]\nmoonframe = '999.0'\nhums = true\n";
+    place.change("plugins/clock/moonframe.toml", manifest);
+    let list = make_index(&place.repo, &|_| None).unwrap();
+    place.change(INDEX, &list);
+    let listed = refresh(&place.own, &place.cache, &found.id, Some("simple")).unwrap();
+    assert_eq!(needs(&listed).as_deref(), Some("Moonframe 999.0"));
 }
