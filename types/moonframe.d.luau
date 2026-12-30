@@ -8865,6 +8865,8 @@ type UseProgressProps = {
 	read width: number?,
 	read height: number?,
 	read percent: boolean?,
+	read class: string?,
+	read style: Style?,
 }
 type UseProjectCardProps = {
 	read name: string,

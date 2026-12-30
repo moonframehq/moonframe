@@ -236,7 +236,9 @@ impl<'w> Painter<'w> {
     }
 
     pub(super) fn progress(&self, progress: &'w Progress, place: &Place<'w>) -> El {
-        let look = self.look(Part::Progress, &progress.look, States::default(), place);
+        let mut look = self.look(Part::Progress, &progress.look, States::default(), place);
+        // `gradient` paints the completed indicator, not the unfinished track.
+        let gradient = look.base.gradient.take();
         let fill = look.base.color.as_ref().map_or_else(
             || {
                 let token = match progress.tone {
@@ -250,6 +252,13 @@ impl<'w> Painter<'w> {
             },
             |color| self.palette.color(color),
         );
+        let paint = |element: El| match gradient {
+            Some(gradient) => element.linear_gradient(gradient.angle, [
+                (0., self.palette.color(&gradient.from)),
+                (1., self.palette.color(&gradient.to)),
+            ]),
+            None => element.fill(fill),
+        };
         let track = look.base.background.as_ref().map_or_else(
             || self.palette.token(Token::MutedForeground).alpha(0.2),
             |color| self.palette.color(color),
@@ -267,12 +276,12 @@ impl<'w> Painter<'w> {
             } else {
                 (0.0, width * value)
             };
-            let indicator = el()
-                .pin(Some(left), Some(0.), None, None)
-                .w(span)
-                .h(height)
-                .fill(fill)
-                .radius(radius);
+            let indicator = paint(
+                el().pin(Some(left), Some(0.), None, None)
+                    .w(span)
+                    .h(height)
+                    .radius(radius),
+            );
             el().key(place.path.clone())
                 .w(width)
                 .h(height)
@@ -280,15 +289,11 @@ impl<'w> Painter<'w> {
                 .clip_rounded(radius)
                 .child(indicator)
         } else {
-            let indicator = el()
-                .h(height)
-                .fill(fill)
-                .radius(radius)
-                .grow(if indeterminate {
-                    0.4
-                } else {
-                    value
-                });
+            let indicator = paint(el().h(height).radius(radius).grow(if indeterminate {
+                0.4
+            } else {
+                value
+            }));
             let rest = el().grow(if indeterminate {
                 0.6
             } else {

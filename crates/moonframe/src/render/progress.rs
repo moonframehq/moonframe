@@ -114,7 +114,8 @@ impl<'w> Draw<'w> for Progress {
             .map_or_else(|| theme.muted_foreground.opacity(0.20), |c| c.hsla(theme));
 
         let sheet = painter.workspace.stylesheet();
-        let animations_enabled = !sheet.scaled(Duration::from_millis(1)).is_zero();
+        let animations_enabled =
+            !painter.workspace.is_inert() && !sheet.scaled(Duration::from_millis(1)).is_zero();
         let settle = match look.base.transition {
             Some(transition)
                 if transition.kind == TransitionKind::None || transition.duration.is_zero() =>
@@ -195,10 +196,12 @@ impl RenderOnce for ProgressElement {
 
         view.update(cx, |view, cx| {
             let mut changed = false;
+            let reduced = cx.reduce_motion();
             if (view.target - self.target).abs() > f32::EPSILON {
-                // Capture the current clock before retargeting so the spring
-                // starts smoothly from where the bar sits right now.
-                view.last = now;
+                // Advance the spring under the previous target up to `now`
+                // before retargeting so per-frame updates keep moving smoothly
+                // instead of discarding elapsed time.
+                view.step(now, reduced);
                 view.target = self.target;
                 changed = true;
             }
@@ -454,9 +457,45 @@ fn paint_bar(
 #[cfg(test)]
 mod tests {
     use {
-        super::{INITIAL_SWEEP_PHASE, POSITION_EPS, spring_step, sweep_span},
-        std::time::Duration,
+        super::{
+            Fill, INITIAL_SWEEP_PHASE, POSITION_EPS, ProgressView, StyleCorners, spring_step,
+            sweep_span,
+        },
+        gpui_kit::Hsla,
+        std::time::{Duration, Instant},
     };
+
+    #[test]
+    fn frequent_retargeting_keeps_advancing_smoothly() {
+        let start = Instant::now();
+        let settle = Duration::from_millis(260);
+        let mut view = ProgressView {
+            shown: 0.0,
+            target: 0.0,
+            velocity: 0.0,
+            busy: false,
+            last: start,
+            busy_since: start,
+            fill: Fill::Solid(Hsla::default()),
+            radius: StyleCorners::all(2.0),
+            settle: Some(settle),
+            sweep_period: None,
+        };
+        let mut now = start;
+        for step in 1..=100 {
+            now += Duration::from_millis(16);
+            // Mirrors `ProgressElement::render`: advance under the prior target
+            // before setting the new one, then render at the same timestamp.
+            view.step(now, false);
+            view.target = step as f32 / 100.0;
+            view.step(now, false);
+        }
+        assert!(
+            view.shown > 0.85,
+            "frequent updates must advance smoothly instead of stalling: {}",
+            view.shown
+        );
+    }
 
     #[test]
     fn critically_damped_spring_converges_without_overshoot() {
