@@ -11,6 +11,21 @@ local function kind_of(app: any, name: string): any
 	return nil
 end
 
+-- Skip tabs already open in separate windows. A received UI with only
+-- tabs uses the main area for them and leaves the side panel free.
+local function window_tabs(list: any, out: { [string]: boolean }, primary: boolean): ({ any }, { any }?)
+	local tabs: { any } = {}
+	for _, tab in if type(list) == "table" then list else {} do
+		if type(tab) ~= "table" or not out[`tab-{tab.id}`] then
+			table.insert(tabs, tab)
+		end
+	end
+	if primary and #tabs > 0 then
+		return {}, tabs
+	end
+	return tabs, nil
+end
+
 -- What has this `id`, of the chats, copies or saved UIs in `app.chat`.
 local function entry(list: { any }?, id: string?): any
 	if not id then return nil end
@@ -128,6 +143,18 @@ return component {
 		if props.shows then
 			return ui.text { "Finds chats and their windows", tone = "muted" }
 		end
-		return { all_chats = all_chats, current = current, entry = entry, examples = examples, first_line = first_line, kind_of = kind_of, named = named, records = records, title_of = title_of, window_number = window_number }
+		return {
+			all_chats = all_chats,
+			current = current,
+			entry = entry,
+			examples = examples,
+			first_line = first_line,
+			kind_of = kind_of,
+			named = named,
+			records = records,
+			title_of = title_of,
+			window_number = window_number,
+			window_tabs = window_tabs,
+		}
 	end,
 }
