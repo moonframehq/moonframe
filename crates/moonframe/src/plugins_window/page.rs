@@ -154,7 +154,6 @@ impl PluginsWindow {
         cx.notify();
     }
 
-    // As `e2e::settings_pages`, its only caller.
     #[cfg(all(
         test,
         unix,
