@@ -176,9 +176,9 @@ pub(super) struct Submission {
 #[derive(Default)]
 pub(super) struct Editors {
     subscribers: Vec<Subscriber>,
-    /// The most each joined document may be: its last snapshot plus what every
-    /// change since may have added, so a guest edit doesn't export it to find
-    /// out.
+    /// The most each joined document may be: its last snapshot plus what each
+    /// guest edit since may have added, so one doesn't export it to find out.
+    /// Missing after an owner's edit.
     sizes: BTreeMap<DocId, usize>,
 }
 
@@ -257,11 +257,11 @@ impl Editors {
     }
 
     pub(super) fn broadcast(&mut self, id: &DocId, bytes: &[u8], source: Option<&Submission>) {
-        // A guest's change was already charged, with its weight, in `fits`.
-        if source.is_none()
-            && let Some(size) = self.sizes.get_mut(id)
-        {
-            *size = size.saturating_add(bytes.len());
+        // An owner's change may add far more than its bytes (see `weight`),
+        // and nothing says how much: measure at the next guest edit. A guest's
+        // was already charged in `fits`.
+        if source.is_none() {
+            self.sizes.remove(id);
         }
         let mut update = None;
         self.subscribers.retain(|s| {

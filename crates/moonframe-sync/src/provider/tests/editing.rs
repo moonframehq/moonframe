@@ -322,6 +322,40 @@ fn an_edit_too_large_to_send_is_refused_and_the_session_goes_on() -> TestResult 
     Ok(())
 }
 
+#[test]
+fn an_owners_edits_count_against_the_guests_cutoff() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell("trip", json!({"doc":"plan","set":["notes"],"value":[]}))?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    // Keys a change carries once and every table that has one saves again.
+    let mut seed = 1u64;
+    for _ in 0..6 {
+        let key: String = (0..30_000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                char::from(b'a' + (seed % 26) as u8)
+            })
+            .collect();
+        let row = Value::Object([(key, json!(1))].into_iter().collect());
+        let rows = vec![row; 200];
+        owner.tell(
+            "trip",
+            json!({"doc":"plan","insert":["notes"],"value":rows}),
+        )?;
+        receive(&mut guest, Change::Updated)?;
+    }
+    assert!(guest.edit(&from_json(&json!({"doc":"plan","set":["n"],"value":1}))?)?);
+    assert!(
+        guest.receive(WAIT).is_err(),
+        "the document is past the cutoff"
+    );
+    Ok(())
+}
+
 /// `cargo test -p moonframe-sync --features provider --release -- --ignored
 /// --nocapture guest_edit_timings`
 #[test]
