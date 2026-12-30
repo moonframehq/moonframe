@@ -189,7 +189,8 @@ async fn play(step: &Value, at: &mut Point<Pixels>, cx: &mut AsyncWindowContext)
             pause(cx, FRAME).await;
         }
     } else if step.get("quit").is_some() {
-        super::record::stop();
+        // It waits for the disk.
+        cx.background_spawn(async { super::record::stop() }).await;
         cx.update(|_, cx| cx.quit()).ok()?;
     } else {
         return None;

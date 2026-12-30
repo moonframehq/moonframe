@@ -1,26 +1,26 @@
 //! Recording: the main thread only hands values on, and a thread of its own
 //! finds what changed, writes it down and packs it. When that thread falls
-//! behind, a value is left out and the next one of the same key makes up
-//! for it.
+//! behind, the newest value of each key waits for it; only what the pointer
+//! did can be left out.
 
 use {
-    super::{LOG, drive, texts::CUT},
+    super::{LOG, SOURCES, drive, texts::CUT},
     crate::app::MoonframeApp,
     gpui_kit::{
-        App, Entity, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-        ScrollDelta, ScrollEvent, Styled as _, Window, canvas,
+        App, AppContext as _, Entity, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+        MouseUpEvent, ScrollDelta, ScrollEvent, Styled as _, Window, canvas,
     },
     image::RgbaImage,
     moonframe_core::{Data, Witness, Witnessed, WitnessedLook},
-    moonframe_replay::{Button, Event, Look, Writer, diff, said},
+    moonframe_replay::{Button, Event, Look, Writer, diff, private_file, private_folder, said},
     serde_json::Value,
     std::{
         collections::HashMap,
         fs, io,
         path::{Path, PathBuf},
         sync::{
-            OnceLock,
-            atomic::{AtomicU64, Ordering},
+            Mutex, MutexGuard, OnceLock, PoisonError,
+            atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError},
         },
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -56,20 +56,83 @@ struct Recorder {
     /// was told.
     spent: AtomicU64,
     told: AtomicU64,
+    /// What happened once and found no room.
     left_out: AtomicU64,
+    late: Mutex<Late>,
+    any_late: AtomicBool,
     /// When the pointer's place was last kept.
     moved: AtomicU64,
 }
 
+/// The newest values there was no room for, by kind and key. The writer takes
+/// them once it has caught up, so that none stays lost.
+type Late = HashMap<(char, String), (u64, Heard)>;
+
+impl Heard {
+    /// What a later value of the same makes up for; `None` for what happened
+    /// once.
+    fn of(&self) -> Option<(char, String)> {
+        Some(match self {
+            Self::Host(key, _) | Self::Event(Event::HostGone(key)) => ('h', key.clone()),
+            Self::State(key, _) => ('s', key.clone()),
+            Self::Event(Event::Field(key, _)) => ('f', key.clone()),
+            Self::Event(Event::Look(_)) => ('l', String::new()),
+            Self::Reloaded => ('r', String::new()),
+            _ => return None,
+        })
+    }
+}
+
 impl Recorder {
+    fn new(tell: SyncSender<(u64, Heard)>) -> Self {
+        Self {
+            tell,
+            began: Instant::now(),
+            spent: AtomicU64::new(0),
+            told: AtomicU64::new(0),
+            left_out: AtomicU64::new(0),
+            late: Mutex::default(),
+            any_late: AtomicBool::new(false),
+            moved: AtomicU64::new(0),
+        }
+    }
+
+    fn late(&self) -> MutexGuard<'_, Late> {
+        self.late.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn tell(&self, since: Instant, heard: Heard) {
         let at = since.duration_since(self.began).as_millis() as u64;
-        if let Err(TrySendError::Full(_)) = self.tell.try_send((at, heard)) {
-            self.left_out.fetch_add(1, Ordering::Relaxed);
+        // Seldom so, and then held only to take or put one value.
+        if self.any_late.load(Ordering::Relaxed)
+            && let Some(of) = heard.of()
+        {
+            self.late().remove(&of);
+        }
+        if let Err(TrySendError::Full((at, heard))) = self.tell.try_send((at, heard)) {
+            match heard.of() {
+                Some(of) => {
+                    self.late().insert(of, (at, heard));
+                    self.any_late.store(true, Ordering::Relaxed);
+                },
+                None => {
+                    self.left_out.fetch_add(1, Ordering::Relaxed);
+                },
+            }
         }
         self.told.fetch_add(1, Ordering::Relaxed);
         let took = since.elapsed().as_nanos() as u64;
         self.spent.fetch_add(took, Ordering::Relaxed);
+    }
+
+    /// The values there was no room for, oldest first.
+    fn take_late(&self) -> Vec<(u64, Heard)> {
+        if !self.any_late.swap(false, Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let mut late: Vec<_> = self.late().drain().map(|(_, heard)| heard).collect();
+        late.sort_by_key(|(at, _)| *at);
+        late
     }
 }
 
@@ -117,7 +180,8 @@ pub(crate) fn reloaded() {
     tell(|| Heard::Reloaded);
 }
 
-/// The words in a text field changed. Never call it for a secret one.
+/// The words in a text field changed. Never call it for a secret one, nor for
+/// one of a mod whose state is not kept (`Workspace::is_kept`).
 pub(crate) fn field(key: &str, value: &str) {
     tell(|| Heard::Event(Event::Field(key.to_owned(), value.to_owned())));
 }
@@ -136,54 +200,35 @@ pub(crate) fn start(
     let Some(folder) = std::env::var_os("MOONFRAME_RECORD").map(PathBuf::from) else {
         return;
     };
-    let log = fs::create_dir_all(&folder).and_then(|()| Writer::create(&folder.join(LOG)));
-    let log = match log {
-        Ok(log) if folder.is_absolute() => log,
-        Ok(_) => return eprintln!("MOONFRAME_RECORD: not an absolute path"),
-        Err(error) => return eprintln!("cannot record to {}: {error}", folder.display()),
-    };
+    if !folder.is_absolute() {
+        return eprintln!("MOONFRAME_RECORD: not an absolute path");
+    }
     let (tell, heard) = mpsc::sync_channel(WAITING);
-    let began = Instant::now();
-    let recorder = Recorder {
-        tell,
-        began,
-        spent: AtomicU64::new(0),
-        told: AtomicU64::new(0),
-        left_out: AtomicU64::new(0),
-        moved: AtomicU64::new(0),
-    };
-    if RECORDER.set(recorder).is_err() {
+    if RECORDER.set(Recorder::new(tell)).is_err() {
         return;
     }
-    let writing = Writing {
-        log,
-        folder,
-        own,
-        values: HashMap::new(),
-        sources: HashMap::new(),
-        chat: None,
-        chat_at: began,
-    };
+    // The disk is only that thread's.
     let started = std::thread::Builder::new()
         .name("replay-record".to_owned())
         .spawn(move || {
-            if let Err(error) = writing.run(&heard) {
-                eprintln!("the recording stopped: {error}");
+            let written = private_folder(&folder)
+                .and_then(|()| Writer::create(&folder.join(LOG)))
+                .and_then(|log| Writing::new(log, folder.clone(), own).run(&heard));
+            if let Err(error) = written {
+                eprintln!("cannot record to {}: {error}", folder.display());
             }
         });
     if let Err(error) = started {
         return eprintln!("cannot record: {error}");
     }
     app.update(cx, |app, _| app.workspace.witness(Box::new(Told)));
-    cx.on_app_quit(|_| {
-        stop();
-        std::future::ready(())
-    })
-    .detach();
+    cx.on_app_quit(|cx| cx.background_spawn(async { stop() }))
+        .detach();
     drive::start(window, cx);
 }
 
-/// Writes down all so far, and says what it cost.
+/// Writes down all so far, and says what it cost. It waits: never call it on
+/// the main thread.
 pub(super) fn stop() {
     let Some(recorder) = RECORDER.get() else {
         return;
@@ -262,6 +307,8 @@ pub(crate) fn listener() -> Option<impl IntoElement> {
 /// The thread that writes.
 struct Writing {
     log: Writer,
+    /// The time of the last event written.
+    last: u64,
     folder: PathBuf,
     /// The user's folder of this app, whose files the window is drawn from.
     own: Option<PathBuf>,
@@ -275,19 +322,49 @@ struct Writing {
 }
 
 impl Writing {
+    fn new(log: Writer, folder: PathBuf, own: Option<PathBuf>) -> Self {
+        Self {
+            log,
+            last: 0,
+            folder,
+            own,
+            values: HashMap::new(),
+            sources: HashMap::new(),
+            chat: None,
+            chat_at: Instant::now(),
+        }
+    }
+
+    /// Writes an event down, never as before the one before it: a value may
+    /// have waited, and a player reads on only while the times do.
+    fn write(&mut self, at: u64, event: &Event) -> io::Result<()> {
+        self.last = self.last.max(at);
+        self.log.write(self.last, event)
+    }
+
     fn run(mut self, heard: &Receiver<(u64, Heard)>) -> io::Result<()> {
         let unix = SystemTime::now().duration_since(UNIX_EPOCH);
         let start = Event::Start {
             app: crate::app_id(),
             unix_ms: unix.unwrap_or_default().as_millis() as u64,
         };
-        self.log.write(0, &start)?;
+        self.write(0, &start)?;
         self.sources(0)?;
         let mut flushed = Instant::now();
         loop {
-            match heard.recv_timeout(STREAMING / 4) {
+            let next = match heard.try_recv() {
+                Ok(next) => Ok(next),
+                Err(_) => {
+                    // Caught up: now what found no room.
+                    self.hear_late()?;
+                    heard.recv_timeout(STREAMING / 4)
+                },
+            };
+            match next {
                 Ok((at, Heard::Stop(done))) => {
+                    self.hear_late()?;
                     self.tell_chat(at)?;
+                    self.write(at, &Event::End)?;
                     self.log.finish()?;
                     let _ = done.send(());
                     return Ok(());
@@ -306,6 +383,14 @@ impl Writing {
                 self.log.flush()?;
             }
         }
+    }
+
+    fn hear_late(&mut self) -> io::Result<()> {
+        let late = RECORDER.get().map(Recorder::take_late);
+        for (at, heard) in late.into_iter().flatten() {
+            self.hear(at, heard)?;
+        }
+        Ok(())
     }
 
     fn hear(&mut self, at: u64, heard: Heard) -> io::Result<()> {
@@ -331,15 +416,18 @@ impl Writing {
                 if let Event::HostGone(key) = &event {
                     self.values.remove(&('h', key.clone()));
                 }
-                self.log.write(at, &event)
+                self.write(at, &event)
             },
             Heard::Picture(picture) => {
                 // Exactly what the window had then.
                 self.tell_chat(at)?;
                 let name = format!("{at}.png");
-                let saved = picture.save(self.folder.join(&name));
-                saved.map_err(io::Error::other)?;
-                self.log.write(at, &Event::Picture(name))
+                let file = private_file(&self.folder.join(&name))?;
+                let mut file = io::BufWriter::new(file);
+                picture
+                    .write_to(&mut file, image::ImageFormat::Png)
+                    .map_err(io::Error::other)?;
+                self.write(at, &Event::Picture(name))
             },
             Heard::Reloaded => self.sources(at),
             Heard::Stop(_) => Ok(()),
@@ -364,28 +452,31 @@ impl Writing {
             'h' => Event::Host(key, patch),
             _ => Event::State(key, patch),
         };
-        self.log.write(at, &event)
+        self.write(at, &event)
     }
 
     /// The user's own files the window is drawn from: their mods, which
-    /// agents write, and their style.
+    /// agents write, their components, shell and style.
     fn sources(&mut self, at: u64) -> io::Result<()> {
         let Some(own) = &self.own else {
             return Ok(());
         };
-        let mut found = HashMap::new();
-        read(own, &own.join("style.luau"), &mut found);
-        read(own, &own.join("mods"), &mut found);
+        let (mut found, mut changed) = (HashMap::new(), Vec::new());
+        for source in SOURCES {
+            read(own, &own.join(source), &mut found);
+        }
         for (name, text) in &found {
             if self.sources.get(name) != Some(text) {
-                let event = Event::Source(name.clone(), Some(text.clone()));
-                self.log.write(at, &event)?;
+                changed.push(Event::Source(name.clone(), Some(text.clone())));
             }
         }
         for name in self.sources.keys() {
             if !found.contains_key(name) {
-                self.log.write(at, &Event::Source(name.clone(), None))?;
+                changed.push(Event::Source(name.clone(), None));
             }
+        }
+        for event in &changed {
+            self.write(at, event)?;
         }
         self.sources = found;
         Ok(())
@@ -426,4 +517,65 @@ fn still(chats: &Value) -> Value {
         }
     }
     chats
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn field(key: &str, text: &str) -> Heard {
+        Heard::Event(Event::Field(key.to_owned(), text.to_owned()))
+    }
+
+    fn fields(heard: Vec<(u64, Heard)>) -> Vec<(String, String)> {
+        let field = |(_, heard)| match heard {
+            Heard::Event(Event::Field(key, text)) => Some((key, text)),
+            _ => None,
+        };
+        heard.into_iter().filter_map(field).collect()
+    }
+
+    #[test]
+    fn the_newest_value_there_was_no_room_for_waits() {
+        let (tell, heard) = mpsc::sync_channel(1);
+        let recorder = Recorder::new(tell);
+        let now = Instant::now();
+        for (key, text) in [("a", "1"), ("a", "2"), ("b", "1"), ("b", "2")] {
+            recorder.tell(now, field(key, text));
+        }
+        assert_eq!(fields(heard.try_iter().collect()), [(
+            "a".into(),
+            "1".into()
+        )]);
+        // A newer one that finds room takes the place of the one that waits.
+        recorder.tell(now, field("a", "3"));
+        assert_eq!(fields(recorder.take_late()), [("b".into(), "2".into())]);
+        assert_eq!(fields(heard.try_iter().collect()), [(
+            "a".into(),
+            "3".into()
+        )]);
+        assert!(recorder.take_late().is_empty());
+        assert_eq!(recorder.left_out.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn times_never_go_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(LOG);
+        let mut writing = Writing::new(
+            Writer::create(&path).unwrap(),
+            folder.path().to_owned(),
+            None,
+        );
+        writing.write(20, &Event::HostGone("a".to_owned())).unwrap();
+        writing.write(10, &Event::End).unwrap();
+        writing.log.finish().unwrap();
+        let mut reader = moonframe_replay::Reader::open(&path).unwrap();
+        let mut times = Vec::new();
+        while let Some((at, ..)) = reader.next_event().unwrap() {
+            times.push(at);
+        }
+        assert_eq!(times, [20, 20]);
+    }
 }

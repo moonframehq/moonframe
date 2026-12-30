@@ -8,8 +8,29 @@ use {
     std::collections::HashMap,
 };
 
+/// Shown for a message that is nowhere now.
+const GONE: &str = "This message is no longer in your chats.";
 /// The field a message's text is replaced with.
 const SAID: &str = "said";
+
+/// What finds a message's text again: all of it once it is whole, else how it
+/// begins. What a window shows may leave out the end, as for a long one or one
+/// with files, and an answer may never have been seen whole.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub whole: Option<String>,
+    /// How many characters, and their mark.
+    pub start: Option<(usize, String)>,
+}
+
+/// As many characters as tell the messages of a chat apart.
+const START: usize = 40;
+
+/// The mark of the first `count` characters of `text`, if it has them.
+pub fn mark_start(text: &str, count: usize) -> Option<String> {
+    let mut ends = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+    ends.nth(count).map(|end| mark(&text[..end]))
+}
 
 /// FNV-1a: only to find a text again among those of one chat.
 pub fn mark(text: &str) -> String {
@@ -104,10 +125,14 @@ pub fn take_out(chats: &mut Value, cut: Cut) {
         };
         let shown = text.chars().count();
         let whole = row.get("streaming") != Some(&Value::Bool(true));
-        let said = match whole {
-            true => json!({ SAID: shown, "mark": mark(text) }),
-            false => json!({ SAID: shown }),
-        };
+        let mut said = json!({ SAID: shown });
+        if whole {
+            said["mark"] = mark(text).into();
+        }
+        let start = shown.min(START);
+        if let Some(mark) = mark_start(text, start).filter(|_| start > 0) {
+            said["start"] = json!([start, mark]);
+        }
         row.insert("text".to_owned(), said);
     });
 }
@@ -122,7 +147,7 @@ pub struct Said {
 
 #[derive(Default)]
 struct Shown {
-    mark: Option<String>,
+    mark: Mark,
     /// How many characters, at which time.
     at: Vec<(u64, u64)>,
 }
@@ -140,7 +165,14 @@ impl Said {
                 .entry((chat.to_owned(), key.to_owned()))
                 .or_default();
             if let Some(mark) = said.get("mark").and_then(Value::as_str) {
-                row.mark = Some(mark.to_owned());
+                row.mark.whole = Some(mark.to_owned());
+            }
+            let start = |index: usize| said.pointer(&format!("/start/{index}"));
+            if let (Some(count), Some(mark)) = (
+                start(0).and_then(Value::as_u64),
+                start(1).and_then(Value::as_str),
+            ) {
+                row.mark.start = Some((count as usize, mark.to_owned()));
             }
             if row.at.last().is_none_or(|(_, last)| *last != shown) {
                 row.at.push((at_ms, shown));
@@ -155,7 +187,7 @@ impl Said {
         at_ms: u64,
         chats: &mut Value,
         cut: Cut,
-        find: impl Fn(&str, &str) -> Option<&'a str>,
+        find: impl Fn(&str, &Mark) -> Option<&'a str>,
         missing: &mut usize,
     ) -> bool {
         let mut coming = false;
@@ -168,11 +200,15 @@ impl Said {
             let shown = known.map_or(held, |known| known.shown(at_ms, held));
             coming |= known.is_some_and(|known| known.coming(at_ms));
             let text = known
-                .and_then(|known| find(chat, known.mark.as_deref()?))
+                .filter(|_| shown > 0)
+                .and_then(|known| find(chat, &known.mark))
                 .map(|text| text.chars().take(shown as usize).collect::<String>());
             let text = text.unwrap_or_else(|| {
+                if shown == 0 {
+                    return String::new();
+                }
                 *missing += 1;
-                "This chat was deleted.".to_owned()
+                GONE.to_owned()
             });
             row.insert("text".to_owned(), Value::String(text));
         });
@@ -192,11 +228,9 @@ impl Said {
         self.rows.values().any(|shown| shown.coming(at_ms))
     }
 
-    /// Every message's chat and mark.
-    pub fn marks(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
-        self.rows
-            .iter()
-            .map(|((chat, _), shown)| (chat.as_str(), shown.mark.as_deref()))
+    /// The chat of every message.
+    pub fn chats(&self) -> impl Iterator<Item = &str> {
+        self.rows.keys().map(|(chat, _)| chat.as_str())
     }
 }
 
@@ -254,7 +288,9 @@ mod tests {
             said.note(at, &mut value);
             log.push(value);
         }
-        let find = |chat: &str, by: &str| (chat == "c" && by == mark(whole)).then_some(whole);
+        let find = |chat: &str, by: &Mark| {
+            (chat == "c" && by.whole.as_ref() == Some(&mark(whole))).then_some(whole)
+        };
         let shown = |at, value: &Value| {
             let (mut value, mut missing) = (value.clone(), 0);
             let coming = said.put_back(at, &mut value, CUTS, find, &mut missing);
@@ -271,6 +307,23 @@ mod tests {
         let mut gone = 0;
         let mut value = log[2].clone();
         said.put_back(2000, &mut value, CUTS, |_, _| None, &mut gone);
-        assert_eq!((gone, text(&value)), (1, Some("This chat was deleted.")));
+        assert_eq!((gone, text(&value)), (1, Some(GONE)));
+    }
+
+    #[test]
+    fn an_answer_never_seen_whole_is_found_by_how_it_begins() {
+        let kept = "The sky is blué, and here is why.";
+        let mut value = chats("The sky is blué", true);
+        take_out(&mut value, CUTS);
+        let mut said = Said::default();
+        said.note(0, &mut value);
+        let find = |_: &str, by: &Mark| {
+            let (count, start) = by.start.as_ref()?;
+            (by.whole.is_none() && mark_start(kept, *count).as_ref() == Some(start)).then_some(kept)
+        };
+        let mut missing = 0;
+        said.put_back(0, &mut value, CUTS, find, &mut missing);
+        assert_eq!((missing, text(&value)), (0, Some("The sky is blué")));
+        assert_eq!(mark_start("ab", 3), None);
     }
 }

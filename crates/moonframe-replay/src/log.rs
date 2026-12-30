@@ -4,13 +4,32 @@
 use {
     crate::Event,
     std::{
-        fs::File,
+        fs::{DirBuilder, File, OpenOptions},
         io::{self, BufRead, BufReader, BufWriter, Write},
         path::Path,
     },
 };
 
 const LEVEL: i32 = 6;
+
+/// A new file only the user can read, where there may be none yet: a
+/// recording shows all they did.
+pub fn private_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// The same for a folder, made with those above it.
+pub fn private_folder(path: &Path) -> io::Result<()> {
+    let mut folder = DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(path)
+}
 
 pub struct Writer {
     out: zstd::Encoder<'static, BufWriter<File>>,
@@ -21,7 +40,7 @@ pub struct Writer {
 impl Writer {
     /// A new log at `path`, where there may be none yet.
     pub fn create(path: &Path) -> io::Result<Self> {
-        let file = File::create_new(path)?;
+        let file = private_file(path)?;
         Ok(Self {
             out: zstd::Encoder::new(BufWriter::new(file), LEVEL)?,
             plain: 0,
@@ -103,6 +122,19 @@ mod tests {
             (1, Event::Move(1., 2.)),
             (2, Event::HostGone("git".into()))
         ]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_user_can_read_a_recording() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("day");
+        private_folder(&folder).unwrap();
+        let path = folder.join("log");
+        Writer::create(&path).unwrap().finish().unwrap();
+        let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&folder), mode(&path)), (0o700, 0o600));
     }
 
     #[test]

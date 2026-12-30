@@ -13,6 +13,6 @@ pub mod said;
 
 pub use {
     event::{Button, Event, Look},
-    log::{Reader, Writer},
+    log::{Reader, Writer, private_file, private_folder},
     patch::{Mismatch, Patch, apply, diff},
 };

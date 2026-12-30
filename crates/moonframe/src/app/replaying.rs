@@ -16,7 +16,9 @@ impl MoonframeApp {
         } else {
             Appearance::Light
         };
-        if self.look.appearance != appearance {
+        let zoomed = crate::zoom::set_scale(look.zoom);
+        self.workspace.set_zoom(crate::zoom::scale());
+        if zoomed || self.look.appearance != appearance {
             self.look.appearance = appearance;
             self.apply_theme(cx);
         }

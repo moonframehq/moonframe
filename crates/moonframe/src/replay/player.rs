@@ -2,7 +2,7 @@
 
 use {
     super::{
-        LOG, data,
+        LOG, SOURCES, data,
         texts::{CUT, Texts},
     },
     crate::{
@@ -11,13 +11,16 @@ use {
     },
     gpui_kit::{
         AnyWindowHandle, AppContext as _, Entity, HeadlessAppContext, Modifiers, MouseButton,
-        MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent,
-        component::Root, point, px, size,
+        MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta,
+        ScrollEvent, Size, component::Root, point, px, size,
     },
     image::RgbaImage,
     moonframe_packages::paths::Folders,
     moonframe_providers::Natives,
-    moonframe_replay::{Button, Event, Look, Reader, apply, said::Said},
+    moonframe_replay::{
+        Button, Event, Look, Reader, apply,
+        said::{self, Said},
+    },
     serde_json::Value,
     std::{
         collections::{BTreeMap, BTreeSet, HashMap},
@@ -59,8 +62,11 @@ impl Day {
                     look.get_or_insert_with(|| seen.clone());
                     busy.push(at);
                 },
-                Event::Host(..) | Event::HostGone(_) | Event::Start { .. } | Event::Picture(_) => {
-                },
+                Event::Host(..)
+                | Event::HostGone(_)
+                | Event::Start { .. }
+                | Event::End
+                | Event::Picture(_) => {},
                 _ => busy.push(at),
             }
             events.push((at, event));
@@ -73,6 +79,28 @@ impl Day {
             busy,
         })
     }
+}
+
+impl Day {
+    /// The most points across and down the window ever had.
+    pub(super) fn largest(&self) -> (f32, f32) {
+        let looks = self.events.iter().filter_map(|(_, event)| match event {
+            Event::Look(look) => Some(window_size(look)),
+            _ => None,
+        });
+        looks.fold((1., 1.), |(width, height), size| {
+            (
+                size.width.as_f32().max(width),
+                size.height.as_f32().max(height),
+            )
+        })
+    }
+}
+
+/// The window's own size: a log has it as mods read it, at the zoom.
+fn window_size(look: &Look) -> Size<Pixels> {
+    let zoomed = |points: u32| px(points as f32 * look.zoom);
+    size(zoomed(look.width), zoomed(look.height))
 }
 
 /// Where the time went.
@@ -134,10 +162,16 @@ fn user_folder(folders: &Folders) -> io::Result<(tempfile::TempDir, Folders)> {
         Ok(())
     };
     if let Some(user) = &folders.user {
-        link(user, kept.path(), &["mods", "profiles", "style.luau"])?;
+        let mut not = vec!["profiles"];
+        // With a profile, the user's own style and theme follow into it, and
+        // are today's.
+        if folders.profile.is_none() {
+            not.extend(SOURCES);
+        }
+        link(user, kept.path(), &not)?;
     }
     if let (Some(from), Some(to), true) = (folders.own(), then.own(), folders.profile.is_some()) {
-        link(&from, &to, &["mods", "style.luau"])?;
+        link(&from, &to, SOURCES)?;
     }
     Ok((kept, then))
 }
@@ -190,7 +224,7 @@ impl Player {
             Hub::install(&empty, Natives::default(), launch, cx);
         });
         let mut app = None;
-        let wanted = size(px(day.look.width as f32), px(day.look.height as f32));
+        let wanted = window_size(&day.look);
         let window = cx
             .open_window(wanted, |window, cx| {
                 let view = cx.new(|cx| {
@@ -284,7 +318,7 @@ impl Player {
                 self.show(at)?;
                 let app = self.app.clone();
                 self.in_window(|window, cx| {
-                    let wanted = size(px(look.width as f32), px(look.height as f32));
+                    let wanted = window_size(&look);
                     // The app hears of it itself, so not in an update of it.
                     if window.viewport_size() != wanted {
                         window.resize(wanted);
@@ -345,7 +379,7 @@ impl Player {
                 }))?;
                 self.draw()?;
             },
-            Event::Start { .. } | Event::Move(..) | Event::Picture(_) => {},
+            Event::Start { .. } | Event::End | Event::Move(..) | Event::Picture(_) => {},
         }
         Ok(())
     }
@@ -381,7 +415,7 @@ impl Player {
                     return data(value);
                 }
                 let (mut value, mut gone) = (value.clone(), 0);
-                let find = |chat: &str, mark: &str| self.texts.find(chat, mark);
+                let find = |chat: &str, by: &said::Mark| self.texts.find(chat, by);
                 self.day.said.put_back(at, &mut value, CUT, find, &mut gone);
                 missing = Some(gone);
                 data(&value)
@@ -483,20 +517,19 @@ impl Player {
     }
 }
 
-/// Where the log's file `name` goes in `own`. Only what a recorder keeps, the
-/// user's mods and style, and never through a link: the rest of the folder
+/// Where the log's file `name` goes in `own`. Only what a recorder keeps
+/// ([`SOURCES`]), and never through a link: the rest of the folder
 /// links to the user's real one.
 fn source_path(own: &Path, name: &str) -> io::Result<PathBuf> {
     let name = Path::new(name);
     let plain = name
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
-    let kept = name == Path::new("style.luau")
-        || (name.starts_with("mods") && name.components().count() > 1);
+    let folder = name.extension().is_none_or(|kind| kind != "luau");
+    let kept = SOURCES.iter().any(|source| name.starts_with(source))
+        && !(folder && name.components().count() < 2);
     if !plain || !kept {
-        return Err(io::Error::other(
-            "not one of the user's mods, or their style",
-        ));
+        return Err(io::Error::other("not a file a window is drawn from"));
     }
     let mut path = own.to_owned();
     for part in name.components() {
@@ -529,12 +562,19 @@ mod tests {
         for link in ["packages", "mods/linked"] {
             std::os::unix::fs::symlink(real.path(), own.join(link)).unwrap();
         }
-        for name in ["style.luau", "mods/window-1/main.luau"] {
+        for name in [
+            "style.luau",
+            "main.luau",
+            "components/x.luau",
+            "mods/window-1/main.luau",
+        ] {
             assert_eq!(source_path(own, name).unwrap(), own.join(name));
         }
         let refused = [
             "",
             "mods",
+            "components",
+            "packages.toml",
             "packages/x.luau",
             "mods/linked/x.luau",
             "mods/../packages/x.luau",

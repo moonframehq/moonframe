@@ -1,7 +1,7 @@
 //! What was said, from the app's own history of chats, by its mark.
 
 use {
-    moonframe_replay::said,
+    moonframe_replay::said::{self, Mark},
     std::{
         collections::HashMap,
         path::{Path, PathBuf},
@@ -41,7 +41,15 @@ impl Texts {
         Ok(texts)
     }
 
-    pub(super) fn find(&self, chat: &str, mark: &str) -> Option<&str> {
-        self.0.get(chat)?.get(mark).map(String::as_str)
+    pub(super) fn find(&self, chat: &str, by: &Mark) -> Option<&str> {
+        let texts = self.0.get(chat)?;
+        let whole = by.whole.as_ref().and_then(|mark| texts.get(mark));
+        let begins = || {
+            let (count, start) = by.start.as_ref()?;
+            texts
+                .values()
+                .find(|text| said::mark_start(text, *count).as_ref() == Some(start))
+        };
+        whole.or_else(begins).map(String::as_str)
     }
 }

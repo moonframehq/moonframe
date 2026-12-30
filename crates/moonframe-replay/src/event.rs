@@ -57,6 +57,9 @@ pub enum Event {
     /// At, by, and whether by pixels rather than lines.
     #[serde(rename = "wh")]
     Wheel(f32, f32, f32, f32, bool),
+    /// The recording stopped here: nothing may have changed for a while.
+    #[serde(rename = "end")]
+    End,
     /// A picture of the window was kept, to compare a replay with.
     #[serde(rename = "pic")]
     Picture(String),

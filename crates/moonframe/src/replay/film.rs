@@ -14,6 +14,7 @@ use {
     std::{
         collections::BTreeMap,
         fs,
+        path::{Path, PathBuf},
         sync::mpsc,
         time::{Duration, Instant},
     },
@@ -23,12 +24,14 @@ use {
 const RING: Duration = Duration::from_millis(450);
 /// Pictures waiting for the encoder, each several megabytes.
 const WAITING: usize = 4;
+/// The most H.264 encoders take, in pixels.
+const LARGEST: (f32, f32) = (4096., 2304.);
 /// Two pixels are the same up to this difference in a channel.
 const CLOSE: u8 = 12;
 
 fn open(folders: &Folders, asked: &Asked) -> Result<Player, String> {
     let day = Day::read(&asked.folder)?;
-    let mut chats: Vec<&str> = day.said.marks().map(|(chat, _)| chat).collect();
+    let mut chats: Vec<&str> = day.said.chats().collect();
     chats.sort_unstable();
     chats.dedup();
     let texts = match history(folders.profile.as_deref()) {
@@ -72,7 +75,7 @@ pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
     player.settle()?;
     let opened = since.elapsed();
     let mut last = player.picture()?;
-    let size = (last.width() / 2 * 2, last.height() / 2 * 2);
+    let size = film_size(player.day().largest(), player.scale);
     let (send, pictures) = mpsc::sync_channel::<RgbaImage>(WAITING);
     let (path, rate) = (out.clone(), asked.rate);
     let encoder = std::thread::spawn(move || {
@@ -137,9 +140,20 @@ pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
     ))
 }
 
-/// `picture` in the middle of one of another size.
+/// The film's size, for a window that was `largest` points at most: even, and
+/// no larger than an encoder takes.
+fn film_size((width, height): (f32, f32), scale: f32) -> (u32, u32) {
+    let (width, height) = (width * scale, height * scale);
+    let part = (LARGEST.0 / width).min(LARGEST.1 / height).min(1.);
+    let even = |side: f32| ((side * part).round() as u32 / 2 * 2).max(2);
+    (even(width), even(height))
+}
+
+/// `picture` in the middle of one of another size, never larger than it is.
 fn fitted(picture: &RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
-    let part = (width as f32 / picture.width() as f32).min(height as f32 / picture.height() as f32);
+    let part = (width as f32 / picture.width() as f32)
+        .min(height as f32 / picture.height() as f32)
+        .min(1.);
     let scaled = |side: u32| ((side as f32 * part) as u32).max(1);
     let small = imageops::resize(
         picture,
@@ -168,7 +182,8 @@ pub(super) fn check(folders: &Folders, asked: &Asked) -> Result<String, String> 
     let mut said = String::new();
     let (mut total, mut same) = (0., 0);
     for (at, name) in &pictures {
-        let was = image::open(asked.folder.join(name)).map_err(|error| error.to_string())?;
+        let was =
+            image::open(picture_path(&asked.folder, name)?).map_err(|error| error.to_string())?;
         let was = was.into_rgba8();
         player.go_to(*at)?;
         let width = player.width()?;
@@ -197,6 +212,18 @@ pub(super) fn check(folders: &Folders, asked: &Asked) -> Result<String, String> 
         pictures.len(),
         total * 100. / count as f64
     ))
+}
+
+/// Where the log's picture `name` is. Only one a recorder kept, `<time>.png` in
+/// the recording itself: a log someone made up could name any picture.
+fn picture_path(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let time = name.strip_suffix(".png").unwrap_or_default();
+    let kept = !time.is_empty() && time.bytes().all(|letter| letter.is_ascii_digit());
+    let path = folder.join(name);
+    if !kept || path.is_symlink() {
+        return Err(format!("not a picture of this recording: {name}"));
+    }
+    Ok(path)
 }
 
 /// The part of the pixels that differ, and where, in red over what it was.
@@ -233,7 +260,7 @@ pub(super) fn stats(asked: &Asked) -> Result<String, String> {
             Event::State(key, _) => format!("state of {key}"),
             Event::Source(..) => "files".to_owned(),
             Event::Field(..) => "fields".to_owned(),
-            Event::Start { .. } | Event::Look(_) => "window".to_owned(),
+            Event::Start { .. } | Event::End | Event::Look(_) => "window".to_owned(),
             Event::Picture(_) => "pictures' names".to_owned(),
             Event::Move(..) => "pointer moves".to_owned(),
             Event::Down(..) | Event::Up(..) => "clicks".to_owned(),
@@ -257,4 +284,45 @@ pub(super) fn stats(asked: &Asked) -> Result<String, String> {
         end as f64 / 1000.,
         packed as f64 / 1e6 / hours.max(1e-9)
     ))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_names_only_pictures_of_its_own_recording() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let linked = folder.join("7.png");
+        std::os::unix::fs::symlink("/etc/hosts", linked).unwrap();
+        assert_eq!(
+            picture_path(folder, "12.png").unwrap(),
+            folder.join("12.png")
+        );
+        for name in [
+            "",
+            ".png",
+            "7.png",
+            "../12.png",
+            "/tmp/12.png",
+            "a.png",
+            "12.jpg",
+        ] {
+            assert!(picture_path(folder, name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_film_holds_the_window_at_its_largest() {
+        assert_eq!(film_size((1180., 788.), 2.), (2360, 1576));
+        assert_eq!(film_size((680.5, 185.), 1.), (680, 184));
+        let (width, height) = film_size((3008., 1692.), 2.);
+        assert!(width <= 4096 && height <= 2304 && width > 4000);
+        let small = RgbaImage::from_pixel(10, 10, image::Rgba([255; 4]));
+        let whole = fitted(&small, (30, 20));
+        let white = whole.pixels().filter(|pixel| pixel.0 == [255; 4]).count();
+        assert_eq!((whole.dimensions(), white), ((30, 20), 100));
+    }
 }

@@ -90,6 +90,25 @@ impl Workspace {
         self.witness_look();
     }
 
+    /// Whether what `module` holds may be kept: neither it nor anything it is
+    /// drawn in says `saved = false`, and none is a preview or a scratch mod.
+    pub fn is_kept(&self, module: &str) -> bool {
+        let mut at = module;
+        loop {
+            let saved = self
+                .slot(at)
+                .and_then(|slot| slot.module.as_ref())
+                .is_some_and(Module::is_saved);
+            if !saved || scratch(at) || at.starts_with(DEMO) {
+                return false;
+            }
+            let Some(mounted) = self.instances.get(at) else {
+                return true;
+            };
+            at = &mounted.owner;
+        }
+    }
+
     pub(super) fn witness_host(&self, key: &str) {
         let Some(watching) = &self.witness else {
             return;

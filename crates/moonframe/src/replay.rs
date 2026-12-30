@@ -23,6 +23,9 @@ use {
     std::{path::PathBuf, process::ExitCode},
 };
 
+/// What of the user's folder their window is drawn from, kept as it changes.
+const SOURCES: &[&str] = &["components", "main.luau", "mods", "style.luau"];
+
 /// The log's file in its folder.
 const LOG: &str = "log.jsonl.zst";
 

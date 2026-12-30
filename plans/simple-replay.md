@@ -82,7 +82,9 @@ Proposed, so that recordings nobody watches do not pile up:
 - Days before it was turned on cannot be replayed.
 - Web pages, terminals and video are drawn outside these views: a placeholder
   at first.
-- A deleted chat is gone from the replay too: "chat deleted".
+- A deleted chat is gone from the replay too. A message is found by a mark of
+  its whole text, else of how it begins; one found by neither shows "This
+  message is no longer in your chats."
 - .mp4 on macOS only at first.
 
 - The prototype's log still holds the user's own prompts, from text fields, chat
@@ -114,3 +116,21 @@ player draws nothing.
 - Can a shipped build draw offscreen, and how long does a one-minute film take?
 - Does a view drawn again from its recorded inputs match the first, in fields,
   scrolling and hover, which the host keeps and not the mod?
+
+## What the prototype measured
+
+One scripted session of 42.6 s in Simple (three prompts, streamed answers, a
+window the agent wrote, scrolling), on a busy Mac, 2026-12-30:
+
+- **Size:** 15 KB packed, about 1.2 MB an hour. A real day may differ.
+- **Cost while recording:** 383 values took the main thread 4.9 ms in all.
+- **Offscreen in a release build:** works. The film took 63 s at 1x and 10 s at
+  4x, at 2360x1576. Most of it was not drawing. Once the system's encoder hung
+  and the film never ended; the same film worked when made again.
+- **Fidelity:** 20 pictures compared, 0.39% of pixels apart on average, all of
+  the messages' text found. Simple does not save chats with a scripted agent,
+  so their text was put in the test's history by hand: not yet tried with a
+  real agent's.
+- **Apart:** the scroll bar stays shown, the app's own notices (a failed
+  provider) are missing, a map's route came slightly early, and a chat was a few
+  pixels off in the middle of a scroll.

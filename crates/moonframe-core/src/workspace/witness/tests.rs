@@ -100,6 +100,25 @@ fn a_replay_draws_what_was_witnessed() {
 }
 
 #[test]
+fn what_is_drawn_in_an_unsaved_mod_is_not_kept() {
+    let (dir, _) = app();
+    let open = |head: &str| {
+        let shell = SHELL_SOURCE
+            .replace("return mod {", head)
+            .replace("ui.mount \"part\"", "ui.mount { \"part\", id = \"one\" }");
+        fs::write(dir.path().join("main.luau"), shell).unwrap();
+        Workspace::open(dir.path(), false)
+    };
+    let ws = open("return mod {");
+    let part = ws.instances.keys().next().cloned().unwrap();
+    assert!(ws.is_kept(SHELL) && ws.is_kept(&part));
+    assert!(!ws.is_kept("nobody"));
+    let ws = open("return mod { saved = false,");
+    assert!(ws.instances.contains_key(&part));
+    assert!(!ws.is_kept(SHELL) && !ws.is_kept(&part));
+}
+
+#[test]
 fn nothing_in_a_replay_acts() {
     let (_dir, mut ws) = app();
     ws.start_replay();
