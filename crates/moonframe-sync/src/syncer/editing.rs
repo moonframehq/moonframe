@@ -1,0 +1,231 @@
+//! In-process editor streams. Only the trusted native replica can submit
+//! deltas. No document id, peer id or Loro bytes come from a guest message.
+
+use {
+    crate::{
+        DocId, Document, Limits,
+        syncer::{Command, Syncer},
+    },
+    std::sync::{
+        Arc, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, Sender, SyncSender},
+    },
+};
+
+const MAX_EDITORS: usize = 16;
+const QUEUE: usize = 32;
+const CLOSED: &str = "this editing session has ended";
+
+/// Owner's permission for one editor on one document. Drop it to revoke,
+/// including work already waiting on the sync thread.
+pub struct Grant(Arc<Lease>);
+
+struct Lease {
+    active: AtomicBool,
+    tx: SyncSender<Frame>,
+}
+
+impl Lease {
+    fn close(&self) {
+        self.active.store(false, Ordering::Release);
+        // Wake an idle editor. A full queue already wakes it.
+        let _ = self.tx.try_send(Frame::Closed);
+    }
+}
+
+impl Drop for Grant {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+pub(crate) enum Frame {
+    Snapshot(Vec<u8>),
+    Update(Arc<[u8]>),
+    Accepted,
+    Closed,
+}
+
+pub(super) struct Subscriber {
+    pub(super) doc: DocId,
+    lease: Weak<Lease>,
+}
+
+impl Drop for Subscriber {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.upgrade() {
+            lease.close();
+        }
+    }
+}
+
+fn active(weak: &Weak<Lease>) -> Option<Arc<Lease>> {
+    weak.upgrade()
+        .filter(|lease| lease.active.load(Ordering::Acquire))
+}
+
+pub(crate) struct Port {
+    doc: DocId,
+    lease: Weak<Lease>,
+    commands: Sender<Command>,
+    pub(crate) incoming: Receiver<Frame>,
+    pending: usize,
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Keep this on the trusted owner's side. Bound to one provider lifetime.
+#[derive(Clone, Default)]
+pub struct Invitations(Arc<OnceLock<Sender<Command>>>);
+
+impl Invitations {
+    pub(crate) fn start(&self, syncer: &Syncer) {
+        let _ = self.0.set(syncer.commands.clone());
+    }
+
+    pub(crate) fn connect(&self, doc: DocId) -> Result<(Grant, Port), String> {
+        let commands = self.0.get().ok_or("not started")?;
+        let (tx, incoming) = mpsc::sync_channel(QUEUE);
+        let grant = Grant(Arc::new(Lease {
+            active: AtomicBool::new(true),
+            tx,
+        }));
+        let lease = Arc::downgrade(&grant.0);
+        commands
+            .send(Command::Join(Subscriber {
+                doc: doc.clone(),
+                lease: lease.clone(),
+            }))
+            .map_err(|error| error.to_string())?;
+        Ok((grant, Port {
+            doc,
+            lease,
+            commands: commands.clone(),
+            incoming,
+            pending: 0,
+        }))
+    }
+}
+
+impl Port {
+    pub(crate) fn close(&self) {
+        if let Some(lease) = active(&self.lease) {
+            lease.close();
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        active(&self.lease)
+            .map(drop)
+            .ok_or_else(|| CLOSED.to_owned())
+    }
+
+    pub(crate) fn ready(&self) -> Result<(), String> {
+        self.check()?;
+        if self.pending >= QUEUE / 2 {
+            return Err("wait for the owner's copy to catch up".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn submit(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        self.check()?;
+        if bytes.len() > Limits::default().update_bytes {
+            return Err("edit too large".to_owned());
+        }
+        self.commands
+            .send(Command::Submit(Submission {
+                doc: self.doc.clone(),
+                lease: self.lease.clone(),
+                bytes,
+            }))
+            .map_err(|_| CLOSED.to_owned())?;
+        self.pending += 1;
+        Ok(())
+    }
+
+    pub(crate) fn accepted(&mut self) {
+        self.pending = self.pending.saturating_sub(1);
+    }
+}
+
+pub(super) struct Submission {
+    pub(super) doc: DocId,
+    lease: Weak<Lease>,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+pub(super) struct Editors(Vec<Subscriber>);
+
+impl Editors {
+    // The snapshot and subscription are one command. Every owner edit
+    // either precedes the snapshot or follows it in the same FIFO.
+    pub(super) fn join(&mut self, sub: Subscriber, document: Option<&Document>) {
+        self.0.retain(|s| active(&s.lease).is_some());
+        let (Some(lease), Some(document)) = (active(&sub.lease), document) else {
+            return;
+        };
+        if self.0.len() >= MAX_EDITORS {
+            return;
+        }
+        let Ok(snapshot) = document.snapshot() else {
+            return;
+        };
+        if snapshot.len() <= Limits::default().update_bytes
+            && lease.tx.try_send(Frame::Snapshot(snapshot)).is_ok()
+        {
+            self.0.push(sub);
+        }
+    }
+
+    pub(super) fn end(&mut self, id: &DocId) {
+        self.0.retain(|s| &s.doc != id);
+    }
+
+    pub(super) fn submit(&mut self, submission: Submission, doc: Option<&Document>) -> bool {
+        let Some(lease) = active(&submission.lease) else {
+            return false;
+        };
+        let Some(Ok(changed)) = doc.map(|doc| doc.apply(&submission.bytes)) else {
+            lease.close();
+            return false;
+        };
+        if changed {
+            self.broadcast(&submission.doc, &submission.bytes, Some(&submission));
+        }
+        if lease.tx.try_send(Frame::Accepted).is_err() {
+            lease.close();
+        }
+        changed
+    }
+
+    pub(super) fn broadcast(&mut self, id: &DocId, bytes: &[u8], source: Option<&Submission>) {
+        let mut update = None;
+        self.0.retain(|s| {
+            if &s.doc != id {
+                return true;
+            }
+            let Some(lease) = active(&s.lease) else {
+                return false;
+            };
+            if source.is_some_and(|sender| sender.lease.ptr_eq(&s.lease)) {
+                return true;
+            }
+            // Losing even one delta would strand later edits. Disconnect
+            // slow readers instead of blocking the owner's sync thread.
+            bytes.len() <= Limits::default().update_bytes
+                && lease
+                    .tx
+                    .try_send(Frame::Update(Arc::clone(
+                        update.get_or_insert_with(|| Arc::from(bytes)),
+                    )))
+                    .is_ok()
+        });
+    }
+}

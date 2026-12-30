@@ -21,8 +21,8 @@
 //!
 //! A mod writes only its own documents (a component's count as its mod's).
 //! Every mod reads all of them, as it reads every provider's data, and a
-//! received window, which reads no `app` data, reads none. Nothing is sent to
-//! other people yet: that waits for the share's link (plans/simple-sharing.md).
+//! received window, which reads no `app` data, reads none. Only the native
+//! host can authorize an editor for an existing document, via [`editing::Invitations::invite`].
 
 use {
     crate::{DocId, Document, Error, Events, Limits, Syncer},
@@ -31,6 +31,7 @@ use {
     std::{collections::BTreeMap, fmt::Write as _, path::PathBuf},
 };
 
+pub mod editing;
 mod path;
 #[cfg(test)]
 mod tests;
@@ -54,7 +55,16 @@ pub fn native_in(dir: PathBuf) -> Box<dyn Native> {
     Box::new(Shared::new(dir))
 }
 
+/// Like [`native_in`], with an owner handle that can invite editors once
+/// the provider has started. Never expose it through a provider message.
+pub fn native_with_editing(dir: PathBuf) -> (Box<dyn Native>, editing::Invitations) {
+    let shared = Shared::new(dir);
+    let invitations = shared.invitations.clone();
+    (Box::new(shared), invitations)
+}
+
 struct Shared {
+    invitations: editing::Invitations,
     dir: PathBuf,
     syncer: Option<Syncer>,
     /// Who may remove another mod's documents.
@@ -64,6 +74,7 @@ struct Shared {
 impl Shared {
     fn new(dir: PathBuf) -> Self {
         Self {
+            invitations: editing::Invitations::default(),
             dir,
             syncer: None,
             managers: Mods::default(),
@@ -84,6 +95,7 @@ impl Native for Shared {
         for id in Syncer::saved(&self.dir).map_err(|e| e.to_string())? {
             syncer.open(id).map_err(|e| e.to_string())?;
         }
+        self.invitations.start(&syncer);
         self.syncer = Some(syncer);
         Ok(())
     }
@@ -379,7 +391,7 @@ impl Events for Publisher {
     }
 
     fn outgoing(&mut self, _doc: &DocId, _update: Vec<u8>) {
-        // Nobody to send to until the share's link carries them.
+        // The sync worker has already sent the update to any native editors.
     }
 
     fn refused(&mut self, doc: &DocId, error: &Error) {
