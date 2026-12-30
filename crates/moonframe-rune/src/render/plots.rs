@@ -4,8 +4,10 @@
 use {
     super::{Painter, Place},
     crate::style::looked,
-    moonframe_core::{Arrow, Dots, Hatch, Line, Part, Paths, Polyline, States, Token},
-    rune::{Color, El, LineCap, Shape, canvas, el},
+    moonframe_core::{
+        Arrow, Dots, Hatch, Line, Part, Paths, Polyline, Progress, States, Token, Tone,
+    },
+    rune::{Color, El, LineCap, Shape, canvas, el, row},
 };
 
 /// Room kept around a line for its stroke and dots, in pixels.
@@ -231,6 +233,81 @@ impl<'w> Painter<'w> {
             element
         };
         looked(element, &look, None, self.palette)
+    }
+
+    pub(super) fn progress(&self, progress: &'w Progress, place: &Place<'w>) -> El {
+        let look = self.look(Part::Progress, &progress.look, States::default(), place);
+        let fill = look.base.color.as_ref().map_or_else(
+            || {
+                let token = match progress.tone {
+                    Some(Tone::Muted) => Token::MutedForeground,
+                    Some(Tone::Success) => Token::Success,
+                    Some(Tone::Warning) => Token::Warning,
+                    Some(Tone::Danger) => Token::Danger,
+                    None | Some(Tone::Normal | Tone::Accent) => Token::Accent,
+                };
+                self.palette.token(token)
+            },
+            |color| self.palette.color(color),
+        );
+        let track = look.base.background.as_ref().map_or_else(
+            || self.palette.token(Token::MutedForeground).alpha(0.2),
+            |color| self.palette.color(color),
+        );
+        let height = progress.height.or(look.base.height).unwrap_or(4.0);
+        let radius = look
+            .base
+            .radius
+            .map_or(height / 2.0, |radius| radius.top_left.min(height / 2.0));
+        let indeterminate = progress.busy || progress.value.is_none();
+        let value = progress.value.unwrap_or(0.0).clamp(0.0, 1.0);
+        let bar = if let Some(width) = progress.width.or(look.base.width) {
+            let (left, span) = if indeterminate {
+                (width * 0.30, width * 0.40)
+            } else {
+                (0.0, width * value)
+            };
+            let indicator = el()
+                .pin(Some(left), Some(0.), None, None)
+                .w(span)
+                .h(height)
+                .fill(fill)
+                .radius(radius);
+            el().key(place.path.clone())
+                .w(width)
+                .h(height)
+                .fill(track)
+                .clip_rounded(radius)
+                .child(indicator)
+        } else {
+            let indicator = el()
+                .h(height)
+                .fill(fill)
+                .radius(radius)
+                .grow(if indeterminate {
+                    0.4
+                } else {
+                    value
+                });
+            let rest = el().grow(if indeterminate {
+                0.6
+            } else {
+                (1.0 - value).max(0.0)
+            });
+            row()
+                .key(place.path.clone())
+                .h(height)
+                .fill(track)
+                .clip_rounded(radius)
+                .child(indicator)
+                .child(rest)
+        };
+        let bar = if progress.grow {
+            bar.grow(1.).min_w(0.)
+        } else {
+            bar
+        };
+        looked(bar, &look, None, self.palette)
     }
 }
 

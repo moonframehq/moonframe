@@ -67,6 +67,11 @@ impl InertView {
                     button.disabled = true;
                 },
                 Node::Badge(badge) => passive(&mut badge.look, &mut badge.extras),
+                Node::Progress(progress) => {
+                    progress.look.line = None;
+                    progress.look.style.transition = None;
+                    progress.look.style.delay = None;
+                },
                 Node::Icon(icon) => {
                     passive(&mut icon.look, &mut icon.extras);
                     icon.spin = false;
