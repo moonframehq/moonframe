@@ -416,6 +416,8 @@ return component {
 					align = "center",
 					selected = state.open,
 					tooltip = tooltip,
+					-- Else the tooltip would be read in place of the name.
+					accessibility_label = props.title or "New chat",
 					msg = "toggle",
 					ui.text { props.title or "New chat", size = "small", tone = "muted", truncate = true },
 					dot,
