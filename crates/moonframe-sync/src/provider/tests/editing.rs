@@ -165,6 +165,39 @@ fn revocation_discards_a_queued_edit_and_pending_reads_only_for_that_editor() ->
 }
 
 #[test]
+fn expiry_discards_a_queued_edit_even_while_the_grant_is_still_held() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell(
+        "trip",
+        json!({"doc":"plan","set":["title"],"value":"first"}),
+    )?;
+    let (grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    // Hold the real sync worker, queue an edit, then expire the grant before it runs.
+    let (started, sync_held) = mpsc::channel();
+    let (resume, waiting) = mpsc::channel();
+    let barrier = owner.shared.syncer.as_ref().ok_or("offline")?.read(
+        crate::provider::doc_id("trip", "plan")?,
+        move |_| {
+            let _ = started.send(());
+            waiting.recv_timeout(WAIT)
+        },
+    )?;
+    sync_held.recv_timeout(WAIT)?;
+    let edit = from_json(&json!({"doc":"plan","set":["late"],"value":true}))?;
+    assert!(guest.edit(&edit)?);
+    grant.expire_at(std::time::Instant::now());
+    resume.send(())?;
+    barrier.recv_timeout(WAIT)??;
+    assert!(guest.edit(&edit).is_err());
+    assert!(guest.receive(WAIT).is_err());
+    assert_eq!(owner.settled()?["trip"]["plan"], json!({"title":"first"}));
+    drop(grant);
+    Ok(())
+}
+
+#[test]
 fn a_stalled_editor_must_rejoin_without_delaying_the_others() -> TestResult {
     let dir = tempfile::tempdir()?;
     let mut owner = rig(dir.path())?;

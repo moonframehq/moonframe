@@ -466,3 +466,59 @@ async fn two_tunnels_on_one_connection_cannot_trade_document_grants() {
     assert_eq!(plan.value()["stops"][0]["name"], "Porto");
     assert_eq!(plan.value()["secret"], "plan only");
 }
+
+#[tokio::test]
+async fn an_edit_whose_json_view_exceeds_the_reply_limit_is_refused_without_disconnecting() {
+    let mut room = Room::new();
+    // Each control character takes 6 bytes in JSON while compressing tightly in Loro.
+    room.tell(json!({"doc":"plan","set":["pad"],"value":"\u{0001}".repeat(345_000)}));
+    let host = room.invite().await;
+    let mut guest = room.dial(room.offer(&host)).await.unwrap();
+    assert_eq!(
+        guest
+            .edit(
+                guest.revision(),
+                set("overflow", json!("\u{0001}".repeat(5_000)))
+            )
+            .await
+            .unwrap(),
+        Outcome::Invalid
+    );
+    assert!(guest.value().get("overflow").is_none());
+    // Inserted empty tables also expand with `_id` fields when projected.
+    assert_eq!(
+        guest
+            .edit(guest.revision(), set("rows", json!(vec![json!({}); 1000])))
+            .await
+            .unwrap(),
+        Outcome::Invalid
+    );
+    assert!(guest.value().get("rows").is_none());
+    assert_eq!(
+        guest
+            .edit(guest.revision(), set("small", json!("ok")))
+            .await
+            .unwrap(),
+        Outcome::Applied
+    );
+    // Replacing the large field with a smaller value fits and succeeds.
+    assert_eq!(
+        guest
+            .edit(guest.revision(), set("pad", json!("short")))
+            .await
+            .unwrap(),
+        Outcome::Applied
+    );
+    timeout(
+        WAIT,
+        room.current
+            .wait_for(|v| v["window-7"]["plan"]["pad"] == "short"),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let plan = &room.current.borrow()["window-7"]["plan"];
+    assert_eq!(plan["small"], "ok");
+    assert!(plan.get("overflow").is_none());
+    assert!(plan.get("rows").is_none());
+}
