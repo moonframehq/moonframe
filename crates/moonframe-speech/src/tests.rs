@@ -13,7 +13,7 @@ mod remote_providers;
 // keep-sorted end
 
 use {
-    super::{audio::*, *},
+    crate::{audio::*, *},
     moonframe_providers::Event,
     std::{
         io::Read,
@@ -196,7 +196,11 @@ fn a_rate_change_keeps_the_length_and_the_level() {
 
 #[test]
 fn a_wav_says_what_it_holds() {
-    let bytes = wav(&[1.0, -1.0, 0.0, 2.0], RATE);
+    let bytes = Audio {
+        samples: vec![1.0, -1.0, 0.0, 2.0],
+        rate: RATE,
+    }
+    .wav();
     assert_eq!(&bytes[..4], b"RIFF");
     assert_eq!(bytes.len(), 44 + 8);
     assert_eq!(&bytes[8..16], b"WAVEfmt ");
