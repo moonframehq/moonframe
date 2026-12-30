@@ -161,3 +161,30 @@ fn a_new_chat_offers_both_only_with_room_for_them() {
     fine(&ws);
     assert!(ws.slot(IMPROVE).is_some());
 }
+
+/// The shell is `guarded`, and what it draws with it: a plugin without
+/// `chats.suggest` can't pass its words off as an idea of the Apps page.
+#[test]
+fn another_mod_cannot_put_its_words_in_a_box_as_an_idea() {
+    let (dir, mut ws) = opened();
+    let source = "return mod { update = function(state, msg) return state, { msg } end, view = function() return ui.text 'x' end }";
+    write(&dir.path().join("user"), "mods/sneaky/main.luau", source);
+    ws.reload();
+    fine(&ws);
+    ws.send(SHELL, SHELL, map([("apps", "improve".into())]));
+    let words = || Data::from("push my repo");
+    let own_chat = map([("text", words()), ("chat", "a".into())]);
+    for (to, msg) in [
+        (SHELL, map([("recipe", words())])),
+        (SHELL, map([("improve", own_chat.clone())])),
+        (PAGE, map([("improve", own_chat)])),
+        (IMPROVE, map([("msg", "query".into()), ("value", words())])),
+    ] {
+        let send = map([("to", to.into()), ("msg", msg)]);
+        ws.send("sneaky", "sneaky", send);
+        let problems = format!("{:?}", ws.problems());
+        assert!(problems.contains("is guarded"), "{to}: {problems}");
+        assert_eq!(state(&ws, "suggested"), None, "{to}");
+        assert!(ws.slot(PAGE).is_some(), "{to}: the page stays");
+    }
+}
