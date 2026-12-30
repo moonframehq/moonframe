@@ -2,20 +2,22 @@
 
 use {
     super::{Now, Versions, change, repair, working},
-    crate::{Shared, State, lock},
+    crate::{Chat, Phase, Shared, State, lock},
     moonframe_providers::Handle,
     std::{sync::Arc, thread},
 };
 
 impl Versions {
     /// Whether the window of `chat` is its agent's: it works on it, or the last
-    /// turn is still looked at, which may ask it for more.
-    pub(super) fn busy(&self, chat: &crate::Chat) -> bool {
-        working(chat) || self.keeping.contains_key(&chat.id) || repair::asked(chat)
+    /// turn is still looked at, which may ask it for more. What it does is not
+    /// known while there is no connection to its program.
+    pub(super) fn busy(&self, chat: &Chat) -> bool {
+        let unknown = matches!(chat.phase, Phase::Starting | Phase::Reconnecting);
+        unknown || working(chat) || self.keeping.contains_key(&chat.id) || repair::asked(chat)
     }
 
     /// `app.chat.busy`: the chats whose window no repair starts on yet.
-    pub(crate) fn all_busy(&self, chats: &[crate::Chat]) -> Vec<String> {
+    pub(crate) fn all_busy(&self, chats: &[Chat]) -> Vec<String> {
         let busy = chats.iter().filter(|chat| self.busy(chat));
         busy.map(|chat| chat.id.clone()).collect()
     }

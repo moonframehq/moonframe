@@ -1,7 +1,7 @@
 use {
     super::*,
     crate::{
-        Chat, commands, setup,
+        Chat, Phase, commands, setup,
         versions::{
             self,
             tests::{App, state as ticks, transcript},
@@ -646,6 +646,17 @@ fn no_repair_starts_while_what_a_turn_left_is_looked_at() {
     assert_eq!((&told["ok"], &told["later"]), (&json!(false), &json!(true)));
     assert!(still(&app.shared, "a").is_err());
     keep(None);
+    // Its agent may work on, unheard, until the connection is back. One whose
+    // program ended writes no more.
+    for (phase, waits) in [
+        (Phase::Reconnecting, true),
+        (Phase::Ended("gone".to_owned()), false),
+        (Phase::Live, false),
+    ] {
+        lock(&app.shared).chats[0].phase = phase;
+        assert_eq!(!busy().is_empty(), waits);
+        assert_eq!(still(&app.shared, "a").is_err(), waits);
+    }
     assert_eq!(look(&app, &kept())["ok"], true);
 }
 
