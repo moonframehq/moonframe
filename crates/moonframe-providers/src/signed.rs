@@ -137,16 +137,24 @@ pub fn change<E: Display>(
         _ => false,
     };
     if !forgets {
-        save()?;
-        // This app's own copy goes now: once the Keychain has changed, it
+        // This app's own copy goes too: once the Keychain has changed, it
         // would pass for an unsigned build's, and outlive a sign-out.
-        if !others
-            && matches!(left, Ok(Some(_)))
-            && let Err(error) = drop()
-        {
-            tracing::warn!("sign-ins are still in their private file as well: {error}");
+        let own = !others && matches!(left, Ok(Some(_)));
+        let remove = || {
+            // The change is worth more than the file: it may be a renewed
+            // token, and the one before it no longer works.
+            if own && let Err(error) = drop() {
+                tracing::warn!("sign-ins are still in their private file as well: {error}");
+            }
+        };
+        if kept.is_none() {
+            // The file may be the only copy there is.
+            save()?;
+            remove();
+            return Ok(());
         }
-        return Ok(());
+        remove();
+        return save();
     }
     // Noted before the Keychain is emptied, or the next read would sign in
     // with the file. When it can't be, signing out matters more than the file.
@@ -415,22 +423,63 @@ mod tests {
 
     /// It is stopped between the two at worst, and the file is gone by then.
     #[test]
-    fn a_sign_out_removes_the_file_before_it_empties_the_keychain() {
+    fn a_copy_goes_before_the_keychain_changes_and_the_only_one_after() {
+        for (forgets, keychain, order) in [
+            (true, Some("mine"), ["file", "keychain"]),
+            (false, Some("mine"), ["file", "keychain"]),
+            (false, None, ["keychain", "file"]),
+        ] {
+            let folder = folder();
+            let steps = RefCell::new(Vec::new());
+            let step = |name| {
+                steps.borrow_mut().push(name);
+                Ok::<_, &str>(())
+            };
+            change(
+                (folder.path(), FILE),
+                forgets,
+                || Ok(keychain.map(Into::into)),
+                || Ok(Some("mine".into())),
+                || step("keychain"),
+                || step("file"),
+            )
+            .unwrap();
+            assert_eq!(steps.into_inner(), order, "{forgets} {keychain:?}");
+        }
+    }
+
+    /// The Keychain never took what the file has, and still takes nothing.
+    #[test]
+    fn a_change_that_is_not_saved_leaves_the_only_copy() {
         let folder = folder();
-        let steps = RefCell::new(Vec::new());
-        let step = |name| {
-            steps.borrow_mut().push(name);
-            Ok::<_, &str>(())
-        };
+        let answer = change(
+            (folder.path(), FILE),
+            false,
+            || Ok(None),
+            || Ok(Some("mine".into())),
+            || Err("locked"),
+            || panic!("removed"),
+        );
+        assert_eq!(answer.unwrap_err(), "locked");
+    }
+
+    /// A renewed token is saved though the file is stuck: the old one is spent.
+    #[test]
+    fn a_change_is_saved_when_the_file_cannot_be_removed() {
+        let folder = folder();
+        let saved = RefCell::new(false);
         change(
             (folder.path(), FILE),
-            true,
+            false,
             || Ok(Some("mine".into())),
             || Ok(Some("mine".into())),
-            || step("keychain"),
-            || step("file"),
+            || {
+                *saved.borrow_mut() = true;
+                Ok(())
+            },
+            || Err("stuck"),
         )
         .unwrap();
-        assert_eq!(steps.into_inner(), ["file", "keychain"]);
+        assert!(saved.into_inner());
     }
 }
