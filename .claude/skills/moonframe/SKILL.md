@@ -1,6 +1,6 @@
 ---
 name: moonframe
-description: Build anything in Moonframe, a starter app whose window is laid out entirely by Luau. Covers panels, side panels, splits, toolbars, status bars, popovers, overlays (dialogs, command palettes, sheets, toasts) and their keys, mods and extensions, reusable components (`use`), live terminals (`ui.terminal`, kept by herdr-core or tmux across launches), state kept across launches (saved on its own, in herdr-core or SQLite), providers (Wasm, process, or native Rust built into the app, such as git, which also commits and pushes for a mod and answers it), icons, and styling through style.luau (colors, fonts, terminal fonts and Nerd Font icons, corners, shadows, spacing, animations). Also covers acting on the user's Inspect Element selection ("add X here"). Use whenever the task is to add, move, restyle or experiment with any UI in moonframe, to build a widget, component, provider or extension, or to customise the installed app in ~/.config/moonframe. The window reloads live as files change, so no Rust build is needed for Luau work.
+description: Build anything in Moonframe, a starter app whose window is laid out entirely by Luau. Covers panels, side panels, splits, toolbars, status bars, popovers, overlays (dialogs, command palettes, sheets, toasts) and their keys, mods and extensions, reusable components (`use`), live terminals (`ui.terminal`, kept by herdr-core or tmux across launches), state kept across launches (saved on its own, in herdr-core or SQLite), providers (Wasm, process, or native Rust built into the app, such as git, which also commits and pushes for a mod and answers it), events between mods kept on disk, icons, and styling through style.luau (colors, fonts, terminal fonts and Nerd Font icons, corners, shadows, spacing, animations). Also covers acting on the user's Inspect Element selection ("add X here"). Use whenever the task is to add, move, restyle or experiment with any UI in moonframe, to build a widget, component, provider or extension, or to customise the installed app in ~/.config/moonframe. The window reloads live as files change, so no Rust build is needed for Luau work.
 ---
 
 # Moonframe
@@ -3414,7 +3414,11 @@ time and again (30 s, then later each time, and at each launch) until you send
 `{ ack = "weather/reading", seq }`; skip a `seq` you have had. `{ unfollow = "..."
 }` forgets the place. With an `id` you are answered `{ events = "<action>", id,
 ok, error? }`, else only of failures. Guard a mod that follows. Limits and an
-example: docs/plugins.md, "Events".
+example: docs/plugins.md, "Events"; how it works: docs/events.md. In Simple, **View →
+Event Log** (`examples/plugins/event-log`) shows each event, what is in it and who
+heard it; it asks `{ show = { find?, stream?, limit?, open?, flow? } }`, which only a
+page that is the app's own may. `flow` (days) is answered with the text
+`ui.agent_map { show = "flow" }` draws: who told whom, played over time.
 
 **The app and the computer.** `about` is native too, for a bug report:
 `app.about = { app, moonframe, system? }`, the app's version, that of the

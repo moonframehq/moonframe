@@ -1,0 +1,5 @@
+[plugin]
+access      = "Shows every event plugins publish, with what is in it. It sends nothing anywhere"
+description = "Every event your plugins send each other: what it says, where it came from and who heard it, with search, and a replay of who tells whom"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"search","ink":"muted-foreground"}},{"bar":{"width":0.5,"ink":"muted-foreground/40"}}]]},{"lines":[[{"icon":{"name":"radio","ink":"accent"}},{"bar":{"width":0.3,"ink":"muted-foreground/70"}},{"bar":{"width":0.35,"ink":"muted-foreground/30"}}]]},{"lines":[[{"icon":{"name":"radio","ink":"accent"}},{"bar":{"width":0.22,"ink":"muted-foreground/70"}},{"bar":{"width":0.45,"ink":"muted-foreground/30"}}]]}]}'
+title       = "Event Log"

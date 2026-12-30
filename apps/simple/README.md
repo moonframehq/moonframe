@@ -31,6 +31,10 @@ whose agent is signed out offers the same sign-in over its message box.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- **View → Event Log** lists every [event](../../docs/events.md) your plugins send each
+  other, with search: what it says, which plugin it came from and who heard it.
+  Its Flow replays who told whom, and how often
+  ([Event Log plugin](../../examples/plugins/event-log), on by default).
 - While you work in another chat, agents can show a progress update,
   a question with a few choices, or a card they design. Each popup
   names the chat it is from, which the agent can't change, and has a button to

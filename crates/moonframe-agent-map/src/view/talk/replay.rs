@@ -15,6 +15,12 @@ const HIGH: f32 = 76.0;
 /// Where the bars stand, with the hours under them.
 const FOOT: f32 = 46.0;
 const HOUR: i64 = 60 * 60 * 1000;
+/// Past so many days a time is cut at midnight alone, and past so many a day is
+/// a date.
+const HOURLY: i64 = 2 * 24 * HOUR;
+const WEEKDAYS: i64 = 8 * 24 * HOUR;
+/// The least there is from one time under the bars to the next.
+const APART: f32 = 46.0;
 
 fn local(at: i64) -> Option<DateTime<Local>> {
     Local.timestamp_millis_opt(at).single()
@@ -25,10 +31,12 @@ pub(super) fn clock(at: i64, now: i64) -> String {
     let (Some(at), Some(now)) = (local(at), local(now)) else {
         return String::new();
     };
-    let how = if at.date_naive() == now.date_naive() {
-        "%-I:%M %p"
-    } else {
-        "%a %-I:%M %p"
+    let days = (now.date_naive() - at.date_naive()).num_days();
+    let how = match days {
+        0 => "%-I:%M %p",
+        // The same weekday a week ago is another.
+        -6..=6 => "%a %-I:%M %p",
+        _ => "%b %-d, %-I:%M %p",
     };
     at.format(how).to_string()
 }
@@ -40,7 +48,14 @@ pub(super) fn bar(view: &TalkView, cx: &mut Context<TalkView>) -> impl IntoEleme
     let (now, hint) = if playing {
         ("pause", "Pause")
     } else {
-        ("play", "Play the day again")
+        (
+            "play",
+            if view.made.flow.is_some() {
+                "Play the events again"
+            } else {
+                "Play the day again"
+            },
+        )
     };
     let play = div()
         .id("agent-talk-play")
@@ -70,9 +85,18 @@ pub(super) fn bar(view: &TalkView, cx: &mut Context<TalkView>) -> impl IntoEleme
         (at, "Paused".to_owned())
     };
     let time = div()
-        .w(px(104.0))
+        .w(px(if view.made.flow.is_some() {
+            124.0
+        } else {
+            104.0
+        }))
         .flex_shrink_0()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(time))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .child(time),
+        )
         .child(
             div()
                 .text_xs()
@@ -174,8 +198,14 @@ fn track(view: &TalkView, cx: &mut Context<TalkView>) -> impl IntoElement {
                 window.paint_quad(fill(quad(0.0, FOOT, wide, 2.0), quiet.opacity(0.25)));
                 window.paint_quad(fill(quad(0.0, FOOT, wide * head, 2.0), accent));
             });
+            let mut free = 0.0;
             for at in hours(from, end, &Local) {
-                write(at, part(at) * wide, wide, bounds, quiet, window, cx);
+                let x = part(at) * wide;
+                if x < free {
+                    continue;
+                }
+                free = x + APART;
+                write((at, end - from), x, wide, bounds, quiet, window, cx);
             }
             let x = head * wide;
             window.paint_quad(fill(quad(x - 0.75, 4.0, 1.5, FOOT - 2.0), ink));
@@ -204,7 +234,7 @@ fn track(view: &TalkView, cx: &mut Context<TalkView>) -> impl IntoElement {
         .child(painted)
 }
 
-/// The times a day is cut at: every six hours, by the clock of `zone`, whose
+/// The times it is cut at: every six hours, or each day of many, by the clock of `zone`, whose
 /// hours may begin at half past or a quarter to the world's.
 fn hours<Z: TimeZone>(from: i64, end: i64, zone: &Z) -> impl Iterator<Item = i64> {
     let begun = |at: i64| {
@@ -213,15 +243,22 @@ fn hours<Z: TimeZone>(from: i64, end: i64, zone: &Z) -> impl Iterator<Item = i64
     };
     let past = begun(from).map_or(0, |(_, seconds)| i64::from(seconds) * 1000);
     let first = from - from.rem_euclid(1000) - past + HOUR;
-    let whole = move |at: &i64| begun(*at).is_some_and(|(hour, past)| hour % 6 == 0 && past == 0);
+    let each = if end - from > HOURLY {
+        24
+    } else {
+        6
+    };
+    let whole =
+        move |at: &i64| begun(*at).is_some_and(|(hour, past)| hour % each == 0 && past == 0);
     (0..)
         .map(move |hour| first + hour * HOUR)
         .take_while(move |at| *at < end)
         .filter(whole)
 }
 
+/// Writes the time `at` of `long` milliseconds.
 fn write(
-    at: i64,
+    (at, long): (i64, i64),
     x: f32,
     wide: f32,
     bounds: Bounds<Pixels>,
@@ -233,6 +270,7 @@ fn write(
         return;
     };
     let text = match when.hour() {
+        0 if long > WEEKDAYS => when.format("%b %-d").to_string(),
         0 => when.format("%a").to_string(),
         12 => "Noon".to_owned(),
         _ => when.format("%-I %p").to_string(),

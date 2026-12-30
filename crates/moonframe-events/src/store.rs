@@ -37,7 +37,8 @@ const FIRST_WAIT: i64 = 30;
 const LONGEST_WAIT: i64 = 3600;
 
 /// The schema, a step for each version: only ever add one.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
 CREATE TABLE streams (
     name TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
@@ -82,7 +83,10 @@ CREATE TABLE mods (
     name TEXT PRIMARY KEY,
     package TEXT NOT NULL
 ) WITHOUT ROWID;
-"];
+",
+    // Where the follower began: it was never told of what is up to there.
+    "ALTER TABLE follows ADD COLUMN start INTEGER NOT NULL DEFAULT 0;",
+];
 
 /// How long another copy of the app may hold the file.
 const BUSY: Duration = Duration::from_secs(5);
@@ -306,7 +310,8 @@ impl Store {
             }
             .map_err(told)?;
             tx.execute(
-                "INSERT INTO follows (follower, stream, owner, seen, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO follows (follower, stream, owner, seen, start, at)
+                 VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
                 params![follower, stream, owner, seen, now],
             )
             .map_err(told)?;
@@ -674,6 +679,10 @@ fn private(_path: &Path) -> std::io::Result<()> {
 fn told(error: rusqlite::Error) -> String {
     format!("cannot keep the events: {error}")
 }
+
+#[path = "store/log.rs"]
+mod log;
+pub(crate) use log::Query;
 
 #[cfg(test)]
 #[path = "store/tests.rs"]

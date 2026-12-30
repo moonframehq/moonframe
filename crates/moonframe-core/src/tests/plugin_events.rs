@@ -189,3 +189,44 @@ fn a_mod_that_runs_another_package_s_component_does_not_publish() {
     let mut app = App::open(&["weather", "evil"], &[mod_, theirs, own]);
     assert_eq!(app.package("weather").as_deref(), Some("weather"));
 }
+
+/// Every event of every plugin is for the app's own page only.
+#[test]
+fn only_a_page_of_the_app_s_own_may_show_every_event() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = root.join("examples/plugins/event-log");
+    // What the page asks as it opens, and what it hears if that is refused.
+    let opened = |user: &Path, laid: &dyn Fn(Roots) -> Roots| {
+        let app = crate::AppLayer {
+            path: root.join("apps/simple"),
+            keep: Vec::new(),
+        };
+        let packages = [root.join("examples/projects"), page.clone()];
+        let roots = Roots::profile(root.join("app"), packages, Some(app), None, user.to_owned());
+        let mut ws = Workspace::open(laid(roots), false);
+        assert_eq!(sent(&mut ws, "events"), [], "asked before it is on screen");
+        ws.send(SHELL, SHELL, data(json!({ "activity": "event-log" })));
+        assert!(ws.slot("event-log#shown").is_some());
+        let asked = sent(&mut ws, "events");
+        ws.send(SHELL, SHELL, data(json!({ "activity": false })));
+        (asked, sent(&mut ws, "events"))
+    };
+    let shipped = |roots: Roots| roots.trusting(&page);
+    let user = tempfile::tempdir().unwrap();
+    let (asked, left) = opened(user.path(), &shipped);
+    let [asked] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(asked.get("by").unwrap().get("app"), Some(&true.into()));
+    let stop = data(json!({ "show": false }));
+    assert_eq!(left.first().and_then(|left| left.get("msg")), Some(&stop));
+
+    // Installed by the user, it is a plugin as any other.
+    assert_eq!(opened(user.path(), &|roots| roots).0, []);
+    // Nor may what someone put in its place in the user's folder.
+    let mine = "return component { init = function() return {}, {
+        { to = 'provider:events', msg = { show = {} } } } end,
+        build = function() return ui.text 'mine' end }";
+    write(user.path(), "components/event-log-page.luau", mine);
+    assert_eq!(opened(user.path(), &shipped).0, []);
+}

@@ -4,6 +4,7 @@ use {
     crate::{
         engine::{Engine, Live, Out},
         file,
+        log::{self, Look},
         store::Store,
     },
     moonframe_bell::Bell,
@@ -35,6 +36,8 @@ enum Job {
     Heard(String, Option<String>, Origin, Value),
     /// Another copy of the app published something.
     Others,
+    /// A page of the app's own, in which window, shows every event, or stops.
+    Show(String, Origin, Value),
     Quit,
 }
 
@@ -105,16 +108,32 @@ impl Native for Events {
         let mut message = to_json(&message);
         // The app says whose mod asks, with what it asks.
         let package = message["by"]["package"].as_str().map(str::to_owned);
+        // Whether it is a page of the app's own, only the app says. Any may stop.
+        let show = &message["msg"]["show"];
+        let shows = *show == false || (!show.is_null() && message["by"]["app"] == true);
         let message = if from.is_empty() {
             message
         } else {
             message.get_mut("msg").map(Value::take).unwrap_or_default()
         };
         if let Some(jobs) = &self.jobs {
-            let _ = jobs.send(Job::Heard(from.to_owned(), package, host.origin(), message));
+            let (from, origin) = (from.to_owned(), host.origin());
+            let _ = jobs.send(if shows {
+                Job::Show(from, origin, message)
+            } else {
+                Job::Heard(from, package, origin, message)
+            });
             return;
         }
         if from.is_empty() {
+            return;
+        }
+        if shows {
+            tell(host, Out {
+                origin: host.origin(),
+                to: from.to_owned(),
+                message: json!({ "log": { "error": self.problem } }),
+            });
             return;
         }
         let mut answer = json!({ "ok": false, "error": self.problem });
@@ -155,12 +174,13 @@ impl Others {
         }
     }
 
-    /// Passes on what `engine` published, and listens once it has a follower.
-    fn meet(&mut self, engine: &mut Engine) {
+    /// Passes on what `engine` published, and listens once it has a follower
+    /// or something is `shown`.
+    fn meet(&mut self, engine: &mut Engine, shown: bool) {
         if engine.take_news() {
             self.bell.ring();
         }
-        if self.listening || !engine.has_followers() {
+        if self.listening || !(shown || engine.has_followers()) {
             return;
         }
         self.listening = true;
@@ -183,9 +203,18 @@ fn run(
     file: PathBuf,
     mut others: Others,
 ) {
+    let mut log: Option<mpsc::Sender<Look>> = None;
+    let look = |log: &Option<mpsc::Sender<Look>>, look| {
+        if let Some(log) = log {
+            let _ = log.send(look);
+        }
+    };
     loop {
-        others.meet(&mut engine);
+        others.meet(&mut engine, log.is_some());
         let (news, next) = engine.due(now());
+        if !news.is_empty() {
+            look(&log, Look::News);
+        }
         for out in news {
             tell(host, out);
         }
@@ -198,15 +227,29 @@ fn run(
         };
         match job {
             Ok(Job::Heard(from, package, origin, message)) => {
+                if from.is_empty() {
+                    let page = message["gone"].as_str().map(str::to_owned);
+                    if page.is_some() || message["closed"] == true {
+                        look(&log, Look::Gone(origin, page));
+                    }
+                }
                 if let Some(answer) =
                     engine.heard(&from, package.as_deref(), origin, &message, now())
                 {
                     tell(host, answer);
                 }
+                look(&log, Look::News);
+            },
+            Ok(Job::Show(from, origin, mut message)) => {
+                if message["show"] != false {
+                    log = log.or_else(|| log::start(host, file.clone()));
+                }
+                look(&log, Look::Show(origin, from, message["show"].take()));
             },
             Ok(Job::Others) => {
                 others.told.store(false, Ordering::Release);
                 engine.look_again();
+                look(&log, Look::News);
             },
             Err(RecvTimeoutError::Timeout) => {},
             Ok(Job::Quit) | Err(RecvTimeoutError::Disconnected) => break,

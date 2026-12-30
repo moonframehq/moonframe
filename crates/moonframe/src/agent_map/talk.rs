@@ -1,13 +1,14 @@
 //! `ui.agent_map { show = "list" }`: what the agents said to each other, as
 //! moonframe-agent-map's `TalkView` lists and replays it. All of it happens
-//! there; the mod gives the text and keeps the filters.
+//! there; the mod gives the text and keeps the filters. With `show = "flow"`
+//! the same view replays who sent events to whom.
 
 use {
     super::text,
     crate::hosted::Messenger,
     gpui_kit::*,
     moonframe_agent_map::{
-        Talk,
+        Flow, Talk,
         talk::{GROUPS, Group, Shown},
         view::{TalkEvent, TalkView},
     },
@@ -15,10 +16,19 @@ use {
     std::sync::Arc,
 };
 
+enum Read {
+    Talk(Arc<Talk>),
+    Flow(Arc<Flow>),
+}
+
 pub(super) struct TalkHost {
-    pub(super) view: Entity<TalkView>,
+    view: Entity<TalkView>,
     /// What the mod last gave, so it is read once.
     data: Data,
+    /// It is a flow, not a list.
+    flows: bool,
+    /// Something was read: until then a flow would look like an empty list.
+    given: bool,
     hidden: Data,
     reading: Option<Task<()>>,
     pub(super) problem: Option<String>,
@@ -38,12 +48,19 @@ impl TalkHost {
             Self {
                 view,
                 data: Data::Nil,
+                flows: false,
+                given: false,
                 hidden: Data::Nil,
                 reading: None,
                 problem: None,
                 _events: events,
             }
         })
+    }
+
+    /// What to draw, once there is.
+    pub(super) fn shown(&self) -> Option<AnyView> {
+        (self.given || !self.flows).then(|| self.view.clone().into())
     }
 
     pub(super) fn set_props(&mut self, props: &Data, cx: &mut Context<Self>) {
@@ -54,8 +71,14 @@ impl TalkHost {
                 .update(cx, |view, cx| view.set_shown(shown(&hidden), cx));
             self.hidden = hidden;
         }
-        let data = get("talk");
-        if data != self.data {
+        let flows = get("show").as_str() == Some("flow");
+        let data = get(if flows {
+            "flow"
+        } else {
+            "talk"
+        });
+        if data != self.data || flows != self.flows {
+            self.flows = flows;
             self.read(&data, cx);
             self.data = data;
         }
@@ -65,15 +88,25 @@ impl TalkHost {
         let Some(text) = text(data) else {
             return;
         };
-        let read = cx.background_spawn(async move { Talk::read(&text) });
+        let flows = self.flows;
+        let read = cx.background_spawn(async move {
+            Ok(if flows {
+                Read::Flow(Arc::new(Flow::read(&text)?))
+            } else {
+                Read::Talk(Arc::new(Talk::read(&text)?))
+            })
+        });
         self.reading = Some(cx.spawn(async move |host, cx| {
-            let talk = read.await;
+            let read: Result<Read, String> = read.await;
             let _ = host.update(cx, |host, cx| {
-                match talk {
-                    Ok(talk) => {
+                match read {
+                    Ok(read) => {
                         host.problem = None;
-                        host.view
-                            .update(cx, |view, cx| view.set_talk(Arc::new(talk), cx));
+                        host.given = true;
+                        host.view.update(cx, |view, cx| match read {
+                            Read::Talk(talk) => view.set_talk(talk, cx),
+                            Read::Flow(flow) => view.set_flow(flow, cx),
+                        });
                     },
                     Err(problem) => host.problem = Some(problem),
                 }
@@ -129,7 +162,7 @@ fn shown(hidden: &Data) -> Shown {
 mod tests {
     // Not all of it: GPUI has a `test` of its own.
     use {
-        super::{Data, Group, Shown, Talk, TalkView, names, shown},
+        super::{Data, Flow, Group, Shown, Talk, TalkView, names, shown},
         gpui_kit::{AppContext as _, TestAppContext},
         std::sync::Arc,
     };
@@ -162,5 +195,25 @@ mod tests {
         });
         cx.run_until_parked();
         view.read_with(cx, |view, _| assert_eq!(view.talk().lines.len(), 1));
+    }
+
+    /// Nothing moves in a flow until an event comes that was not there before.
+    #[gpui_kit::test]
+    fn a_new_event_is_seen_to_come(cx: &mut TestAppContext) {
+        let flow = |events: &str| {
+            let text = format!(
+                r#"{{"from":0,"at":100,"streams":[{{"name":"a/b","by":"a"}}],"follows":[],"events":[{events}]}}"#
+            );
+            Arc::new(Flow::read(&text).unwrap())
+        };
+        let view = cx.new(TalkView::new);
+        let mut show = |events: &str| {
+            view.update(cx, |view, cx| view.set_flow(flow(events), cx));
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| view.is_moving())
+        };
+        assert!(!show("[0,1,98]"));
+        assert!(!show("[0,1,98]"));
+        assert!(show("[0,1,98],[0,2,99]"));
     }
 }

@@ -342,7 +342,8 @@ Packages ship source only, so everything they run can be read first.
 **Plugins…** in the app menu lists the reviewed ones made for the app you are
 in, and installs, removes and turns them on or off without a terminal; its
 **Add from Git…** takes any other repository. To get
-yours on it, see [docs/plugins.md](docs/plugins.md).
+yours on it, see [docs/plugins.md](docs/plugins.md). How plugins tell each other what
+happened is in [docs/events.md](docs/events.md).
 
 ## What runs with what access
 

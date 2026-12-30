@@ -131,6 +131,12 @@ stream: publish no secrets.
 - A chat can be woken by them too: the user asks for it in a chat, and approves the
   schedule it proposes. The chat gets the newest event since the last check, as
   untrusted data. Your plugin does nothing for this but publish.
+- With an `id`, `publish` is answered `{ events = "publish", id, ok, seq?, error? }`.
+  Without one you hear only of a failure: show it.
+- A stream keeps 1000 events, 4 MB and 30 days. An event holds 64 KB. A mod publishes 5
+  a second, 100 at once, so say what happened, not every change.
+- To check it, ask the user to open **View → Event Log**: each event, what is in it and
+  whether each follower acknowledged it. A plugin can't read that list.
 
 ## Showing itself once turned on
 

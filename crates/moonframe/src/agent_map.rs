@@ -149,7 +149,7 @@ impl HostView for AgentMapHost {
                 .send(Data::map([("look".to_owned(), stale.clone())]));
             self.stale = Some(stale);
         }
-        self.listed = get("show").as_str() == Some("list");
+        self.listed = matches!(get("show").as_str(), Some("list" | "flow"));
         if self.listed {
             let messenger = &self.messenger;
             let talk = self
@@ -218,9 +218,9 @@ impl Render for AgentMapHost {
         let (view, problem) = match talk {
             Some(talk) => {
                 let talk = talk.read(cx);
-                (AnyView::from(talk.view.clone()), talk.problem.clone())
+                (talk.shown(), talk.problem.clone())
             },
-            None => (AnyView::from(self.view.clone()), self.problem.clone()),
+            None => (Some(AnyView::from(self.view.clone())), self.problem.clone()),
         };
         let theme = cx.theme();
         let problem = problem.map(|problem| {
@@ -232,7 +232,11 @@ impl Render for AgentMapHost {
                 .text_color(theme.danger)
                 .child(problem)
         });
-        div().relative().size_full().child(view).children(problem)
+        div()
+            .relative()
+            .size_full()
+            .children(view)
+            .children(problem)
     }
 }
 

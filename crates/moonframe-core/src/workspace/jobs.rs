@@ -91,6 +91,11 @@ impl Workspace {
         Some((to, msg.get("msg").cloned().unwrap_or_default()))
     }
 
+    /// Whether `from` is the app's own, as is all it is drawn by.
+    pub(super) fn is_the_apps_own(&self, from: &str) -> bool {
+        matches!(self.job_sender(from), Ok(None))
+    }
+
     /// The package of the plugin `from` is of, or none for the app's own. All it
     /// is drawn by has to be the app's or that plugin's: a window an agent
     /// wrote may show a plugin's mod, or a component of the app's, and

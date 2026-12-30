@@ -89,8 +89,7 @@ impl Talk {
 
     /// What `transcript` holds from `from` on, written at `at`.
     pub fn new(transcript: Transcript, from: i64, at: i64) -> Self {
-        let from = from.clamp(0, LAST);
-        let at = at.clamp(from, from + LONGEST);
+        let (from, at) = span(from, at);
         let mut everyone = Everyone::new(&transcript.agents);
         let messages = transcript.messages.iter();
         let mut lines: Vec<Line> = messages
@@ -103,6 +102,17 @@ impl Talk {
             from,
             at,
             people: everyone.people,
+            lines,
+        }
+    }
+
+    /// What was worked out already; `lines` in order of time.
+    pub(crate) fn of(people: Vec<Person>, lines: Vec<Line>, from: i64, at: i64) -> Self {
+        let (from, at) = span(from, at);
+        Self {
+            from,
+            at,
+            people,
             lines,
         }
     }
@@ -124,6 +134,12 @@ impl Talk {
             Role::Chat(_) | Role::Helper(_) => from.chat,
         }
     }
+}
+
+/// The time shown, cut to what can be drawn.
+fn span(from: i64, at: i64) -> (i64, i64) {
+    let from = from.clamp(0, LAST);
+    (from, at.clamp(from, from + LONGEST))
 }
 
 struct Everyone<'a> {

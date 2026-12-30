@@ -3210,12 +3210,16 @@ export type DiagramProps = {
 -- said to each other: a table, one chat as a sequence, filters, and a bar that
 -- plays the day again. It takes `talk`, `hidden` and `stale` alone, and the
 -- mod hears `{ hidden = { string } }` when the user changes the filters.
+-- With `show = "flow"` it is who sent events to whom: publishers, their streams
+-- and those that follow them, joined by links as wide as what went along them
+-- by the playhead of the same bar, with a light for each event that passes. It
+-- takes `flow` and `stale` alone.
 export type AgentMapProps = {
 	id: string?,
 	class: Class?,
 	style: Style?,
 	-- "map" unless given.
-	show: ("map" | "list")?,
+	show: ("map" | "list" | "flow")?,
 	-- For the list: what `provider:runs` answers to `{ look = true, talk =
 	-- true }`, JSON text or its parts.
 	talk: string | { string } | nil,
@@ -3223,6 +3227,14 @@ export type AgentMapProps = {
 	-- "own" (an agent woken by its own command), and "you" for all that is
 	-- from or to the user.
 	hidden: { string }?,
+	-- For the flow: JSON text or its parts, `{ from, at, streams, follows,
+	-- events }`, its times in seconds since 1970. A stream is `{ name, by,
+	-- package }`, `by` the mod that publishes on it. A follow is `{ stream,
+	-- name, package, start, seen, aside }`: the mod `name` was told of the
+	-- events of a stream numbered after `start` up to `seen`, and `aside` of
+	-- them were set aside. An event is `[stream, number, time]`. Streams are
+	-- counted from 0.
+	flow: string | { string } | nil,
 	-- JSON text, or its parts in a list when it is over 1 MiB: `{ from, at,
 	-- agents, links }`. `from` and `at` are milliseconds since 1970, and all
 	-- other times seconds after `from`. An agent is `{ id, parent, title,
@@ -5683,6 +5695,20 @@ type ProviderEventsMessage =
 	| { read ack: string, read seq: number, read id: (string | number)? }
 	-- Stops, and forgets the place.
 	| { read unfollow: string, read id: (string | number)? }
+	-- For a page of the app's own only: the newest events of every stream, told
+	-- as `{ log = Log }` now and as they change, until `{ show = false }`.
+	| { read show: boolean | ProviderEventsLogQuery }
+type ProviderEventsLogQuery = {
+	-- Each word is in the event's data, its stream's name or its package.
+	read find: string?,
+	read stream: string?,
+	read limit: number?,
+	-- Instead of the list, who published to whom in the last so many days (30
+	-- at most): the `flow` of `ui.agent_map { show = "flow" }`.
+	read flow: number?,
+	-- The one to tell whole.
+	read open: { read stream: string, read seq: number }?,
+}
 type ProviderEventsEvent = {
 	-- `<mod>/<name>`.
 	stream: string,

@@ -38,6 +38,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Schedules](schedules) | Simple | Review proposals, manage reminders and see the week ahead. On from the start. |
 | [Tasks](tasks) | Starter | Your project's own commands as buttons: `just`, npm and `make`. |
 | [Trip Map](trip-map) | Simple | Routes, driving times and place cards on a street map, ready for any chat's window. On from the start. |
+| [Event Log](event-log) | Simple | Every event your plugins send each other: what it says, where it came from and who heard it, with search, and a replay of who tells whom. On from the start. |
 | [Excalidraw](excalidraw) | Starter, Simple | A drawing for each chat or project, which your agent can draw in too. |
 | [Usage](usage) | Starter, Simple | Your AI plans' usage in the status line, in the look you pick. |
 | [Video Editor](media) | Simple | Play, trim, annotate and export videos in a chat's window. On from the start. |

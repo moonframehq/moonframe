@@ -269,3 +269,51 @@ fn a_video_goes_only_where_the_user_said(cx: &mut TestAppContext) {
     }
     assert!(path.metadata().unwrap().len() > 10_000);
 }
+
+/// Two publishers, one of whose streams is followed.
+const FLOW: &str = r#"
+local EVENTS = [=[{"from":0,"at":7200,
+	"streams":[{"name":"sky/reading","by":"sky"},{"name":"cups/cup","by":"cups"}],
+	"follows":[{"stream":0,"name":"log","start":0,"seen":2}],
+	"events":[[0,1,600],[0,2,1200],[1,1,1800]]}]=]
+return mod {
+	init = function() return { log = "" } end,
+	update = function(state, msg)
+		if msg == "give" then state.flow = EVENTS end
+		return state
+	end,
+	view = function(state)
+		return shell(state, ui.column { class = "slot", grow = true,
+			ui.agent_map { id = "flow", show = "flow", flow = state.flow } })
+	end,
+}"#;
+
+#[gpui_kit::test]
+fn the_flow_puts_publishers_before_streams_before_followers(cx: &mut TestAppContext) {
+    let mut views = Registry::default();
+    crate::agent_map::register(&mut views);
+    let mut window = open_with(cx, folder(FLOW), views);
+    // Not the list's filters while there is nothing to show.
+    assert!(!window.shows("agent-flow") && !window.shows("agent-talk"));
+    say(&mut window, "give");
+    assert!(window.shows("agent-flow"));
+    assert!(!window.shows("agent-talk-Wake-ups"));
+    let left = |window: &mut Window, node: usize| {
+        let node: &'static str = [
+            "agent-flow-node-0",
+            "agent-flow-node-1",
+            "agent-flow-node-4",
+        ][node];
+        window.bounds(node).left()
+    };
+    let places = [0, 1, 2].map(|node| left(&mut window, node));
+    assert!(places[0] < places[1] && places[1] < places[2], "{places:?}");
+    // A pick, the start of the time and a replay all draw.
+    let node = window.bounds("agent-flow-node-0").center();
+    window.click_at(node);
+    let track = window.bounds("agent-talk-track");
+    window.click_at(point(track.left() + px(2.0), track.center().y));
+    let play = window.bounds("agent-talk-play").center();
+    window.click_at(play);
+    assert!(window.shows("agent-flow-node-4"));
+}

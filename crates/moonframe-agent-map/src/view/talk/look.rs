@@ -212,7 +212,9 @@ mod tests {
             Kind::Shared(Access::Changed),
             Kind::Woken,
         ];
-        let own = ["user", "layers", "play", "pause", "lock", "users"];
+        let own = [
+            "inbox", "radio", "send", "user", "layers", "play", "pause", "lock", "users",
+        ];
         for name in kinds.map(|one| kind(one).1).into_iter().chain(own) {
             let found = gpui_kit::assets::AllAssets.load(&format!("icons/{name}.svg"));
             assert!(matches!(found, Ok(Some(_))), "no icon {name}");
