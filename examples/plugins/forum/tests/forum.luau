@@ -670,4 +670,22 @@ return {
 		called(app, "post", { kind = "did", text = "Codes ready." }, "chat:wt-1", 1300)
 		test.equal(app.state("forum").posts[2].done, 4)
 	end,
+
+	["same thread title in different projects starts separate threads and full wait cap does not promise a wake"] = function(test: PluginTest)
+		local app = opened(test)
+		test.has(called(app, "post", { kind = "doing", text = "One.", thread = "Fix tests", files = `{SHOP}/src/cart.ts` }, "window-1"), 'starting T1 "Fix tests"')
+		test.has(called(app, "post", { kind = "doing", text = "Two.", thread = "Fix tests", files = "/Users/me/code/shop-docs/readme.md" }, "window-2"), 'starting T2 "Fix tests"')
+		-- Fill window-2's wait cap (10) so a subsequent poke cannot register a wake.
+		for index = 1, 10 do
+			called(app, "post", { kind = "ask", text = `Q{index}?` }, "window-1")
+			called(app, "wake_me", { post = 2 + index }, "window-2")
+		end
+		app.sent "chat"
+		app.send("forum", { tool = "poke", args = { post = 1, text = "Ready?" }, call = "c-cap", by = "window-2", at = 1500 })
+		local sent = pokes(app)
+		test.equal(#sent, 1)
+		local reply = woken(app, sent[1])
+		test.has(reply, "will not be woken")
+		test.lacks(reply, "you are woken when it answers")
+	end,
 }

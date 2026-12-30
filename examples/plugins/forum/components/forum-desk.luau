@@ -707,7 +707,10 @@ end
 -- did not wake the chat.
 local function poked(state: any, made: any, wrong: string?): string
 	if not wrong then
-		threads.wait(state, made.by, made.n)
+		local full = threads.wait(state, made.by, made.n)
+		if full then
+			return `Poked, as #{made.n}. {full}, so you will not be woken when it answers; check with \`read\` later.`
+		end
 		return `Poked, as #{made.n}. Go on with what you can meanwhile. If nothing is left, end your turn, saying so to the user: you are woken when it answers.`
 	end
 	made.unheard = wrong

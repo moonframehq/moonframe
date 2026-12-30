@@ -62,7 +62,8 @@ local function near(state: any, title: string, place: any, host: string?): any
 	for index = #state.threads, 1, -1 do
 		local thread = state.threads[index]
 		if not thread.closed then
-			if alike(thread.title, title) then
+			local other_project = place.project and thread.project and place.project ~= thread.project
+			if not other_project and alike(thread.title, title) then
 				return thread
 			elseif not by_files and #places.shared({ project = place.project, files = place.files, host = host }, thread) > 0 then
 				by_files = thread
