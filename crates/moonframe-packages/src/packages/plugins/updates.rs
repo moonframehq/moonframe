@@ -574,7 +574,7 @@ impl<'a> Change<'a> {
         ask: &dyn Fn(Vec<Ask>) -> bool,
         save: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let contents = self.read(incoming)?;
+        let mut contents = self.read(incoming)?;
         if contents.app.is_some() {
             return Err("it is a whole app now, not a plugin".to_owned());
         }
@@ -589,19 +589,26 @@ impl<'a> Change<'a> {
         if asked && !ask(lines) {
             return Err(DECLINED.to_owned());
         }
+        if !self.entry.bundled {
+            contents.build_providers(incoming)?;
+        }
         if self.untouched && !self.as_installed() {
             return Err(DECLINED.to_owned());
         }
-        replaced::keep(&contents, self.own, &self.writers)?;
-        // Not asked, what has no answer yet stays off.
-        consent::choose(&contents, self.own, asked, &mut |_, _, _| Ok(false))?;
-        let placed = self.place(incoming)?;
-        if let Err(problem) = save() {
-            placed.undo();
-            return Err(problem);
-        }
-        placed.done();
-        Ok(())
+        let pending = contents.prepare(&|approved| {
+            replaced::keep(approved, self.own, &self.writers)?;
+            // Not asked, what has no answer yet stays off.
+            consent::choose(approved, self.own, asked, &mut |_, _, _| Ok(false))
+        })?;
+        pending.apply(|| {
+            let placed = self.place(incoming)?;
+            if let Err(problem) = save() {
+                placed.undo();
+                return Err(problem);
+            }
+            placed.done();
+            Ok(())
+        })
     }
 
     /// Keeps the `commit` installed now in `list`, if it is pinned to one,

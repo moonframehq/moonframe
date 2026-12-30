@@ -3543,6 +3543,9 @@ export type InputProps = {
 	-- `change` and `select` count `caret`; or `{ start, end }`, a range of
 	-- bytes it selects.
 	caret: ("start" | "end" | number | { number })?,
+	-- Up to 32 other writers' carets, in bytes. Painted in GPUI without
+	-- moving the local selection. Unavailable in a secret field.
+	remote_carets: { number }?,
 	-- Tab and shift-Tab select the next and previous `[…]` span in the text
 	-- (Tab moves on as usual past the last), and a new `value` without a
 	-- `caret` selects its first: a prompt's placeholders.
@@ -6386,7 +6389,8 @@ type UseAgentChatProps = {
 	read pin: { read id: string?, read icon: string?, read label: string, read text: string?, read by: string?, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
-	read setup: { read card: any, read waits: string? }?,
+	read setup: { read card: any, read waits: string?, read later: boolean? }?,
+	read empty: any,
 	read above: { any }?,
 	read tools: any,
 	read voice: any,
@@ -6849,6 +6853,7 @@ type UseChatComposerProps = {
 }
 type UseChatComposerFormatTool = any
 type UseChatComposerCandidate = any
+type UseChatConnectProps = { read setup: any, read open: boolean? }
 type UseChatControlsProps = {
 	read controls: any,
 	read picks: any,
@@ -10292,6 +10297,7 @@ type UseProps = {
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
+	["chat-connect"]: UseChatConnectProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-copy"]: UseChatCopyProps,
 	["chat-empty"]: UseChatEmptyProps,

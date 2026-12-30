@@ -494,6 +494,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
+| [`chat-connect`](#chat-connect) | Data | `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there. |
 | [`chat-context`](#chat-context) | Data | Inside `agent-chat` only. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
@@ -2391,6 +2392,7 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `empty` | an element in place of the empty chat's title and suggestions, such as a welcome |
 | `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `icon` | optional Lucide icon shown over the empty chat's heading |
 | `id` | the instance's id (one per chat drawn) |
@@ -2405,7 +2407,7 @@ activity_timeline {
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
-| `setup` | { card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays |
+| `setup` | { card, waits?, later? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so, or its button under the field is pressed |
 | `start` | more for the `start` a first prompt sends (such as `seed`), but not for `warm` |
 | `started` | sent to the mod with `chat` set to the id of a chat it started, `cwd` to the folder it works in, `prompt` to its first words and `state` to what a `seed` keeps |
 | `subtitle` | optional muted line under the empty chat's heading |
@@ -2724,6 +2726,23 @@ chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 
 local chat_commands = use "chat-commands"
 
 chat_commands { shows = true }
+```
+
+#### `chat-connect`
+
+**Chat Connect.** The button under a chat's field that opens the setup of an agent, and puts it away again.
+
+**When:** `agent-chat` draws it with `compact` while its `setup` stands in the way; for the setup itself pass `setup.card` there.
+
+| Prop | Meaning |
+| --- | --- |
+| `open` | the card shows: the button puts it away |
+| `setup` | `agent-chat`'s: without its `later` the card shows already, so this only says there is no agent yet |
+
+```lua
+local chat_connect = use "chat-connect"
+
+chat_connect { setup = { later = true } }
 ```
 
 #### `chat-context`

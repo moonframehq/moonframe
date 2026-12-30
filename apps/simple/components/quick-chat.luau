@@ -1,6 +1,6 @@
 -- A new chat window from whichever app is in front: from Simple's item in the
 -- macOS menu bar, or by a shortcut the whole system hears. The shell draws one
--- of these for each the user wants (Settings, General), and what it asked of
+-- of these for each the user wants (Settings, Chats), and what it asked of
 -- the system ends once no window of the app draws it. It has nothing of its own
 -- in the window.
 

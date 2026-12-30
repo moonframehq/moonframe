@@ -6,9 +6,8 @@
 //!
 //! A repository is either one mod, with `main.luau` at its root, or laid
 //! out like an app folder: `mods/`, `providers/`, `components/`, and
-//! `style.luau`. A package never replaces the shell, and ships source only:
-//! no `provider.wasm` or other binaries, so the user, or an agent, can
-//! review all it runs.
+//! `style.luau`. A package never replaces the shell. It can ship source,
+//! images and sandboxed WebAssembly provider components.
 //!
 //! A repository with a `moonframe.toml` naming an `[app]` is a whole app:
 //! its own shell, mods, and the packages it requires. It installs into a
@@ -25,9 +24,11 @@ mod contents;
 mod create;
 mod git;
 mod install;
+mod linked_requires;
 mod manifest;
 pub(crate) mod permissions;
 pub mod plugins;
+mod publish;
 mod replaced;
 pub mod repositories;
 mod source;
@@ -244,10 +245,13 @@ pub(crate) fn has_installed_app(user: &Path) -> bool {
 pub fn package_folders(user: &Path) -> Vec<PathBuf> {
     List::read(user)
         .map(|list| {
-            list.package
+            let mut folders: Vec<PathBuf> = list
+                .package
                 .iter()
                 .map(|(id, entry)| entry.folder(user, id))
-                .collect()
+                .collect();
+            folders.extend(linked_requires::all_from_list(&list, user));
+            folders
         })
         .unwrap_or_default()
 }
@@ -271,8 +275,9 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
             return (Vec::new(), None);
         },
     };
-    let mut folders = Vec::new();
+    let mut folders = BTreeMap::new();
     let mut app: Option<AppLayer> = None;
+    let mut linked_app: Option<(PathBuf, App)> = None;
     for (id, entry) in list.package.iter().filter(|(_, entry)| entry.enabled) {
         let folder = entry.folder(user, id);
         if !folder.is_dir() {
@@ -280,7 +285,9 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
             continue;
         }
         match App::read(&folder) {
-            Ok(None) => folders.push(folder),
+            Ok(None) => {
+                folders.insert(id.clone(), folder);
+            },
             Ok(Some(_)) if !apps => {
                 tracing::warn!("{id} is an app: it runs in a profile of its own");
             },
@@ -289,14 +296,22 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
             },
             Ok(Some(manifest)) => {
                 app = Some(AppLayer {
-                    path: folder,
-                    keep: manifest.keep,
+                    path: folder.clone(),
+                    keep: manifest.keep.clone(),
                 });
+                if entry.link {
+                    linked_app = Some((folder, manifest));
+                }
             },
             Err(problem) => tracing::warn!("{problem}"),
         }
     }
-    (folders, app)
+    if let Some((folder, manifest)) = linked_app {
+        for (id, path) in linked_requires::unlisted_with_ids(&list, user, &folder, &manifest) {
+            folders.insert(id, path);
+        }
+    }
+    (folders.into_values().collect(), app)
 }
 
 /// The id `source` installs as, as `moonframe mod list` shows it.
@@ -566,6 +581,7 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             }
             folders.push(folder);
         }
+        folders.extend(linked_requires::all_from_list(&list, user));
     }
     for folder in &folders {
         let Ok(entries) = fs::read_dir(folder.join("providers")) else {

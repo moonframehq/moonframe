@@ -11,7 +11,7 @@ return mod {
 	region = "settings",
 	order = 2,
 	guarded = true,
-	tab = { title = "Environment", icon = "variable" },
+	tab = { title = "Environment", icon = "terminal" },
 	styles = { [".settings-body"] = { padding = { 20, 24 } } },
 
 	view = function(_, app)

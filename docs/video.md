@@ -288,7 +288,7 @@ values. For a denser scope, render it in the engine and show it as a small
 
 `PAYLOAD=DIR` puts a folder into the bundle as it is, and process providers
 find it as `$MOONFRAME_PAYLOAD`: a Python, native libraries, the engine. It
-stays out of the app's own folder, because a package ships source only. See
+stays out of the app's own folder because packages exclude native binaries. See
 [stability](stability.md) for what may change.
 
 ```sh

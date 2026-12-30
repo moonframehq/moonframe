@@ -24,7 +24,7 @@ moonframe-env.workspace         = true
 moonframe-packages.workspace    = true
 moonframe-providers.workspace   = true
 moonframe-reach.workspace       = true
-moonframe-share.workspace       = true
+moonframe-share                 = { features = ["editing"], workspace = true }
 rusqlite.workspace              = true
 secrecy.workspace               = true
 serde.workspace                 = true
