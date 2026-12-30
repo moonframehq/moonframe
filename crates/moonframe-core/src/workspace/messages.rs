@@ -580,7 +580,7 @@ impl Workspace {
         &mut self,
         from: &str,
         name: &str,
-        value: Data,
+        mut value: Data,
         kept: bool,
     ) -> Result<Vec<(String, String, Data)>, Error> {
         let plain = !name.is_empty()
@@ -592,6 +592,28 @@ impl Workspace {
             return Err(Error::new(format!(
                 "`topic:{name}`: a topic is 1 to {MAX_TOPIC} of a-z, A-Z, 0-9, - _ . /; provider/ topics are the providers', app/ ones the app's and shell/ ones the shell's"
             )));
+        }
+        // Simple's guarded shell and browser trust these two snapshots.
+        // Check the publisher before either delivery or retention for replay.
+        match name {
+            "simple/chats" if from != SHELL => {
+                return Err(Error::new("only the shell may publish simple/chats"));
+            },
+            "simple/stage" => {
+                let region = self
+                    .mods
+                    .get(from)
+                    .and_then(Slot::meta)
+                    .and_then(|m| m.region.as_deref());
+                if region != Some("stage") || scratch(from) {
+                    return Err(Error::new("only a stage mod may publish simple/stage"));
+                }
+                let Data::Map(fields) = &mut value else {
+                    return Err(Error::new("simple/stage needs a table of windows"));
+                };
+                fields.insert("by".to_owned(), from.into());
+            },
+            _ => {},
         }
         let deliveries = self.deliveries(name, &value);
         if kept {

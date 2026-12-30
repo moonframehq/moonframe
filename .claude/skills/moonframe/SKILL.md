@@ -575,6 +575,7 @@ where it went; it can't run scripts in the page.
 ui.browser {
 	id = "docs",                      -- one page per mod and id
 	url = state.url,                  -- http, https or file
+	resume_url = state.last,          -- optional http(s) address for a recreated web view only
 	navigate = { navigated = true },  -- arrives as { navigated = true, url, title, loading, back, forward }
 	loading = "loading",              -- arrives as { msg = "loading", loading = true|false, url = ... }
 	zoom = 1.25,                      -- 0.25 to 5
@@ -1718,8 +1719,8 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   each: never typing, a shortcut or an agent's click; the shell
   hears `app/start-chat` with `{ text, by }`.
 - `app:page`, `msg` `{ browser, act, reply? }`: an agent's side of the mod's own
-  `ui.browser` with a `profile`: `read`, `click`, `fill`, `press`, `scroll`,
-  `picture` and `pause`, with the permission `pages.control` (`PageMsg`, macOS).
+  `ui.browser` with a `profile`: `go`, `back`, `read`, `click`, `fill`, `press`,
+  `scroll`, `picture` and `pause`, drawn with `use "shared-page"`, with the permission `pages.control` (`PageMsg`, macOS).
 - `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
@@ -2871,7 +2872,8 @@ return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
 
 An app's own `main.luau` may give tools too: agents use those without asking,
 and each call also says `by`, the chat's window (`window-3`), or "" for no
-chat, as the app knows it. A plugin is not told which chat calls.
+chat, as the app knows it. So does a call to a plugin with `pages.control`, which
+has a page beside each chat. No other plugin is told which chat calls.
 
 See "Tools for agents" in docs/plugins.md.
 
