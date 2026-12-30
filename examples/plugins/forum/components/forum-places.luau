@@ -80,7 +80,7 @@ end
 local function place(text: any, known: { any }, host: string?): (any, string?)
 	local of: any = { files = {} }
 	local seen: { [string]: boolean } = {}
-	for line in string.gmatch(string.gsub(tostring(text or ""), ",%s", "\n"), "[^\n]+") do
+	for line in string.gmatch(tostring(text or ""), "[^\r\n]+") do
 		local path = string.match(line, "^%s*`?(.-)`?%s*$") or ""
 		if path ~= "" then
 			if (utf8.len(path) or math.huge) > LONGEST then

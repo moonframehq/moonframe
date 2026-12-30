@@ -165,9 +165,16 @@ pub fn pick(window: &str, picks: &Picks) -> Result<(), String> {
 }
 
 /// The servers for a chat by `agent`, and those for its own `window`, whose
-/// name `{window}` in the arguments of the others becomes. The
-/// caller names the window from what it started, never from what one asked.
-pub fn for_window(window: Option<&str>, agent: &str, numbered: bool) -> Vec<Value> {
+/// name `{window}` in the arguments of the others becomes. `chat` is the
+/// chat's fallback caller id (e.g. `chat:<id>`) for plugin tools when it
+/// writes no window. The caller names both from what it started, never from
+/// what one asked.
+pub fn for_window(
+    window: Option<&str>,
+    chat: Option<&str>,
+    agent: &str,
+    numbered: bool,
+) -> Vec<Value> {
     let mut result = offered();
     fill(&mut result, "", agent, window.unwrap_or_default());
     let windowed = WINDOWED.lock().ok().and_then(|slot| *slot);
@@ -179,7 +186,7 @@ pub fn for_window(window: Option<&str>, agent: &str, numbered: bool) -> Vec<Valu
     }
     let chats = CHATS.lock().ok().and_then(|slot| *slot);
     if let Some(list) = chats {
-        result.extend(list(window));
+        result.extend(list(window.or(chat)));
     }
     result
 }

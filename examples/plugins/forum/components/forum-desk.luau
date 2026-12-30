@@ -140,10 +140,15 @@ local function ago(seconds: number): string
 	return `{math.floor(seconds / 86400)} d ago`
 end
 
--- The chat that writes the window `by`, in the app's list of them.
+-- The chat that writes the window `by`, or has the id in `chat:<id>`, in the
+-- app's list of them.
 local function chat_of(chats: { any }?, by: string?): any
+	if not by then
+		return nil
+	end
+	local id = string.match(by, "^chat:(.+)$")
 	for _, chat in chats or {} do
-		if by and string.match(chat.cwd or "", "([^/]+)$") == by then
+		if (id and chat.id == id) or (not id and string.match(chat.cwd or "", "([^/]+)$") == by) then
 			return chat
 		end
 	end
@@ -169,7 +174,8 @@ local function author(post: any): string
 	local more: { string } = {}
 	if post.agent then table.insert(more, post.agent) end
 	if post.host then table.insert(more, `on {post.host}`) end
-	local name = post.title or post.by or "An agent"
+	local fallback = if post.by and not string.match(post.by, "^chat:") then post.by else nil
+	local name = post.title or fallback or "An agent"
 	return if #more > 0 then `{name} ({table.concat(more, " ")})` else name
 end
 

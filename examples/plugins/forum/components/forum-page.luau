@@ -20,7 +20,8 @@ local TONES: { [string]: string } = { doing = "accent", found = "success", ask =
 local PROJECT, WHO, KIND, COUNT, TIME = 76, 116, 50, 26, 62
 
 local function name(post: any): string
-	return if post.user then "you" else post.title or post.by or "an agent"
+	local fallback = if post.by and not string.match(post.by, "^chat:") then post.by else nil
+	return if post.user then "you" else post.title or fallback or "an agent"
 end
 
 local function clock(post: any): string
@@ -243,7 +244,7 @@ return component {
 		if current and current.topic.thread then
 			table.insert(hints, { "c", if current.topic.thread.closed then "open the topic again" else "close the topic", "close-thread" })
 		end
-		if post and post.by then
+		if post and post.by and string.match(post.by, "^window%-%d+$") then
 			table.insert(hints, { "o", "open its chat", "chat" })
 		end
 		if #props.posts > 0 then

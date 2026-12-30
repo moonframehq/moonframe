@@ -173,6 +173,7 @@ return {
 		local docs = place("/Users/me/code/shop-docs/a, b.md")
 		test.equal(docs.project, "shop-docs")
 		test.equal(docs.branch, nil)
+		test.equal(docs.files, { "a, b.md" })
 		test.equal(place("/etc/hosts").project, nil)
 		-- There, only the name of the folder tells, and never the branch.
 		local there = place("/home/bo/code/shop/src/cart.ts", "Studio")
@@ -642,5 +643,31 @@ return {
 		test.has(first, "Poked, as #2")
 		test.equal(app.state("forum").posts[2].unheard, nil)
 		test.equal(app.state("forum").posts[3].unheard, "a poke waits in that chat already")
+	end,
+
+	["worktree chats identified by chat:<id> receive updates, close work, and poke"] = function(test: PluginTest)
+		local app = opened(test)
+		app.host("chat", { available = true, chats = {
+			{ id = "a", owner = "shell", agent = "claude", cwd = "/mods/window-1", status = "live", view = { title = "Cart totals", status = "working" } },
+			{ id = "wt-1", owner = "shell", agent = "codex", cwd = "/Users/me/.herdr/worktrees/shop/codes", status = "live", view = { title = "Codes worktree", status = "working" } },
+		} })
+		called(app, "post", { kind = "doing", text = "Rounding." }, "window-1", 1000)
+		-- Worktree chat gets news from others and its own work stays open.
+		local started = called(app, "post", { kind = "doing", text = "Adding codes." }, "chat:wt-1", 1100)
+		test.has(started, "Posted as #2.")
+		test.has(started, "Rounding.")
+		local listing = called(app, "read", {}, "window-1", 1200)
+		test.has(listing, "Codes worktree (codex), doing, open: Adding codes.")
+		test.lacks(listing, "its chat is gone")
+		-- Worktree chat can poke and be woken, and closes its own doing post.
+		app.sent "chat"
+		app.send("forum", { tool = "poke", args = { post = 1, text = "Ready?" }, call = "c-wt", by = "chat:wt-1", at = 1250 })
+		local sent = pokes(app)
+		test.equal(#sent, 1)
+		test.equal(sent[1].poke, "a")
+		test.has(woken(app, sent[1]), "Poked, as #3")
+		test.has(called(app, "wake_me", { post = 1 }, "chat:wt-1", 1260), "woken once #1 is done")
+		called(app, "post", { kind = "did", text = "Codes ready." }, "chat:wt-1", 1300)
+		test.equal(app.state("forum").posts[2].done, 4)
 	end,
 }
