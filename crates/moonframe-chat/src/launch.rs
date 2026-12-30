@@ -269,6 +269,7 @@ impl Chats {
             .iter()
             .position(|chat| chat.id == id && chat.owner == owner)
             .ok_or_else(|| "no such chat".to_owned())?;
+        state.stop_sharing(id);
         let mut chat = state.chats.remove(at);
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
@@ -321,6 +322,7 @@ mod tests {
             phase: Phase::Starting,
             context: None,
             fresh: true,
+            validation: None,
             settings: None,
             given: Vec::new(),
             transcript: None,

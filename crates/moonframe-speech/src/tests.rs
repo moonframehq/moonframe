@@ -6,6 +6,8 @@ mod capture;
 mod cloud;
 mod host_engine;
 mod http_client;
+#[cfg(all(feature = "parakeet", feature = "talk", feature = "tinyasr"))]
+mod local_engines;
 mod remote_cancel;
 mod remote_providers;
 // keep-sorted end
@@ -81,6 +83,16 @@ impl Rig {
     }
 
     fn build(audio: Audio, refuse: Option<&str>, settings: Value, hosts: Vec<HostEngine>) -> Self {
+        Self::placed(audio, refuse, settings, hosts, Place::shared())
+    }
+
+    fn placed(
+        audio: Audio,
+        refuse: Option<&str>,
+        settings: Value,
+        hosts: Vec<HostEngine>,
+        place: Place,
+    ) -> Self {
         let sent: Shared<Vec<(String, Value)>> = Arc::default();
         let published: Shared<Vec<Value>> = Arc::default();
         let (to_sent, to_published) = (Arc::clone(&sent), Arc::clone(&published));
@@ -103,6 +115,7 @@ impl Rig {
             problem: Arc::clone(&problem),
         }))
         .with_hosts(hosts);
+        speech.place = place;
         speech.start(&host).expect("started");
         let mut rig = Self {
             speech,

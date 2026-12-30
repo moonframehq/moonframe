@@ -1,0 +1,6 @@
+[plugin]
+access      = "Fetches the RSS, Atom and JSON feeds you ask to follow every half hour while Simple is open"
+description = "Follow RSS, Atom and JSON feeds in a chat's window, checked every half hour"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"rss","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.7,"ink":"muted-foreground/40"}}],[{"bar":{"width":0.45,"ink":"muted-foreground/40"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Feeds"

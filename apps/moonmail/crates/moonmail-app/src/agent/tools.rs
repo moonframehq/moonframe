@@ -1,16 +1,8 @@
-use {
-    super::{
-        access::{AccessContext, AgentAuth},
-        args::Args,
-        read, requests,
-        undo::UndoPayload,
-        write,
-    },
-    anyhow::{Result, bail},
-    moonmail_store::Capability,
-    serde_json::{Map, Value, json},
-    std::path::Path,
-};
+use moonmail_store::Capability;
+
+#[cfg(test)]
+pub use super::runner::call;
+pub use super::runner::{call_scoped, call_with_auth, find, visible_tools};
 
 /// What a parameter holds, for the JSON Schema and command-line parsing.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,7 +65,7 @@ const fn p(name: &'static str, kind: Kind, required: bool, about: &'static str) 
     }
 }
 
-const QUERY: &str = "Moonmail search: words, \"phrases\", subject: body: from: to: cc: filename: account: in:FOLDER is:unread|read|starred keyword: tag: sender-address: recipient-address: after:YYYY-MM-DD before:YYYY-MM-DD, AND/OR/NOT and parentheses";
+const QUERY: &str = "Moonmail search: words, \"phrases\", subject: body: from: to: cc: filename: account: in:FOLDER is:unread|read|starred|to-reply|awaiting-reply|overdue keyword: tag: sender-address: recipient-address: after:YYYY-MM-DD before:YYYY-MM-DD, AND/OR/NOT and parentheses";
 const APP_ACTION: &str = "Do what a click in Moonmail's window does, by its UI action: navigation (inbox for all accounts, folder, account, filter, search, select, next, previous, sort, threaded, thread_branch, layout, list_position, calendar_open, calendar_jump, calendar_folder, calendar_load), selection (toggle_selection, selection_flag, star, unread, thread_read), filing (archive_messages, trash_messages, move_messages, copy_messages, keyword_set), writing (compose, reply, reply_all, forward, draft with field recipients|cc|bcc|subject|body and value, draft_open, draft_discard, queue_only), queue (send the open draft: asks the user like send_draft), rules (rule_save, rule_apply, rule_delete), folders (folder_create, folder_rename, folder_delete, folder_role, folder_sync) and sync. Actions that open files, change accounts, credentials or settings, delete permanently, or send are the user's own. Check the result with app_state.";
 const LIMIT: Param = p("limit", Kind::Integer, false, "Most rows returned");
 const ID: Param = p("id", Kind::Integer, true, "Local message ID");
@@ -731,233 +723,184 @@ pub const TOOLS: &[Tool] = &[
             "Concise 1–2 sentence summary",
         )],
     },
+    Tool {
+        name: "reply_zero",
+        about: "List Reply Zero threads needing a reply or waiting on an external reply, with counts and overdue thresholds.",
+        effect: Effect::Read,
+        capability: Some(Capability::Read),
+        params: &[
+            p(
+                "tab",
+                Kind::Text,
+                false,
+                "`to_reply`, `awaiting_reply`, or `all` (default `all`)",
+            ),
+            p(
+                "overdue_only",
+                Kind::Boolean,
+                false,
+                "Only return overdue threads (default false)",
+            ),
+            p(
+                "limit",
+                Kind::Integer,
+                false,
+                "Most threads returned (default 50)",
+            ),
+        ],
+    },
+    Tool {
+        name: "reply_zero_mark_done",
+        about: "Dismiss a Reply Zero thread until a newer message arrives in it.",
+        effect: Effect::Write,
+        capability: Some(Capability::Flags),
+        params: &[
+            p(
+                "account",
+                Kind::Text,
+                true,
+                "Account email owning the thread",
+            ),
+            p(
+                "thread_ref",
+                Kind::Text,
+                true,
+                "Reply Zero thread reference (`graph:*` or `legacy:*`)",
+            ),
+        ],
+    },
+    Tool {
+        name: "reply_zero_set_state",
+        about: "Set a thread's Reply Zero state (`to_reply`, `awaiting_reply`, or `none`) with an optional AI reason.",
+        effect: Effect::Write,
+        capability: Some(Capability::Flags),
+        params: &[
+            p(
+                "account",
+                Kind::Text,
+                true,
+                "Account email owning the thread",
+            ),
+            p(
+                "thread_ref",
+                Kind::Text,
+                true,
+                "Reply Zero thread reference (`graph:*` or `legacy:*`)",
+            ),
+            p(
+                "state",
+                Kind::Text,
+                true,
+                "`to_reply`, `awaiting_reply`, or `none`",
+            ),
+            p(
+                "reason",
+                Kind::Text,
+                false,
+                "Optional explanation shown alongside the state",
+            ),
+        ],
+    },
+    Tool {
+        name: "reply_zero_snooze",
+        about: "Snooze a Reply Zero thread reminder for 1 to 90 days.",
+        effect: Effect::Write,
+        capability: Some(Capability::Flags),
+        params: &[
+            p(
+                "account",
+                Kind::Text,
+                true,
+                "Account email owning the thread",
+            ),
+            p(
+                "thread_ref",
+                Kind::Text,
+                true,
+                "Reply Zero thread reference (`graph:*` or `legacy:*`)",
+            ),
+            p("days", Kind::Integer, true, "Days to snooze (1–90)"),
+        ],
+    },
+    Tool {
+        name: "meeting_brief",
+        about: "Assemble a local meeting brief dossier (attendee correspondence, related emails, and open loops) or load a fresh cached brief.",
+        effect: Effect::Read,
+        capability: Some(Capability::Read),
+        params: &[
+            p(
+                "title",
+                Kind::Text,
+                false,
+                "Meeting title used for related email lookup",
+            ),
+            p(
+                "participants",
+                Kind::Text,
+                false,
+                "Comma-separated attendee email addresses (required unless loading a cached event_id)",
+            ),
+            p("account", Kind::Text, false, "Calendar account email"),
+            p("calendar_id", Kind::Text, false, "Calendar ID"),
+            p("event_id", Kind::Text, false, "Calendar event ID"),
+            p(
+                "event_start",
+                Kind::Text,
+                false,
+                "Event start date/time (e.g. YYYY-MM-DD HH:MM UTC)",
+            ),
+        ],
+    },
+    Tool {
+        name: "subscriptions",
+        about: "List detected mailing lists and newsletter senders with message counts, read-rate percentages, rarely-read status, and available unsubscribe methods (`one_click`, `web`, `mailto`, `none`).",
+        effect: Effect::Read,
+        capability: Some(Capability::Read),
+        params: &[
+            p(
+                "filter",
+                Kind::Text,
+                false,
+                "`unhandled` (default), `rarely_read`, `all`, `approved`, `unsubscribed`, or `done`",
+            ),
+            p(
+                "sort",
+                Kind::Text,
+                false,
+                "`volume` (default), `lowest_read_rate`, or `most_recent`",
+            ),
+            p(
+                "limit",
+                Kind::Integer,
+                false,
+                "Most senders returned (default 100)",
+            ),
+        ],
+    },
+    Tool {
+        name: "subscription_decide",
+        about: "Record a disposition for a subscription sender or mailing list: `approve` (keep), `restore` (mark unhandled), or `auto_archive` (create a folder-entry rule moving future Inbox mail to Archive, optionally archiving existing Inbox messages). Never performs autonomous one-click HTTP POST unsubscribes; one-click unsubscribe stays strictly user-confirmed in the Moonmail UI.",
+        effect: Effect::Write,
+        capability: Some(Capability::Rules),
+        params: &[
+            p(
+                "sender_key",
+                Kind::Text,
+                true,
+                "Subscription sender key (mailing list ID or canonical sender address from `subscriptions`)",
+            ),
+            p(
+                "decision",
+                Kind::Text,
+                true,
+                "`approve`, `restore`, or `auto_archive` (one-click HTTP unsubscribe is never exposed to agents)",
+            ),
+            p(
+                "archive_existing",
+                Kind::Boolean,
+                false,
+                "For `auto_archive`, also move existing Inbox messages from this sender to Archive (default false; requires `move` capability)",
+            ),
+        ],
+    },
 ];
-
-pub fn find(name: &str) -> Option<&'static Tool> {
-    TOOLS.iter().find(|tool| tool.name == name)
-}
-
-/// Tools visible to `access`, filtered dynamically to its granted capabilities.
-pub fn visible_tools(access: &AccessContext) -> Vec<&'static Tool> {
-    TOOLS
-        .iter()
-        .filter(|tool| access.tool_visible(tool))
-        .collect()
-}
-
-impl Tool {
-    /// The parameters as a JSON Schema object.
-    pub fn schema(&self) -> Value {
-        let mut properties = Map::new();
-        for param in self.params {
-            let kind = match param.kind {
-                Kind::Text => json!({ "type": "string" }),
-                Kind::Integer => json!({ "type": "integer" }),
-                Kind::Boolean => json!({ "type": "boolean" }),
-                Kind::Ids => {
-                    json!({ "type": "array", "items": { "type": "integer" }, "maxItems": 100 })
-                },
-                Kind::Folder => json!({ "type": ["integer", "string"] }),
-                Kind::Object => json!({ "type": "object" }),
-            };
-            let mut kind = kind;
-            kind["description"] = json!(param.about);
-            properties.insert(param.name.into(), kind);
-        }
-        let required: Vec<_> = self
-            .params
-            .iter()
-            .filter(|param| param.required)
-            .map(|param| param.name)
-            .collect();
-        json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
-    }
-}
-
-/// Internal trusted tool runner (used by in-process tests).
-#[cfg(test)]
-pub fn call(root: &Path, source: &str, name: &str, args: &Map<String, Value>) -> Result<Value> {
-    call_with_auth(root, source, &AgentAuth::TrustedLocal, name, args)
-}
-
-/// Authenticate, enforce per-account permissions, run a tool, log the call,
-/// and record a typed `act_*` action ID (with undo payload if reversible).
-pub fn call_with_auth(
-    root: &Path,
-    source: &str,
-    auth: &AgentAuth,
-    name: &str,
-    args: &Map<String, Value>,
-) -> Result<Value> {
-    let Some(tool) = find(name) else {
-        bail!("Unknown tool `{name}`; run `moonmail agent tools`");
-    };
-    let access = AccessContext::resolve(root, auth)?;
-    let source_label = access.source_label(source);
-    let result = if !access.tool_visible(tool) {
-        Err(anyhow::anyhow!(
-            "Permission denied: tool `{name}` is not granted to this agent key. Update permissions in Settings → Agents & MCP."
-        ))
-    } else {
-        run(root, &source_label, &access, tool, args)
-    };
-    let summary = match &result {
-        Ok(outcome) => outcome.summary.clone(),
-        Err(error) => format!("{error:#}"),
-    };
-    let mut archive = moonmail_store::Archive::open(root)?;
-    let call = moonmail_store::Call {
-        source: &source_label,
-        tool: name,
-        writes: tool.writes(),
-        ok: result.is_ok(),
-        summary: &summary,
-    };
-    match result {
-        Ok(mut outcome) => {
-            if tool.writes() && name != "undo" {
-                let undo_json = outcome
-                    .undo
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()?;
-                let reversible = undo_json.is_some();
-                let (_, action_id) = archive.record_activity_and_action(
-                    &call,
-                    access.agent_id(),
-                    &outcome.account,
-                    undo_json.as_deref(),
-                )?;
-                if let Some(obj) = outcome.value.as_object_mut() {
-                    obj.insert("action_id".into(), json!(action_id));
-                    obj.insert("reversible".into(), json!(reversible));
-                }
-            } else {
-                archive.record_activity_for(&call, access.agent_id())?;
-            }
-            Ok(outcome.value)
-        },
-        Err(error) => {
-            archive.record_activity_for(&call, access.agent_id())?;
-            Err(error)
-        },
-    }
-}
-
-struct RunOutcome {
-    value: Value,
-    summary: String,
-    account: String,
-    undo: Option<UndoPayload>,
-}
-
-/// Run a tool under a verified autonomous hook grant, enforcing profile/scope
-/// limits server-side and recording actions on the active hook run.
-pub fn call_scoped(
-    root: &Path,
-    grant: &moonmail_store::HookTokenGrant,
-    name: &str,
-    args: &Map<String, Value>,
-) -> Result<Value> {
-    let prepared = super::scope::authorize_and_prepare(root, grant, name, args)?;
-    let source = format!("hook:{}", grant.hook_id);
-    if name == "hook_summary" {
-        let summary = prepared
-            .get("summary")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("`hook_summary` needs `--summary`"))?;
-        let mut archive = moonmail_store::Archive::open(root)?;
-        archive.record_hook_summary(grant.run_id, summary)?;
-        archive.record_activity(&moonmail_store::Call {
-            source: &source,
-            tool: name,
-            writes: true,
-            ok: true,
-            summary: &format!("Hook summary: {summary}"),
-        })?;
-        return Ok(json!({ "recorded": true }));
-    }
-    // Under non-archive mail scopes, apply `mark_thread` strictly to the
-    // verified member IDs in one atomic transaction (never uncapped `set_thread_seen`).
-    if name == "mark_thread" && grant.mail_scope != moonmail_store::HookMailScope::Archive {
-        let read = prepared
-            .get("read")
-            .and_then(Value::as_bool)
-            .ok_or_else(|| anyhow::anyhow!("`mark_thread` needs `--read`"))?;
-        let ids = super::scope::verified_thread_ids(root, grant)?;
-        let mut archive = moonmail_store::Archive::open(root)?;
-        let updated = archive.set_seen_for_ids(&ids, read)?;
-        let what = if read { "read" } else { "unread" };
-        let summary = format!("Marked {updated} verified thread message(s) {what}");
-        archive.record_activity(&moonmail_store::Call {
-            source: &source,
-            tool: name,
-            writes: true,
-            ok: true,
-            summary: &summary,
-        })?;
-        archive.append_hook_action(grant.run_id, &summary)?;
-        return Ok(json!({ "updated": updated }));
-    }
-    let value = call_with_auth(root, &source, &AgentAuth::TrustedLocal, name, &prepared)?;
-    let value = super::scope::filter_scoped_result(root, grant, name, value)?;
-    let mut archive = moonmail_store::Archive::open(root)?;
-    if name == "create_draft"
-        && let Some(draft_id) = value.get("id").and_then(Value::as_str)
-    {
-        archive.record_hook_draft(grant.run_id, draft_id)?;
-    }
-    let detail: String = format!("{name} {}", Value::Object(prepared))
-        .chars()
-        .take(200)
-        .collect();
-    archive.append_hook_action(grant.run_id, &detail)?;
-    Ok(value)
-}
-
-fn run(
-    root: &Path,
-    source: &str,
-    access: &AccessContext,
-    tool: &Tool,
-    args: &Map<String, Value>,
-) -> Result<RunOutcome> {
-    if let Some(key) = args
-        .keys()
-        .find(|key| !tool.params.iter().any(|param| param.name == key.as_str()))
-    {
-        bail!("`{}` takes no `{key}`", tool.name);
-    }
-    let summary = || {
-        let shown = Value::Object(args.clone()).to_string();
-        let shown: String = shown.chars().take(200).collect();
-        format!("{} {shown}", tool.name)
-    };
-    let args = Args(args);
-    match tool.effect {
-        Effect::Read => read::call(root, access, tool.name, &args).map(|value| RunOutcome {
-            value,
-            summary: summary(),
-            account: String::new(),
-            undo: None,
-        }),
-        Effect::Show | Effect::Act => requests::call(root, source, access, tool.name, &args).map(
-            |(value, summary, account)| RunOutcome {
-                value,
-                summary,
-                account,
-                undo: None,
-            },
-        ),
-        Effect::Write => {
-            write::call(root, source, access, tool.name, &args).map(|outcome| RunOutcome {
-                value: outcome.value,
-                summary: outcome.summary,
-                account: outcome.account,
-                undo: outcome.undo,
-            })
-        },
-    }
-}

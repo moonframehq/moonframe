@@ -291,3 +291,15 @@ fn concurrent_open_initializes_wal_without_database_busy() -> Result {
         Ok(())
     })
 }
+
+#[test]
+fn html_only_mail_escapes_control_characters_in_link_footnotes() {
+    let mut message = moonmail_core::ParsedMessage {
+        html_body: Some(r#"<a href="https://example.org/a&#27;b">Read more</a>"#.into()),
+        ..Default::default()
+    };
+    let text = moonmail_store::display_text(&mut message);
+    assert!(text.contains("Read more"));
+    assert!(text.contains("https://example.org/a%1Bb"));
+    assert!(!text.contains('\u{1b}'));
+}

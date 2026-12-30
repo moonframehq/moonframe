@@ -129,7 +129,12 @@ impl Browsers {
 fn changes_page(act: &PageAct) -> bool {
     matches!(
         act,
-        PageAct::Click(_) | PageAct::Fill { .. } | PageAct::Press { .. } | PageAct::Scroll { .. }
+        PageAct::Go(_)
+            | PageAct::Back
+            | PageAct::Click(_)
+            | PageAct::Fill { .. }
+            | PageAct::Press { .. }
+            | PageAct::Scroll { .. }
     )
 }
 
@@ -171,7 +176,7 @@ mod working {
         super::{Answer, Heard, Told},
         crate::browser::Page,
         futures::channel::oneshot,
-        moonframe_core::{Data, PageAct, PageKey},
+        moonframe_core::{BrowserCommand, Data, PageAct, PageKey},
         moonkit_page::{
             Action, Call, Error, Key, Outcome, Page as _, PageExt as _, Reader, Rect, scroll_by,
         },
@@ -183,7 +188,16 @@ mod working {
                        that shares the person's sign-ins";
             return Box::pin(std::future::ready(Err(why.to_owned())));
         }
+        let done = || -> Answer { Box::pin(std::future::ready(Ok(Told::Heard(Heard::new())))) };
         match act {
+            PageAct::Go(url) => {
+                page.visit(&url);
+                done()
+            },
+            PageAct::Back => {
+                page.command(BrowserCommand::Back);
+                done()
+            },
             PageAct::Read => told(page, reader.read(), |read| {
                 Ok(Heard::from([
                     (
@@ -213,7 +227,7 @@ mod working {
                 Box::pin(async move { heard(told.await).map(Told::Picture) })
             },
             // Done before it gets here.
-            PageAct::Pause(_) => Box::pin(std::future::ready(Ok(Told::Heard(Heard::new())))),
+            PageAct::Pause(_) => done(),
         }
     }
 
@@ -315,6 +329,14 @@ mod tests {
                 .unwrap()
                 .contains("read the page")
         );
+        for act in [PageAct::Go("https://a.test/".into()), PageAct::Back] {
+            assert!(
+                now(browsers.work("docs", "a", act))
+                    .err()
+                    .unwrap()
+                    .contains("read the page")
+            );
+        }
         fresh.finish(&PageAct::Read, Ok(Heard::new())).unwrap();
         assert!(!fresh.needs_read.get());
     }

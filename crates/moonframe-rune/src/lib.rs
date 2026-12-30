@@ -15,6 +15,7 @@
 #[path = "../../moonframe/src/agent_files.rs"]
 #[allow(dead_code, reason = "shared with `moonframe`, which uses more of it")]
 mod agent_files;
+mod briefs;
 #[cfg_attr(not(any(target_os = "macos", windows)), path = "browser_left_out.rs")]
 mod browser;
 #[cfg(all(test, unix))]
@@ -423,6 +424,10 @@ impl Ui {
             Request::Window(WindowRequest::Close(name)) => {
                 self.close_mod_window(&name);
                 true
+            },
+            Request::Brief(brief) => {
+                briefs::apply(&mut self.workspace_mut(), from, brief);
+                false
             },
             other => {
                 tracing::debug!("not on the Rune backend yet: {other:?} from {from}");

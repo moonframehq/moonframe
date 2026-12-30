@@ -1,0 +1,6 @@
+[plugin]
+access      = "Asks macOS for this computer's location once when you or an agent requests it; never saved or tracked"
+description = "Share your Mac's current location with agents and trip maps when asked"
+miniature   = '{"mark":[{"icon":{"name":"locate-fixed","ink":"accent"}}]}'
+permissions = ["chats.brief"]
+title       = "Location"

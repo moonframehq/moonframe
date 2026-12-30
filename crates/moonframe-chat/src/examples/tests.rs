@@ -126,8 +126,20 @@ fn every_example_simple_ships_is_whole() {
             assert!(about.next[key].is_string(), "{id}: {key}");
         }
         if let Some(own) = &about.own {
-            let own = folder.join("../../mods").join(own).join("main.luau");
-            assert!(own.is_file(), "{id}");
+            let in_app = folder.join("../../mods").join(own).join("main.luau");
+            let in_plugin = fs::read_dir(folder.join("../../../../examples/plugins"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| {
+                    entry
+                        .path()
+                        .join("mods")
+                        .join(own)
+                        .join("main.luau")
+                        .is_file()
+                });
+            assert!(in_app.is_file() || in_plugin, "{id}");
             assert!(!folder.join("window").exists(), "{id}");
             continue;
         }

@@ -1,0 +1,6 @@
+[plugin]
+access      = "Reads coding-agent chats kept on this computer (Claude Code, Codex, Copilot, Gemini, OpenCode, Pi) where they live; copies nothing unless you carry one on"
+description = "Search, filter and continue every chat you had with an agent across Simple and other apps"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"messages-square","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.7,"ink":"muted-foreground/40"}}],[{"bar":{"width":0.45,"ink":"muted-foreground/40"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Past Chats"

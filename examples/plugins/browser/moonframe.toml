@@ -1,0 +1,5 @@
+[plugin]
+description = "A web page beside the chat that you and its agent both use"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"globe","ink":"accent"}},{"bar":{"width":0.6,"ink":"muted-foreground/40"}}]]},{"lines":[[{"bar":{"width":1.0,"ink":"muted-foreground/30"}}]]},{"lines":[[{"bar":{"width":0.7,"ink":"muted-foreground/30"}}]]}]}'
+permissions = ["chats.tools", "pages.control"]
+title       = "Browser"

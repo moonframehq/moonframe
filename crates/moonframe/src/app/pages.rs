@@ -47,17 +47,29 @@ impl MoonframeApp {
                     let owner = access.owner.clone();
                     cx.background_spawn(async move {
                         page_pictures::capture(&paths::images(), &owner, &png)
+                            .map(|(shot, expired)| {
+                                let path = shot.path.to_string_lossy().into_owned();
+                                let mut fields =
+                                    BTreeMap::from([("picture".to_owned(), path.into())]);
+                                if !expired.is_empty() {
+                                    let paths = expired
+                                        .into_iter()
+                                        .map(|p| p.to_string_lossy().into_owned().into())
+                                        .collect();
+                                    fields.insert("expired".to_owned(), Data::List(paths));
+                                }
+                                (shot, fields)
+                            })
+                            .map_err(|error| format!("the picture was not kept: {error}"))
                     })
                     .await
-                    .map(|shot| {
-                        let path = shot.path.to_string_lossy().into_owned();
+                    .map(|(_shot, fields)| {
                         #[cfg(any(feature = "acp", feature = "chat"))]
                         {
-                            capture = Some(shot);
+                            capture = Some(_shot);
                         }
-                        BTreeMap::from([("picture".to_owned(), path.into())])
+                        fields
                     })
-                    .map_err(|error| format!("the picture was not kept: {error}"))
                 },
                 Ok(Told::Picture(_)) => Err("picture cancelled".into()),
                 Err(problem) => Err(problem),

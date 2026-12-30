@@ -1,0 +1,6 @@
+[plugin]
+access      = "Reads your Mac's calendars (read-only) once you allow it"
+description = "Your Mac's calendars, read-only, for chat windows and the calendar_events tool"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"calendar","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.6,"ink":"muted-foreground/40"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Calendars"

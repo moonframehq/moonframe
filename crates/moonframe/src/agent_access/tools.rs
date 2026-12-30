@@ -303,6 +303,21 @@ pub(crate) fn briefs() -> Option<String> {
     }
 }
 
+/// What window-building chats alone are told by plugins (`window = true`).
+pub(crate) fn window_briefs() -> Option<String> {
+    let windows = WINDOWS.get().map(|windows| locked(windows).clone())?;
+    let told = windows.on(Which::Front, WAIT, |app, _, _| {
+        Ok(app.workspace.window_briefs())
+    });
+    match told {
+        Ok((told, _)) => told_by(&told),
+        Err(error) => {
+            tracing::warn!("a window chat is told nothing by plugins: {error}");
+            None
+        },
+    }
+}
+
 fn told_by(briefs: &[(String, String)]) -> Option<String> {
     let told: Vec<String> = briefs
         .iter()
@@ -388,7 +403,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let images = dir.path();
         let bytes = b"\x89PNG\r\n\x1a\n";
-        let shot = page_pictures::capture(images, "docs", bytes).unwrap();
+        let (shot, _) = page_pictures::capture(images, "docs", bytes).unwrap();
         let answer = ToolAnswer {
             call: "look".into(),
             told: Ok("Here".into()),
