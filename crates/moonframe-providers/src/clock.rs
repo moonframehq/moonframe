@@ -5,7 +5,8 @@
 //! date, and the days from 1970-01-01 to it, to count days with. It changes
 //! at midnight only, so a view reading it draws once a day.
 //!
-//! Messages, each about the asking mod's own timers:
+//! Messages:
+//! - `{ stamp = <integer> }` answers once with `{ stamp, at }` in Unix seconds.
 //! - `{ start = "<id>", seconds = 1500 }` starts one, in place of the one of
 //!   that name. `{ start = "<id>", ends = <unix seconds> }` starts one that
 //!   ends at a time told before: a mod picks its timer up again after a
@@ -130,6 +131,11 @@ impl Native for Clock {
     fn tick(&mut self, _host: &Handle) {}
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        if let Some(stamp) = message.get("stamp").and_then(Data::as_i64) {
+            let reply = Data::map([("stamp", stamp.into()), ("at", Data::Number(now()))]);
+            host.send_to_origin(host.origin(), from, reply);
+            return;
+        }
         let message = to_json(&message);
         let origin = host.origin();
         let mut state = self.shared.lock();

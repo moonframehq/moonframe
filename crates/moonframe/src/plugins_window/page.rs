@@ -4,22 +4,27 @@
 
 use {super::*, crate::app::window_state, moonframe_core::Titlebar, std::rc::Rc};
 
+/// The app's own mod drawn above the plugin list, if the app ships one.
+pub(crate) const EXTRA: &str = "settings-plugins";
+
 /// Which plugin's settings show.
 #[derive(Default)]
 pub(super) struct Page {
     /// The plugin, by its id.
-    plugin: Option<String>,
+    pub(super) plugin: Option<String>,
     /// A mod whose page was asked for before the installed ones were read.
     asked: Option<String>,
-    /// The mod that was told it shows.
-    showing: Option<String>,
+    /// The mod that was told it shows (a plugin's settings, or [`EXTRA`]).
+    pub(super) showing: Option<String>,
     /// The zoom it was told of: at another the window's size reads otherwise.
     zoomed: f32,
     /// The window a mod's view was last drawn in, until it is not.
     drawn: Option<WindowId>,
     /// Whether the header's menu is open, which drops over the page.
     menu: bool,
-    /// Hears the app draw, only while a page shows.
+    /// True while another Settings page shows instead of Plugins.
+    hidden: bool,
+    /// Hears the app draw, only while a page of its mods shows.
     heard: Option<Subscription>,
 }
 
@@ -90,6 +95,7 @@ impl PluginsWindow {
     /// Shows the settings the mod `name` draws, once the plugins are read.
     #[cfg(feature = "connections")]
     pub(crate) fn ask_page(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.page.hidden = false;
         self.close_page(cx);
         self.page.asked = Some(name.to_owned());
         self.find_page(cx);
@@ -114,27 +120,74 @@ impl PluginsWindow {
         }
     }
 
+    /// Whether the app itself ships a [`EXTRA`] mod to draw above the list.
+    fn has_extra(&self, cx: &App) -> bool {
+        let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade) else {
+            return false;
+        };
+        app.read(cx).has_settings_page(EXTRA)
+    }
+
+    /// Keeps `page.heard` subscribed to `app` only while a mod of `app`'s
+    /// actually shows here (never while hidden, filtered out by search, or
+    /// behind a host question). Does not notify.
+    pub(super) fn sync_heard(&mut self, cx: &mut Context<Self>) {
+        let extra_shown = self.has_extra(cx) && self.search.read(cx).value().trim().is_empty();
+        let needed = !self.page.hidden
+            && self.question.is_none()
+            && (self.page.plugin.is_some() || extra_shown);
+        if !needed {
+            self.page.heard = None;
+        } else if self.page.heard.is_none() {
+            self.page.heard = self
+                .app
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .map(|app| cx.observe(&app, |_, _, cx| cx.notify()));
+        }
+    }
+
     /// The app changes as a chat streams: draw for it only while a page of
     /// its mods shows.
-    fn hear_app(&mut self, cx: &mut Context<Self>) {
-        let app = self.app.as_ref().and_then(WeakEntity::upgrade);
-        self.page.heard = (app.filter(|_| self.page.plugin.is_some()))
-            .map(|app| cx.observe(&app, |_, _, cx| cx.notify()));
+    pub(super) fn hear_app(&mut self, cx: &mut Context<Self>) {
+        self.sync_heard(cx);
         cx.notify();
+    }
+
+    #[cfg(all(test, feature = "connections", not(feature = "sealed")))]
+    pub(crate) fn hears_app(&self) -> bool {
+        self.page.heard.is_some()
     }
 
     /// Back to the list.
     pub(crate) fn show_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page.hidden = false;
         self.close_page(cx);
         // What they keep may have grown since.
         self.measure(cx);
         self.focus_search(window, cx);
     }
 
-    pub(crate) fn close_page(&mut self, cx: &mut Context<Self>) {
+    /// Settings switched to another page: stop hearing the app and leave any
+    /// shown mod so nothing hidden redraws.
+    #[cfg(feature = "connections")]
+    pub(crate) fn hide(&mut self, cx: &mut Context<Self>) {
         self.leave_page(cx);
-        self.page = Page::default();
+        self.page = Page {
+            hidden: true,
+            ..Page::default()
+        };
         cx.notify();
+    }
+
+    pub(crate) fn close_page(&mut self, cx: &mut Context<Self>) {
+        let hidden = self.page.hidden;
+        self.leave_page(cx);
+        self.page = Page {
+            hidden,
+            ..Page::default()
+        };
+        self.hear_app(cx);
     }
 
     /// The menu beside a plugin's switch opened or closed.
@@ -154,12 +207,52 @@ impl PluginsWindow {
     }
 
     /// Has the app forget the view it drew here, and the keys it wants.
-    fn undraw(&mut self, cx: &mut App) {
+    pub(super) fn undraw(&mut self, cx: &mut App) {
         if let Some(id) = self.page.drawn.take()
             && let Some(app) = self.app.as_ref().and_then(WeakEntity::upgrade)
         {
             app.update(cx, |app, _| app.mod_left_window(id));
         }
+    }
+
+    /// Tells [`EXTRA`] that it shows above the plugin list.
+    fn enter_extra(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.page.hidden || self.page.plugin.is_some() || !self.has_extra(cx) {
+            return;
+        }
+        if self.page.showing.as_deref() == Some(EXTRA) {
+            return;
+        }
+        self.leave_page(cx);
+        self.page.showing = Some(EXTRA.to_owned());
+        self.sync_page(window, cx);
+    }
+
+    /// The app's own [`EXTRA`] mod above the plugin list, if the app ships one.
+    pub(super) fn extra(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Content> {
+        if self.page.hidden || self.page.plugin.is_some() || !self.has_extra(cx) {
+            return None;
+        }
+        if self.page.showing.as_deref() != Some(EXTRA) {
+            cx.defer_in(window, |this, window, cx| this.enter_extra(window, cx));
+        } else if self.page.zoomed != crate::zoom::scale() {
+            cx.defer_in(window, |this, window, cx| this.sync_page(window, cx));
+        }
+        // Nothing of a mod's shows, or hears a key, beside a host question.
+        if self.question.is_some() {
+            self.undraw(cx);
+            return None;
+        }
+        let app = self.app.as_ref()?.upgrade()?;
+        let (content, animating, pages) =
+            app.update(cx, |app, cx| app.mod_window_content(EXTRA, window, cx));
+        if animating {
+            window.request_animation_frame();
+        }
+        let id = window.window_handle().window_id();
+        self.page.drawn = Some(id);
+        crate::render::flatten(id, false);
+        Some((content, pages))
     }
 
     /// Tells the mod shown that it is, as a mod's own window does.

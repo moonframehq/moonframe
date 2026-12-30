@@ -44,6 +44,8 @@ mod updates;
 mod view;
 // keep-sorted end
 
+pub(crate) use page::EXTRA;
+
 /// The reviewed list, as far as it has arrived.
 enum Listed {
     Loading,
@@ -204,9 +206,15 @@ impl PluginsWindow {
         let barred = app.as_ref().is_some_and(|app| app.read(cx).bars_windows());
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
         search.update(cx, |search, cx| search.focus(window, cx));
-        let changes = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+        let changes = cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                cx.notify();
+                if this.page.plugin.is_none()
+                    && !search.read(cx).value().trim().is_empty()
+                    && this.page.showing.as_deref() == Some(EXTRA)
+                {
+                    this.leave_page(cx);
+                }
+                this.hear_app(cx);
             }
         });
         let address =
@@ -283,6 +291,7 @@ impl PluginsWindow {
         this.read_repositories(cx);
         this.load(cx);
         this.read_installed(cx);
+        this.hear_app(cx);
         this
     }
 

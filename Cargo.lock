@@ -10235,12 +10235,20 @@ dependencies = [
 name = "moonframe-share"
 version = "1.11.0"
 dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.3",
  "moonframe-chat-view",
+ "moonframe-providers",
+ "moonframe-sync",
+ "p256",
  "quinn",
  "secrecy",
+ "serde",
+ "serde_json",
  "sheprd-chat-protocol",
  "sheprd-relay",
  "sheprd-share",
+ "sheprd-tunnel",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -10318,6 +10326,7 @@ dependencies = [
 name = "moonframe-sync"
 version = "1.11.0"
 dependencies = [
+ "futures",
  "loro",
  "moonframe-core",
  "moonframe-packages",

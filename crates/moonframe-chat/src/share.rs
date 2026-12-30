@@ -2,6 +2,7 @@
 //! host to copy the invitation, so no Luau state ever contains the URL.
 
 mod name;
+pub(crate) mod note;
 
 use {
     crate::{Chat, Chats, Phase, State, link, lock, send_to},

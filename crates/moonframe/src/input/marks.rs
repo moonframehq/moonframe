@@ -89,6 +89,17 @@ where
     let mut found = Vec::new();
     for range in ranges {
         let (start, end) = (range.start.max(shown.start), range.end.min(shown.end));
+        // Empty ranges are remote carets. A keystroke may have changed
+        // the field since the offsets were computed.
+        if range.is_empty()
+            && start == end
+            && (place.boundary)(start)
+            && let Some(pos) = at(start)
+            && pos.bottom() > view.top()
+            && pos.top() < view.bottom()
+        {
+            push(&mut found, pos, pos.origin.x + px(2.));
+        }
         if start >= end {
             continue;
         }
@@ -246,6 +257,15 @@ mod tests {
     #[test]
     fn a_mark_on_one_row_is_one_box() {
         assert_eq!(boxed(&[1..3], "acme", 4), [r(10., 0., 20.)]);
+    }
+
+    #[test]
+    fn remote_carets_use_byte_boundaries_including_the_end_of_the_field() {
+        assert_eq!(boxed(&[0..0, 1..1, 2..2, 9..9], "é", 4), [
+            r(0., 0., 2.),
+            r(20., 0., 2.)
+        ]);
+        assert_eq!(boxed(&[0..0], "", 4), [r(0., 0., 2.)]);
     }
 
     #[test]

@@ -7,8 +7,8 @@ use {
     crate::{Platform, SHELL, WindowState},
 };
 
-const PAGE: &str = "settings-general";
-const SETTING: &str = "settings-general/skill-setting#skill";
+const PAGE: &str = "settings-plugins";
+const SETTING: &str = "settings-plugins/skill-setting#skill";
 const TALK: &str = "shell/agent-chat#talk-1";
 
 fn skill(claude: &str, agents: &str, offer: bool) -> Data {
@@ -244,6 +244,32 @@ fn an_update_of_an_edited_copy_is_the_users_to_take() {
     }
 }
 
+#[test]
+fn wasm_guide_keeps_cargo_builds_outside_plain_plugin_folders() {
+    let guide = include_str!(
+        "../../../../apps/simple/providers/agent_skill/simple-plugins/reference/wasm.md"
+    );
+    let mut builds = 0;
+    for script in guide
+        .split("```sh\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+    {
+        let mut external = false;
+        for line in script.lines() {
+            if line == "out=$(mktemp -d)" {
+                external = true;
+            }
+            if line.starts_with("cargo build ") || line.starts_with("cargo test ") {
+                assert!(external && line.contains("--target-dir \"$out\""), "{line}");
+                builds += 1;
+            }
+        }
+    }
+    assert!(builds > 0);
+    assert!(guide.contains("cp \"$out/wasm32-wasip2/release/next_train.wasm\" provider.wasm"));
+}
+
 /// Every Luau example of the skill is a mod that loads and draws.
 #[test]
 fn what_the_skill_teaches_works() {
@@ -316,4 +342,145 @@ fn its_own_agent_is_told_where_the_skill_and_the_command_are() {
     assert!(told.contains("# Checking") && !told.contains("{plugins}"));
     // Where no such command is known, a plugin could not be linked.
     assert!(!brief(None).contains("# Plugins"));
+}
+
+#[test]
+fn the_skill_documents_cloning_moonframe_and_both_tracks() {
+    let skill =
+        include_str!("../../../../apps/simple/providers/agent_skill/simple-plugins/SKILL.md");
+    let publish = include_str!(
+        "../../../../apps/simple/providers/agent_skill/simple-plugins/reference/publish.md"
+    );
+    let dev = include_str!(
+        "../../../../apps/simple/providers/agent_skill/simple-plugins/reference/simple-dev.md"
+    );
+    for folder in ["~/code/moonframe", "~/dev", "~/src", "~/Projects", "~/work"] {
+        assert!(skill.contains(folder), "SKILL.md missing {folder}");
+        assert!(dev.contains(folder), "simple-dev.md missing {folder}");
+    }
+    assert!(skill.contains("reference/publish.md"));
+    assert!(skill.contains("reference/simple-dev.md"));
+    assert!(publish.contains("~/code/moonframe"));
+    assert!(publish.contains("website/site/plugins.json"));
+    assert!(publish.contains("simple-dev.md"));
+    for snippet in [
+        "https://github.com/moonframehq/moonframe",
+        "just app simple",
+        "just types",
+        "just check-file-size",
+        "just check-sorted",
+        "just ci",
+        "just screenshot",
+        "just component-shot",
+    ] {
+        assert!(dev.contains(snippet), "simple-dev.md missing {snippet}");
+    }
+}
+
+fn tree_brief(folder: &str, with_skill: bool) -> String {
+    let (_dir, mut ws) = simple(&[]);
+    if with_skill {
+        publish(&mut ws, skill("missing", "missing", false));
+        let layer = Data::map([("role", "app".into()), ("path", "/app".into())]);
+        let target = Data::map([
+            ("check", "simple --check /app".into()),
+            ("command", "\"/Apps/Simple\" --profile simple".into()),
+            ("layers", Data::List(vec![layer])),
+        ]);
+        ws.set_host("acp", Data::map([("target", target)]));
+    }
+    let tree = |path: &str, branch: &str, primary: bool| {
+        Data::map([
+            ("path", path.into()),
+            ("branch", branch.into()),
+            ("primary", primary.into()),
+        ])
+    };
+    let project = |path: &str, branch: &str, trees: Vec<Data>| {
+        Data::map([
+            ("path", path.into()),
+            ("branch", branch.into()),
+            ("worktrees", Data::List(trees)),
+        ])
+    };
+    let moonframe_trees = vec![
+        tree("/code/moonframe", "main", true),
+        tree("/code/moonframe/trees/fix", "fix", false),
+    ];
+    let projects = Data::map([
+        ("available", true.into()),
+        (
+            "projects",
+            Data::List(vec![
+                project("/code/moonframe/trees/fix", "fix", moonframe_trees.clone()),
+                project("/code/moonframe", "main", moonframe_trees),
+                project("/code/other", "main", vec![tree(
+                    "/code/other",
+                    "main",
+                    true,
+                )]),
+            ]),
+        ),
+    ]);
+    ws.set_host("projects", projects);
+    let service = Data::map([
+        ("available", true.into()),
+        ("default", "claude".into()),
+        ("agents", Data::List(vec!["claude".into()])),
+        ("cwd", "/mods".into()),
+        ("chats", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", service);
+    let ask = Data::map([
+        ("n", Data::Integer(1)),
+        ("new", true.into()),
+        ("folder", folder.into()),
+    ]);
+    ws.send(SHELL, "topic:simple/open", ask);
+    fine(&ws);
+    ws.take_outbox();
+    let send = Data::map([("msg", "send".into()), ("value", "Help".into())]);
+    ws.send(TALK, TALK, send);
+    fine(&ws);
+    let start = ws.take_outbox().into_iter().find_map(|(to, _, msg)| {
+        (to == "chat" && msg.get("start").is_some()).then(|| msg.get("context").cloned())
+    });
+    let Some(Some(Data::String(brief))) = start else {
+        panic!("no brief for {folder}: {start:?}")
+    };
+    brief.to_string()
+}
+
+#[test]
+fn a_worktree_chat_is_told_where_the_skill_and_dev_guide_are() {
+    let mf = tree_brief("/code/moonframe/trees/fix", true);
+    assert!(
+        mf.contains("/app/providers/agent_skill/simple-plugins/SKILL.md"),
+        "{mf}"
+    );
+    assert!(
+        mf.contains("/app/providers/agent_skill/simple-plugins/reference/simple-dev.md"),
+        "{mf}"
+    );
+    assert!(
+        mf.contains("run `\"/Apps/Simple\" --profile simple`."),
+        "{mf}"
+    );
+
+    let other = tree_brief("/code/other", true);
+    assert!(
+        other.contains("/app/providers/agent_skill/simple-plugins/SKILL.md"),
+        "{other}"
+    );
+    assert!(!other.contains("simple-dev.md"), "{other}");
+
+    // Even without `agent_skill` published, a moonframe worktree points at its own skill.
+    let fallback = tree_brief("/code/moonframe/trees/fix", false);
+    assert!(
+        fallback.contains(
+            "/code/moonframe/trees/fix/apps/simple/providers/agent_skill/simple-plugins/SKILL.md"
+        ),
+        "{fallback}"
+    );
+    assert!(fallback.contains("reference/simple-dev.md"), "{fallback}");
 }

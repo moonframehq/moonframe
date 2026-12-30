@@ -101,6 +101,98 @@ impl Workspace {
         ]))
     }
 
+    /// Only built-in tools get the chat behind the host's signed caller.
+    /// Never use an identity supplied inside the tool arguments.
+    pub fn link_agent_call(&self, name: &str, msg: &mut Data) {
+        if name == SHELL
+            || !self
+                .gives(name)
+                .and_then(Slot::source)
+                .is_some_and(|source| self.roots.is_the_apps(source))
+        {
+            return;
+        }
+        let Data::Map(fields) = msg else {
+            return;
+        };
+        let Some(by) = fields.get("by").and_then(Data::as_str) else {
+            return;
+        };
+        let Some(service) = self.host_value("chat") else {
+            return;
+        };
+        let host = fields.get("host").and_then(Data::as_str);
+        let Some((chat, number)) = Self::calling_chat(service, by, host) else {
+            return;
+        };
+        let Some(id) = chat.get("id").and_then(Data::as_str) else {
+            return;
+        };
+        let origin = Data::map([("chat", id.into()), ("window", i64::from(number).into())]);
+        fields.insert("origin".to_owned(), origin);
+        if let Some(agent) = Self::agent_name(service, chat) {
+            fields.insert("agent".to_owned(), agent.into());
+        }
+    }
+
+    fn calling_chat<'a>(
+        service: &'a Data,
+        by: &str,
+        host: Option<&str>,
+    ) -> Option<(&'a Data, u32)> {
+        let Data::List(chats) = service.get("chats")? else {
+            return None;
+        };
+        let mut owned = chats.iter().filter(|chat| {
+            chat.get("owner").and_then(Data::as_str) == Some(SHELL)
+                && chat
+                    .get("host")
+                    .and_then(|h| h.get("name"))
+                    .and_then(Data::as_str)
+                    == host
+        });
+        if let Some(id) = by.strip_prefix("chat:").filter(|id| !id.is_empty()) {
+            let chat = owned.find(|chat| chat.get("id").and_then(Data::as_str) == Some(id))?;
+            return Some((chat, 0));
+        }
+        let number = by.strip_prefix("window-")?.parse().ok()?;
+        let local = service
+            .get("cwd")
+            .and_then(Data::as_str)
+            .map(|base| Path::new(base).join(by));
+        let mut matching = owned.filter(|chat| {
+            let Some(cwd) = chat.get("cwd").and_then(Data::as_str) else {
+                return false;
+            };
+            let path = Path::new(cwd);
+            if host.is_some() {
+                return path.file_name().and_then(|name| name.to_str()) == Some(by);
+            }
+            local.as_deref() == Some(path)
+        });
+        let chat = matching.next()?;
+        // Two remote computers can share a display name.
+        matching.next().is_none().then_some((chat, number))
+    }
+
+    fn agent_name<'a>(service: &'a Data, chat: &'a Data) -> Option<&'a str> {
+        // A handoff changes the current agent, not the original launch id.
+        if let Some(Data::List(agents)) = chat.get("view").and_then(|view| view.get("agents"))
+            && let Some(current) = agents
+                .iter()
+                .find(|a| a.get("current").and_then(Data::as_bool) == Some(true))
+        {
+            return current.get("name")?.as_str();
+        }
+        let id = chat.get("agent")?.as_str()?;
+        service
+            .get("controls")
+            .and_then(|controls| controls.get(id))
+            .and_then(|agent| agent.get("name"))
+            .and_then(Data::as_str)
+            .or(Some(id))
+    }
+
     /// Keeps what the mod `name` tells new chats from now on, if it may
     /// (`app:brief`); none forgets it. A plugin's mods share one's length.
     pub fn brief(&mut self, name: &str, brief: Option<Brief>) -> Result<(), String> {
