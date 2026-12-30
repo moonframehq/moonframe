@@ -13,9 +13,15 @@ workspace = true
 
 [features]
 # The `shared` native provider: `app.shared`, changed by `provider:shared`.
-provider = ["dep:moonframe-core", "dep:moonframe-packages", "dep:moonframe-providers"]
+provider = [
+  "dep:futures",
+  "dep:moonframe-core",
+  "dep:moonframe-packages",
+  "dep:moonframe-providers",
+]
 
 [dependencies]
+futures             = { optional = true, workspace = true }
 loro.workspace      = true
 moonframe-core      = { optional = true, workspace = true }
 moonframe-packages  = { optional = true, workspace = true }

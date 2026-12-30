@@ -6,6 +6,7 @@ use {
         DocId, Document, Limits,
         syncer::{Command, Syncer},
     },
+    futures::task::AtomicWaker,
     std::{
         collections::BTreeMap,
         sync::{
@@ -29,16 +30,32 @@ const CLOSED: &str = "this editing session has ended";
 /// including work already waiting on the sync thread.
 pub struct Grant(Arc<Lease>);
 
+impl Grant {
+    /// Give this grant a deadline once. The sync thread checks the same
+    /// deadline before merging, even when the transport task is delayed.
+    pub fn expire_at(&self, deadline: std::time::Instant) {
+        let _ = self.0.deadline.set(deadline);
+    }
+}
+
 struct Lease {
+    deadline: OnceLock<std::time::Instant>,
     active: AtomicBool,
     tx: SyncSender<Frame>,
+    wake: AtomicWaker,
 }
 
 impl Lease {
     fn close(&self) {
         self.active.store(false, Ordering::Release);
         // Wake an idle editor. A full queue already wakes it.
-        let _ = self.tx.try_send(Frame::Closed);
+        self.send(Frame::Closed);
+    }
+
+    fn send(&self, frame: Frame) -> bool {
+        let sent = self.tx.try_send(frame).is_ok();
+        self.wake.wake();
+        sent
     }
 }
 
@@ -71,8 +88,13 @@ impl Drop for Subscriber {
 }
 
 fn active(weak: &Weak<Lease>) -> Option<Arc<Lease>> {
-    weak.upgrade()
-        .filter(|lease| lease.active.load(Ordering::Acquire))
+    weak.upgrade().filter(|lease| {
+        lease.active.load(Ordering::Acquire)
+            && lease
+                .deadline
+                .get()
+                .is_none_or(|until| std::time::Instant::now() < *until)
+    })
 }
 
 pub(crate) struct Port {
@@ -102,7 +124,9 @@ impl Invitations {
         let commands = self.0.get().ok_or("not started")?;
         let (tx, incoming) = mpsc::sync_channel(QUEUE);
         let grant = Grant(Arc::new(Lease {
+            deadline: OnceLock::new(),
             active: AtomicBool::new(true),
+            wake: AtomicWaker::new(),
             tx,
         }));
         let lease = Arc::downgrade(&grant.0);
@@ -133,6 +157,24 @@ impl Port {
         active(&self.lease)
             .map(drop)
             .ok_or_else(|| CLOSED.to_owned())
+    }
+
+    // Register before reading so a frame or revocation cannot be lost
+    // between an empty receive and parking the relay task.
+    pub(crate) async fn next(&mut self) -> Result<Frame, String> {
+        use std::{sync::mpsc::TryRecvError, task::Poll};
+        std::future::poll_fn(move |cx| {
+            let Some(lease) = active(&self.lease) else {
+                return Poll::Ready(Err(CLOSED.to_owned()));
+            };
+            lease.wake.register(cx.waker());
+            match self.incoming.try_recv() {
+                Ok(frame) => Poll::Ready(Ok(frame)),
+                Err(TryRecvError::Disconnected) => Poll::Ready(Err(CLOSED.to_owned())),
+                Err(TryRecvError::Empty) => Poll::Pending,
+            }
+        })
+        .await
     }
 
     pub(crate) fn ready(&self) -> Result<(), String> {
@@ -197,9 +239,7 @@ impl Editors {
             return;
         };
         let size = snapshot.len();
-        if size <= Limits::default().update_bytes
-            && lease.tx.try_send(Frame::Snapshot(snapshot)).is_ok()
-        {
+        if size <= Limits::default().update_bytes && lease.send(Frame::Snapshot(snapshot)) {
             self.sizes.insert(sub.doc.clone(), size);
             self.subscribers.push(sub);
         }
@@ -225,7 +265,7 @@ impl Editors {
         if changed {
             self.broadcast(&submission.doc, &submission.bytes, Some(&submission));
         }
-        if lease.tx.try_send(Frame::Accepted).is_err() {
+        if !lease.send(Frame::Accepted) {
             lease.close();
         }
         changed
@@ -277,12 +317,9 @@ impl Editors {
             // Losing even one delta would strand later edits. Disconnect
             // slow readers instead of blocking the owner's sync thread.
             bytes.len() <= Limits::default().update_bytes
-                && lease
-                    .tx
-                    .try_send(Frame::Update(Arc::clone(
-                        update.get_or_insert_with(|| Arc::from(bytes)),
-                    )))
-                    .is_ok()
+                && lease.send(Frame::Update(Arc::clone(
+                    update.get_or_insert_with(|| Arc::from(bytes)),
+                )))
         });
     }
 }

@@ -1,6 +1,9 @@
-//! Read-only links to a running Simple chat. A link owns its relay task.
-//! Dropping it stops setup or serving without waiting on the UI thread.
+//! Live links to a running Simple chat. Transcript links are read-only.
+//! The optional editing module serves separate document invitations.
+//! Dropping a link stops setup or serving without waiting on the UI thread.
 
+#[cfg(feature = "editing")]
+pub mod editing;
 mod text;
 
 use {

@@ -69,6 +69,16 @@ impl Editor {
             Err(RecvTimeoutError::Timeout) => return Ok(None),
             Err(RecvTimeoutError::Disconnected) => return Err("owner disconnected".to_owned()),
         };
+        self.accept(frame).map(Some)
+    }
+
+    /// Wait without blocking the relay runtime. Safe to cancel while idle.
+    pub async fn next_change(&mut self) -> Result<Change, String> {
+        let frame = self.port.next().await?;
+        self.accept(frame)
+    }
+
+    fn accept(&mut self, frame: Frame) -> Result<Change, String> {
         self.port.check()?;
         let change = match frame {
             Frame::Snapshot(bytes) => {
@@ -88,7 +98,7 @@ impl Editor {
             },
             Frame::Closed => return Err("editing ended".to_owned()),
         };
-        Ok(Some(change))
+        Ok(change)
     }
 
     fn merge(&self, document: &Document, bytes: &[u8]) -> Result<(), String> {
