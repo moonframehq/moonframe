@@ -252,11 +252,13 @@ pub(super) fn working(chat: &Chat) -> bool {
 /// Which chat a call of `chat`'s agent is from, for the plugin it calls.
 fn from(chat: &Chat) -> elsewhere::From {
     let place = super::Place::of(&chat.cwd);
+    let window = place
+        .as_ref()
+        .map(super::Place::window)
+        .filter(|window| window.starts_with("window-"))
+        .map_or_else(|| format!("chat:{}", chat.id), str::to_owned);
     elsewhere::From {
-        window: place.map_or_else(
-            || format!("chat:{}", chat.id),
-            |place| place.window().to_owned(),
-        ),
+        window,
         host: chat
             .host
             .as_ref()

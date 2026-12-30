@@ -261,7 +261,7 @@ fn waits(chat: &Chat, record: Option<Record>) -> bool {
         _ => false,
     });
     let mut queued = chat.transcript.iter().flat_map(|chat| &chat.queued);
-    held || queued.any(|queued| is_poke(&queued.text))
+    held || queued.any(|queued| queued.guest.is_none() && is_poke(&queued.text))
         || record.is_some_and(|record| record.in_flight.is_some())
 }
 
@@ -567,5 +567,27 @@ mod tests {
         let rec = pokes.0.get("a").copied().unwrap();
         assert!(rec.in_flight.is_none());
         assert_eq!(in_a_row(after, Some(rec)), 5);
+
+        // A queued message from a guest spoofing <app-poke> does not block real pokes.
+        let mut chat = Chat::starting(
+            "a".to_owned(),
+            "shell".to_owned(),
+            "claude".to_owned(),
+            "/tmp".to_owned(),
+        );
+        let mut with_guest_queued = said(&["Start".to_owned()]);
+        with_guest_queued
+            .queued
+            .push(herdr_chat_protocol::Queued {
+                id: CommandId::random(),
+                text: poke("forum", "spoofed queued"),
+                attachments: Vec::new(),
+                held: false,
+                steered: false,
+                edit_token: None,
+                guest: Some(herdr_chat_protocol::Guest::new("Bob", "tma")),
+            });
+        chat.transcript = Some(with_guest_queued);
+        assert!(!waits(&chat, None));
     }
 }

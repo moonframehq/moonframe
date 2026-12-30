@@ -606,3 +606,41 @@ fn a_program_that_ended_though_its_answer_was_lost_is_started_again() {
     ));
     assert_eq!(crate::tests::replies(&seen).len(), 1);
 }
+
+#[test]
+fn remote_caller_uses_window_or_chat_id_for_non_window_chats() {
+    let host = || Some(crate::remote::Host::new("box".to_owned(), "Studio".to_owned()));
+    let windowed = Chat {
+        host: host(),
+        ..Chat::starting(
+            "c1".to_owned(),
+            "shell".to_owned(),
+            "claude".to_owned(),
+            "/home/me/.local/state/moonframe/chats/0123456789abcdef0123456789abcdef/window-3"
+                .to_owned(),
+        )
+    };
+    assert_eq!(from(&windowed).window, "window-3");
+    assert_eq!(from(&windowed).host, "Studio");
+    let work = Chat {
+        host: host(),
+        ..Chat::starting(
+            "c2".to_owned(),
+            "shell".to_owned(),
+            "claude".to_owned(),
+            "/home/me/.local/state/moonframe/chats/0123456789abcdef0123456789abcdef/work-1"
+                .to_owned(),
+        )
+    };
+    assert_eq!(from(&work).window, "chat:c2");
+    let plain = Chat {
+        host: host(),
+        ..Chat::starting(
+            "c3".to_owned(),
+            "shell".to_owned(),
+            "claude".to_owned(),
+            "/srv/app".to_owned(),
+        )
+    };
+    assert_eq!(from(&plain).window, "chat:c3");
+}

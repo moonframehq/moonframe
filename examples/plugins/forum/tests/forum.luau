@@ -705,6 +705,10 @@ return {
 		local warn = called(app, "post", { kind = "doing", text = "Also cart.", files = "C:\\Users\\me\\code\\shop\\src\\cart.ts" }, "window-2", 1100)
 		test.has(warn, "Careful, others are at work in the same files")
 		test.lacks(called(app, "read", {}, "window-2", 1200), "its chat is gone")
+		-- Non-project Windows paths also overlap across directory and file.
+		called(app, "post", { kind = "doing", text = "Scratch dir.", files = "C:\\temp\\notes\\" }, "window-1", 1250)
+		local outside = called(app, "post", { kind = "doing", text = "Scratch file.", files = "C:\\temp\\notes\\todo.txt" }, "window-2", 1260)
+		test.has(outside, "Careful, others are at work in the same files")
 	end,
 
 	["wake_me waits are kept while another poke to the same chat is in-flight"] = function(test: PluginTest)

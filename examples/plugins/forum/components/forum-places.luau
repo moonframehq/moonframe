@@ -122,7 +122,8 @@ end
 -- same end is enough, as on two computers a checkout's folder may differ.
 -- `in_project`: both posts are in the same project, so `"."` is the whole of it.
 local function meet(a: string, b: string, loose: boolean, in_project: boolean): boolean
-	a, b = string.gsub(a, "/+$", ""), string.gsub(b, "/+$", "")
+	a = (string.gsub(slash(a), "/+$", ""))
+	b = (string.gsub(slash(b), "/+$", ""))
 	if a == "." or b == "." then
 		return in_project and ((a == "." and relative(b)) or (b == "." and relative(a)))
 	elseif a == b or starts(a, `{b}/`) or starts(b, `{a}/`) then
