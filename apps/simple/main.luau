@@ -11,6 +11,7 @@
 -- `simple/open` (show a chat or a new one) and publishes on `simple/chats`.
 -- With permission `app:suggest` puts words in the box; only the user sends.
 
+local apps_asks = use "apps-asks"
 local chat_lookup = use "chat-lookup"
 local forget_chats = use "forget-chats"
 local history_watch = use "history-watch"
@@ -50,6 +51,7 @@ local stages: any = plugin_stage { data = true }
 local palette: any = palette_asks { data = true }
 local layouts: any = layout_asks { data = true }
 local navigating: any = navigation_asks { data = true }
+local pages: any = apps_asks { data = true }
 local trees: any = tree_asks { data = true }
 local look: any = chat_lookup {}
 local all_chats, entry, kind_of, records, title_of = look.all_chats, look.entry, look.kind_of, look.records, look.title_of
@@ -87,7 +89,8 @@ type State = {
 	history: boolean,
 	-- How often ⌘F was pressed over an app.
 	finds: number?, reports: number?,
-	-- The place Earlier Chats opens on, when not the usual one.
+	-- The place Earlier Chats opens on, when not the usual one, or the Apps
+	-- page (components/apps-asks).
 	place: string?,
 	words: string?, -- what it opens on a search for
 	palette: boolean?, picks: { [string]: number }?, -- the command palette shows, and what was chosen in it
@@ -427,7 +430,15 @@ local function viewing(state: State, sends: { any })
 	table.insert(sends, { to = "provider:boards", msg = { progress = if not state.active then "hide" else { show = if seen and chat then `window-{chat.window}` else "" } } })
 end
 
-local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, sidebar = SIDEBAR, panel = PANEL }
+-- Closes Earlier Chats, or the Apps page, for what was behind.
+local function leave(state: State): { any }?
+	local back = close_history(state)
+	local chat = current(state)
+	-- Its agent was left asleep, if the app reopened on the list.
+	return if chat then { loading(state, chat.chat, true) } else back
+end
+
+local SHELL = { fresh = fresh, open = open, home = ROOM, chat = CHAT, sidebar = SIDEBAR, panel = PANEL, saved = open_saved, history = open_history, close = close_history, leave = leave }
 local loaded_mods: { string }? = nil
 local OVER_CHATS = { "alone", "export-debug", "hide-window", "open-copy", "send-copy", "show-tools", "show-window" }
 local function step(state: State, msg: any): (State?, { any }?)
@@ -443,19 +454,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, sends
 	elseif msg == "home" then
 		return state, go_home(state)
+	elseif pages.hears(state, msg) then
+		return state, pages.hear(state, msg, SHELL)
 	elseif msg == "history" then
-		if state.history then
-			local back = close_history(state)
-			local chat = current(state)
-			-- Its agent was left asleep, if the app reopened on the list.
-			return state, if chat then { loading(state, chat.chat, true) } else back
-		end
-		return state, open_history(state)
-	elseif msg == "examples" then
-		if state.history then
-			return state, { { to = "chat-history#list", msg = { go = "examples" } } }
-		end
-		return state, open_history(state, "examples")
+		return state, if state.history then leave(state) else open_history(state)
 	elseif msg == "find" then
 		if state.app then
 			-- An app is guarded, so it is told by a topic, one only the shell may use.
@@ -485,8 +487,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.alone = not state.alone
 	elseif msg == "show-chats" then
 		return state, if state.history then { { to = "chat-history#list", msg = msg } } else open_history(state)
-	elseif msg == "show-saved" then
-		return state, if state.history then { { to = "chat-history#list", msg = { go = "saved" } } } else open_history(state, "saved")
 	elseif msg == "hide-window" or msg == "show-window" then
 		state.alone, state.history = msg == "hide-window", false
 	elseif msg == "show-accounts" then
@@ -661,11 +661,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.panel, state.roomy = true, true
 		table.insert(sends, { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } })
 		return state, sends
-	elseif msg.recipe then
-		fresh(state)
-		local last = state.suggested
-		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.last + 1, text = msg.recipe, by = "App ideas" }
-		return state, close_history(state)
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
@@ -787,7 +782,7 @@ return mod<<State>> {
 			state.home = state.start ~= "new"
 		end
 		if restored then state.note = nil end
-		state.place, state.palette = nil, nil
+		state.place, state.palette = pages.kept(state), nil
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
 		state.usual = state.usual or {}
@@ -936,7 +931,7 @@ return mod<<State>> {
 		local taken = { width = side + (if panel then math.min(state.panel_width or PANEL, (app.window.width or CHAT.width) - side - 280) else 0), height = if status then STATUS else 0, wanted = around }
 		local progress = if chat and state.progress and state.progress.board and state.progress.window == `window-{chat.window}` then { data = state.progress, questions = state.questions, chat = chat.chat, window = chat.window, agents = live and live.view and live.view.subagents, folded = panel and state.progress_front } else nil
 		local layout: any = simple_layout { app = app, state = state, window = beside, alone = launcher or home or state.history or received ~= nil or copy ~= nil or opened ~= nil, taken = taken }
-		local body = simple_body { app = app, layout = layout, standalone = standalone, primary_tabs = primary_tabs, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, staged = staged, main = not chat or main_view, panes = panes, shown = beside, place = if staged then stages.place else place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
+		local body = simple_body { app = app, apps = apps, layout = layout, standalone = standalone, primary_tabs = primary_tabs, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, staged = staged, main = not chat or main_view, panes = panes, shown = beside, place = if staged then stages.place else place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local swap = navigation.brought ~= nil and not launcher and icon_button { icon = "compass", size = "small", tooltip = if navigation.brought then "Use my usual navigation" else "Use the navigation this chat brings", active = navigation.brought, msg = "usual-navigation" }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
@@ -955,7 +950,7 @@ return mod<<State>> {
 				places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
 				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
 				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, kept = (apps.all[`window-{chat.window}`] or {}).kept } else nil,
-				listed = state.history,
+				listed = state.history, apps = pages.shown(state),
 				versions = if chat and versions then { version = versions, busy = working == true, icon = shown and shown.icon } else nil,
 				topics = state.chats,
 				layout = layout, muted = if chat and not state.mute_popups and popups.muted(state, `window-{chat.window}`) then `window-{chat.window}` else nil,

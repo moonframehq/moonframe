@@ -138,6 +138,7 @@ mod simple_agent_desk;
 mod simple_agents;
 mod simple_app_go;
 mod simple_apps;
+mod simple_apps_page;
 mod simple_asks;
 mod simple_audio;
 mod simple_calendars;

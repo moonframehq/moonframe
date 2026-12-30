@@ -8,10 +8,13 @@ local app_chat = use "app-chat"
 local app_gone = use "app-gone"
 local app_go = use "app-go"
 local app_rail = use "app-rail"
+local apps_asks = use "apps-asks"
 local make_room = use "make-room"
 local plugin_note = use "plugin-note"
 local simple_links = use "simple-links"
 local status_line = use "status-line"
+
+local pages: any = apps_asks { data = true }
 
 type Props = {
 	framed: boolean,
@@ -137,7 +140,7 @@ return component {
 				grow = true,
 				gap = "none",
 				align = "stretch",
-				icons and app_rail { id = "rail", apps = props.apps, selected = open and open.id, seen = props.state.seen },
+				icons and app_rail { id = "rail", apps = props.apps, selected = if open then open.id else nil, page = open == nil and pages.shown(props.state), seen = props.state.seen },
 				mod and drawn(props),
 				ui.column {
 					class = if framed then "simple-card" else nil,

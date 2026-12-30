@@ -49,11 +49,12 @@ return component {
 		["width"] = "pixels",
 		["height"] = "pixels",
 		["icon"] = "stands for a window not pictured yet",
-		["state"] = "`on` for the one shown now",
+		["state"] = "`on` for the one shown now, `bare` without a border, inside a card that has one",
 	},
 	styles = {
 		[".ui-sketch"] = { background = "background", border = "all", border_color = "border", radius = 7, clip = true },
 		[".ui-sketch:on"] = { border_color = "accent" },
+		[".ui-sketch:bare"] = { border = "none", radius = 0 },
 	},
 	example = {
 		width = 176,

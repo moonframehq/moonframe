@@ -379,14 +379,14 @@ fn a_chat_opened_from_the_launcher_gets_room_for_its_window_again() {
         });
     };
     for (width, msg, asked) in [
-        (680, open("a", 1), 1180.0),
+        (680, open("a", 1), 1228.0),
         // Shown again in a window large enough, it leaves the size alone.
         (900, open("a", 1), 680.0),
-        (680, topic(1), 1180.0),
+        (680, topic(1), 1228.0),
         (900, topic(2), 680.0),
-        (680, shown.clone(), 1180.0),
+        (680, shown.clone(), 1228.0),
         (900, shown, 680.0),
-        (680, open("a", 1), 1180.0),
+        (680, open("a", 1), 1228.0),
     ] {
         ws.send(SHELL, SHELL, "new".into());
         size(&mut ws, width);

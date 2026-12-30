@@ -4,7 +4,7 @@
 local example_picture = use "example-picture"
 local icon_button = use "icon-button"
 
-type Props = { examples: { any } }
+type Props = { examples: { any }, back: boolean? }
 
 local function card(example: any): any
 	return ui.column {
@@ -31,8 +31,9 @@ return component {
 	category = "Simple",
 	icon = "sparkles",
 	description = "The example chats an app ships, as cards with a picture of each window; those not opened yet have a dot.",
-	when = "Simple's Earlier Chats, on Examples.",
+	when = "Simple's Apps page, on Examples.",
 	props = {
+		["back"] = "a button back to the page it is a place of: it sends `back`",
 		["examples"] = "`app.chat.examples.list`. A click sends { example = id }, the buttons \"read-examples\" and { hide_examples = true }",
 	},
 	styles = {
@@ -74,13 +75,13 @@ return component {
 				shrink = false,
 				align = "center",
 				gap = "small",
+				props.back and icon_button { icon = "arrow-left", tooltip = "Back to Apps", msg = "back" },
 				ui.column {
 					grow = true,
 					gap = "none",
 					ui.text { "Examples", size = "large", weight = "semibold" },
 					ui.text { "Open one and try it. Nothing here uses your agent until you ask.", size = "small", tone = "muted", wrap = true },
 				},
-				ui.button { "App ideas", icon = "layout-template", small = true, msg = "recipes" },
 				unread and icon_button { icon = "check-check", size = "small", tooltip = "Mark all as read", msg = "read-examples" },
 				icon_button { icon = "eye-off", size = "small", tooltip = "Hide the examples", msg = { hide_examples = true } },
 			},

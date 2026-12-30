@@ -33,7 +33,7 @@ local RAIL = 48 -- how wide components/app-rail is
 local WIDTH, LEAST, MOST = 240, 48, 400
 
 local STYLES: { Style } = {
-	{ id = "icons", title = "Icons", about = "Icons, once you have apps." },
+	{ id = "icons", title = "Icons", about = "Your chats, the Apps page and each app you keep." },
 	{ id = "none", title = "None", about = "Nothing on the left." },
 }
 

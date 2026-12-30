@@ -136,7 +136,7 @@ fn each_default_plugin_can_be_switched_off_independently() {
         ws.send(SHELL, SHELL, "examples".into());
         let gallery = format!(
             "{:?}",
-            ws.slot("shell/chat-history#list").unwrap().view().unwrap()
+            ws.slot("shell/apps-page#apps").unwrap().view().unwrap()
         );
         assert_eq!(
             gallery.contains("Plan a weekend in Big Sur"),
@@ -414,7 +414,7 @@ fn simple_hides_missing_plugin_entries_and_examples() {
     ws.send(SHELL, SHELL, "examples".into());
     let history = format!(
         "{:?}",
-        ws.slot("shell/chat-history#list").unwrap().view().unwrap()
+        ws.slot("shell/apps-page#apps").unwrap().view().unwrap()
     );
     assert!(history.contains("Compare two job offers"), "{history}");
     assert!(!history.contains("Plan a weekend in Big Sur"), "{history}");
@@ -437,7 +437,7 @@ fn simple_hides_missing_plugin_entries_and_examples() {
     ws.send(SHELL, SHELL, "examples".into());
     let history = format!(
         "{:?}",
-        ws.slot("shell/chat-history#list").unwrap().view().unwrap()
+        ws.slot("shell/apps-page#apps").unwrap().view().unwrap()
     );
     assert!(history.contains("Compare two job offers"), "{history}");
     assert!(history.contains("Plan a weekend in Big Sur"), "{history}");

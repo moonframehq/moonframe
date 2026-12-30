@@ -43,20 +43,12 @@ local function id_of(item: any): string?
 end
 
 local function place_of(state: any, props: any): any
-	if state.place ~= nil then
-		return state.place
-	elseif props.start then
-		return props.start
-	end
-	-- With no chat yet, there are the examples to see.
-	local none = props.history and props.history.total == 0 and #(props.copies or {}) == 0
-	local examples = props.examples
-	return if none and examples and not examples.hidden then "examples" else "recent"
+	return if state.place ~= nil then state.place else props.start or "recent"
 end
 
 -- Whether the provider has the chats of a place.
 local function paged(place: any): boolean
-	return place ~= "examples" and place ~= "received" and place ~= "saved"
+	return place ~= "received"
 end
 
 local all = { place_of = place_of, paged = paged, MARK = MARK, pack = pack, unpack_row = unpack_row, id_of = id_of }

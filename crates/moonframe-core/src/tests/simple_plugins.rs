@@ -104,6 +104,8 @@ fn a_plugin_shows_in_the_place_it_names() {
         assert_eq!(shown(&ws), ["status"]);
     }
     let (_dir, mut ws) = simple(&["right"]);
+    // The chat, the panel and the activity bar.
+    sized(&mut ws, 728, 480);
     assert_eq!(shown(&ws), ["right"]);
     panel(&mut ws, false, 0);
     assert_eq!(shown(&ws), Vec::<String>::new());
@@ -131,7 +133,7 @@ fn a_launcher_shows_none_and_its_button_makes_room() {
         "{asked:?}"
     );
     sized(&mut ws, 960, 480);
-    assert_eq!(shown(&ws), ["status", "right"]);
+    assert_eq!(shown(&ws), ["right", "status"]);
     // Closing Earlier Chats leaves the panel its room.
     ws.send(SHELL, SHELL, "history".into());
     ws.send(SHELL, SHELL, "history".into());
@@ -145,7 +147,7 @@ fn a_panel_never_squeezes_the_chat_out() {
     let (_dir, mut ws) = simple(&["sidebar", "right"]);
     // Room for the chat and one of them: the sidebar goes first.
     assert_eq!(shown(&ws), ["sidebar"]);
-    sized(&mut ws, 960, 480);
+    sized(&mut ws, 1008, 480);
     assert_eq!(shown(&ws), ["sidebar", "right"]);
 }
 
@@ -166,19 +168,19 @@ fn a_chat_s_window_asks_for_room_beside_the_panel() {
     let asked: Vec<_> = (ws.take_requests().into_iter())
         .map(|(_, request)| request)
         .collect();
-    // The room a window gets alone, and what the plugins take.
+    // The room a window gets alone, and what the bar and the plugins take.
     let whole = |request: &Request| {
         matches!(
             request,
             Request::Grow(Room::AtLeast {
-                width: 1500.0,
+                width: 1548.0,
                 height: 788.0
             })
         )
     };
     assert!(asked.iter().any(whole), "{asked:?}");
-    sized(&mut ws, 1500, 788);
-    assert_eq!(shown(&ws), ["status", "right"]);
+    sized(&mut ws, 1548, 788);
+    assert_eq!(shown(&ws), ["right", "status"]);
 }
 
 const LINE: &str = "shell/status-line#status";

@@ -23,7 +23,11 @@ local function boxes(picture: Picture): { any }
 	local out: { any } = {}
 	for left, top, wide, high, color in string.gmatch(picture.marks, "(%d+),(%d+),(%d+),(%d+),([^;]+)") do
 		local x, y = tonumber(left) or 0, tonumber(top) or 0
-		local width, height = tonumber(wide) or 0, tonumber(high) or 0
+		-- Not past a picture cut to a smaller card, whose corner it has.
+		local width, height = math.min(tonumber(wide) or 0, picture.width - x), tonumber(high) or 0
+		if width <= 0 then
+			continue
+		end
 		-- What fills the picture has the card's own corners, at the top.
 		local corner: any = math.min(height / 2, 4)
 		if height >= picture.height then
