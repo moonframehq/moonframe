@@ -184,6 +184,25 @@ fn a_new_time_zone_rings() {
 }
 
 #[test]
+fn a_stamp_replies_to_the_requester_without_starting_a_timer() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let events = Arc::new(move |event| tx.send(event).unwrap());
+    let host = Handle::new("clock", Path::new("."), Data::Nil, events);
+    let mut clock = Clock::default();
+    let before = now();
+    clock.receive(&host, "inbox", Data::map([("stamp", 17.into())]));
+    let Event::Sent { to, msg, .. } = rx.try_recv().unwrap() else {
+        panic!("expected a reply");
+    };
+    assert_eq!(to, "inbox");
+    assert_eq!(msg.get("stamp"), Some(&17.into()));
+    let at = msg.get("at").and_then(Data::as_f64).unwrap();
+    assert!((before..=now()).contains(&at));
+    assert!(clock.shared.lock().timers.is_empty());
+    assert!(!clock.shared.lock().changed);
+}
+
+#[test]
 fn it_publishes_the_date_and_rings() {
     let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
     let events: crate::Events = {
