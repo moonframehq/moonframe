@@ -4,7 +4,7 @@
 use {
     super::said::Said,
     crate::export::{clean, session},
-    moonframe_chat_view::{unframe, without_suggestions},
+    moonframe_chat_view::{poke, unframe, without_suggestions},
     serde_json::Value,
     std::{
         fs::File,
@@ -62,14 +62,20 @@ pub(super) fn read(path: &Path, stop: impl Fn() -> bool) -> Option<(Vec<Said>, u
         for text in texts(&line["message"]["content"]) {
             let text = clean::without_notes(text);
             let text = text.trim();
-            let text = if user {
-                unframe(text).1.to_owned()
+            let (poke, text) = if user {
+                match poke::poked(text) {
+                    (Some(by), body) => (Some(by.to_owned()), body.to_owned()),
+                    (None, _) => (None, unframe(text).1.to_owned()),
+                }
             } else {
-                without_suggestions(text, false).into_owned()
+                (None, without_suggestions(text, false).into_owned())
             };
             if !text.trim().is_empty() {
                 said.push(match user {
-                    true => Said::user(text),
+                    true => Said {
+                        poke,
+                        ..Said::user(text)
+                    },
                     false => Said::agent(text),
                 });
             }

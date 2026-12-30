@@ -24,6 +24,8 @@ fn only_an_accepted_notice_opens_the_source() {
         )
         .unwrap();
         live.acknowledge(accepted);
+        // Too late to change what was decided.
+        live.interrupt();
         let result = received.recv_timeout(Duration::from_secs(5)).unwrap();
         if accepted {
             assert!(matches!(result, Err(crate::Error::Disconnected)));
@@ -31,6 +33,185 @@ fn only_an_accepted_notice_opens_the_source() {
             assert!(matches!(result, Err(crate::Error::Unconfirmed)));
         }
     }
+}
+
+#[test]
+fn a_prompt_that_overtakes_setup_says_so() {
+    let (sent, received) = std::sync::mpsc::channel();
+    let mut live = Live::start(
+        Vec::new(),
+        || None,
+        move |event| {
+            if let Event::Ended(result) = event {
+                sent.send(result).unwrap();
+            }
+        },
+    )
+    .unwrap();
+    live.interrupt();
+    live.acknowledge(true);
+    let result = received.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(result, Err(crate::Error::Interrupted)));
+}
+
+/// What a guest sees of a chat shared once `before` entries were there.
+fn seen(entries: &[EntryKind], before: usize, running: bool) -> Vec<String> {
+    let chat = EndpointId::random();
+    let cursor = Cursor::new_epoch();
+    let mut transcript = Transcript {
+        session: Some(SessionInfo {
+            id: "session".into(),
+            restored_entries: Default::default(),
+            can_steer: false,
+            continued: None,
+            cwd: None,
+            title: None,
+        }),
+        entries: (1..)
+            .zip(entries)
+            .map(|(id, kind)| Entry {
+                id: EntryId(id),
+                kind: kind.clone(),
+            })
+            .collect(),
+        turn: running.then_some(herdr_chat_protocol::Turn { started_ms: 1 }),
+        ..Transcript::default()
+    };
+    let all = std::mem::take(&mut transcript.entries);
+    transcript.entries = all[..before].to_vec();
+    let source = Source::capture(&chat, cursor, &transcript).unwrap();
+    transcript.entries = all;
+    let shared = source.collect(&chat, cursor, &transcript).unwrap().finish();
+    shared
+        .transcript
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            EntryKind::User { text, .. } | EntryKind::Agent { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn asked(text: &str) -> EntryKind {
+    EntryKind::User {
+        text: text.into(),
+        files: 0,
+        guest: None,
+        note: None,
+    }
+}
+
+fn answered(text: &str) -> EntryKind {
+    EntryKind::Agent { text: text.into() }
+}
+
+fn ended() -> EntryKind {
+    EntryKind::Turn(herdr_chat_protocol::TurnSummary {
+        duration_ms: 1,
+        ended_ms: None,
+        end: herdr_chat_protocol::TurnEnd::Done,
+        patch: None,
+        tokens: None,
+    })
+}
+
+fn delivery() -> EntryKind {
+    asked(&moonframe_chat_view::scheduled::prompt(
+        "job",
+        "Summarize",
+        &"secret",
+    ))
+}
+
+#[test]
+fn only_a_new_prompt_ends_the_privacy_of_a_scheduled_turn() {
+    let auto = moonframe_chat_view::auto::tell(moonframe_chat_view::auto::Sender::Auto, "go on");
+    let entries = [
+        delivery(),
+        answered("secret"),
+        // Steered into the running turn.
+        asked("and then?"),
+        answered("secret"),
+        ended(),
+        // A background task woke the agent.
+        answered("secret"),
+        ended(),
+        asked(&auto),
+        answered("secret"),
+        ended(),
+        asked("new subject"),
+        answered("public"),
+    ];
+    assert_eq!(seen(&entries, 1, true), ["new subject", "public"]);
+}
+
+#[test]
+fn a_delivery_that_never_ended_does_not_hide_the_next_prompt() {
+    let entries = [
+        delivery(),
+        answered("secret"),
+        asked("still there?"),
+        answered("yes"),
+    ];
+    assert_eq!(seen(&entries, 2, false), ["still there?", "yes"]);
+}
+
+#[test]
+fn a_delivery_shown_before_its_turn_is_announced_stays_running() {
+    let entries = [
+        delivery(),
+        // Steered in once the turn had started.
+        asked("and then?"),
+        answered("secret"),
+    ];
+    assert!(seen(&entries, 1, false).is_empty());
+}
+
+#[test]
+fn a_link_started_after_the_prompt_was_cut_hides_the_rest_of_that_turn() {
+    let chat = EndpointId::random();
+    let cursor = Cursor::new_epoch();
+    let said = |id, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Agent { text: text.into() },
+    };
+    let mut transcript = Transcript {
+        session: Some(SessionInfo {
+            id: "session".into(),
+            restored_entries: Default::default(),
+            can_steer: false,
+            continued: None,
+            cwd: None,
+            title: None,
+        }),
+        truncated: true,
+        ..Transcript::default()
+    };
+    transcript.entries = vec![said(1, "private so far")];
+    transcript.turn = Some(herdr_chat_protocol::Turn { started_ms: 1 });
+    let source = Source::capture(&chat, cursor, &transcript).unwrap();
+    transcript.entries.push(said(2, "still private"));
+    let hidden = source.collect(&chat, cursor, &transcript).unwrap().finish();
+    assert!(hidden.transcript.entries.is_empty());
+    transcript.entries.push(Entry {
+        id: EntryId(3),
+        kind: EntryKind::Turn(herdr_chat_protocol::TurnSummary {
+            duration_ms: 1,
+            ended_ms: None,
+            end: herdr_chat_protocol::TurnEnd::Done,
+            patch: None,
+            tokens: None,
+        }),
+    });
+    transcript.entries.push(Entry {
+        id: EntryId(4),
+        kind: asked("next"),
+    });
+    transcript.entries.push(said(5, "public"));
+    let shown = source.collect(&chat, cursor, &transcript).unwrap().finish();
+    assert_eq!(shown.transcript.entries.len(), 2);
+    assert_eq!(shown.transcript.entries[0].id, EntryId(4));
 }
 
 #[test]
@@ -228,6 +409,39 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
         },
         Entry {
             id: EntryId(8),
+            kind: EntryKind::User {
+                text: moonframe_chat_view::scheduled::prompt(
+                    "job-1",
+                    "Summarize the report",
+                    &"private result",
+                ),
+                files: 0,
+                guest: None,
+                note: None,
+            },
+        },
+        Entry {
+            id: EntryId(9),
+            kind: EntryKind::Agent {
+                text: "The private report says ...".into(),
+            },
+        },
+        Entry {
+            id: EntryId(10),
+            kind: EntryKind::Turn(herdr_chat_protocol::TurnSummary {
+                duration_ms: 1,
+                ended_ms: None,
+                end: herdr_chat_protocol::TurnEnd::Done,
+                patch: None,
+                tokens: None,
+            }),
+        },
+        Entry {
+            id: EntryId(11),
+            kind: asked("Where next?"),
+        },
+        Entry {
+            id: EntryId(12),
             kind: EntryKind::Agent {
                 text:
                     "Visit Lisbon\n~~~sheprd-luau\nreturn 1\n~~~\nhttps://relay.test/share/#secret"
@@ -235,7 +449,24 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
             },
         },
     ]);
+    // The owner might also open a new link while the scheduled task runs.
+    let mut during = transcript.clone();
+    during.entries.retain(|entry| entry.id <= EntryId(8));
+    let midway = Source::capture(&chat, cursor, &during).unwrap();
     cursor.seq += 1;
+    let visible = midway.collect(&chat, cursor, &transcript).unwrap().finish();
+    assert_eq!(visible.transcript.entries.len(), 2);
+    assert_eq!(visible.transcript.entries[0].id, EntryId(11));
+    // Even if the prompt itself has since fallen out of the transcript.
+    during.entries = transcript
+        .entries
+        .iter()
+        .filter(|e| e.id >= EntryId(9))
+        .cloned()
+        .collect();
+    during.truncated = true;
+    let trimmed = selection.collect(&chat, cursor, &during).unwrap().finish();
+    assert_eq!(trimmed.transcript.entries, visible.transcript.entries);
     let next = selection
         .collect(&chat, cursor, &transcript)
         .unwrap()
@@ -250,10 +481,10 @@ async fn a_live_guest_sees_only_new_public_text_and_loses_access_on_stop() {
             if shown.entries == before.entries { continue; }
             assert!(shown.read_only);
             assert!(shown.session.is_none());
-            assert_eq!(shown.entries.len(), 3);
+            assert_eq!(shown.entries.len(), 4);
             assert!(matches!(&shown.entries[0].kind, EntryKind::Agent { text } if text == "Starting here"));
             assert!(matches!(&shown.entries[1].kind, EntryKind::User { text, files: 0, note: None, .. } if text == "Plan a trip /share/[redacted]"));
-            assert!(matches!(&shown.entries[2].kind, EntryKind::Agent { text } if text == "Visit Lisbon\n~~~luau\nreturn 1\n~~~\nhttps://relay.test/share/[redacted]"));
+            assert!(matches!(&shown.entries[3].kind, EntryKind::Agent { text } if text == "Visit Lisbon\n~~~luau\nreturn 1\n~~~\nhttps://relay.test/share/[redacted]"));
             break;
         }
     }).await.unwrap();

@@ -243,8 +243,9 @@ fn a_mod_that_takes_the_place_of_a_trusted_instance_is_named() {
     let trusted = writers_over(&dir.path().join("user"), &[
         root.join("apps/simple"),
         root.join("examples/plugins/agents"),
+        root.join("examples/plugins/launcher"),
     ]);
-    for name in ["agents", "agent-talk"] {
+    for name in ["agents", "agent-talk", "launcher"] {
         let own = dir.path().join(name);
         let main = own.join("mods").join(name).join("main.luau");
         fs::create_dir_all(main.parent().unwrap()).unwrap();

@@ -32,7 +32,6 @@
 local app_chat_agents: any = use "app-chat-agents" {}
 local app_chat_head = use "app-chat-head"
 local panel_chat = use "panel-chat"
-local simple_chat = use "simple-chat"
 
 type Show = "side" | "full"
 type Pin = { id: string, icon: string?, label: string, text: string, by: string }
@@ -311,6 +310,7 @@ local function talk(app: any, state: State, open: any, context: any, pin: Pin?, 
 	local chip = if pin
 		then { id = pin.id, icon = pin.icon, label = pin.label, text = pin.text, by = pin.by, msg = { unpin = open.id, pin_id = pin.id } }
 		else nil
+	local simple_chat = use "simple-chat"
 	return simple_chat {
 		app = app,
 		seat = seat,

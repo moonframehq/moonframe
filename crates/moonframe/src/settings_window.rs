@@ -176,8 +176,8 @@ impl SettingsWindow {
             this.show(page, window, cx);
         })
         .detach();
-        // What they are can change where no service hears of it, as a server
-        // approved in Sheprd: coming back to the window reads them again.
+        // What they are can change where no service hears of it, as calendars
+        // allowed in System Settings: coming back to the window reads them again.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() && matches!(this.page, Page::Add | Page::Connections) {
                 this.connections.update(cx, ConnectionsPage::read);

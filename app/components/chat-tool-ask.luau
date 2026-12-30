@@ -13,11 +13,17 @@ local TITLES: { [string]: string } = {
 	read_file = "wants to read a file of this computer",
 }
 
+-- A plugin's tool is called `<plugin>__<tool>`.
+local function title_of(ask: any): string
+	local plugin, tool = string.match(ask.tool, "^(.-)__(.+)$")
+	return if plugin then `wants to use {tool} of the plugin {plugin}` else (TITLES[ask.tool] or ask.tool)
+end
+
 return component {
 	title = "Chat Tool Ask",
 	category = "Data",
 	icon = "shield",
-	description = "A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder), with the real path and Allow, Always in this chat, or Don't allow; nothing while none waits.",
+	description = "A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder, a plugin's), with the real path or what the plugin is handed, and Allow, Always in this chat, or Don't allow; nothing while none waits.",
 	when = "`agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some.",
 	props = {
 		["chat"] = "the `app.chat` chat",
@@ -47,7 +53,7 @@ return component {
 			return { tools = chat.id, call = ask.id, answer = with }
 		end
 		local folders = ask.tool == "list_folder" and ask.path == nil
-		local title = if folders then "wants to know which folders you share with it" else (TITLES[ask.tool] or ask.tool)
+		local title = if folders then "wants to know which folders you share with it" else title_of(ask)
 		return ui.column {
 			class = "chat-tool-ask",
 			shrink = false,
@@ -58,6 +64,7 @@ return component {
 				ui.column { grow = true, ui.text { `The agent on {chat.host.name} {title}`, weight = "medium", wrap = true } },
 			},
 			ask.path and ui.text { ask.path, size = "small", class = "chat-tool-ask-path", wrap = true },
+			ask.words and ui.text { ask.words, size = "small", class = "chat-tool-ask-path", wrap = true },
 			ui.text { `What it reads goes to {chat.host.name} and to the company that runs its model.`, size = "small", tone = "muted", wrap = true },
 			ui.row {
 				gap = "small",

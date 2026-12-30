@@ -1721,10 +1721,17 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
 - `app:page`, `msg` `{ browser, act, reply? }`: an agent's side of the mod's own
   `ui.browser` with a `profile`: `go`, `back`, `read`, `click`, `fill`, `press`,
   `scroll`, `picture` and `pause`, drawn with `use "shared-page"`, with the permission `pages.control` (`PageMsg`, macOS).
+  Use a plain browser id. A dispatched action may still happen after Pause.
+  Read again after resuming and check before retrying. Reads fit the 32 KiB
+  answer limit. Only return unchanged pictures from the current mod session.
 - `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
   names of the packages that may. `examples/plugins/crew` uses both.
+- `app:poke-chat`, `msg` `{ chat, text, reply? }`: the chat's agent gets `text`
+  as a message marked as a plugin's, not the user's, and goes to work on it. As
+  `app:suggest`, with the permission `chats.poke`; the shell hears
+  `app/poke-chat` with `{ chat, text, by }`. `examples/plugins/forum` uses it.
 - `app:window-state`, `msg` `{ mod, id?, sketch?, reply }`, from the shell alone:
   answers with `reply` plus `state`, what that mod and what it draws keep, to
   send with a copy of the window. `id` is its mounted copy, read as last saved
@@ -1734,6 +1741,11 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
 - `app:window-restore`, `msg` `{ mod, id, state }`, from the shell alone: that
   mounted copy starts again from what `app:window-state` answered, as when a
   window goes back to an earlier version. Without a `state` it starts as new.
+- `app/broken`, a topic only the shell hears (`subscribe = { "app/broken" }`):
+  the list of what fails now of the mods it draws, each `{ mod, copy, key,
+  error, phase, props?, msg?, loads }`, when that changes, and `{}` once all
+  draws. `phase` is `load`, `update` (`msg` is what it failed on) or `view`.
+  Simple repairs its chats' windows from it (`window-mender`).
 - `app:pdf`, `msg` `{ html | html_file | url, pdf, paper?, reply? }`: a page
   made into a PDF file, as a reader saves an article (macOS, with the
   `browser` feature). The page is `html` (text, up to 1 MiB), `html_file`

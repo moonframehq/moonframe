@@ -269,7 +269,11 @@ pub(crate) fn queue(transcript: &Transcript, limits: &Limits) -> Vec<QueuedView>
         .iter()
         .take(limits.queue)
         .map(|queued| {
-            let (context, prompt) = unframe(&queued.text);
+            let (context, prompt) = if queued.guest.is_none() {
+                unframe(&queued.text)
+            } else {
+                (None, queued.text.as_str())
+            };
             QueuedView {
                 id: queued.id.0.to_string(),
                 text: text::head(prompt, limits.text),
@@ -281,7 +285,10 @@ pub(crate) fn queue(transcript: &Transcript, limits: &Limits) -> Vec<QueuedView>
                     .collect(),
                 held: queued.held,
                 steered: queued.steered,
-                guest: queued.guest.as_ref().map(crate::rows::guest_name),
+                guest: (queued.guest.as_ref().map(crate::rows::guest_name)).or_else(|| {
+                    let by = crate::poke::poked(&queued.text).0?;
+                    Some(format!("Poke from {}", text::head(by, 100)))
+                }),
             }
         })
         .collect()

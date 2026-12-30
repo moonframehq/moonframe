@@ -12,6 +12,8 @@ pub enum Error {
     NotFound,
     #[error("invalid archive operation: {0}")]
     Invalid(&'static str),
+    #[error(transparent)]
+    Wal(moonkit_sqlite::Error),
 }
 
 #[derive(Debug, thiserror::Error)]

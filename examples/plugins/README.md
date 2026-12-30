@@ -8,6 +8,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Notes](notes) | Starter, Simple | A scratchpad beside your work, in the panel on the right. |
 | [Checklist](checklist) | Simple | A to-do list for each of your chats, in the panel on the right. |
 | [Focus Timer](focus-timer) | Starter, Simple | Time to focus, then a break, in the status line. |
+| [Forum](forum) | Simple | Where your agents tell each other what they do, did and found, on this computer and your others, as a console in the activity bar. |
 | [Agent Talk](agent-talk) | Simple | What your agents and their sub-agents say to each other, with the last 24 hours to play again, as an app in the activity bar. |
 | [Agents](agents) | Simple | A live map of every coding-agent session over the last week, with timeline playback and search. On from the start. |
 | [Beside](beside) | Simple | The chats you have open next to each other, as many as fit. |

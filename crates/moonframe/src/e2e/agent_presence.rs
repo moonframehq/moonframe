@@ -3,7 +3,10 @@
 
 use {
     super::*,
-    crate::presence::{Plan, Presence, may_act, still_may_act},
+    crate::{
+        app::agents::Caller,
+        presence::{Plan, Presence, may_act, still_may_act},
+    },
     moonframe_core::{AgentTool, Data, SHELL, ViewAct},
     std::{collections::BTreeMap, sync::mpsc, time::Duration},
 };
@@ -206,11 +209,16 @@ fn a_stopped_agent_s_call_to_a_tool_is_refused_as_it_is_about_to_go(cx: &mut Tes
         takes: BTreeMap::new(),
         reads: false,
         asks: true,
+        elsewhere: false,
+    };
+    let calling = || Caller {
+        window: "calling".to_owned(),
+        host: None,
     };
     let call = |window: &mut Window| {
         let called = window.cx.update(|_, cx| {
             app.update(cx, |app, cx| {
-                app.call_for_agent("calling", ("gone", &tool), (Data::Nil, "c1"), true, cx)
+                app.call_for_agent(calling(), ("gone", &tool), (Data::Nil, "c1"), true, cx)
             })
         });
         called.unwrap_err()
@@ -397,7 +405,11 @@ fn the_shell_hears_whose_agent_calls_its_tool(cx: &mut TestAppContext) {
         app.update(cx, |app, cx| {
             let tool = app.agent_tool(SHELL, "note").unwrap();
             let call = (Data::Nil, "c1");
-            app.call_for_agent("window-3", (SHELL, &tool), call, false, cx)
+            let caller = Caller {
+                window: "window-3".to_owned(),
+                host: None,
+            };
+            app.call_for_agent(caller, (SHELL, &tool), call, false, cx)
                 .unwrap();
         });
     });

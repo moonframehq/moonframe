@@ -32,6 +32,7 @@ const ALL: Grants = Grants {
     brief: true,
     start_chats: false,
     keep_chats: false,
+    poke_chats: false,
     pages: false,
 };
 
@@ -119,11 +120,9 @@ fn a_mod_works_its_pages_only_once_allowed() {
     let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
     let refused = ws.may_work_pages("brain").unwrap_err();
     assert!(refused.contains("pages.control"), "{refused}");
-    assert!(ws.hears_who_calls(SHELL) && !ws.hears_who_calls("brain"));
     let pages = Grants { pages: true, ..ALL };
     let ws = Workspace::open(roots.granting(&plugin, pages), false);
     assert_eq!(ws.may_work_pages("brain").as_deref(), Ok("brain"));
-    assert!(ws.hears_who_calls("brain"));
     // An agent can write one in the user's folder.
     assert!(ws.may_work_pages("window-1").is_err());
 }
@@ -146,8 +145,17 @@ fn a_copy_works_its_pages_as_those_that_draw_it_may() {
     assert_eq!(ws.may_work_pages("brain#panel").as_deref(), Ok("brain"));
     // One in the user's folder borrows no leave with a copy of its own.
     assert!(ws.may_work_pages("brain#taken").is_err());
+    let access = ws.page_access("brain#panel").unwrap();
+    ws.send(
+        "brain#panel",
+        "brain#panel",
+        Data::map([("tool", "noop".into())]),
+    );
+    assert_eq!(ws.page_access("brain#panel").unwrap(), access);
+    ws.reload();
+    assert_ne!(ws.page_access("brain#panel").unwrap(), access);
     ws.set_roots(roots.granting(&plugin, ALL));
-    assert!(ws.may_work_pages("brain#panel").is_err());
+    assert!(ws.page_access("brain#panel").is_err());
 }
 
 #[test]

@@ -95,6 +95,7 @@ pub mod said;
 #[cfg(feature = "secrets")]
 mod secrets;
 pub mod sheprd;
+pub mod signed;
 #[cfg(all(unix, feature = "socket"))]
 mod socket;
 pub mod source_files;

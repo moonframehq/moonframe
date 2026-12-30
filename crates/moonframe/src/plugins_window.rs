@@ -433,9 +433,28 @@ impl PluginsWindow {
     }
 
     fn remove(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        let folders = self.folders.clone();
+        let profile = self.folders.profile.clone();
+        let (removed, hears) = oneshot::channel();
         self.change(id.clone(), title, None, cx, move |own, _| {
-            plugins::remove(own, &id)
+            let removal = plugins::Removal::new(own, &id);
+            plugins::remove(own, &id)?;
+            match removal.and_then(|removed| removed.gone(own, &folders)) {
+                Ok(mods) => {
+                    let _ = removed.send(mods);
+                },
+                Err(error) => tracing::warn!("Browser profiles were left unchanged: {error}"),
+            }
+            Ok(())
         });
+        // Dropped unsent when it was not removed.
+        cx.spawn(async move |_, cx| {
+            if let Ok(mods) = hears.await {
+                cx.update(|cx| crate::browser::uninstalled(profile.as_deref(), mods, cx))
+                    .await;
+            }
+        })
+        .detach();
     }
 
     fn turn(&mut self, id: String, title: String, on: bool, cx: &mut Context<Self>) {

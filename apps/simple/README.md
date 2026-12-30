@@ -105,6 +105,17 @@ whose agent is signed out offers the same sign-in over its message box.
   by what you asked, with what was ticked in it then. Going back needs no
   confirmation, as the window it replaces is a version too, and **Undo** brings
   it back. The newest 30 are kept, and go with their chat.
+- A chat's window that breaks repairs itself, with no click from you. Simple sees
+  the error again on a copy, says in the window that it is being fixed (with
+  **Stop**), asks an agent for a fix in a chat no list shows
+  (`~/.config/moonframe/profiles/simple/mends`), and tries the fix on the copy. The
+  agent gets the window's code and the error, without what it quotes of what the
+  window holds, and can only answer. A fix that draws and
+  loses nothing you had there goes in as a version, and the window says so, with
+  **Undo**. One that breaks what worked before is taken back. An error is tried
+  once, and at most 8 repairs start in a day. Settings, under Chats, turns it
+  off (`components/window-mender.luau`). A new window's first turn is checked
+  before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
 - **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
@@ -248,11 +259,22 @@ whose agent is signed out offers the same sign-in over its message box.
   servers this chat gets and lists them, with a switch for each: it is for this
   chat alone, at once, also before its first message. A new chat gets them all.
   Settings, Connections adds and removes them, and turns one off for every chat:
-  Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
-  Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
-  `sheprd-acp`), so a server added here is in Sheprd too, and back.
-  Signing in is Sheprd's: it keeps the credentials, which an app here never
-  reads (`providers/mcp`). Ask the agent to "connect Linear" and the app
+  Linear, Notion, X, Playwright, a URL or a command, or one found in
+  Claude's, Codex's or Sheprd's settings. The list is Simple's own, and so are
+  the sign-ins: your browser signs in and comes back to Simple, or you type a
+  key in Settings, and Simple gives the servers to its chats itself
+  (`providers/mcp`). Sheprd has a list like it for its own chats; neither uses
+  the other's. A server found there is copied without its sign-in, so you
+  sign in again. One that is off in Sheprd is added off, and one Sheprd keeps
+  to some folders starts off in every chat. Signing out, or removing a server,
+  also has the service end the sign-in, where it can be told to. With an older
+  `sheprd-acp`, one without `--no-gateway`, a chat also gets the servers set up
+  in Sheprd, and says so over its message box. A chat on another computer
+  leaves out that computer's in the same way.
+  The switches decide what the agent is offered. They are no wall around an
+  agent with a shell, which runs as you and can start any program you can,
+  Simple's gateway too: turn a server off for every chat, or sign out, to be
+  sure. Ask the agent to "connect Linear" and the app
   asks you first. A chat started before a server was added may need
   starting again to see it.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
@@ -413,7 +435,9 @@ whose agent is signed out offers the same sign-in over its message box.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
-  server by its address or command.
+  server by its address or command. X takes an app of your own: its row says how to
+  make one, and signs in with its client ID, for all X lets an app do or, if you
+  tick it, only to read.
   The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
   `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
   `mods/settings-connections`, with `region = "settings"`). Only you can change
@@ -764,9 +788,11 @@ keep to look after one thing each, as faces that say who needs you.
 With `chats.suggest` it can put a message in your box, under its name. If you
 are writing, the message waits above the box until you add it. Only you send.
 With `chats.start` your click in it can start a new chat with its words, and with
-`chats.keep` it can keep a chat from being deleted for its age.
+`chats.keep` it can keep a chat from being deleted for its age. With `chats.poke`
+it can wake a chat's agent with a message, shown as a poke from the plugin and
+told to the agent as not yours: five in a row at most, until you write there.
 [Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
-plugin can send a message in a chat you have, answer an agent's question or
+plugin can write in a chat as you, answer an agent's question or
 change a chat's mode.
 
 The windows the chats' agents write (`window-*`) see the list too, and never

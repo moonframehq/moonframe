@@ -33,9 +33,9 @@ end
 -- What an agent may ask, each once the user said yes, to what it asks them.
 -- Adding one is the shell's `add_mcp_server`.
 local CHANGES: { [string]: { does: string, asks: string } } = {
-	turn_on_mcp_server = { does = "enable", asks = "Turn on the MCP server “%s” for every chat, here and in Sheprd?" },
-	turn_off_mcp_server = { does = "disable", asks = "Turn off the MCP server “%s” for every chat, here and in Sheprd?" },
-	remove_mcp_server = { does = "remove", asks = "Remove the MCP server “%s” from every chat, here and in Sheprd?" },
+	turn_on_mcp_server = { does = "enable", asks = "Turn on the MCP server “%s” for every chat?" },
+	turn_off_mcp_server = { does = "disable", asks = "Turn off the MCP server “%s” for every chat?" },
+	remove_mcp_server = { does = "remove", asks = "Remove the MCP server “%s” from every chat?" },
 	import_mcp_server = { does = "import", asks = "Add the MCP server “%s” (%s), set up in %s, for every chat?" },
 	sign_in_to_mcp_server = { does = "sign_in", asks = "Sign in to the MCP server “%s”?" },
 }
@@ -46,7 +46,7 @@ return mod {
 	order = 1,
 	guarded = true,
 	tab = { title = "Connections", icon = "link" },
-	-- Told as the page shows, to ask Sheprd how each server stands now.
+	-- Told as the page shows, to read how each server stands now.
 	subscribe = { "app/window" },
 	styles = { [".settings-body"] = { padding = { 4, 16, 20, 16 } } },
 

@@ -30,6 +30,7 @@ impl Browsers {
             page.asked.set(self.room.asked());
             return Ok(page.clone());
         }
+        self.room.can_create(owner)?;
         self.make_room(owner)?;
         let mut document = sealed::State::default();
         document.update(element, html, dark);
