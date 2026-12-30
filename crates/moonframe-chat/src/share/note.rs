@@ -134,6 +134,13 @@ impl Chats {
                     );
                     return;
                 },
+                Event::RevocationFailed(reason) => {
+                    tracing::warn!(
+                        ?reason,
+                        "Shared note ended without relay revocation confirmation"
+                    );
+                    return;
+                },
                 Event::Ended => json!({"ended":true}),
             };
             answer["generation"] = json!(generation);

@@ -4,12 +4,14 @@ use {
         Relay,
         editing::{
             Error, Server,
-            link::Offer,
+            link::{Offer, signing_key},
             note::{
-                Command, Connection, Event, Frame, Input, PREFIX, Reply, Session, dial, guest,
+                Command, Connection, Event, Frame, Input, OPEN_TIMEOUT, PREFIX, Reply,
+                RevocationError, Session, dial, guest,
                 model::{LIMIT, Room},
-                owner,
+                owner, read, run_session, write,
             },
+            wire::DEADLINE,
         },
     },
     secrecy::{ExposeSecret, SecretString},
@@ -96,6 +98,46 @@ fn same_position_follows_host_order_and_cursor_motion_never_changes_text() {
     assert_eq!(room.frame(0, true, None).text.as_deref(), Some("Qαβ!"));
 }
 
+struct LocalRelay {
+    config: Relay,
+    addr: SocketAddr,
+    hub: std::sync::Arc<sheprd_relay::hub::Hub>,
+    running: tokio::task::JoinHandle<()>,
+}
+
+impl LocalRelay {
+    fn new() -> Self {
+        let (socket, info) =
+            sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+        let addr = socket.local_addr().unwrap();
+        let config = Relay {
+            endpoint: Endpoint::parse("https://example.org").unwrap(),
+            pin: decode_pin(&info.pin).unwrap(),
+        };
+        let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
+        let running = tokio::spawn(sheprd_relay::quic::run(socket, hub.clone()));
+        Self {
+            config,
+            addr,
+            hub,
+            running,
+        }
+    }
+
+    async fn server(&self) -> Server {
+        let connection = client::connect(self.addr, self.config.pin).await.unwrap();
+        Server::start(self.config.endpoint.clone(), connection)
+            .await
+            .unwrap()
+    }
+}
+
+impl Drop for LocalRelay {
+    fn drop(&mut self) {
+        self.running.abort();
+    }
+}
+
 struct Panel {
     commands: mpsc::Sender<Command>,
     events: mpsc::Receiver<Event>,
@@ -114,7 +156,7 @@ impl Panel {
         self.commands.send(Command::Input(input)).await.unwrap();
     }
 
-    async fn invite(&mut self, relay: &Relay, addr: SocketAddr, name: &'static str) -> Self {
+    async fn offer(&mut self, relay: &Relay) -> Offer {
         self.commands.send(Command::Invite).await.unwrap();
         let Event::Invitation(link) = self.events.recv().await.unwrap() else {
             panic!("invite")
@@ -122,7 +164,17 @@ impl Panel {
         let trusted = std::slice::from_ref(relay);
         assert!(Offer::decode(link.expose_secret(), trusted).is_err());
         let (offer, _) = Offer::decode_for(link.expose_secret(), trusted, PREFIX).unwrap();
-        let connection = client::connect(addr, relay.pin).await.unwrap();
+        offer
+    }
+
+    async fn invite(
+        &mut self,
+        relay: &LocalRelay,
+        name: &'static str,
+    ) -> (Self, sheprd_relay::wire::Key) {
+        let offer = self.offer(&relay.config).await;
+        let key = client::public(&offer.dial);
+        let connection = client::connect(relay.addr, relay.config.pin).await.unwrap();
         let tunnel = dial(offer, &connection).await.unwrap();
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
@@ -133,37 +185,32 @@ impl Panel {
             })
             .await
         });
-        Self {
-            commands,
-            events,
-            task,
-        }
+        (
+            Self {
+                commands,
+                events,
+                task,
+            },
+            key,
+        )
     }
 }
 
 #[tokio::test]
 async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
     timeout(Duration::from_secs(12), async {
-        let (socket, info) =
-            sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
-        let addr = socket.local_addr().unwrap();
-        let relay = Relay {
-            endpoint: Endpoint::parse("https://example.org").unwrap(),
-            pin: decode_pin(&info.pin).unwrap(),
-        };
-        let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
-        let running = tokio::spawn(sheprd_relay::quic::run(socket, hub));
-        let connection = client::connect(addr, relay.pin).await.unwrap();
-        let server = Server::start(relay.endpoint.clone(), connection)
-            .await
-            .unwrap();
+        let relay = LocalRelay::new();
+        let server = relay.server().await;
+        let route = server.route;
         let (commands, rx) = mpsc::channel(16);
         let (tx, events) = mpsc::channel(16);
         let task = tokio::spawn(async move {
-            owner(&server, "Anna".into(), rx, &|event| {
+            let result = owner(&server, "Anna".into(), rx, &|event| {
                 tx.try_send(event).unwrap()
             })
-            .await
+            .await;
+            server.finish().await.unwrap();
+            result
         });
         let mut host = Panel {
             commands,
@@ -173,10 +220,10 @@ async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
         assert_eq!(host.frame().await.people.len(), 1);
         host.input(edit("", "Ship Friday")).await;
         assert_eq!(host.frame().await.reply, Some(Reply::Applied));
-        let mut ben = host.invite(&relay, addr, "Ben").await;
+        let (mut ben, _) = host.invite(&relay, "Ben").await;
         assert_eq!(host.frame().await.people[1].name, "Ben");
         assert_eq!(ben.frame().await.text.unwrap(), "Ship Friday");
-        let mut cam = host.invite(&relay, addr, "Cam").await;
+        let (mut cam, cam_key) = host.invite(&relay, "Cam").await;
         assert_eq!(host.frame().await.people.len(), 3);
         assert_eq!(cam.frame().await.me, 2);
         assert_eq!(ben.frame().await.people.len(), 3);
@@ -201,9 +248,17 @@ async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
         ben.task.abort();
         assert_eq!(host.frame().await.people.len(), 2);
         assert!(cam.frame().await.people.iter().all(|p| p.name != "Ben"));
-        host.task.abort();
+        let (mut dan, dan_key) = host.invite(&relay, "Dan").await;
+        assert_eq!(host.frame().await.people.len(), 3);
+        assert_eq!(dan.frame().await.people.len(), 3);
+        let unused = host.offer(&relay.config).await;
+        let keys = [cam_key, dan_key, client::public(&unused.dial)];
+        assert!(keys.iter().all(|key| relay.hub.names_dial_key(route, key)));
+        drop(host.commands);
+        assert!(matches!(host.task.await.unwrap(), Err(Error::Closed)));
+        assert!(keys.iter().all(|key| !relay.hub.names_dial_key(route, key)));
         assert!(cam.task.await.unwrap().is_err());
-        running.abort();
+        assert!(dan.task.await.unwrap().is_err());
     })
     .await
     .expect("relay session stalled");
@@ -213,12 +268,9 @@ async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
 // relay's runtime with a panel would keep pumping QUIC after that panel exits.
 #[tokio::test]
 async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
-    let (socket, info) =
-        sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
-    let addr = socket.local_addr().unwrap();
-    let pin = decode_pin(&info.pin).unwrap();
-    let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
-    let running = tokio::spawn(sheprd_relay::quic::run(socket, hub));
+    let relay = LocalRelay::new();
+    let addr = relay.addr;
+    let pin = relay.config.pin;
     tokio::task::spawn_blocking(move || {
         departures(|name, link, events| {
             Session::spawn(
@@ -243,7 +295,6 @@ async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
     })
     .await
     .unwrap();
-    running.abort();
 }
 
 #[test]
@@ -311,4 +362,138 @@ fn departures(
     drop(owner);
     assert!(matches!(guest.recv_timeout(prompt), Ok(Event::Ended)));
     eprintln!("Host ended the note in {:?}", start.elapsed());
+}
+
+#[test]
+fn cancelling_discovery_does_not_wait_for_blocking_work() {
+    use std::sync::mpsc;
+    let (started, ready) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let (send, events) = mpsc::channel();
+    let session = Session::spawn(
+        "Anna".into(),
+        move |event| send.send(event).unwrap(),
+        async move {
+            tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(10));
+            })
+            .await
+            .unwrap();
+            Err(Error::Closed)
+        },
+    )
+    .unwrap();
+    ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    drop(session);
+    assert!(matches!(
+        events.recv_timeout(Duration::from_secs(3)),
+        Ok(Event::Ended)
+    ));
+    release.send(()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_has_an_overall_deadline() {
+    let (_commands, rx) = mpsc::channel(1);
+    let (_stop, stopped) = tokio::sync::oneshot::channel();
+    let start = tokio::time::Instant::now();
+    timeout(
+        OPEN_TIMEOUT + DEADLINE,
+        run_session(
+            "Anna".into(),
+            rx,
+            stopped,
+            &|_| panic!("never connected"),
+            std::future::pending(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(start.elapsed(), OPEN_TIMEOUT);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_first_frame_has_a_deadline() {
+    let (_commands, rx) = mpsc::channel(1);
+    let (mut io, _silent) = tokio::io::duplex(4096);
+    let stalled = guest(&mut io, "Ben".into(), rx, &|_| panic!("unexpected frame"));
+    assert!(matches!(
+        timeout(DEADLINE * 2, stalled).await,
+        Ok(Err(Error::Timeout))
+    ));
+
+    let (mut io, mut host) = tokio::io::duplex(4096);
+    let mut room = Room::default();
+    room.enter(0, "Anna".into()).unwrap();
+    room.enter(1, "Ben".into()).unwrap();
+    let (send, mut frames) = mpsc::channel(1);
+    let (_commands, rx) = mpsc::channel(1);
+    let notify = |event| send.try_send(event).unwrap();
+    let client = guest(&mut io, "Ben".into(), rx, &notify);
+    let exchange = async {
+        assert_eq!(read::<String>(&mut host).await.unwrap(), "Ben");
+        write(&mut host, &room.frame(1, true, None)).await.unwrap();
+        assert!(matches!(frames.recv().await, Some(Event::Frame(_))));
+        tokio::time::advance(DEADLINE * 2).await;
+        write(&mut host, &room.frame(1, false, None)).await.unwrap();
+        assert!(matches!(frames.recv().await, Some(Event::Frame(_))));
+    };
+    tokio::select! {
+        result = client => panic!("idle client disconnected: {result:?}"),
+        result = timeout(DEADLINE * 3, exchange) => result.unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn cancellation_during_registration_removes_the_pending_key() {
+    let relay = LocalRelay::new();
+    let server = relay.server().await;
+    let route = server.route;
+    let key = client::public(&signing_key().unwrap());
+    // Submit a real registration but never consume the acknowledgement.
+    {
+        let mut pending = std::pin::pin!(server.register(key));
+        std::future::poll_fn(|cx| {
+            assert!(pending.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        timeout(DEADLINE, async {
+            while !relay.hub.names_dial_key(route, &key) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    server.finish().await.unwrap();
+    assert!(!relay.hub.names_dial_key(route, &key));
+}
+
+#[tokio::test]
+async fn lost_relay_and_stalled_shutdown_do_not_report_confirmation() {
+    let relay = LocalRelay::new();
+    let connection = client::connect(relay.addr, relay.config.pin).await.unwrap();
+    let server = Server::start(relay.config.endpoint.clone(), connection.clone())
+        .await
+        .unwrap();
+    connection.close(0u32.into(), b"closing");
+    timeout(DEADLINE, server.closed()).await.unwrap();
+    assert_eq!(
+        server.finish().await,
+        Err(RevocationError::RelayUnavailable)
+    );
+
+    let server = relay.server().await;
+    // A registration still held by a stalled task keeps the dispatcher alive.
+    let (_mailbox, _slot) = server
+        .register(client::public(&signing_key().unwrap()))
+        .await
+        .unwrap();
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let result = timeout(DEADLINE * 2, server.finish()).await.unwrap();
+    assert_eq!(result, Err(RevocationError::TimedOut));
+    assert!(start.elapsed() >= DEADLINE);
 }
