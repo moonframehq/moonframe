@@ -134,6 +134,7 @@ impl Native for Provider {
                             .ok()
                     })
                 },
+                process: std::process::id(),
             },
         ));
         self.added = Some(shared().add(SERVICE, Account(Arc::clone(&gmail))));

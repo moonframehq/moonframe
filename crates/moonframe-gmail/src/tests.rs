@@ -20,7 +20,7 @@ use {
         path::Path,
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
         },
         thread,
         time::{Duration, Instant},
@@ -251,8 +251,14 @@ fn app(maild: &Maild, root: &Path, kept: Memory) -> App1 {
     app
 }
 
-/// Not started: nothing is read or downloaded yet.
+/// Not started: nothing is read or downloaded yet. Each is another process.
 fn app_at(server: Server, root: &Path, kept: Memory) -> App1 {
+    static PROCESSES: AtomicU32 = AtomicU32::new(0);
+    let process = PROCESSES.fetch_add(1, Ordering::SeqCst);
+    app_in(process, server, root, kept)
+}
+
+fn app_in(process: u32, server: Server, root: &Path, kept: Memory) -> App1 {
     let events = Arc::new(Mutex::new(Vec::new()));
     let heard = Arc::clone(&events);
     let host = Handle::new(
@@ -286,6 +292,7 @@ fn app_at(server: Server, root: &Path, kept: Memory) -> App1 {
             withdraw: Box::new(|| {}),
             changed: Box::new(|| {}),
             serve: Box::new(|_| None),
+            process,
         },
     ));
     App1 {

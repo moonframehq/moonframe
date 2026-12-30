@@ -5,6 +5,7 @@ use {
         access::Asking,
         kept::{Keep, Record, SignIn},
         mirror::{Error, Mirror},
+        owner::{Claim, Held},
         server::Server,
     },
     chrono::{DateTime, Local},
@@ -13,7 +14,6 @@ use {
     moonmail_network::{SecretString, validate_address},
     serde_json::{Value, json},
     std::{
-        fs::{self, File, TryLockError},
         path::PathBuf,
         sync::{
             Arc, Condvar, Mutex, MutexGuard, PoisonError,
@@ -57,6 +57,8 @@ pub(crate) struct App {
     pub changed: Tell,
     /// Answers agents, for as long as this copy of the app has the account.
     pub serve: Serve,
+    /// The process it runs in, which has the account once for all of it.
+    pub process: u32,
 }
 
 /// Who waits for a sign-in.
@@ -480,30 +482,26 @@ impl Gmail {
     }
 
     /// Waits until no other has the account, and has it for as long as what
-    /// it returns is kept; nothing once the provider is gone. The system lets
-    /// go for a process that ended. It could wake this one too, but a thread
-    /// that waits for that can't be told to end.
-    fn own(&self) -> std::io::Result<Option<File>> {
-        if let Some(folder) = self.lock_file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&self.lock_file)?;
+    /// it returns is kept; nothing once the provider is gone. The system could
+    /// wake this one when it is free, but a thread that waits for that can't
+    /// be told to end.
+    fn own(&self) -> std::io::Result<Option<Claim>> {
+        let mut claim = Claim::new(&self.lock_file, self.app.process)?;
         let mut look = LOOK;
+        let mut told = None;
         loop {
-            match file.try_lock() {
-                Ok(()) => {
+            let why = match claim.look()? {
+                Held::Mine => {
                     self.lock().without = None;
-                    return Ok(Some(file));
+                    return Ok(Some(claim));
                 },
-                Err(TryLockError::WouldBlock) => {},
-                Err(TryLockError::Error(error)) => return Err(error),
-            }
-            if look == LOOK {
-                self.lock().without = Some(ELSEWHERE.to_owned());
+                // Soon over, and nothing the user could do about it.
+                Held::Here => None,
+                Held::Elsewhere => Some(ELSEWHERE),
+            };
+            if told != Some(why) {
+                told = Some(why);
+                self.lock().without = why.map(str::to_owned);
                 self.publish();
             }
             let state = self.lock();

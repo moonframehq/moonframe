@@ -214,3 +214,48 @@ fn whose_mail_it_is_is_written_once_and_an_unread_answer_deletes_nothing() {
     assert!(!mail.exists());
     assert_eq!(fs::read_to_string(&owner).unwrap(), ALICE);
 }
+
+#[test]
+fn a_reload_waits_for_the_last_one_and_blames_no_other_app() {
+    let maild = maild(5);
+    let folder = tempfile::tempdir().unwrap();
+    let kept = signed_in();
+    // The last one is held up by a slow server as it ends.
+    let (held, let_go) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (waits, open, connect) = (Arc::clone(&held), Arc::clone(&let_go), connect(&maild));
+    let slow = Server::new(
+        |email| here(Provider::Other, email),
+        Box::new(move |account, secret| {
+            waits.store(true, Ordering::SeqCst);
+            until("let go", || open.load(Ordering::SeqCst));
+            connect(account, secret)
+        }),
+        |folder| folder.name == "INBOX",
+    );
+    let last = app_in(u32::MAX, slow, folder.path(), kept.clone());
+    last.start();
+    until("it is held up", || held.load(Ordering::SeqCst));
+
+    let next = app_in(u32::MAX, server(&maild), folder.path(), kept);
+    next.gmail.start();
+    drop(last);
+    // It says that it starts, and no more.
+    until("it is told", || !next.events.lock().unwrap().is_empty());
+    let told = next.events.lock().unwrap()[0]["app"].clone();
+    assert_eq!(told["auth"]["status"], "checking");
+    assert!(told.get("without").is_none());
+    assert!(next.gmail.lock().without().is_none());
+    assert!(next.search("the").unwrap_err().contains("still starting"));
+
+    let_go.store(true, Ordering::SeqCst);
+    next.in_step();
+    assert!(next.search("the").is_ok());
+    assert!(
+        !json!(*next.events.lock().unwrap())
+            .to_string()
+            .contains("another")
+    );
+}

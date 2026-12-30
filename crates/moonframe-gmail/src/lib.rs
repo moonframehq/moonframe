@@ -20,6 +20,7 @@ mod gmail;
 mod kept;
 pub mod mcp;
 mod mirror;
+mod owner;
 mod provider;
 mod server;
 mod told;
