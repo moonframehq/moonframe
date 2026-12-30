@@ -4060,9 +4060,10 @@ export type AwakeState = {
 }
 
 -- A newer release of the app, in `app.update`: offered by the check it makes
--- by itself, or being installed.
+-- by itself, or being installed. Or, with nothing to offer, `updated`: a newer
+-- version runs than the one whose news the user last saw.
 export type AppUpdate = {
-	step: "offered" | "downloading" | "installing",
+	step: "offered" | "downloading" | "installing" | "updated",
 	version: string,
 	-- The version running.
 	current: string?,
@@ -4074,6 +4075,12 @@ export type AppUpdate = {
 	notes: { string },
 	-- How much is downloaded, once the server has said how large it is.
 	percent: number?,
+	-- Once `updated`: the version last seen, the GitHub repository
+	-- (`owner/repo`), and what the tag of a release may start with, before its
+	-- version.
+	since: string?,
+	repo: string?,
+	tags: { string }?,
 }
 
 -- The last run's panic, in `app.crash`.
@@ -4879,7 +4886,7 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
-	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- Nil with nothing to offer or tell. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);

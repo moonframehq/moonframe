@@ -1,18 +1,23 @@
--- A newer Simple, offered beside the bar's other buttons: "What's new" opens
+-- A newer Simple, offered beside the bar's other buttons: "Update" opens
 -- the release's notes and installs it, and the same button then counts the
 -- download. Mounted all the time, in either of Simple's bars: the app shows
--- its own pill where this isn't.
+-- its own pill where this isn't. Once the newer Simple runs, "What's new" opens
+-- a chat that tells what changed.
 
 local progress = use "progress"
+local whats_new = use "whats-new"
 
 type Update = {
-	step: "offered" | "downloading" | "installing",
+	step: "offered" | "downloading" | "installing" | "updated",
 	version: string,
 	current: string?,
 	page: string,
 	installs: boolean,
 	notes: { string },
 	percent: number?,
+	since: string?,
+	repo: string?,
+	tags: { string }?,
 }
 type Props = { id: string?, update: Update? }
 type State = { open: boolean }
@@ -48,7 +53,7 @@ local function face(update: Update): (string, string, string)
 	elseif update.step == "installing" then
 		return "rotate-cw", "Restarting", "The update is in: Simple starts again"
 	end
-	return "sparkles", "What's new", `Simple {update.version} is available`
+	return "arrow-down", "Update", `Simple {update.version} is available`
 end
 
 local function heading(title: string, detail: string?): Element
@@ -92,6 +97,34 @@ local function offered(update: Update): { any }
 	}
 end
 
+-- Two buttons in one pill: ask, or put it away.
+local function news(update: Update): Element
+	return ui.row {
+		class = { "update-button", "update-news" },
+		height = 24,
+		shrink = false,
+		align = "center",
+		ui.row {
+			class = "update-news-ask",
+			height = 24,
+			align = "center",
+			tooltip = `Simple is now {update.version}: ask what changed since {update.since or "the last one"}`,
+			msg = "ask",
+			ui.icon { name = "sparkles", size = 13 },
+			ui.text { "What's new", size = "small", weight = "medium" },
+		},
+		ui.row {
+			class = "update-news-close",
+			height = 24,
+			align = "center",
+			tooltip = "Dismiss",
+			accessibility_label = "Dismiss",
+			msg = "seen",
+			ui.icon { name = "close", size = 11 },
+		},
+	}
+end
+
 local function going(update: Update): { any }
 	local loading = update.step == "downloading"
 	return {
@@ -106,7 +139,7 @@ return component {
 	title = "Update Button",
 	category = "Simple",
 	icon = "sparkles",
-	description = "A newer Simple in the title bar: what is new, installing it, and how the download is going.",
+	description = "A newer Simple in the title bar: what is new, installing it, how the download is going, and once it runs, a chat about what changed.",
 	when = "Simple's shell only: mounted all the time, it draws the update in place of the app's own pill.",
 	props = {
 		["update"] = "`app.update`; nothing shows without one",
@@ -115,6 +148,10 @@ return component {
 		[".update-button"] = { padding = { 0, 10 }, radius = 999, gap = 6, background = "accent/15", color = "accent" },
 		[".update-button:hover"] = { background = "accent/25" },
 		[".update-button:selected"] = { background = "accent/25" },
+		[".update-news"] = { padding = 0, gap = 0 },
+		[".update-news-ask"] = { padding = { 0, 4, 0, 10 }, gap = 6 },
+		[".update-news-close"] = { padding = { 0, 8, 0, 4 }, color = "accent/60" },
+		[".update-news-close:hover"] = { color = "accent" },
 		[".update-card"] = { gap = 12 },
 		[".update-notes"] = { gap = 8 },
 		[".update-note"] = { gap = 10 },
@@ -141,7 +178,7 @@ return component {
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
 		if msg == "toggle" then
-			if state.open or not props.update then
+			if state.open or not props.update or props.update.step == "updated" then
 				return state, close(state)
 			end
 			state.open = true
@@ -158,6 +195,11 @@ return component {
 			local sends = close(state) or {}
 			table.insert(sends, { to = "app:update", msg = "later" })
 			return state, sends
+		elseif msg == "ask" and props.update and props.update.step == "updated" then
+			local asked: any = whats_new { update = props.update }
+			return state, { { to = "app:update", msg = "seen" }, { to = "parent", msg = { start_from = asked.text, aside = asked.aside } } }
+		elseif msg == "seen" then
+			return state, { { to = "app:update", msg = "seen" } }
 		elseif msg == "cancel" then
 			return state, { { to = "app:update", msg = "cancel" } }
 		end
@@ -170,6 +212,9 @@ return component {
 		local update = props.update
 		if not update then
 			return ui.row { float = "top-left", width = 0, shrink = false }
+		end
+		if update.step == "updated" then
+			return news(update)
 		end
 		local icon, label, tooltip = face(update)
 		return ui.popover {

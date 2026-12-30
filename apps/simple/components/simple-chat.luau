@@ -21,7 +21,7 @@ local simple_remote: any = use "simple-remote"
 local REMOTE: string = simple_remote {}
 local tree_chat: any = use "tree-chat"
 
-type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean? }
+type Props = { progress: any?, questions: any?, app: any, seat: number | string, window: number?, chat: string?, started: any, link: any, tools: boolean?, launcher: boolean?, loading: boolean?, room: any?, ideas: { any }?, saved: { any }?, seed: any, suggested: any, blank: boolean?, inside: string?, folder: { path: string, sure: boolean? }?, warm: boolean?, sending: any, beside: boolean?, aside: string? }
 
 -- Goes with each prompt while the panel has an empty tab. An earlier chat may
 -- have started before its brief told of tabs, so this says how.
@@ -691,6 +691,7 @@ return component {
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
 		["folder"] = "the worktree a new chat is to work in, { path, sure }: it writes no window (components/tree-chat)",
+		["aside"] = "what the agent of a new chat is told with its first prompt, out of the user's sight",
 		["beside"] = "it shows with the current chat, which keeps the keyboard and what other chats ask",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
@@ -725,6 +726,9 @@ return component {
 		end
 		if voice and voice.note then
 			table.insert(notes, voice.note)
+		end
+		if props.aside then
+			table.insert(notes, props.aside)
 		end
 		local setup = if props.chat then nil else setup_of(service, props.room)
 		if tree then

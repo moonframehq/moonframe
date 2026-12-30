@@ -116,11 +116,13 @@ fn with_simples_button() -> TempDir {
         let entry = entry.unwrap();
         std::os::unix::fs::symlink(entry.path(), components.join(entry.file_name())).unwrap();
     }
-    std::os::unix::fs::symlink(
-        apps.join("apps/simple/components/update-button.luau"),
-        components.join("update-button.luau"),
-    )
-    .unwrap();
+    for name in ["update-button.luau", "whats-new.luau"] {
+        std::os::unix::fs::symlink(
+            apps.join("apps/simple/components").join(name),
+            components.join(name),
+        )
+        .unwrap();
+    }
     dir
 }
 

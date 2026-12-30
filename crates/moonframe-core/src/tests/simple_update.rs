@@ -109,3 +109,97 @@ fn an_app_s_bar_has_the_same_button() {
         "{asked:?}"
     );
 }
+
+fn updated(ws: &mut Workspace) {
+    let update = Data::map([
+        ("step", "updated".into()),
+        ("version", "2.0.0".into()),
+        ("since", "1.9.0".into()),
+        ("page", "https://example.com/releases".into()),
+        ("installs", false.into()),
+        ("notes", Data::List(vec![])),
+        ("repo", "o/r".into()),
+        ("tags", Data::List(vec!["apps-v".into(), "simple-v".into()])),
+    ]);
+    ws.set_host("update", update);
+}
+
+fn chat_service(ws: &mut Workspace) {
+    ws.set_host(
+        "chat",
+        Data::map([
+            ("available", true.into()),
+            ("default", "claude".into()),
+            ("agents", Data::List(vec!["claude".into()])),
+            ("chats", Data::List(vec![])),
+        ]),
+    );
+}
+
+fn saw(ws: &mut Workspace) -> bool {
+    ws.take_requests()
+        .iter()
+        .any(|(_, request)| matches!(request, Request::Update(Update::Seen)))
+}
+
+/// The user sees a short question; where the diff is goes to the agent alone.
+#[test]
+fn what_s_new_asks_a_new_chat_with_a_note_for_its_agent() {
+    let (_dir, mut ws) = simple(&[]);
+    sized(&mut ws, 1100, 700);
+    chat_service(&mut ws);
+    updated(&mut ws);
+    ws.take_requests();
+    ws.take_outbox();
+    // No card to open: there is nothing to install.
+    ws.send(SHELL, BUTTON, "toggle".into());
+    assert!(!is_open(&ws));
+
+    ws.send(SHELL, BUTTON, "ask".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert!(saw(&mut ws));
+    let outbox = ws.take_outbox();
+    let start = outbox
+        .iter()
+        .map(|(_, _, msg)| msg)
+        .find(|msg| msg.get("start").is_some())
+        .expect("a chat starts");
+    let Some(Data::String(context)) = start.get("context") else {
+        panic!("{start:?}");
+    };
+    for part in [
+        "`apps-v2.0.0` or `simple-v2.0.0`",
+        "`apps-v1.9.0` or `simple-v1.9.0`",
+        "https://api.github.com/repos/o/r/compare/",
+    ] {
+        assert!(context.contains(part), "{part}");
+    }
+    let talk = ws.slot("shell/agent-chat#talk-2").unwrap();
+    let talk = talk.state().unwrap().unwrap();
+    let prompt = talk
+        .get("waiting")
+        .and_then(|waiting| waiting.get("prompt"));
+    assert_eq!(prompt, Some(&"What's new in Simple 2.0.0?".into()));
+
+    // The next new chat is not told of it.
+    ws.send(SHELL, SHELL, "new".into());
+    let shell = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    assert_eq!(shell.get("aside"), None);
+}
+
+#[test]
+fn what_s_new_can_be_put_away_without_a_chat() {
+    let (_dir, mut ws) = simple(&[]);
+    sized(&mut ws, 1100, 700);
+    chat_service(&mut ws);
+    updated(&mut ws);
+    ws.take_requests();
+    ws.take_outbox();
+    ws.send(SHELL, BUTTON, "seen".into());
+    assert!(saw(&mut ws));
+    assert!(
+        !ws.take_outbox()
+            .iter()
+            .any(|(_, _, msg)| msg.get("start").is_some())
+    );
+}

@@ -33,6 +33,8 @@ mod notes;
 mod release;
 #[cfg(feature = "updates")]
 mod schedule;
+#[cfg(feature = "updates")]
+mod seen;
 // keep-sorted end
 
 #[cfg(feature = "updates")]
@@ -44,6 +46,7 @@ pub use {
     later::{keep_later, later, load as load_later, put_off},
     release::{Found, Release, check},
     schedule::{EVERY, Reach, checked, reach, wait},
+    seen::{keep_seen, load as load_seen, news_since, seen},
 };
 
 #[cfg(feature = "updates")]
@@ -86,6 +89,21 @@ pub struct Source {
     /// The installation this run can replace in place, when running from an
     /// installed copy of the app being updated.
     pub(crate) target: Option<Target>,
+}
+
+impl Source {
+    /// The GitHub repository, `owner/repo`.
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
+    /// What the tag of a release may start with, before its version.
+    pub fn tags(&self) -> Vec<&str> {
+        if self.tag_prefixes.is_empty() {
+            return vec!["v"];
+        }
+        self.tag_prefixes.iter().map(String::as_str).collect()
+    }
 }
 
 /// This run's source of updates, set once at launch.

@@ -29,6 +29,7 @@ impl MoonframeApp {
                 }
             },
             Update::Cancel => self.cancel_update(cx),
+            Update::Seen => self.saw_news(cx),
         }
     }
 
@@ -44,6 +45,29 @@ impl MoonframeApp {
         }
         let page = release.asset.map_or(release.page, |asset| asset.url);
         cx.open_url(&page);
+    }
+
+    /// The user saw what is new in the version running: no window tells it
+    /// again.
+    fn saw_news(&mut self, cx: &mut Context<Self>) {
+        if crate::update::news_since().is_none() {
+            return;
+        }
+        crate::update::seen();
+        cx.background_executor()
+            .spawn(async { crate::update::keep_seen() })
+            .detach();
+        self.tell_update(cx);
+        let me = self.id;
+        cx.defer(move |cx| {
+            for app in hub::every(cx) {
+                app.update(cx, |app, cx| {
+                    if app.id != me {
+                        app.tell_update(cx);
+                    }
+                });
+            }
+        });
     }
 
     /// Stops the download and offers the release again. Once it is all in,
@@ -126,7 +150,7 @@ impl MoonframeApp {
     pub(super) fn tell_update(&mut self, cx: &mut Context<Self>) {
         let data = self.updating.data();
         // What it opened on the offer is not to open again on the next one.
-        if data == Data::Nil
+        if self.updating.settled()
             && let Some(drawer) = &self.updating.drawer
         {
             self.workspace
@@ -137,7 +161,35 @@ impl MoonframeApp {
 }
 
 impl Updating {
-    /// `app.update`: nil with nothing to offer.
+    /// Whether nothing is offered or on its way.
+    fn settled(&self) -> bool {
+        self.offer.is_none() && !matches!(self.step, Step::Installing { .. })
+    }
+
+    /// `app.update` with nothing to offer: what the version running has to
+    /// tell since the one whose news the user last saw, or nil.
+    fn news() -> Data {
+        let (Some(source), Some(since)) = (crate::update::source(), crate::update::news_since())
+        else {
+            return Data::Nil;
+        };
+        let tags = source.tags().into_iter().map(Data::from).collect();
+        Data::map([
+            ("step", Data::from("updated")),
+            ("version", Data::from(source.version.as_str())),
+            ("since", Data::from(since.as_str())),
+            (
+                "page",
+                Data::from(format!("https://github.com/{}/releases", source.repo()).as_str()),
+            ),
+            ("installs", Data::Bool(false)),
+            ("notes", Data::List(Vec::new())),
+            ("repo", Data::from(source.repo())),
+            ("tags", Data::List(tags)),
+        ])
+    }
+
+    /// `app.update`: nil with nothing to offer or tell.
     fn data(&self) -> Data {
         let (step, release, percent) = match (&self.step, &self.offer) {
             (
@@ -153,7 +205,7 @@ impl Updating {
                 _,
             ) => ("downloading", release, *percent),
             (_, Some(release)) => ("offered", release, None),
-            _ => return Data::Nil,
+            _ => return Self::news(),
         };
         let source = crate::update::source();
         let mut fields = vec![

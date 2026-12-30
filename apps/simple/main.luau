@@ -94,7 +94,7 @@ type State = {
 	-- The first favorites, offered over a new chat.
 	favorites: { any },
 	-- What a new chat is to be asked as it first shows.
-	begin: string?,
+	begin: string?, aside: string?, -- `aside` is for its agent, not shown
 	-- The app's window is the one in front, and what the chat provider was
 	-- last told this one shows: a chat's id, or `false`.
 	active: boolean,
@@ -272,7 +272,7 @@ local function fresh(state: State)
 	state.app, state.current = nil, nil
 	state.copy, state.example = nil, nil
 	state.opened, state.back = nil, nil
-	state.seed, state.folder = nil, nil
+	state.seed, state.folder, state.aside = nil, nil, nil
 	state.tools = false
 end
 
@@ -669,10 +669,10 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
 		-- Never send the launcher's draft attachments with a Home request.
-		if state.home then state.last += 1 end
+		if state.home or msg.aside then state.last += 1 end
 		fresh(state)
 		state.history = false
-		state.begin = msg.start_from
+		state.begin, state.aside = msg.start_from, msg.aside
 		return state, nil
 	elseif msg.msg == "resized" then
 		state.panel_width = msg.sizes[2]
@@ -793,7 +793,7 @@ return mod<<State>> {
 		state.seen = state.seen or {}
 		state.usual = state.usual or {}
 		state.favorites = state.favorites or {}
-		state.begin = nil
+		state.begin, state.aside = nil, nil
 		state.loading, state.opening = nil, nil
 		state.active = true
 		state.viewing, state.behind = nil, nil
