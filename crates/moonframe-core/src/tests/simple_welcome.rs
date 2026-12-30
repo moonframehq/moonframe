@@ -274,11 +274,11 @@ fn installing_an_agent_waits_until_something_is_sent() {
 }
 
 #[test]
-fn an_agent_can_be_connected_before_anything_is_sent() {
+fn an_agent_can_be_installed_before_anything_is_sent() {
     let user = tempfile::tempdir().unwrap();
     let mut ws = launch(user.path(), &Memory::default());
     publish(&mut ws, json!({ "agents": [] }));
-    press(&mut ws, TALK, "Connect an agent");
+    press(&mut ws, TALK, "Install an agent");
     assert!(ws.slot(WELCOME).is_none());
     assert!(drawn(&ws, SETUP).contains("Choose an agent to start"));
     assert!(!drawn(&ws, TALK).contains("Your message is kept"));
@@ -291,16 +291,18 @@ fn an_agent_can_be_connected_before_anything_is_sent() {
     assert!(ws.slot(WELCOME).is_some() && ws.slot(SETUP).is_none());
     assert!(drawn(&ws, TALK).contains("Plan my week"));
 
-    // With an agent there is nothing to connect.
-    publish(&mut ws, json!({}));
-    assert!(!drawn(&ws, TALK).contains("Connect an agent"));
+    // With an agent there is nothing to install: it is listed, alone too.
+    let controls = json!({ "claude": { "name": "Claude" } });
+    publish(&mut ws, json!({ "controls": controls }));
+    let talk = drawn(&ws, TALK);
+    assert!(talk.contains("\"Claude\"") && !talk.contains("Install an agent"));
 
     // The next launch begins with the welcome again.
     let user = tempfile::tempdir().unwrap();
     let memory = Memory::default();
     let mut ws = launch(user.path(), &memory);
     publish(&mut ws, json!({ "agents": [] }));
-    press(&mut ws, TALK, "Connect an agent");
+    press(&mut ws, TALK, "Install an agent");
     drop(ws);
     let mut ws = launch(user.path(), &memory);
     publish(&mut ws, json!({ "agents": [] }));

@@ -426,7 +426,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		agent = choices[1]
 	end
 	local offered = offers[agent]
-	if chat == nil and (#choices > 1 or (#choices == 1 and (machine or choices[1] ~= agent))) then
+	if chat == nil and (#choices > 1 or (#choices == 1 and (compact or machine or choices[1] ~= agent))) then
 		for _, name in choices do
 			local offer = offers[name]
 			table.insert(agents, { id = name, label = if offer then offer.name else name, icon = agent_icon(name) })

@@ -1,5 +1,6 @@
 -- What stands under `agent-chat`'s field while there is no agent, in place of
--- the model: the way to connect one before anything is sent, and back.
+-- the installed ones to pick from: the way to get one before anything is sent,
+-- and back.
 
 type Props = { setup: any, open: boolean? }
 
@@ -21,6 +22,6 @@ return component {
 		elseif props.open then
 			return ui.button { "Not now", icon = "chevron-left", small = true, variant = "ghost", msg = "connect" }
 		end
-		return ui.button { "Connect an agent", icon = "plug", small = true, variant = "outline", msg = "connect" }
+		return ui.button { "Install an agent", icon = "download", small = true, variant = "outline", msg = "connect" }
 	end,
 }

@@ -19,13 +19,15 @@ every five seconds (`components/simple-welcome`). They hold still under the
 pointer and behind another window. They need no agent. The first window an
 agent builds for you says once that you can ask to change it.
 
-On a computer with no agent, **Connect an agent** under the message box, or
+The agents installed on your computer are listed under the message box, to pick
+the one a new chat starts with. With none, **Install an agent** there, or
 sending your first message, lists every agent Simple can use
-(`components/agent-setup`). **Not now** goes back to the examples. **Install** gets one in a click, in your user folder
-and never as an administrator, then offers its sign-in, in the browser or with
-an API key. Where one can't be installed in a click, **Copy command** gives its
-maker's own. What you typed meanwhile stays in the box for you to send. A chat
-whose agent is signed out offers the same sign-in over its message box.
+(`components/agent-setup`). **Not now** goes back to the examples. **Install**
+gets one in a click, in your user folder and never as an administrator, then
+offers its sign-in, in the browser or with an API key. Where one can't be
+installed in a click, **Copy command** gives its maker's own. What you typed
+meanwhile stays in the box for you to send. A chat whose agent is signed out
+offers the same sign-in over its message box.
 
 - The [Schedules plugin](../../examples/plugins/schedules) comes turned on.
   On macOS or Linux, choose **View → Schedules → Enable schedules**. In a
