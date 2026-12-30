@@ -31,6 +31,27 @@ impl MoonframeApp {
         }
     }
 
+    /// Records the window, or stops to, for the shell (`app:record`).
+    pub(super) fn record_asked(
+        &mut self,
+        from: &str,
+        record: moonframe_core::Record,
+        cx: &mut Context<Self>,
+    ) {
+        let built = cfg!(all(feature = "replay", target_os = "macos"));
+        if !self.built_with(from, built, "replay") {
+            return;
+        }
+        if !self.workspace.is_shells(from) {
+            let only = Error::new("`app:record`: only the shell may ask for it");
+            return self.workspace.refuse(from, only);
+        }
+        #[cfg(all(feature = "replay", target_os = "macos"))]
+        self.record_request(record, cx);
+        #[cfg(not(all(feature = "replay", target_os = "macos")))]
+        let _ = (record, cx);
+    }
+
     /// Does what the mod `from` asked with `app:awake`, and says how it
     /// stands in `app.awake` once the system has answered.
     pub(super) fn awake_request(

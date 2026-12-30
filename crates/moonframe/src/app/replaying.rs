@@ -4,6 +4,11 @@
 use super::*;
 
 impl MoonframeApp {
+    /// The window that is recorded.
+    pub(crate) fn main_window(&self) -> WindowId {
+        self.main_window
+    }
+
     /// Shows what the window looked like, without keeping it as a choice.
     pub(crate) fn replay_look(
         &mut self,

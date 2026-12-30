@@ -109,6 +109,20 @@ impl Workspace {
         }
     }
 
+    /// Tells nobody from here on.
+    pub fn end_witness(&mut self) {
+        self.witness = None;
+    }
+
+    /// Whether `module` is the shell, or a component the shell itself draws.
+    pub fn is_shells(&self, module: &str) -> bool {
+        let mut at = module;
+        while let Some(mounted) = self.instances.get(at) {
+            at = &mounted.owner;
+        }
+        at == SHELL
+    }
+
     pub(super) fn witness_host(&self, key: &str) {
         let Some(watching) = &self.witness else {
             return;

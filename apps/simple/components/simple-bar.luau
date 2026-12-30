@@ -11,6 +11,7 @@ local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
+local record_button = use "record-button"
 local simple_ideas = use "simple-ideas"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
@@ -195,6 +196,8 @@ return component {
 			props.listed and ui.text { "Earlier Chats", size = "small", tone = "muted" },
 			props.title and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
+			-- Before the others, so that none moves as the time is told.
+			app.recording and record_button { id = "record", recording = app.recording },
 			popping("update", app.update ~= nil, update_button { id = "update", update = app.update }),
 			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
 			props.custom and icon_button { icon = "settings-2", size = "small", tooltip = "Change home", msg = "show-saved" },

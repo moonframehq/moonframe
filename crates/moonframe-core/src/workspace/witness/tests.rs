@@ -142,3 +142,26 @@ fn nothing_in_a_replay_acts() {
         Some(&Data::Integer(0))
     );
 }
+
+#[test]
+fn nobody_hears_once_it_ended() {
+    let (_dir, mut live) = app();
+    let kept = Kept::default();
+    live.witness(Box::new(kept.clone()));
+    live.end_witness();
+    let before = kept.0.borrow().clone();
+    live.set_host("label", "after".into());
+    live.send("test", SHELL, "add".into());
+    assert_eq!(*kept.0.borrow(), before);
+}
+
+#[test]
+fn only_the_shell_and_what_it_draws_are_the_shells() {
+    let (dir, _) = app();
+    let shell = SHELL_SOURCE.replace("ui.mount \"part\"", "ui.mount { \"part\", id = \"one\" }");
+    fs::write(dir.path().join("main.luau"), shell).unwrap();
+    let ws = Workspace::open(dir.path(), false);
+    let part = ws.instances.keys().next().cloned().unwrap();
+    assert!(ws.is_shells(SHELL) && ws.is_shells(&part));
+    assert!(!ws.is_shells("part") && !ws.is_shells("nobody"));
+}

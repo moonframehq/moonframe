@@ -15,6 +15,7 @@ mod disk;
 mod layer;
 mod lines;
 mod memory;
+pub(crate) mod offline;
 mod pins;
 mod rotated;
 mod routing;
@@ -45,7 +46,6 @@ use {
     std::{
         cell::RefCell,
         collections::{BTreeMap, HashMap},
-        time::Instant,
     },
     view::Frame,
 };
@@ -511,7 +511,7 @@ fn tell(
     let Some(msg) = moved else {
         return;
     };
-    match view::tell(key, frame, Instant::now()) {
+    match view::tell(key, frame, crate::motion::now()) {
         view::Tell::Now => send_move(msg, frame, sender, window, cx),
         view::Tell::Held => {},
         view::Tell::After(wait) => {
@@ -520,7 +520,7 @@ fn tell(
                 .spawn(cx, async move |cx| {
                     cx.background_executor().timer(wait).await;
                     let _ = cx.update(|window, cx| {
-                        if let Some(frame) = view::late(&key, Instant::now()) {
+                        if let Some(frame) = view::late(&key, crate::motion::now()) {
                             send_move(&msg, frame, &sender, window, cx);
                         }
                     });

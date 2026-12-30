@@ -1513,6 +1513,11 @@ end,
 - `app:update`, `msg` `"draw"`, `"install"`, `"cancel"` or `"later"`: the
   shell, and only it, draws the newer release in `app.update` in place of the
   app's own pill, and answers it (docs/updates.md, "Drawing the offer").
+- `app:record`, `msg` one of `"clip"`, `"day"`, `"pause"`, `"resume"`,
+  `"stop"`, `"discard"`, `"film"`, `"show"`, `"menu"`: records the window from
+  what it is drawn from, to draw it again as an .mp4. Only the shell and what
+  it draws may ask; `app.recording` says how it stands, and is nil in a build
+  without the `replay` feature (macOS, a prototype).
 - `app:awake`, `msg` `{ hold = true, display = false, reason = "Scanning" }`
   or `{ hold = false }`: keeps the machine from sleeping when idle until
   this mod lets go (`display` starts on); `app.awake` says `held`, `display`

@@ -1,6 +1,7 @@
 use {
     crate::Patch,
     serde::{Deserialize, Serialize},
+    std::time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -25,13 +26,49 @@ pub struct Look {
     pub zoom: f32,
 }
 
+/// What a recording is for, which decides how much of it is kept.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Take {
+    /// A long one, for its user: small, and without what was said in chats,
+    /// which it finds in their history again.
+    #[default]
+    Day,
+    /// A short one, to show others: every step of it, and with the chats it
+    /// shows, as it has to play anywhere.
+    Clip,
+}
+
+impl Take {
+    /// How often an answer coming in is kept.
+    pub fn answers_every(self) -> Duration {
+        match self {
+            Self::Day => Duration::from_secs(1),
+            Self::Clip => Duration::from_millis(33),
+        }
+    }
+
+    /// How often the pointer's place is kept as it moves.
+    pub fn moves_every(self) -> Duration {
+        match self {
+            Self::Day => Duration::from_millis(50),
+            Self::Clip => Duration::ZERO,
+        }
+    }
+}
+
 /// One thing that happened, under a short name, as there are many of them.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub enum Event {
     /// The first of a log: the app, and when it began, in milliseconds since
     /// 1970.
     #[serde(rename = "start")]
-    Start { app: String, unix_ms: u64 },
+    Start {
+        app: String,
+        unix_ms: u64,
+        #[serde(default)]
+        take: Take,
+    },
     /// `app.<key>` changed.
     #[serde(rename = "h")]
     Host(String, Patch),
@@ -57,6 +94,10 @@ pub enum Event {
     /// At, by, and whether by pixels rather than lines.
     #[serde(rename = "wh")]
     Wheel(f32, f32, f32, f32, bool),
+    /// What happened from this time to now is not worth showing: only how the
+    /// recording was paused or stopped.
+    #[serde(rename = "skip")]
+    Skip(u64),
     /// The recording stopped here: nothing may have changed for a while.
     #[serde(rename = "end")]
     End,

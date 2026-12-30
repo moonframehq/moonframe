@@ -730,7 +730,7 @@ impl MoonframeApp {
             InputEvent::Change => {
                 #[cfg(all(feature = "replay", target_os = "macos"))]
                 if !wiring.secret && self.workspace.is_kept(&wiring.owner) {
-                    crate::replay::field(key, &value);
+                    crate::replay::field(window, key, &value);
                 }
                 caret = self
                     .inputs

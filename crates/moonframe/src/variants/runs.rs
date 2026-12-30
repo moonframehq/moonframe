@@ -51,6 +51,14 @@ impl Base {
         })
     }
 
+    /// The app again, for a command of its own.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    pub(crate) fn again(&self) -> Command {
+        let mut command = Command::new(&self.exe);
+        command.args(&self.args);
+        command
+    }
+
     /// These, with each variant in Developer Mode unless `release`.
     pub(crate) fn in_mode(mut self, release: bool) -> Self {
         self.release = release;

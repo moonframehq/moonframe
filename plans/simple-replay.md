@@ -1,8 +1,10 @@
 # Replay: your day in Simple, played again
 
-Status (2026-12-30): the prototype (step 1) records Simple, behind the `replay`
-Cargo feature of a macOS build; drawing it again is being tried out. The
-player's look is picked: `design/simple-replay/mockups.luau`.
+Status (2026-12-30): the prototype records Simple and films it, behind the
+`replay` Cargo feature of a macOS build, which no release has. The header bar has
+its button and the red pill with the time (picked from
+`design/simple-replay/header.luau`). The player's look is picked too, and not
+built: `design/simple-replay/mockups.luau`.
 
 A day of work played again as it looked: the window, your pointer and clicks,
 and replies streaming at their own pace, at any speed, saved as an .mp4.
@@ -21,6 +23,21 @@ and replies streaming at their own pace, at any speed, saved as an .mp4.
 
 Proposed, not agreed yet: the video blurs chat text and names unless told not
 to; the format lives in Moonkit, so that Sheprd can use it.
+
+## A clip and a day
+
+| | Clip | Day |
+| --- | --- | --- |
+| For | Showing somebody how you do something | Yourself |
+| Chat text | In the recording, as it showed | Left out, and found in the history again |
+| Answers, pointer | Every update, every move | Once a second, 20 places a second |
+| Film | As fast as it was, 60 pictures a second, with animations | 10 times faster, pauses cut |
+| Afterwards | The recording is deleted once its film is made | Kept |
+
+A clip's film is as smooth however long it takes to make: animations go by the
+film's own clock, one sixtieth of a second a picture. It ends at the click that
+opened the button's panel, so that stopping is not in it; a pause is cut the same
+way.
 
 ## What is recorded
 
@@ -43,9 +60,12 @@ an agent thinks or runs a tool. Tokens a second follow from it.
 - **Plugin off**: no recorder, no writer thread, no files. Turning it off while
   it records stops the recording first.
 - **Plugin on, not started** (as installed): a Start button, and nothing kept.
-- **Recording**: a red dot and the time in the header bar. A click on it offers
-  Pause, Stop and Forget the last hour. The shell draws it from what the host
-  says, not the plugin, so nothing can record without it showing.
+- **Recording**: a red pill with the time in the header bar. A click on it offers
+  Pause and Stop, and later Forget the last hour. The shell draws it from what
+  the host says (`app.recording`), not the plugin, so nothing can record without
+  it showing. Only the shell may ask (`app:record`).
+
+The prototype is not a plugin yet: a build that can record has the button.
 
 Proposed, so that recordings nobody watches do not pile up:
 
@@ -83,12 +103,16 @@ Proposed, so that recordings nobody watches do not pile up:
 - Web pages, terminals and video are drawn outside these views: a placeholder
   at first.
 - A deleted chat is gone from the replay too. A message is found by a mark of
-  its whole text, else of how it begins; one found by neither shows "This
-  message is no longer in your chats."
+  all of it that showed; one that is nowhere shows "This message is no longer in
+  your chats."
+- What an agent thought, the commands it ran, their output and its questions are
+  in no history, so a day shows only that there were some: "Ran a command".
 - .mp4 on macOS only at first.
-
-- The prototype's log still holds the user's own prompts, from text fields, chat
-  titles and mods' state. A deleted chat must take those with it too.
+- A day still holds what the user typed in text fields, chats' titles and what
+  mods keep in their own state (such as what a search of the chats found). A
+  deleted chat must take those with it too.
+- A clip still being recorded, or filmed, when Simple quits leaves its recording
+  behind, with the chat text in it. Nothing deletes it yet.
 
 ## Privacy
 
@@ -134,3 +158,17 @@ window the agent wrote, scrolling), on a busy Mac, 2026-12-30:
 - **Apart:** the scroll bar stays shown, the app's own notices (a failed
   provider) are missing, a map's route came slightly early, and a chat was a few
   pixels off in the middle of a scroll.
+
+Clips, the same day, recorded and stopped with the header bar's own buttons:
+
+- **Cost while recording:** 427 values took the main thread 2.56 ms in all over
+  16.3 s. Across the runs the longest one took from 0.01 to 1.96 ms.
+- **Film:** 31.6 s at 60 pictures a second took 36 s to make, at 2360x1576, in
+  17 MB. It is made in a process of its own, which takes about 410 MB while it
+  runs; the app stays at 224 MB.
+- **Cut:** 16.3 s with a pause and a stop came out as 13.3 s, without the
+  controls.
+- **Maps:** the tiles come from the disk and the routes from the recording, so
+  the film shows the real ones without asking for anything.
+- `replay check` draws a map coarser than the window did: it draws at one pixel
+  a point, for which the window kept no tiles. A film draws at two.

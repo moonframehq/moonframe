@@ -2,7 +2,7 @@
 
 use {
     super::{
-        Asked, LOG,
+        Asked, LOG, PROGRESS,
         player::{Day, Player},
         pointer,
         texts::{Texts, history},
@@ -12,7 +12,7 @@ use {
     moonframe_packages::paths::Folders,
     moonframe_replay::{Event, Reader},
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         fs,
         path::{Path, PathBuf},
         sync::mpsc,
@@ -30,25 +30,31 @@ const LARGEST: (f32, f32) = (4096., 2304.);
 const CLOSE: u8 = 12;
 
 fn open(folders: &Folders, asked: &Asked) -> Result<Player, String> {
-    let day = Day::read(&asked.folder)?;
-    let mut chats: Vec<&str> = day.said.chats().collect();
-    chats.sort_unstable();
-    chats.dedup();
+    let mut day = Day::read(&asked.folder)?;
     let texts = match history(folders.profile.as_deref()) {
-        Some(path) => Texts::read(&path, &chats)?,
+        Some(path) => {
+            let chats: BTreeSet<&str> = day.said.chats().collect();
+            Texts::read(&path, &chats)?
+        },
         None => Texts::default(),
     };
-    Player::open(folders, day, texts)
+    day.said.resolve(&texts);
+    Player::open(folders, day)
 }
 
 /// The times of the log each picture of the film shows: `speed` times as fast,
-/// with pauses cut to `quiet`.
+/// without what is not worth showing, and with pauses cut to `quiet`.
 fn times(day: &Day, asked: &Asked) -> Vec<u64> {
     let step = 1000. * asked.speed / asked.rate as f64;
-    let (mut times, mut at) = (Vec::new(), 0.);
+    let (mut times, mut at) = (Vec::new(), 0_f64);
     let mut busy = day.busy.iter().copied().peekable();
     let mut last = 0;
-    while at <= day.end as f64 {
+    loop {
+        at = at.max(day.worth(at as u64) as f64);
+        // The end itself is skipped to when how it was stopped is.
+        if at > day.end as f64 || (at == day.end as f64 && day.is_skipped_to(day.end)) {
+            break;
+        }
         times.push(at as u64);
         while let Some(when) = busy.next_if(|when| *when as f64 <= at) {
             last = when;
@@ -68,6 +74,66 @@ pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
     if out.exists() {
         return Err(format!("{} is already there", out.display()));
     }
+    let made = draw(folders, asked, out);
+    if made.is_err() {
+        // Nothing can play the part of it there is.
+        let _ = fs::remove_file(out);
+    }
+    made
+}
+
+/// Encodes the pictures sent, on a thread of its own; what came of it. One that
+/// failed is told of before the encoder is let go, which may never return.
+fn encoder(
+    path: PathBuf,
+    size: (u32, u32),
+    rate: usize,
+) -> (
+    mpsc::SyncSender<RgbaImage>,
+    mpsc::Receiver<Result<(), String>>,
+) {
+    let (send, pictures) = mpsc::sync_channel::<RgbaImage>(WAITING);
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut movie = match Movie::new(&path, (size.0 as usize, size.1 as usize), rate) {
+            Ok(movie) => movie,
+            Err(problem) => return tell.send(Err(problem)),
+        };
+        let added = pictures.iter().try_for_each(|mut picture| {
+            if (picture.width(), picture.height()) != size {
+                picture = fitted(&picture, size);
+            }
+            for pixel in picture.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
+            movie.add(&picture)
+        });
+        match added {
+            Ok(()) => tell.send(movie.finish()),
+            Err(problem) => tell.send(Err(problem)),
+        }
+    });
+    (send, told)
+}
+
+/// Says how much of a film is made, each time that is another percent.
+struct Progress {
+    asked: bool,
+    all: usize,
+    said: Option<usize>,
+}
+
+impl Progress {
+    fn say(&mut self, done: usize) {
+        let percent = done * 100 / self.all.max(1);
+        if self.asked && self.said != Some(percent) {
+            self.said = Some(percent);
+            println!("{PROGRESS}{percent}");
+        }
+    }
+}
+
+fn draw(folders: &Folders, asked: &Asked, out: &Path) -> Result<String, String> {
     let since = Instant::now();
     let mut player = open(folders, asked)?;
     let times = times(player.day(), asked);
@@ -76,32 +142,27 @@ pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
     let opened = since.elapsed();
     let mut last = player.picture()?;
     let size = film_size(player.day().largest(), player.scale);
-    let (send, pictures) = mpsc::sync_channel::<RgbaImage>(WAITING);
-    let (path, rate) = (out.clone(), asked.rate);
-    let encoder = std::thread::spawn(move || {
-        let mut movie = Movie::new(&path, (size.0 as usize, size.1 as usize), rate)?;
-        while let Ok(mut picture) = pictures.recv() {
-            if (picture.width(), picture.height()) != size {
-                picture = fitted(&picture, size);
-            }
-            for pixel in picture.pixels_mut() {
-                pixel.0.swap(0, 2);
-            }
-            movie.add(&picture)?;
-        }
-        movie.finish()
-    });
+    let (send, encoded) = encoder(out.to_owned(), size, asked.rate);
     let (mut alike, mut missing) = (0, 0);
     let mut ring: Option<(u64, usize)> = None;
     let ring_length = (RING.as_secs_f64() * asked.rate as f64).max(1.);
+    let mut progress = Progress {
+        asked: asked.progress,
+        all: times.len(),
+        said: None,
+    };
+    let step = Duration::from_secs(1) / asked.rate as u32;
     for (index, at) in times.iter().enumerate() {
-        if player.go_to(*at)? {
+        progress.say(index);
+        let passed = index > 0 && player.pass(step)?;
+        if player.go_to(*at)? || passed {
             last = player.picture()?;
         } else {
             alike += 1;
         }
-        missing = missing.max(player.missing);
+        missing = missing.max(player.back.missing);
         if let Some(clicked) = player.clicked
+            && player.day().worth(clicked) == clicked
             && ring.is_none_or(|(when, _)| when != clicked)
         {
             ring = Some((clicked, index));
@@ -117,7 +178,7 @@ pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
         }
     }
     drop(send);
-    encoder.join().map_err(|_| "the encoder failed")??;
+    encoded.recv().map_err(|_| "the encoder failed")??;
     let (took, size) = (
         since.elapsed(),
         fs::metadata(out).map_or(0, |file| file.len()),
@@ -202,7 +263,7 @@ pub(super) fn check(folders: &Folders, asked: &Asked) -> Result<String, String> 
         let text = format!(
             "{at:>8} ms  {:>7.3}% apart  {} texts missing\n",
             apart * 100.,
-            player.missing
+            player.back.missing
         );
         said.push_str(&text);
     }
@@ -260,7 +321,9 @@ pub(super) fn stats(asked: &Asked) -> Result<String, String> {
             Event::State(key, _) => format!("state of {key}"),
             Event::Source(..) => "files".to_owned(),
             Event::Field(..) => "fields".to_owned(),
-            Event::Start { .. } | Event::End | Event::Look(_) => "window".to_owned(),
+            Event::Start { .. } | Event::End | Event::Look(_) | Event::Skip(_) => {
+                "window".to_owned()
+            },
             Event::Picture(_) => "pictures' names".to_owned(),
             Event::Move(..) => "pointer moves".to_owned(),
             Event::Down(..) | Event::Up(..) => "clicks".to_owned(),

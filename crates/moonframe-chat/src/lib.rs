@@ -178,7 +178,7 @@ mod words;
 pub use copies::{Fill, set_copy_fill};
 use program::end_chat;
 #[cfg(feature = "replay")]
-pub use replay::{said_in, said_line, said_opening};
+pub use replay::{Message, said_in, said_line, said_opening};
 
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},

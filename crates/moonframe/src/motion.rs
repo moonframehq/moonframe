@@ -19,6 +19,8 @@ mod lists;
 mod reduce;
 mod slow;
 
+#[cfg(all(feature = "replay", target_os = "macos"))]
+pub(crate) use slow::set_film_time;
 pub(crate) use {
     lists::{Leaves, ListRow, ListRows, Lists, Moving},
     reduce::{is_reduced, set_reduced},
@@ -405,7 +407,7 @@ impl Motion {
                 started: None,
                 first: None,
             },
-            Instant::now(),
+            now(),
         );
     }
 
@@ -418,7 +420,7 @@ impl Motion {
     /// Where the list or scrolling frame at `path` is scrolled.
     pub(crate) fn scroll(&mut self, path: &str) -> ScrollHandle {
         self.scrolls
-            .get_or(path, Instant::now(), ScrollHandle::default)
+            .get_or(path, now(), ScrollHandle::default)
             .clone()
     }
 
@@ -430,9 +432,7 @@ impl Motion {
         target: Option<&ScrollTo>,
     ) -> (ScrollHandle, Option<Rc<Pending>>) {
         let handle = self.scroll(path);
-        let (previous, pending) = self
-            .scroll_targets
-            .get_or(path, Instant::now(), || (None, None));
+        let (previous, pending) = self.scroll_targets.get_or(path, now(), || (None, None));
         if !same_request(previous.as_ref(), target) {
             *pending = match target {
                 Some(ScrollTo::Child(index)) => Some(Rc::new(Pending::child(index - 1))),
@@ -459,12 +459,12 @@ impl Motion {
 
     /// What the popover at `path` measured.
     pub(crate) fn room(&mut self, path: &str) -> Rc<Room> {
-        self.rooms.get_or(path, Instant::now(), Rc::default).clone()
+        self.rooms.get_or(path, now(), Rc::default).clone()
     }
 
     /// Where the size of the keyed child at `key` is kept.
     pub(crate) fn size(&mut self, key: &str) -> Rc<Cell<Option<Size<Pixels>>>> {
-        self.sizes.get_or(key, Instant::now(), Rc::default).clone()
+        self.sizes.get_or(key, now(), Rc::default).clone()
     }
 
     /// How much of the pane at `key` shows at `now`, given what the view

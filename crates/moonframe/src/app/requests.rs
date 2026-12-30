@@ -122,6 +122,7 @@ impl MoonframeApp {
                 });
             },
             Request::Dock(dock) => self.dock_request(from, &dock),
+            Request::Record(record) => self.record_asked(from, record, cx),
             Request::Restart(name) => self.restart_provider(from, &name, cx),
             Request::AllowHttp(request) => self.allow_http(from, &request, cx),
             Request::AllowFiles(request) => self.allow_files(from, &request, cx),

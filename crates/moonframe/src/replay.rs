@@ -1,9 +1,10 @@
 //! A window's day, recorded and drawn again: a prototype (`replay` feature,
 //! see plans/simple-replay.md).
 //!
-//! `MOONFRAME_RECORD=/abs/folder` records what the window is drawn from
-//! ([`record`]) while the app runs. `moonframe replay film FOLDER --out X.mp4`
-//! draws it again offscreen, with no providers and nothing that can act.
+//! The shell starts and stops recording what the window is drawn from with
+//! `app:record` ([`record`]); `MOONFRAME_RECORD=/abs/folder` records all of a
+//! run. `moonframe replay film FOLDER --out X.mp4` draws it again offscreen,
+//! with no providers and nothing that can act.
 
 // keep-sorted start
 mod drive;
@@ -13,6 +14,10 @@ mod pointer;
 mod record;
 mod texts;
 // keep-sorted end
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;
 
 pub(crate) use record::{field, listener, reloaded, start};
 
@@ -29,8 +34,35 @@ const SOURCES: &[&str] = &["components", "main.luau", "mods", "style.luau"];
 /// The log's file in its folder.
 const LOG: &str = "log.jsonl.zst";
 
-/// The words after `moonframe replay`; a folder may be called that too.
-pub(crate) const COMMANDS: &[&str] = &["check", "film", "stats"];
+/// What a line that says how much of a film is made begins with.
+const PROGRESS: &str = "progress ";
+
+/// A word after `moonframe replay`.
+#[derive(Clone, Copy)]
+enum Command {
+    /// Draws the pictures kept in a recording again, and compares.
+    Check,
+    Film,
+    /// Says what a recording holds.
+    Stats,
+}
+
+impl Command {
+    fn parse(word: &str) -> Option<Self> {
+        Some(match word {
+            "check" => Self::Check,
+            "film" => Self::Film,
+            "stats" => Self::Stats,
+            _ => return None,
+        })
+    }
+}
+
+/// Whether `word` after `moonframe replay` is one of its commands; a folder may
+/// be called `replay` too.
+pub(crate) fn is_command(word: &str) -> bool {
+    Command::parse(word).is_some()
+}
 
 /// What `film` and `check` were asked.
 struct Asked {
@@ -42,10 +74,12 @@ struct Asked {
     rate: usize,
     /// The longest pause kept, in milliseconds of the day.
     quiet: u64,
+    /// Says how much of the film is made, for another process.
+    progress: bool,
 }
 
 const USAGE: &str =
-    "usage: moonframe replay film FOLDER --out FILE.mp4 [--speed 10] [--rate 30] [--quiet SECONDS]
+    "usage: moonframe replay film FOLDER --out FILE.mp4 [--speed 10] [--rate 30] [--quiet SECONDS] [--progress]
        moonframe replay check FOLDER --out FOLDER
        moonframe replay stats FOLDER";
 
@@ -59,8 +93,13 @@ impl Asked {
             speed: 1.,
             rate: 30,
             quiet: u64::MAX,
+            progress: false,
         };
         while let Some(word) = words.next() {
+            if word == "--progress" {
+                asked.progress = true;
+                continue;
+            }
             let value = words.next().ok_or(USAGE)?;
             let number = || {
                 let number = value.parse::<f64>().ok();
@@ -82,16 +121,17 @@ impl Asked {
 
 /// `moonframe replay ...`.
 pub(crate) fn run(folders: &Folders, words: &[String]) -> ExitCode {
-    let asked = words.split_first().ok_or(USAGE.to_owned());
-    let done = asked.and_then(|(command, rest)| {
+    let done = || {
+        let (command, rest) = words.split_first().ok_or(USAGE)?;
+        let command = Command::parse(command).ok_or(USAGE)?;
         let asked = Asked::read(rest)?;
-        match command.as_str() {
-            "film" => film::film(folders, &asked),
-            "check" => film::check(folders, &asked),
-            _ => film::stats(&asked),
+        match command {
+            Command::Check => film::check(folders, &asked),
+            Command::Film => film::film(folders, &asked),
+            Command::Stats => film::stats(&asked),
         }
-    });
-    match done {
+    };
+    match done() {
         Ok(said) => {
             println!("{said}");
             ExitCode::SUCCESS

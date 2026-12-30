@@ -435,21 +435,10 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
     } else {
         (None, text)
     };
-    let mut lines: Vec<&str> = prompt.split('\n').collect();
-    let mut names = Vec::new();
-    for _ in 0..files {
-        match lines.last() {
-            Some(line) if line.starts_with(ATTACHED) => {
-                names.push(text::head(&line[ATTACHED.len()..], 512));
-                lines.pop();
-            },
-            _ => break,
-        }
-    }
-    names.reverse();
+    let (words, names) = said_with_files(prompt, files);
     Row::User {
         key,
-        text: text::head(lines.join("\n").trim_end(), limits.text),
+        text: text::head(&words, limits.text),
         files: names,
         context: context.is_some(),
         guest: guest.map(guest_name),
@@ -459,6 +448,22 @@ fn user(key: String, text: &str, files: usize, guest: Option<&Guest>, limits: &L
             .then(|| poked(text).0.map(|by| text::head(by, 100)))
             .flatten(),
     }
+}
+
+/// What the user said in `prompt`, and the names of the `files` its last
+/// lines say went with it.
+pub fn said_with_files(prompt: &str, files: usize) -> (String, Vec<String>) {
+    let mut lines: Vec<&str> = prompt.split('\n').collect();
+    let mut names = Vec::new();
+    for _ in 0..files {
+        match lines.last().and_then(|line| line.strip_prefix(ATTACHED)) {
+            Some(name) => names.push(text::head(name, 512)),
+            None => break,
+        }
+        lines.pop();
+    }
+    names.reverse();
+    (lines.join("\n").trim_end().to_owned(), names)
 }
 
 /// A run of tool calls, with the thoughts between them, as one group. Its

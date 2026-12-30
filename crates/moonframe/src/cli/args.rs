@@ -273,7 +273,7 @@ pub(super) fn parse_args(
                 let rest: Vec<String> = args.by_ref().collect();
                 if rest
                     .first()
-                    .is_some_and(|word| crate::replay::COMMANDS.contains(&word.as_str()))
+                    .is_some_and(|word| crate::replay::is_command(word))
                 {
                     command = Some(Command::Replay(rest));
                 } else {

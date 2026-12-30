@@ -19,6 +19,8 @@ mod runs;
 mod spec;
 mod windows;
 
+#[cfg(all(feature = "replay", target_os = "macos"))]
+pub(crate) use runs::Base as Run;
 pub(crate) use {
     child::{Child, dark_asked, hidden, running, size_asked, title},
     grid::MIN_ZOOM,

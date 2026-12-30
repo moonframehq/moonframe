@@ -30,6 +30,7 @@ mod pdf;
 mod pick;
 mod pick_block;
 mod privacy;
+mod record;
 mod selection;
 mod share;
 mod show;
@@ -70,6 +71,7 @@ pub use {
     pick::{Pick, PickKind},
     pick_block::{PickBlock, PickedBlock},
     privacy::{PrivacyPane, PrivacyRequest},
+    record::Record,
     selection::{AccessibilityRequest, FrontApp, FrontSelection, MAX_SELECTION, SelectionRequest},
     share::Share,
     show::Show,
@@ -131,6 +133,9 @@ pub enum Request {
     /// `app:awake`: keeps the machine, and by default the display, from
     /// sleeping until this mod lets go; `app.awake` says how that stands.
     Awake(Awake),
+    /// `app:record`: records the window, to draw it again as a film; only the
+    /// shell may ask. `app.recording` says how that stands.
+    Record(Record),
     /// `app:capture`: an area of the screen the user picks, kept as a
     /// picture, with its text when asked; it goes back to the mod.
     Capture(Capture),
@@ -337,6 +342,7 @@ requests! {
     "desktop" => |msg| desktop::parse(msg).map(Request::Desktop),
     "dock" => |msg| dock::dock(msg).map(Request::Dock),
     "now-playing" => |msg| now_playing::parse(msg).map(Request::NowPlaying),
+    "record" => |msg| token("record", msg, Record::parse, Record::NAMES).map(Request::Record),
     "restart" => |msg| restart(msg).map(Request::Restart),
     "allow-http" => |msg| allow_http::allow_http(msg).map(Request::AllowHttp),
     "allow-files" => |msg| allow_files::allow_files(msg).map(Request::AllowFiles),

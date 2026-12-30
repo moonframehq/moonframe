@@ -1,10 +1,7 @@
 //! The window, drawn again offscreen at any time of a log.
 
 use {
-    super::{
-        LOG, SOURCES, data,
-        texts::{CUT, Texts},
-    },
+    super::{LOG, SOURCES, data, texts::CUT},
     crate::{
         app::{Hub, Launch, MainWindow, MoonframeApp},
         backends::Backends,
@@ -18,8 +15,8 @@ use {
     moonframe_packages::paths::Folders,
     moonframe_providers::Natives,
     moonframe_replay::{
-        Button, Event, Look, Reader, apply,
-        said::{self, Said},
+        Button, Event, Look, Reader, Take, apply,
+        said::{Back, Said},
     },
     serde_json::Value,
     std::{
@@ -36,8 +33,16 @@ const SETTLE: usize = 4;
 
 /// A whole log, with what has to be known ahead.
 pub(super) struct Day {
+    /// Where the recording is, with the routes its maps show.
+    #[cfg(feature = "map")]
+    folder: PathBuf,
+    pub(super) take: Take,
     pub(super) events: Vec<(u64, Event)>,
     pub(super) said: Said,
+    /// When answers were coming in, in order.
+    coming: Vec<(u64, u64)>,
+    /// From when to when there is nothing worth showing, in order.
+    skipped: Vec<(u64, u64)>,
     /// When something the user did or could see happened.
     pub(super) busy: Vec<u64>,
     pub(super) end: u64,
@@ -50,7 +55,8 @@ impl Day {
         let failed = |error: io::Error| format!("{}: {error}", path.display());
         let mut reader = Reader::open(&path).map_err(failed)?;
         let (mut events, mut busy, mut look) = (Vec::new(), Vec::new(), None);
-        let (mut said, mut chats) = (Said::default(), Value::Null);
+        let (mut take, mut skipped) = (Take::Day, Vec::new());
+        let (mut said, mut chats) = (Said::new(take.answers_every()), Value::Null);
         while let Some((at, event, _)) = reader.next_event().map_err(failed)? {
             match &event {
                 Event::Host(key, patch) if key == "chat" => {
@@ -62,11 +68,12 @@ impl Day {
                     look.get_or_insert_with(|| seen.clone());
                     busy.push(at);
                 },
-                Event::Host(..)
-                | Event::HostGone(_)
-                | Event::Start { .. }
-                | Event::End
-                | Event::Picture(_) => {},
+                Event::Start { take: of, .. } => {
+                    take = *of;
+                    said = Said::new(take.answers_every());
+                },
+                Event::Skip(from) => skipped.push((*from, at)),
+                Event::Host(..) | Event::HostGone(_) | Event::End | Event::Picture(_) => {},
                 _ => busy.push(at),
             }
             events.push((at, event));
@@ -74,14 +81,37 @@ impl Day {
         Ok(Self {
             end: events.last().map_or(0, |(at, _)| *at),
             look: look.ok_or("the log never says how large the window was")?,
+            #[cfg(feature = "map")]
+            folder: folder.to_owned(),
+            take,
+            coming: said.coming(),
+            skipped,
             events,
             said,
             busy,
         })
     }
-}
 
-impl Day {
+    /// Whether more of an answer shows at a time than just before.
+    fn is_coming(&self, at: u64) -> bool {
+        let next = self.coming.partition_point(|(_, to)| *to < at);
+        self.coming.get(next).is_some_and(|(from, _)| *from <= at)
+    }
+
+    /// Whether what came right before `at` is not worth showing.
+    pub(super) fn is_skipped_to(&self, at: u64) -> bool {
+        self.skipped.iter().any(|(_, to)| *to == at)
+    }
+
+    /// When what is worth showing goes on: at `at` itself mostly.
+    pub(super) fn worth(&self, at: u64) -> u64 {
+        let skipped = self
+            .skipped
+            .iter()
+            .find(|(from, to)| (*from..*to).contains(&at));
+        skipped.map_or(at, |(_, to)| *to)
+    }
+
     /// The most points across and down the window ever had.
     pub(super) fn largest(&self) -> (f32, f32) {
         let looks = self.events.iter().filter_map(|(_, event)| match event {
@@ -117,7 +147,6 @@ pub(super) struct Player {
     window: AnyWindowHandle,
     app: Entity<MoonframeApp>,
     day: Day,
-    texts: Texts,
     next: usize,
     hosts: BTreeMap<String, Value>,
     states: BTreeMap<String, Value>,
@@ -125,14 +154,18 @@ pub(super) struct Player {
     new_hosts: BTreeSet<String>,
     new_states: BTreeSet<String>,
     new_files: bool,
-    /// Words for fields that are not drawn yet.
+    /// Words for fields that are not drawn yet, and whether any are new since
+    /// they were last tried: a field that is never drawn draws nothing.
     fields: HashMap<String, String>,
+    new_fields: bool,
+    /// The button held down, for what the pointer drags.
+    held: Option<MouseButton>,
     pub(super) pointer: Option<(f32, f32)>,
     pub(super) clicked: Option<u64>,
     pub(super) scale: f32,
     pub(super) took: Took,
-    /// Messages whose text was nowhere, in the last views run.
-    pub(super) missing: usize,
+    /// What came of putting the messages back, in the last views run.
+    pub(super) back: Back,
     /// The user's folder as it was, which the log's files go in.
     own: PathBuf,
     _user: tempfile::TempDir,
@@ -177,7 +210,7 @@ fn user_folder(folders: &Folders) -> io::Result<(tempfile::TempDir, Folders)> {
 }
 
 impl Player {
-    pub(super) fn open(folders: &Folders, day: Day, texts: Texts) -> Result<Self, String> {
+    pub(super) fn open(folders: &Folders, day: Day) -> Result<Self, String> {
         let (user, then) = user_folder(folders).map_err(|error| error.to_string())?;
         let own = then.own().ok_or("no folder of the user's")?;
         let mut cx = HeadlessAppContext::with_platform(
@@ -190,9 +223,14 @@ impl Player {
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::actions::bind_keys(cx);
-            // Nothing moves by a clock the log has no part in.
-            cx.set_reduce_motion(true);
+            // Pictures too far apart to show how something moves show it where
+            // it went.
+            cx.set_reduce_motion(day.take == Take::Day);
         });
+        // Nothing moves by a clock the log has no part in, nor asks for more.
+        crate::motion::set_film_time(cx.update(|cx| cx.background_executor().now()));
+        #[cfg(feature = "map")]
+        crate::render::map::offline::begin(&day.folder);
         let roots = then.roots();
         let mut workspace =
             crate::capabilities::open_for_window(roots.clone(), day.look.dark, None);
@@ -243,7 +281,6 @@ impl Player {
             window: window.into(),
             app: app.ok_or("the window opened without the app")?,
             day,
-            texts,
             next: 0,
             hosts: BTreeMap::new(),
             states: BTreeMap::new(),
@@ -251,11 +288,13 @@ impl Player {
             new_states: BTreeSet::new(),
             new_files: false,
             fields: HashMap::new(),
+            new_fields: false,
+            held: None,
             pointer: None,
             clicked: None,
             scale: 2.,
             took: Took::default(),
-            missing: 0,
+            back: Back::default(),
             own,
             _user: user,
         })
@@ -265,35 +304,54 @@ impl Player {
         &self.day
     }
 
+    /// Lets `time` pass for all that moves by itself. Whether anything may look
+    /// different for it.
+    pub(super) fn pass(&mut self, time: Duration) -> Result<bool, String> {
+        if self.day.take == Take::Day {
+            return Ok(false);
+        }
+        self.cx.advance_clock(time);
+        let now = self.cx.update(|cx| cx.background_executor().now());
+        crate::motion::set_film_time(now);
+        self.draw()?;
+        Ok(true)
+    }
+
     /// Goes on to a time of the log. Whether anything may look different.
     pub(super) fn go_to(&mut self, at: u64) -> Result<bool, String> {
         let before = (self.pointer, self.took.drawn);
         let mut moved = None;
-        while let Some((when, event)) = self.day.events.get(self.next).cloned() {
-            if when > at {
-                break;
-            }
+        while let Some((when, event)) = self
+            .day
+            .events
+            .get(self.next)
+            .filter(|(when, _)| *when <= at)
+            .cloned()
+        {
             self.next += 1;
             match event {
                 Event::Move(x, y) => {
                     self.pointer = Some((x, y));
                     moved = Some((x, y));
-                    continue;
                 },
                 event => self.hear(when, event)?,
             }
         }
-        if let Some((x, y)) = moved {
-            self.show(at)?;
-            self.input(PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(x), px(y)),
-                pressed_button: None,
-                modifiers: Modifiers::default(),
-            }))?;
-            self.draw()?;
-        }
         self.show(at)?;
+        if let Some(to) = moved {
+            self.point(to)?;
+        }
         Ok(before != (self.pointer, self.took.drawn))
+    }
+
+    /// Moves the pointer there, with the button it holds.
+    fn point(&mut self, (x, y): (f32, f32)) -> Result<(), String> {
+        self.input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: self.held,
+            modifiers: Modifiers::default(),
+        }))?;
+        self.draw()
     }
 
     fn hear(&mut self, at: u64, event: Event) -> Result<(), String> {
@@ -335,22 +393,18 @@ impl Player {
             },
             Event::Field(key, text) => {
                 self.fields.insert(key, text);
+                self.new_fields = true;
                 self.show(at)?;
             },
             Event::Down(x, y, button, clicks) => {
                 self.show(at)?;
                 (self.pointer, self.clicked) = (Some((x, y)), Some(at));
-                let position = point(px(x), px(y));
                 // What is under it hears that it is there first.
-                self.input(PlatformInput::MouseMove(MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers: Modifiers::default(),
-                }))?;
-                self.draw()?;
+                self.point((x, y))?;
+                self.held = Some(mouse(button));
                 self.input(PlatformInput::MouseDown(MouseDownEvent {
                     button: mouse(button),
-                    position,
+                    position: point(px(x), px(y)),
                     click_count: clicks as usize,
                     ..Default::default()
                 }))?;
@@ -358,6 +412,12 @@ impl Player {
             },
             Event::Up(x, y, button, clicks) => {
                 self.show(at)?;
+                // Where it was dragged to, which a move may not have said.
+                if self.pointer != Some((x, y)) {
+                    self.pointer = Some((x, y));
+                    self.point((x, y))?;
+                }
+                self.held = None;
                 self.input(PlatformInput::MouseUp(MouseUpEvent {
                     button: mouse(button),
                     position: point(px(x), px(y)),
@@ -379,7 +439,11 @@ impl Player {
                 }))?;
                 self.draw()?;
             },
-            Event::Start { .. } | Event::End | Event::Move(..) | Event::Picture(_) => {},
+            Event::Start { .. }
+            | Event::End
+            | Event::Move(..)
+            | Event::Picture(_)
+            | Event::Skip(_) => {},
         }
         Ok(())
     }
@@ -396,33 +460,31 @@ impl Player {
 
     /// Runs the views on what changed, if anything did, and draws.
     fn show(&mut self, at: u64) -> Result<(), String> {
-        let coming = self.hosts.contains_key("chat") && self.day.said.coming(at);
-        if coming {
+        if self.hosts.contains_key("chat") && self.day.is_coming(at) {
             self.new_hosts.insert("chat".to_owned());
         }
         if self.new_hosts.is_empty()
             && self.new_states.is_empty()
             && !self.new_files
-            && self.fields.is_empty()
+            && !self.new_fields
         {
             return Ok(());
         }
         let since = Instant::now();
-        let (mut hosts, mut missing) = (Vec::new(), None);
+        let (mut hosts, mut back) = (Vec::new(), None);
         for key in std::mem::take(&mut self.new_hosts) {
             let value = self.hosts.get(&key).map(|value| {
                 if key != "chat" {
                     return data(value);
                 }
-                let (mut value, mut gone) = (value.clone(), 0);
-                let find = |chat: &str, by: &said::Mark| self.texts.find(chat, by);
-                self.day.said.put_back(at, &mut value, CUT, find, &mut gone);
-                missing = Some(gone);
+                let mut value = value.clone();
+                back = Some(self.day.said.put_back(at, &mut value, CUT));
                 data(&value)
             });
             hosts.push((key, value));
         }
-        self.missing = missing.unwrap_or(self.missing);
+        self.back = back.unwrap_or(self.back);
+        self.new_fields = false;
         let states: Vec<_> = std::mem::take(&mut self.new_states)
             .into_iter()
             .filter_map(|key| Some((data(self.states.get(&key)?), key)))
@@ -456,6 +518,15 @@ impl Player {
         })?;
         self.fields = fields;
         self.draw()
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_workspace<R>(
+        &mut self,
+        f: impl FnOnce(&moonframe_core::Workspace) -> R,
+    ) -> R {
+        let app = self.app.clone();
+        self.cx.update(|cx| f(&app.read(cx).workspace))
     }
 
     fn in_window<R>(

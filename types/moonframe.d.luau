@@ -4056,6 +4056,26 @@ export type AwakeState = {
 	problem: string?,
 }
 
+-- How recording the window stands (`app:record`), in `app.recording`. The
+-- shell shows it for as long as it records.
+export type RecordingState = {
+	state: "off" | "recording" | "paused" | "saving",
+	-- A `clip` is short and made into a film once stopped; a `day` is long and
+	-- leaves out what was said in chats.
+	take: ("clip" | "day")?,
+	-- How much is recorded, without the pauses.
+	seconds: number?,
+	bytes: number?,
+	-- How much of the film is made while `saving`.
+	percent: number?,
+	-- The name of the last film; `app:record` with `show` shows its file.
+	film: string?,
+	-- There is a day recorded that `film` makes a film of.
+	day: boolean?,
+	-- What went wrong last.
+	problem: string?,
+}
+
 -- A newer release of the app, in `app.update`: offered by the check it makes
 -- by itself, or being installed.
 export type AppUpdate = {
@@ -4876,6 +4896,8 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
+	-- Nil in a build that cannot record its window.
+	recording: RecordingState?,
 	-- Nil with nothing to offer. The shell answers it, or draws it in place
 	-- of the app's pill, with `app:update`.
 	update: AppUpdate?,

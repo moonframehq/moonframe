@@ -49,7 +49,7 @@ pub use {
     },
     rows::{
         DiagramRef, FileChange, Page, QuestionView, Row, ToolGroup, ToolItem, ToolView, page,
-        said_line, said_opening,
+        said_line, said_opening, said_with_files,
     },
     session::{AgentChoice, PullRequestView},
     subagents::{

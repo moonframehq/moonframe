@@ -34,7 +34,7 @@ mod luau_mount;
 #[cfg_attr(not(feature = "machine"), path = "render/machine_left_out.rs")]
 mod machine;
 #[cfg_attr(not(feature = "map"), path = "render/map_left_out.rs")]
-mod map;
+pub(crate) mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
 mod markdown;
 mod named;
@@ -44,6 +44,7 @@ mod plot;
 mod pointer;
 mod popover;
 mod reach_end;
+mod replayed;
 mod reveal;
 mod revision_timeline;
 pub(crate) mod solid;
@@ -117,7 +118,7 @@ static NO_RULES: LazyLock<Rules> = LazyLock::new(Rules::default);
 const SPIN_PERIOD: Duration = Duration::from_secs(1);
 /// When repeating quiet animations started: all of them move in step.
 #[cfg(feature = "map")]
-static SPIN_EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
+static SPIN_EPOCH: LazyLock<Instant> = LazyLock::new(crate::motion::now);
 
 /// Mounts deep enough for any real layout; deeper is a mod mounting itself.
 const MAX_MOUNTS: usize = 16;
@@ -856,6 +857,11 @@ fn draw_node<'w>(
     place: &Place<'w>,
     cx: Cx,
 ) -> AnyElement {
+    if painter.workspace.is_replay()
+        && let Some(held) = replayed::in_place_of(node, cx)
+    {
+        return held;
+    }
     match node {
         Node::Stack(stack) => stack.draw(painter, place, cx),
         Node::Panel(panel) => panel.draw(painter, place, cx),

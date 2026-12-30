@@ -91,7 +91,7 @@ pub use {
         ICON_TYPES, MAX_BRIEF, MAX_DROPPED, MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED,
         MAX_SUGGESTED_LINES, MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, PageAct, PageKey,
         PageRequest, PaneWindow, Paper, Pdf, PdfSource, Pick, PickBlock, PickKind, PickedBlock,
-        PrivacyPane, PrivacyRequest, Request, Room, SETTINGS_CONNECTIONS, SOUND_TYPES,
+        PrivacyPane, PrivacyRequest, Record, Request, Room, SETTINGS_CONNECTIONS, SOUND_TYPES,
         ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon,
         StatusItem, StatusLook, Suggestion, TextOf, TextRequest, ToolAnswer, TryVariant, Update,
         WindowRequest, WindowRestoreRequest, WindowStateRequest, public_address,

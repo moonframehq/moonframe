@@ -51,7 +51,16 @@ chat = ["dep:moonframe-chat", "dep:moonframe-scheduler", "moonframe-providers/pa
 chat-recording = ["chat", "moonframe-chat/chat-recording"]
 # A prototype for developers: records what the window is drawn from, and draws
 # it again offscreen as a film (plans/simple-replay.md).
-replay = ["agent-map", "capture", "chat", "dep:moonframe-replay", "moonframe-chat/replay"]
+replay = [
+  # keep-sorted start
+  "agent-map",
+  "capture",
+  "chat",
+  "dep:chrono",
+  "dep:moonframe-replay",
+  "moonframe-chat/replay",
+  # keep-sorted end
+]
 # Umbrella opt-in for chat UI components and icons (Slack/Discord/Teams style).
 # Off by default; the starter turns it on.
 chat-ui = [
@@ -415,6 +424,7 @@ anstream.workspace = true
 anstyle.workspace  = true
 base64.workspace   = true
 # Enable export on the same GPUI version as gpui-kit, without its test harness.
+chrono                        = { optional = true, workspace = true }
 futures.workspace             = true
 gpui-capture                  = { features = ["test-support"], optional = true, workspace = true }
 gpui-kit.workspace            = true
