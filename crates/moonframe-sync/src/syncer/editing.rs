@@ -292,10 +292,14 @@ impl Editors {
             return;
         };
         let size = snapshot.len();
-        if size <= Limits::default().update_bytes && lease.send(Frame::Snapshot(snapshot)) {
+        if size > Limits::default().update_bytes {
+            return;
+        }
+        let json = json_size(document.loro());
+        if json <= MAX_VIEW_BYTES && lease.send(Frame::Snapshot(snapshot)) {
             self.sizes.insert(sub.doc.clone(), Size {
                 snapshot: size,
-                json: json_size(document.loro()),
+                json,
             });
             self.subscribers.push(sub);
         }

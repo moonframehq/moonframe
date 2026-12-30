@@ -258,9 +258,15 @@ async fn an_out_of_scope_request_closes_the_stream_without_changing_the_document
 
 #[tokio::test]
 async fn no_route_for_missing_documents_or_invalid_lifetimes() {
-    let room = Room::new();
+    let mut room = Room::new();
+    room.tell(json!({"doc":"oversized","set":["pad"],"value":"\u{0001}".repeat(350_000)}));
     assert!(
         open(&room.invites, "window-7", "missing", TTL)
+            .await
+            .is_err()
+    );
+    assert!(
+        open(&room.invites, "window-7", "oversized", TTL)
             .await
             .is_err()
     );
@@ -566,4 +572,227 @@ async fn concurrent_guests_near_the_reply_limit_stay_connected_and_keep_the_view
     let third = room.invite().await;
     let c = room.dial(room.offer(&third)).await.unwrap();
     assert!(c.value().get("a").is_some() ^ c.value().get("b").is_some());
+}
+
+#[tokio::test]
+async fn out_of_view_container_ids_close_the_stream_without_changing_the_document() {
+    let room = Room::new();
+    let first = room.invite().await;
+    let mut guest = room.dial(room.offer(&first)).await.unwrap();
+    assert!(
+        guest
+            .edit(guest.revision(), Edit::Set {
+                path: vec![json!("cid:root-root:Map"), json!("hijack")],
+                value: json!(true),
+            })
+            .await
+            .is_err()
+    );
+
+    let second = room.invite().await;
+    let mut guest = room.dial(room.offer(&second)).await.unwrap();
+    assert!(guest.value().get("hijack").is_none());
+    let porto = guest.value()["stops"][0]["_id"].clone();
+    assert_eq!(
+        guest
+            .edit(guest.revision(), Edit::Remove {
+                path: vec![json!("stops"), json!(1)],
+            })
+            .await
+            .unwrap(),
+        Outcome::Applied
+    );
+    assert!(
+        guest
+            .edit(guest.revision(), Edit::Set {
+                path: vec![porto, json!("done")],
+                value: json!(true),
+            })
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn cancelled_edit_and_failed_changed_close_the_guest_tunnel() {
+    let room = Room::new();
+    let first = room.invite().await;
+    let mut guest = room.dial(room.offer(&first)).await.unwrap();
+    let rev = guest.revision();
+    tokio::select! {
+        biased;
+        result = guest.edit(rev, set("cancelled", json!(true))) => {
+            panic!("edit finished before cancellation: {result:?}");
+        }
+        () = std::future::ready(()) => (),
+    }
+    assert!(guest.tunnel.is_none());
+    assert!(matches!(guest.changed().await, Err(Error::Closed)));
+    assert!(matches!(
+        guest.edit(rev, set("after", json!(true))).await,
+        Err(Error::Closed)
+    ));
+
+    let second = room.invite().await;
+    let mut other = room.dial(room.offer(&second)).await.unwrap();
+    drop(second);
+    assert!(timeout(WAIT, other.changed()).await.unwrap().is_err());
+    assert!(other.tunnel.is_none());
+}
+
+#[tokio::test]
+async fn dropping_a_host_at_max_grants_frees_its_slot_for_the_next_invite() {
+    let room = Room::new();
+    let conn = client::connect(room.addr, room.relay.pin).await.unwrap();
+    let server = Arc::new(
+        Server::start(room.relay.endpoint.clone(), conn)
+            .await
+            .unwrap(),
+    );
+    let mut invites = tokio::task::JoinSet::new();
+    for _ in 0..sheprd_share::MAX_GRANTS {
+        let server = Arc::clone(&server);
+        let pool = room.invites.clone();
+        invites.spawn(async move { server.invite(&pool, "window-7", "plan", TTL).await.unwrap() });
+    }
+    let mut hosts = Vec::with_capacity(sheprd_share::MAX_GRANTS);
+    while let Some(host) = invites.join_next().await {
+        hosts.push(host.unwrap());
+    }
+    hosts.pop();
+    let replacement = server
+        .invite(&room.invites, "window-7", "plan", TTL)
+        .await
+        .unwrap();
+    let mut guest = room.dial(room.offer(&replacement)).await.unwrap();
+    assert_eq!(
+        guest
+            .edit(guest.revision(), set("slot", json!("reused")))
+            .await
+            .unwrap(),
+        Outcome::Applied
+    );
+}
+
+#[tokio::test]
+async fn cached_client_connection_stays_on_refusal_and_evicts_on_transport_loss() {
+    let room = Room::new();
+    let revoked = room.invite().await;
+    let revoked_link = revoked.invitation().clone();
+    drop(revoked);
+    let live = room.invite().await;
+
+    let conn = client::connect(room.addr, room.relay.pin).await.unwrap();
+    let closer = conn.clone();
+    let mut client = Client::new(vec![Relay {
+        endpoint: room.relay.endpoint.clone(),
+        pin: room.relay.pin,
+    }]);
+    client.connected = Some((room.relay.endpoint.clone(), conn));
+
+    // A rejected invitation leaves the healthy cached relay connection intact.
+    assert!(matches!(
+        client.join(&revoked_link).await,
+        Err(Error::Relay(client::Error::Refused(_)))
+    ));
+    assert!(client.connected.is_some());
+
+    // Dropping the transport during a dial evicts the cached connection.
+    tokio::spawn(async move {
+        closer.close(0u32.into(), b"lost");
+    });
+    assert!(client.join(live.invitation()).await.is_err());
+    assert!(client.connected.is_none());
+}
+
+#[tokio::test]
+async fn stalled_dial_does_not_head_of_line_block_admission() {
+    let room = Room::new();
+    let host = room.invite().await;
+    let offer = room.offer(&host);
+    // Open a valid relay dial stream but stall before sending the Noise handshake.
+    let stalled_conn = client::connect(room.addr, room.relay.pin).await.unwrap();
+    let _stalled = client::dial(&stalled_conn, offer.route, &offer.dial)
+        .await
+        .unwrap();
+    // A real guest dialing immediately after must complete well under DEADLINE (10s).
+    let mut guest = timeout(Duration::from_secs(3), room.dial(room.offer(&host)))
+        .await
+        .expect("admission stalled behind silent dial")
+        .unwrap();
+    assert_eq!(
+        guest
+            .edit(guest.revision(), set("admitted", json!(true)))
+            .await
+            .unwrap(),
+        Outcome::Applied
+    );
+}
+
+#[tokio::test]
+async fn repeated_stale_or_invalid_requests_disconnect_the_guest() {
+    let room = Room::new();
+    let first = room.invite().await;
+    let mut guest = room.dial(room.offer(&first)).await.unwrap();
+    let mut disconnected = false;
+    for _ in 0..12 {
+        match guest.edit(0, set("x", json!(1))).await {
+            Ok(Outcome::Stale) => continue,
+            Err(_) => {
+                disconnected = true;
+                break;
+            },
+            other => panic!("unexpected stale flood result: {other:?}"),
+        }
+    }
+    assert!(disconnected, "stale flood was never disconnected");
+
+    let second = room.invite().await;
+    let mut other = room.dial(room.offer(&second)).await.unwrap();
+    let mut disconnected = false;
+    for _ in 0..12 {
+        match other
+            .edit(other.revision(), Edit::Remove {
+                path: vec![json!("missing"), json!("key")],
+            })
+            .await
+        {
+            Ok(Outcome::Invalid) => continue,
+            Err(_) => {
+                disconnected = true;
+                break;
+            },
+            other => panic!("unexpected invalid flood result: {other:?}"),
+        }
+    }
+    assert!(disconnected, "invalid flood was never disconnected");
+}
+
+#[tokio::test]
+async fn large_view_reply_amplification_disconnects_within_the_byte_budget() {
+    let mut room = Room::new();
+    // ~2.04 MiB JSON view, so 3 refused replies exhaust the 6 MiB refused-byte burst.
+    room.tell(json!({"doc":"plan","set":["pad"],"value":"\u{0001}".repeat(340_000)}));
+    let host = room.invite().await;
+    let mut guest = room.dial(room.offer(&host)).await.unwrap();
+    let mut replies = 0;
+    let mut disconnected = false;
+    for _ in 0..8 {
+        match guest.edit(0, set("x", json!(1))).await {
+            Ok(Outcome::Stale) => replies += 1,
+            Err(_) => {
+                disconnected = true;
+                break;
+            },
+            other => panic!("unexpected amplification result: {other:?}"),
+        }
+    }
+    assert!(
+        disconnected,
+        "large-view stale flood was never disconnected"
+    );
+    assert!(
+        replies <= 4,
+        "expected refused-byte budget to cut off after <= 4 replies, got {replies}"
+    );
 }

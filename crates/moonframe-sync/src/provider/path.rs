@@ -4,8 +4,8 @@
 
 use {
     loro::{
-        Container, ContainerID, ContainerTrait, LoroDoc, LoroMap, LoroMovableList, LoroValue,
-        ValueOrContainer,
+        Container, ContainerID, ContainerTrait, ContainerType, LoroDoc, LoroMap, LoroMovableList,
+        LoroValue, ValueOrContainer,
     },
     moonframe_core::Data,
     std::collections::BTreeMap,
@@ -299,6 +299,34 @@ pub(super) fn value(doc: &LoroDoc) -> Data {
 /// building an intermediate `Data` or `Value` tree.
 pub(crate) fn json_size(doc: &LoroDoc) -> usize {
     map_json_size(&doc.get_map(ROOT), false)
+}
+
+/// Whether `raw` is the exact `_id` of a live, non-root table visible in [`value`].
+pub(super) fn has_table(doc: &LoroDoc, raw: &str) -> bool {
+    let Ok(id) = ContainerID::try_from(raw) else {
+        return false;
+    };
+    if id.is_root() || id.container_type() != ContainerType::Map || id.to_string() != raw {
+        return false;
+    }
+    let Some(Container::Map(map)) = doc.get_container(id.clone()) else {
+        return false;
+    };
+    if map.is_deleted() {
+        return false;
+    }
+    let Some(chain) = doc.get_path_to_container(&id) else {
+        return false;
+    };
+    let root = doc.get_map(ROOT).id();
+    chain.len() >= 2
+        && chain.first().is_some_and(|(first, _)| *first == root)
+        && chain.iter().all(|(cid, _)| {
+            matches!(
+                cid.container_type(),
+                ContainerType::Map | ContainerType::MovableList | ContainerType::List
+            )
+        })
 }
 
 /// The live map and key that a `Set` at `path` replaces, if any.

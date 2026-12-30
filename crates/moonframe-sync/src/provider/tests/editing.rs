@@ -120,6 +120,19 @@ fn an_editor_is_bound_to_one_existing_document_until_it_is_forgotten() -> TestRe
 }
 
 #[test]
+fn an_oversized_json_document_fails_closed_at_invite() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell(
+        "trip",
+        json!({"doc":"oversized","set":["pad"],"value":"\u{0001}".repeat(350_000)}),
+    )?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "oversized")?;
+    assert!(guest.receive(WAIT).is_err());
+    Ok(())
+}
+
+#[test]
 fn revocation_discards_a_queued_edit_and_pending_reads_only_for_that_editor() -> TestResult {
     let dir = tempfile::tempdir()?;
     let mut owner = rig(dir.path())?;

@@ -30,9 +30,15 @@ use {
     sheprd_relay::{RouteId, client},
     sheprd_share::{MAX_LIFETIME, gateway::io},
     sheprd_tunnel::{Initiator, Keys, Responder, stream},
-    std::time::Duration,
-    tokio::{io::join, task::JoinHandle, time::timeout},
+    std::{sync::Arc, time::Duration},
+    tokio::{
+        io::join,
+        task::{JoinHandle, JoinSet},
+        time::timeout,
+    },
 };
+
+const MAX_ADMIT_HANDSHAKES: usize = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -86,12 +92,14 @@ impl Drop for Abort {
 pub struct Host {
     link: SecretString,
     grant: Option<Grant>,
+    slot: Option<tokio::sync::watch::Sender<()>>,
     task: JoinHandle<Result<(), Error>>,
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
         drop(self.grant.take());
+        drop(self.slot.take());
         self.task.abort();
     }
 }
@@ -115,7 +123,7 @@ impl Host {
         lifetime: Duration,
     ) -> Result<Self, Error> {
         let route = server.route;
-        let keys = Keys::generate()?;
+        let keys = Arc::new(Keys::generate()?);
         let offer = Offer {
             route,
             host: keys.identity(),
@@ -125,7 +133,7 @@ impl Host {
         let link = offer.encode(&server.endpoint)?;
         let dial = client::public(&offer.dial);
         let expected = offer.guest.identity().x25519();
-        let mut mailbox = server.register(dial).await?;
+        let (mut mailbox, slot) = server.register(dial).await?;
         let name = doc.to_owned();
         let doc_lock = server.doc_lock(owner, doc);
         let deadline = tokio::time::Instant::now() + lifetime;
@@ -133,7 +141,7 @@ impl Host {
         let task = tokio::spawn(async move {
             let session = async {
                 let mut editor = editor;
-                let mut tunnel = admit(&mut mailbox, route, &keys, expected, &mut editor).await?;
+                let mut tunnel = admit(&mut mailbox, route, keys, expected, &mut editor).await?;
                 // A second dial with this invitation cannot take over.
                 let serving = wire::serve(&mut tunnel.io, editor, name, doc_lock);
                 tokio::pin!(serving);
@@ -151,6 +159,7 @@ impl Host {
         Ok(Self {
             link,
             grant: Some(grant),
+            slot: Some(slot),
             task,
         })
     }
@@ -182,36 +191,45 @@ async fn open(
 async fn admit(
     mailbox: &mut server::Mailbox,
     route: RouteId,
-    keys: &Keys,
+    keys: Arc<Keys>,
     expected: [u8; 32],
     editor: &mut Editor,
 ) -> Result<Tunnel, Error> {
-    let accept = async {
-        loop {
-            let incoming = mailbox.dials.recv().await.ok_or(Error::Closed)?;
-            let handshake = async {
-                let responder = Responder::session(keys, route.as_bytes())?;
-                let mut tunnel = Tunnel::new(
-                    stream::accept(join(incoming.recv, incoming.send), responder, |remote| {
-                        *remote == expected
-                    })
-                    .await?,
-                );
-                if io::read(&mut tunnel.io, HELLO.len()).await? != HELLO {
-                    return Err(Error::Protocol);
-                }
-                Ok(tunnel)
-            };
-            if let Ok(Ok(tunnel)) = timeout(DEADLINE, handshake).await {
-                return Ok(tunnel);
-            }
-        }
-    };
-    tokio::pin!(accept);
+    let mut pending = JoinSet::new();
     loop {
         tokio::select! {
-            result = &mut accept => return result,
-            change = editor.next_change() => if change != Ok(Change::Updated) { return Err(Error::Closed); },
+            change = editor.next_change() => {
+                if change != Ok(Change::Updated) {
+                    return Err(Error::Closed);
+                }
+            }
+            Some(result) = pending.join_next(), if !pending.is_empty() => {
+                if let Ok(Ok(tunnel)) = result {
+                    return Ok(tunnel);
+                }
+            }
+            incoming = mailbox.dials.recv(), if pending.len() < MAX_ADMIT_HANDSHAKES => {
+                let incoming = incoming.ok_or(Error::Closed)?;
+                let keys = Arc::clone(&keys);
+                pending.spawn(async move {
+                    let handshake = async {
+                        let responder = Responder::session(&keys, route.as_bytes())?;
+                        let mut tunnel = Tunnel::new(
+                            stream::accept(join(incoming.recv, incoming.send), responder, |remote| {
+                                *remote == expected
+                            })
+                            .await?,
+                        );
+                        if io::read(&mut tunnel.io, HELLO.len()).await? != HELLO {
+                            return Err(Error::Protocol);
+                        }
+                        Ok::<_, Error>(tunnel)
+                    };
+                    timeout(DEADLINE, handshake)
+                        .await
+                        .map_err(|_| Error::Timeout)?
+                });
+            }
         }
     }
 }
@@ -246,7 +264,25 @@ impl Client {
             && endpoint == &relay.endpoint
             && connection.close_reason().is_none()
         {
-            return Guest::dial(offer, connection).await;
+            match Guest::dial(offer, connection).await {
+                Ok(guest) => return Ok(guest),
+                Err(error) => {
+                    if connection.close_reason().is_some()
+                        || matches!(
+                            error,
+                            Error::Timeout
+                                | Error::Relay(
+                                    client::Error::Connection(_)
+                                        | client::Error::Read(_)
+                                        | client::Error::Write(_)
+                                )
+                        )
+                    {
+                        self.connected = None;
+                    }
+                    return Err(error);
+                },
+            }
         }
         let connection = client::reach_pinned(&relay.endpoint, Some(relay.pin)).await?;
         let guest = Guest::dial(offer, &connection).await?;
@@ -288,11 +324,17 @@ impl Guest {
 
     /// Wait for a pushed change. No periodic reads or refresh requests.
     pub async fn changed(&mut self) -> Result<(), Error> {
-        let tunnel = self.tunnel.as_mut().ok_or(Error::Closed)?;
-        let view = tunnel.next().await?;
-        if view.outcome != Outcome::Updated {
-            return Err(Error::Protocol);
-        }
+        let view = match self.tunnel.as_mut().ok_or(Error::Closed)?.next().await {
+            Ok(view) if view.outcome == Outcome::Updated => view,
+            Ok(_) => {
+                self.tunnel = None;
+                return Err(Error::Protocol);
+            },
+            Err(error) => {
+                self.tunnel = None;
+                return Err(error);
+            },
+        };
         self.view = view;
         Ok(())
     }

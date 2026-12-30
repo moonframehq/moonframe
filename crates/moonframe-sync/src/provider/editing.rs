@@ -120,6 +120,11 @@ impl Editor {
         Ok(path::value(self.document()?.loro()))
     }
 
+    /// Whether `id` names a live, non-root table currently visible in [`Self::value`].
+    pub fn has_table(&self, id: &str) -> Result<bool, String> {
+        Ok(path::has_table(self.document()?.loro(), id))
+    }
+
     /// Whether applying `message` keeps this replica's projected JSON view
     /// within [`MAX_VIEW_BYTES`], using the same bound the sync thread checks.
     pub fn fits_view(&self, message: &Data) -> Result<bool, String> {

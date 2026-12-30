@@ -18,17 +18,22 @@ use {
         time::Duration,
     },
     tokio::{
-        sync::{Mutex as AsyncMutex, mpsc, oneshot},
+        sync::{Mutex as AsyncMutex, mpsc, oneshot, watch},
         task::JoinSet,
-        time::timeout,
+        time::{Instant, sleep_until, timeout},
     },
 };
 
+const CONTROL_BURST: u32 = 16;
+const CONTROL_INTERVAL: Duration = Duration::from_secs(1);
+
 type Dials = mpsc::Sender<Incoming>;
+type Slot = watch::Sender<()>;
 
 struct Registration {
     key: Key,
     incoming: Dials,
+    slot: watch::Receiver<()>,
     ready: oneshot::Sender<()>,
 }
 
@@ -106,13 +111,15 @@ impl Server {
         lock
     }
 
-    pub(super) async fn register(&self, key: Key) -> Result<Mailbox, Error> {
-        let (incoming, dials) = mpsc::channel(2);
+    pub(super) async fn register(&self, key: Key) -> Result<(Mailbox, Slot), Error> {
+        let (incoming, dials) = mpsc::channel(4);
+        let (slot_tx, slot) = watch::channel(());
         let (ready, wait) = oneshot::channel();
         self.register
             .try_send(Registration {
                 key,
                 incoming,
+                slot,
                 ready,
             })
             .map_err(|_| Error::Closed)?;
@@ -120,10 +127,13 @@ impl Server {
             .await
             .map_err(|_| Error::Timeout)?
             .map_err(|_| Error::Closed)?;
-        Ok(Mailbox {
-            dials,
-            _keep: self.register.clone(),
-        })
+        Ok((
+            Mailbox {
+                dials,
+                _keep: self.register.clone(),
+            },
+            slot_tx,
+        ))
     }
 }
 
@@ -132,45 +142,103 @@ pub(super) struct Mailbox {
     _keep: mpsc::Sender<Registration>,
 }
 
+fn accept_registration(
+    active: &mut BTreeMap<Key, (Dials, watch::Receiver<()>)>,
+    ended: &mut JoinSet<Key>,
+    notify: &mut Vec<oneshot::Sender<()>>,
+    reg: Registration,
+) -> bool {
+    let before = active.len();
+    active.retain(|_, (tx, slot)| !tx.is_closed() && slot.has_changed().is_ok());
+    let pruned = active.len() != before;
+    if active.len() >= sheprd_share::MAX_GRANTS
+        || reg.ready.is_closed()
+        || active.contains_key(&reg.key)
+    {
+        return pruned;
+    }
+    let key = reg.key;
+    let mut slot = reg.slot.clone();
+    active.insert(key, (reg.incoming.clone(), reg.slot));
+    ended.spawn(async move {
+        tokio::select! {
+            _ = reg.incoming.closed() => {},
+            _ = slot.changed() => {},
+        }
+        key
+    });
+    notify.push(reg.ready);
+    true
+}
+
 async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Registration>) {
-    let mut active = BTreeMap::<Key, Dials>::new();
+    let mut active = BTreeMap::<Key, (Dials, watch::Receiver<()>)>::new();
     let mut ended = JoinSet::new();
     let mut headers = JoinSet::<Option<Incoming>>::new();
+    let mut control_tokens = CONTROL_BURST;
+    let mut control_updated = Instant::now();
     loop {
         // Only a registration or removal needs to change the relay allowlist.
-        let notify = tokio::select! {
+        let mut notify = Vec::new();
+        let changed = tokio::select! {
             biased;
             _ = listener.closed() => return,
             Some(result) = ended.join_next() => {
                 let Ok(key) = result else { return };
-                active.remove(&key);
-                None
+                active.remove(&key).is_some()
             }
             next = registrations.recv() => {
                 let Some(reg) = next else { return };
-                if active.len() >= sheprd_share::MAX_GRANTS || reg.ready.is_closed() || active.contains_key(&reg.key) {
-                    continue;
-                }
-                let key = reg.key;
-                active.insert(key, reg.incoming.clone());
-                ended.spawn(async move {
-                    reg.incoming.closed().await;
-                    key
-                });
-                Some(reg.ready)
+                accept_registration(&mut active, &mut ended, &mut notify, reg)
             }
             Some(result) = headers.join_next() => {
-                if let Ok(Some(dial)) = result && let Some(tx) = active.get(&dial.key) {
+                if let Ok(Some(dial)) = result && let Some((tx, _)) = active.get(&dial.key) {
                     let _ = tx.try_send(dial);
                 }
-                continue;
+                false
             }
             pending = listener.next_stream(), if headers.len() < 4 => {
                 let Ok(pending) = pending else { return };
                 headers.spawn(async move { timeout(DEADLINE, pending.incoming()).await.ok()?.ok() });
-                continue;
+                false
             }
         };
+        if !changed {
+            continue;
+        }
+        // Respect the relay's listener control-message bucket (16 burst, 1/s)
+        // so rapid invite/revoke churn never triggers Status::Limited strikes.
+        let now = Instant::now();
+        let refilled = u32::try_from(now.saturating_duration_since(control_updated).as_secs())
+            .unwrap_or(CONTROL_BURST);
+        if refilled > 0 {
+            control_tokens = control_tokens.saturating_add(refilled).min(CONTROL_BURST);
+            control_updated = if control_tokens == CONTROL_BURST {
+                now
+            } else {
+                control_updated + CONTROL_INTERVAL * refilled
+            };
+        }
+        if control_tokens == 0 {
+            let ready_at = control_updated + CONTROL_INTERVAL;
+            tokio::select! {
+                biased;
+                _ = listener.closed() => return,
+                () = sleep_until(ready_at) => {},
+            }
+            control_updated = ready_at;
+        } else {
+            control_tokens -= 1;
+        }
+        while let Some(result) = ended.try_join_next() {
+            let Ok(key) = result else {
+                return;
+            };
+            active.remove(&key);
+        }
+        while let Ok(reg) = registrations.try_recv() {
+            accept_registration(&mut active, &mut ended, &mut notify, reg);
+        }
         let keys = active.keys().copied().collect();
         if !matches!(
             timeout(DEADLINE, listener.set_dial_keys(keys)).await,
@@ -178,7 +246,7 @@ async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Regi
         ) {
             return;
         }
-        if let Some(ready) = notify {
+        for ready in notify {
             let _ = ready.send(());
         }
     }

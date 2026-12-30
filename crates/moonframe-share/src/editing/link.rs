@@ -6,7 +6,7 @@ use {
     crate::{Relay, editing::Error},
     base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64},
     p256::ecdsa::SigningKey,
-    secrecy::{ExposeSecret, ExposeSecretMut, SecretSlice, SecretString},
+    secrecy::{ExposeSecret, ExposeSecretMut, SecretSlice, SecretString, zeroize::Zeroizing},
     sheprd_relay::{Endpoint, RouteId},
     sheprd_tunnel::{Identity, Keys},
 };
@@ -36,8 +36,9 @@ pub(super) struct Offer {
 impl Offer {
     pub fn encode(&self, endpoint: &Endpoint) -> Result<SecretString, Error> {
         let (x, seed) = self.guest.secrets();
+        let dial = Zeroizing::new(self.dial.to_bytes());
         let mut credentials = Vec::with_capacity(128);
-        credentials.extend_from_slice(&self.dial.to_bytes());
+        credentials.extend_from_slice(&dial);
         credentials.extend_from_slice(&*x);
         credentials.extend_from_slice(&*seed);
         let credentials = SecretSlice::from(credentials);
@@ -85,10 +86,11 @@ impl Offer {
             return Err(Error::Invitation);
         }
         let dial = SigningKey::from_slice(&bytes[..32]).map_err(|_| Error::Invitation)?;
-        let guest = Keys::from_secrets(
-            bytes[32..64].try_into().map_err(|_| Error::Invitation)?,
-            bytes[64..].try_into().map_err(|_| Error::Invitation)?,
-        );
+        let x: Zeroizing<[u8; 32]> =
+            Zeroizing::new(bytes[32..64].try_into().map_err(|_| Error::Invitation)?);
+        let seed: Zeroizing<[u8; 64]> =
+            Zeroizing::new(bytes[64..].try_into().map_err(|_| Error::Invitation)?);
+        let guest = Keys::from_secrets(*x, *seed);
         Ok((
             Self {
                 route,
