@@ -1717,7 +1717,8 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   of the mod, a stop for the app's back and forward buttons. As they come back
   the mod hears `app/return` with that `data` (docs/plugins.md, "Going back to a
   screen"). `app:go`, `{ by = -1 }`, `{ by = 1 }` or `{ n }`, is for the mod of
-  the region `header-start` that draws the buttons.
+  the region `header-start` that draws the buttons; a package's needs the
+  permission `trail.show`, as they say where the user has been.
 - `app:start-chat`, `msg` `{ text, reply? }`: a new chat whose first message is
   `text`. As `app:suggest`, with the permission `chats.start`, and only in the
   `update` a user's click in that mod, or Enter in its field, set off, once for

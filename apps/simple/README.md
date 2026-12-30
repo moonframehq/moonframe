@@ -712,7 +712,7 @@ its own with `region`:
 | `region` | Where it shows |
 | --- | --- |
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
-| `header-start` | at the left of the bar: [Back and Forward](../../examples/plugins/back-forward), on from the start |
+| `header-start` | at the left of the bar: [Back and Forward](../../examples/plugins/back-forward), on from the start; another plugin needs `trail.show` |
 | `sidebar` | on the left, 240 wide |
 | `navigation` | all of the left, in place of the activity bar, once picked in Settings |
 | `layout` | nowhere: it says where each open chat goes, once picked ([A layout](#a-layout)) |

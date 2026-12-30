@@ -5310,7 +5310,8 @@ export type StopMsg = {
 
 -- What `{ to = "app:go", msg = ... }` asks of the app's shell, which hears it
 -- on `app/go`: the stop before (`by = -1`), the one after (`by = 1`), or the
--- one numbered `n`. Only a mod with `region = "header-start"` may.
+-- one numbered `n`. Only a mod with `region = "header-start"` may, and one of
+-- an installed package only as the user gave it `trail.show`.
 export type GoMsg = {
 	by: number?,
 	n: number?,

@@ -7,7 +7,7 @@ use {
         simple_plugins::sized,
         *,
     },
-    crate::{Action, AppLayer, Roots, SHELL},
+    crate::{Action, AppLayer, Grants, Roots, SHELL},
     serde_json::{Value, json},
 };
 
@@ -53,10 +53,36 @@ const SPY: &str = "return mod {
     view = function(state) return ui.text(state.heard) end,
 }";
 
+/// Another plugin's buttons, which show and ask all they can.
+const BUTTONS_TOO: &str = "return mod {
+    region = 'header-start',
+    guarded = true,
+    init = function() return {} end,
+    update = function(state, msg) return state, { { to = 'app:go', msg = msg.go } } end,
+    view = function(state, app, props)
+        local titles = {}
+        for _, stop in props and props.trail and props.trail.back or {} do table.insert(titles, stop.title) end
+        return ui.text(table.concat(titles, ' '))
+    end,
+}";
+
+/// With the buttons as Simple ships them: a part of it.
 fn simple(buttons: bool) -> (tempfile::TempDir, Workspace) {
+    simple_with(buttons, |roots, _| roots)
+}
+
+fn simple_with(
+    buttons: bool,
+    more: impl Fn(Roots, &Path) -> Roots,
+) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     write(&dir.path().join("desk"), "mods/desk/main.luau", APP);
     write(&dir.path().join("spy"), "mods/spy/main.luau", SPY);
+    write(
+        &dir.path().join("rival"),
+        "mods/rival/main.luau",
+        BUTTONS_TOO,
+    );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let app = AppLayer {
         path: root.join("apps/simple"),
@@ -66,12 +92,15 @@ fn simple(buttons: bool) -> (tempfile::TempDir, Workspace) {
         root.join("examples/projects"),
         dir.path().join("desk"),
         dir.path().join("spy"),
+        dir.path().join("rival"),
     ];
+    let shipped = root.join("examples/plugins/back-forward");
     if buttons {
-        packages.push(root.join("examples/plugins/back-forward"));
+        packages.push(shipped.clone());
     }
     let user = dir.path().join("user");
     let roots = Roots::profile(root.join("app"), packages, Some(app), None, user);
+    let roots = more(roots.trusting(&shipped), &dir.path().join("rival"));
     let mut ws = Workspace::open_for_window(roots, false, None, Default::default());
     let chat = |id: &str, title: &str| {
         json!({
@@ -255,6 +284,37 @@ fn no_other_plugin_hears_of_a_stop_or_asks_to_go() {
     ws.dispatch_press(DESK, &Action::Send { to: None, msg });
     assert!(format!("{:?}", ws.problems()).contains("header-start"));
     assert_eq!(note(&ws), "a");
+}
+
+#[test]
+fn another_plugin_s_buttons_show_only_as_the_user_allows() {
+    let go = || {
+        let msg = data(json!({ "go": { "by": -1 } }));
+        Action::Send { to: None, msg }
+    };
+    let (_dir, mut ws) = simple(true);
+    chat(&mut ws, "a", 1);
+    chat(&mut ws, "b", 2);
+    assert_eq!(ws.region("header-start"), ["back-forward"]);
+    assert!(ws.slot("rival#trail").is_none());
+    ws.dispatch_press("rival", &go());
+    assert!(format!("{:?}", ws.problems()).contains("trail.show"));
+    assert_eq!(current(&ws).as_deref(), Some("b"));
+
+    let (_dir, mut ws) = simple_with(false, |roots, rival| {
+        let trail = true;
+        roots.granting(rival, Grants {
+            trail,
+            ..Grants::default()
+        })
+    });
+    chat(&mut ws, "a", 1);
+    chat(&mut ws, "b", 2);
+    let drawn = format!("{:?}", ws.slot("rival#trail").unwrap().view().unwrap());
+    assert!(drawn.contains("Lisbon"), "{drawn}");
+    ws.dispatch_press("rival#trail", &go());
+    fine(&ws);
+    assert_eq!(current(&ws).as_deref(), Some("a"));
 }
 
 #[test]

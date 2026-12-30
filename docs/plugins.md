@@ -197,7 +197,7 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `status`, `status-right` | the status bar's left or right end | the same, in a line under the chat |
 | `right` | the right sidebar | a tab of the panel on the right |
 | `header` | | an icon in the header, or a line of its plugins menu |
-| `header-start` | | at the left of the header, where Back and Forward is |
+| `header-start` | | at the left of the header, where Back and Forward is; needs `trail.show` |
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
@@ -300,12 +300,13 @@ return mod {
   menu, a filter being typed or how far they scrolled.
 - Titles show in the buttons' menu, so the plugin that draws it reads them. No
   other plugin gets the titles or the `data`.
-- It needs no permission. In an app without such buttons, or with them turned
+- To send stops needs no permission. In an app without such buttons, or with them turned
   off, it does nothing.
 
 [Back and Forward](../examples/plugins/back-forward) draws the buttons, on from
 the start. To replace it, turn it off and install a mod with `region =
-"header-start"`. It gets `props.trail`, `{ back, forward }`, each up to ten of
+"header-start"`, in a package with the permission `trail.show`: without it the
+mod is not drawn, as the titles say where the user has been. It gets `props.trail`, `{ back, forward }`, each up to ten of
 `{ n, title, icon, of? }`, the nearest first, and sends `app:go` with
 `{ by = -1 }`, `{ by = 1 }` or `{ n = <a stop's> }`.
 
@@ -432,6 +433,7 @@ said in them, unless you allow it as you install it:
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
 | `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
+| `trail.show` | Read the titles of the chats, folders and screens you go through, and take you back to them. It could send them to a website. | the region `header-start`, `app:go` |
 | `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
 The question lists each with an icon, a short name and these words, whether you

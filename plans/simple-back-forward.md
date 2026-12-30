@@ -80,7 +80,8 @@ gone at quit, and private. This does not wait for that PR.
 2. `hold = msg` on rows: sent once after a press of 400 ms, and then the
    release is no click. A right-click
    (`context`) opens the same menu.
-3. The region `header-start`.
+3. The region `header-start`, for the app's own mods and the user's. A package
+   needs the permission `trail.show`: the titles say where the user has been.
 
 ## Order
 

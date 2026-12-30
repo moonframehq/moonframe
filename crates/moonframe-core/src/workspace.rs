@@ -821,7 +821,8 @@ impl Workspace {
             .filter(|(name, _)| !scratch(name))
             .filter_map(|(name, slot)| {
                 let meta = slot.meta()?;
-                (meta.region.as_deref() == Some(region)).then_some((meta.order, name.as_str()))
+                let asks = meta.region.as_deref() == Some(region) && self.may_show(region, slot);
+                asks.then_some((meta.order, name.as_str()))
             })
             .collect();
         members.sort();

@@ -44,10 +44,10 @@ impl Workspace {
                 Ok(self.to_shell(STOPPED, fields))
             },
             Trail::Go(go) => {
-                let meta = self.slot(name).and_then(Slot::meta);
-                if meta.and_then(|meta| meta.region.as_deref()) != Some(REGION) {
+                if !self.region(REGION).contains(&name) {
                     return Err(Error::new(format!(
-                        "`app:go`: only a mod with `region = \"{REGION}\"` may ask"
+                        "`app:go`: only a mod with `region = \"{REGION}\"` may ask, and one in \
+                         a package needs the permission `trail.show`"
                     )));
                 }
                 let (key, value) = match go {
@@ -67,6 +67,13 @@ impl Workspace {
                 Ok(Vec::new())
             },
         }
+    }
+
+    /// Whether the mod in `slot` gets a place in `region`: in that of the
+    /// buttons it reads where the user has been, so a package's needs leave.
+    pub(super) fn may_show(&self, region: &str, slot: &Slot) -> bool {
+        let allowed = |source| self.roots.shows_trail(source);
+        region != REGION || slot.source().is_some_and(allowed)
     }
 
     /// `fields` on `topic` to the shell, if it listens. An app that keeps no
