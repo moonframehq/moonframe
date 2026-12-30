@@ -79,7 +79,7 @@ pub(crate) enum Provider {
     /// The app's own built-in provider of that name, run with the
     /// package's `[settings]`, which may widen what it does (git's
     /// `writers`).
-    Native(String),
+    Native(serde_json::Value),
     /// A JSON file it publishes as it is; nothing runs.
     Static(String),
     Broken(String),
@@ -203,7 +203,7 @@ impl Contents {
                     kind: Kind::Native,
                     settings,
                     ..
-                }) => Provider::Native(settings.to_string()),
+                }) => Provider::Native(settings),
                 Ok(Manifest {
                     kind: Kind::Static { file },
                     ..
@@ -553,7 +553,7 @@ impl fmt::Display for Provider {
             Self::Native(settings) => write!(
                 f,
                 "replaces the app's built-in provider of this name, with settings {}",
-                printable(settings)
+                printable(&settings.to_string())
             ),
             Self::Static(file) => write!(f, "publishes {}, running nothing", printable(file)),
             Self::Broken(problem) => write!(f, "broken: {}", printable(problem)),

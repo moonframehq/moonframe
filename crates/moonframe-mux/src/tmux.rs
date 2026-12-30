@@ -282,14 +282,28 @@ impl Pane for TmuxPane {
         };
         if output.status.success() {
             let live = format!("{} 0", self.pane);
-            !String::from_utf8_lossy(&output.stdout)
+            return !String::from_utf8_lossy(&output.stdout)
                 .lines()
-                .any(|line| line == live)
-        } else {
-            // tmux stops its server when the last session exits. The
-            // socket remains, but there is no server (nor a live pane).
-            String::from_utf8_lossy(&output.stderr).starts_with("no server running on ")
+                .any(|line| line == live);
         }
+        if output.stderr.starts_with(b"no server running on ") {
+            return true;
+        }
+        // Even list-panes -a needs a current window. The last session can
+        // already be gone while the server is still draining clients, or
+        // the server can exit during the query. Confirm with a command
+        // that needs no target. An unknown result stays reconnectable.
+        self.tmux
+            .command()
+            .args(["list-sessions", "-F", "#{session_id}"])
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|sessions| {
+                if sessions.status.success() {
+                    return sessions.stdout.is_empty();
+                }
+                sessions.stderr.starts_with(b"no server running on ")
+            })
     }
 
     fn write(&self, bytes: &[u8]) {

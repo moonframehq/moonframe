@@ -175,13 +175,7 @@ local FAVORITES = 5
 -- What says where a chat's views show.
 local PLACES = "window-places#places"
 
-local function window_of(app: any, number: number): any
-	return kind_of(app, `window-{number}`)
-end
-
-local function record(app: any, id: string): any
-	return entry(app.chat and app.chat.chats, id)
-end
+local window_of, record = look.window_of, look.record
 
 -- What the provider keeps of a chat's window.
 local function versions_of(app: any, chat: Chat): any
@@ -387,6 +381,8 @@ local function run(state: State, command: string, value: string): (State, { any 
 		return state, { { to = "provider:chat", msg = if command == "keep-app" then { keep_app = value } else { drop_app = value } } }
 	elseif command == "set-navigation" or command == "set-layout" then
 		return state, { { to = "provider:chat", msg = { interface = { [string.sub(command, 5)] = value } } } }
+	elseif command == "show-app" then
+		return state, { { to = "app-go#go", msg = { app = value } } }
 	elseif command == "open-saved" then
 		return state, open_saved(state, value)
 	elseif command == "save-ui" or command == "use-version" then
@@ -663,6 +659,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.panel, state.roomy = true, true
 		table.insert(sends, { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } })
 		return state, sends
+	elseif msg.recipe then
+		fresh(state)
+		local last = state.suggested
+		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.last + 1, text = msg.recipe, by = "App ideas" }
+		return state, close_history(state)
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then
@@ -887,16 +888,14 @@ return mod<<State>> {
 		local out: { [string]: boolean } = if placed then placed.out else {}
 		local panes: { any } = if placed then placed.panes else {}
 		local main_view = opened ~= nil or (window_mod ~= nil and place.window ~= false and not out.main)
-		local tabs: { any } = {}
-		for _, tab in if window_mod ~= nil and type(place.tabs) == "table" then place.tabs else {} do
-			if type(tab) ~= "table" or not out[`tab-{tab.id}`] then
-				table.insert(tabs, tab)
-			end
-		end
+		-- A standalone copy has no chat to show instead of its window or tabs.
+		local standalone = copy ~= nil and copy.messages ~= nil and #copy.messages == 0 and (copy.earlier or 0) == 0
+		local tabs, primary_tabs = look.window_tabs(window_mod and place.tabs, out, standalone and not main_view)
 		-- An agent may show only tabs, and no window of the chat's own.
 		local staged = app.regions and app.regions.stage and stages.has(state.stages, app.regions.stage, chat and navigating.page_key(chat)) or false
 		local there = staged or main_view or #panes > 0
-		local beside = there and not state.alone and not state.history
+		local hidden = there and state.alone and not standalone
+		local beside = there and not hidden and not state.history
 		-- Only packages add these; without one nothing of them shows.
 		local regions: any = app.regions or {}
 		local function filled(region: string): boolean
@@ -935,7 +934,7 @@ return mod<<State>> {
 		local taken = { width = side + (if panel then math.min(state.panel_width or PANEL, (app.window.width or CHAT.width) - side - 280) else 0), height = if status then STATUS else 0, wanted = around }
 		local progress = if chat and state.progress and state.progress.board and state.progress.window == `window-{chat.window}` then { data = state.progress, questions = state.questions, chat = chat.chat, window = chat.window, agents = live and live.view and live.view.subagents, folded = panel and state.progress_front } else nil
 		local layout: any = simple_layout { app = app, state = state, window = beside, alone = launcher or home or state.history or received ~= nil or copy ~= nil or opened ~= nil, taken = taken }
-		local body = simple_body { app = app, layout = layout, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, staged = staged, main = not chat or main_view, panes = panes, shown = beside, place = if staged then stages.place else place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
+		local body = simple_body { app = app, layout = layout, standalone = standalone, primary_tabs = primary_tabs, progress = progress, custom = custom, state = state, n = n, chat = chat, copy = copy, example = example, seed = seed, linked = opened ~= nil, mod = window_mod, there = there, staged = staged, main = not chat or main_view, panes = panes, shown = beside, place = if staged then stages.place else place, launcher = launcher, blank = blank and panel, taken = taken, roomy = ROOM, size = CHAT }
 		local lights = ui.row { width = if mac then 76 else 0, shrink = false }
 		local swap = navigation.brought ~= nil and not launcher and icon_button { icon = "compass", size = "small", tooltip = if navigation.brought then "Use my usual navigation" else "Use the navigation this chat brings", active = navigation.brought, msg = "usual-navigation" }
 		local toggle = has_sidebar and icon_button { icon = "panel-left", size = "small", tooltip = if sidebar then "Hide the sidebar" else "Show the sidebar", msg = { sidebar = not sidebar } }
@@ -950,7 +949,7 @@ return mod<<State>> {
 				title = if custom then custom.name else title,
 				home = home, custom = custom and custom.id,
 				joined = (beside or panel) and not framed,
-				hidden = there and state.alone,
+				hidden = hidden,
 				places = { id = "places", chat = chat and chat.chat, mod = if shown and written and chat then `window-{chat.window}` else nil, title = shown and shown.title, place = place, taken = around, room = ROOM.width, width = app.window.width, hidden = state.history },
 				star = if live and not state.history then { id = live.id, on = live.favorite == true } else nil,
 				chat = if chat then { n = chat.n, id = chat.chat, title = title_of(live, chat), mod = if written then `window-{chat.window}` else nil, kept = (apps.all[`window-{chat.window}`] or {}).kept } else nil,

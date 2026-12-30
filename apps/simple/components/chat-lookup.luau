@@ -11,6 +11,21 @@ local function kind_of(app: any, name: string): any
 	return nil
 end
 
+-- Skip tabs already open in separate windows. A received UI with only
+-- tabs uses the main area for them and leaves the side panel free.
+local function window_tabs(list: any, out: { [string]: boolean }, primary: boolean): ({ any }, { any }?)
+	local tabs: { any } = {}
+	for _, tab in if type(list) == "table" then list else {} do
+		if type(tab) ~= "table" or not out[`tab-{tab.id}`] then
+			table.insert(tabs, tab)
+		end
+	end
+	if primary and #tabs > 0 then
+		return {}, tabs
+	end
+	return tabs, nil
+end
+
 -- What has this `id`, of the chats, copies or saved UIs in `app.chat`.
 local function entry(list: { any }?, id: string?): any
 	if not id then return nil end
@@ -20,6 +35,14 @@ local function entry(list: { any }?, id: string?): any
 		end
 	end
 	return nil
+end
+
+local function window_of(app: any, number: number): any
+	return kind_of(app, `window-{number}`)
+end
+
+local function record(app: any, id: string): any
+	return entry(app.chat and app.chat.chats, id)
 end
 
 -- The chat provider's records by `id`, for what goes through every chat.
@@ -79,16 +102,6 @@ local function examples(service: any, app: any): any
 	return { hidden = raw.hidden or #list == 0, unread = unread, list = list }
 end
 
--- The chat shown, if it has started.
-local function current(state: any): any
-	for _, chat in state.chats do
-		if chat.n == state.current then
-			return chat
-		end
-	end
-	return nil
-end
-
 -- Every chat there is: this window's, then those another of the app's
 -- windows started, whose own list went with it. Those have no `n` yet.
 local function all_chats(state: any, app: any): { any }
@@ -115,6 +128,16 @@ local function named(state: any, app: any): { any }
 	return chats
 end
 
+-- The chat shown, if it has started.
+local function current(state: any): any
+	for _, chat in state.chats do
+		if chat.n == state.current then
+			return chat
+		end
+	end
+	return nil
+end
+
 return component {
 	title = "Chat Lookup",
 	category = "Simple",
@@ -128,6 +151,20 @@ return component {
 		if props.shows then
 			return ui.text { "Finds chats and their windows", tone = "muted" }
 		end
-		return { all_chats = all_chats, current = current, entry = entry, examples = examples, first_line = first_line, kind_of = kind_of, named = named, records = records, title_of = title_of, window_number = window_number }
+		return {
+			all_chats = all_chats,
+			current = current,
+			entry = entry,
+			examples = examples,
+			first_line = first_line,
+			kind_of = kind_of,
+			named = named,
+			record = record,
+			records = records,
+			title_of = title_of,
+			window_number = window_number,
+			window_of = window_of,
+			window_tabs = window_tabs,
+		}
 	end,
 }

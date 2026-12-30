@@ -64,6 +64,9 @@ wakes = true
 # Each change an agent makes to its window is kept as a version to go back to,
 # and the user may save one as a UI of its own (crates/moonframe-chat/src/versions.rs).
 versions = true
+# Validate a newly generated window and ask its agent to correct rendering
+# errors up to twice. Requires builds and versions. Disable to avoid extra turns.
+repair_windows = true
 # The agent may suggest up to three next messages, shown over the box with
 # Auto to follow them. It is on in every app; false stops asking for them.
 suggests = true
