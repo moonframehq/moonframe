@@ -79,6 +79,9 @@ impl Bell {
         if self.watcher.is_some() {
             return;
         }
+        // The folder being made is told of late, and is no ring.
+        let folder = self.folder.file_name().map(OsStr::to_owned);
+        let other = move |name: &OsStr| Some(name) != folder.as_deref() && other(name);
         let watcher = fs::create_dir_all(&self.folder)
             .map_err(notify::Error::io)
             .and_then(|()| {
@@ -121,8 +124,8 @@ impl Drop for Bell {
     }
 }
 
-/// Whether `event` is another copy's file, or the folder itself: the system
-/// may only say that something in it changed.
+/// Whether `event` is of a file that is an `other`'s, or says that some were
+/// lost.
 fn from_another(event: &notify::Event, other: &impl Fn(&OsStr) -> bool) -> bool {
     // Reading is an event too on some systems.
     !matches!(event.kind, EventKind::Access(_))
@@ -159,8 +162,9 @@ mod tests {
             told
         };
         let (at_one, at_two) = (hears(&mut one), hears(&mut two));
-        // The folder being made may be told of late.
-        while at_one.recv_timeout(QUIET).is_ok() || at_two.recv_timeout(QUIET).is_ok() {}
+        for told in [&at_one, &at_two] {
+            assert!(told.recv_timeout(QUIET).is_err(), "nobody rang");
+        }
         for _ in 0..3 {
             one.ring();
             at_two.recv_timeout(LONG).unwrap();
