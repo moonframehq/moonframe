@@ -1728,6 +1728,10 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
   names of the packages that may. `examples/plugins/crew` uses both.
+- `app:poke-chat`, `msg` `{ chat, text, reply? }`: the chat's agent gets `text`
+  as a message marked as a plugin's, not the user's, and goes to work on it. As
+  `app:suggest`, with the permission `chats.poke`; the shell hears
+  `app/poke-chat` with `{ chat, text, by }`. `examples/plugins/forum` uses it.
 - `provider:jobs`, for work at set times, also when they passed while the app was
   closed: `{ schedule = "sync", every = 3600 }`, `daily = "09:00"` or `at =
   <unix seconds>`, from `init`; `{ cancel = "sync" }`. `update` hears `{ job =

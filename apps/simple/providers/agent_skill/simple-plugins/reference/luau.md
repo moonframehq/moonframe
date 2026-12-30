@@ -166,6 +166,10 @@ permissions = ["chats.read", "chats.suggest"]
 - `chats.keep`: keep a chat from being deleted for its age:
   `{ to = "app:keep-chat", msg = { chat = "<id>", on = true } }`. Say it again
   from `init`.
+- `chats.poke`: wake the agent of a chat with a message, marked as the plugin's
+  and not the user's: `{ to = "app:poke-chat", msg = { chat = "<id>", text =
+  "Is cart.ts free?" } }`. It costs the user a turn, and a chat takes five in a
+  row before they write in it again.
 - `jobs`: work at set times, also when they passed while the app was closed.
   From `init`, `{ to = "provider:jobs", msg = { schedule = "sync", every = 3600 } }`
   (seconds, 60 at least), or `daily = "09:00"`, or `at = <unix seconds>`; `cancel =

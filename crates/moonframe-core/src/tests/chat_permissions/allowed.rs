@@ -20,6 +20,7 @@ const NONE: Grants = Grants {
     brief: false,
     start_chats: false,
     keep_chats: false,
+    poke_chats: false,
     jobs: false,
     pages: false,
 };
@@ -292,6 +293,7 @@ fn a_plugin_s_provider_reaches_its_own_views_and_no_chat() {
 const MAY: Grants = Grants {
     start_chats: true,
     keep_chats: true,
+    poke_chats: true,
     jobs: false,
     pages: false,
     ..NONE
@@ -309,6 +311,9 @@ const STARTER: &str = "return mod {
         if msg == 'pass' then return state, { { to = 'spy', msg = 'start' } } end
         if msg == 'keep' then
             return state, { { to = 'app:keep-chat', msg = { chat = 'a', on = true } } }
+        end
+        if msg == 'poke' then
+            return state, { { to = 'app:poke-chat', msg = { chat = 'a', text = 'Done?', key = 'p1' } } }
         end
         state.told = `{state.told or ''} {msg.error or 'ok'}`
     end,
@@ -420,6 +425,81 @@ fn a_chat_is_kept_under_the_package_s_own_name_while_it_may() {
     assert!(problem.contains("chats.keep"), "{problem}");
     ws.set_roots(ws.roots().clone().granting(&folder, MAY));
     assert_eq!(kept(&mut ws).last(), Some(&only(vec!["chat-spy".into()])));
+}
+
+/// It says nothing of who wrote it: the provider marks it as not the user's.
+#[test]
+fn a_chat_is_woken_under_the_package_s_own_name() {
+    let pokes = |ws: &mut Workspace| -> Vec<Data> {
+        let sent = ws.take_outbox().into_iter().map(|(_, _, msg)| msg);
+        sent.filter(|msg| msg.get("poke").is_some()).collect()
+    };
+    let (_dir, mut ws) = starter(MAY);
+    ws.send("spy", "spy", "poke".into());
+    let sent = pokes(&mut ws);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].get("poke"), Some(&"a".into()));
+    assert_eq!(sent[0].get("text"), Some(&"Done?".into()));
+    assert_eq!(sent[0].get("by"), Some(&"chat-spy".into()));
+    assert_eq!(
+        sent[0].get("id").and_then(|id| id.get("key")),
+        Some(&"p1".into())
+    );
+    // One the app itself turns on asks nobody, and is named too; what is in
+    // no package is not.
+    let (dir, mut ws) = starter(NONE);
+    let folder = dir.path().join("chat-spy");
+    ws.set_roots(ws.roots().clone().trusting(&folder));
+    ws.take_outbox();
+    ws.send("spy", "spy", "poke".into());
+    assert_eq!(pokes(&mut ws)[0].get("by"), Some(&"chat-spy".into()));
+    ws.send("mine", "mine", "poke".into());
+    assert!(pokes(&mut ws).is_empty());
+    // Mounted trusted bundled package succeeds, while an untrusted mod mounted
+    // inside a granted plugin cannot borrow its poke permission.
+    let host_spy = "return mod {
+        region = 'activity',
+        update = function(state, msg)
+            if msg == 'poke' then
+                return state, { { to = 'app:poke-chat', msg = { chat = 'a', text = 'Mounted?' } } }
+            end
+        end,
+        view = function() return ui.mount { 'mine', id = 'child' } end,
+    }";
+    let mounted_mine = "return mod {
+        update = function(state, msg)
+            if msg == 'poke' then
+                return state, { { to = 'app:poke-chat', msg = { chat = 'a', text = 'Stolen?' } } }
+            end
+        end,
+        view = function() return ui.text 'child' end,
+    }";
+    let (dir, mut ws) = granted(
+        &[("mods/spy/main.luau", host_spy)],
+        &[("mods/mine/main.luau", mounted_mine)],
+        MAY,
+    );
+    ws.take_outbox();
+    // Untrusted user mod mounted inside granted plugin `spy` must be refused.
+    ws.send("spy/mine#child", "spy/mine#child", "poke".into());
+    assert!(pokes(&mut ws).is_empty());
+    // Trusted bundled package mounted inside Simple's `shell` (`spy#shown`) succeeds.
+    let folder = dir.path().join("chat-spy");
+    ws.set_roots(ws.roots().clone().trusting(&folder));
+    ws.send(SHELL, SHELL, Data::map([("activity", "spy".into())]));
+    ws.take_outbox();
+    ws.send("spy#shown", "spy#shown", "poke".into());
+    let mounted_sent = pokes(&mut ws);
+    assert_eq!(mounted_sent.len(), 1);
+    assert_eq!(mounted_sent[0].get("by"), Some(&"chat-spy".into()));
+    // Starting and suggesting are other leaves.
+    for grants in [SUGGESTS, NONE] {
+        let (_dir, mut ws) = starter(grants);
+        ws.send("spy", "spy", "poke".into());
+        assert!(pokes(&mut ws).is_empty());
+        let problem = ws.slot("spy").unwrap().error().unwrap().to_string();
+        assert!(problem.contains("chats.poke"), "{problem}");
+    }
 }
 
 #[test]

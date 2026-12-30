@@ -74,6 +74,9 @@ pub struct Grants {
     pub start_chats: bool,
     /// Keeps a chat from being deleted for its age, with `app:keep-chat`.
     pub keep_chats: bool,
+    /// Wakes a chat with a message that is not the user's, with
+    /// `app:poke-chat`.
+    pub poke_chats: bool,
     /// Has the app send it messages at set times, with `provider:jobs`.
     pub jobs: bool,
     /// Works the pages of its own `ui.browser`s, with `app:page`.
@@ -90,6 +93,7 @@ impl Grants {
             brief,
             start_chats,
             keep_chats,
+            poke_chats,
             jobs,
             pages,
         } = other;
@@ -99,6 +103,7 @@ impl Grants {
             && self.brief >= brief
             && self.start_chats >= start_chats
             && self.keep_chats >= keep_chats
+            && self.poke_chats >= poke_chats
             && self.jobs >= jobs
             && self.pages >= pages
     }
