@@ -41,7 +41,7 @@ return {
 	end,
 	["a different mod cannot open anything through the manager"] = function(test: PluginTest)
 		local app = open(test)
-		local ok, problem = pcall(app.send, MANAGER, { open = { chat = "guess", window = 1 } }, "settings-general")
+		local ok, problem = pcall(app.send, MANAGER, { open = { chat = "guess", window = 1 } }, "settings-chats")
 		test.equal(ok, false)
 		test.has(tostring(problem), "guarded")
 	end,
