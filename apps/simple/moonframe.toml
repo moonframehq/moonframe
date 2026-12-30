@@ -32,6 +32,7 @@ plugins = [
   "../../examples/plugins/media",
   "../../examples/plugins/memories",
   "../../examples/plugins/memory-usage",
+  "../../examples/plugins/metrics",
   "../../examples/plugins/msgvault",
   "../../examples/plugins/notes",
   "../../examples/plugins/past-chats",

@@ -177,6 +177,8 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
+- With the [Metrics plugin](../../examples/plugins/metrics) on, a page in the activity bar
+  shows the tokens, turns and memory your chats used over time. Off until you turn it on.
 - With the [Voice plugin](../../examples/plugins/voice) on, hold the mic beside Send
   to speak and release to send one text message. Click for hands-free conversation
   and spoken answers. Download open models or use the Mac's built-in voices

@@ -26,6 +26,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Mail Archive](msgvault) | Simple | Search your local msgvault mail archive from a chat and view results in a window. On from the start. |
 | [Memories](memories) | Simple | Review and edit memories, or learn from past chats. On from the start. |
 | [Memory Usage](memory-usage) | Simple | How much memory Simple and each chat's agent use, in the line under the chat. On from the start. |
+| [Metrics](metrics) | Simple | Simple's own numbers over time: tokens, turns, memory and the actions you use most, as an app in the activity bar. |
 | [Past Chats](past-chats) | Simple | Search, filter and continue every chat you had with an agent across Simple and other apps. On from the start. |
 | [Project Editor](project-editor) | Simple | Project files, a code editor that saves on leave, and a live shell, ready for any chat's window. On from the start. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |

@@ -9319,6 +9319,7 @@ dependencies = [
  "moonframe-mcp-servers",
  "moonframe-media",
  "moonframe-memories",
+ "moonframe-metrics",
  "moonframe-msgvault",
  "moonframe-mux",
  "moonframe-notes",
@@ -9900,6 +9901,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-metrics"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "memchr",
+ "moonframe-activity",
+ "moonframe-core",
+ "moonframe-env",
+ "moonframe-past",
+ "moonframe-providers",
+ "moonkit-tokens",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sysinfo 0.40.5",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-msgvault"
 version = "1.11.0"
 dependencies = [
@@ -10417,6 +10439,16 @@ version = "0.1.0"
 source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "moonkit-tokens"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+dependencies = [
+ "moonkit-time",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
