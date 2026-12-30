@@ -22,3 +22,4 @@ certificate=$(pass show "$p12_entry")
 passphrase=$(pass show "$passphrase_entry" | awk 'NR==1')
 printf 'export MACOS_CERTIFICATE_P12_BASE64=%q\n' "$certificate"
 printf 'export MACOS_CERTIFICATE_PASSWORD=%q\n' "$passphrase"
+echo "Loaded. Every program run from this shell can now read your signing key: close it when done." >&2
