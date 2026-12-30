@@ -521,12 +521,9 @@ impl Player {
     }
 
     #[cfg(test)]
-    pub(super) fn with_workspace<R>(
-        &mut self,
-        f: impl FnOnce(&moonframe_core::Workspace) -> R,
-    ) -> R {
+    pub(super) fn with_app<R>(&mut self, f: impl FnOnce(&MoonframeApp) -> R) -> R {
         let app = self.app.clone();
-        self.cx.update(|cx| f(&app.read(cx).workspace))
+        self.cx.update(|cx| f(app.read(cx)))
     }
 
     fn in_window<R>(

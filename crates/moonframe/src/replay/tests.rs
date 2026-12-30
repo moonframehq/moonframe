@@ -8,7 +8,7 @@ use {
     gpui_kit::WindowId,
     moonframe_core::{Node, SHELL, WindowState, Workspace},
     moonframe_packages::paths::Folders,
-    moonframe_replay::Take,
+    moonframe_replay::{Event, Look, Take, Writer},
     serde_json::json,
     std::{fs, path::Path},
 };
@@ -52,7 +52,8 @@ fn used(builtin: &Path, folder: &Path, take: Take) -> Node {
     view(&live)
 }
 
-fn drawn_again(builtin: &Path, folder: &Path) -> Node {
+/// A player of the recording in `folder`, at its end.
+fn played(builtin: &Path, folder: &Path) -> Player {
     let user = tempfile::tempdir().unwrap();
     let folders = Folders {
         builtin: builtin.to_owned(),
@@ -65,7 +66,12 @@ fn drawn_again(builtin: &Path, folder: &Path) -> Node {
     let end = day.end;
     let mut player = Player::open(&folders, day).unwrap();
     player.go_to(end).unwrap();
-    player.with_workspace(view)
+    player
+}
+
+fn drawn_again(builtin: &Path, folder: &Path) -> Node {
+    let mut player = played(builtin, folder);
+    player.with_app(|app| view(&app.workspace))
 }
 
 fn app() -> tempfile::TempDir {
@@ -93,4 +99,55 @@ fn a_day_draws_the_window_again_without_what_was_said() {
     // Its chat is in no history.
     assert!(!again.contains("sky"), "{again}");
     assert!(format!("{was:?}").contains("sky"));
+}
+
+/// Writes a log of a window in which `events` happened, a second apart.
+fn written(folder: &Path, events: impl IntoIterator<Item = Event>) {
+    let start = Event::Start {
+        app: "test".to_owned(),
+        unix_ms: 0,
+        take: Take::Day,
+    };
+    let look = Event::Look(Look {
+        width: 400,
+        height: 300,
+        dark: false,
+        system_dark: None,
+        active: true,
+        fullscreen: false,
+        zoom: 1.,
+    });
+    let mut log = Writer::create(&folder.join(super::LOG)).unwrap();
+    let events = [start, look].into_iter().chain(events).chain([Event::End]);
+    for (event, at) in events.zip((0..).step_by(1000)) {
+        log.write(at, &event).unwrap();
+    }
+    log.finish().unwrap();
+}
+
+#[cfg(all(feature = "markdown", feature = "alacritty"))]
+#[test]
+fn a_terminal_in_a_recording_starts_no_shell() {
+    let (app, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let shell = r#"return mod { view = function() return ui.terminal { id = "t" } end }"#;
+    fs::write(app.path().join("main.luau"), shell).unwrap();
+    written(folder.path(), []);
+    let mut player = played(app.path(), folder.path());
+    let drawn = player.with_app(|app| view(&app.workspace));
+    assert!(matches!(drawn, Node::Terminal(_)), "{drawn:?}");
+    let key = format!("{SHELL}/t");
+    assert!(!player.with_app(|app| app.has_terminal(&key)));
+}
+
+#[test]
+fn words_for_a_field_never_drawn_do_not_draw_again_and_again() {
+    let (app, folder) = (app(), tempfile::tempdir().unwrap());
+    let words = Event::Field("elsewhere/field".to_owned(), "words".to_owned());
+    written(folder.path(), [words]);
+    let mut player = played(app.path(), folder.path());
+    let (end, drawn) = (player.day().end, player.took.drawn);
+    for after in 1..=5 {
+        assert!(!player.go_to(end + after).unwrap());
+    }
+    assert_eq!(player.took.drawn, drawn);
 }

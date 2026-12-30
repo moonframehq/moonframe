@@ -9,6 +9,12 @@ impl MoonframeApp {
         self.main_window
     }
 
+    /// Whether the terminal at `key` was opened, and its shell with it.
+    #[cfg(all(test, feature = "markdown", feature = "alacritty"))]
+    pub(crate) fn has_terminal(&self, key: &str) -> bool {
+        self.terminals.inspect(key).is_some()
+    }
+
     /// Shows what the window looked like, without keeping it as a choice.
     pub(crate) fn replay_look(
         &mut self,
