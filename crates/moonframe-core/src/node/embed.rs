@@ -93,6 +93,8 @@ pub struct Browser {
     /// Where to go: loaded when it differs from the last one the mod gave,
     /// so the user's own navigation stands until the mod asks again.
     pub url: Option<String>,
+    /// Last web address to use when creating a view. Changes never navigate a live view.
+    pub resume_url: Option<String>,
     /// The page's zoom factor; 1 is its own size.
     pub zoom: f32,
     /// Sent to the mod as the page goes somewhere or its title changes,

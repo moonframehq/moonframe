@@ -1,0 +1,24 @@
+{
+ "order": 10,
+ "title": "See where your time goes",
+ "kind": "Projects",
+ "icon": "clock",
+ "reply": "Change the hours on an entry, save it, then open Report to see the new totals.",
+ "next": {
+  "label": "Make my timesheet",
+  "prompt": "Create a local timesheet with projects linked to time entries and a dashboard of hours by client. Start empty and ask me about my projects.",
+  "placeholder": "Or describe what you track"
+ },
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "I work on several projects per client. Make me an editable timesheet with a report of hours by client and project. Use sample jobs.",
+   "answer": "Open a time entry, change **Hours** and save it. **Report** adds up the hours for each client. Select a client to narrow the report to their projects. All the entries are examples."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;12,10,38,5,muted-foreground/40;58,10,25,5,accent;12,24,182,70,card;22,33,32,5,muted-foreground/50;22,45,96,7,accent;22,58,63,7,accent/70;22,71,80,7,accent/50;135,34,47,44,secondary;142,41,30,4,muted-foreground/50;142,52,21,4,muted-foreground/40;142,63,26,4,muted-foreground/40"
+ }
+}

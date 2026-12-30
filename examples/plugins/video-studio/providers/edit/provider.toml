@@ -1,0 +1,9 @@
+kind  = "native"
+start = "on-demand"
+
+[settings]
+# Never publish app.edit or advertise an MCP mailbox. Only the mounted
+# activity may open a project, and only in the window that asked.
+editors = ["video-studio#shown"]
+files   = ["video-studio#shown"]
+private = true

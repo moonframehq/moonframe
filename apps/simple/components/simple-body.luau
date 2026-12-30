@@ -1,12 +1,12 @@
 -- What fills Simple under its bar: Earlier Chats, or a chat with its window
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
-local chat_history = use "chat-history"
 local chat_lookup = use "chat-lookup"
 local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local received_chat = use "received-chat"
+local side_panel = use "side-panel"
 local simple_chat = use "simple-chat"
 local simple_home = use "simple-home"
 local look: any = chat_lookup {}
@@ -25,10 +25,13 @@ type Props = {
 	linked: boolean?,
 	mod: string?,
 	there: boolean,
+	staged: boolean?,
 	main: boolean?,
 	panes: { any }?,
 	shown: boolean,
 	place: any,
+	standalone: boolean?,
+	primary_tabs: { any }?,
 	launcher: boolean?,
 	blank: boolean?,
 	taken: { width: number, height: number, wanted: number },
@@ -60,9 +63,12 @@ return component {
 		["linked"] = "and it shows beside the chat",
 		["mod"] = "the window's mod",
 		["there"] = "the window is written",
+		["staged"] = "a plugin shows in its place",
 		["main"] = "false while its own view shows elsewhere (components/window-places)",
 		["panes"] = "its panes that show here",
 		["shown"] = "and shows",
+		["standalone"] = "a received UI without a conversation",
+		["primary_tabs"] = "tabs that make up the entire received UI",
 		["place"] = "the window's `tab.props`",
 		["launcher"] = "the app's window is only as high as the field",
 		["blank"] = "the panel shows an empty tab, which its agent may fill",
@@ -89,6 +95,7 @@ return component {
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
 		if state.history then
+			local chat_history = use "chat-history"
 			return chat_history {
 				id = "list",
 				history = service and service.history,
@@ -115,6 +122,13 @@ return component {
 		local columns: { any }? = layout and layout.columns
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
+			-- A shared UI has no conversation. Keep the received sandbox and
+			-- give the window the space its empty transcript would take.
+			if props.primary_tabs then
+				return side_panel { id = "received-tabs", plugins = {}, mod = props.mod, listed = props.primary_tabs }
+			elseif props.standalone and props.shown and props.mod then
+				return ui.mount { props.mod, id = "shown", props = { shown = true, alone = true } }
+			end
 			seat, talk = `copy-{copy.id}`, received_chat { copy = copy, link = "link" }
 		elseif example then
 			seat, talk = `example-{example.id}`, example_chat { id = `said-{example.id}`, example = example, link = "link" }
@@ -144,7 +158,7 @@ return component {
 			}
 		end
 		local function stage(taken: any): any
-			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
+			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
 		end
 		if not columns then
 			return stage(props.taken)

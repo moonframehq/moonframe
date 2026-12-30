@@ -8,7 +8,8 @@
 //! - Public `app.audio` carries only `{ available, state, owner? }`. Waveform
 //!   peaks, live dBFS meters, device names and document names are sent solely
 //!   to the active authorized recorder mod as `{ event = "audio", ... }`.
-//! - `open` and `save` are confined to canonicalized `[settings] folders`,
+//! - `open` and `save` are confined to canonicalized `[settings] folders`
+//!   (or host grants for the exact sender in `picker_only` mode),
 //!   require a `.wav` extension, refuse symlinks, and never leak host paths.
 
 // keep-sorted start
@@ -16,6 +17,7 @@ mod buffer;
 mod device;
 mod files;
 mod preview;
+mod session;
 mod wav;
 // keep-sorted end
 
@@ -38,9 +40,9 @@ pub use {
 
 use {
     buffer::channel_name,
-    files::{MAX_WAV_OPEN_BYTES, OPEN_FAILED, open_wav, prepare_save, read_allowed_folders},
+    files::read_allowed_folders,
     moonframe_core::Data,
-    moonframe_providers::{Handle, Mods, Native, from_json, owner, to_json},
+    moonframe_providers::{Handle, Mods, Native, Origin, from_json, owner, to_json},
     serde_json::{Value, json},
     std::{
         path::PathBuf,
@@ -128,6 +130,10 @@ pub struct AudioProvider {
     backend: Arc<dyn AudioBackend>,
     recorders: Mods,
     allowed_folders: Vec<PathBuf>,
+    picker_only: bool,
+    stop_on_hide: bool,
+    last_visible: Instant,
+    session_origin: Origin,
     session_owner: Option<String>,
     buffer: AudioBuffer,
     playhead_frame: usize,
@@ -158,6 +164,10 @@ impl AudioProvider {
             backend,
             recorders: Mods::default(),
             allowed_folders: Vec::new(),
+            picker_only: false,
+            stop_on_hide: false,
+            last_visible: Instant::now(),
+            session_origin: Origin::default(),
             session_owner: None,
             buffer: AudioBuffer::default(),
             playhead_frame: 0,
@@ -183,7 +193,7 @@ impl AudioProvider {
         }
     }
 
-    fn refresh_devices(&self) {
+    fn refresh_devices(&self, host: &Handle) {
         if self
             .refreshing_devices
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -191,6 +201,7 @@ impl AudioProvider {
         {
             return;
         }
+        let host = host.clone();
         let backend = Arc::clone(&self.backend);
         let target = Arc::clone(&self.inputs);
         let flag = Arc::clone(&self.refreshing_devices);
@@ -206,6 +217,7 @@ impl AudioProvider {
                 let _reset = Reset(flag);
                 let found = backend.list_inputs();
                 *lock(&target) = Some(found);
+                host.wake();
             });
         if spawned.is_err() {
             self.refreshing_devices.store(false, Ordering::Release);
@@ -451,7 +463,12 @@ impl AudioProvider {
         }
     }
 
-    fn handle_action(&mut self, action: &str, payload: &Value) -> Result<(), String> {
+    fn handle_action(
+        &mut self,
+        host: &Handle,
+        action: &str,
+        payload: &Value,
+    ) -> Result<(), String> {
         match action {
             "subscribe" => {
                 self.dirty_publish = true;
@@ -663,57 +680,10 @@ impl AudioProvider {
                 }
                 Ok(())
             },
-            "open" => {
-                self.stop_active(false);
-                let raw = payload
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .ok_or(OPEN_FAILED)?;
-                let (path, bytes) = open_wav(raw, &self.allowed_folders, MAX_WAV_OPEN_BYTES)?;
-                let decoded = wav::decode(&bytes).map_err(|_| OPEN_FAILED.to_owned())?;
-                self.buffer = AudioBuffer::from_channels(
-                    decoded.channels,
-                    decoded.sample_rate,
-                    decoded.depth,
-                );
-                self.document_id = self.document_id.saturating_add(1);
-                self.cached_overview = None;
-                self.cached_waveform = None;
-                self.file_path = Some(path);
-                self.playhead_frame = 0;
-                self.selection = None;
-                self.view_start = 0.0;
-                self.view_end = 1.0;
-                self.error = None;
-                self.reset_meters();
-                self.dirty_publish = true;
-                Ok(())
-            },
-            "save" => {
-                self.stop_active(false);
-                let raw = payload
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(PathBuf::from)
-                    .or_else(|| self.file_path.clone())
-                    .ok_or("Missing destination `path`")?;
-                let target = prepare_save(&raw.to_string_lossy(), &self.allowed_folders)?;
-                let depth = payload
-                    .get("depth")
-                    .and_then(Value::as_str)
-                    .and_then(BitDepth::parse)
-                    .unwrap_or(self.buffer.depth);
-                let bytes = wav::encode(&self.buffer.channels, self.buffer.sample_rate, depth)?;
-                target.write_atomic(&bytes)?;
-                self.buffer.depth = depth;
-                self.buffer.mark_saved();
-                self.file_path = Some(target.into_path());
-                self.error = None;
-                self.dirty_publish = true;
-                Ok(())
-            },
+            "open" => self.open_document(payload),
+            "save" => self.save_document(payload),
             "refresh-devices" => {
-                self.refresh_devices();
+                self.refresh_devices(host);
                 Ok(())
             },
             other => Err(format!("Unknown audio action `{other}`")),
@@ -903,75 +873,17 @@ impl AudioProvider {
             if let Some(error) = &self.error {
                 private["error"] = json!(error);
             }
+            if self.stop_on_hide
+                && state != "idle"
+                && self.last_visible.elapsed() >= Duration::from_secs(1)
+            {
+                private["confirm_visible"] = json!(true);
+            }
             if let Ok(data) = from_json(&private) {
-                host.send(&recipient, data);
+                host.send_to_origin(self.session_origin, &recipient, data);
             }
         }
         self.dirty_publish = false;
-    }
-}
-
-impl Native for AudioProvider {
-    fn start(&mut self, host: &Handle) -> Result<(), String> {
-        self.recorders = Mods::from_settings(host.settings(), "recorders");
-        self.allowed_folders = read_allowed_folders(host.settings());
-        self.refresh_devices();
-        self.publish(host);
-        Ok(())
-    }
-
-    fn tick(&mut self, host: &Handle) {
-        let devices_changed = self.sync_devices();
-        if devices_changed {
-            self.dirty_publish = true;
-        }
-        if !matches!(self.phase, Phase::Idle) {
-            self.poll_active();
-        }
-        if self.dirty_publish {
-            self.publish(host);
-        }
-    }
-
-    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
-        let payload = to_json(&message);
-        let action = payload
-            .as_str()
-            .or_else(|| payload.get("action").and_then(Value::as_str));
-        let Some(action) = action else {
-            return;
-        };
-        let reply_id = payload
-            .get("id")
-            .cloned()
-            .unwrap_or_else(|| Value::String(action.to_owned()));
-
-        if !self.recorders.allows(from) {
-            let err = format!("`{}` isn't in the audio provider's recorders", owner(from));
-            reply(host, from, reply_id, action, Err(err));
-            return;
-        }
-
-        self.session_owner = Some(from.to_owned());
-        let result = self.handle_action(action, &payload);
-        if let Err(err) = &result {
-            self.error = Some(err.clone());
-            self.dirty_publish = true;
-        }
-        if self.dirty_publish {
-            self.publish(host);
-        }
-        reply(host, from, reply_id, action, result);
-    }
-}
-
-fn reply(host: &Handle, to: &str, id: Value, action: &str, result: Result<(), String>) {
-    let body = match result {
-        Ok(()) => json!({ "reply": id, "action": action, "ok": true }),
-        Err(error) => json!({ "reply": id, "action": action, "ok": false, "error": error }),
-    };
-    if let Ok(data) = from_json(&body) {
-        host.send(to, data);
     }
 }
 

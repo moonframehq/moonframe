@@ -189,8 +189,10 @@ ship only their selected components.
 | `studio` | Developer Mode: Inspect Element, the Developer tools (their code editor colors Luau), Reload Modules and the component gallery. Without it the app is always in release mode. |
 | `updates` | Release checks, downloads and in-place app updates. Omitting it hides the updater menu and disables automatic checks. |
 | `acp`, `chat`, `docs`, `forge`, `git`, `shell`, `usage` | The respective built-in native providers. |
-| `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service. Opt-in. |
-| `voice` | The `voice` native provider: a spoken conversation with a chat's agent, through open models on this computer (no key), the system's voice, a local program or a remote service. Opt-in. |
+| `speech` | The `speech` native provider: dictation from the microphone (`use "dictation"`), through Apple's on-device recognizer, a local program or a remote service, and the models `parakeet` and `tinyasr` add. Opt-in. |
+| `voice` | The `voice` native provider: a spoken conversation with a chat's agent. An open model on this computer (no key), the system's voice, a local program or a remote service reads the answers; it hears with the same engines as `speech`, so add `parakeet` or `tinyasr` to hear on this computer with no key. Opt-in. |
+| `parakeet` | Speech engines of kind `parakeet`, for `speech` and `voice`: 25 European languages, recognized on this computer once the user downloads the model (740 MB). Off by default; the starter turns it on. |
+| `tinyasr` | Speech engines of kind `tinyasr`, for `speech` and `voice`: over 70 languages, one heard at a time, recognized on this computer in downloads of about 35 MB. Off by default; the starter turns it on. |
 | `words` | The `words` native provider: the words spoken in a media file, each with its start and end, through Apple's on-device recognizer or a local program such as whisper.cpp, for editors and captions. Opt-in. |
 | `terminals` | The `terminals` native provider: every terminal herdr-core and tmux run, the coding agents in them and what each is doing, for an agent workspace such as Moonmux. Opt-in. |
 | `tokio` | Async native-provider support. |

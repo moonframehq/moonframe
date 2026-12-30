@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads a CSV or SQLite file you choose in the system picker. Data stays on this computer."
+description = "Browse local CSV files and SQLite databases, choose tables and columns, filter rows and chart a page of results."
+miniature   = '{"mark":[{"icon":{"name":"database","ink":"accent"}}]}'
+title       = "Data Sources"
