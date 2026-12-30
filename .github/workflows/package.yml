@@ -43,8 +43,9 @@ on:
 permissions: {}
 
 concurrency:
-  # Called from the release, this run belongs to the release's group.
-  group: package-${{ github.workflow == 'Package' && github.ref || github.run_id }}
+  # Called from the release, each platform call keeps its own group so
+  # matrix siblings run in parallel while failing fast together.
+  group: package-${{ github.workflow == 'Package' && github.ref || format('{0}-{1}', github.run_id, inputs.platforms) }}
   cancel-in-progress: ${{ github.workflow == 'Package' && github.ref != 'refs/heads/main' }}
 
 env:

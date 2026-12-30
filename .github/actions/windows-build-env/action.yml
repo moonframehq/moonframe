@@ -13,11 +13,13 @@ runs:
         $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
         $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
         $paths = @(
-          $env:GITHUB_WORKSPACE,
-          $cargoHome,
-          $rustupHome,
-          $env:RUNNER_TEMP,
+          # keep-sorted start
+          $cargoHome
+          $env:GITHUB_WORKSPACE
+          $env:RUNNER_TEMP
           $env:TEMP
+          $rustupHome
+          # keep-sorted end
         ) | Where-Object { $_ } | Select-Object -Unique
         foreach ($path in $paths) {
           try {
@@ -27,12 +29,14 @@ runs:
           }
         }
         $processes = @(
-          'rustc.exe',
-          'cargo.exe',
-          'lld-link.exe',
-          'link.exe',
-          'cargo-nextest.exe',
+          # keep-sorted start
           'ISCC.exe'
+          'cargo-nextest.exe'
+          'cargo.exe'
+          'link.exe'
+          'lld-link.exe'
+          'rustc.exe'
+          # keep-sorted end
         )
         foreach ($proc in $processes) {
           try {

@@ -171,14 +171,19 @@ jobs:
         run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
 
   package:
-    name: Package
+    name: Package (${{ matrix.platform }})
     needs: validate
     if: needs.validate.outputs.framework == 'true'
+    strategy:
+      fail-fast: ${{ github.event_name == 'push' }}
+      matrix:
+        platform: [macos, linux, windows]
     permissions:
       contents: read
     uses: ./.github/workflows/package.yml # zizmor: ignore[self-repository]
     with:
       ref: ${{ needs.validate.outputs.sha }}
+      platforms: ${{ format('["{0}"]', matrix.platform) }}
       number: ${{ github.run_number }}
       part: moonframe
       signed: ${{ needs.validate.outputs.macos_signed == 'true' }}
