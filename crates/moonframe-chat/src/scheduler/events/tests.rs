@@ -220,7 +220,8 @@ fn another_plugin_under_the_same_name_is_said_before_its_events() {
 fn an_event_goes_only_with_the_package_it_was_read_with() {
     let rig = rig(&["weather/reading"]);
     *held(&rig.store.1) = "a".into();
-    rig.event("weather/reading", 1);
+    // Not published as well: heard after `sync`, it would be told again.
+    held(&rig.store.0).push(event("weather/reading", 1));
     rig.streams.sync().unwrap();
     assert_eq!(
         (rig.next().0, rig.next().0),
@@ -253,7 +254,8 @@ fn what_the_service_refuses_is_told_again_once_the_packages_are() {
 #[test]
 fn a_plugin_turned_off_is_said_at_once() {
     let rig = rig(&["weather/reading"]);
-    rig.event("weather/reading", 1);
+    // Not published as well: heard after `sync`, it would be told again.
+    held(&rig.store.0).push(event("weather/reading", 1));
     rig.streams.sync().unwrap();
     rig.next();
     rig.next();
