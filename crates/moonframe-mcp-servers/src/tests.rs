@@ -1,9 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod imports;
+mod signing;
+
 use {
-    crate::{Provider, edit, sheprd},
-    herdr_mcp::gateway::{Config, Server},
-    moonframe_core::Data,
+    crate::{Provider, edit, own, sign_in::SignIns},
+    herdr_mcp::{
+        client::SHEPRD,
+        gateway::{Config, Server},
+    },
     moonframe_providers::{Event, Handle, Native, from_json, to_json},
     serde_json::{Value, json},
     std::sync::{Arc, Mutex},
@@ -14,6 +19,8 @@ struct Harness {
     host: Handle,
     published: Arc<Mutex<Vec<Value>>>,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
+    /// The pages the browser was sent to.
+    opened: Arc<Mutex<Vec<String>>>,
     _dir: tempfile::TempDir,
 }
 
@@ -32,8 +39,24 @@ impl Harness {
         };
         let settings = from_json(&json!({ "managers": ["shell"] })).unwrap();
         let host = Handle::new("mcp", dir.path(), settings, events);
-        // No Sheprd: the tests never run the user's.
-        let mut provider = Provider::new(Some(Config::at(dir.path().join("sheprd"))), None);
+        // Never the user's list, nor their browser.
+        let config = own::at("test", "Test", dir.path().join("mcp"));
+        // Nor their keyring, which a build machine has none of.
+        config
+            .edit(|settings| {
+                settings.allow_plaintext = true;
+                Ok(())
+            })
+            .unwrap();
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let signs = SignIns::new({
+            let opened = Arc::clone(&opened);
+            Arc::new(move |url| {
+                opened.lock().unwrap().push(url.to_owned());
+                Ok(())
+            })
+        });
+        let mut provider = Provider::new(config, signs);
         provider.start(&host).unwrap();
         let mods = dir.path().join("mods");
         for chat in ["window-1", "window-2"] {
@@ -45,6 +68,7 @@ impl Harness {
             host,
             published,
             sent,
+            opened,
             _dir: dir,
         }
     }
@@ -74,7 +98,6 @@ fn an_empty_list_is_available_and_offers_the_presets() {
     let harness = Harness::new();
     let view = harness.published.lock().unwrap()[0].clone();
     assert_eq!(view["available"], true);
-    assert_eq!(view["sheprd"], false);
     assert_eq!(view["active"], 0);
     assert_eq!(view["servers"], json!([]));
     let presets = view["presets"].as_array().unwrap();
@@ -92,7 +115,7 @@ fn a_preset_is_added_ready_and_marked_added() {
     let view = harness.send("shell", json!({ "add": "playwright", "id": 1 }));
     assert_eq!(
         harness.answer(),
-        json!({ "reply": 1, "action": "add", "ok": true })
+        json!({ "reply": 1, "action": "add", "ok": true, "name": "playwright" })
     );
     let row = server(&view, "playwright");
     assert_eq!(
@@ -123,8 +146,7 @@ fn a_server_by_hand_is_named_from_where_it_is_and_kept_unique() {
     );
     let first = server(&view, "example");
     assert_eq!(first["auth"], "oauth");
-    // A sign-in Sheprd is not here to report on.
-    assert_eq!(first["state"], "unknown");
+    assert_eq!(first["state"], "sign_in");
     assert_eq!(
         server(&view, "example-2")["target"],
         "https://mcp.example.com"
@@ -148,38 +170,6 @@ fn turning_off_and_removing_change_what_chats_get() {
     assert_eq!(view["active"], 1);
     let view = harness.send("shell", json!({ "remove": "playwright" }));
     assert_eq!(view["servers"], json!([]));
-}
-
-#[test]
-fn a_change_forgets_what_sheprd_said_before_it() {
-    let mut harness = Harness::new();
-    harness.send("shell", json!({ "add": "linear" }));
-    harness.send("shell", json!({ "disable": "linear" }));
-    // What Sheprd said while it was off.
-    harness.provider.status =
-        Some(sheprd::parse(r#"[{"name":"linear","status":"disabled","inventory":[]}]"#).unwrap());
-    let view = harness.send("shell", json!({ "enable": "linear" }));
-    // Asked again, not shown as needing a sign-in from the old answer; with
-    // no Sheprd here, that is "unknown".
-    assert_eq!(server(&view, "linear")["state"], "unknown");
-    assert!(harness.provider.status.is_none());
-}
-
-#[test]
-fn credentials_are_left_to_sheprd() {
-    let mut harness = Harness::new();
-    harness.send("shell", json!({ "add": "linear" }));
-    for action in ["remove", "sign_in", "sign_out"] {
-        let view = harness.send("shell", json!({ action: "linear", "id": action }));
-        let answer = harness.answer();
-        assert_eq!(answer["ok"], false, "{action}");
-        assert!(
-            answer["error"].as_str().unwrap().contains("Sheprd"),
-            "{answer}"
-        );
-        // Still there: only Sheprd drops a sign-in.
-        server(&view, "linear");
-    }
 }
 
 #[test]
@@ -208,31 +198,6 @@ fn bad_requests_are_refused_with_a_reason() {
     }
     harness.send("shell", json!({ "enable": "missing", "id": 2 }));
     assert_eq!(harness.answer()["ok"], false);
-}
-
-#[test]
-fn sheprd_s_list_gives_each_server_s_sign_in_and_tools() {
-    let status = sheprd::parse(
-        r#"[{"name":"linear","status":"sign-in required","inventory":[]},
-            {"name":"notion","status":"enabled","inventory":[{"tools":["a","b"]},{"tools":["a"]}]}]"#,
-    )
-    .unwrap();
-    assert_eq!(status["linear"].status, "sign-in required");
-    assert_eq!(status["linear"].tools, None);
-    assert_eq!(status["notion"].tools, Some(2));
-    assert!(sheprd::parse("not json").is_err());
-
-    let mut harness = Harness::new();
-    harness.send("shell", json!({ "add": "linear" }));
-    harness.send("shell", json!({ "add": "notion" }));
-    harness.provider.status = Some(status);
-    let view = harness.send("shell", json!({}));
-    assert_eq!(server(&view, "linear")["state"], "sign_in");
-    let notion = server(&view, "notion");
-    assert_eq!(
-        (notion["state"].as_str(), notion["tools"].as_u64()),
-        (Some("ready"), Some(2))
-    );
 }
 
 #[test]
@@ -268,14 +233,13 @@ fn names_come_from_where_a_server_is() {
 }
 
 #[test]
-fn nothing_is_published_without_sheprd_s_folder() {
-    let events: moonframe_providers::Events = Arc::new(|_| {});
-    let host = Handle::new("mcp", std::path::Path::new("."), Data::Nil, events);
-    let mut provider = Provider::new(None, None);
-    provider.start(&host).unwrap();
-    let view = crate::view::view(None, false, None, None, None);
-    assert_eq!(view["available"], false);
-    assert!(provider.act("add", &json!({ "add": "linear" })).is_err());
+fn the_list_is_the_app_s_own() {
+    let harness = Harness::new();
+    let settings = harness.provider.config.read().unwrap();
+    assert!(settings.servers.is_empty());
+    let sheprd = Config::local().unwrap().path();
+    assert_ne!(own::config().path(), sheprd);
+    assert_ne!(own::GATEWAY, SHEPRD.gateway);
 }
 
 #[test]
@@ -401,9 +365,8 @@ fn publish_cost() {
         let started = std::time::Instant::now();
         for _ in 0..runs {
             std::hint::black_box(crate::view::view(
-                config.as_ref(),
-                true,
-                None,
+                Some(&config),
+                &harness.provider.known,
                 None,
                 Some(&mods),
             ));
@@ -428,12 +391,7 @@ fn settings_lists_turns_off_and_removes_a_server() {
     };
     let mut harness = Harness::new();
     harness.send("shell", json!({ "add": "playwright" }));
-    let settings = Servers {
-        config: harness.provider.config.clone().unwrap(),
-        sheprd: None,
-        host: harness.host.clone(),
-        changed: Arc::clone(&harness.provider.changed),
-    };
+    let settings: Servers = harness.provider.servers(&harness.host);
     let one = settings.connections().unwrap().remove(0);
     assert!(one.everyone && one.added());
     assert_eq!((one.state, one.on), (State::Connected, Some(true)));
@@ -445,20 +403,27 @@ fn settings_lists_turns_off_and_removes_a_server() {
     assert_eq!(server(&view, &one.id)["enabled"], false);
     settings.act(&one.id, Act::Disconnect).unwrap();
     assert!(settings.connections().unwrap().is_empty());
-    // Whether it is signed in is Sheprd's to say: unknown, it can be tried.
+    // A browser signs in to one, the app's own form to another.
     harness.send("shell", json!({ "add": "linear" }));
+    let key = json!({ "url": "https://mcp.example.com", "auth": "bearer" });
+    harness.send("shell", json!({ "add": key }));
     let one = settings.connections().unwrap().remove(0);
-    assert_eq!(one.state, State::SignIn);
     assert_eq!((one.id.as_str(), one.title.as_str()), ("linear", "Linear"));
     assert!(one.color.is_some());
-    let refused = settings.act(&one.id, Act::SignIn).unwrap_err();
-    assert!(refused.contains("Sheprd"), "{refused}");
+    let forms: Vec<_> = (settings.connections().unwrap().into_iter())
+        .map(|one| (one.id, one.state, one.form))
+        .collect();
+    assert_eq!(forms, [
+        ("linear".to_owned(), State::SignIn, false),
+        ("example".to_owned(), State::SignIn, true),
+    ]);
+    assert!(settings.act("example", Act::SignIn).is_err());
 }
 
 /// Named by the user, it keeps that name and still looks like Linear.
 #[test]
-fn a_server_sheprd_knows_shows_as_itself() {
-    use {crate::connected::Servers, moonframe_connections::Service as _};
+fn a_server_with_a_preset_shows_as_itself() {
+    use moonframe_connections::Service as _;
     let mut harness = Harness::new();
     let add = json!({ "add": { "name": "work-issues", "url": "https://mcp.linear.app/mcp" } });
     let view = harness.send("shell", add);
@@ -466,12 +431,7 @@ fn a_server_sheprd_knows_shows_as_itself() {
         .find(|preset| preset["id"] == "linear")
         .unwrap();
     assert!(linear["about"].as_str().unwrap().contains("issues"));
-    let settings = Servers {
-        config: harness.provider.config.clone().unwrap(),
-        sheprd: None,
-        host: harness.host.clone(),
-        changed: Arc::clone(&harness.provider.changed),
-    };
+    let settings = harness.provider.servers(&harness.host);
     let one = settings.connections().unwrap().remove(0);
     assert_eq!(one.title, "work-issues");
     assert_eq!(linear["icon"], one.icon.as_str());
@@ -490,14 +450,14 @@ fn a_url_by_hand_says_how_it_signs_in() {
     assert_eq!(server(&view, "example")["auth"], "header");
     let view = harness.send(
         "shell",
-        json!({ "add": { "name": "open", "url": url, "auth": "none" } }),
+        json!({ "add": { "name": "open", "url": "http://127.0.0.1:9/mcp", "auth": "none" } }),
     );
     assert_eq!(server(&view, "open")["state"], "ready");
 }
 
 /// By the rules the gateway reads: whether the chat in `window` gets `name`.
 fn gets(harness: &Harness, window: &str, name: &str) -> bool {
-    let settings = harness.provider.config.as_ref().unwrap().read().unwrap();
+    let settings = harness.provider.config.read().unwrap();
     let folder = harness.provider.mods.as_ref().unwrap().join(window);
     let record = settings.find(name).unwrap();
     let folder = herdr_mcp::gateway::folder_id(&folder).unwrap();
@@ -557,7 +517,7 @@ fn only_managers_switch_a_chat_s_servers_and_only_a_chat_s() {
 fn a_server_kept_to_some_folders_is_off_in_a_new_chat() {
     let mut harness = Harness::new();
     harness.send("shell", json!({ "add": "playwright" }));
-    let config = harness.provider.config.clone().unwrap();
+    let config = harness.provider.config.clone();
     config
         .edit(|settings| {
             let id = settings.find("playwright")?.id;
@@ -578,14 +538,19 @@ fn a_server_kept_to_some_folders_is_off_in_a_new_chat() {
 #[test]
 fn an_import_is_the_one_of_the_agent_it_names() {
     let mut harness = Harness::new();
-    let found = |url: &str| Server {
-        name: "shop".to_owned(),
-        url: Some(url.to_owned()),
-        ..Server::default()
+    let found = |source, url: &str| own::Found {
+        source,
+        server: Server {
+            name: "shop".to_owned(),
+            url: Some(url.to_owned()),
+            enabled: true,
+            ..Server::default()
+        },
+        limited: false,
     };
     harness.provider.imports = Some(vec![
-        ("Claude", found("https://claude.example.com/mcp")),
-        ("Codex", found("https://codex.example.com/mcp")),
+        found("Claude", "https://claude.example.com/mcp"),
+        found("Codex", "https://codex.example.com/mcp"),
     ]);
     let view = harness.send("shell", json!({}));
     let ids = [0, 1].map(|index| view["imports"][index]["id"].clone());
@@ -600,7 +565,7 @@ fn an_import_is_the_one_of_the_agent_it_names() {
     }
     // It became another since the user was asked, though it looks the same.
     harness.provider.imports.as_mut().unwrap()[0] =
-        ("Claude", found("https://claude.example.com/other"));
+        found("Claude", "https://claude.example.com/other");
     harness.send("shell", json!({ "import": ids[0], "id": "x" }));
     assert_eq!(harness.answer()["ok"], false);
     for import in [
@@ -623,7 +588,12 @@ fn an_import_of_the_longest_name_has_a_short_id() {
         ..Server::default()
     };
     assert!(server.validate().is_ok());
-    assert!(crate::view::import_id("Claude", &server).len() <= 32);
+    let found = own::Found {
+        source: "Claude",
+        server,
+        limited: false,
+    };
+    assert!(crate::view::import_id(&found).len() <= 32);
 }
 
 /// What a chat's start gives it is saved as it returns, in place of what the
@@ -638,7 +608,7 @@ fn a_new_chat_begins_with_what_was_picked_for_it() {
     );
     let off = json!({ "switch": "playwright", "chat": "window-1", "on": false });
     harness.send("shell", off);
-    let config = harness.provider.config.clone().unwrap();
+    let config = harness.provider.config.clone();
     let mods = harness.provider.mods.clone().unwrap();
     let picks = [("notes".to_owned(), false), ("removed".to_owned(), false)];
     crate::chats::begin(&config, &mods, "window-1", &picks.into()).unwrap();
@@ -649,4 +619,43 @@ fn a_new_chat_begins_with_what_was_picked_for_it() {
     assert!(gets(&harness, "window-1", "notes"));
     let evil = [("notes".to_owned(), false)].into();
     assert!(crate::chats::begin(&config, &mods, "../window-1", &evil).is_err());
+}
+
+#[test]
+fn x_is_added_with_the_users_own_app_and_asks_for_every_scope() {
+    let mut harness = Harness::new();
+    let x = |view: &Value| {
+        let presets = view["presets"].as_array().unwrap();
+        presets.iter().find(|p| p["id"] == "x").unwrap().clone()
+    };
+    for add in [
+        json!("x"),
+        json!({ "service": "x", "client_id": " " }),
+        json!({ "url": "https://api.x.com/mcp" }),
+        json!({ "url": "https://api.x.com/mcp?read_only=true" }),
+    ] {
+        let view = harness.send("shell", json!({ "add": add, "id": 1 }));
+        let answer = harness.answer();
+        assert_eq!(answer["ok"], false);
+        assert!(answer["error"].as_str().unwrap().contains("client ID"));
+        assert_eq!(view["servers"], json!([]));
+        assert_eq!(x(&view)["added"], false);
+    }
+    let view = harness.send(
+        "shell",
+        json!({ "add": { "service": "x", "client_id": " my-app " }, "id": 2 }),
+    );
+    let answer = harness.answer();
+    assert_eq!(
+        (&answer["ok"], &answer["name"]),
+        (&json!(true), &json!("x"))
+    );
+    assert_eq!(x(&view)["added"], true);
+    assert_eq!(server(&view, "x")["preset"], "x");
+    let settings = harness.provider.config.read().unwrap();
+    let saved = &settings.find("x").unwrap().server;
+    assert_eq!(saved.client_id.as_deref(), Some("my-app"));
+    // No scope and no `read_only`: the sign-in asks for all the server advertises.
+    assert_eq!(saved.url.as_deref(), Some("https://api.x.com/mcp"));
+    assert_eq!(saved.app.scope, None);
 }

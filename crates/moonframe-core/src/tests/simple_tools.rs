@@ -58,6 +58,15 @@ fn servers(ws: &mut Workspace, listed: &[(&str, bool, &str)], off: &[(&str, &str
             ("target", "https://example.com/mcp".into()),
             ("enabled", (*on).into()),
             ("state", (*state).into()),
+            (
+                "auth",
+                if *name == "keyed" {
+                    "bearer"
+                } else {
+                    "oauth"
+                }
+                .into(),
+            ),
         ])
     });
     let preset = Data::map([
@@ -150,6 +159,23 @@ fn the_panel_signs_in_and_leaves_the_rest_to_settings() {
     fine(&ws);
     assert_eq!(opened(&mut ws), [crate::SETTINGS_CONNECTIONS]);
     assert!(!open(&ws));
+}
+
+/// A key is typed in Settings; a browser sign-in is waited for, or ended, here.
+#[test]
+fn the_panel_says_what_each_server_waits_for() {
+    let (_dir, mut ws) = chatting();
+    let listed = [("keyed", true, "sign_in"), ("notion", true, "signing_in")];
+    servers(&mut ws, &listed, &[]);
+    ws.send(SHELL, SHELL, "show-tools".into());
+    fine(&ws);
+    let panel = drawn(&ws);
+    assert!(panel.contains("Add key") && panel.contains("Cancel"));
+    assert!(!panel.contains("Sign In") && !panel.contains("Sheprd"));
+    asked(&mut ws);
+    ws.send(TOOLS, TOOLS, Data::map([("cancel", "notion".into())]));
+    let cancel = Data::map([("cancel", "notion".into()), ("id", "change".into())]);
+    assert_eq!(asked(&mut ws), [cancel]);
 }
 
 /// What the `mcp` provider was sent since the last call, but `look`.
