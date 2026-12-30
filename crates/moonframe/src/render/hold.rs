@@ -35,8 +35,16 @@ pub(super) fn attach(
 ) -> Stateful<Div> {
     let (bounds, sender) = (bounds.clone(), sender.clone());
     element
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        // Every one under the pointer starts over, before any of them waits.
+        .capture_any_mouse_down(|_, _, _| {
+            WAIT.set(None);
             HELD.set(false);
+        })
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            // The innermost hears a press first, and it is that one's.
+            if WAIT.with_borrow(Option::is_some) {
+                return;
+            }
             let (msg, bounds, sender) = (msg.clone(), bounds.clone(), sender.clone());
             let wait = window.spawn(cx, async move |cx| {
                 cx.background_executor().timer(HOLD).await;
@@ -52,11 +60,15 @@ pub(super) fn attach(
             WAIT.set(Some(wait));
         })
         // Ahead of the click, which keeps the release from everyone else.
-        .capture_any_mouse_up(|_, _, _| WAIT.set(None))
-        .on_mouse_up_out(MouseButton::Left, |_, _, _| {
-            WAIT.set(None);
-            HELD.set(false);
-        })
+        .capture_any_mouse_up(|_, _, cx| released(cx))
+        .on_mouse_up_out(MouseButton::Left, |_, _, cx| released(cx))
+}
+
+/// Each one drawn hears of every release, also of a press on another: that it
+/// was a long one is forgotten only once its click was handled.
+fn released(cx: &mut App) {
+    WAIT.set(None);
+    cx.defer(|_| HELD.set(false));
 }
 
 /// `click`, but on an element that `holds`, not for the release of a long press.

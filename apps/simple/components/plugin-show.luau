@@ -148,6 +148,10 @@ local function back(state: any, was: any, shell: Shell): { any }
 			state[key] = was[key]
 		end
 	end
+	-- The app before it holds no key that works for this one (app-chat).
+	if state.app then
+		table.insert(sends, { to = "app-chat#app-chat", msg = "rekey" })
+	end
 	if was.copy or was.example then
 		local kind = if was.copy then "copy" else "example"
 		table.insert(sends, { to = "provider:chat", msg = { [`show_{kind}`] = was[kind] } })

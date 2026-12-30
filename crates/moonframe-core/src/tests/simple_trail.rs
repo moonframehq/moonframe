@@ -318,6 +318,22 @@ fn another_plugin_s_buttons_show_only_as_the_user_allows() {
 }
 
 #[test]
+fn an_app_come_back_to_gets_a_key_of_its_own() {
+    let key = |ws: &Workspace| {
+        let panel = ws.slot("shell/app-chat#app-chat").unwrap();
+        let state = panel.state().unwrap().unwrap();
+        state.get("key").and_then(Data::as_str).unwrap().to_owned()
+    };
+    let (_dir, mut ws) = simple(true);
+    send(&mut ws, json!({ "activity": "desk" }));
+    send(&mut ws, json!("home"));
+    let left = key(&ws);
+    back(&mut ws);
+    assert_eq!(state(&ws, "app"), Some("desk".into()));
+    assert_ne!(key(&ws), left, "the app left still holds it");
+}
+
+#[test]
 fn a_deleted_chat_is_gone_from_it() {
     let (_dir, mut ws) = simple(true);
     chat(&mut ws, "a", 1);

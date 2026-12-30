@@ -10,6 +10,10 @@ return mod {
 	view = function(state)
 		return shell(state, ui.column { gap = "large",
 			ui.row { class = "back", msg = "click", hold = "hold", width = 60, height = 30, ui.text "Back" },
+			ui.row { class = "outer", msg = "outer", hold = "outer-hold", width = 200, height = 60, align = "center",
+				ui.row { class = "inner", msg = "inner", hold = "inner-hold", width = 60, height = 30, ui.text "In" },
+				ui.row { class = "beside", width = 60, height = 30, ui.text "Beside" },
+			},
 			ui.row { class = "other", msg = "other", width = 60, height = 30, ui.text "Other" },
 		})
 	end,
@@ -53,4 +57,15 @@ fn a_press_dragged_off_holds_nothing(cx: &mut TestAppContext) {
     assert_eq!(window.log(), "");
     press(&mut window, "other", "other", HOLD * 2);
     assert_eq!(window.log(), "|other");
+}
+
+#[gpui_kit::test]
+fn a_press_is_held_by_the_innermost_that_wants_it(cx: &mut TestAppContext) {
+    let mut window = open(cx, SHELL);
+    press(&mut window, "inner", "inner", HOLD * 2);
+    assert_eq!(window.log(), "|inner-hold");
+    press(&mut window, "beside", "beside", HOLD * 2);
+    assert_eq!(window.log(), "|inner-hold|outer-hold");
+    press(&mut window, "inner", "inner", HOLD / 2);
+    assert_eq!(window.log(), "|inner-hold|outer-hold|inner");
 }
