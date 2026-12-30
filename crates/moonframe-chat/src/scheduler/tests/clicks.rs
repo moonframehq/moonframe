@@ -38,6 +38,13 @@ impl Drop for Page {
     }
 }
 
+/// The form for a schedule that wakes the chat `1-1`.
+fn wake(text: &str) -> V {
+    json!({"scheduler":"save","token":1,"kind":"wake_conversation","chat":"1-1","title":"Check",
+        "text":text,"lasts":"30d",
+        "trigger":{"kind":"calendar","days":"daily","time":"03:00","zone":"UTC"}})
+}
+
 impl Page {
     /// With one approved schedule that wakes the chat `1-1`.
     fn new() -> Self {
@@ -65,13 +72,7 @@ impl Page {
             service,
             _folder: folder,
         };
-        let data = page.ask(json!({"scheduler":"create","chat":"1-1","title":"Check",
-            "message":"Look.","time":"03:00","zone":"UTC"}));
-        let review = &data["reviews"][0];
-        let data = page.ask(
-            json!({"scheduler":"approve","review_id":review["review_id"],
-            "identity":review["identity"]}),
-        );
+        let data = page.ask(wake("Look."));
         assert_eq!(data["jobs"][0]["state"], "active", "{data}");
         page
     }
@@ -163,14 +164,15 @@ fn what_the_scheduler_answers_is_put_in_words() {
     for (code, op) in [
         ("conflict", "pause"),
         ("invalid", "resume"),
-        ("invalid", "create"),
+        ("invalid", "save"),
+        ("conflict", "save"),
         ("rate limited", "delete"),
         ("stale lease", "run_now"),
     ] {
         let said = words(op, code);
         assert!(!said.contains(code) && said.ends_with('.'), "{said}");
     }
-    let own = anyhow::anyhow!("Open the original conversation and refresh.");
+    let own = anyhow::anyhow!("Open the chat first, then try again.");
     assert_eq!(
         super::super::clicks::plainly("resume", &own),
         own.to_string()
@@ -179,4 +181,79 @@ fn what_the_scheduler_answers_is_put_in_words() {
 
 fn words(op: &str, code: &str) -> String {
     super::super::clicks::plainly(op, &anyhow::anyhow!("Scheduler: {code}"))
+}
+
+#[test]
+fn the_form_saves_at_once_and_edits_what_is_there() {
+    let mut page = Page::new();
+    let job = page.job();
+    assert_eq!(job["revision"], 1);
+    let mut form = wake("Look twice.");
+    form["job_id"] = job["job_id"].clone();
+    form["revision"] = job["revision"].clone();
+    form["token"] = json!(7);
+    form["trigger"] = json!({"kind":"every","seconds":7200});
+    let data = page.ask(form.clone());
+    assert_eq!(data["saved"], json!({"token":7,"ok":true}), "{data}");
+    assert_eq!(data["reviews"], json!([]));
+    let jobs = data["jobs"].as_array().unwrap();
+    assert_eq!((jobs.len(), &jobs[0]["revision"]), (1, &json!(2)));
+    assert_eq!(jobs[0]["plan"]["delivery"]["instruction"], "Look twice.");
+    assert_eq!(jobs[0]["plan"]["trigger"]["seconds"], 7200);
+    assert!(page.ask(json!({"scheduler":"refresh"}))["saved"].is_null());
+
+    // It has changed since the form was opened.
+    let data = page.ask(form.clone());
+    assert_eq!(data["saved"]["ok"], false);
+    let said = data["error"].as_str().unwrap();
+    assert!(said.contains("changed while"), "{said}");
+
+    // Now a reminder, once, which wakes no one.
+    form["revision"] = json!(2);
+    form["kind"] = json!("notify");
+    form["trigger"] = json!({"kind":"at","day":"2999-01-02","time":"08:15"});
+    let data = page.ask(form);
+    let job = &data["jobs"][0];
+    assert_eq!(job["once"], json!({"day":"2999-01-02","time":"08:15"}));
+    assert_eq!(
+        job["plan"]["delivery"],
+        json!({"kind":"notify","when":"success"})
+    );
+}
+
+#[test]
+fn editing_for_a_changed_chat_waits_for_approval() {
+    let mut page = Page::new();
+    let job = page.job();
+    page.change_chat();
+    let mut form = wake("Look twice.");
+    form["job_id"] = job["job_id"].clone();
+    form["revision"] = job["revision"].clone();
+    // Twice: one card.
+    page.ask(form.clone());
+    let data = page.ask(form);
+    assert_eq!(data["saved"]["ok"], true);
+    assert_eq!(data["jobs"][0]["revision"], 1, "{data}");
+    let cards = data["reviews"].as_array().unwrap();
+    assert_eq!(cards.len(), 1, "{data}");
+    assert_eq!(cards[0]["operation"], "edit");
+    assert_eq!(cards[0]["identity"]["agent"], "codex");
+}
+
+#[test]
+fn a_form_the_scheduler_refuses_leaves_nothing_behind() {
+    let mut page = Page::new();
+    let mut form = wake("Look.");
+    form["chat"] = json!("9-9");
+    let data = page.ask(form.clone());
+    assert_eq!(data["error"], "Open the chat first, then try again.");
+    form["chat"] = json!("1-1");
+    // It would stop before it runs.
+    form["trigger"] = json!({"kind":"every","seconds":172_800});
+    form["lasts"] = json!("1d");
+    let data = page.ask(form);
+    assert_eq!(data["saved"]["ok"], false);
+    assert!(data["error"].as_str().unwrap().contains("Check when"));
+    assert_eq!(data["reviews"], json!([]));
+    assert_eq!(data["jobs"].as_array().unwrap().len(), 1);
 }

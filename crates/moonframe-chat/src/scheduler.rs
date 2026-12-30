@@ -7,6 +7,7 @@ mod clicks;
 mod client;
 mod delivery;
 mod elsewhere;
+mod form;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -190,6 +191,11 @@ impl Worker {
                 let op = message["scheduler"].as_str().unwrap_or_default();
                 data["error"] = json!(clicks::plainly(op, &error));
                 data["refused"] = json!(false);
+                data["saved"] = if op == "save" {
+                    json!({"token":message["token"],"ok":false})
+                } else {
+                    V::Null
+                };
                 data["connected"] = json!(self.listener.is_some());
                 data
             });
@@ -301,6 +307,8 @@ impl Worker {
         if !matches!(op, "refresh" | "feeds") {
             self.refused = None;
         }
+        // Which form was saved, so that no earlier answer closes it.
+        let mut saved = V::Null;
         match op {
             // `dismiss` is a refresh that also forgets why a click was refused.
             "refresh" | "enable" | "read" | "dismiss" => {},
@@ -332,17 +340,13 @@ impl Worker {
             },
             "select" => self.selected = m["job_id"].as_str().map(str::to_owned),
             "approve" | "decline" => self.decide(m, op)?,
-            "create" => {
-                let mut delivery = json!({"kind":"notify","when":"success"});
-                if let Some(chat) = m["chat"].as_str() {
-                    turn::identity(&lock(&self.shared), chat, None)?;
-                    let target = self.home.pair(chat)?;
-                    delivery = json!({"kind":"wake_conversation","when":"success","target":target,
-                        "instruction":m["message"],"mode":"repeat","expires_in":"30d","limits":{"turns":1,"wall_seconds":180}});
-                }
-                rpc.call("schedule_propose",json!({"request_id":request(),"plan":{
-                    "title":m["title"],"action":{"id":"reminder","version":1,"input":{"message":m["message"]}},
-                    "trigger":{"kind":"calendar","days":"daily","time":m["time"],"zone":m["zone"]},"delivery":delivery}}))?;
+            "save" => {
+                let done = self.save_form(&mut rpc, m);
+                saved = json!({"token":m["token"],"ok":done.is_ok()});
+                self.refused = match done {
+                    Ok(notice) => notice.map(str::to_owned),
+                    Err(e) => Some(clicks::plainly(op, &e)),
+                };
             },
             "pause" | "resume" | "run_now" | "delete" => {
                 self.refused = match self.act(&mut rpc, op, m) {
@@ -410,6 +414,7 @@ impl Worker {
         }
         data["inbox"] = inbox;
         self.agenda(&mut rpc, &mut data)?;
+        data["saved"] = saved;
         data["refused"] = json!(self.refused.is_some());
         if let Some(problem) = self.refused.clone().or(problem.map(|e| e.to_string())) {
             data["error"] = json!(problem);
