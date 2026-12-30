@@ -271,7 +271,7 @@ which also has a release workflow to copy.
 - **Carrying more than Luau:** `PAYLOAD=DIR just bundle-app NAME` puts a
   folder into the bundle as it is (a Python, native libraries, an engine),
   and process providers find it as `$MOONFRAME_PAYLOAD`. Keep it out of the
-  app's folder: a package ships source only. `scripts/sign-app.sh APP
+  app's folder because packages exclude native binaries. `scripts/sign-app.sh APP
   IDENTITY` signs each binary inside, then the app; `NOTARY_PROFILE=NAME`
   also notarizes it. `docs/stability.md` says what may change.
 - `just bundle-app NAME` builds the profile's app standalone:
