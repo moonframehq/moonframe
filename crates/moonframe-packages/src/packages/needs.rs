@@ -11,7 +11,7 @@
 //! Moonframe than the one its files were written beside.
 
 use {
-    super::{manifest, permissions, printable},
+    super::{permissions, printable},
     crate::paths::Folders,
     std::{collections::BTreeMap, sync::OnceLock},
 };
@@ -61,10 +61,34 @@ fn built(version: &str) -> String {
     }
 }
 
-/// Whether `running` is older than `needs`.
+/// The numbers of a version, however many: an app's can have more than a
+/// plugin's three. Each as its length and digits, which order as numbers of any
+/// size do, without the zeros at the end. None when it is no version.
+fn numbers(version: &str) -> Option<Vec<(usize, &str)>> {
+    let mut parts = Vec::new();
+    for part in version.split('.') {
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let digits = part.trim_start_matches('0');
+        parts.push((digits.len(), digits));
+    }
+    while parts.last().is_some_and(|(length, _)| *length == 0) {
+        parts.pop();
+    }
+    Some(parts)
+}
+
+/// Whether `running` is older than `needs`: also when it can't be told, so
+/// that no version goes around what a plugin needs.
 fn older(running: &str, needs: &str) -> bool {
+    // What is no version is refused where the manifest is read.
+    let Some(needs) = numbers(needs) else {
+        return false;
+    };
     // A pre-release runs what its release does.
-    manifest::newer(needs, running.split('-').next().unwrap_or(running))
+    let core = running.split(['-', '+']).next().unwrap_or(running);
+    numbers(core).is_none_or(|running| running < needs)
 }
 
 /// What a plugin needs that this app is too old for, such as `Simple 1.12.0`.
@@ -119,6 +143,10 @@ mod tests {
         assert!(older("1.2.0", "1.2.5") && !older("1.2.0", "1.2"));
         assert!(!older("1.12.0-beta.1", "1.12.0"));
         assert!(older("1.0", "2") && !older("2.0", "2"));
+        // An app's can have more numbers, or be none a plugin can count on.
+        assert!(older("1.2.3.4", "2.0.0") && !older("1.2.3.4", "1.2.3"));
+        assert!(older("1.9", "1.10") && !older("1.2.3+build.5", "1.2.3"));
+        assert!(older("dev", "1.0"));
     }
 
     #[test]
