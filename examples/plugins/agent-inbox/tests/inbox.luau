@@ -104,6 +104,12 @@ return {
 		app.topic("simple/header-open", NAME)
 		test.has(app.text(NAME), "3 unread")
 	end,
+	["a signed tool timestamp needs no extra clock request"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.send(NAME, { tool = "notify", call = "a", at = 1800000000, args = { title = "Ready", body = "Done", at = 1 } })
+		test.equal(app.state(NAME).alerts[1].at, 1800000000)
+		test.equal(#app.sent "clock", 0)
+	end,
 	["each alert keeps its own sender and receipt time"] = function(test: PluginTest)
 		local app = test.open "simple"
 		local args = { title = "Done", body = "Build complete.", agent = "Fake", at = 1 }

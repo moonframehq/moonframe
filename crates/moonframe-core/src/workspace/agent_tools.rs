@@ -101,59 +101,78 @@ impl Workspace {
         ]))
     }
 
-    /// Built-in tools can link back to the calling chat. Its identity comes
-    /// from the window's pass and the chat service, never the tool arguments.
-    pub fn agent_call_from(
-        &self,
-        window: &str,
-        (name, tool): (&str, &AgentTool),
-        args: Data,
-        call: &str,
-        asked: bool,
-    ) -> Result<Data, String> {
-        let mut msg = self.agent_call((name, tool), args, call, asked)?;
-        if let Data::Map(fields) = &mut msg {
-            if self.hears_who_calls(name) {
-                fields.insert("by".to_owned(), window.into());
-            }
-            if name != SHELL
-                && let Some(source) = self.gives(name).and_then(Slot::source)
-                && self.roots.is_the_apps(source)
-                && let Some(service) = self.host_value("chat")
-                && let Some(chat) = Self::calling_chat(service, window)
-            {
-                if let Some(agent) = Self::agent_name(service, chat) {
-                    fields.insert("agent".to_owned(), agent.into());
-                }
-                if let Some(id) = chat.get("id").and_then(Data::as_str)
-                    && let Some(number) = window
-                        .strip_prefix("window-")
-                        .and_then(|n| n.parse::<u32>().ok())
-                {
-                    let origin =
-                        Data::map([("chat", id.into()), ("window", i64::from(number).into())]);
-                    fields.insert("origin".to_owned(), origin);
-                }
-            }
+    /// Only built-in tools get the chat behind the host's signed caller.
+    /// Never use an identity supplied inside the tool arguments.
+    pub fn link_agent_call(&self, name: &str, msg: &mut Data) {
+        if name == SHELL
+            || !self
+                .gives(name)
+                .and_then(Slot::source)
+                .is_some_and(|source| self.roots.is_the_apps(source))
+        {
+            return;
         }
-        Ok(msg)
+        let Data::Map(fields) = msg else {
+            return;
+        };
+        let Some(by) = fields.get("by").and_then(Data::as_str) else {
+            return;
+        };
+        let Some(service) = self.host_value("chat") else {
+            return;
+        };
+        let host = fields.get("host").and_then(Data::as_str);
+        let Some((chat, number)) = Self::calling_chat(service, by, host) else {
+            return;
+        };
+        let Some(id) = chat.get("id").and_then(Data::as_str) else {
+            return;
+        };
+        let origin = Data::map([("chat", id.into()), ("window", i64::from(number).into())]);
+        fields.insert("origin".to_owned(), origin);
+        if let Some(agent) = Self::agent_name(service, chat) {
+            fields.insert("agent".to_owned(), agent.into());
+        }
     }
 
-    fn calling_chat<'a>(service: &'a Data, window: &str) -> Option<&'a Data> {
+    fn calling_chat<'a>(
+        service: &'a Data,
+        by: &str,
+        host: Option<&str>,
+    ) -> Option<(&'a Data, u32)> {
         let Data::List(chats) = service.get("chats")? else {
             return None;
         };
-        if window.is_empty() {
-            return None;
-        }
-        let folder = Path::new(service.get("cwd")?.as_str()?).join(window);
-        chats.iter().find(|chat| {
+        let mut owned = chats.iter().filter(|chat| {
             chat.get("owner").and_then(Data::as_str) == Some(SHELL)
                 && chat
-                    .get("cwd")
+                    .get("host")
+                    .and_then(|h| h.get("name"))
                     .and_then(Data::as_str)
-                    .is_some_and(|cwd| Path::new(cwd) == folder)
-        })
+                    == host
+        });
+        if let Some(id) = by.strip_prefix("chat:").filter(|id| !id.is_empty()) {
+            let chat = owned.find(|chat| chat.get("id").and_then(Data::as_str) == Some(id))?;
+            return Some((chat, 0));
+        }
+        let number = by.strip_prefix("window-")?.parse().ok()?;
+        let local = service
+            .get("cwd")
+            .and_then(Data::as_str)
+            .map(|base| Path::new(base).join(by));
+        let mut matching = owned.filter(|chat| {
+            let Some(cwd) = chat.get("cwd").and_then(Data::as_str) else {
+                return false;
+            };
+            let path = Path::new(cwd);
+            if host.is_some() {
+                return path.file_name().and_then(|name| name.to_str()) == Some(by);
+            }
+            local.as_deref() == Some(path)
+        });
+        let chat = matching.next()?;
+        // Two remote computers can share a display name.
+        matching.next().is_none().then_some((chat, number))
     }
 
     fn agent_name<'a>(service: &'a Data, chat: &'a Data) -> Option<&'a str> {
@@ -247,13 +266,6 @@ impl Workspace {
             at = &mounted.owner;
         }
         Err("it is drawn too deep".to_owned())
-    }
-
-    /// Whether the module `name` is told which chat calls its tools. The app's
-    /// own shell shows whose words these are, and a mod that works pages has
-    /// one beside each chat. No other is.
-    pub fn hears_who_calls(&self, name: &str) -> bool {
-        name == SHELL || self.may_work_pages(name).is_ok()
     }
 
     fn may_brief(&self, name: &str) -> Result<(), String> {

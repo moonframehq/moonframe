@@ -32,6 +32,7 @@ const ALL: Grants = Grants {
     brief: true,
     start_chats: false,
     keep_chats: false,
+    poke_chats: false,
     pages: false,
 };
 
@@ -74,7 +75,13 @@ fn only_built_in_tools_see_the_calling_agent_after_a_handoff() {
             ("view", view),
         ])
     };
+    let mut remote = chat("elsewhere", "/remote/window-2", Data::Nil);
+    if let Data::Map(fields) = &mut remote {
+        fields.insert("host".to_owned(), Data::map([("name", "Studio".into())]));
+    }
     let chats = Data::List(vec![
+        remote,
+        chat("worktree", "/project", Data::Nil),
         chat("other", "/work/mods/window-2", Data::Nil),
         chat("first", "/mods/window-12", Data::Nil),
         chat("second", "/mods/window-2", view),
@@ -86,10 +93,9 @@ fn only_built_in_tools_see_the_calling_agent_after_a_handoff() {
         ("controls", Data::map([("claude", claude)])),
     ]);
     let message = |ws: &Workspace, window: &str| {
-        let tool = ws.agent_tool("brain", "recall").unwrap();
-        let args = Data::map([("query", "tea".into())]);
-        ws.agent_call_from(window, ("brain", tool), args, "c1", false)
-            .unwrap()
+        let mut msg = Data::map([("by", window.into())]);
+        ws.link_agent_call("brain", &mut msg);
+        msg
     };
     ws.set_host("chat", service.clone());
     let msg = message(&ws, "window-2");
@@ -108,6 +114,23 @@ fn only_built_in_tools_see_the_calling_agent_after_a_handoff() {
     assert!(message(&ws, "window-1").get("agent").is_none());
     assert!(message(&ws, "window-1").get("origin").is_none());
     assert!(message(&ws, "").get("origin").is_none());
+    assert_eq!(
+        message(&ws, "chat:worktree").get("origin"),
+        Some(&Data::map([
+            ("chat", "worktree".into()),
+            ("window", 0_i64.into())
+        ]))
+    );
+    for (host, expected) in [("Studio", Some("elsewhere")), ("Other", None)] {
+        let mut msg = Data::map([("by", "window-2".into()), ("host", host.into())]);
+        ws.link_agent_call("brain", &mut msg);
+        assert_eq!(
+            msg.get("origin")
+                .and_then(|o| o.get("chat"))
+                .and_then(Data::as_str),
+            expected
+        );
+    }
 
     let (roots, plugin) = app(dir.path());
     for pages in [false, true] {
@@ -115,10 +138,7 @@ fn only_built_in_tools_see_the_calling_agent_after_a_handoff() {
         let mut ws = Workspace::open(roots.clone().granting(&plugin, grants), false);
         ws.set_host("chat", service.clone());
         let msg = message(&ws, "window-2");
-        assert_eq!(
-            msg.get("by").and_then(Data::as_str),
-            pages.then_some("window-2")
-        );
+        assert_eq!(msg.get("by").and_then(Data::as_str), Some("window-2"));
         assert!(msg.get("agent").is_none());
         assert!(msg.get("origin").is_none());
     }
@@ -185,11 +205,9 @@ fn a_mod_works_its_pages_only_once_allowed() {
     let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
     let refused = ws.may_work_pages("brain").unwrap_err();
     assert!(refused.contains("pages.control"), "{refused}");
-    assert!(ws.hears_who_calls(SHELL) && !ws.hears_who_calls("brain"));
     let pages = Grants { pages: true, ..ALL };
     let ws = Workspace::open(roots.granting(&plugin, pages), false);
     assert_eq!(ws.may_work_pages("brain").as_deref(), Ok("brain"));
-    assert!(ws.hears_who_calls("brain"));
     // An agent can write one in the user's folder.
     assert!(ws.may_work_pages("window-1").is_err());
 }

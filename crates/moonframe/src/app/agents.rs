@@ -1,6 +1,44 @@
 //! What the window's mods offer agents, for `agent_access`.
 
-use {super::*, std::collections::BTreeSet};
+use {
+    super::*,
+    std::{
+        collections::BTreeSet,
+        time::{SystemTime, UNIX_EPOCH},
+    },
+};
+
+/// Whose agent calls a mod's tool, as the app knows it and never as the agent
+/// says.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Caller {
+    /// The window of its chat; empty for an agent that is of none.
+    pub(crate) window: String,
+    /// The computer it runs on, by name, when that is not this one.
+    pub(crate) host: Option<String>,
+}
+
+impl Caller {
+    /// Adds who calls, and when, to the message a mod gets of a call: Luau has
+    /// no clock of its own.
+    fn sign(self, msg: &mut Data) {
+        let Data::Map(fields) = msg else {
+            return;
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |now| now.as_secs());
+        fields.insert(
+            "at".to_owned(),
+            i64::try_from(now).unwrap_or_default().into(),
+        );
+        if !self.window.is_empty() {
+            fields.insert("by".to_owned(), self.window.as_str().into());
+        }
+        if let Some(host) = &self.host {
+            fields.insert("host".to_owned(), host.as_str().into());
+        }
+    }
+}
 
 impl MoonframeApp {
     /// What each mod offers agents.
@@ -21,20 +59,20 @@ impl MoonframeApp {
         self.workspace.agent_tool(name, tool).cloned()
     }
 
-    /// Sends the mod `name` the call `id` of its `tool`, for the agent of the
-    /// chat `who`, unless the user stopped it since.
+    /// Sends the mod `name` the call `id` of its `tool`, for the agent `who`,
+    /// unless the user stopped it since. The mod is told whose it is.
     pub(crate) fn call_for_agent(
         &mut self,
-        who: &str,
+        who: Caller,
         (name, tool): (&str, &moonframe_core::AgentTool),
         (args, id): (Data, &str),
         asked: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        crate::presence::still_may_act(who)?;
-        let msg = self
-            .workspace
-            .agent_call_from(who, (name, tool), args, id, asked)?;
+        crate::presence::still_may_act(&who.window)?;
+        let mut msg = self.workspace.agent_call((name, tool), args, id, asked)?;
+        who.sign(&mut msg);
+        self.workspace.link_agent_call(name, &mut msg);
         self.deliver(name, msg, cx);
         Ok(())
     }
@@ -105,5 +143,34 @@ impl MoonframeApp {
         let (to, msg) = self.workspace.agent_command(name, command, value, asked)?;
         self.deliver(&to, msg, cx);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::Caller, moonframe_core::Data};
+
+    /// What an agent passes is in `args`: it can't say who it is.
+    #[test]
+    fn a_call_says_whose_it_is_and_when() {
+        let signed = |window: &str, host: Option<&str>| {
+            let mut msg = Data::map([("tool", "post".into())]);
+            let who = Caller {
+                window: window.to_owned(),
+                host: host.map(str::to_owned),
+            };
+            who.sign(&mut msg);
+            msg
+        };
+        let here = signed("window-3", None);
+        assert_eq!(here.get("tool"), Some(&"post".into()));
+        assert_eq!(here.get("by"), Some(&"window-3".into()));
+        assert_eq!(here.get("host"), None);
+        assert!(here.get("at").and_then(Data::as_i64).unwrap() > 1_700_000_000);
+        let there = signed("window-4", Some("Studio"));
+        assert_eq!(there.get("host"), Some(&"Studio".into()));
+        // An agent of no chat is told as none, never as an empty name.
+        assert_eq!(signed("", None).get("by"), None);
     }
 }

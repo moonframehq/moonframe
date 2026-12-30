@@ -156,6 +156,10 @@ return mod<<State>> {
 			local problem = post(state, msg.args, false, line(msg.agent, 80), msg.origin)
 			local answer = { to = "app:answer", msg = { call = msg.call, error = problem, text = if problem then nil else "Saved to Agent Inbox." } }
 			if problem then return state, { answer } end
+			if type(msg.at) == "number" and msg.at > 0 then
+				state.alerts[1].at = msg.at
+				return state, { answer, status(state) }
+			end
 			return state, { answer, stamp(state), status(state) }
 		elseif msg.stamp and type(msg.at) == "number" then
 			for _, alert in state.alerts do

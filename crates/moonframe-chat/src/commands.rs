@@ -1,8 +1,9 @@
 //! The herdr command each message a mod sends asks for.
 
 use {
+    crate::{Chat, Pending, Phase, State, auto, bang, hold, link, owner, poke},
     herdr_chat_protocol::{
-        Agent, Attachment, Command, Device, OptionValue, Origin, PermissionId, Via,
+        Agent, Attachment, Command, CommandId, Device, OptionValue, Origin, PermissionId, Via,
     },
     serde_json::{Value, json},
 };
@@ -41,6 +42,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "interface",
     "keep_chat",
     "keep_only",
+    "poke",
     "close",
     "export",
     "share_name",
@@ -204,7 +206,7 @@ fn answer(message: &Value) -> Result<Command, String> {
 }
 
 /// A queued prompt's id, as the view gives it.
-fn queued(id: Option<&str>) -> Result<herdr_chat_protocol::CommandId, String> {
+fn queued(id: Option<&str>) -> Result<CommandId, String> {
     serde_json::from_value(json!(id.unwrap_or_default()))
         .map_err(|_| "no such queued prompt".to_owned())
 }
@@ -219,6 +221,74 @@ pub(crate) fn context_of(message: &Value) -> Result<Option<String>, String> {
         Some(Value::String(context)) => Ok(Some(context.clone()).filter(|c| !c.trim().is_empty())),
         Some(_) => Err("a context is text".to_owned()),
     }
+}
+
+/// Sends `command` from `from` to chat `id`, or holds it while the chat is not
+/// ready for it; answered when the program acknowledges it.
+pub(crate) fn send(
+    state: &mut State,
+    from: &str,
+    id: &str,
+    command: Command,
+    (reply, action): (Value, &'static str),
+) -> Result<Option<Value>, String> {
+    let (command, answered) = auto::mark(state, id, command);
+    let suggests = state.suggests;
+    let waits = hold::waits(state, id, &command);
+    let restarts = state.chat(id).is_some_and(Chat::restarts);
+    let chat = state
+        .chat_mut(id)
+        .filter(|chat| chat.owner == owner(from))
+        .ok_or_else(|| "no such chat".to_owned())?;
+    let command_id = CommandId::random();
+    let prompts = matches!(
+        &command,
+        Command::Prompt { text, .. } if !bang::is_slash_command(text)
+    );
+    let supersedes = matches!(command, Command::Cancel | Command::SendNow { .. })
+        || matches!(command, Command::Prompt { .. }) && (!chat.fresh || !prompts);
+    let poke_note = poke::classify(&command);
+    let uploads = chat.uploads(&command);
+    match chat.writer.as_mut() {
+        Some(writer) if !uploads && !waits && chat.held.is_empty() => {
+            if !link::command(writer, command_id, command, suggests) {
+                return Err("the chat's program did not take it".to_owned());
+            }
+        },
+        None if !restarts && !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
+            return Err("the chat is not running".to_owned());
+        },
+        _ => {
+            let kept = if uploads {
+                chat.upload(command_id, command)
+            } else {
+                chat.hold(command_id, command)
+            };
+            if !kept {
+                return Err("the chat is not ready yet".to_owned());
+            }
+        },
+    }
+    if supersedes {
+        chat.validation = None;
+    }
+    // The start's context belongs to the first prompt sent, even one that
+    // brought its own instead.
+    if prompts {
+        chat.context = None;
+        chat.fresh = false;
+    }
+    state.autos.answered(id, answered);
+    let summary = poke::Summary::of(state.chat(id).and_then(|chat| chat.transcript.as_ref()));
+    state.pokes.note(id, command_id, poke_note, summary);
+    state.pending.insert(command_id, Pending {
+        chat: id.to_owned(),
+        to: from.to_owned(),
+        reply,
+        action,
+    });
+    // Answered when the program acknowledges it.
+    Ok(None)
 }
 
 #[cfg(test)]

@@ -56,7 +56,11 @@ fn with_plugins(user: &Path, plugins: &[&str]) -> Workspace {
 fn call(ws: &mut Workspace, by: &str, tool: &str, args: &[(&str, Data)]) -> Result<String, String> {
     let found = ws.agent_tool(SHELL, tool).unwrap().clone();
     let args = Data::map(args.iter().cloned());
-    let msg = ws.agent_call_from(by, (SHELL, &found), args, "c1", false)?;
+    let mut msg = ws.agent_call((SHELL, &found), args, "c1", false)?;
+    // As the app adds it, from the chat's pass.
+    if let Data::Map(fields) = &mut msg {
+        fields.insert("by".to_owned(), by.into());
+    }
     ws.send(SHELL, SHELL, msg);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
     let mut answers = ws.take_requests().into_iter().filter_map(|(from, asked)| {
@@ -189,9 +193,11 @@ fn clicking_an_inbox_alert_loads_its_chat_but_a_later_activity_wins() {
     let mut ws = with_plugins(user.path(), &[INBOX, "agents"]);
     let tool = ws.agent_tool(INBOX, "notify").unwrap();
     let args = Data::map([("title", "Build".into()), ("body", "Finished.".into())]);
-    let msg = ws
-        .agent_call_from("window-2", (INBOX, tool), args, "c1", true)
-        .unwrap();
+    let mut msg = ws.agent_call((INBOX, tool), args, "c1", true).unwrap();
+    if let Data::Map(fields) = &mut msg {
+        fields.insert("by".to_owned(), "window-2".into());
+    }
+    ws.link_agent_call(INBOX, &mut msg);
     ws.send(INBOX, INBOX, msg);
     ws.send(HEADER, HEADER, Data::map([("open", INBOX.into())]));
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());

@@ -96,8 +96,13 @@ impl Chats {
                     let state = lock(&shared);
                     state.chat(&id).is_none() || (scripted && state.detached)
                 };
-                let servers =
-                    moonframe_providers::mcp::for_window(window.as_deref(), &agent, numbered);
+                let caller = format!("chat:{id}");
+                let servers = moonframe_providers::mcp::for_window(
+                    window.as_deref(),
+                    Some(&caller),
+                    &agent,
+                    numbered,
+                );
                 #[cfg(unix)]
                 let servers = {
                     let mut servers = servers;
@@ -274,6 +279,7 @@ impl Chats {
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
         state.kept.forget(id);
+        state.pokes.forget(id);
         let kept = state.history.on();
         if kept {
             let ask = Ask::of(host, (from, owner), "close", message);
