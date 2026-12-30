@@ -131,6 +131,9 @@ local function rest_of(app: any, apps: any, shown: string?, mute_popups: boolean
 	end
 	-- The header's, in no menu.
 	table.insert(out, { id = "do:Home", label = "Home", tag = "Action", icon = "house", words = "dashboard", pick = { msg = "home" } })
+	if table.find(app.mods, "report-issue") then
+		table.insert(out, { id = "do:Report Issue", label = "Report Issue", tag = "Action", icon = "circle-dot", words = "bug feedback feature github problem", pick = { msg = "report-issue" } })
+	end
 	for _, page in SETTINGS do
 		if table.find(app.mods, page.mod) then
 			table.insert(out, { id = `settings:{page.mod}`, label = page.label, tag = "Settings", icon = "settings", words = page.words, shortcut = page.shortcut, first = page.first, pick = { settings = page.open or page.mod } })
