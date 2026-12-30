@@ -1,5 +1,3 @@
-#[cfg(unix)]
-use crate::files::{MAX_WAV_OPEN_BYTES, open_wav, prepare_save};
 use {
     super::*,
     crate::files::OPEN_FAILED,
