@@ -274,6 +274,68 @@ fn a_plugin_reads_no_text_the_shell_draws() {
     assert!(!ws.may_read_text("spy", SHELL) && ws.may_read_text("spy", "spy"));
 }
 
+#[test]
+fn a_guarded_plugins_text_stays_in_its_package_even_inside_a_public_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let private = dir.path().join("private");
+    let other = dir.path().join("other");
+    write(&app, "main.luau", SHELL_SOURCE);
+    write(
+        &app,
+        "components/detail.luau",
+        r#"return component {
+        init = function() return {} end,
+        update = function(state) return state end,
+        build = function() return ui.text "secret detail" end,
+    }"#,
+    );
+    write(
+        &private,
+        "mods/vault/main.luau",
+        r#"local detail = use "detail"
+        return mod { guarded = true, view = function()
+            return ui.column { ui.text "private title", detail { id = "body" } }
+        end }"#,
+    );
+    write(
+        &other,
+        "mods/public/main.luau",
+        r#"return mod { view = function()
+        return ui.column { ui.text "public title", ui.mount { "vault", id = "page" } }
+    end }"#,
+    );
+    let roots = Roots::with_packages(app, vec![private.clone(), other.clone()], None);
+    let ws = Workspace::open(roots, false);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let public = TextOf::Mod("public".into());
+    let own = ws.drawn_text_for("vault#page", &public).unwrap();
+    assert!(
+        own.contains("private title") && own.contains("secret detail"),
+        "{own}"
+    );
+    assert_eq!(
+        ws.drawn_text_for("public", &public).unwrap(),
+        "public title"
+    );
+    let kept = ws.kept_from_provider(&other.join("providers/web"));
+    for owner in ["vault#page", "vault#page/detail#body"] {
+        assert!(ws.slot(owner).is_some(), "{owner}");
+        assert!(kept.contains(owner), "{kept:?}");
+        assert!(!ws.may_read_text("public", owner));
+        assert!(ws.may_read_text("vault#page", owner));
+        assert_eq!(
+            ws.drawn_text_for("public", &TextOf::Mod(owner.into()))
+                .unwrap(),
+            ""
+        );
+    }
+    assert!(
+        !ws.kept_from_provider(&private.join("providers/web"))
+            .contains("vault#page")
+    );
+}
+
 /// Its draws stand still while a chat it only lists streams.
 #[test]
 fn a_streaming_chat_draws_no_plugin_again() {

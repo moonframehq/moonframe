@@ -1,0 +1,71 @@
+-- Only these trusted file names can be appended to Simple's templates path.
+local files: { [string]: string } = {
+	-- keep-sorted start
+	["coding-agents"] = "workbench.luau",
+	["team-chat"] = "channels.luau",
+	agents = "runs.luau",
+	archive = "inbox.luau",
+	artwork = "desktop.luau",
+	assistant = "conversations.luau",
+	audience = "analytics.luau",
+	audio = "library.luau",
+	automation = "runs.luau",
+	cash = "cash.luau",
+	code = "project.luau",
+	compliance = "compliance.luau",
+	dashboard = "dashboard.luau",
+	desktop = "desktop.luau",
+	diagram = "diagram.luau",
+	feeds = "inbox.luau",
+	files = "browser.luau",
+	gallery = "proofs.luau",
+	git = "history.luau",
+	helpdesk = "helpdesk.luau",
+	inspector = "inspector.luau",
+	knowledge = "knowledge.luau",
+	launcher = "launcher.luau",
+	leads = "dashboard.luau",
+	machines = "machines.luau",
+	mail = "mail.luau",
+	maps = "places.luau",
+	messages = "direct.luau",
+	monitoring = "systems.luau",
+	movies = "cinema.luau",
+	music = "albums.luau",
+	planner = "planner.luau",
+	providers = "providers.luau",
+	records = "records.luau",
+	research = "research.luau",
+	reviews = "history.luau",
+	sales = "sales.luau",
+	scanner = "scanner.luau",
+	shelf = "shelf.luau",
+	storage = "browser.luau",
+	store = "store.luau",
+	tasks = "tasks.luau",
+	terminals = "workbench.luau",
+	timer = "timer.luau",
+	torrents = "torrents.luau",
+	transcripts = "runs.luau",
+	video = "video.luau",
+	weather = "trip.luau",
+	workspace = "workbench.luau",
+	writing = "notebook.luau",
+	-- keep-sorted end
+}
+
+return component {
+	title = "Recipe templates",
+	category = "Data",
+	icon = "layout-template",
+	description = "The standalone window file for a Simple app recipe.",
+	when = "When giving an agent a starting point for an app in Simple.",
+	props = { ["id"] = "Recipe id from app-recipes. Unknown ids return nil." },
+	example = { id = "tasks", shows = true },
+
+	build = function(props: { id: string, shows: boolean? }): any
+		local file = files[props.id]
+		if props.shows then return ui.text { file or "No template", tone = "muted" } end
+		return file
+	end,
+}

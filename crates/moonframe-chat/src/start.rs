@@ -31,6 +31,43 @@ pub(crate) struct Ask {
     servers: Picks,
 }
 
+impl Chat {
+    /// A new chat of `owner`'s with `agent`, working in `cwd`, whose program
+    /// is not started yet.
+    pub(crate) fn starting(id: String, owner: String, agent: String, cwd: String) -> Self {
+        Self {
+            id,
+            owner,
+            agent,
+            cwd,
+            folder: None,
+            host: None,
+            created: now_ms(),
+            pid: None,
+            signing_birth: None,
+            endpoint: None,
+            session: None,
+            phase: crate::Phase::Starting,
+            context: None,
+            fresh: false,
+            unbriefed: false,
+            validation: None,
+            settings: None,
+            given: Vec::new(),
+            transcript: None,
+            output_revisions: crate::output::Revisions::default(),
+            opened: crate::subagents::Opened::default(),
+            cursor: None,
+            writer: None,
+            held: Vec::new(),
+            closing: false,
+            favorite: false,
+            past: crate::history::Past::default(),
+            ran: crate::bang::Runs::default(),
+        }
+    }
+}
+
 impl Chats {
     /// Reads `message`, whose `action` names the agent.
     pub(crate) fn ask(&self, message: &Value, action: &str) -> Result<Ask, String> {
@@ -155,6 +192,17 @@ impl Chats {
             return Err("a saved UI is changed on this computer".to_owned());
         }
         let (chat, cwd) = self.start(host, owner, message)?;
+        if seed.is_none() && owner == "shell" && message["cwd"] == "user:mods/window-*" {
+            let mut state = lock(&self.state);
+            if state.versions.repair
+                && let Some(new) = state.chat_mut(&chat)
+                && new.fresh
+                && new.host.is_none()
+                && new.agent != recording::AGENT
+            {
+                new.validation = Some(Default::default());
+            }
+        }
         let state = seed
             .map(|seed| seed.plant(&self.state, &chat))
             .transpose()?;

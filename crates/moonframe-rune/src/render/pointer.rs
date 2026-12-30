@@ -89,6 +89,12 @@ impl<'w> Painter<'w> {
                 }
                 let at = travel(drag);
                 let clicks = usize::try_from(drag.clicks).unwrap_or(1);
+                if drag.cancelled()
+                    && let Some(msg) = pressed.cancel_message(&at, "left", clicks)
+                {
+                    ui.send(&owner, &to, msg);
+                    return;
+                }
                 let held = Held::default();
                 if let Some(msg) = pressed.press_message(phase, &at, "left", clicks, held) {
                     ui.send(&owner, &to, msg);

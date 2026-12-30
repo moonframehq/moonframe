@@ -113,11 +113,7 @@ impl PluginsWindow {
         let newer = self.newer(plugin)?;
         let words = div()
             .debug_selector(|| "plugin-news".to_owned())
-            .text_sm()
-            .child(news(newer));
-        let words = words.when(newer.needs.is_some(), |words| {
-            words.text_color(cx.theme().muted_foreground)
-        });
+            .child(Self::note(news(newer), cx));
         Some(words.into_any_element())
     }
 
@@ -202,7 +198,7 @@ impl PluginsWindow {
                      the plugin's files.";
         div()
             .flex()
-            .items_end()
+            .items_center()
             .justify_between()
             .child(Self::heading("Installed", total, cx))
             .child(
@@ -210,11 +206,12 @@ impl PluginsWindow {
                     .id("plugins-automatic")
                     .debug_selector(|| "plugins-automatic".to_owned())
                     .px_3()
+                    .pt_4()
                     .pb_1()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_xs()
+                    .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .tooltip(move |window, cx| Tooltip::new(about).build(window, cx))
                     .child(label)

@@ -24,5 +24,7 @@ moonframe --profile simple mod link examples/plugins/agent-talk
   whom and when, with a lock instead of the words.
 
 It reads the logs Claude Code and Codex keep on this computer, only while it is
-on screen. Nothing is copied, sent or saved, and no other plugin may ask for it
-(`readers` in `apps/simple/providers/runs`).
+on screen. Nothing is copied, sent or saved. Only Agent Talk and
+[Agents](../agents) can request this data. Both plugins ship the same
+[`runs` provider configuration](providers/runs/provider.toml), so either
+can run on its own.

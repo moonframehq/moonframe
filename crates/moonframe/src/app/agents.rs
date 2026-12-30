@@ -32,14 +32,21 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         crate::presence::still_may_act(who)?;
-        let msg = self.workspace.agent_call((name, tool), args, id, asked)?;
+        let mut msg = self.workspace.agent_call((name, tool), args, id, asked)?;
+        // The app's own shell shows whose words these are; a plugin is not
+        // told which chat calls it.
+        if let Data::Map(fields) = &mut msg
+            && name == SHELL
+        {
+            fields.insert("by".to_owned(), who.into());
+        }
         self.deliver(name, msg, cx);
         Ok(())
     }
 
     /// Keeps what the mod `from` tells new chats, if it may.
-    pub(super) fn brief_request(&mut self, from: &str, text: Option<String>) {
-        if let Err(problem) = self.workspace.brief(from, text) {
+    pub(super) fn brief_request(&mut self, from: &str, brief: Option<moonframe_core::Brief>) {
+        if let Err(problem) = self.workspace.brief(from, brief) {
             let problem = Error::new(format!("`app:brief`: {problem}"));
             self.workspace.refuse(from, problem);
         }

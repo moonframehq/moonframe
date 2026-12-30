@@ -2,6 +2,7 @@
 //! them, which voice answers, and how.
 
 use {
+    super::servers::Server,
     serde::{Deserialize, Serialize},
     serde_json::Value,
     std::{collections::BTreeMap, io::Write as _, path::Path},
@@ -23,6 +24,9 @@ pub(super) struct Choices {
     /// Listens while it reads too, to be talked over: with headphones, as
     /// it would hear itself.
     pub(super) interrupt: bool,
+    /// The speech servers the user added.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) servers: Vec<Server>,
 }
 
 impl Default for Choices {
@@ -35,6 +39,7 @@ impl Default for Choices {
             speed: 1.0,
             pause: 0.9,
             interrupt: false,
+            servers: Vec::new(),
         }
     }
 }
@@ -58,6 +63,49 @@ impl Choices {
             Ok(())
         });
         written.map_err(|error| format!("Could not keep your voice settings: {error}"))
+    }
+
+    /// Without the server at `address`, nor what was picked of it.
+    pub(super) fn without(&self, address: &str) -> Self {
+        let mut next = self.clone();
+        let (gone, left) = (next.servers)
+            .into_iter()
+            .partition(|one: &Server| one.is(address));
+        next.servers = left;
+        let gone: Vec<Server> = gone;
+        let has = |name: &String| gone.iter().any(|one| one.has(name));
+        next.listen = next.listen.filter(|name| !has(name));
+        next.speak = next.speak.filter(|name| !has(name));
+        next.voices.retain(|name, _| !has(name));
+        next
+    }
+
+    /// With the servers `found`, each in place of what was known of it, and
+    /// without what was picked of one that no longer has it.
+    pub(super) fn with_servers(&self, found: Vec<Server>) -> Self {
+        let mut next = self.clone();
+        for server in found {
+            (next.listen).take_if(|name| server.has(name) && !server.hears_with(name));
+            (next.speak).take_if(|name| server.has(name) && !server.reads_with(name));
+            match next.servers.iter_mut().find(|known| known.same(&server)) {
+                Some(known) => *known = server.in_place_of(known),
+                None => next.servers.push(server),
+            }
+        }
+        next
+    }
+
+    /// Whether a server picked here is asked another way in `next`, such as
+    /// with another key.
+    pub(super) fn asks_otherwise(&self, next: &Self) -> bool {
+        let picked = |server: &&Server| {
+            let names = [&self.listen, &self.speak];
+            (names.into_iter().flatten()).any(|name| server.has(name))
+        };
+        (self.servers.iter().filter(picked)).any(|server| {
+            let now = next.servers.iter().find(|one| one.same(server));
+            now.is_none_or(|now| !now.asked_as(server))
+        })
     }
 
     fn bounded(mut self) -> Self {

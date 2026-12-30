@@ -73,7 +73,7 @@ ASSISTANT_CHAT = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("view", choices=("mail", "security-details", "security-compose", "calendars", "calendars-day", "calendars-week", "calendars-year", "inbox", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "layout-zen", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "correspondence", "search-results", "partitions", "mailbox-chooser", "move-chooser", "copy-chooser", "folders", "tags", "rules", "columns", "column-settings", "export", "compose", "from-menu", "address-pattern-reply", "forward", "drafts", "attachments", "reader-files", "links", "images", "identities", "identity-compose", "settings", "fonts", "junk-settings", "sync-settings", "accounts", "address-pattern-settings", "add-account", "providers", "gmail-setup", "imap-setup", "jmap-setup", "outbox", "outbox-top", "people", "feedback", "assistant", "organize", "operations", "dry-run", "toolbar", "toolbar-custom", "safety-verified", "safety-route", "safety-unsafe", "safety-reader"), default="mail", nargs="?")
+    parser.add_argument("view", choices=("mail", "reply-zero", "subscriptions", "meeting-brief", "security-details", "security-compose", "calendars", "calendars-day", "calendars-week", "calendars-year", "inbox", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "layout-zen", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "correspondence", "search-results", "partitions", "mailbox-chooser", "move-chooser", "copy-chooser", "folders", "tags", "rules", "columns", "column-settings", "export", "compose", "from-menu", "address-pattern-reply", "forward", "drafts", "attachments", "reader-files", "links", "images", "identities", "identity-compose", "settings", "fonts", "junk-settings", "sync-settings", "accounts", "address-pattern-settings", "add-account", "providers", "gmail-setup", "imap-setup", "jmap-setup", "outbox", "outbox-top", "people", "feedback", "assistant", "organize", "operations", "dry-run", "toolbar", "toolbar-custom", "safety-verified", "safety-route", "safety-unsafe", "safety-reader"), default="mail", nargs="?")
     args = parser.parse_args()
     protected_draft = args.view == "security-compose"
     if protected_draft:
@@ -223,14 +223,25 @@ def main():
         if source.count(marker) != 1:
             raise RuntimeError("Update the capture harness for the shell's initial view")
         settings_views = ("settings", "fonts", "junk-settings", "sync-settings", "column-settings", "accounts", "address-pattern-settings", "add-account", "providers", "gmail-setup", "imap-setup", "jmap-setup")
-        pane = "settings" if args.view in settings_views else "mail" if args.view in ("inbox", "security-details", "feedback", "assistant", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "layout-zen", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "images", "correspondence", "search-results", "columns", "toolbar-custom", "safety-reader") else "compose" if args.view in ("forward", "identity-compose") else args.view
-        if args.view.startswith("calendars"):
+        pane = "settings" if args.view in settings_views else "lists" if args.view == "subscriptions" else "calendars" if args.view == "meeting-brief" else "mail" if args.view in ("inbox", "security-details", "feedback", "assistant", "scrambled", "list-top", "list-left", "layout-mailmate", "layout-mail", "layout-moonmail", "layout-zen", "selection-shift-table", "selection-cmd-card", "selection-all-table", "threads", "thread-warning", "unread-navigation", "images", "correspondence", "search-results", "columns", "toolbar-custom", "safety-reader") else "compose" if args.view in ("forward", "identity-compose") else args.view
+        if args.view.startswith("calendars") or args.view == "meeting-brief":
             pane = "calendars"
             folder = root / "Calendars"
             folder.mkdir(exist_ok=True)
             # Two published files exercise source colors and overlapping all-day bars.
             for filename in ("studio.ics", "observatory.ics"):
                 shutil.copyfile(repo / "fixtures/caldav" / filename, folder / filename)
+            if args.view == "meeting-brief":
+                (folder / "apollo.ics").write_text(
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Moonmail//Brief fixture//EN\r\n"
+                    "BEGIN:VEVENT\r\nUID:apollo-renewal@example.org\r\nDTSTAMP:20261120T120000Z\r\n"
+                    "SUMMARY:Apollo Renewal Call\r\nDTSTART:20261125T140000\r\nDTEND:20261125T150000\r\n"
+                    "LOCATION:Zoom\r\nDESCRIPTION:Confirm Q4 renewal pricing and rollout dates.\r\n"
+                    "ORGANIZER;CN=\"Clara Jensen\":mailto:clara@example.org\r\n"
+                    "ATTENDEE;CN=\"Sam Patel\";PARTSTAT=TENTATIVE:mailto:sam@partner.io\r\n"
+                    "ATTENDEE;CN=\"You\";PARTSTAT=ACCEPTED:mailto:you@example.com\r\n"
+                    "END:VEVENT\r\nEND:VCALENDAR\r\n"
+                )
         if args.view in ("inbox", "safety-reader"):
             subprocess.run([binary, "capture-snapshot", args.view], env=env, check=True, stdout=subprocess.DEVNULL)
         if args.view in ("inbox", "safety-reader", "outbox", "outbox-top"):
@@ -331,6 +342,14 @@ def main():
                 source = source.replace('query = "", email = "",', 'query = "", email = "", tag_keyword = "project-work", tag_label = "Work projects",', 1)
             if args.view == "rules":
                 source = source.replace('query = "", email = "",', 'query = "", email = "", rule_edit = ' + luau(snapshot["keyword_rules"][0]) + ',', 1)
+            if args.view == "subscriptions":
+                source = source.replace('query = "", email = "",', 'query = "", email = "", lists_tab = "subscriptions",', 1)
+            if args.view == "meeting-brief":
+                cal = snapshot.get("calendar") or {}
+                rev = cal.get("revision", "")
+                events = cal.get("events") or []
+                idx = next((i + 1 for i, ev in enumerate(events) if ev.get("title") == "Apollo Renewal Call"), 1)
+                source = source.replace('query = "", email = "",', f'query = "", email = "", calendar_event = "{rev}/{idx}",', 1)
             for kind in ("html_url", "plain_url"):
                 reader = root / f"capture-{kind}.html"
                 if reader.exists():

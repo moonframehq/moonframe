@@ -133,6 +133,7 @@ impl MoonframeApp {
             Request::Corner(request) => self.corner_request(from, request, cx),
             Request::StatusItem(request) => self.status_item_request(from, request, cx),
             Request::Hotkey(request) => self.hotkey_request(from, request, cx),
+            Request::Page(request) => self.page_request(from, request, cx),
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             // The workspace answers it before it gets here.
@@ -159,6 +160,7 @@ impl MoonframeApp {
                     tracing::warn!("{from}: `app:web-window` asked too often; not opened");
                 }
             },
+            Request::Update(asked) => self.update_request(from, asked, cx),
             Request::Variants(asked) => self.variants_request(from, asked, window, cx),
             Request::Open(url) => {
                 if self.may_open() {

@@ -60,6 +60,14 @@ kind     = "remote"
 provider = "openai"
 title    = "OpenAI"
 
+# sherpa-onnx (`sherpa-onnx-offline`, github.com/k2-fsa/sherpa-onnx): unpack
+# any of its models for whole recordings here, Whisper, Zipformer, Parakeet or
+# SenseVoice, so its files are in this folder.
+[settings.engines.sherpa]
+kind  = "sherpa"
+model = "~/.local/share/sherpa-onnx"
+title = "sherpa-onnx (local)"
+
 # whisper.cpp (`brew install whisper-cpp`, and a model from
 # huggingface.co/ggerganov/whisper.cpp): {file} is a 16 kHz mono WAV.
 [settings.engines.whisper]
@@ -95,6 +103,12 @@ kind     = "remote"
 provider = "gemini"
 title    = "Gemini"
 
+[settings.voices.google]
+key_env  = "GOOGLE_API_KEY"
+kind     = "remote"
+provider = "google"
+title    = "Google Cloud"
+
 [settings.voices.local]
 kind  = "local"
 title = "On this computer (Supertonic)"
@@ -111,14 +125,17 @@ kind     = "remote"
 provider = "openrouter"
 title    = "OpenRouter"
 
+# Piper (`pip install piper-tts`): {voice} is the one picked of the .onnx files
+# in `voices`, from huggingface.co/rhasspy/piper-voices, each beside its
+# .onnx.json. For a program of yours, {text} is a file with the words, {file}
+# the WAV to write, {rate} words a minute and {length} how drawn out it is.
+[settings.voices.piper]
+command = ["piper", "-m", "{voice}", "-i", "{text}", "-f", "{file}", "--length-scale", "{length}"]
+kind    = "command"
+title   = "Piper (local)"
+voices  = "~/.local/share/piper"
+
 # `say` on a Mac, `espeak-ng` on Linux.
 [settings.voices.system]
 kind  = "system"
 title = "The system's own voice"
-
-# A program of yours: {text} is a file with the words, {file} the WAV to
-# write, {rate} words a minute.
-# [settings.voices.piper]
-# command = ["piper", "--model", "~/voices/en_US-amy-medium.onnx", "--input-file", "{text}", "--output-file", "{file}"]
-# kind    = "command"
-# title   = "Piper"

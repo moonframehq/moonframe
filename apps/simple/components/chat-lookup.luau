@@ -52,6 +52,69 @@ local function window_number(cwd: string?): number?
 	return tonumber(string.match(path, "/mods/window%-(%d+)$") or string.match(path, "/moonframe/chats/[^/]+/window%-(%d+)$") or "")
 end
 
+-- Examples whose required plugin mod is loaded (or that need none), with
+-- `following` and `unread` adjusted to the kept list.
+local function examples(service: any, app: any): any
+	local raw = service and service.examples
+	if not raw then
+		return nil
+	end
+	local mods = app and app.mods
+	local list: { any } = {}
+	local unread = 0
+	for _, one in raw.list or {} do
+		local need = one.needs or one.mod
+		if need and (not mods or table.find(mods, need) == nil) then
+			continue
+		end
+		local copy = table.clone(one)
+		table.insert(list, copy)
+		if copy.unread then
+			unread += 1
+		end
+	end
+	for index, one in list do
+		one.following = if #list > 1 then list[(index % #list) + 1].id else nil
+	end
+	return { hidden = raw.hidden or #list == 0, unread = unread, list = list }
+end
+
+-- Every chat there is: this window's, then those another of the app's
+-- windows started, whose own list went with it. Those have no `n` yet.
+local function all_chats(state: any, app: any): { any }
+	local chats: { any } = table.clone(state.chats)
+	local listed = {}
+	for _, chat in state.chats do
+		listed[chat.chat] = true
+	end
+	for _, chat in (app.chat and app.chat.chats) or {} do
+		local number = window_number(chat.cwd)
+		if number and chat.owner == "shell" and not listed[chat.id] then
+			table.insert(chats, { window = number, chat = chat.id })
+		end
+	end
+	return chats
+end
+
+-- Those, each as `{ id, window, title }`.
+local function named(state: any, app: any): { any }
+	local by_id, chats = records(app), {}
+	for _, chat in all_chats(state, app) do
+		table.insert(chats, { id = chat.chat, window = chat.window, title = title_of(by_id[chat.chat], chat) })
+	end
+	return chats
+end
+
+-- The chat shown, if it has started.
+local function current(state: any): any
+	for _, chat in state.chats do
+		if chat.n == state.current then
+			return chat
+		end
+	end
+	return nil
+end
+
 return component {
 	title = "Chat Lookup",
 	category = "Simple",
@@ -65,6 +128,6 @@ return component {
 		if props.shows then
 			return ui.text { "Finds chats and their windows", tone = "muted" }
 		end
-		return { entry = entry, first_line = first_line, kind_of = kind_of, records = records, title_of = title_of, window_number = window_number }
+		return { all_chats = all_chats, current = current, entry = entry, examples = examples, first_line = first_line, kind_of = kind_of, named = named, records = records, title_of = title_of, window_number = window_number }
 	end,
 }

@@ -53,6 +53,7 @@ members = [
   "crates/moonframe-mcp-servers",
   "crates/moonframe-media",
   "crates/moonframe-memories",
+  "crates/moonframe-metrics",
   "crates/moonframe-msgvault",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
@@ -67,6 +68,8 @@ members = [
   "crates/moonframe-rune",
   "crates/moonframe-runs",
   "crates/moonframe-scheduler",
+  "crates/moonframe-share",
+  "crates/moonframe-shared-page",
   "crates/moonframe-shell",
   "crates/moonframe-speech",
   "crates/moonframe-store",
@@ -123,11 +126,16 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
-# What agents say to each other (moonframe-runs, moonframe-agent-map) and when
-# jobs run (moonframe-scheduler), shared with Moltis and Sheprd. To work on them
-# beside this app, patch them to a local checkout as below.
-moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "e714124ee4219fd56588f8d3ff52392400dbe700" }
-moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "e714124ee4219fd56588f8d3ff52392400dbe700" }
+# What agents say to each other (moonframe-runs, moonframe-agent-map), a page
+# an agent works (moonframe-shared-page), the sandbox Luau runs in
+# (moonframe-core), when jobs run (moonframe-scheduler) and the tokens agents
+# used with their price (moonframe-metrics), shared with Moltis and Sheprd. To
+# work on them beside this app, patch them to a local checkout as below.
+moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-tokens     = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"
@@ -158,15 +166,18 @@ symphonia = { default-features = false, features = ["mp3"], version = "0.5" }
 # Session IDs for the Web API Riptide serves (moonframe-torrent).
 getrandom           = "0.4"
 hdrhistogram        = { default-features = false, version = "7" }
-herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-herdr-github        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-github", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-herdr-i18n          = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-i18n", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-herdr-mcp           = { default-features = false, features = ["gateway"], git = "https://github.com/penso/herdr-gpui", package = "sheprd-mcp", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-herdr-usage         = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-usage", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-herdr-vcs           = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-vcs", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
-sheprd-client       = { git = "https://github.com/penso/herdr-gpui", rev = "17e5b902c879c74c09d571cd6be62edd51525bc5" }
+herdr-chat-protocol = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-chat-protocol", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+herdr-core-client   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-core-client", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+herdr-credentials   = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-credentials", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+herdr-github        = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-github", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+herdr-i18n          = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-i18n", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+herdr-mcp           = { default-features = false, features = ["gateway"], git = "https://github.com/penso/herdr-gpui", package = "sheprd-mcp", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+herdr-usage         = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-usage", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+herdr-vcs           = { git = "https://github.com/penso/herdr-gpui", package = "sheprd-vcs", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+quinn               = { default-features = false, version = "=0.11.12" }
+sheprd-client       = { git = "https://github.com/penso/herdr-gpui", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+sheprd-relay        = { default-features = false, git = "https://github.com/penso/herdr-gpui", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
+sheprd-share        = { git = "https://github.com/penso/herdr-gpui", rev = "23a8944b45425c9195131cac4890709b4f70a07a" }
 # An app's translations (`locales/<language>/*.ftl`) and how `ui.t`,
 # `ui.number` and `ui.date` write numbers and dates in its language
 # (moonframe-core). fluent-langneg 0.13 is the one fluent-bundle matches with.
@@ -231,6 +242,7 @@ moonframe-location    = { path = "crates/moonframe-location" }
 moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }
 moonframe-media       = { path = "crates/moonframe-media" }
 moonframe-memories    = { path = "crates/moonframe-memories" }
+moonframe-metrics     = { path = "crates/moonframe-metrics" }
 moonframe-msgvault    = { path = "crates/moonframe-msgvault" }
 moonframe-mux         = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes       = { path = "crates/moonframe-notes" }
@@ -247,6 +259,8 @@ moonframe-providers   = { path = "crates/moonframe-providers" }
 moonframe-reach       = { path = "crates/moonframe-reach" }
 moonframe-rune        = { path = "crates/moonframe-rune" }
 moonframe-runs        = { path = "crates/moonframe-runs" }
+moonframe-share       = { path = "crates/moonframe-share" }
+moonframe-shared-page = { path = "crates/moonframe-shared-page" }
 moonframe-shell       = { path = "crates/moonframe-shell" }
 moonframe-speech      = { path = "crates/moonframe-speech" }
 moonframe-store       = { path = "crates/moonframe-store" }
@@ -275,11 +289,13 @@ objc2-speech               = { default-features = false, version = "0.3" }
 objc2-user-notifications   = { default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNUserNotificationCenter", "block2", "std"], version = "0.3" }
 objc2-vision               = { default-features = false, features = ["VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "std"], version = "0.3" }
 objc2-web-kit              = { default-features = false, features = ["WKWebView", "objc2-app-kit", "std"], version = "0.3" }
+pgp                        = { default-features = false, version = "0.23.1" }
 pkg-config                 = "0.3"
 png                        = "0.18"
 portable-pty               = "0.9"
 # Checks the qr-code component's Luau encoder in tests (moonframe-core).
 qrcode            = { default-features = false, version = "0.15" }
+rand              = "0.10"
 raw-window-handle = "0.6"
 regex             = "1"
 # Parses app folder SVGs so only safe shape elements and attributes pass (moonframe-core).
@@ -318,6 +334,7 @@ tracing-subscriber = { default-features = false, features = ["ansi", "env-filter
 tungstenite           = { default-features = false, features = ["handshake"], version = "0.30" }
 unicode-normalization = "0.1"
 unicode-properties    = { default-features = false, version = "0.1" }
+unicode-segmentation  = "1"
 # Check for Updates: GitHub's releases API and the download (moonframe).
 # Without the default `gzip`: on anywhere in a build, ureq decodes every gzip
 # answer for every crate in it and drops its Content-Encoding, with no way to
@@ -361,7 +378,7 @@ css-inline               = { default-features = false, version = "0.25" }
 flate2                   = "1"
 fontdb                   = "0.24"
 fs2                      = "0.4"
-html2text                = "0.16"
+html2text                = "0.17.5"
 imap                     = "=3.0.0-alpha.15"
 imap-codec               = { default-features = false, features = ["ext_condstore_qresync", "ext_id", "ext_namespace", "starttls"], version = "=2.0.0-alpha.10" }
 imap-proto               = "0.16.7"

@@ -76,7 +76,7 @@ for the API, limits, caller identity and build policies.
 | `ui.image "avatar.png"` | a picture from a file inside the app's folders or `~/.cache/moonframe/images` (relative to the mod, `~/`, or absolute; no URLs: a provider downloads into that cache); `radius` rounds it into an avatar | `src`, `width`, `height`, `fit` (`contain` `cover` `fill` `scale-down` `none`), `zoom` (screen pixels per picture pixel, 1 is 100 %: a viewer that fills its parent unless sized) panned to `center = { x, y }` (fractions of the picture), `overlay = { elements }` drawn over the picture wherever it lands (their `area` is in fractions of the picture: a crop frame, spots), `measure` (sent with the picture's `width`, `height`, `box_width`, `box_height` and the `fit` zoom when they, `measure`, or `to` change), extras |
 | `ui.badge "..."` | a small pill: counts, tags, states | `text`, `tone`, extras |
 | `ui.terminal { id = "main" }` | a live shell that fills its space | `id`, `cwd`, `draft` (a command typed at the prompt for the user to run with Return, never run by itself: only one a native provider offers, such as `app.media.install.command`, and another starts no shell; keys count once it has been in sight for a moment with nobody typing), `engine` (`alacritty`, `ghostty`), `exit` (sent once, with `exited = true` added, as the shell exits; without it Enter starts another) |
-| `ui.browser { id = "docs", url = "https://..." }` | a web page in a native view that fills its space (macOS, Windows; Linux offers the system browser); drive it with `command = "browser-back"` (`-forward`, `-reload`, `-stop`) and `browser = "<id>"` on a control | `id`, `url` (http, https, file), `zoom`, `navigate` (sent with `url`, `title`, `loading`, `back`, `forward` added) and `loading` (with `loading`, `url`); a `ui.input { browser = "<id>" }` is its address bar; `folder = "/abs/path"` (with `storage = "<key>"` to keep its localStorage) shows a local folder's `index.html` as a folder app, in an opaque origin with no network; `popups = { "login.example" }` lets its pages open sized sign-in popups onto those hosts (macOS); a web page's content blocking (macOS): `block` (hosts refused with their subdomains where they are a third party to the page, an empty success to it), `hide` (CSS selectors by site, `"*"` for all, each its own rule) and `blocking` (false turns both off; a change reloads) |
+| `ui.browser { id = "docs", url = "https://..." }` | a web page in a native view that fills its space (macOS, Windows; Linux offers the system browser); drive it with `command = "browser-back"` (`-forward`, `-reload`, `-stop`) and `browser = "<id>"` on a control | `id`, `url` (http, https, file), `zoom`, `navigate` (sent with `url`, `title`, `loading`, `back`, `forward` added) and `loading` (with `loading`, `url`); a `ui.input { browser = "<id>" }` is its address bar; `folder = "/abs/path"` (with `storage = "<key>"` to keep its localStorage) shows a local folder's `index.html` as a folder app, in an opaque origin with no network; `profile = "<name>"` keeps a web page's cookies and storage apart from the app's other pages, for the mod; `popups = { "login.example" }` lets its pages open sized sign-in popups onto those hosts (macOS); a web page's content blocking (macOS): `block` (hosts refused with their subdomains where they are a third party to the page, an empty success to it), `hide` (CSS selectors by site, `"*"` for all, each its own rule) and `blocking` (false turns both off; a change reloads) |
 | `ui.document { html = state.html }` | HTML shown sealed in a native view that fills its space (macOS, Windows): no script runs and nothing loads but the document (pictures and fonts inline as `data:`), in the app's light or dark look, for a briefing, a shared file's preview or a note; `editable = true` edits it in place | `id`, `html` or `src` (a file, named as `ui.image` names pictures: in the app's folders or the image cache, where a provider writes a page too large to publish), `held = true` (with `link`: its click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `link` (sent with `url`, `text`: links are never followed, `#part` scrolls), `scroll` (with `y`, `height`, `content_height`), `scroll_to` (a `y`, an element `id`, or `{ y \| id, seq }`), `select` (with `text`, `x`, `y`, `width`, `height`), `editable`, `change` and `done` (with `html`, the whole document; `done` also with `edited`, typed into since the last `done` or the load), `app_keys` (keys handed back to the app while the document has the keyboard, named as a menu's `shortcut`: `{ "/", "?", "escape", "alt-down" }`; each reaches the window as if typed with nothing focused, never while typing in the document, and Escape not while a popover or modal dialog in it is open; no `ctrl`, `cmd` or `secondary`), `find`, `find_index` and `found` (with `count`) as `ui.markdown`'s |
 | `ui.markdown "# Notes"` | a markdown document drawn by the host (headings, emphasis, lists, task lists, tables, quotes, `> [!NOTE]` alerts, footnotes, frontmatter, ` ```mermaid `, ` ```dot ` and ` ```graphviz ` fences drawn as diagrams in the theme with the `diagram` feature (Copy as Mermaid and Copy source in their corner; while a fence streams in, the last version that parsed stays; what does not parse shows as code with why), highlighted code with a copy button; LaTeX in a build with `math`), up to 1 MiB; links send `link` instead of opening, a `#heading` link scrolls there, a `[label](cite:source)` link draws a source chip, and pictures show only with `images`, never from the web (a picture titled `emoji`, `![:party:](~/.cache/moonframe/images/emoji/party.png "emoji")`, draws inline at the line's height from the image cache alone, with or without `images`, its alt text standing in until it loads or when it is missing); styled by `markdown` (its `color` reaches the body text, as an ancestor's does), `markdown-code`, `markdown-quote`, `markdown-alert`, `markdown-link` (`color`, the underline's `border_color` or `border = "none"`, and `:hover` `color`, `background`, `border_color`; GPUI takes only `color`), `markdown-find` and `markdown-find-current` rules (a `line_height` style spaces the body's lines) | `text`, `size` (the body's, a step or pixels, else the inherited size; headings and code scale from it), `tone` (its body text's color, as `ui.text`'s), `link` (sent with `url` added), `held = true` (a link's click also says the keys held, `alt` for an Option-click, and `clicks`, 0 for a key press), `tooltips` (`{ [url] = text }`: a link's tooltip, over its own title; a link with a title, `[text](url "title")`, shows it while every link to that address has the same title; links in a `> [!NOTE]` alert too), `to`, `grow`, `scroll`, `width`, `height`, `max_width`, `lines` (at most N lines, for a preview), `images`, `image` (a click on a picture on its own line, with `src` and `alt`), `outline` (sent with `headings`: `level`, `text`, `at`, `slug`), `section` (sent with `heading`, the index being read), `reveal = { at, seq }` (scrolls there when it changes), `find`, `find_index`, `found` (sent with `count`), `stream` (fade in what is added), `scrolled` (with `scroll`: sent as the reader scrolls, with `fraction`, 0 at the top to 1 at the end), `scroll_at = { fraction, seq }` (with `scroll`: scrolls there when it changes, without sending `scrolled`) |
 | `ui.paths { paths = { { points = { 0, 8, 40, 8, 40, 30 }, arrow = "end", radius = 6 } } }` | lines the view places in pixels from its top-left corner: arrows between dependent bars, connectors in a diagram; without `width` and `height` it fills its parent, so it floats over what it links (`float = "fill"` on a wrapper) | `paths` (each `points` flat x, y pairs, `color`, `stroke`, `dashed`, or `dash = { on, off }` in pixels (`{ 2, 4 }` for dots), `radius` rounds its corners, `arrow` `end` `start` `both`), `width`, `height` |
@@ -105,13 +105,17 @@ the selected tick); respects `animation_speed`, including 0. Use `revision-timel
 
 The same element supports compact chat rails: `side = "left"`, `dates = false`,
 `labels = "hover"`, `preview = true`. Entries need only `id` and `label`; optional `day`
-groups revisions, and `summary` adds up to three lines to the preview card.
+groups revisions, and `summary` adds a few lines to the preview card.
 `labels` is `all` (day groups and active label), `active` (hover or selection), `hover`, or `none`.
 `width` includes room for labels/cards; `tick_width` (default 12, 1–128 px) controls the rail itself.
 Also configurable: `tick_height` (2, 0.5–16 px), `spacing` (9, 4–64 px),
 `magnification` (4.5, 1–10; 1 disables it), `radius` (4.5, 1–20 neighbours), and
 `spread` (1.8, 0–5; 0 keeps centers fixed). `side` defaults to `right`, `dates` to true,
 and `preview` to false. Preview cards are noninteractive and stay inside the component's box.
+For cards about their `summary`, `summary_lines` (3, 1–12) allows more of it, `emphasis = "summary"`
+draws it brighter than the label, and `inset` (20, 0–1000 px above and below the ticks) makes room
+for a card taller than the ticks. `card_width` (48–640 px) lets the card reach past the component's
+box, over what is beside it, which keeps its clicks and scrolling.
 
 | Element | Use it for | Keys |
 | --- | --- | --- |
@@ -225,7 +229,10 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   window), and as it comes up, with `phase` (`down` `move` `up`), `x`, `y`
   (fractions of the box as it was at the press), `dx`, `dy` (pixels since
   the press), `width`, `height`, `button`, `clicks` and the keys held
-  (`shift` `alt` `ctrl` `cmd` `secondary`) added. `hover = true` also
+  (`shift` `alt` `ctrl` `cmd` `secondary`) added. With
+  `pointer = { cancel_on_loss = true, ... }`, losing the press (for example,
+  when the window loses focus) sends `up` with `cancelled = true`. Discard
+  the operation on that message. `hover = true` also
   sends `hover` moves and `leave`. `range = { min, max, step, value, speed,
   axis }` adds the `value` a drag sets: where the pointer is between `min`
   and `max` (a slider), or `value` plus pixels times `speed` (a number
@@ -272,7 +279,8 @@ macOS, ctrl elsewhere) then a key, joined by `-`.
   for another mod or `"provider:<name>"`); `command = "..."` runs an app
   command instead: `quit`, `relaunch` (quit and start again, same arguments), `reload`, `toggle-theme`, `minimize`, `maximize`,
   `close-window`, `forget-sign-ins` (asks the user whether to sign pages
-  out of the sign-ins kept across launches, and forget them). A browser command (`browser-back`, `browser-forward`,
+  out of the sign-ins kept across launches, and forget them, with all
+  that browsers with a `profile` keep). A browser command (`browser-back`, `browser-forward`,
   `browser-reload`, `browser-stop`, `browser-open`) also takes
   `browser = "<id>"`. To run a command from `update`, without a click, send
   `{ to = "app:command", msg = "minimize" }`.
@@ -473,6 +481,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`transport-bar`](#transport-bar) | Controls | Along the bottom of an audio recorder, waveform editor, or media studio paired with `waveform-editor` and `app.audio`. For an inline chat audio player use `audio-clip`; for a plain app footer use `status-bar`. |
 | [`activity-timeline`](#activity-timeline) | Data | Going back through what happened: under a `cluster-map` or any view that can show an earlier moment, with up to some 300 steps of time. For bars to read rather than move along use `bar-chart`; to choose a saved version use `revision-timeline`; for sound use `waveform-editor`. |
 | [`agent-chat`](#agent-chat) | Data | Give an app a chat with Claude, Codex, OpenCode, pi or Gemini on the `chat` provider (crates/moonframe-chat) in a few lines; the mod must be in providers/chat's `starters`. For one run of an agent the app starts itself use `agent-run`; for a static message use `chat-message`; for a send box alone use `composer`. |
+| [`app-recipes`](#app-recipes) | Data | In Simple’s prompt and example gallery. |
 | [`audio-clip`](#audio-clip) | Data | Voice notes, recorded clips, or inline audio attachments inside a chat stream. For live recording input levels use `audio-meter`; for image channel scopes use `waveform`. |
 | [`audio-meter`](#audio-meter) | Data | Sound levels while recording or playing, from values an engine or `app.audio` published. Use `orientation = "horizontal"` with `scale = true` inside a `transport-bar`; use the default vertical orientation for a mixer meter bridge. For a fraction that isn't sound use `vertical-bar` or `meter`. |
 | [`avatar`](#avatar) | Data | Stand for a person, space, project or agent by its name: comment authors, chat members, workspace switchers, people lists. Use `comment-card` for an authored message (it draws one), `status-dot` for a state alone. |
@@ -499,6 +508,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-prompt`](#chat-prompt) | Data | A user's row in an agent conversation of your own; `agent-chat` draws it already. For messages between people use `message-row`. |
 | [`chat-pulls`](#chat-pulls) | Data | A chat of your own on the `chat` provider; `agent-chat` draws it already. |
 | [`chat-question`](#chat-question) | Data | A permission in `app.chat`'s view that carries a `question`; `agent-chat` draws it already. For a yes/no permission use the permission's options as buttons; for a form of your own use `form-grid`. |
+| [`chat-recipes`](#chat-recipes) | Data | Inside agent-chat when an app can build its own windows. |
 | [`chat-rows`](#chat-rows) | Data | Inside `agent-chat` only, or a transcript of your own look. |
 | [`chat-shell`](#chat-shell) | Data | A `shell` row of a chat view; `agent-chat` draws it already. For a command an agent ran use `tool-group`; for a live terminal `ui.terminal`. |
 | [`chat-status`](#chat-status) | Data | Under a conversation of your own drawn from `app.chat`; `agent-chat` draws it already. |
@@ -557,6 +567,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`progress-stack`](#progress-stack) | Data | How far a goal is (a raise, a budget, a quota) split by stage: closed, out, soft, still needed, with where the pace leads. For one fraction use `meter`; for a quota with a reset use `usage-bar`; for task progress use `progress`. |
 | [`project-card`](#project-card) | Data | The projects page of a task manager, two to four cards to a row, each opening its project. For one project's row in a list use `list` or `table`; for a card on a board use `board-card`; for reading material use `guide-card`. |
 | [`qr-code`](#qr-code) | Data | Pairing a phone, an invite link, a safety number or a payment address someone scans. Put the same text in a `copy-field` beside it for whoever cannot scan. Needs the `messaging` Cargo feature (on in the starter app). |
+| [`recipe-templates`](#recipe-templates) | Data | When giving an agent a starting point for an app in Simple. |
 | [`record-card`](#record-card) | Data | A record an agent or a person points at inside a message or a note, which a click opens. For a full row in a list use `list` or `pr-row`; for a dated item use `date-tile` beside text. |
 | [`relative-time`](#relative-time) | Data | An age or last-updated time in rows, cards and headers. Pass elapsed `seconds`: the mod computes them from a provider's timestamp and the current time. Use `compact` in tight columns (PR lists, tables). For a dated list of events use `timeline`. |
 | [`rich-text`](#rich-text) | Data | A sentence that mixes emphasis and labels in one line: an audit log's activity, a notification, a table cell ("Order #1213 marked as [Fulfilled]"). For a paragraph use `ui.text`; for a lone label use `pill` or `ui.badge`; for several labels use `tags`. |
@@ -2341,12 +2352,14 @@ activity_timeline {
 | `context` | text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble |
 | `continued` | show a resumed session's conversation from before right away, not behind a button |
 | `cwd` | the folder a new chat starts in (default the provider's) |
+| `focus` | false leaves the keyboard where it is as it appears, for one of several that show (default true) |
 | `id` | the instance's id (one per chat drawn) |
 | `link` | sent to the mod with `url` when a link in an answer is clicked |
 | `machines` | a new chat may start on another of the user's computers (`app.chat.hosts`), picked beside the agent |
 | `modes` | by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`) |
 | `no_agents` | leave running sub-agents out of the status line, for an app that shows a chat view's `subagents` itself |
 | `placeholder` | the composer's grey text |
+| `recipes` | add layout ideas matching the first local prompt to the brief |
 | `remote_brief` | the `brief` of an agent there, as what is said of this computer is not true of it; `{machine}` in it becomes that one's name |
 | `room` | sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that |
 | `sending` | sent to the mod as a first prompt asks for a new chat, before `started` says it did |
@@ -2385,6 +2398,23 @@ end
 ```
 
 A whole mod using it, with state: `app/components/demos/agent-chat.luau`.
+
+#### `app-recipes`
+
+**App Recipes.** Searchable ideas for apps to build in Simple.
+
+**When:** In Simple’s prompt and example gallery.
+
+| Prop | Meaning |
+| --- | --- |
+| `limit` | Maximum number of recipes, best matches first. |
+| `query` | App name or request. Empty lists the gallery in order. |
+
+```lua
+local app_recipes = use "app-recipes"
+
+app_recipes { query = "Kanban", shows = true }
+```
 
 #### `audio-clip`
 
@@ -2950,6 +2980,23 @@ chat_pulls { pulls = { { number = 42, repo = "moonframehq/moonframe", state = "M
 local chat_question = use "chat-question"
 
 chat_question { id = "example", permission = { id = 1, question = { header = "Tab detail", multiple = false, options = { { description = "Shortest; best for many tabs", label = "Title only" }, { description = "Shows which agent runs there", label = "Title and agent" } }, text = "How much should each tab show?" }, title = "How should tabs show?" } }
+```
+
+#### `chat-recipes`
+
+**Chat Recipes.** Suggests app layouts to the agent for the first prompt in a local chat.
+
+**When:** Inside agent-chat when an app can build its own windows.
+
+| Prop | Meaning |
+| --- | --- |
+| `brief` | the first prompt's instructions |
+| `prompt` | the words being sent |
+
+```lua
+local chat_recipes = use "chat-recipes"
+
+chat_recipes { prompt = "Build a sales pipeline", shows = true }
 ```
 
 #### `chat-rows`
@@ -4587,6 +4634,22 @@ qr_code { text = "https://moonframe.dev/invite/7Q2K", size = 180 }
 ```
 
 A whole mod using it, with state: `app/components/demos/qr-code.luau`.
+
+#### `recipe-templates`
+
+**Recipe templates.** The standalone window file for a Simple app recipe.
+
+**When:** When giving an agent a starting point for an app in Simple.
+
+| Prop | Meaning |
+| --- | --- |
+| `id` | Recipe id from app-recipes. Unknown ids return nil. |
+
+```lua
+local recipe_templates = use "recipe-templates"
+
+recipe_templates { id = "tasks", shows = true }
+```
 
 #### `record-card`
 
@@ -9622,13 +9685,16 @@ A whole mod using it, with state: `app/components/demos/rail.luau`.
 
 | Prop | Meaning |
 | --- | --- |
+| `card_width` | preview card width in pixels, 48–640; the card may then reach past the box, over what is beside it; without it the card stays inside |
 | `class` | extra stylesheet classes; revision-timeline's color sets the selected tick |
 | `dates` | show day labels and longer day markers, default true; dates can also be omitted from entries |
 | `disabled` | show the ruler without accepting selection |
+| `emphasis` | which card text is brighter: 'label' (default) or 'summary' |
 | `entries` | ordered { id, label, day?, summary? } records, top to bottom; day and summary are optional; up to 10000 unique ids |
 | `grow` | fill the available height |
 | `height` | height in pixels, default 420; long histories scroll |
 | `id` | stable identity when the ruler moves in a view |
+| `inset` | pixels above the first tick and below the last, 0–1000, default 20; makes room for a card taller than the ticks |
 | `labels` | 'all' (default): day groups plus active label; 'active': hover/selection; 'hover': only while hovered; 'none': ticks alone |
 | `magnification` | ordinary tick's peak width multiplier, 1–10, default 4.5; 1 disables magnification |
 | `preview` | show the active label/summary in a noninteractive card, default false; use labels='hover' for chat-style previews |
@@ -9639,6 +9705,7 @@ A whole mod using it, with state: `app/components/demos/rail.luau`.
 | `spacing` | minimum resting slot height in pixels, 4–64, default 9; controls how many entries fit |
 | `spread` | vertical expansion strength, 0–5, default 1.8; 0 keeps tick centers fixed |
 | `style` | inline host styles, including color and background |
+| `summary_lines` | lines of summary the preview card shows at most, 1–12, default 3 |
 | `tick_height` | ordinary tick thickness in pixels, 0.5–16, default 2; clamped to its slot |
 | `tick_width` | ordinary tick width in pixels, 1–128, default 12; day and selected markers are longer |
 | `to` | recipient mod; defaults to the drawing mod |

@@ -15,8 +15,9 @@ local MENUS: { { title: string, items: { any } } } = {
 		-- The header has their icons: only the keys are kept.
 		{ label = "Earlier Chats", msg = "history", shortcut = "secondary-y", hidden = true },
 		{ label = "Saved UIs", msg = "show-saved", shortcut = "secondary-shift-y", hidden = true },
-		{ label = "Agents", msg = { activity = "agents" } },
-		{ label = "Schedules", msg = { activity = "schedules" } },
+		{ label = "Agents", msg = { activity = "agents" }, mod = "agents" },
+		{ label = "Schedules", msg = { activity = "schedules" }, mod = "schedules" },
+		{ label = "Mute Agent Popups", msg = "mute-popups", checked = { mute_popups = true } },
 		{ label = "Show Only the Chat", msg = "alone", shortcut = "secondary-\\", checked = { alone = true } },
 		{ label = "Switch to My Usual Navigation and Back", msg = "usual-navigation" },
 	} },
@@ -30,6 +31,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "new_chat", about = "Show a new, empty chat. This one goes on in the list.", msg = "new" },
 	{ name = "show_chat", about = "Show another chat.", msg = "show-chat", value = "a chat's `id` in `chats`" },
 	{ name = "show_chats", about = "Show the list of earlier chats.", msg = "show-chats" },
+	{ name = "show_app", about = "Open an existing activity without starting a chat or changing its settings.", msg = "show-app", value = "an `id` in `apps`" },
 	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
 	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
 	{ name = "open_in_window", about = "Move one of this chat's views out to a window of its own, as it is, or raise that window.", msg = "place-window", value = "a view's `id` in `views`" },
@@ -53,6 +55,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "keep_app", about = "Keep a window as an app in the activity bar, on the left of the app's window.", msg = "keep-app", value = "a chat's `window` in `chats`, such as window-3, or an app's `id` in `apps`", asks = true },
 	{ name = "remove_app", about = "Take an app off the activity bar. Its files stay.", msg = "remove-app", value = "an app's `id` in `apps`", asks = true },
 	{ name = "set_navigation", about = "Make a navigation the user's own everywhere: what shows on the left in every chat. For this chat alone, set `navigation` in its window's `props` instead.", msg = "set-navigation", value = "an `id` in `navigation.styles`, or a chat's `window` that draws its own, such as window-3", asks = true },
+	{ name = "set_layout", about = "Make a layout the user's own everywhere: how the chats they have open show together. For this chat alone, set `layout` in its window's `props` instead.", msg = "set-layout", value = "an `id` in `layout.styles`", asks = true },
 	{ name = "show_tools", about = "Open the panel of the user's MCP servers under the message box, to sign in or turn one on or off for the chat shown, or, on Home, the page of Settings that lists them. Not for a chat on another computer, which has its own.", msg = "show-tools" },
 	{ name = "add_mcp_server", about = "Add an MCP server that every chat gets from now on (chats started before may need starting again). Never one the user did not ask for.", msg = "add-mcp", value = "a preset's `id` in `mcp.presets`, or the server's https URL", asks = true },
 }

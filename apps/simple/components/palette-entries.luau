@@ -35,6 +35,7 @@ local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: 
 	["Agents"] = { icon = "waypoints", words = "map sessions" },
 	["Earlier Chats"] = { icon = "history", first = true, words = "past history" },
 	["Minimize"] = { icon = "minus", words = "window" },
+	["Mute Agent Popups"] = { icon = "bell-off", words = "notifications silence" },
 	["New Chat"] = { icon = "square-pen", first = true },
 	["New Window"] = { icon = "panel-top", first = true },
 	["Open a Copy…"] = { icon = "folder-open", words = "file import" },
@@ -51,8 +52,9 @@ local SETTINGS: { { mod: string, open: string?, label: string, words: string, sh
 	{ mod = "settings-general", label = "Settings…", words = "general preferences shortcut menu bar", shortcut = "secondary-,", first = true },
 	{ mod = "settings-chats", label = "Chat Settings", words = "keep delete old" },
 	{ mod = "settings-connections", open = "settings/connections", label = "Connections", words = "settings accounts tools mcp servers" },
-	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar" },
+	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar layout stacked beside" },
 	{ mod = "settings-environment", label = "Environment", words = "settings variables" },
+	{ mod = "settings-security", label = "Security", words = "settings ssh gpg keys commit signing hosts" },
 }
 
 local function asked(chat: any): any
@@ -111,16 +113,18 @@ local function chats_of(app: any, rows: { any }?, shown: string?): { Entry }
 end
 
 -- All but the chats.
-local function rest_of(app: any, apps: any, shown: string?): { Entry }
+local function rest_of(app: any, apps: any, shown: string?, mute_popups: boolean?): { Entry }
 	local out: { Entry } = {}
 	for _, menu in OFFERS.menus do
 		for _, item in menu.items do
 			local known = ITEMS[item.label]
-			if not known or (known.chat and not shown) then
+			if not known or (known.chat and not shown) or (item.mod and not table.find(app.mods, item.mod)) then
 				continue
 			end
 			table.insert(out, {
-				id = `do:{item.label}`, label = item.label, tag = "Action", icon = known.icon, shortcut = item.shortcut, first = known.first, words = known.words,
+				id = `do:{item.label}`, tag = "Action", shortcut = item.shortcut, first = known.first, words = known.words,
+				label = if mute_popups and item.msg == "mute-popups" then "Unmute Agent Popups" else item.label,
+				icon = if mute_popups and item.msg == "mute-popups" then "bell" else known.icon,
 				pick = if item.command then { command = item.command } else { msg = item.msg },
 			})
 		end

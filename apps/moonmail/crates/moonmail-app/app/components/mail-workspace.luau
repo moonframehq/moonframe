@@ -48,6 +48,7 @@ local ai_hooks = use "ai-hooks"
 local entry_rules = use "entry-rules"
 local search_partitions = use "search-partitions"
 local mailbox_views = use "mailbox-views"
+local reply_zero_view = use "reply-zero-view"
 local toolbar_editor = use "toolbar-editor"
 local security_notice = use "security-notice"
 local mail_operations = use "mail-operations"
@@ -320,7 +321,8 @@ return component {
 		elseif state.pane == "operations" then title = "Mail Operations"
 		elseif state.pane == "dry-run" then title = "Dry Run"
 		elseif state.pane == "drafts" then title = "Drafts"
-		elseif state.pane == "people" then title = "Contacts" end
+		elseif state.pane == "people" then title = "Contacts"
+		elseif state.pane == "reply-zero" then title = "Reply Zero" end
 		local layout = (mail.preferences or {}).layout or "mail"
 		local is_zen = layout == "zen"
 		observed.layout = layout
@@ -357,6 +359,8 @@ return component {
 			table.insert(sidebar, ui.text { "Views", class = label_class })
 			table.insert(sidebar, mailbox_row(layout, row_height, "Unread", "mail", "accent", nil, nil, state.pane == "mail" and nav_mail.filter == "unread", { action = "filter", value = "unread" }))
 			table.insert(sidebar, mailbox_row(layout, row_height, "Flagged", "flag", "#f59e0b", "#f28b35", nil, state.pane == "mail" and nav_mail.filter == "starred", { action = "filter", value = "starred" }))
+			local rz_counts = (mail.reply_zero or {}).counts or {}
+			table.insert(sidebar, mailbox_row(layout, row_height, "Reply Zero", "reply", "accent", "#0ea5e9", (rz_counts.to_reply or 0) + (rz_counts.awaiting_reply or 0), state.pane == "reply-zero", "reply-zero"))
 			table.insert(sidebar, mailbox_row(layout, row_height, "Mailing Lists", "list", "muted-foreground", nil, nil, state.pane == "lists", "lists"))
 			if #(mail.smart_mailboxes or {}) > 0 then
 				table.insert(sidebar, ui.text { "Smart Mailboxes", class = label_class })
@@ -403,6 +407,8 @@ return component {
 			reader = search_partitions { mail = mail, layout = layout }
 		elseif state.pane == "lists" then
 			reader = mailbox_views { view = "lists", mail = mail, state = state, row_height = ROW, layout = layout }
+		elseif state.pane == "reply-zero" then
+			reader = reply_zero_view { mode = "list", mail = mail, layout = layout }
 		elseif state.pane == "mailbox-style" then
 			reader = mailbox_views { view = "style", mail = mail, state = state, layout = layout }
 		elseif state.pane == "confirm-empty" and state.empty then
@@ -583,6 +589,7 @@ return component {
 					table.unpack(reader_fields(mail, reader_msg)),
 				},
 				reader_strip(mail, layout),
+				if (mail.reply_zero or {}).banner then reply_zero_view { mode = "banner", mail = mail, layout = layout } else nil,
 				if mail.selected_hook_runs and #mail.selected_hook_runs > 0 then ai_hook_banner { runs = mail.selected_hook_runs, layout = layout } else nil,
 				ui.row { class = "reader-notice", height = 32, shrink = false, align = "center",
 					if mail.safety and mail.safety.message == reader_msg.summary.id then

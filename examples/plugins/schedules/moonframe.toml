@@ -1,0 +1,5 @@
+[plugin]
+access      = "Shows your schedules and pending reviews. Only you can approve what an agent proposes"
+description = "Plan reminders, review recurring tasks and see the week ahead"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"calendar-clock","ink":"accent"}},{"bar":{"width":0.6,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.7,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Schedules"

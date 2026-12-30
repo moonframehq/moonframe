@@ -183,9 +183,21 @@ pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
         app,
         json!({"scheduler":"run_now","job_id":job["job_id"],"revision":job["revision"]}),
     );
-    let now = snapshot(app, |v| v["reviews"][0]["operation"] == "run_now")["reviews"][0].clone();
-    ui(app, approve(&now));
-    snapshot(app, |v| v["runs"][0]["run"]["state"] == "unchanged");
+    // The user's own click needs no review, and what it did is on the page.
+    let ran = snapshot(app, |v| v["runs"][0]["run"]["state"] == "unchanged");
+    assert_eq!(ran["reviews"], json!([]));
+    let row = &ran["jobs"][0];
+    assert_eq!(row["plan"]["title"], "Daily check");
+    assert_eq!(row["chat"], *chat);
+    assert!(
+        row["next"]["time"].is_string() && row["last"]["day"].is_string(),
+        "{row}"
+    );
+    assert!(row["ends"]["date"].is_string(), "{row}");
+    assert!(
+        (6..=8).contains(&row["week"].as_array().unwrap().len()),
+        "{row}"
+    );
     assert!(!app.last().to_string().contains("scheduled answer"));
     app.seen.lock().unwrap().clear();
     ui(
@@ -196,9 +208,6 @@ pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
         app,
         json!({"scheduler":"run_now","job_id":job["job_id"],"revision":job["revision"]}),
     );
-    let changed =
-        snapshot(app, |v| v["reviews"][0]["operation"] == "run_now")["reviews"][0].clone();
-    ui(app, approve(&changed));
     snapshot(app, |v| v["runs"][0]["deliveries"][0]["state"] == "pending");
     assert!(!app.last().to_string().contains("scheduled answer"));
     app.send(&json!({"auto_hold":false,"chat":chat}));
@@ -206,4 +215,15 @@ pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
     snapshot(app, |v| {
         v["runs"][0]["deliveries"][0]["state"] == "completed"
     });
+    let click = |op: &str, job: &Value| json!({"scheduler":op,"job_id":job["job_id"],"revision":job["revision"]});
+    ui(app, click("pause", &job));
+    let paused = snapshot(app, |v| v["jobs"][0]["state"] == "paused")["jobs"][0].clone();
+    assert!(paused["next"].is_null() && paused["week"] == json!([]));
+    ui(app, click("resume", &paused));
+    let resumed = snapshot(app, |v| {
+        v["jobs"][0]["state"] == "active" && v["jobs"][0]["revision"] == 3
+    });
+    assert_eq!(resumed["reviews"], json!([]));
+    ui(app, click("delete", &resumed["jobs"][0]));
+    snapshot(app, |v| v["jobs"] == json!([]));
 }

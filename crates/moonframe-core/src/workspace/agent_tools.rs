@@ -3,9 +3,9 @@
 //! user's folder, where agents write windows of their own.
 
 use {
-    super::Workspace,
+    super::{SHELL, Slot, Workspace},
     crate::{
-        AgentTool, Data, Grants, MAX_BRIEF,
+        AgentTool, Brief, Data, Grants, InstanceOf, MAX_BRIEF,
         module::{
             Module,
             agent_tools::{MAX_TOOLS, MAX_WORDS},
@@ -14,29 +14,36 @@ use {
     std::path::Path,
 };
 
-/// The tools of one mod.
+/// How far up what draws a copy is looked.
+const MAX_OWNERS: usize = 64;
+
+/// The tools of one mod, or of the shell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentTools {
     /// The mod.
     pub name: String,
     pub tools: Vec<AgentTool>,
-    /// The user lets agents use them without asking.
+    /// Agents use them without asking: the user lets them, or they are the
+    /// shell's of the app itself, as its `commands` are.
     pub unasked: bool,
 }
 
 impl Workspace {
     /// The tools each mod gives agents, by the mods' names.
     pub fn agent_tools(&self) -> Vec<AgentTools> {
-        self.mods
-            .iter()
+        let shell = std::iter::once((SHELL, &self.shell));
+        let mods = self.mods.iter().map(|(name, slot)| (name.as_str(), slot));
+        shell
+            .chain(mods)
             .filter_map(|(name, slot)| {
                 let tools = &slot.module.as_ref()?.agents()?.tools;
                 let source = slot.source();
                 let given = !tools.is_empty() && self.gives_tools(name).is_ok();
                 given.then(|| AgentTools {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     tools: tools.clone(),
-                    unasked: source.is_some_and(|source| self.roots.is_unasked(source)),
+                    unasked: source
+                        .is_some_and(|source| name == SHELL || self.roots.is_unasked(source)),
                 })
             })
             .collect()
@@ -55,8 +62,7 @@ impl Workspace {
     /// The tool `tool` of the mod `name`.
     pub fn agent_tool(&self, name: &str, tool: &str) -> Result<&AgentTool, String> {
         self.gives_tools(name)?;
-        self.mods
-            .get(name)
+        self.gives(name)
             .and_then(|slot| slot.module.as_ref())
             .and_then(Module::agents)
             .and_then(|agents| agents.tools.iter().find(|one| one.name == tool))
@@ -89,33 +95,64 @@ impl Workspace {
 
     /// Keeps what the mod `name` tells new chats from now on, if it may
     /// (`app:brief`); none forgets it. A plugin's mods share one's length.
-    pub fn brief(&mut self, name: &str, text: Option<String>) -> Result<(), String> {
+    pub fn brief(&mut self, name: &str, brief: Option<Brief>) -> Result<(), String> {
         self.may_brief(name)?;
-        let long = |text: &String| text.chars().count();
+        let long = |brief: &Brief| brief.text.chars().count();
         let others: usize = (self.of_its_plugin(name).filter(|other| *other != name))
             .filter_map(|other| self.mods.get(other)?.brief.as_ref().map(long))
             .sum();
-        if text
+        if brief
             .as_ref()
-            .is_some_and(|text| others + long(text) > MAX_BRIEF)
+            .is_some_and(|brief| others + long(brief) > MAX_BRIEF)
         {
             return Err(format!(
                 "the mods of a plugin tell new chats up to {MAX_BRIEF} characters together"
             ));
         }
         if let Some(slot) = self.mods.get_mut(name) {
-            slot.brief = text;
+            slot.brief = brief;
         }
         Ok(())
     }
 
-    /// What each mod that may tells new chats now, by its name.
+    /// What each mod that may tells every new local chat (`window = false`), by name.
     pub fn briefs(&self) -> Vec<(String, String)> {
+        self.briefs_of(false)
+    }
+
+    /// What each mod that may tells window-building chats alone (`window = true`), by name.
+    pub fn window_briefs(&self) -> Vec<(String, String)> {
+        self.briefs_of(true)
+    }
+
+    fn briefs_of(&self, window: bool) -> Vec<(String, String)> {
         self.mods
             .iter()
-            .filter_map(|(name, slot)| Some((name.clone(), slot.brief.clone()?)))
+            .filter_map(|(name, slot)| {
+                let brief = slot.brief.as_ref()?;
+                (brief.window == window).then(|| (name.clone(), brief.text.clone()))
+            })
             .filter(|(name, _)| self.may_brief(name).is_ok())
             .collect()
+    }
+
+    /// Whether the module `key` may work the pages it shows (`app:page`), and
+    /// the mod it is, or is of. All that draw it must be allowed too, so none
+    /// borrows another's leave through a copy it mounts.
+    pub fn may_work_pages(&self, key: &str) -> Result<String, String> {
+        let mut of = None;
+        let mut at = key;
+        for _ in 0..MAX_OWNERS {
+            self.leave(at, self.slot(at), |grants| grants.pages, "pages.control")?;
+            let Some(mounted) = self.instances.get(at) else {
+                return Ok(of.unwrap_or(at).to_owned());
+            };
+            if let InstanceOf::Mod(name) = &mounted.of {
+                of.get_or_insert(name.as_str());
+            }
+            at = &mounted.owner;
+        }
+        Err("it is drawn too deep".to_owned())
     }
 
     fn may_brief(&self, name: &str) -> Result<(), String> {
@@ -153,6 +190,14 @@ impl Workspace {
         })
     }
 
+    /// The mod `name`, or the shell: never a copy of one.
+    fn gives(&self, name: &str) -> Option<&Slot> {
+        if name == SHELL {
+            return Some(&self.shell);
+        }
+        self.mods.get(name)
+    }
+
     fn speaks(
         &self,
         name: &str,
@@ -160,10 +205,20 @@ impl Workspace {
         permission: &str,
     ) -> Result<(), String> {
         // A copy of a mod runs with what mounted it says.
-        let source = self
-            .mods
-            .get(name)
-            .and_then(|slot| slot.source())
+        self.leave(name, self.gives(name), granted, permission)
+    }
+
+    /// Whether the user allowed the package `slot` is from what `granted`
+    /// says, or the app ships it.
+    fn leave(
+        &self,
+        name: &str,
+        slot: Option<&Slot>,
+        granted: fn(&Grants) -> bool,
+        permission: &str,
+    ) -> Result<(), String> {
+        let source = slot
+            .and_then(Slot::source)
             .ok_or_else(|| format!("no mod named `{name}`"))?;
         match self.roots.plugin(source) {
             Some(plugin) if granted(&plugin.grants) => Ok(()),
@@ -172,7 +227,7 @@ impl Workspace {
                  moonframe.toml, which asks them as it is installed"
             )),
             None if self.roots.is_the_apps(source) => Ok(()),
-            None => Err("only plugins and the app's own mods speak to every chat".to_owned()),
+            None => Err("only plugins and the app's own mods may".to_owned()),
         }
     }
 }

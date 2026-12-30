@@ -1,0 +1,5 @@
+[plugin]
+access      = "Uses the microphone when you press Record. Reads and writes WAV files you choose."
+description = "Record, audition and trim audio with a stereo waveform and live meters"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"audio-waveform","ink":"accent"}},{"bar":{"width":0.46,"ink":"foreground"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.75,"ink":"accent"}}],[{"bar":{"width":0.62,"ink":"accent"}}]]},{"lines":[[{"icon":{"name":"mic","ink":"danger"}},{"icon":{"name":"play","ink":"foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/50"}}]]}]}'
+title       = "Audio Studio"

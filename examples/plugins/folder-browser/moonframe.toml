@@ -1,0 +1,6 @@
+[plugin]
+access      = "Lists folders, previews and opens files, and on Linux and macOS can create folders or rename items after confirmation"
+description = "Browse any folder on your computer in columns, a list or a grid, ready for any chat's window"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"folder","ink":"accent"}},{"bar":{"width":0.5,"ink":"muted-foreground/60"}}]]},{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.3,"ink":"muted-foreground/40"}},{"bar":{"width":0.4,"ink":"muted-foreground/50"}}]]}]}'
+permissions = ["chats.brief"]
+title       = "Folder Browser"

@@ -101,6 +101,7 @@ mod movie;
 mod natives;
 mod opening;
 mod overlay;
+mod page_pictures;
 mod panel;
 mod panes;
 mod paste;
@@ -140,6 +141,8 @@ mod settings;
 mod settings_window;
 mod share;
 mod signals;
+#[cfg(feature = "env")]
+mod signing_dialog;
 mod status_item;
 #[cfg(all(
     test,

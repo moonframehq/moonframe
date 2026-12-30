@@ -3,6 +3,7 @@
 -- bar and the status line are one frame, and the chats or the app show inside
 -- it. With none there is only the chats, as they were.
 
+local agent_popups = use "agent-popups"
 local app_chat = use "app-chat"
 local app_gone = use "app-gone"
 local app_go = use "app-go"
@@ -40,6 +41,8 @@ type Props = {
 	mods: { string }?,
 	-- `app.chat` is there, for components/app-go.
 	ready: boolean?,
+	-- What components/agent-popups is given, while there is anything.
+	popups: any?,
 }
 
 -- components/app-rail.
@@ -79,6 +82,26 @@ local function drawn(props: any): any
 	}
 end
 
+-- The manager lists destinations the shell can open. Keep saved state,
+-- chat records and bar preferences out of the activity's props.
+local function directory(props: Props): any
+	if not props.open or props.open.id ~= "window-manager" then return nil end
+	local apps, saved = {}, {}
+	for _, list in { props.apps.kept, props.apps.recent } do
+		for _, entry in list do
+			table.insert(apps, { id = entry.id, title = entry.title })
+		end
+	end
+	local loaded: { [string]: boolean } = {}
+	for _, id in props.mods or {} do loaded[id] = true end
+	for _, entry in props.saved or {} do
+		if loaded[entry.id] and string.match(entry.id, "^saved%-%d+$") then
+			table.insert(saved, { id = entry.id, name = entry.name })
+		end
+	end
+	return { apps = apps, saved_uis = saved }
+end
+
 return component {
 	title = "Simple Frame",
 	category = "Simple",
@@ -96,6 +119,7 @@ return component {
 		["window"] = "`app.window`",
 		["saved"] = "`app.chat.saved`, for opening a saved UI when a window asks",
 		["mods"] = "`app.mods`, the same",
+		["popups"] = "what agents show over it all, from `popup-desk`",
 		["ready"] = "`app.chat` is there: a link that came first waits for it",
 	},
 	example = { framed = false, chats = "The chats", apps = { kept = {}, recent = {}, all = {} }, state = { seen = {} }, window = {} },
@@ -125,7 +149,7 @@ return component {
 						id = "activity",
 						ui.pane { class = "activity-pane", visible = open == nil, gap = "none", props.chats },
 						-- Not lazy: the shell rekeys app-chat as each app shows, before it draws one.
-						ui.pane { class = "activity-pane", visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
+						ui.pane { class = "activity-pane", visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open, directory = directory(props) } },
 					},
 				},
 			},
@@ -135,6 +159,7 @@ return component {
 			app_go { id = "go", apps = props.apps, saved = props.saved, mods = props.mods, ready = props.ready, state = props.state },
 			-- A `simple://` link asks app-go too, through the shell.
 			simple_links { id = "links" },
+			props.popups and agent_popups(props.popups),
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			props.state.note and plugin_note { note = props.state.note },
 			-- Once, as the bar first shows: the rest keeps its width.
