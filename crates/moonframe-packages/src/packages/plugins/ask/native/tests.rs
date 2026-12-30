@@ -29,8 +29,8 @@ fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
     assert_eq!(mic.icon, "mic");
     assert_eq!(
         mic.what,
-        "Listens to your microphone and reads answers aloud. \
-         Default engine order: parakeet; voice started by shell; managed by shell and voice-settings."
+        "Listens to your microphone and reads answers aloud, on this computer by default. \
+         Voice started by shell; managed by shell and voice-settings."
     );
 
     let online = got
@@ -363,16 +363,18 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
     assert!(command_default[1].what.starts_with("Only if you pick it:"));
     assert!(command_default[2].what.starts_with("Can run by default:"));
 
+    // The engine reader still accepts string entries in a mixed list.
     let voice_remote = asks(
         None,
         "voice",
         &serde_json::json!({
-            "prefer": ["cloud"],
+            "prefer": [false, "cloud"],
             "engines": {
                 "cloud": { "kind": "remote", "provider": "openai", "key_env": "OPENAI_API_KEY" }
             }
         }),
     );
+    assert!(!voice_remote[0].what.contains("on this computer by default"));
     assert!(voice_remote[1].what.starts_with("Can run by default:"));
 
     // On `voice`, `voices.local` is chosen by default when the user has not
@@ -387,7 +389,36 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
             }
         }),
     );
+    assert!(
+        !voice_local_cmd[0]
+            .what
+            .contains("on this computer by default")
+    );
     assert!(voice_local_cmd[1].what.starts_with("Can run by default:"));
+}
+
+#[test]
+fn voice_discloses_preferred_services_and_programs_even_under_local_model_names() {
+    let got = asks(
+        None,
+        "voice",
+        &serde_json::json!({
+            "prefer": ["parakeet", "tinyasr"],
+            "engines": {
+                "parakeet": { "kind": "remote", "provider": "openai" },
+                "tinyasr": { "kind": "command", "command": ["transcribe", "{file}"] }
+            }
+        }),
+    );
+    assert!(!got[0].what.contains("on this computer by default"));
+    assert!(
+        got.iter()
+            .any(|row| row.icon == "globe" && row.what.starts_with("Can run by default"))
+    );
+    assert!(
+        got.iter()
+            .any(|row| row.icon == "terminal" && row.what.starts_with("Can run by default"))
+    );
 }
 
 #[test]

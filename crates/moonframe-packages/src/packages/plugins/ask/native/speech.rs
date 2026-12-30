@@ -26,28 +26,26 @@ const SPEECH_SERVICES: &[(&str, &str, &str)] = &[
 /// Summarizes `[settings.engines]` and `[settings.voices]` into dedicated rows
 /// for online services and local commands, preserving unrecognized entries and
 /// reflecting `prefer` defaults so remote or command defaults are never hidden.
+/// Returns whether a service or program can run by default.
 pub(super) fn collect(
     provider_name: &str,
     table: &Map<String, Value>,
     handled: &mut BTreeSet<String>,
     notes: &mut Vec<String>,
     extra_rows: &mut Vec<Ask>,
-) {
+) -> bool {
     let mut preferred = BTreeSet::new();
-    if let Some(list) = table.get("prefer").and_then(Value::as_array)
-        && list.iter().all(Value::is_string)
-    {
-        handled.insert("prefer".to_owned());
-        let ordered: Vec<String> = list
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|name| {
-                preferred.insert(name.to_owned());
-                token(name)
-            })
-            .collect();
-        if !ordered.is_empty() {
-            notes.push(format!("default engine order: {}", ordered.join(", ")));
+    if let Some(list) = table.get("prefer").and_then(Value::as_array) {
+        // Match Engines::read even for mixed arrays. Report malformed
+        // settings separately without overlooking a valid remote default.
+        preferred.extend(list.iter().filter_map(Value::as_str));
+        if list.iter().all(Value::is_string) {
+            handled.insert("prefer".to_owned());
+            // The microphone row already explains Voice's local default.
+            if provider_name != "voice" && !list.is_empty() {
+                let ordered: Vec<_> = list.iter().filter_map(Value::as_str).map(token).collect();
+                notes.push(format!("default engine order: {}", ordered.join(", ")));
+            }
         }
     }
     if matches!(provider_name, "speech" | "words")
@@ -85,7 +83,7 @@ pub(super) fn collect(
                 ));
                 continue;
             };
-            let is_preferred = (section == "engines" && preferred.contains(entry_name))
+            let is_preferred = (section == "engines" && preferred.contains(entry_name.as_str()))
                 || (provider_name == "voice" && entry_name == "local");
             match obj.get("kind").and_then(Value::as_str) {
                 Some("apple" | "local" | "system") => {},
@@ -169,6 +167,7 @@ pub(super) fn collect(
         ));
     }
 
+    let external_default = remote_preferred || commands.values().any(|&preferred| preferred);
     for (cmd, is_preferred) in commands {
         let when = if is_preferred {
             "Can run by default"
@@ -180,6 +179,7 @@ pub(super) fn collect(
             format!("{when}: runs {cmd} with your access."),
         ));
     }
+    external_default
 }
 
 /// Categorizes one `kind = "remote"` speech engine or voice, using only its
