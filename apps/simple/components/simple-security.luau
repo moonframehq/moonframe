@@ -21,7 +21,7 @@ type Draft = {
 	acknowledge: boolean?,
 }
 
-type SaveKind = "key" | "add-host" | "remove-host"
+type SaveKind = "key" | "make-ssh" | "add-host" | "remove-host"
 
 type State = {
 	draft: Draft?,
@@ -92,13 +92,13 @@ local function outcome(state: State, at: number | string): (any, any)
 	return state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true }, state.told and ui.text { state.told, tone = "muted", size = "small", wrap = true }
 end
 
-local function code(text: string, copy: string): any
+local function code(text: string, copy: string, label: string): any
 	return ui.row {
 		class = "key-card-code",
 		gap = "small",
 		align = "center",
 		ui.row { grow = true, ui.text { text, truncate = true, class = "key-card-mono", size = "small" } },
-		ui.button { "Copy public key", icon = "copy", small = true, variant = "ghost", copy = copy },
+		ui.button { label, icon = "copy", small = true, variant = "ghost", copy = copy },
 	}
 end
 
@@ -227,8 +227,13 @@ end
 
 local function ssh_card(state: State, props: Props, var: any): any
 	local problem, told = outcome(state, var.id)
-	local content: { any } = { code(var.ssh.public, var.ssh.public) }
-	table.insert(content, ui.text { "A host takes it once this is in its ~/.ssh/authorized_keys, for a user that can do only what agents should.", size = "small", tone = "muted", wrap = true })
+	local content: { any } = { code(var.ssh.public, var.ssh.public, "Copy public key") }
+	table.insert(content, ui.text { "Run this in a terminal, with your host for user@host, or add the public key to its ~/.ssh/authorized_keys. Pick a user that can do only what agents should.", size = "small", tone = "muted", wrap = true })
+	if var.ssh.path then
+		-- -f: the private half is in the Keychain, in no file beside this one.
+		local install = `ssh-copy-id -f -i '{(string.gsub(var.ssh.path, "'", "'\\''"))}' user@host`
+		table.insert(content, code(install, install, "Copy command"))
+	end
 	table.insert(content, hosts(state, var))
 	if state.adding == var.id then
 		table.insert(
@@ -263,7 +268,7 @@ local SIGNS = "You approve each commit here. Programs in allowed chats can reque
 local function signing_card(state: State, props: Props, var: any): any
 	local problem, told = outcome(state, var.id)
 	local content: { any } = {
-		code(var.gpg.fingerprint, var.gpg.public),
+		code(var.gpg.fingerprint, var.gpg.public, "Copy public key"),
 		ui.row {
 			gap = "small",
 			align = "center",
@@ -285,10 +290,16 @@ local function signing_card(state: State, props: Props, var: any): any
 end
 
 -- Where there is no key yet: what makes one.
-local function no_ssh_card(): any
-	return card("no-ssh", "key-round", "SSH key", {}, {
-		ui.text { "No key yet. When an agent first needs one of your hosts, Simple makes a key for agents, and you add its public half to the host.", size = "small", tone = "muted", wrap = true },
-	})
+local function no_ssh_card(state: State): any
+	local problem = outcome(state, "no-ssh")
+	local create = ui.button { "Create SSH key", small = true, variant = "outline", disabled = state.request ~= nil, msg = "make-ssh" }
+	local content: { any } = {
+		ui.text { "No key yet. Create one for agents and add its public half to your hosts, or Simple makes it when an agent first needs a host.", size = "small", tone = "muted", wrap = true },
+	}
+	if problem then
+		table.insert(content, problem)
+	end
+	return card("no-ssh", "key-round", "SSH key", { create }, content)
 end
 
 local function no_signing_card(state: State, props: Props): any
@@ -384,6 +395,14 @@ return component {
 		elseif pressed == "cancel" then
 			clear(state, nil)
 			state.draft, state.request, state.adding, state.host = nil, nil, nil, ""
+		elseif pressed == "make-ssh" then
+			if state.request then
+				return nil, nil
+			end
+			requests += 1
+			clear(state, "no-ssh")
+			state.request = { id = requests, kind = "make-ssh", at = "no-ssh" }
+			return state, { { to = PROVIDER, msg = { make_ssh = true, request = requests } } }
 		elseif pressed == "close-menu" then
 			state.menu = nil
 		elseif pressed == "acknowledge" and draft then
@@ -413,6 +432,12 @@ return component {
 			return state, save_hosts(state, var, all, "add-host")
 		elseif type(msg) ~= "table" then
 			return nil, nil
+		elseif msg.cancelled then
+			-- The user's own Cancel is no error; what they typed stays.
+			if not state.request or msg.request ~= state.request.id then
+				return nil, nil
+			end
+			state.request = nil
 		elseif msg.saved or (msg.error and msg.request) then
 			local request = state.request
 			if not request or msg.request ~= request.id then
@@ -530,7 +555,7 @@ return component {
 			end
 		end
 		if not ssh then
-			table.insert(page, no_ssh_card())
+			table.insert(page, no_ssh_card(state))
 		end
 		for _, var in env.vars or {} do
 			if var.gpg then

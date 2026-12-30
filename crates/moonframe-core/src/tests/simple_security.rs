@@ -396,3 +396,14 @@ fn the_page_can_only_open_the_native_review() {
     assert!(!shown.contains("tree abc") && !shown.contains("Sign this commit"));
     assert!(ws.take_outbox().is_empty());
 }
+
+#[test]
+fn an_ssh_key_is_created_from_the_page() {
+    let (_dir, mut ws) = page(vec![]);
+    click(&mut ws, "Create SSH key");
+    let sent = asked(&mut ws);
+    assert_eq!(sent.get("make_ssh"), Some(&true.into()));
+    // One press, one key.
+    tell(&mut ws, "make-ssh".into());
+    assert!(ws.take_outbox().is_empty());
+}

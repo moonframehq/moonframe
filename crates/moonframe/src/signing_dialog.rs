@@ -244,8 +244,9 @@ impl Dialog {
         if !self.armed {
             return;
         }
-        if self.scroll.0.borrow().base_handle.bounds().size.height < px(20.)
-            || self.scroll.is_scrolled_to_end() == Some(false)
+        if !self.question.rows.is_empty()
+            && (self.scroll.0.borrow().base_handle.bounds().size.height < px(20.)
+                || self.scroll.is_scrolled_to_end() == Some(false))
         {
             self.more = true;
             cx.notify();
@@ -281,6 +282,33 @@ impl Render for Dialog {
         .track_scroll(&self.scroll)
         .pb(px(16.))
         .size_full();
+        let review = !self.question.rows.is_empty();
+        let fields = div()
+            .id("signing-fields")
+            .min_h_0()
+            .overflow_y_scroll()
+            .border_1()
+            .border_color(theme.border)
+            .rounded_lg()
+            .children(
+                self.question
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (label, value))| {
+                        div()
+                            .px_3()
+                            .py_2()
+                            .when(at > 0, |row| row.border_t_1().border_color(theme.border))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(*label),
+                            )
+                            .child(div().text_sm().child(value.clone()))
+                    }),
+            );
         let body = div()
             .relative()
             .flex_1()
@@ -303,9 +331,10 @@ impl Render for Dialog {
             .id("agent-signing-dialog")
             .role(Role::AlertDialog)
             .aria_label(self.question.title)
-            .size_full()
-            .max_w(px(740.))
-            .max_h(px(680.))
+            .w_full()
+            .when(review, |card| card.h_full().max_w(px(740.)))
+            .when(!review, |card| card.max_w(px(480.)))
+            .max_h(px(680.).min(size.height - px(40.)))
             .p_5()
             .flex()
             .flex_col()
@@ -321,7 +350,13 @@ impl Render for Dialog {
                     .child(self.question.title),
             )
             .child(div().flex_none().text_sm().child(self.question.note))
-            .child(body)
+            .map(|card| {
+                if review {
+                    card.child(body)
+                } else {
+                    card.child(fields)
+                }
+            })
             .when(!fits || self.more, |card| {
                 card.child(div().text_sm().child(if fits {
                     "Scroll to the end to confirm."
@@ -409,6 +444,7 @@ mod tests {
                 note: "Check every byte.",
                 action: "Sign this commit",
                 rows: vec!["commit row".to_owned(); count],
+                fields: Vec::new(),
                 commit: Some(1),
             });
             let mut answer = cx

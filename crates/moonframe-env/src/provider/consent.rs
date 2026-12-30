@@ -18,34 +18,39 @@ pub struct Question {
     pub title: &'static str,
     pub action: &'static str,
     pub note: &'static str,
+    /// Bytes to inspect line by line: a commit to sign.
     pub rows: Vec<String>,
+    /// What a question about a key names, each shown whole and escaped.
+    pub fields: Vec<(&'static str, String)>,
     /// Public request identifier, never proof of approval.
     pub commit: Option<u64>,
 }
 
 impl Question {
     pub(super) fn key(action: &'static str, note: &'static str, key: &GpgKey) -> Self {
-        let mut rows = rows(format!("Email  {}\nKey  {}", key.email, key.fingerprint).as_bytes());
-        rows.push(String::new());
         Self {
             title: "Agent signing key",
             action,
             note,
-            rows,
+            rows: Vec::new(),
+            fields: vec![field("Email", &key.email), field("Key", &key.fingerprint)],
             commit: None,
         }
     }
 
     pub(super) fn scope(mut self, name: &str, scope: &Scope, within: Option<&str>) -> Self {
-        let text = match scope {
-            Scope::Agents(names) => format!("Agents  {names:?}"),
-            Scope::Everywhere => "All agents in every folder".to_owned(),
-            Scope::Folder(_) => format!("Chat folder and below  {:?}", within.unwrap_or_default()),
+        let given = match scope {
+            Scope::Agents(names) => field("Agents", &names.join(", ")),
+            Scope::Everywhere => field("Given to", "All agents in every folder"),
+            Scope::Folder(_) => field("Folder and below", within.unwrap_or_default()),
         };
-        self.rows
-            .extend(rows(format!("Variable  {name}\n{text}").as_bytes()));
+        self.fields.extend([field("Variable", name), given]);
         self
     }
+}
+
+pub(super) fn field(label: &'static str, value: &str) -> (&'static str, String) {
+    (label, rows(value.as_bytes()).concat())
 }
 
 /// ASCII with explicit line endings, backslashes, control and non-ASCII
@@ -177,7 +182,7 @@ impl Env {
         } else if !yes {
             Some(answer_to(
                 &message,
-                json!({"error":"Signing action cancelled"}),
+                json!({"error":"Signing action cancelled","cancelled":true}),
             ))
         } else {
             self.process(&message, &mut Gate {

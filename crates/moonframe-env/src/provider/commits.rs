@@ -74,6 +74,7 @@ impl Pending {
             action: "Sign this commit",
             note: "Any program in this chat can request a signature for any repository. Check the changed files, tree and parents. Line endings and non-ASCII bytes are escaped.",
             rows: text,
+            fields: Vec::new(),
             commit: Some(self.id),
         }
     }

@@ -55,7 +55,8 @@
 //! app. `save` changes that
 //! one's name, `hosts` or scope, and deleting it deletes the key. A host an
 //! agent notes is `waiting` until `{ host = { id, name, keep } }` confirms or
-//! dismisses it.
+//! dismisses it. `{ make_ssh = true, request }` makes that key before an agent
+//! asks for one, answered as a `save` is.
 //!
 //! `app.env = { vars = { { id, name, secret, shown, scope, refused?,
 //! gpg? = { public, fingerprint, email, within? }, ssh? = { public, hosts, waiting, within?, path } } },

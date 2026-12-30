@@ -5,7 +5,7 @@
 use {
     super::{
         Env, Keep, Question, Scope, SecretString, Value, Var,
-        consent::{Gate, rows},
+        consent::{Gate, field},
         json, real_folder, share,
     },
     crate::{GpgKey, gpg},
@@ -84,7 +84,8 @@ impl Env {
                 title: "Agent signing key",
                 action: "Create signing key",
                 note,
-                rows: rows(format!("Email  {email}").as_bytes()),
+                rows: Vec::new(),
+                fields: vec![field("Email", email)],
                 commit: None,
             }
             .scope(name, &scope, within.as_deref()),

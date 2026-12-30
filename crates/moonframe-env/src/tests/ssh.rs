@@ -778,3 +778,14 @@ fn a_variable_keeps_its_id_as_another_profiles_changes_come_in() {
     let names: Vec<&str> = other.env.vars.iter().map(|var| var.name.as_str()).collect();
     assert_eq!(names, ["THEIRS"]);
 }
+
+#[test]
+fn the_user_makes_the_ssh_key_before_any_agent_asks_and_only_one() {
+    let mut own = Fixture::new("by-hand");
+    let made = own.env.manage(&json!({"make_ssh": true})).unwrap();
+    assert!(made["saved"].is_u64(), "{made}");
+    assert_eq!((own.env.vars.len(), own.files()), (1, 1));
+    let again = own.env.manage(&json!({"make_ssh": true})).unwrap();
+    assert!(again["error"].is_string());
+    assert_eq!(own.env.vars.len(), 1);
+}

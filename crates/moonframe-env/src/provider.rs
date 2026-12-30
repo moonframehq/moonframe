@@ -380,6 +380,13 @@ impl Env {
                     .unwrap_or_else(|error| answer_to(message, json!({"error":error}))),
             );
         }
+        if message["make_ssh"] == true {
+            let answer = match self.make_first_key() {
+                Ok(id) => json!({"saved":id}),
+                Err(error) => json!({"error":error}),
+            };
+            return Some(answer_to(message, answer));
+        }
         if message["save"].is_object() {
             let answer = match self.save_row(&message["save"], gate) {
                 Ok(id) => json!({"saved":id}),
@@ -606,6 +613,17 @@ impl Env {
         let host = asked["name"].as_str().unwrap_or_default();
         key.settle(host, asked["keep"] == true)?;
         self.commit(before)
+    }
+
+    /// The SSH key the user asks for before any agent did.
+    fn make_first_key(&mut self) -> Result<u64, String> {
+        if !cfg!(unix) {
+            return Err("SSH keys for agents need Unix sockets".into());
+        }
+        if self.vars.iter().any(|var| var.ssh.is_some()) {
+            return Err("There is already an SSH key for agents".into());
+        }
+        self.make_key()
     }
 
     /// Makes an SSH key and the variable that names its public half's file,

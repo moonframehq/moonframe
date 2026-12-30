@@ -158,7 +158,8 @@ fn only_the_certificate_and_fingerprint_are_shared() {
     native(&mut own, json!({"export_revocation":id}), false);
     assert!(copied().is_none());
     let prompt = native(&mut own, json!({"export_revocation":id}), true);
-    assert!(!prompt.rows.concat().contains("BEGIN PGP"));
+    let named = format!("{:?}", prompt.fields);
+    assert!(!named.contains("BEGIN PGP") && !named.contains("\\n"));
     let armor = copied().unwrap();
     let armor = armor.as_str();
     let (key, _) = SignedPublicKey::from_armor_single(armor.as_bytes()).unwrap();
