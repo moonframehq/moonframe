@@ -1,3 +1,5 @@
+mod prompt_to_app;
+
 use {
     crate::{
         MIGRATIONS, Store,

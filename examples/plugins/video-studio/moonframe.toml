@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads selected media and opens and saves project JSON through the system file chooser"
+description = "Arrange video, audio, titles and captions on a multitrack timeline"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"film","ink":"foreground"}},{"bar":{"width":0.48,"ink":"foreground"}}]]},{"lines":[[{"icon":{"name":"video","ink":"muted-foreground"}},{"bar":{"width":0.32,"ink":"foreground"}},{"bar":{"width":0.4,"ink":"muted-foreground/70"}}],[{"icon":{"name":"audio-lines","ink":"muted-foreground"}},{"bar":{"width":0.78,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Video Studio"

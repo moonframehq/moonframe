@@ -105,6 +105,16 @@ local function named(state: any, app: any): { any }
 	return chats
 end
 
+-- The chat shown, if it has started.
+local function current(state: any): any
+	for _, chat in state.chats do
+		if chat.n == state.current then
+			return chat
+		end
+	end
+	return nil
+end
+
 return component {
 	title = "Chat Lookup",
 	category = "Simple",
@@ -118,6 +128,6 @@ return component {
 		if props.shows then
 			return ui.text { "Finds chats and their windows", tone = "muted" }
 		end
-		return { all_chats = all_chats, entry = entry, examples = examples, first_line = first_line, kind_of = kind_of, named = named, records = records, title_of = title_of, window_number = window_number }
+		return { all_chats = all_chats, current = current, entry = entry, examples = examples, first_line = first_line, kind_of = kind_of, named = named, records = records, title_of = title_of, window_number = window_number }
 	end,
 }

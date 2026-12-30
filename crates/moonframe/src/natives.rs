@@ -14,6 +14,11 @@ use {
     std::sync::Arc,
 };
 
+// keep-sorted start
+mod data_sources;
+mod launcher_apps;
+// keep-sorted end
+
 pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
@@ -27,6 +32,7 @@ pub(crate) fn natives() -> Natives {
         ("chat", chat),
         ("clock", moonframe_providers::clock::native),
         ("connections", connections),
+        ("data_sources", data_sources::native),
         // The demo gallery's (examples/demo): it opens apps on this binary.
         #[cfg(feature = "studio")]
         ("demos", crate::demos::native),
@@ -43,6 +49,7 @@ pub(crate) fn natives() -> Natives {
         ("github", github),
         ("gitlab", gitlab),
         ("history", history),
+        ("launcher_apps", launcher_apps::native),
         ("library", library),
         ("location", location),
         ("mcp", mcp),
@@ -676,6 +683,7 @@ mod tests {
             "chat",
             "clock",
             "connections",
+            "data_sources",
             "diagrams",
             "diskmap",
             "docs",
@@ -685,6 +693,7 @@ mod tests {
             "git",
             "github",
             "gitlab",
+            "launcher_apps",
             "library",
             "location",
             "media",

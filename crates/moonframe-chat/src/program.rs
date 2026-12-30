@@ -28,6 +28,19 @@ use {
     },
 };
 
+/// Ends a chat's program, when it is still the one the chat started. It waits
+/// on other programs: `chat` is out of the state, and that unlocked.
+pub(super) fn end_chat(chat: &mut crate::Chat) {
+    if let Some(writer) = chat.writer.take() {
+        writer.close();
+    }
+    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
+    let running = here.is_some_and(alive);
+    if running && let Some(pid) = chat.pid {
+        end(pid);
+    }
+}
+
 /// The program's file names, newest first: Sheprd still bundles it under
 /// its old name too, and older installs have only that.
 pub(crate) const PROGRAMS: &[&str] = &["sheprd-acp", "herdr-acp"];

@@ -83,16 +83,29 @@ pub(crate) struct Remote {
 
 impl Remote {
     pub(crate) fn new(account: Account) -> Self {
+        Self::build(account, false)
+    }
+
+    /// Keep Simple's sign-in on its configured origin even with proxy
+    /// environment variables set. Riptide retains its usual proxy behavior.
+    pub(crate) fn direct(account: Account) -> Self {
+        Self::build(account, true)
+    }
+
+    fn build(account: Account, direct: bool) -> Self {
         let agent = ureq::Agent::config_builder()
             .timeout_connect(Some(Duration::from_secs(3)))
             .timeout_global(Some(Duration::from_secs(10)))
             .max_redirects(0)
             .http_status_as_error(false)
-            .user_agent(concat!("Riptide/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .new_agent();
+            .user_agent(concat!("Riptide/", env!("CARGO_PKG_VERSION")));
+        let agent = if direct {
+            agent.proxy(None)
+        } else {
+            agent
+        };
         Self {
-            agent,
+            agent: agent.build().new_agent(),
             account,
             sid: None,
         }
