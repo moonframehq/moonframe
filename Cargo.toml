@@ -52,6 +52,7 @@ members = [
   "crates/moonframe-mcp-servers",
   "crates/moonframe-media",
   "crates/moonframe-memories",
+  "crates/moonframe-metrics",
   "crates/moonframe-msgvault",
   "crates/moonframe-mux",
   "crates/moonframe-notes",
@@ -126,13 +127,14 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
 # What agents say to each other (moonframe-runs, moonframe-agent-map), a page
 # an agent works (moonframe-shared-page), the sandbox Luau runs in
-# (moonframe-core) and when jobs run (moonframe-scheduler), shared with Moltis
-# and Sheprd. To work on them beside this app, patch them to a local checkout
-# as below.
+# (moonframe-core), when jobs run (moonframe-scheduler) and the tokens agents
+# used with their price (moonframe-metrics), shared with Moltis and Sheprd. To
+# work on them beside this app, patch them to a local checkout as below.
 moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
 moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
 moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
 moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+moonkit-tokens     = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"
@@ -242,6 +244,7 @@ moonframe-location    = { path = "crates/moonframe-location" }
 moonframe-mcp-servers = { path = "crates/moonframe-mcp-servers" }
 moonframe-media       = { path = "crates/moonframe-media" }
 moonframe-memories    = { path = "crates/moonframe-memories" }
+moonframe-metrics     = { path = "crates/moonframe-metrics" }
 moonframe-msgvault    = { path = "crates/moonframe-msgvault" }
 moonframe-mux         = { default-features = false, path = "crates/moonframe-mux" }
 moonframe-notes       = { path = "crates/moonframe-notes" }
