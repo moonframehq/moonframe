@@ -78,6 +78,40 @@ fn enqueue(request: CopyRequest) {
     }
 }
 
+/// Takes `text` off GPUI's clipboard after [`CLEARS`] if it is still there.
+fn expire(cx: &mut App, text: String) -> Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(CLEARS).await;
+        cx.update(|cx| {
+            let there = cx.read_from_clipboard().and_then(|item| item.text());
+            if there.as_deref() == Some(text.as_str()) {
+                cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+            }
+        });
+    })
+}
+
+/// Links go only through the private worker. What it cannot write otherwise,
+/// say without data control or XWayland, comes back for GPUI to copy.
+#[cfg(target_os = "linux")]
+fn install_copies(cx: &mut App) {
+    let (fallback, mut unwritten) = unbounded::<String>();
+    let Ok(sender) = linux::start(CLEARS, fallback) else {
+        return;
+    };
+    let _ = COPIES.set(sender);
+    cx.spawn(async move |cx| {
+        let mut cleanup = None;
+        while let Some(text) = unwritten.next().await {
+            cleanup.replace(cx.update(|cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                expire(cx, text)
+            }));
+        }
+    })
+    .detach();
+}
+
 #[cfg(not(target_os = "linux"))]
 fn install_copies(cx: &mut App) {
     let (sender, mut copies) = unbounded::<CopyRequest>();
@@ -95,15 +129,7 @@ fn install_copies(cx: &mut App) {
                 cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
             }
             // Recopying the same text starts a new minute.
-            cleanup.replace(cx.spawn(async move |cx| {
-                cx.background_executor().timer(CLEARS).await;
-                cx.update(|cx| {
-                    let there = cx.read_from_clipboard().and_then(|item| item.text());
-                    if there.as_deref() == Some(text.as_str()) {
-                        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
-                    }
-                });
-            }));
+            cleanup.replace(cx.update(|cx| expire(cx, text)));
         }
     })
     .detach();
@@ -123,11 +149,6 @@ pub(crate) fn install(cx: &mut App) {
     if PROMPTS.set(sender).is_err() {
         return;
     }
-    #[cfg(target_os = "linux")]
-    if let Ok(sender) = linux::start(CLEARS) {
-        let _ = COPIES.set(sender);
-    }
-    #[cfg(not(target_os = "linux"))]
     install_copies(cx);
     cx.spawn(async move |cx| {
         while let Some(SigningPrompt {

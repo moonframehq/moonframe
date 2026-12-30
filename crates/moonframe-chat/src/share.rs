@@ -59,7 +59,7 @@ impl Sharing {
         if let Some(active) = &mut self.active
             && active.chat == id
         {
-            active.live.acknowledge(false);
+            active.live.interrupt();
         }
     }
 
@@ -73,15 +73,21 @@ impl Sharing {
 impl State {
     /// Only gate creation. New prompts may queue normally once sharing starts.
     pub(crate) fn can_start_share(&self, chat: &Chat) -> bool {
-        !self.detached
-            && !self.is_warm(&chat.id)
-            && available(chat)
-            && chat.waiting() == 0
-            && chat
+        self.is_shareable(chat) && !self.has_waiting_prompts(chat)
+    }
+
+    /// Whether a link could be made, were no prompt still on its way.
+    pub(crate) fn is_shareable(&self, chat: &Chat) -> bool {
+        !self.detached && !self.is_warm(&chat.id) && available(chat)
+    }
+
+    fn has_waiting_prompts(&self, chat: &Chat) -> bool {
+        chat.waiting() > 0
+            || chat
                 .transcript
                 .as_ref()
-                .is_some_and(|t| t.queued.is_empty())
-            && !self
+                .is_some_and(|t| !t.queued.is_empty())
+            || self
                 .pending
                 .values()
                 .any(|p| p.chat == chat.id && matches!(p.action, "prompt" | "send_now"))
@@ -515,7 +521,8 @@ mod tests {
         let blocked = || {
             lock(&chats.state).dirty = true;
             chats.publish(&host);
-            assert_ne!(crate::tests::published(&seen)["live_links"]["c1"], true);
+            // False tells the panel that only waiting prompts are in the way.
+            assert_eq!(crate::tests::published(&seen)["live_links"]["c1"], false);
             assert!(start().is_err());
         };
         let prompt = || crate::commands::typed("private".into(), vec![]);

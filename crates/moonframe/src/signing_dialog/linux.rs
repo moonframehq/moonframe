@@ -3,6 +3,7 @@
 use {
     crate::signing_dialog::CopyRequest,
     arboard::{Clipboard, SetExtLinux as _},
+    futures::channel::mpsc::UnboundedSender,
     std::{
         sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
         thread,
@@ -10,15 +11,19 @@ use {
     },
 };
 
-pub(super) fn start(lifetime: Duration) -> std::io::Result<Sender<CopyRequest>> {
+/// Plain copies the worker cannot write are handed to `unwritten`.
+pub(super) fn start(
+    lifetime: Duration,
+    unwritten: UnboundedSender<String>,
+) -> std::io::Result<Sender<CopyRequest>> {
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name("private-clipboard".into())
-        .spawn(move || run(rx, lifetime))?;
+        .spawn(move || run(rx, lifetime, unwritten))?;
     Ok(tx)
 }
 
-fn run(rx: Receiver<CopyRequest>, lifetime: Duration) {
+fn run(rx: Receiver<CopyRequest>, lifetime: Duration, unwritten: UnboundedSender<String>) {
     // Keep the owner alive for X11. Wayland's data-control backend confirms
     // the selection request with a round trip before returning from set().
     let mut board = None;
@@ -50,6 +55,8 @@ fn run(rx: Receiver<CopyRequest>, lifetime: Duration) {
             .is_some_and(|b| b.set().exclude_from_history().text(text.as_str()).is_ok());
         if copied {
             expiry = Some((Instant::now() + lifetime, text));
+        } else if link.is_none() {
+            let _ = unwritten.unbounded_send(text);
         }
         if let Some(finish) = link {
             finish(copied);
@@ -101,7 +108,8 @@ mod tests {
                 .stdout
         };
         let lifetime = Duration::from_millis(500);
-        let worker = start(lifetime).unwrap();
+        let (unwritten, _fallback) = futures::channel::mpsc::unbounded();
+        let worker = start(lifetime, unwritten).unwrap();
         let copy = || {
             let (tx, rx) = mpsc::channel();
             worker

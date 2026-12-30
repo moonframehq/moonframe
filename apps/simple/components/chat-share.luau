@@ -3,7 +3,7 @@
 
 local icon_button = use "icon-button"
 
-type Props = { can_link: boolean?, sharing: { chat: string, generation: string, expires_ms: number? }?, chat: string, title: string?, mod: string?, mac: boolean?, hidden: boolean?, bare: boolean? }
+type Props = { can_link: boolean?, waiting: boolean?, sharing: { chat: string, generation: string, expires_ms: number? }?, chat: string, title: string?, mod: string?, mac: boolean?, hidden: boolean?, bare: boolean? }
 
 type State = {
 	open: boolean,
@@ -72,7 +72,20 @@ local function live_panel(props: Props, state: State): Element?
 	local sharing = props.sharing
 	local active = sharing and sharing.chat == props.chat
 	if not props.can_link and not active then
-		return nil
+		if not props.waiting then
+			return nil
+		end
+		return ui.column {
+			gap = "small",
+			ui.row {
+				align = "center",
+				gap = "small",
+				ui.icon { name = "link", size = "small", tone = "muted" },
+				ui.text { "Live Link", weight = "semibold" },
+			},
+			ui.text { "Send or remove waiting prompts to create a link.", size = "small", tone = "muted", wrap = true },
+			ui.divider(),
+		}
 	end
 	local generation = if active and sharing then sharing.generation else nil
 	local expires = if active and sharing then sharing.expires_ms else nil
@@ -116,6 +129,7 @@ return component {
 	props = {
 		["chat"] = "the `app.chat` chat",
 		["can_link"] = "this is a connected local chat",
+		["waiting"] = "only prompts not yet sent keep it from being linked",
 		["sharing"] = "the active chat, link generation and expiry once ready",
 		["title"] = "its name, for the file and its reader",
 		["mod"] = "its window's mod, when it has one",
