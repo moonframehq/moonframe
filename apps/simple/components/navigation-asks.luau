@@ -26,21 +26,27 @@ local function hear(state: any, ask: any, shell: { fresh: any, size: any, tree: 
 	return nil
 end
 
+-- Worktree chats have no numbered window. Use the persistent chat id in
+-- a separate namespace so neither another chat nor window-0 can take its page.
+local function page_key(chat: any): string
+	return if chat.window and chat.window > 0 then `window-{chat.window}` else `chat-{chat.chat}`
+end
+
 -- What it needs to know of the shell: the chat shown, the worktree a new one
 -- is to work in, how each of this window's began, and the `n` to count its next ask from.
 local function told(state: any): any
 	local titles = {}
-	local showing = nil
+	local showing, window = nil, nil
 	for _, chat in state.chats do
 		titles[chat.chat] = chat.title
 		if chat.n == state.current then
-			showing = chat.chat
+			showing, window = chat.chat, page_key(chat)
 		end
 	end
-	return { to = "topic:simple/chats", msg = { current = showing, folder = state.folder and state.folder.path, titles = titles, heard = state.heard } }
+	return { to = "topic:simple/chats", msg = { current = showing, window = window, folder = state.folder and state.folder.path, titles = titles, heard = state.heard } }
 end
 
-local all = { hear = hear, told = told }
+local all = { hear = hear, told = told, page_key = page_key }
 
 return component {
 	title = "Navigation Asks",
