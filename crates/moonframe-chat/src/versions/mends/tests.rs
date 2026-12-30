@@ -616,6 +616,31 @@ fn it_can_be_off_and_does_so_much_in_a_day() {
     assert_eq!(next.record(), record);
 }
 
+/// The user's word on one window, and not on another that is the same.
+#[test]
+fn an_undone_repair_is_never_forgotten_and_is_of_its_window_alone() {
+    let app = app();
+    let seen = look(&app, &kept());
+    let done = attempt(&app, &seen["case"], GOOD);
+    app.ask(
+        "use_version",
+        json!({ "use_version": "a", "version": done["replaced"] }),
+    );
+    assert_eq!(app.text("window-1/main.luau"), LIST);
+    let job = job(&app.shared, "a", "shell").unwrap();
+    let files = files::read(&job.folder()).unwrap().unwrap();
+    let mut state = lock(&app.shared);
+    let mends = &mut state.versions.mends;
+    for n in 0..=REMEMBERED {
+        mends.seen_to(format!("another {n}"));
+    }
+    *mends = Mends::restore(&mends.record());
+    assert!(mends.left.contains(&fault("window-1", &files, None)));
+    assert!(!mends.left.contains(&fault("window-2", &files, None)));
+    drop(state);
+    assert_eq!(look(&app, &kept())["error"], "that was tried already");
+}
+
 #[test]
 fn only_a_part_of_the_chats_own_window_is_looked_at() {
     let app = app();

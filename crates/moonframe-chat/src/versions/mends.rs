@@ -34,7 +34,7 @@ use {
     moonframe_providers::{Handle, from_json, to_json},
     serde_json::{Value, json},
     std::{
-        collections::{BTreeMap, VecDeque, hash_map::DefaultHasher},
+        collections::{BTreeMap, BTreeSet, VecDeque, hash_map::DefaultHasher},
         fmt::Write as _,
         fs,
         hash::{Hash, Hasher},
@@ -77,6 +77,9 @@ pub(crate) struct Mends {
     off: bool,
     /// Faults seen to, the oldest first: see [`fault`].
     tried: VecDeque<String>,
+    /// Files a window is left with, however they break: a repair of them was
+    /// undone, or taken back. One each time, so none is ever forgotten.
+    left: BTreeSet<String>,
     /// When each repair of the last day started (Unix ms).
     started: VecDeque<u64>,
     case: Option<Case>,
@@ -116,16 +119,18 @@ pub(crate) fn restored(saved: &Value, kept: Option<PathBuf>, cwds: Option<&[Stri
 
 impl Mends {
     pub(crate) fn record(&self) -> Value {
-        json!({ "off": self.off, "tried": self.tried, "started": self.started })
+        json!({
+            "off": self.off, "tried": self.tried, "left": self.left, "started": self.started,
+        })
     }
 
     pub(crate) fn restore(record: &Value) -> Self {
         let list = |key: &str| record[key].as_array().into_iter().flatten();
+        let faults = |key| list(key).filter_map(|one| Some(one.as_str()?.to_owned()));
         Self {
             off: record["off"] == true,
-            tried: list("tried")
-                .filter_map(|one| Some(one.as_str()?.to_owned()))
-                .collect(),
+            tried: faults("tried").collect(),
+            left: faults("left").collect(),
             started: list("started").filter_map(Value::as_u64).collect(),
             ..Self::default()
         }
@@ -158,10 +163,10 @@ impl Mends {
     }
 }
 
-/// `files`, broken by `error`; without one, however they break.
-fn fault(files: &Files, error: Option<&str>) -> String {
+/// `files` of `window`, broken by `error`; without one, however they break.
+fn fault(window: &str, files: &Files, error: Option<&str>) -> String {
     let mut hasher = DefaultHasher::new();
-    (files, error).hash(&mut hasher);
+    (window, files, error).hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
@@ -361,11 +366,12 @@ fn look(
     let work = Arc::clone(&lock(shared).versions.work);
     let held = work.lock().unwrap_or_else(PoisonError::into_inner);
     let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
-    let (whole, this) = (fault(&files, None), fault(&files, Some(error)));
+    let whole = fault(&job.window, &files, None);
+    let this = fault(&job.window, &files, Some(error));
     let repair = {
         let state = lock(shared);
-        let tried = &state.versions.mends.tried;
-        if tried.contains(&whole) || tried.contains(&this) {
+        let mends = &state.versions.mends;
+        if mends.left.contains(&whole) || mends.tried.contains(&this) {
             return Err("that was tried already".to_owned());
         }
         let window = state.versions.windows.get(&job.window);
@@ -456,12 +462,10 @@ fn take_back(shared: &Shared, job: &Job, chat: &str, before: &str) -> Result<Val
         writing = Some(still(shared, chat)?);
         files::write(&job.folder(), &earlier)?;
         before.clone_into(&mut window.current);
-        Ok([fault(files, None), fault(&earlier, None)])
+        Ok([files, &earlier].map(|files| fault(&job.window, files, None)))
     })?;
     let mut state = lock(shared);
-    for fault in kept {
-        state.versions.mends.seen_to(fault);
-    }
+    state.versions.mends.left.extend(kept);
     state.unsaved = true;
     tell_agent(
         &mut state,
@@ -486,7 +490,8 @@ pub(super) fn state_after(
         return job.state_of(version);
     }
     let mut state = lock(shared);
-    state.versions.mends.seen_to(fault(files, None));
+    let left = fault(&job.window, files, None);
+    state.versions.mends.left.insert(left);
     state.unsaved = true;
     now.state.clone().or_else(|| job.state_of(version))
 }
