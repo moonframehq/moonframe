@@ -82,7 +82,7 @@ end
 
 -- A live link can start before the first answer. A favorite needs a reply,
 -- and a copy needs a reply or a failure.
-local function progress(service: any, id: string): (boolean, boolean, boolean)
+local function progress(service: any, id: string): (boolean, boolean, boolean, boolean)
 	for _, record in (service and service.chats) or {} do
 		if record.id ~= id then
 			continue
@@ -96,10 +96,11 @@ local function progress(service: any, id: string): (boolean, boolean, boolean)
 		local failed = record.status == "failed"
 			or record.status == "ended"
 			or (view ~= nil and (view.status == "failed" or view.status == "exited"))
-		local local_live = type(service.live_links) == "table" and service.live_links[id] == true
-		return kept, kept or failed or (view ~= nil and view.ended == true), local_live
+		-- False there: a link can be made once waiting prompts are gone.
+		local link = if type(service.live_links) == "table" then service.live_links[id] else nil
+		return kept, kept or failed or (view ~= nil and view.ended == true), link == true, link == false
 	end
-	return false, false, false
+	return false, false, false, false
 end
 
 -- The open chats by name, while a layout shows them together. Each is as wide
@@ -159,10 +160,10 @@ return component {
 		local config = unread > 0 and app.config
 		local schedules = service and service.scheduler
 		local mac = app.window ~= nil and app.window.platform == "macos"
-		local kept, sendable, live = false, false, false
+		local kept, sendable, live, waiting = false, false, false, false
 		if chat then
-			kept, sendable, live = progress(service, chat.id)
-			sendable = sendable or live or (service and service.sharing and service.sharing.chat == chat.id) == true
+			kept, sendable, live, waiting = progress(service, chat.id)
+			sendable = sendable or live or waiting or (service and service.sharing and service.sharing.chat == chat.id) == true
 		end
 		-- Once there is a window to keep in the activity bar.
 		local pinnable = chat ~= nil and chat.mod ~= nil and not props.listed
@@ -209,7 +210,7 @@ return component {
 			chat and popping(
 				`sharing-{chat.n}`,
 				not props.listed and sendable,
-				chat_share { id = `share-{chat.n}`, hidden = props.listed, bare = not sendable, can_link = live, sharing = service and service.sharing, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
+				chat_share { id = `share-{chat.n}`, hidden = props.listed, bare = not sendable, can_link = live, waiting = waiting, sharing = service and service.sharing, chat = chat.id, title = chat.title, mod = chat.mod, mac = mac },
 				chat_export { id = `export-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mac = mac }
 			),
 			app.accounts and account_asks { accounts = app.accounts, chats = props.topics or {}, live = (service and service.chats) or {} },

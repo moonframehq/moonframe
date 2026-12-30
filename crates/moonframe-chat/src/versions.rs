@@ -33,10 +33,13 @@
 //! with, `list` (`{ id, title }`, the newest first) for the one shown last.
 
 pub(crate) mod files;
+mod keeping;
+pub(crate) mod mends;
 pub(crate) mod repair;
 mod saved;
 mod share;
 
+pub(crate) use keeping::watch;
 use {
     crate::{Chat, Shared, State, lock, now_ms, place, send_to},
     files::Files,
@@ -60,6 +63,9 @@ pub(crate) const ACTIONS: &[&str] = &[
     "delete_ui",
     "keep_state",
     "list_ui",
+    "mend_look",
+    "mend_try",
+    "mend_windows",
     "rename_ui",
     "save_ui",
     "send_ui",
@@ -96,12 +102,14 @@ pub(crate) struct Versions {
     /// Held while files are read and written, never with the state's lock
     /// already taken.
     work: Arc<Mutex<()>>,
+    pub(crate) mends: mends::Mends,
 }
 
 #[derive(Clone)]
 struct Places {
     mods: PathBuf,
     kept: PathBuf,
+    layers: Vec<PathBuf>,
 }
 
 /// What is known of one window's versions: `<kept>/<window>/index.json`.
@@ -129,6 +137,9 @@ struct Version {
     /// The UI saved from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved: Option<String>,
+    /// The version it is a repair of (`mends`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mended: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sketch: Option<Value>,
 }
@@ -299,7 +310,8 @@ impl Versions {
     ) -> Self {
         let places = kept.and_then(|kept| {
             let mods = place::user(editable?)?.join("mods");
-            Some(Places { mods, kept })
+            let layers = mends::layers(editable?);
+            Some(Places { mods, kept, layers })
         });
         let Some(places) = places else {
             return Self::default();
@@ -350,7 +362,8 @@ impl Versions {
         }
         let last = chat.transcript.as_ref().and_then(|t| t.entries.last());
         let unseen = last.is_some_and(|last| self.looked.get(&chat.id) != Some(&last.id.0));
-        self.keeping.contains_key(&chat.id) || (unseen && !working(chat))
+        let kept = self.keeping.contains_key(&chat.id) || self.mends.writes(&chat.id);
+        kept || (unseen && !working(chat))
     }
 
     fn job(&self, chat: &Chat) -> Result<Job, String> {
@@ -442,78 +455,6 @@ pub(crate) fn shared(state: &State) -> Value {
     Value::Object(windows)
 }
 
-/// Keeps a version of each window whose agent's turn ended since the last
-/// look. Only what changed in a chat makes it read files, and not here.
-pub(crate) fn watch(shared: &Shared, host: &Handle) {
-    let mut state = lock(shared);
-    if state.versions.places.is_none() {
-        return;
-    }
-    let State {
-        chats, versions, ..
-    } = &mut *state;
-    let mut ended = Vec::new();
-    for chat in chats.iter() {
-        let Some(last) = chat.transcript.as_ref().and_then(|t| t.entries.last()) else {
-            continue;
-        };
-        if versions.looked.get(&chat.id) == Some(&last.id.0) || working(chat) {
-            continue;
-        }
-        versions.looked.insert(chat.id.clone(), last.id.0);
-        let Ok(job) = versions.job(chat) else {
-            continue;
-        };
-        versions.keeping.insert(chat.id.clone(), last.id.0);
-        ended.push((job, chat.id.clone(), last.id.0));
-    }
-    drop(state);
-    for (job, chat, entry) in ended {
-        let keeping = Keeping {
-            shared: Arc::clone(shared),
-            host: host.clone(),
-            chat,
-            entry,
-        };
-        let spawned = thread::Builder::new()
-            .name("chat-versions".to_owned())
-            .spawn(move || {
-                let validate = repair::ready(&keeping);
-                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, files| {
-                    Ok(validate.then(|| files.clone()))
-                });
-                match kept {
-                    Ok(Some(files)) => repair::check(&keeping, &job, &files),
-                    Ok(None) => {},
-                    Err(error) => tracing::debug!("chat: no version kept: {error}"),
-                }
-            });
-        if let Err(error) = spawned {
-            tracing::warn!("chat: no version kept: {error}");
-        }
-    }
-}
-
-/// A turn whose files are being kept, until dropped.
-struct Keeping {
-    shared: Shared,
-    host: Handle,
-    chat: String,
-    entry: u64,
-}
-
-impl Drop for Keeping {
-    fn drop(&mut self) {
-        let mut state = lock(&self.shared);
-        let keeping = &mut state.versions.keeping;
-        if keeping.get(&self.chat) == Some(&self.entry) {
-            keeping.remove(&self.chat);
-        }
-        drop(state);
-        self.host.wake();
-    }
-}
-
 /// Keeps the window of `job` as it is, then does `then` with it and its files,
 /// and lists what came of it.
 fn change<T>(
@@ -578,6 +519,9 @@ pub(crate) fn handle(
     action: &'static str,
     message: &Value,
 ) -> Result<Option<Value>, String> {
+    if mends::ACTIONS.contains(&action) {
+        return mends::handle(shared, host, (from, owner), action, message);
+    }
     let text = |key: &str| message.get(key).and_then(Value::as_str);
     let named = text(action).unwrap_or_default().to_owned();
     let name = text("name").map(title).unwrap_or_default();
@@ -726,7 +670,7 @@ fn go_back(
 ) -> Result<Value, String> {
     let answer = change(shared, job, now, |job, window, _| {
         let files = job.files_of(version)?;
-        let state = job.state_of(version);
+        let state = mends::state_after(shared, (job, window), now, (version, &files));
         let kept = window
             .list
             .iter()
@@ -749,11 +693,7 @@ fn go_back(
     if let Some(name) = saved.and_then(|id| Some(state.versions.saved(&id).ok()?.name.clone())) {
         answer["title"] = json!(name);
     }
-    tell_agent(
-        &mut state,
-        chat,
-        answer["title"].as_str().unwrap_or_default(),
-    );
+    went_back(&mut state, chat, &answer["title"]);
     Ok(answer)
 }
 
@@ -787,26 +727,30 @@ fn use_saved(shared: &Shared, job: &Job, now: &Now, chat: &str) -> Result<Value,
             "version": window.current, "replaced": replaced,
         }))
     })?;
-    let title = answer["title"].as_str().unwrap_or_default();
-    tell_agent(&mut lock(shared), chat, title);
+    went_back(&mut lock(shared), chat, &answer["title"]);
     Ok(answer)
 }
 
 /// Has the agent of `chat` hear, with the next prompt, that the file it wrote
 /// is another now.
-fn tell_agent(state: &mut State, chat: &str, title: &str) {
-    let Some(chat) = state.chat_mut(chat) else {
-        return;
-    };
+fn went_back(state: &mut State, chat: &str, title: &Value) {
+    let title = title.as_str().unwrap_or_default();
     let told = format!(
         "The user went back to an earlier version of their window (\"{title}\"), so the files in \
          your working folder are not as you last wrote them. Read them again before you change \
          them, and go on from what they are now."
     );
+    tell_agent(state, chat, &told);
+}
+
+fn tell_agent(state: &mut State, chat: &str, told: &str) {
+    let Some(chat) = state.chat_mut(chat) else {
+        return;
+    };
     chat.context = Some(match chat.context.take() {
-        Some(context) if context.contains(&told) => context,
+        Some(context) if context.contains(told) => context,
         Some(context) => format!("{context}\n\n{told}"),
-        None => told,
+        None => told.to_owned(),
     });
 }
 

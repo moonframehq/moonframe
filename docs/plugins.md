@@ -597,13 +597,21 @@ return state, { { to = "app:page", msg = {
 
 - `go` takes a web address as `url`, and `back` goes to the page before. The first page
   is the element's own `url`.
-- `read` gives the page's text and what can be used in it, each with a name such as
-  `s1e2`. `click`, `fill` and `press` take that name as `element`. One that is gone,
-  hidden, disabled or covered is refused, and the error says so.
-- `picture` takes one of what shows: a path for `ui.image`, and for `app:answer`'s
-  `picture`. If the capture evicted older pictures, `expired` lists their paths.
-- `pause` stops the agent for the user. While a page is paused, every other act is
-  refused, and what was asked before is not heard.
+- Use the browser's plain `id` in the module that drew it. A parent cannot name a
+  mounted component's browser by path. Reloading a module in the mount chain or
+  removing its permission discards pending page replies.
+- `read` gives up to 32 KiB of page text and elements, marking omissions so
+  the result fits directly in `app:answer`. Each element has a name such as
+  `s1e2`. Pass that name as `element` to `click`, `fill` or `press`. The host
+  reports an error if the element is gone, hidden, disabled or covered.
+- `picture` returns a path for `ui.image`. For `app:answer`, use an unchanged
+  capture returned to this mod in the current window session since its last
+  reload. The host verifies the contents and accepts up to 8 MiB. When a capture
+  evicts older pictures, `expired` lists their paths.
+- `pause` refuses new actions and discards pending results. WebKit may still
+  execute an action it already received, including navigation. After resuming,
+  read the page again and check the outcome before retrying. The host requires
+  a successful new read before another action.
 - What a page says is its own. Give it to the agent as data, as `read` words it.
 - A copy of your mod that a panel shows has pages of its own, and works them if all
   that draw it may. An agent's call comes to the mod itself, so put a page it works

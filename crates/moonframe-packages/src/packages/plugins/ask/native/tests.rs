@@ -393,6 +393,20 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
     assert!(command_default[1].what.starts_with("Only if you pick it:"));
     assert!(command_default[2].what.starts_with("Can run by default:"));
 
+    // The engine reader still accepts string entries in a mixed list.
+    let voice_remote = asks(
+        None,
+        "voice",
+        &serde_json::json!({
+            "prefer": [false, "cloud"],
+            "engines": {
+                "cloud": { "kind": "remote", "provider": "openai", "key_env": "OPENAI_API_KEY" }
+            }
+        }),
+    );
+    assert!(!voice_remote[0].what.contains("on this computer by default"));
+    assert!(voice_remote[1].what.starts_with("Can run by default:"));
+
     // On `voice`, `voices.local` is chosen by default when the user has not
     // picked a voice yet, so a remote or command entry named `local` must not
     // claim "Only if you pick it".

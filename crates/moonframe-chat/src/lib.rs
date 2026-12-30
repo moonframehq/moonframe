@@ -11,7 +11,7 @@
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
 //! it; those in `keepers` may send only `interface`, `keep_chats`, `hide_examples`,
-//! `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
+//! `mend_windows`, `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
 //! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
@@ -71,8 +71,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
-//! - `{ live_link = chat }` shares new messages with a read-only guest. Only the
-//!   shell may start or stop a link (`{ stop_sharing = chat }`). See `share`.
+//! - `{ live_link = chat }` starts a read-only link. The shell and its panel also accept
+//!   `{ copy_live_link = chat, generation }` or `{ stop_sharing = chat, generation }`.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
@@ -602,8 +602,7 @@ impl Native for Chats {
                 cwds.extend(state.chats.iter().map(|chat| chat.cwd.clone()));
                 cwds
             });
-            state.versions =
-                versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
+            state.versions = versions::mends::restored(&saved["mends"], kept, cwds.as_deref());
             state.versions.repair = state.builds && on("repair_windows");
         }
         #[cfg(unix)]

@@ -415,11 +415,11 @@ fn an_ended_chat_known_only_by_its_reply_keeps_its_star() {
 #[test]
 fn live_links_follow_the_provider_across_panel_reopens() {
     let (_user, mut ws) = simple(&Entries::default());
-    let status = |ws: &mut Workspace, sharing: Data| {
+    let status = |ws: &mut Workspace, sharing: Data, ready: bool| {
         let Data::Map(mut service) = service(&[]) else {
             panic!()
         };
-        service.insert("live_links".into(), map([("a", true.into())]));
+        service.insert("live_links".into(), map([("a", ready.into())]));
         service.insert("sharing".into(), sharing);
         ws.set_host("chat", Data::Map(service));
     };
@@ -437,7 +437,10 @@ fn live_links_follow_the_provider_across_panel_reopens() {
             .iter()
             .all(|(_, _, msg)| msg.get("live_link").is_none())
     );
-    status(&mut ws, Data::Nil);
+    status(&mut ws, Data::Nil, false);
+    assert!(panel(&ws).contains("remove waiting prompts"));
+    assert!(!panel(&ws).contains("Create Link"));
+    status(&mut ws, Data::Nil, true);
     assert!(panel(&ws).contains("Create Link"));
     let press = |link: &str, generation: &str| {
         map([("link", link.into()), ("generation", generation.into())])
@@ -450,6 +453,7 @@ fn live_links_follow_the_provider_across_panel_reopens() {
     status(
         &mut ws,
         map([("chat", "a".into()), ("generation", "first".into())]),
+        true,
     );
     assert!(panel(&ws).contains("Connecting to the relay"));
     ws.send(SHARE, SHARE, press("copy", "first"));
@@ -466,6 +470,7 @@ fn live_links_follow_the_provider_across_panel_reopens() {
             ("generation", "first".into()),
             ("expires_ms", Data::Integer(123)),
         ]),
+        true,
     );
     assert!(panel(&ws).contains("Manage live link"));
     ws.send(SHARE, SHARE, "toggle".into());
@@ -499,6 +504,7 @@ fn live_links_follow_the_provider_across_panel_reopens() {
             ("generation", "second".into()),
             ("expires_ms", Data::Integer(123)),
         ]),
+        true,
     );
     ws.send(SHARE, SHARE, reply(true));
     assert!(!panel(&ws).contains("Copied"));
@@ -508,9 +514,9 @@ fn live_links_follow_the_provider_across_panel_reopens() {
     assert!(ws.take_outbox().iter().all(
         |(_, _, msg)| msg.get("stop_sharing").is_none() && msg.get("copy_live_link").is_none()
     ));
-    status(&mut ws, Data::Nil);
+    status(&mut ws, Data::Nil, true);
     assert!(panel(&ws).contains("Create Link"));
-    status(&mut ws, map([("chat", "b".into())]));
+    status(&mut ws, map([("chat", "b".into())]), true);
     assert!(panel(&ws).contains("Another chat is live"));
     ws.send(SHARE, SHARE, press("stop", "first"));
     assert!(
