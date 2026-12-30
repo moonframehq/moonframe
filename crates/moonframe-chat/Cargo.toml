@@ -30,6 +30,7 @@ secrecy.workspace               = true
 serde.workspace                 = true
 serde_json.workspace            = true
 sheprd-client.workspace         = true
+tempfile.workspace              = true
 tracing.workspace               = true
 unicode-normalization.workspace = true
 zip.workspace                   = true
@@ -52,7 +53,6 @@ windows-sys = { features = ["Win32_System_Pipes", "Win32_System_Threading"], wor
 
 [dev-dependencies]
 chrono-tz.workspace = true
-tempfile.workspace  = true
 
 # Runs itself as the chat program, with that program's arguments.
 [[test]]

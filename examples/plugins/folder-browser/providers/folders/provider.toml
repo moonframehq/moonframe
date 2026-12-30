@@ -1,10 +1,9 @@
-# The user's folders, for `folder-window` to show them: what is in each, live,
-# and a look at the file picked. Only the folder browser (mods/folder-browser)
-# may ask, and only it hears: `app.folders` says no more than that it is
-# there, as the windows agents write read all of `app` and can show a web
-# page. It opens files in their own apps, starts no program
-# and changes nothing. Native: Rust built
-# into the app (crates/moonframe/src/natives/folders.rs, the `fs` feature).
+# Only the guarded folder browser receives listings and previews. Generated
+# windows can place the browser and see availability through `app.folders`.
+# On Linux and macOS the browser can create a folder, rename an item or undo
+# the last rename under the original root. Each change needs a fresh review
+# and confirmation. Other platforms are read-only. Adding a reader grants
+# no write access. See crates/moonframe/src/natives/folders.rs (feature fs).
 interval = 60.0
 kind     = "native"
 

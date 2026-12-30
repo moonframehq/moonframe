@@ -1,303 +1,502 @@
--- The user's folders as columns side by side, and a look at the file picked.
--- The `folder-window` component mounts it in the windows agents write.
---
--- It is a mod of Simple's own, `guarded` and offering agents nothing, so what
--- is on the user's disk stays between it and them: the `folders` provider
--- (providers/folders) answers it alone, and neither the window that places it
--- nor an agent hears, sees or clicks any of it. It changes no file.
---
--- What it shows is `root`, the folder it was asked for, down to `at`, the
--- last one opened, and `file`, the one picked there.
-
-local file_columns = use "file-columns"
-local file_preview = use "file-preview"
+-- Each mounted browser has its own VM. Keep listings, history, other tabs,
+-- queries and pending edits here, out of saved state and out of the window
+-- that mounted us. Only the active tab asks for listings and thumbnails.
+local contents = use "folder-contents"
+local controls = use "folder-controls"
 local empty_state = use "empty-state"
-local file_icon = use "file-icon"
 local icon_button = use "icon-button"
 
-type Props = { id: string, path: string }
+type Props = { id: string, path: string, mode: string? }
+type State = { asked: string?, at: string?, root: string?, hidden: boolean, mode: string, heard: number }
 
-type State = {
-	-- As the window asked, to know when it asks for another.
-	asked: string?,
-	root: string?,
-	at: string?,
-	file: string?,
-	-- Set as `file` was picked by its path, and is not found among the rows yet.
-	seeking: boolean?,
-	hidden: boolean,
-	missing: boolean?,
-	closed: boolean?,
-	id: string,
-	-- Counts what was heard, so each draws.
-	heard: number,
-}
+local MODES: { [string]: boolean } = { columns = true, grid = true, list = true }
+local SORTS: { [string]: boolean } = { kind = true, modified = true, name = true, size = true }
+local MAX_TABS, MAX_HISTORY, MAX_SELECTION = 12, 64, 128
+local fs: any
+local tabs: { any } = {}
+local active = 1
+local t: any
+local width = 760
+local session = 0
+local missing, closed, sorting = false, false, false
+local edit: any
+local problem: string?
+local editable = false
+local undo_at: string?
+local original = ""
 
-local FOLDERS = "provider:folders"
+local BRIEF = [==[- `use "folder-window"`: { id, path = "~/Downloads", mode? = "columns" | "list" | "grid" }. Any folder of theirs, live, as the Finder's columns: they walk through it, see a preview of the file they pick, and open it in its own app. `path` may be a file: its folder shows, with it picked. When they say "open ..." and name a folder or a file, write this window straight away with your best guess of the path (`~/Downloads`, `~/Desktop`, `~/Documents`), with no command first: it says so itself when nothing is there. What is in it stays between the app and them: you can't see it, not with `look` either, so don't say what is there; if you need to know, ask, or list the folder yourself, which asks them. On Linux and macOS, only they can confirm a new folder, rename or undo in the browser. Elsewhere it is read-only. Use `tab = { title = "Downloads", icon = "folder", props = { chat = "right", width = 360 } }`. For a coding project use `project-window`.]==]
 
-local BRIEF = [==[- `use "folder-window"`: { id, path = "~/Downloads" }. Any folder of theirs, live, as the Finder's columns: they walk through it, see a preview of the file they pick, and open it in its own app. `path` may be a file: its folder shows, with it picked. When they say "open ..." and name a folder or a file, write this window straight away with your best guess of the path (`~/Downloads`, `~/Desktop`, `~/Documents`), with no command first: it says so itself when nothing is there. What is in it stays between the app and them: you can't see it, not with `look` either, so don't say what is there; if you need to know, ask, or list the folder yourself, which asks them. It moves, renames and deletes nothing. Use `tab = { title = "Downloads", icon = "folder", props = { chat = "right", width = 360 } }`. For a coding project use `project-window`.]==]
-
--- Folders over the last that are listed too; the provider takes six more.
-local MOST_OVER = 5
-
--- What the provider last said, and the row picked, by instance. Not in the
--- state, which Moonframe saves to disk: it is asked again at each launch.
-local shown: { [string]: any } = {}
-local rows: { [string]: number } = {}
--- The revision of the list the file was picked in: its picture is asked for by
--- both, and let go of when the list changes.
-local picked_in: { [string]: any } = {}
+local function send(msg: any): { any }
+	return { { to = "provider:folders", msg = msg } }
+end
 
 local function parent(path: string): string
 	local over = string.match(path, "^(.*)/[^/]+$")
 	return if over and over ~= "" then over else "/"
 end
 
-local function name(path: string): string
-	return string.match(path, "([^/]+)$") or path
-end
-
 local function within(path: string, root: string): boolean
 	return path == root or root == "/" or string.sub(path, 1, #root + 1) == `{root}/`
 end
 
--- The folders shown, from `root` down to `at`, the deepest few.
-local function chain(state: State): { string }
+local function chain(): { string }
 	local out: { string } = {}
-	local path = state.at
-	while path and #out <= MOST_OVER do
+	local path = t.at
+	while #out < 6 do
 		table.insert(out, 1, path)
-		if path == state.root or path == "/" then
-			break
-		end
+		if path == t.root or path == "/" then break end
 		path = parent(path)
 	end
 	return out
 end
 
-local function directory(state: State, path: string?): any
-	local fs = shown[state.id]
-	return if fs and path then fs.directories[path] else nil
+local function directory(path: string): any
+	return fs and fs.directories[path]
+end
+
+local function available(): boolean
+	local dir = directory(t.at)
+	return editable and within(t.at, original) and fs.path == t.at and dir ~= nil
+		and dir.entries ~= nil and not dir.partial and not dir.error and not dir.loading
+end
+
+local function pane_width(): number
+	local split = t.inspect and t.count == 1 and fs.preview and fs.preview.path == t.file
+	return if split then width - 274 else width
+end
+
+local function columns(): number
+	return math.clamp(math.floor(pane_width() / 116), 1, 16)
 end
 
 local function look(state: State): { any }
-	shown[state.id] = nil
-	state.closed = nil
-	state.missing = nil
-	return { { to = FOLDERS, msg = { look = state.asked } } }
+	session += 1
+	fs, edit, problem = nil, nil, nil
+	closed, missing, undo_at = false, false, nil
+	return send { look = state.asked }
 end
 
--- Asks for what the folders shown are now, and the file picked.
-local function open(state: State, path: string, file: string?): { any }
-	if not within(path, state.root or path) then
-		state.root = path
+local function tab(path: string, root: string, prefs: any): any
+	return {
+		at = path, root = root, mode = prefs.mode, sort = prefs.sort or "name",
+		descending = prefs.descending == true, hidden = prefs.hidden, inspect = prefs.inspect ~= false,
+		query = "", history = { path }, position = 1, selected = {}, count = 0,
+	}
+end
+
+local function clear()
+	t.file, t.row, t.anchor, t.revision, t.directory = nil, nil, nil, nil, nil
+	t.selected, t.count, t.seeking = {}, 0, false
+end
+
+local function request(): { any }
+	local watch = if t.mode == "columns" then chain() else {}
+	table.remove(watch)
+	t.tiles = nil
+	return send {
+		open_dir = t.at, watch = watch, preview = if t.inspect and t.count <= 1 then t.file or false else false,
+		filter = t.query, show_hidden = t.hidden, sort = t.sort, descending = t.descending,
+		clear_error = true,
+	}
+end
+
+local function navigate(path: string, file: string?, position: number?): { any }
+	if position then
+		t.position = position
+	elseif path ~= t.at then
+		while #t.history > t.position do table.remove(t.history) end
+		table.insert(t.history, path)
+		if #t.history > MAX_HISTORY then table.remove(t.history, 1) end
+		t.position = #t.history
 	end
-	state.at = path
-	state.file = file
-	rows[state.id] = nil :: any
-	state.seeking = file ~= nil
-	local over = chain(state)
-	table.remove(over)
-	return { { to = FOLDERS, msg = { open_dir = path, watch = over, preview = file or false } } }
+	if not within(path, t.root) then t.root = path end
+	if path ~= t.at then t.query = "" end
+	clear()
+	t.at, t.file, t.seeking = path, file, file ~= nil
+	return request()
 end
 
--- Lists can be very long, so only this many rows are looked through here.
-local MOST_ROWS = 4000
+local function switch(index: number): { any }
+	active, t = index, tabs[index]
+	t.seeking = t.file ~= nil
+	return request()
+end
 
--- The row of `path` in a folder; `guess` when that is right. Past `MOST_ROWS`
--- it is `find` that says.
+-- No scan of a long native list on a frame. A new revision is usually still
+-- at the same index. When it moved beyond this small prefix, ask the worker.
 local function row_of(entries: any, path: string, guess: number?): number?
-	if guess and entries[guess] and entries[guess].path == path then
-		return guess
-	end
-	for index = 1, math.min(#entries, MOST_ROWS) do
-		if entries[index].path == path then
-			return index
-		end
+	if guess and entries[guess] and entries[guess].path == path then return guess end
+	for i = 1, math.min(#entries, 48) do
+		if entries[i].path == path then return i end
 	end
 	return nil
 end
 
--- Has the provider look through all of a list: it answers `found`, with `by`.
-local function find(path: string, by: number?): { any }
-	return { { to = FOLDERS, msg = { find = path, by = by } } }
-end
-
--- Picks the file at `index` of the last folder.
-local function pick(state: State, index: number): { any }
-	local dir = directory(state, state.at)
-	local entry = dir and dir.entries and dir.entries[index]
-	if not entry then
-		return {}
-	end
-	state.file = entry.path
-	state.seeking = nil
-	rows[state.id] = index
-	picked_in[state.id] = dir.revision
+local function preview(): { any }
+	if not t.inspect or t.count ~= 1 then return send { preview = false } end
 	return {
-		{ to = FOLDERS, msg = { preview = entry.path, stepping = true } },
-		-- By row and revision: what the picture of it is made from.
-		{ to = FOLDERS, msg = { thumbs = { selected = index, revision = dir.revision } } },
+		{ to = "provider:folders", msg = { preview = t.file, stepping = true } },
+		{ to = "provider:folders", msg = { thumbs = { selected = t.row, revision = t.revision } } },
 	}
 end
 
--- The arrows, as in the Finder: up and down among what is beside the one
--- picked, right into it, left out of it. A folder picked is the one open.
-local function step(state: State, by: number): { any }
-	local at = state.at :: string
-	local inside = state.file ~= nil
-	local folder = if inside then at else parent(at)
-	if not inside and at == state.root then
-		-- Nothing picked yet: the first there is.
-		folder = at
-		by = 1
-	end
-	local dir = directory(state, folder)
+local function pick(index: number, msg: any?): { any }
+	local dir = directory(t.at)
 	local entries = dir and dir.entries
-	if not entries or #entries == 0 then
-		return {}
-	end
-	local current = if folder == at and not inside then 0 else row_of(entries, (state.file or at), rows[state.id])
-	if not current and #entries > MOST_ROWS then
-		return find(state.file or at, by)
-	end
-	local index = math.clamp((current or 0) + by, 1, #entries)
-	local entry = entries[index]
-	local sends
-	if entry.dir then
-		sends = open(state, entry.path)
-	elseif folder == at then
-		sends = pick(state, index)
-	else
-		sends = open(state, folder, entry.path)
-	end
-	rows[state.id] = index
-	return sends
-end
-
--- The file is gone, or hidden: the folder is what is left to show.
-local function lost(state: State): { any }
-	state.seeking = nil
-	state.file = nil
-	return { { to = FOLDERS, msg = { preview = false } } }
-end
-
--- Where the provider found what `find` asked for, unless another was picked.
-local function found(state: State, msg: any): { any }
-	if msg.found ~= (state.file or state.at) then
-		return {}
-	end
-	local dir = directory(state, parent(msg.found))
-	local entry = msg.index and dir and dir.entries and dir.entries[msg.index]
-	if msg.by then
-		if not entry or entry.path ~= msg.found then
+	local entry = entries and entries[index]
+	if not entry then return {} end
+	local toggle = msg and (msg.secondary or msg.cmd or msg.ctrl or msg.meta)
+	local range = msg and msg.shift and t.anchor and dir.revision == t.revision
+	if range then
+		local first, last = math.min(index, t.anchor), math.max(index, t.anchor)
+		if last - first >= MAX_SELECTION then
+			problem = `Select up to {MAX_SELECTION} items at once.`
 			return {}
 		end
-		rows[state.id] = msg.index
-		return step(state, msg.by)
-	elseif not state.seeking then
-		return {}
-	elseif not msg.index then
-		return lost(state)
-	elseif entry and entry.path == msg.found then
-		return pick(state, msg.index)
+		t.selected, t.count = {}, last - first + 1
+		for i = first, last do t.selected[entries[i].path] = i end
+	elseif toggle and t.revision == dir.revision then
+		if t.selected[entry.path] then
+			t.selected[entry.path] = nil
+			t.count -= 1
+			if t.count == 0 then
+				clear()
+				return send { preview = false }
+			end
+			local _, remaining = next(t.selected)
+			index, entry = remaining :: number, entries[remaining]
+		elseif t.count >= MAX_SELECTION then
+			problem = `Select up to {MAX_SELECTION} items at once.`
+			return {}
+		else
+			t.selected[entry.path] = index
+			t.count += 1
+		end
+		t.anchor = index
+	else
+		t.selected, t.count, t.anchor = { [entry.path] = index }, 1, index
 	end
-	-- The list changed meanwhile.
-	return find(msg.found)
+	t.directory, t.file, t.row = entry.dir, entry.path, index
+	t.revision, t.seeking = dir.revision, false
+	return preview()
+end
+
+local function step(by: number): { any }
+	local at = t.at
+	local siblings = t.mode == "columns" and not t.file and at ~= t.root
+	local folder = if siblings then parent(at) else at
+	local dir = directory(folder)
+	local entries = dir and dir.entries
+	if not entries or #entries == 0 then return {} end
+	local current = if not siblings and not t.file then 0 else row_of(entries, t.file or at, t.row)
+	if not current and #entries > 48 then return send { find = t.file or at, by = by } end
+	local index = if current == 0 then 1 else math.clamp((current or 0) + by, 1, #entries)
+	local entry = entries[index]
+	if t.mode == "columns" and entry.dir then
+		local sends = navigate(entry.path)
+		t.row = index
+		return sends
+	end
+	if folder ~= at then return navigate(folder, entry.path) end
+	return pick(index)
+end
+
+local function lost(): { any }
+	clear()
+	return send { preview = false }
+end
+
+local function found(msg: any): { any }
+	if msg.found ~= (t.file or t.at) then return {} end
+	local dir = directory(parent(msg.found))
+	local entry = msg.index and dir and dir.entries and dir.entries[msg.index]
+	if msg.by then
+		if not entry or entry.path ~= msg.found then return {} end
+		t.row = msg.index
+		return step(msg.by)
+	end
+	if not t.seeking then return {} end
+	if not msg.index then return lost() end
+	if entry and entry.path == msg.found then return pick(msg.index) end
+	return send { find = msg.found }
+end
+
+local function tiles(dir: any, sends: { any })
+	local area = t.tiles
+	if t.mode ~= "grid" or not area or not dir or not dir.entries then return end
+	if area.revision == dir.revision then return end
+	area.revision = dir.revision
+	table.insert(sends, { to = "provider:folders", msg = { thumbs = {
+		first = (area.first - 1) * area.cols + 1, last = area.last * area.cols,
+		size = 80, revision = dir.revision,
+	} } })
 end
 
 local function heard(state: State, msg: any): { any }
-	state.heard += 1
 	if msg.missing then
-		state.missing = true
+		missing = true
 		return {}
 	elseif msg.folder == false then
-		state.closed = true
-		shown[state.id] = nil
+		closed, fs, edit = true, nil, nil
 		return {}
 	end
-	local fs = msg.folder
-	local first = shown[state.id] == nil
-	shown[state.id] = fs
-	state.missing = nil
-	if fs.error and fs.path ~= state.at and not first then
-		-- The folder it was in is gone: back to the one asked for.
-		state.root = msg.root
-		local sends = open(state, msg.root)
-		table.insert(sends, 1, { to = FOLDERS, msg = { clear_error = true } })
-		return sends
-	end
+	local first = fs == nil
+	fs, missing = msg.folder, false
 	if first then
-		-- Back where the user was, if that is in what was asked for.
-		if not state.root or not state.at then
-			state.root = msg.root
-			state.at = msg.root
-			state.file = msg.file
+		original, editable = msg.root, msg.editable == true
+		if not t then
+			t = tab(state.at or original, state.root or original, state)
+			t.file = if not state.at or state.at == original then msg.file else nil
+			tabs = { t }
 		end
-		local sends = open(state, state.at :: string, state.file)
-		if state.hidden then
-			table.insert(sends, { to = FOLDERS, msg = { show_hidden = true } })
-		end
-		return sends
+		t.seeking = t.file ~= nil
+		return request()
 	end
-	local dir = directory(state, state.at)
-	if state.file and fs.path == state.at and dir and dir.entries and not dir.partial then
-		if not state.seeking and dir.revision == picked_in[state.id] then
+	if fs.error and fs.path ~= t.at then
+		-- The starting folder may itself have vanished during navigation.
+		-- Stop there until the user asks again.
+		if t.at == original then
+			missing, edit = true, nil
 			return {}
 		end
-		state.seeking = true
-		local index = row_of(dir.entries, state.file)
+		problem = tostring(fs.error)
+		t.root = original
+		return navigate(original)
+	end
+	if fs.path ~= t.at or (fs.filter and fs.filter ~= t.query) then return {} end
+	local dir = directory(t.at)
+	if not dir or not dir.entries or dir.partial then return {} end
+	local sends: { any } = {}
+	if t.count > 1 and dir.revision == t.revision then t.seeking = false end
+	if t.file and (t.seeking or dir.revision ~= t.revision) then
+		t.seeking = true
+		local index = row_of(dir.entries, t.file, t.row)
 		if index then
-			return pick(state, index)
+			sends = pick(index)
+		elseif #dir.entries > 48 then
+			sends = send { find = t.file }
+		else
+			sends = lost()
 		end
-		return if #dir.entries > MOST_ROWS then find(state.file) else lost(state)
+	end
+	tiles(dir, sends)
+	return sends
+end
+
+-- No path in the mutation protocol. The provider resolves a live row, then
+-- returns the names to display. Only the final review button sends a ticket.
+local function change(msg: any): { any }
+	if msg == "cancel" then
+		if edit and edit.confirming then return {} end
+		edit = nil
+		return send { cancel_change = true }
+	elseif type(msg) == "table" and msg.change_error then
+		edit, problem = nil, msg.change_error
+		return {}
+	elseif type(msg) == "table" and msg.changed then
+		if not msg.undoable then
+			undo_at = nil
+		elseif edit and edit.action == "rename" then
+			undo_at = edit.path
+		end
+		edit = nil
+		return lost()
+	elseif edit and edit.confirming then
+		return {}
+	elseif not available() then
+		edit = nil
+		return {}
+	end
+	local dir = directory(t.at)
+	if msg == "undo" then
+		if undo_at ~= t.at then return {} end
+		edit = { action = "undo", waiting = true, name = "", revision = dir.revision }
+		return send { prepare = "undo", revision = dir.revision }
+	elseif msg == "folder" or msg == "rename" then
+		local entry = t.row and dir.entries[t.row]
+		if msg == "rename" and (t.count ~= 1 or not entry or entry.path ~= t.file or t.revision ~= dir.revision) then return {} end
+		edit = {
+			action = msg, path = t.at, name = if msg == "rename" then entry.name else "",
+			index = if msg == "rename" then t.row else nil, revision = dir.revision,
+		}
+		return {}
+	elseif not edit then
+		return {}
+	elseif edit.revision ~= dir.revision then
+		edit, problem = nil, "The listing changed. Try again."
+		return send { cancel_change = true }
+	elseif type(msg) == "table" and msg.review then
+		if edit.waiting and msg.directory == t.at and msg.action == edit.action then
+			edit.review, edit.waiting = msg, false
+		end
+	elseif type(msg) == "table" and msg.confirm then
+		if edit.review and msg.confirm == edit.review.review then
+			edit.review, edit.confirming = nil, true
+			return send { confirm = msg.confirm }
+		end
+	elseif not edit.review and not edit.waiting then
+		if type(msg) == "table" and msg.msg == "name" then
+			edit.name = msg.value
+		elseif (msg == "prepare" or (type(msg) == "table" and msg.msg == "prepare")) and edit.name ~= "" then
+			edit.waiting = true
+			return send { prepare = edit.action, name = edit.name, revision = edit.revision, index = edit.index }
+		end
 	end
 	return {}
 end
 
-local function notice(icon: string, title: string, message: string, action: string): Element
-	return ui.column {
-		grow = true,
-		align = "center",
-		justify = "center",
-		empty_state { icon = icon :: any, title = title, message = message, action = action, msg = "look" },
+local function clicked(msg: any): { any }
+	local dir = directory(msg.parent)
+	local entry = dir and dir.entries and dir.entries[msg.index]
+	if not entry or entry.path ~= msg.pick then return {} end
+	local extend = msg.shift or msg.secondary or msg.cmd or msg.ctrl or msg.meta
+	if not extend and entry.dir and (t.mode == "columns" or (t.file == entry.path and t.count == 1)) then
+		local sends = navigate(entry.path)
+		if t.mode == "columns" then t.row = msg.index end
+		return sends
+	end
+	if msg.parent ~= t.at then return navigate(msg.parent, entry.path) end
+	return pick(msg.index, msg)
+end
+
+local function command(msg: any): { any }
+	if msg == "sorting" then
+		sorting = not sorting
+		return {}
+	end
+	sorting = false
+	if msg == "dismiss" then
+		problem = nil
+		return send { clear_error = true }
+	elseif msg == "new-tab" and #tabs < MAX_TABS then
+		table.insert(tabs, tab(t.at, t.root, t))
+		return switch(#tabs)
+	elseif msg == "back" or msg == "forward" then
+		local index = t.position + (if msg == "back" then -1 else 1)
+		if t.history[index] then return navigate(t.history[index], nil, index) end
+	elseif msg == "up" and t.at ~= "/" then
+		return navigate(parent(t.at))
+	elseif msg == "previous" or msg == "next" then
+		return step((if msg == "previous" then -1 else 1) * (if t.mode == "grid" then columns() else 1))
+	elseif msg == "out" then
+		if t.mode == "grid" then return step(-1) end
+		if t.file and t.mode == "columns" then return navigate(t.at) end
+		if t.at ~= t.root or t.mode ~= "columns" then return navigate(parent(t.at)) end
+	elseif msg == "into" then
+		if t.mode == "grid" then return step(1) end
+		if t.directory and t.file then return navigate(t.file) end
+		local dir = directory(t.at)
+		local entry = not t.file and dir and dir.entries and dir.entries[1]
+		if entry then return if entry.dir then navigate(entry.path) else pick(1) end
+	elseif msg == "open" and t.file and t.count == 1 then
+		if t.directory then return navigate(t.file) end
+		return send { open = t.file }
+	elseif msg == "hidden" then
+		t.hidden = not t.hidden
+		return send { show_hidden = t.hidden }
+	elseif msg == "inspect" then
+		t.inspect = not t.inspect
+		return preview()
+	elseif msg == "refresh" then
+		return send { refresh = true, clear_error = true }
+	elseif msg == "reveal" then
+		return send { reveal = t.at }
+	elseif msg == "reverse" then
+		t.descending = not t.descending
+		return send { descending = t.descending }
+	elseif msg == "clear" or (type(msg) == "table" and msg.msg == "filter") then
+		t.query = if msg == "clear" then "" else msg.value
+		return send { filter = t.query }
+	elseif type(msg) ~= "table" then
+		return {}
+	elseif msg.mode and MODES[msg.mode] and msg.mode ~= t.mode then
+		t.mode = msg.mode
+		if not t.file then t.row = nil end
+		t.seeking = t.file ~= nil
+		return request()
+	elseif msg.sort and SORTS[msg.sort] then
+		t.descending = msg.sort == t.sort and not t.descending
+		t.sort = msg.sort
+		return send { sort = t.sort, descending = t.descending }
+	elseif msg.tab and tabs[msg.tab] and msg.tab ~= active then
+		return switch(msg.tab)
+	elseif msg.close and #tabs > 1 and tabs[msg.close] then
+		table.remove(tabs, msg.close)
+		if msg.close == active then return switch(math.min(active, #tabs)) end
+		if msg.close < active then active -= 1 end
+	elseif msg.go and table.find(chain(), msg.go) then
+		return navigate(msg.go)
+	elseif msg.pick then
+		return clicked(msg)
+	elseif msg.tiles and t.mode == "grid" then
+		local dir, last = directory(t.at), t.tiles
+		if not dir or (msg.revision and msg.revision ~= dir.revision) then return {} end
+		if last and last.cols == msg.tiles and last.first == msg.first and last.last == msg.last
+			and last.revision == dir.revision then return {} end
+		if msg.first == 0 then
+			t.tiles = nil
+			return send { thumbs = false }
+		end
+		local sends: { any } = {}
+		t.tiles = { first = msg.first, last = msg.last, cols = msg.tiles }
+		tiles(dir, sends)
+		return sends
+	end
+	return {}
+end
+
+local function update(state: State, msg: any): { any }
+	if msg == "look" then
+		return look(state)
+	elseif type(msg) == "table" and (msg.folder ~= nil or msg.missing) then
+		return heard(state, msg)
+	elseif not fs or not t then
+		return {}
+	elseif type(msg) == "table" and msg.measured then
+		width = math.floor(msg.width)
+		return {}
+	elseif type(msg) == "table" and msg.found then
+		return found(msg)
+	elseif msg == "dismiss" then
+		return command(msg)
+	elseif not edit and type(msg) == "table" and (msg.msg == "clear" or msg.msg == "previous" or msg.msg == "next") then
+		return command(msg.msg)
+	elseif type(msg) == "table" and msg.msg == "cancel" and edit then
+		return change("cancel")
+	elseif edit or msg == "folder" or msg == "rename" or msg == "undo"
+		or (type(msg) == "table" and (msg.changed or msg.change_error)) then
+		return change(msg)
+	end
+	return command(msg)
+end
+
+local function status(): Element
+	local dir = directory(t.at)
+	local count = dir and dir.entries and #dir.entries or 0
+	local items = if count == 1 then "1 item" else `{count} items`
+	local text = if t.count > 0 then `{t.count} selected · {items}` else items
+	local paths: { string } = {}
+	for path in t.selected do table.insert(paths, path) end
+	table.sort(paths)
+	local manage = available() and not edit
+	return ui.row {
+		height = 34, shrink = false, gap = "small", border = "top", align = "center", style = { padding = { 0, 10 } },
+		ui.text { text, tone = "muted", size = "small", truncate = true }, ui.spacer(),
+		t.directory and t.count == 1 and ui.button { "Open Folder", small = true, variant = "ghost", msg = "open" },
+		t.count > 0 and ui.button {
+			if t.count > 1 then "Copy Paths" else "Copy Path", small = true, variant = "ghost", copy = table.concat(paths, "\n"),
+		},
+		manage and icon_button { icon = "folder-plus", size = "small", tooltip = "New Folder", msg = "folder" },
+		manage and icon_button { icon = "pencil", size = "small", tooltip = "Rename", disabled = t.count ~= 1, msg = "rename" },
+		manage and undo_at == t.at and icon_button { icon = "undo-2", size = "small", tooltip = "Undo Last Rename", msg = "undo" },
 	}
 end
 
--- Folders are the Finder's blue, to tell them from files at a glance.
-local function icon(entry: any, lit: boolean): Element
-	if lit then
-		return ui.icon { name = if entry.dir then "folder" else "file" }
-	elseif entry.dir then
-		return ui.icon { name = "folder", class = "folder-icon" }
-	end
-	return file_icon { name = entry.name }
-end
-
--- Where this is: each folder a click away, and the ones over the first.
-local function bar(state: State, folders: { string }): Element
-	local crumbs: { any } = {}
-	for at, path in folders do
-		if at > 1 then
-			table.insert(crumbs, ui.icon { name = "chevron-right", size = "small", tone = "muted" })
-		end
-		table.insert(crumbs, ui.row {
-			class = "folder-crumb",
-			msg = { go = path },
-			tooltip = path,
-			ui.text { name(path), size = "small", truncate = true, tone = if at < #folders then "muted" else nil },
-		})
-	end
-	return ui.row {
-		class = "folder-bar",
-		height = 34,
-		shrink = false,
-		align = "center",
-		gap = "small",
-		icon_button { icon = "arrow-up", size = "small", tooltip = "Enclosing Folder", disabled = folders[1] == "/" and #folders == 1, msg = "up" },
-		ui.row { grow = true, gap = "none", align = "center", scroll = "x", scrollbar = false, table.unpack(crumbs) },
-		icon_button { icon = if state.hidden then "eye" else "eye-off", size = "small", tooltip = if state.hidden then "Hide Hidden Files" else "Show Hidden Files", active = state.hidden, msg = "hidden" },
-		icon_button { icon = "external-link", size = "small", tooltip = "Show in the System's File Browser", msg = "reveal" },
+local function notice(icon: string, title: string, message: string, action: string): Element
+	return ui.column {
+		grow = true, align = "center", justify = "center",
+		empty_state { icon = icon :: any, title = title, message = message, action = action, msg = "look" },
 	}
 end
 
@@ -305,160 +504,52 @@ return mod<<State>> {
 	title = "Folder",
 	guarded = true,
 
-	styles = {
-		[".folder-bar"] = { padding = { 0, 8 }, border = "bottom", border_color = "border" },
-		[".folder-problem"] = { padding = { 4, 8, 4, 14 }, border = "bottom", border_color = "border" },
-		[".folder-icon"] = { color = "#3b9cf2" },
-		[".folder-crumb"] = { padding = { 2, 6 }, radius = 6 },
-		[".folder-crumb:hover"] = { background = "list-hover" },
-	},
-
 	init = function(previous: any, props: Props?)
-		local state = previous or {}
-		state.id = if props then props.id else ""
-		state.hidden = state.hidden == true
-		state.heard = state.heard or 0
-		-- Loaded, not mounted: nothing to show; tell new chats how to place it.
+		local old = if previous and props and previous.asked == props.path then previous else {}
+		local mode = old.mode or (props and props.mode) or "columns"
+		local state: State = {
+			asked = props and props.path, root = old.root, at = old.at, hidden = old.hidden == true,
+			mode = if MODES[mode] then mode else "columns", heard = 0,
+		}
 		if props == nil then
 			return state, { { to = "app:brief", msg = { text = BRIEF, window = true } } }
 		end
-		if props.path == nil then
-			return state
-		end
-		if state.asked ~= props.path then
-			state.asked = props.path
-			state.root = nil
-			state.at = nil
-			state.file = nil
-		end
+		if not state.asked then return state end
 		return state, look(state)
 	end,
 
 	update = function(state, msg)
-		if msg == "look" then
-			return state, look(state)
-		elseif type(msg) == "table" and (msg.folder ~= nil or msg.missing) then
-			return state, heard(state, msg)
-		elseif type(msg) == "table" and msg.found then
-			return state, if shown[state.id] then found(state, msg) else nil
-		elseif not state.at or not shown[state.id] then
-			return
-		elseif msg == "up" then
-			local over = parent(state.root or state.at)
-			if state.at ~= state.root then
-				return state, open(state, parent(state.at))
-			end
-			return state, open(state, over)
-		elseif msg == "previous" then
-			return state, step(state, -1)
-		elseif msg == "next" then
-			return state, step(state, 1)
-		elseif msg == "out" then
-			if state.file then
-				return state, open(state, state.at)
-			elseif state.at ~= state.root then
-				return state, open(state, parent(state.at))
-			end
-		elseif msg == "into" then
-			local dir = directory(state, state.at)
-			local entry = not state.file and dir and dir.entries and dir.entries[1]
-			if entry then
-				return state, if entry.dir then open(state, entry.path) else pick(state, 1)
-			end
-		elseif msg == "hidden" then
-			state.hidden = not state.hidden
-			return state, { { to = FOLDERS, msg = { show_hidden = state.hidden } } }
-		elseif msg == "reveal" then
-			return state, { { to = FOLDERS, msg = { reveal = state.at } } }
-		elseif msg == "open" then
-			return state, if state.file then { { to = FOLDERS, msg = { open = state.file } } } else nil
-		elseif msg == "dismiss" then
-			return state, { { to = FOLDERS, msg = { clear_error = true } } }
-		elseif type(msg) ~= "table" then
-			return
-		elseif msg.go then
-			return state, open(state, msg.go)
-		elseif msg.pick then
-			local sends
-			if msg.dir then
-				sends = open(state, msg.pick)
-			elseif msg.parent == state.at then
-				sends = pick(state, msg.index)
-			else
-				sends = open(state, msg.parent, msg.pick)
-			end
-			return state, sends
+		local sends = update(state, msg)
+		if t then
+			state.at, state.root, state.hidden, state.mode = t.at, t.root, t.hidden, t.mode
 		end
+		state.heard += 1
+		return state, sends
 	end,
 
 	view = function(state, _, props: Props?)
-		if props == nil then
-			return ui.column { grow = true }
-		elseif state.missing then
+		if not props then return ui.column { grow = true } end
+		if missing then
 			return notice("folder-x", "It is not there", `{props.path} is not on this computer, or can't be read.`, "Look Again")
-		elseif state.closed then
+		elseif closed then
 			return notice("folder", "This folder was not looked at for a while", "Others were opened since.", "Show It Again")
 		end
-		local fs = shown[state.id]
-		if not fs or not state.at then
-			return ui.column { grow = true }
-		end
-
-		local folders = chain(state)
-		local columns: { any } = {}
-		for at, path in folders do
-			local dir = fs.directories[path]
-			local last = at == #folders
-			table.insert(columns, {
-				path = path,
-				entries = dir and dir.entries,
-				loading = dir == nil or dir.loading == true,
-				error = dir and dir.error and "This folder can't be read",
-				child = if last then state.file else folders[at + 1],
-				-- The arrows are where the last pick was made.
-				active = if state.file then last else at == #folders - 1,
-			})
-		end
-		local preview = fs.preview
-		if not state.file or (preview and preview.path ~= state.file) then
-			preview = nil
-		end
+		if not fs or not t then return ui.column { grow = true } end
+		local folders = chain()
 		return ui.column {
-			grow = true,
-			gap = "none",
-			keys = {
-				up = "previous",
-				down = "next",
-				left = "out",
-				right = "into",
-				enter = "open",
-				["secondary-o"] = "open",
-				["secondary-down"] = "open",
-				["secondary-up"] = "up",
+			grow = true, gap = "none",
+			keys = if edit then { escape = "cancel" } else {
+				up = "previous", down = "next", left = "out", right = "into", enter = "open",
+				["secondary-o"] = "open", ["secondary-down"] = "open", ["secondary-up"] = "up",
+				["secondary-t"] = "new-tab", ["secondary-["] = "back", ["secondary-]"] = "forward",
 			},
-			bar(state, folders),
-			fs.error and ui.row {
-				class = "folder-problem",
-				shrink = false,
-				align = "center",
-				ui.text { tostring(fs.error), size = "small", tone = "danger", truncate = true, tooltip = tostring(fs.error) },
-				ui.spacer(),
-				icon_button { icon = "x", size = "small", tooltip = "Dismiss", msg = "dismiss" },
+			ui.row { float = { top = 0, left = 0, right = 0 }, height = 1, scroll = "x", scrollbar = false, measure = { measured = true } },
+			controls {
+				tab = t, tabs = tabs, active = active, folders = folders, full = #tabs >= MAX_TABS,
+				edit = edit, sorting = sorting, error = problem or fs.error,
 			},
-			file_columns {
-				columns = columns,
-				width = 210,
-				reveal = rows[state.id],
-				icon = icon,
-				after = preview and file_preview {
-					file = preview,
-					image = preview and fs.thumbnails and fs.thumbnails[preview.path],
-					actions = {
-						ui.button { "Open", icon = "external-link", small = true, variant = "outline", msg = "open" },
-						ui.button { "Copy Path", icon = "copy", small = true, variant = "ghost", copy = preview.path },
-					},
-				},
-			},
+			contents { tab = t, session = session, folders = folders, fs = fs, cols = columns(), width = pane_width() },
+			status(),
 		}
 	end,
 }

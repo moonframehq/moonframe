@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod workspace;
+
 use {
     super::*,
     std::{fs, process::Command, thread, time::Duration},

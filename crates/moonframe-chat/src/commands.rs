@@ -245,6 +245,8 @@ pub(crate) fn send(
         &command,
         Command::Prompt { text, .. } if !bang::is_slash_command(text)
     );
+    let supersedes = matches!(command, Command::Cancel | Command::SendNow { .. })
+        || matches!(command, Command::Prompt { .. }) && (!chat.fresh || !prompts);
     let poke_note = poke::classify(&command);
     let uploads = chat.uploads(&command);
     match chat.writer.as_mut() {
@@ -266,6 +268,9 @@ pub(crate) fn send(
                 return Err("the chat is not ready yet".to_owned());
             }
         },
+    }
+    if supersedes {
+        chat.validation = None;
     }
     // The start's context belongs to the first prompt sent, even one that
     // brought its own instead.

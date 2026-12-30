@@ -14,6 +14,11 @@ use {
     std::sync::Arc,
 };
 
+// keep-sorted start
+mod data_sources;
+mod launcher_apps;
+// keep-sorted end
+
 pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
@@ -27,6 +32,7 @@ pub(crate) fn natives() -> Natives {
         ("chat", chat),
         ("clock", moonframe_providers::clock::native),
         ("connections", connections),
+        ("data_sources", data_sources::native),
         // The demo gallery's (examples/demo): it opens apps on this binary.
         #[cfg(feature = "studio")]
         ("demos", crate::demos::native),
@@ -43,11 +49,13 @@ pub(crate) fn natives() -> Natives {
         ("github", github),
         ("gitlab", gitlab),
         ("history", history),
+        ("launcher_apps", launcher_apps::native),
         ("library", library),
         ("location", location),
         ("mcp", mcp),
         ("media", media),
         ("memories", memories),
+        ("metrics", metrics),
         ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
@@ -333,6 +341,21 @@ fn runs() -> Box<dyn Native> {
 
 #[cfg(not(feature = "runs"))]
 fn runs() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "metrics")]
+fn metrics() -> Box<dyn Native> {
+    let profile = moonframe_providers::profile();
+    let activity = crate::paths::activity(profile);
+    moonframe_metrics::native(moonframe_metrics::Places {
+        store: activity.with_file_name(format!("metrics-{}.sqlite", profile.unwrap_or("default"))),
+        activity,
+    })
+}
+
+#[cfg(not(feature = "metrics"))]
+fn metrics() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
@@ -660,6 +683,7 @@ mod tests {
             "chat",
             "clock",
             "connections",
+            "data_sources",
             "diagrams",
             "diskmap",
             "docs",
@@ -669,6 +693,7 @@ mod tests {
             "git",
             "github",
             "gitlab",
+            "launcher_apps",
             "library",
             "location",
             "media",

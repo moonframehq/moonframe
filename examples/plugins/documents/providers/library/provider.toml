@@ -1,0 +1,8 @@
+# The native library from Folio, in Simple's own profile.
+kind  = "native"
+start = "on-demand"
+
+[settings]
+# Exact guarded instances only. The activity bar mounts the second one.
+readers = ["documents", "documents#shown"]
+writers = ["documents", "documents#shown"]

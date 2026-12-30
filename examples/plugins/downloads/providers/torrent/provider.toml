@@ -1,0 +1,8 @@
+kind  = "native"
+start = "on-demand"
+
+[settings]
+# Private, request-only Web API mode. No endpoint or credentials in this file.
+private = true
+readers = ["downloads#shown"]
+writers = ["downloads#shown"]

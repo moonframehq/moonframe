@@ -413,6 +413,11 @@ user may turn one off:
 - With any of these permissions, set `guarded = true` on your mod, so no other mod
   can ask it for what it read or have it act. In a plugin of several mods that
   message each other, set `guarded = "package"` on each: then only they can.
+  Both settings also keep the plugin's displayed text, including text drawn
+  by child components, out of other packages' `app:text` requests, selections
+  and picks. A provider in another plugin cannot inspect that activity through
+  `moonframe.view`. These protections apply even when the activity appears
+  inside another view.
 
 To suggest a message, send this from `update`:
 

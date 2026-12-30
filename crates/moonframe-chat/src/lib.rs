@@ -174,6 +174,7 @@ mod words;
 // keep-sorted end
 
 pub use copies::{Fill, set_copy_fill};
+use program::end_chat;
 
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
@@ -227,6 +228,7 @@ pub(crate) struct Chat {
     /// Nothing was sent yet: its first prompt also brings the words the app
     /// has for every new chat (`mcp::offer_words`).
     pub(crate) fresh: bool,
+    pub(crate) validation: Option<versions::repair::Run>,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
     /// The names of the MCP servers its program was started with: an agent may
@@ -268,6 +270,7 @@ impl Chat {
             phase: Phase::Starting,
             context: None,
             fresh: false,
+            validation: None,
             settings: None,
             given: Vec::new(),
             transcript: None,
@@ -604,6 +607,7 @@ impl Native for Chats {
             });
             state.versions =
                 versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
+            state.versions.repair = state.builds && on("repair_windows");
         }
         #[cfg(unix)]
         if scheduler_enabled && let Some(store) = &self.store {
@@ -920,19 +924,6 @@ impl Chats {
 }
 
 use commands::send as send_command;
-
-/// Ends a chat's program, when it is still the one the chat started. It waits
-/// on other programs: `chat` is out of the state, and that unlocked.
-fn end_chat(chat: &mut Chat) {
-    if let Some(writer) = chat.writer.take() {
-        writer.close();
-    }
-    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
-    let alive = here.is_some_and(program::alive);
-    if alive && let Some(pid) = chat.pid {
-        program::end(pid);
-    }
-}
 
 fn now_ms() -> u64 {
     SystemTime::now()
