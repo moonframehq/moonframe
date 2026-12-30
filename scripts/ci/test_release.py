@@ -357,6 +357,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("signed:", (ROOT / ".github/workflows/ci.yml").read_text())
         source = (ROOT / "crates/moonframe-providers/src/signed.rs").read_text()
         self.assertIn('option_env!("MOONFRAME_SIGNED_BUILD")', source)
+        # `just signed-app` signs what it builds, so it sets the flag too.
+        self.assertIn("\nexport MOONFRAME_SIGNED_BUILD=1\ncargo build ", (ROOT / "scripts/signed-app.sh").read_text())
 
     def test_every_release_is_a_beta_then_promoted(self):
         for workflow, latest in ((self.RELEASE, "--latest"), (self.PUBLISH_APPS, "--latest=false"), (self.PRODUCT, "--latest=false")):

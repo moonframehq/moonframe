@@ -5,7 +5,7 @@
 #   scripts/signed-app.sh [PROFILE]
 #
 # The Keychain needs both halves. The build has to be told it is a signed one
-# (HERDR_RELEASE_VERSION, read at compile time), or it keeps secrets in files;
+# (MOONFRAME_SIGNED_BUILD, read at compile time), or it keeps secrets in files;
 # and macOS needs a signature that stays the same across rebuilds, or it asks
 # again about each item.
 #
@@ -26,8 +26,7 @@ passphrase=${MACOS_CERTIFICATE_PASSWORD:-}
 unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
 
 # Build first: the keychain should not sit unlocked through a compile.
-HERDR_RELEASE_VERSION=$(scripts/release/version.sh)
-export HERDR_RELEASE_VERSION
+export MOONFRAME_SIGNED_BUILD=1
 cargo build --release --locked -p moonframe-app
 
 umask 077
