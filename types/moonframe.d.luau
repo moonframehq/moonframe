@@ -5330,6 +5330,24 @@ export type KeepChatMsg = {
 	reply: Data?,
 }
 
+-- What the app's shell alone hears on the topic `app/broken`: a list of these,
+-- each time what is broken of the mods it draws changes, and `{}` once all
+-- draws again. `error` may quote what the window holds.
+export type BrokenPart = {
+	mod: string,
+	-- The mounted copy (`shown` of `window-5#shown`), and the part of it that
+	-- broke (`window-5#shown/list#a`).
+	copy: string,
+	key: string,
+	error: string,
+	phase: "load" | "update" | "view",
+	-- What the copy is drawn with, and the message its `update` failed on.
+	props: Data?,
+	msg: Data?,
+	-- How often it was loaded: a changed file that fails alike is news.
+	loads: number,
+}
+
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the

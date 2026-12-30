@@ -119,8 +119,20 @@ fn retries_are_bounded_and_each_needs_a_new_error_and_turn() {
             .id
             .0;
         assert!(finished(&chat, entry));
+        assert!(!asked(&chat));
         respond(&mut chat, Some(format!("test error {i}")));
         assert!(!finished(&chat, entry));
+        // Until its agent begins, no other repair of the window does.
+        assert!(asked(&chat));
+        let sent = chat.validation.as_ref().unwrap().after;
+        // Nor is it waited for once it can not begin.
+        unsent(&mut chat, Some(CommandId::random()));
+        assert!(asked(&chat));
+        for gone in [sent.map(|(command, _)| command), None] {
+            unsent(&mut chat, gone);
+            assert!(!asked(&chat));
+            chat.validation.as_mut().unwrap().after = sent;
+        }
         let Some(ClientMessage::Command {
             command: Command::Prompt { text, .. },
             ..
@@ -146,8 +158,10 @@ fn successful_or_repeated_checks_stop() {
         chat.validation = Some(Run {
             sent: 1,
             checks: vec![Some("same".into())],
+            after: None,
         });
         respond(&mut chat, result);
+        assert!(!asked(&chat));
         assert_eq!(chat.validation.unwrap().sent, 1);
     }
 }
