@@ -38,6 +38,8 @@ struct App {
     status: &'static str,
     current: &'static str,
     on: bool,
+    /// The provider still looks at what the last turn left.
+    checking: bool,
     /// The hidden chat's status and its answers.
     quiet: Option<(&'static str, Vec<&'static str>)>,
     /// The ids of what was sent, the latest last.
@@ -66,6 +68,7 @@ impl App {
             status: "idle",
             current: "v1",
             on: true,
+            checking: false,
             quiet: None,
             ids: Vec::new(),
         };
@@ -106,6 +109,11 @@ impl App {
             ("count", Data::Integer(2)),
             ("changed", false.into()),
         ]);
+        let checking = if self.checking {
+            vec!["a".into()]
+        } else {
+            vec![]
+        };
         self.ws.set_host(
             "chat",
             map([
@@ -116,6 +124,7 @@ impl App {
                 ("chats", Data::List(chats)),
                 ("versions", map([("window-1", window)])),
                 ("mends", self.on.into()),
+                ("checking", Data::List(checking)),
             ]),
         );
     }
@@ -281,7 +290,11 @@ fn it_waits_for_the_windows_own_agent_and_asks_once() {
     app.publish();
     app.settle();
     assert!(app.breaks().is_empty());
-    app.status = "idle";
+    // Done, though it may be asked to go on.
+    (app.status, app.checking) = ("idle", true);
+    app.publish();
+    assert!(app.settle().is_empty());
+    app.checking = false;
     app.publish();
     let sent = app.settle();
     assert_eq!(sent.len(), 1, "{sent:?}");

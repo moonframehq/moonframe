@@ -23,7 +23,7 @@
 //! rewrites little ([`MOST_CUT`]).
 
 use {
-    super::{Job, Places, Versions, change, files, tell_agent, working},
+    super::{Job, Places, Versions, change, files, tell_agent},
     crate::{Shared, lock, now_ms, send},
     files::Files,
     herdr_chat_protocol::EntryKind,
@@ -295,7 +295,7 @@ fn job(shared: &Shared, id: &str, owner: &str) -> Result<Job, String> {
         .chat(id)
         .filter(|chat| chat.owner == owner && chat.host.is_none())
         .ok_or("no such chat")?;
-    if working(chat) {
+    if state.versions.busy(chat) {
         return Err("the agent is still changing the window".to_owned());
     }
     state.versions.job(chat)
@@ -311,7 +311,9 @@ fn still<'a>(shared: &'a Shared, id: &str) -> Result<Writing<'a>, String> {
     }
     // One sent is not under way until the chat's program says so.
     let sent = |pending: &crate::Pending| pending.chat == id && STARTS.contains(&pending.action);
-    if state.chat(id).is_none_or(working) || state.pending.values().any(sent) {
+    if state.chat(id).is_none_or(|chat| state.versions.busy(chat))
+        || state.pending.values().any(sent)
+    {
         return Err("the agent is changing the window again".to_owned());
     }
     state.versions.mends.writing = Some(id.to_owned());

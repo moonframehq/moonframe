@@ -136,6 +136,28 @@ class PlanTests(unittest.TestCase):
         self.assertIn("report-issue", plan.entries["mods"])
         self.assertIn("about", plan.chosen["providers"])
         self.assertLessEqual({"agent-map", "calendars", "connections", "mcp-servers", "msgvault", "past", "runs"}, plan.chosen["features"])
+        # Recipe suggestions are names in data, so the import scanner
+        # can't see the references a generated window will make later.
+        catalogue = (repo / "app/components/app-recipes.luau").read_text()
+        groups = re.findall(r"components\s*=\s*\{([^}]*)\}", catalogue)
+        names = {name for group in groups for name in re.findall(r'"([\w-]+)"', group)}
+        self.assertIn("app-workspace", names)
+        self.assertIn("record-views", names)
+        self.assertLessEqual(names, plan.chosen["components"])
+        # The agent reads these standalone mods as source and adapts them
+        # after installation. They are not part of the app's import tree.
+        templates = sorted((plan.app / "templates").glob("*.luau"))
+        self.assertTrue(templates)
+        resources = self.root / "resources"
+        plan.stage(resources)
+        for template in [*templates, *(plan.app / "examples").glob("*/window/main.luau")]:
+            with self.subTest(template=template.relative_to(plan.app)):
+                staged = resources / "bundle/app" / template.relative_to(plan.app)
+                self.assertEqual(staged.read_bytes(), template.read_bytes())
+                refs = references(staged.read_text(), plan.entries["providers"])
+                for kind in plan.chosen:
+                    self.assertLessEqual(getattr(refs, kind), plan.chosen[kind])
+        self.assertIn("messaging", plan.chosen["features"])
         # Only the windows its agents write use the reader, and what it draws with.
         self.assertLessEqual({"feed-reader", "feed-follow", "notice"}, plan.chosen["components"])
         self.assertLessEqual({"feeds", "html"}, plan.chosen["features"])
@@ -151,6 +173,26 @@ class PlanTests(unittest.TestCase):
         # An example whose window is a mod of the app, which only its data names.
         self.assertIn("own-chats", plan.entries["mods"])
         self.assertLessEqual({"chats-window", "chats-reader", "chats-table"}, plan.chosen["components"])
+
+    def test_simple_can_include_the_optional_app_tools(self):
+        repo = Path(__file__).resolve().parent.parent
+        app = repo / "apps/simple"
+        packages = local_packages(app)
+        base = Plan(repo / "app", app, packages)
+        plugins = {Path(path).name: (app / path).resolve() for path in base.metadata["plugins"]}
+        catalogue = (repo / "app/components/app-recipes.luau").read_text()
+        self.assertLessEqual(set(re.findall(r'plugin\s*=\s*"([\w-]+)"', catalogue)), plugins.keys())
+        tools = {
+            "agent-desk", "audio-studio", "commonplace", "data-sources", "documents", "downloads",
+            "launcher", "live-instruments", "planner", "video-studio", "window-manager",
+        }
+        self.assertTrue(tools.isdisjoint(base.entries["mods"]))
+        enabled = Plan(repo / "app", app, [*packages, *(plugins[name] for name in sorted(tools))])
+        self.assertLessEqual(tools, enabled.entries["mods"].keys())
+        providers = {"audio", "data_sources", "edit", "launcher_apps", "library", "notes", "planner", "signalbench", "torrent"}
+        self.assertTrue(providers.isdisjoint(base.chosen["providers"]))
+        self.assertLessEqual(providers, enabled.chosen["providers"])
+        self.assertLessEqual({"audio", "documents", "hotkey", "notes", "planner", "torrent", "tracks"}, enabled.chosen["features"])
 
     def simple_without(self, plugin):
         repo = Path(__file__).resolve().parent.parent

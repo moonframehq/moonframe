@@ -186,15 +186,7 @@ local function versions_of(app: any, chat: Chat): any
 	return app.chat and app.chat.versions and app.chat.versions[`window-{chat.window}`]
 end
 
--- The chat shown, if it has started.
-local function current(state: State): Chat?
-	for _, chat in state.chats do
-		if chat.n == state.current then
-			return chat
-		end
-	end
-	return nil
-end
+local current: (State) -> Chat? = look.current
 
 -- What an agent is told of the app as it shows.
 local function tells(state: State, app: any): any
@@ -393,6 +385,8 @@ local function run(state: State, command: string, value: string): (State, { any 
 		return state, { { to = "provider:chat", msg = if command == "keep-app" then { keep_app = value } else { drop_app = value } } }
 	elseif command == "set-navigation" or command == "set-layout" then
 		return state, { { to = "provider:chat", msg = { interface = { [string.sub(command, 5)] = value } } } }
+	elseif command == "show-app" then
+		return state, { { to = "app-go#go", msg = { app = value } } }
 	elseif command == "open-saved" then
 		return state, open_saved(state, value)
 	elseif command == "save-ui" or command == "use-version" then
@@ -671,6 +665,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.panel, state.roomy = true, true
 		table.insert(sends, { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } })
 		return state, sends
+	elseif msg.recipe then
+		fresh(state)
+		local last = state.suggested
+		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.last + 1, text = msg.recipe, by = "App ideas" }
+		return state, close_history(state)
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then

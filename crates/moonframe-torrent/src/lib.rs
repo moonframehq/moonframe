@@ -85,6 +85,7 @@ mod creator;
 mod desktop;
 mod details;
 mod dispatch;
+mod downloads;
 mod engine_log;
 mod fixes;
 mod format;
@@ -149,6 +150,8 @@ pub fn native() -> Box<dyn Native> {
 
 #[derive(Default)]
 struct Provider {
+    /// Simple uses a separate request-only mode, never Riptide's startup or tick.
+    downloads: Option<downloads::Downloads>,
     servers: servers::Servers,
     search: indexer_search::Search,
     engine_log: engine_log::Log,
@@ -443,6 +446,10 @@ impl Provider {
 
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        if host.settings().get("private").is_some() || host.settings().get("readers").is_some() {
+            self.downloads = Some(downloads::Downloads::new(host.settings())?);
+            return Ok(());
+        }
         let settings = to_json(host.settings());
         self.writers = Mods::from_settings(host.settings(), "writers");
         let client = engine(&settings)?;
@@ -458,7 +465,14 @@ impl Native for Provider {
         Ok(())
     }
 
+    fn needs_tick(&self) -> bool {
+        self.downloads.is_none()
+    }
+
     fn tick(&mut self, host: &Handle) {
+        if self.downloads.is_some() {
+            return;
+        }
         if self.finish_login() {
             host.send("servers", Data::String("reset".into()));
             host.send("automation", Data::String("reset".into()));
@@ -473,6 +487,9 @@ impl Native for Provider {
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        if let Some(downloads) = &mut self.downloads {
+            return downloads.receive(host, from, message);
+        }
         let mut message = to_json(&message);
         if !gate::open(&message) && !self.writers.allows(from) {
             tracing::warn!("torrent: {from} is not among the provider's writers");

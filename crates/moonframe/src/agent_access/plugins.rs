@@ -7,6 +7,8 @@
 //! Loading one reads them all again. So whichever is named, the user is
 //! asked about every one that changed since and reaches outside the app.
 
+mod catalog;
+
 use {
     super::{ANSWERS, WAIT, answered, dialog::Question, may_act, unasked},
     crate::{
@@ -23,7 +25,6 @@ use {
     },
     std::{
         collections::BTreeMap,
-        fmt::Write as _,
         path::PathBuf,
         sync::{Mutex, PoisonError, mpsc},
         time::{Duration, Instant},
@@ -323,7 +324,6 @@ impl Reach {
     /// The folder of `plugin` as the app's layers name it, if the app runs it.
     fn layer_of(&self, windows: &Windows, plugin: &Managed) -> Result<Option<PathBuf>, String> {
         let (layers, _) = windows.on(Which::Front, WAIT, |app, _, _| Ok(app.layer_folders()))?;
-        let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
         let folder = real(plugin.place(&self.own));
         Ok((layers.into_iter()).find(|layer| real(layer.clone()) == folder))
     }
@@ -334,53 +334,32 @@ impl Reach {
     }
 }
 
+fn real(path: PathBuf) -> PathBuf {
+    path.canonicalize().unwrap_or(path)
+}
+
 /// The part of the app's offers about plugins, if it lets agents manage them.
 pub(super) fn offer(windows: &Windows) -> Option<String> {
     Reach::of(windows).ok()?;
     Some(format!(
-        "# {NAME}\nThe app's plugins, to turn on and off and to change: `look` with this `mod` lists them.\n{COMMANDS}"
+        "# {NAME}\nUse `look` with this `mod` to find bundled plugins, what they offer, their status and requested permissions.\n{COMMANDS}"
     ))
 }
 
 /// Every plugin, and how to change one.
 pub(super) fn look(windows: &Windows) -> Result<String, String> {
-    let plugins = Reach::of(windows)?.plugins()?;
+    let reach = Reach::of(windows)?;
+    let plugins = reach.plugins()?;
     let mut text = format!("{COMMANDS}{EDITING}");
     if plugins.is_empty() {
         text.push_str("No plugin is installed, and none comes with the app.\n");
+        return Ok(text);
     }
-    for plugin in &plugins {
-        text.push_str(&described(plugin));
-    }
+    let (layers, _) = windows.on(Which::At(reach.window), WAIT, |app, _, _| {
+        Ok(app.layer_folders())
+    })?;
+    catalog::append(&mut text, &reach, &plugins, layers);
     Ok(text)
-}
-
-fn described(plugin: &Managed) -> String {
-    let state = match (plugin.on, plugin.installed()) {
-        (_, true) if plugin.needed => "on, and the app needs it",
-        (true, _) if plugin.is_apps() => "on, a part of the app",
-        (false, _) if plugin.is_apps() => "off, a part of the app",
-        (true, _) => "on",
-        (false, true) => "off",
-        (false, false) => "off, not installed: it comes with the app",
-    };
-    let mut text = format!("- {} [{}] ({state})", plugin.title, plugin.id);
-    if !plugin.description.is_empty() {
-        let _ = write!(text, ": {}", plugin.description);
-    }
-    if let Some(folder) = &plugin.folder {
-        let linked = if plugin.link {
-            ", linked"
-        } else {
-            ""
-        };
-        let _ = write!(text, " folder: {}{linked}", folder.display());
-    }
-    if let Some(problem) = &plugin.problem {
-        let _ = write!(text, " Problem: {problem}");
-    }
-    text.push('\n');
-    text
 }
 
 /// Runs `command` on the plugin `value` names, for the agent `who`.
@@ -410,7 +389,10 @@ fn turn_on(windows: &Windows, who: &str, reach: &Reach, named: &Named) -> Result
     let Named { plugin, others, .. } = named;
     let title = &plugin.title;
     // One that can't load is not run by trying again.
-    if plugin.on && (plugin.problem.is_some() || reach.runs(windows, plugin)?) {
+    if let Some(problem) = &plugin.problem {
+        return Err(format!("{title} is unavailable: {problem}"));
+    }
+    if plugin.on && reach.runs(windows, plugin)? {
         return Ok(format!("{title} is on already."));
     }
     let shipped = reach.folders.shipped();

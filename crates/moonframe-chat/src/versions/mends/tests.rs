@@ -616,6 +616,29 @@ fn it_can_be_off_and_does_so_much_in_a_day() {
     assert_eq!(next.record(), record);
 }
 
+/// A new window is looked at as its turn ends, and its agent may be asked for
+/// more (`repair`): two would change the same files.
+#[test]
+fn no_repair_starts_while_what_a_turn_left_is_looked_at() {
+    let app = app();
+    let checking = || {
+        let state = lock(&app.shared);
+        state.versions.checking(&state.chats)
+    };
+    assert!(checking().is_empty());
+    let keep = |entry: Option<u64>| {
+        let keeping = &mut lock(&app.shared).versions.keeping;
+        keeping.clear();
+        keeping.extend(entry.map(|entry| ("a".to_owned(), entry)));
+    };
+    keep(Some(9));
+    assert_eq!(checking(), ["a"]);
+    assert!(app.tell("mend_look", &broke(&kept(), "x")).is_err());
+    assert!(still(&app.shared, "a").is_err());
+    keep(None);
+    assert_eq!(look(&app, &kept())["ok"], true);
+}
+
 /// The user's word on one window, and not on another that is the same.
 #[test]
 fn an_undone_repair_is_never_forgotten_and_is_of_its_window_alone() {

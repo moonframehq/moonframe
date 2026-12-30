@@ -107,7 +107,9 @@ local function next_one(service: any, props: Props, seen: { [string]: boolean })
 		for _, own in props.chats do
 			local chat = if (own.window or own.n) == window then chat_of(service, own.chat) else nil
 			local view = chat and chat.view
-			if chat and not chat.host and view and view.status ~= "working" and #(view.permissions or {}) == 0 then
+			-- A new window is looked at as its turn ends, which may go on then.
+			local checked = table.find(service.checking or {}, own.chat) ~= nil
+			if chat and not checked and not chat.host and view and view.status ~= "working" and #(view.permissions or {}) == 0 then
 				return { part = part, chat = own.chat }
 			end
 		end

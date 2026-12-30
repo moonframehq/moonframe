@@ -1,0 +1,5 @@
+# Keep Start and Stop in order even when the user immediately leaves.
+command = ["python3", "-I", "-S", "-B", "engine.py"]
+kind    = "process"
+publish = "latest"
+start   = "on-demand"

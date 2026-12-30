@@ -32,9 +32,12 @@
 //! with, `list` (`{ id, title }`, the newest first) for the one shown last.
 
 pub(crate) mod files;
+mod keeping;
 pub(crate) mod mends;
+pub(crate) mod repair;
 mod saved;
 
+pub(crate) use keeping::watch;
 use {
     crate::{Chat, Shared, State, lock, now_ms, place, send},
     files::Files,
@@ -79,6 +82,7 @@ const STATE: &str = "state.json";
 
 #[derive(Default)]
 pub(crate) struct Versions {
+    pub(crate) repair: bool,
     /// The user's own mods, where the windows and the saved UIs are, and
     /// where the versions are kept. Without them nothing is.
     places: Option<Places>,
@@ -446,73 +450,6 @@ pub(crate) fn shared(state: &State) -> Value {
         })
         .collect();
     Value::Object(windows)
-}
-
-/// Keeps a version of each window whose agent's turn ended since the last
-/// look. Only what changed in a chat makes it read files, and not here.
-pub(crate) fn watch(shared: &Shared, host: &Handle) {
-    let mut state = lock(shared);
-    if state.versions.places.is_none() {
-        return;
-    }
-    let State {
-        chats, versions, ..
-    } = &mut *state;
-    let mut ended = Vec::new();
-    for chat in chats.iter() {
-        let Some(last) = chat.transcript.as_ref().and_then(|t| t.entries.last()) else {
-            continue;
-        };
-        if versions.looked.get(&chat.id) == Some(&last.id.0) || working(chat) {
-            continue;
-        }
-        versions.looked.insert(chat.id.clone(), last.id.0);
-        let Ok(job) = versions.job(chat) else {
-            continue;
-        };
-        versions.keeping.insert(chat.id.clone(), last.id.0);
-        ended.push((job, chat.id.clone(), last.id.0));
-    }
-    drop(state);
-    for (job, chat, entry) in ended {
-        let keeping = Keeping {
-            shared: Arc::clone(shared),
-            host: host.clone(),
-            chat,
-            entry,
-        };
-        let spawned = thread::Builder::new()
-            .name("chat-versions".to_owned())
-            .spawn(move || {
-                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, _| Ok(()));
-                if let Err(error) = kept {
-                    tracing::debug!("chat: no version kept: {error}");
-                }
-            });
-        if let Err(error) = spawned {
-            tracing::warn!("chat: no version kept: {error}");
-        }
-    }
-}
-
-/// A turn whose files are being kept, until dropped.
-struct Keeping {
-    shared: Shared,
-    host: Handle,
-    chat: String,
-    entry: u64,
-}
-
-impl Drop for Keeping {
-    fn drop(&mut self) {
-        let mut state = lock(&self.shared);
-        let keeping = &mut state.versions.keeping;
-        if keeping.get(&self.chat) == Some(&self.entry) {
-            keeping.remove(&self.chat);
-        }
-        drop(state);
-        self.host.wake();
-    }
 }
 
 /// Keeps the window of `job` as it is, then does `then` with it and its files,

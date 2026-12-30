@@ -6,8 +6,17 @@ use {
     std::path::Path,
 };
 
+// keep-sorted start
 mod opened;
+mod prompt_to_app;
 mod senders;
+#[path = "../../moonframe-core/tests/support/simple_manifest.rs"]
+mod simple_manifest;
+// keep-sorted end
+
+pub(super) fn simple_packages(root: &Path) -> Vec<PathBuf> {
+    simple_manifest::packages(root, None).unwrap()
+}
 
 pub(crate) type Seen = Arc<Mutex<Vec<Event>>>;
 
@@ -667,6 +676,7 @@ fn the_start_context_goes_only_with_the_first_prompt_even_one_with_its_own() {
             phase: Phase::Starting,
             context: Some("You help with mail.".to_owned()),
             fresh: true,
+            validation: None,
             settings: None,
             given: Vec::new(),
             transcript: None,
@@ -955,6 +965,7 @@ fn only_a_live_chat_working_keeps_its_clock_ticking() {
             phase,
             context: None,
             fresh: false,
+            validation: None,
             settings: None,
             given: Vec::new(),
             transcript: Some(transcript),
