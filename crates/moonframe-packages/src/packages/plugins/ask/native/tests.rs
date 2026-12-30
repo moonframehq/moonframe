@@ -395,3 +395,38 @@ fn every_native_icon_exists_in_bundled_icon_catalog() {
         );
     }
 }
+
+#[test]
+fn a_voice_plugin_that_prefers_a_service_or_a_command_says_so() {
+    let voice = |prefer: &str| {
+        asks(
+            None,
+            "voice",
+            &serde_json::json!({
+                "prefer": [prefer],
+                "engines": {
+                    "deepgram": { "kind": "remote", "provider": "deepgram" },
+                    "openai": { "kind": "remote", "provider": "openai" },
+                    "parakeet": { "kind": "parakeet" },
+                    "tinyasr": { "kind": "tinyasr", "languages": ["fr"] },
+                    "whisper": { "kind": "command", "command": ["whisper-cli", "{file}"] }
+                }
+            }),
+        )
+    };
+    let built_in = voice("parakeet");
+    assert_eq!(built_in, voice("tinyasr"));
+    assert!(!built_in[0].what.contains("order"), "{built_in:?}");
+    assert!(built_in[0].what.contains("on this computer by default"));
+    assert!(built_in[1].what.starts_with("Only if you pick one:"));
+
+    let service = voice("openai");
+    assert!(service[0].what.contains("Default engine order: openai"));
+    assert!(!service[0].what.contains("on this computer"));
+    assert!(service[1].what.starts_with("Can run by default"));
+    // Another one by default is asked about again.
+    assert_ne!(service, voice("deepgram"));
+    assert!(voice("whisper")[2].what.starts_with("Can run by default:"));
+    // One it does not list is not known to be built in.
+    assert!(voice("other")[0].what.contains("order: other"));
+}

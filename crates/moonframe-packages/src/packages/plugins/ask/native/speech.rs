@@ -26,15 +26,16 @@ const SPEECH_SERVICES: &[(&str, &str, &str)] = &[
 /// Summarizes `[settings.engines]` and `[settings.voices]` into dedicated rows
 /// for online services and local commands, preserving unrecognized entries and
 /// reflecting `prefer` defaults so remote or command defaults are never hidden.
+/// Answers whether one of those can run by default.
 pub(super) fn collect(
     provider_name: &str,
     table: &Map<String, Value>,
     handled: &mut BTreeSet<String>,
     notes: &mut Vec<String>,
     extra_rows: &mut Vec<Ask>,
-) {
+) -> bool {
     let mut preferred = BTreeSet::new();
-    if matches!(provider_name, "speech" | "words") {
+    if matches!(provider_name, "speech" | "voice" | "words") {
         if let Some(list) = table.get("prefer").and_then(Value::as_array)
             && list.iter().all(Value::is_string)
         {
@@ -47,11 +48,22 @@ pub(super) fn collect(
                     token(name)
                 })
                 .collect();
-            if !ordered.is_empty() {
+            // What voice does says "on this computer by default", which is all
+            // there is to say while each it offers first is built in.
+            let said = provider_name == "voice"
+                && preferred.iter().all(|name| {
+                    let kind = table
+                        .get("engines")
+                        .and_then(|all| all.get(name)?.get("kind"));
+                    kind.and_then(Value::as_str).is_some_and(built_in)
+                });
+            if !ordered.is_empty() && !said {
                 notes.push(format!("default engine order: {}", ordered.join(", ")));
             }
         }
-        if let Some(cache) = table.get("cache") {
+        if provider_name != "voice"
+            && let Some(cache) = table.get("cache")
+        {
             handled.insert("cache".to_owned());
             if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
                 notes.push(format!("caches transcripts in {}", token(path)));
@@ -88,7 +100,7 @@ pub(super) fn collect(
             let is_preferred = (section == "engines" && preferred.contains(entry_name))
                 || (provider_name == "voice" && entry_name == "local");
             match obj.get("kind").and_then(Value::as_str) {
-                Some("apple" | "local" | "system") => {},
+                Some(kind) if built_in(kind) => {},
                 Some("remote") => {
                     remote_preferred |= is_preferred;
                     collect_remote(
@@ -138,6 +150,7 @@ pub(super) fn collect(
         }
     }
 
+    let leaves = remote_preferred || commands.values().any(|preferred| *preferred);
     let mut targets: Vec<String> = standard_services.into_iter().collect();
     targets.extend(custom_services);
     if !targets.is_empty() {
@@ -179,6 +192,13 @@ pub(super) fn collect(
             format!("{when}: runs {cmd} with your access."),
         ));
     }
+    leaves
+}
+
+/// Whether engines and voices of `kind` are in the app or its system: they
+/// take no address and no command.
+fn built_in(kind: &str) -> bool {
+    matches!(kind, "apple" | "local" | "parakeet" | "system" | "tinyasr")
 }
 
 /// Categorizes one `kind = "remote"` speech engine or voice, using only its
