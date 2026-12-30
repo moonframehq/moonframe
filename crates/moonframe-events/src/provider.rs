@@ -133,6 +133,7 @@ impl Native for Events {
                 origin: host.origin(),
                 to: from.to_owned(),
                 message: json!({ "log": { "error": self.problem } }),
+                package: None,
             });
             return;
         }
@@ -150,6 +151,7 @@ impl Native for Events {
             origin: host.origin(),
             to: from.to_owned(),
             message: answer,
+            package: None,
         });
     }
 }
@@ -229,7 +231,9 @@ fn run(
             Ok(Job::Heard(from, package, origin, message)) => {
                 if from.is_empty() {
                     let page = message["gone"].as_str().map(str::to_owned);
-                    if page.is_some() || message["closed"] == true {
+                    // One of a package is a follower's: the page is the app's own.
+                    let follower = message["package"].is_string();
+                    if !follower && (page.is_some() || message["closed"] == true) {
                         look(&log, Look::Gone(origin, page));
                     }
                 }
@@ -267,8 +271,9 @@ fn take(file: &Path) -> Vec<Live> {
 }
 
 fn tell(host: &Handle, out: Out) {
-    match from_json(&out.message) {
-        Ok(message) => host.send_to_origin(out.origin, &out.to, message),
+    let (origin, to) = (out.origin, out.to.clone());
+    match from_json(&out.addressed()) {
+        Ok(message) => host.send_to_origin(origin, &to, message),
         Err(problem) => host.fail(problem.to_string()),
     }
 }

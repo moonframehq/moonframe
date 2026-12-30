@@ -203,6 +203,7 @@ mod simple_tools;
 mod simple_update;
 mod simple_video;
 mod simple_voice;
+mod simple_welcome;
 mod simple_window_manager;
 mod simple_workspace;
 mod sketch;

@@ -27,6 +27,17 @@ use {
 const CONTROL_BURST: u32 = 16;
 const CONTROL_INTERVAL: Duration = Duration::from_secs(1);
 
+/// A failed shutdown cannot establish that the relay applied the final empty list.
+/// Keep these diagnostics independent of keys, endpoints and invitation data.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RevocationError {
+    // keep-sorted start
+    DispatcherStopped,
+    RelayUnavailable,
+    TimedOut,
+    // keep-sorted end
+}
+
 type Dials = mpsc::Sender<Incoming>;
 type Slot = watch::Sender<()>;
 
@@ -47,6 +58,7 @@ pub struct Server {
     pub(super) route: RouteId,
     register: mpsc::Sender<Registration>,
     locks: DocLocks,
+    dispatcher: tokio::task::JoinHandle<Result<(), RevocationError>>,
 }
 
 impl Server {
@@ -75,11 +87,12 @@ impl Server {
             .map_err(|_| Error::Timeout)??;
         let route = listener.route();
         let (register, registrations) = mpsc::channel(sheprd_share::MAX_GRANTS);
-        tokio::spawn(dispatch(listener, registrations));
+        let dispatcher = tokio::spawn(dispatch(listener, registrations));
         Ok(Self {
             endpoint,
             route,
             register,
+            dispatcher,
             locks: Mutex::new(BTreeMap::new()),
         })
     }
@@ -109,6 +122,19 @@ impl Server {
         let lock = Arc::new(AsyncMutex::new(()));
         locks.insert(key, Arc::downgrade(&lock));
         lock
+    }
+
+    /// Let the relay acknowledge the last revocation before the private runtime exits.
+    pub(super) async fn finish(mut self) -> Result<(), RevocationError> {
+        drop(self.register);
+        match timeout(DEADLINE, &mut self.dispatcher).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(RevocationError::DispatcherStopped),
+            Err(_) => {
+                self.dispatcher.abort();
+                Err(RevocationError::TimedOut)
+            },
+        }
     }
 
     pub(super) async fn closed(&self) {
@@ -175,7 +201,10 @@ fn accept_registration(
     true
 }
 
-async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Registration>) {
+async fn dispatch(
+    mut listener: Listener,
+    mut registrations: mpsc::Receiver<Registration>,
+) -> Result<(), RevocationError> {
     let mut active = BTreeMap::<Key, (Dials, watch::Receiver<()>)>::new();
     let mut ended = JoinSet::new();
     let mut headers = JoinSet::<Option<Incoming>>::new();
@@ -186,14 +215,20 @@ async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Regi
         let mut notify = Vec::new();
         let changed = tokio::select! {
             biased;
-            _ = listener.closed() => return,
+            _ = listener.closed() => return Err(RevocationError::RelayUnavailable),
             Some(result) = ended.join_next() => {
-                let Ok(key) = result else { return };
+                let key = result.map_err(|_| RevocationError::DispatcherStopped)?;
                 active.remove(&key).is_some()
             }
             next = registrations.recv() => {
-                let Some(reg) = next else { return };
-                accept_registration(&mut active, &mut ended, &mut notify, reg)
+                match next {
+                    Some(reg) => accept_registration(&mut active, &mut ended, &mut notify, reg),
+                    None if active.is_empty() => return Ok(()),
+                    None => {
+                        active.clear();
+                        true
+                    },
+                }
             }
             Some(result) = headers.join_next() => {
                 if let Ok(Some(dial)) = result && let Some((tx, _)) = active.get(&dial.key) {
@@ -202,7 +237,7 @@ async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Regi
                 false
             }
             pending = listener.next_stream(), if headers.len() < 4 => {
-                let Ok(pending) = pending else { return };
+                let pending = pending.map_err(|_| RevocationError::RelayUnavailable)?;
                 headers.spawn(async move { timeout(DEADLINE, pending.incoming()).await.ok()?.ok() });
                 false
             }
@@ -227,7 +262,7 @@ async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Regi
             let ready_at = control_updated + CONTROL_INTERVAL;
             tokio::select! {
                 biased;
-                _ = listener.closed() => return,
+                _ = listener.closed() => return Err(RevocationError::RelayUnavailable),
                 () = sleep_until(ready_at) => {},
             }
             control_updated = ready_at;
@@ -235,21 +270,17 @@ async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Regi
             control_tokens -= 1;
         }
         while let Some(result) = ended.try_join_next() {
-            let Ok(key) = result else {
-                return;
-            };
+            let key = result.map_err(|_| RevocationError::DispatcherStopped)?;
             active.remove(&key);
         }
         while let Ok(reg) = registrations.try_recv() {
             accept_registration(&mut active, &mut ended, &mut notify, reg);
         }
         let keys = active.keys().copied().collect();
-        if !matches!(
-            timeout(DEADLINE, listener.set_dial_keys(keys)).await,
-            Ok(Ok(()))
-        ) {
-            return;
-        }
+        timeout(DEADLINE, listener.set_dial_keys(keys))
+            .await
+            .map_err(|_| RevocationError::TimedOut)?
+            .map_err(|_| RevocationError::RelayUnavailable)?;
         for ready in notify {
             let _ = ready.send(());
         }

@@ -88,6 +88,7 @@ fn an_event_reaches_its_follower_and_the_next_waits_for_it() {
             "stream": "weather/reading", "seq": 1, "by": "weather", "at": NOW,
             "data": { "high": 21 }, "attempt": 1,
         } }),
+        package: Some(String::new()),
     }]);
     assert_eq!(told(&mut engine, NOW + 1), []);
     // Without an id a request that went well is not answered.
@@ -477,6 +478,27 @@ fn a_plugin_that_takes_the_name_of_a_removed_one_starts_anew() {
     assert_eq!(offered(&engine), from(""));
     ask_as(&mut engine, "weather", Some(BOLETTE), more, NOW);
     assert_eq!(offered(&engine), from(BOLETTE));
+}
+
+/// The one that took its name asks for no event: the app finds it there.
+#[test]
+fn an_event_waits_while_another_package_has_its_follower_s_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut engine = engine(folder.path());
+    let (ana, bo) = ("packages/ana/dash", "packages/bo/dash");
+    let follow = json!({ "follow": "weather/reading" });
+    ask_as(&mut engine, "dash", Some(ana), follow.clone(), NOW);
+    ask(&mut engine, "weather", json!({ "publish": "reading" }), NOW);
+    let (news, _) = engine.due(NOW);
+    assert_eq!(news[0].package.as_deref(), Some(ana));
+    // Said late of one before it, it does not end what is there now.
+    let gone = |package: &str| json!({ "gone": "dash", "package": package });
+    engine.heard("", None, window(1), &gone(bo), NOW);
+    assert!(engine.has_followers());
+    engine.heard("", None, window(1), &gone(ana), NOW);
+    assert_eq!(engine.due(NOW + 9999), (Vec::new(), None));
+    ask_as(&mut engine, "dash", Some(ana), follow, NOW + 9999);
+    assert_eq!(told(&mut engine, NOW + 9999), one("dash", 1, 1));
 }
 
 /// A follower is told more than the data: what is on disk has to fit with it.

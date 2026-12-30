@@ -67,15 +67,24 @@ impl Workspace {
         source.is_some_and(|source| self.roots.package_of(source).is_some())
     }
 
-    /// What the provider tells `to`, and who hears it. A run is for a plugin: a
-    /// mod that took the place of its mod, or shows it, is told nothing. One
-    /// asked for by a copy that is no longer drawn goes to the mod itself.
-    pub(super) fn told_of_job<'a>(
-        &self,
+    /// What a provider tells `to`, and who hears it: all but this one's and
+    /// the events' as it is.
+    pub(super) fn told_by_provider<'a>(
+        &mut self,
         from: &str,
         to: &'a str,
         msg: Data,
     ) -> Option<(&'a str, Data)> {
+        if from.strip_prefix(PROVIDER) == Some(publishers::EVENTS) {
+            return Some((to, self.told_of_event(to, msg)?));
+        }
+        self.told_of_job(from, to, msg)
+    }
+
+    /// What the provider tells `to`, and who hears it. A run is for a plugin: a
+    /// mod that took the place of its mod, or shows it, is told nothing. One
+    /// asked for by a copy that is no longer drawn goes to the mod itself.
+    fn told_of_job<'a>(&self, from: &str, to: &'a str, msg: Data) -> Option<(&'a str, Data)> {
         if from.strip_prefix(PROVIDER) != Some(JOBS) {
             return Some((to, msg));
         }
