@@ -107,12 +107,12 @@ pub fn adopt<E: Display>(
 }
 
 /// Changes the Keychain with `save`, never in the middle of a move by
-/// [`adopt`]. With nothing left to keep (`forgets`), `drop` then removes what
-/// the private `file` still has of it, which would bring it all back.
+/// [`adopt`]. `drop` then removes what the private `file` still has of it,
+/// which after a sign-out (`forgets`) would bring it all back.
 ///
 /// A file that holds something else than the Keychain (`kept`, `read`) is an
 /// unsigned build's own. It stays, and is noted so that no later read moves it.
-pub fn change<E>(
+pub fn change<E: Display>(
     (folder, file): (&Path, &CStr),
     forgets: bool,
     kept: impl FnOnce() -> Result<Option<SecretString>, E>,
@@ -128,13 +128,26 @@ pub fn change<E>(
         return Ok(());
     }
     let _turn = turn(folder, file);
-    if !forgets || is_done(folder, file) {
+    if is_done(folder, file) {
         return save();
     }
-    let others = match (kept()?, read()) {
+    let (kept, left) = (kept()?, read());
+    let others = match (&kept, &left) {
         (Some(kept), Ok(Some(left))) => left.expose_secret() != kept.expose_secret(),
         _ => false,
     };
+    if !forgets {
+        save()?;
+        // This app's own copy goes now: once the Keychain has changed, it
+        // would pass for an unsigned build's, and outlive a sign-out.
+        if !others
+            && matches!(left, Ok(Some(_)))
+            && let Err(error) = drop()
+        {
+            tracing::warn!("sign-ins are still in their private file as well: {error}");
+        }
+        return Ok(());
+    }
     // Noted before the Keychain is emptied, or the next read would sign in
     // with the file. When it can't be, signing out matters more than the file.
     if others && note_done(folder, file) {
@@ -320,13 +333,13 @@ mod tests {
         .unwrap()
     }
 
-    /// Signs out with these in the Keychain and the file: whether the file was
-    /// removed, and what the next read finds if it was not.
-    fn sign_out(folder: &Path, keychain: Option<&str>, file: &str) -> (bool, Option<String>) {
+    /// Whether a change with these in the Keychain and the file removes the
+    /// file.
+    fn removes(folder: &Path, forgets: bool, keychain: Option<&str>, file: &str) -> bool {
         let removed = RefCell::new(false);
         change(
             (folder, FILE),
-            true,
+            forgets,
             || Ok::<_, &str>(keychain.map(Into::into)),
             || Ok(Some(file.into())),
             || Ok(()),
@@ -336,8 +349,22 @@ mod tests {
             },
         )
         .unwrap();
+        removed.into_inner()
+    }
+
+    /// Signs out: whether the file was removed, and what the next read finds
+    /// if it was not.
+    fn sign_out(folder: &Path, keychain: Option<&str>, file: &str) -> (bool, Option<String>) {
+        let removed = removes(folder, true, keychain, file);
         let next = next_read(folder).map(|text| text.expose_secret().to_owned());
-        (removed.into_inner(), next)
+        (removed, next)
+    }
+
+    #[test]
+    fn a_change_removes_this_app_s_own_copy_while_it_can_be_told() {
+        assert!(removes(folder().path(), false, Some("mine"), "mine"));
+        assert!(removes(folder().path(), false, None, "mine"));
+        assert!(!removes(folder().path(), false, Some("mine"), "theirs"));
     }
 
     #[test]
