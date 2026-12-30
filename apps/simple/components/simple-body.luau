@@ -49,6 +49,20 @@ local NARROW = 600
 -- A new chat with this much room offers to start or improve an app.
 local DOORS = { width = 720, height = 560 }
 
+-- The room of the current chat, of what all have: beside others it gets what
+-- they leave, and those in one column share its height.
+local function seat_room(columns: { any }?, width: number, height: number): (number, number)
+	for _, column in columns or {} do
+		if column.current then
+			width -= column.strip or 0
+			height /= #column.chats
+		else
+			width -= column.width
+		end
+	end
+	return width, height
+end
+
 return component {
 	title = "Simple Body",
 	category = "Simple",
@@ -136,6 +150,7 @@ return component {
 		end
 		local layout = props.layout
 		local columns: { any }? = layout and layout.columns
+		local seat_width, seat_height = seat_room(columns, width, (app.window.height or 0) - props.taken.height)
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
 			-- A shared UI has no conversation. Keep the received sandbox and
@@ -163,7 +178,7 @@ return component {
 				chat = chat and chat.chat,
 				started = { started = n },
 				link = "link",
-				doors = if not chat and width >= DOORS.width and (app.window.height or 0) - props.taken.height >= DOORS.height then width else nil,
+				doors = if not chat and seat_width >= DOORS.width and seat_height >= DOORS.height then seat_width else nil,
 				tools = state.tools == n,
 				ideas = state.ideas,
 				launches = state.launches,
