@@ -6,6 +6,7 @@
 //! The app's `speech` and `voice` providers share one [`Store`]: a model
 //! either fetched serves both.
 
+// keep-sorted start
 mod models;
 #[cfg(feature = "tinyasr")]
 mod packs;
@@ -16,6 +17,7 @@ mod parakeet;
 pub(crate) mod tests;
 #[cfg(feature = "tinyasr")]
 mod tiny;
+// keep-sorted end
 
 pub(crate) use models::{ModelFile, Models, State};
 #[cfg(feature = "recognizers")]
