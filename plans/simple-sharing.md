@@ -2,7 +2,8 @@
 
 Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
 of step 0. Step 2 has read-only chat links and controls. The shared
-window is still planned. See `design/simple-sharing/mockups.luau` for the
+window is still planned. Step 3 has in-process document editing, with
+no remote editing yet. See `design/simple-sharing/mockups.luau` for the
 agreed design.
 
 You share a Simple chat with people, live: they read the conversation, use the
@@ -352,6 +353,28 @@ for the panel.
 Done when a browser follows a chat and its map, and stopping cuts it off at once.
 
 ### 3. Collaborate
+
+**Native editing (2026-12-29).** The owner can use
+`moonframe_sync::provider::native_with_editing` to get the provider and a
+handle for inviting editors. Each invitation names one existing mod and
+document. A guest worker receives a private Loro copy, edits it immediately
+with the same four operations as the mod, and receives the other editors'
+changes. The owner saves the merged document and publishes it to the window.
+Dropping the grant cuts off that editor, including edits still in the queue.
+Removing a document ends every grant to it.
+One guest edit writes at most 64 KiB, a document past 2 MiB takes no more guest
+edits (one that tries is disconnected and told why), and no edit nests it
+deeper than 32 tables and lists.
+
+This runs inside one process. Live Links remain read-only. A remote session
+still needs authenticated edit grants and transport, plus the guest UI.
+Never send the internal snapshot to a viewer. It includes deleted history.
+
+Run `cargo test -p moonframe-sync --features provider` for concurrent edits,
+isolation and revocation. Run `cargo test -p moonframe --features shared,markdown --lib e2e::shared_documents`
+for a guest and a real Luau window editing the same checklist.
+
+**Still to build**
 
 - **Protocol v1 takes five requests:** say (to people), ask (the agent), act (on
   the window), sync (shared data), take back. Each is checked against the grant

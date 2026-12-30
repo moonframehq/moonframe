@@ -18,6 +18,11 @@ pub(super) const ID_KEY: &str = "_id";
 /// How a published `_id` starts.
 const ID_PREFIX: &str = "cid:";
 
+/// The most tables and lists inside one another, the root included. Reading a
+/// document recurses once for each, so an edit by `_id` can't be let to add
+/// levels without end.
+const MAX_DEPTH: usize = 32;
+
 /// A table or a list in the document.
 pub(super) enum Target {
     Map(LoroMap),
@@ -89,7 +94,9 @@ fn split(path: &[Data]) -> Result<(&[Data], &Data), String> {
 /// Sets what `path` names to `value`: nil removes a key.
 pub(super) fn set(doc: &LoroDoc, path: &[Data], value: &Data) -> Result<(), String> {
     let (parent, last) = split(path)?;
-    match (target(doc, parent)?, last) {
+    let parent = target(doc, parent)?;
+    room_below(doc, &parent, value)?;
+    match (parent, last) {
         (Target::Map(map), Data::String(key)) => put(&map, key, value),
         (Target::List(list), index) => {
             let at = position(index, list.len())?;
@@ -118,7 +125,9 @@ pub(super) fn insert(
     at: Option<&Data>,
     value: &Data,
 ) -> Result<(), String> {
-    let Target::List(list) = target(doc, path)? else {
+    let parent = target(doc, path)?;
+    room_below(doc, &parent, value)?;
+    let Target::List(list) = parent else {
         return Err("insert is into a list".to_owned());
     };
     let at = match at {
@@ -163,6 +172,46 @@ pub(super) fn check(value: &Data, in_list: bool) -> Result<usize, String> {
             Ok(ops.saturating_add(check(item, true)?))
         }),
         Data::VirtualList(_) => Err("only plain values and tables are shared".to_owned()),
+    }
+}
+
+/// Refuses a value that would nest the document past [`MAX_DEPTH`] in `parent`.
+fn room_below(doc: &LoroDoc, parent: &Target, value: &Data) -> Result<(), String> {
+    let id = match parent {
+        Target::Map(map) => map.id(),
+        Target::List(list) => list.id(),
+    };
+    let above = doc
+        .get_path_to_container(&id)
+        .ok_or("that item is gone: someone removed it")?
+        .len();
+    if above + levels(value) > MAX_DEPTH {
+        return Err(format!("nested deeper than {MAX_DEPTH}"));
+    }
+    Ok(())
+}
+
+/// How many tables and lists `value` puts inside one another.
+fn levels(value: &Data) -> usize {
+    match value {
+        Data::Map(fields) => 1 + fields.values().map(levels).max().unwrap_or(0),
+        Data::List(items) => 1 + items.iter().map(levels).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// About the most `value` can add to a saved document. A change names each key
+/// once, but the document keeps it again in every table that has it.
+pub(super) fn weight(value: &Data) -> usize {
+    match value {
+        Data::String(string) => 16 + string.len(),
+        Data::Map(fields) => fields.iter().fold(128, |size, (key, value)| {
+            size.saturating_add(16 + key.len() + weight(value))
+        }),
+        Data::List(items) => items
+            .iter()
+            .fold(128, |size, item| size.saturating_add(16 + weight(item))),
+        _ => 16,
     }
 }
 
