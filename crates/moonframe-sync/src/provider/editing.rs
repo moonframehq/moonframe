@@ -7,7 +7,7 @@ use {
         Document, Limits,
         provider::{Edit, doc_id, field, path},
         syncer::{
-            editing::{Frame, Port},
+            editing::{EDIT_BYTES, Frame, Port},
             fresh_peer,
         },
     },
@@ -128,6 +128,10 @@ impl Editor {
         let edit = Edit::read(message)?;
         if edit.doc != self.name {
             return Err("the edit names a different document".to_owned());
+        }
+        // Refused before the local copy changes, so the session goes on.
+        if edit.weight() > EDIT_BYTES {
+            return Err("edit too large".to_owned());
         }
         let doc = self.document()?;
         let before = doc.version();

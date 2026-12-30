@@ -19,7 +19,7 @@ use {
 const MAX_EDITORS: usize = 16;
 const QUEUE: usize = 32;
 /// The largest change one guest edit may send.
-const EDIT_BYTES: usize = 64 << 10;
+pub(crate) const EDIT_BYTES: usize = 64 << 10;
 /// Past this size a document takes no more guest edits. Below what
 /// [`Editors::join`] sends, so guests can't leave it too large to share.
 const DOC_BYTES: usize = 2 << 20;

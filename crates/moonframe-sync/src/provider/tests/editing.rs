@@ -306,3 +306,50 @@ fn repeated_keys_cannot_outgrow_what_a_document_is_measured_at() -> TestResult {
     receive(&mut next, Change::Opened)?;
     Ok(())
 }
+
+#[test]
+fn an_edit_too_large_to_send_is_refused_and_the_session_goes_on() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell("trip", json!({"doc":"plan","set":["n"],"value":0}))?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    let paste = from_json(&json!({"doc":"plan","set":["n"],"value":"x".repeat(70_000)}))?;
+    assert!(guest.edit(&paste).is_err());
+    assert_eq!(value(&guest)?["n"], 0);
+    assert!(guest.edit(&from_json(&json!({"doc":"plan","set":["n"],"value":1}))?)?);
+    receive(&mut guest, Change::Accepted)?;
+    Ok(())
+}
+
+/// `cargo test -p moonframe-sync --features provider --release -- --ignored
+/// --nocapture guest_edit_timings`
+#[test]
+#[ignore = "a timing, not a check"]
+fn guest_edit_timings() -> TestResult {
+    for rows in [0, 800] {
+        let dir = tempfile::tempdir()?;
+        let mut owner = rig(dir.path())?;
+        // About 1 KiB a row that doesn't compress away.
+        let notes: Vec<_> = (0..rows)
+            .map(|row| json!(format!("{row:x}").repeat(300)))
+            .collect();
+        owner.tell("trip", json!({"doc":"plan","set":["notes"],"value":notes}))?;
+        let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+        receive(&mut guest, Change::Opened)?;
+        let mut times = Vec::new();
+        for n in 0..60 {
+            let edit = from_json(&json!({"doc":"plan","set":["n"],"value":n}))?;
+            let start = std::time::Instant::now();
+            assert!(guest.edit(&edit)?);
+            receive(&mut guest, Change::Accepted)?;
+            times.push(start.elapsed());
+        }
+        times.sort_unstable();
+        println!(
+            "guest edit to accepted, {rows} rows: median {:?}, max {:?}",
+            times[30], times[59]
+        );
+    }
+    Ok(())
+}
