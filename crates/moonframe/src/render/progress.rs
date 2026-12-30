@@ -76,7 +76,7 @@ impl Fill {
 
     /// Trailing-fade gradient for the sweeping indeterminate pill unless the
     /// stylesheet provided an explicit gradient of its own.
-    fn sweep_background(self, rtl: bool) -> Background {
+    fn sweep_background(self, rtl: bool, alpha: f32) -> Background {
         match self {
             Self::Solid(color) => {
                 let angle = if rtl {
@@ -86,11 +86,11 @@ impl Fill {
                 };
                 linear_gradient(
                     angle,
-                    linear_color_stop(color.opacity(0.42), 0.0),
-                    linear_color_stop(color, 1.0),
+                    linear_color_stop(color.opacity(0.42 * alpha), 0.0),
+                    linear_color_stop(color.opacity(alpha), 1.0),
                 )
             },
-            Self::Gradient { .. } => self.background(1.0),
+            Self::Gradient { .. } => self.background(alpha),
         }
     }
 }
@@ -403,26 +403,39 @@ fn paint_bar(
         return;
     }
     let radii = quad_radii(radius, height);
+    let min_pill = height.min(width);
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         if busy {
-            let (start, end, background) = match sweep {
-                Some((start, end)) => (start, end, paint.sweep_background(rtl)),
-                None => (
-                    STATIC_INDETERMINATE.0,
-                    STATIC_INDETERMINATE.1,
-                    paint.background(1.0),
-                ),
+            let (start, end, animated) = match sweep {
+                Some((start, end)) => (start, end, true),
+                None => (STATIC_INDETERMINATE.0, STATIC_INDETERMINATE.1, false),
             };
-            let (left_frac, right_frac) = if rtl {
+            let (raw_left, raw_right) = if rtl {
                 (1.0 - end, 1.0 - start)
             } else {
                 (start, end)
             };
-            let left = left_frac * width;
-            let span = (right_frac - left_frac) * width;
-            if span <= 0.0 {
+            let left_frac = raw_left.clamp(0.0, 1.0);
+            let right_frac = raw_right.clamp(0.0, 1.0);
+            let raw_span = (right_frac - left_frac) * width;
+            if raw_span <= 0.0 {
                 return;
             }
+            let (left, span, alpha) = if raw_span < min_pill {
+                let left = if right_frac >= 1.0 {
+                    width - min_pill
+                } else {
+                    (left_frac * width).min(width - min_pill)
+                };
+                (left, min_pill, (raw_span / min_pill).clamp(0.0, 1.0))
+            } else {
+                (left_frac * width, raw_span, 1.0)
+            };
+            let background = if animated {
+                paint.sweep_background(rtl, alpha)
+            } else {
+                paint.background(alpha)
+            };
             let rect = Bounds::new(
                 point(bounds.origin.x + px(left), bounds.origin.y),
                 size(px(span), bounds.size.height),
@@ -435,7 +448,6 @@ fn paint_bar(
             return;
         }
         let raw_w = (shown * width).clamp(0.0, width);
-        let min_pill = height.min(width);
         let (draw_w, alpha) = if raw_w < min_pill {
             (min_pill, (raw_w / min_pill).clamp(0.0, 1.0))
         } else {

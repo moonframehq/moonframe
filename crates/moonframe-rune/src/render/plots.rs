@@ -237,8 +237,11 @@ impl<'w> Painter<'w> {
 
     pub(super) fn progress(&self, progress: &'w Progress, place: &Place<'w>) -> El {
         let mut look = self.look(Part::Progress, &progress.look, States::default(), place);
-        // `gradient` paints the completed indicator, not the unfinished track.
+        // `gradient` paints the completed indicator, not the unfinished track;
+        // explicit element dimensions take precedence over stylesheet sizing.
         let gradient = look.base.gradient.take();
+        let style_width = look.base.width.take();
+        let style_height = look.base.height.take();
         let fill = look.base.color.as_ref().map_or_else(
             || {
                 let token = match progress.tone {
@@ -259,18 +262,18 @@ impl<'w> Painter<'w> {
             ]),
             None => element.fill(fill),
         };
-        let track = look.base.background.as_ref().map_or_else(
+        let track = look.base.background.take().map_or_else(
             || self.palette.token(Token::MutedForeground).alpha(0.2),
-            |color| self.palette.color(color),
+            |color| self.palette.color(&color),
         );
-        let height = progress.height.or(look.base.height).unwrap_or(4.0);
+        let height = progress.height.or(style_height).unwrap_or(4.0);
         let radius = look
             .base
             .radius
             .map_or(height / 2.0, |radius| radius.top_left.min(height / 2.0));
         let indeterminate = progress.busy || progress.value.is_none();
         let value = progress.value.unwrap_or(0.0).clamp(0.0, 1.0);
-        let bar = if let Some(width) = progress.width.or(look.base.width) {
+        let bar = if let Some(width) = progress.width.or(style_width) {
             let (left, span) = if indeterminate {
                 (width * 0.30, width * 0.40)
             } else {
