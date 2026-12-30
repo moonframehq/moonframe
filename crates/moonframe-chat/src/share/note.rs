@@ -154,10 +154,36 @@ mod tests {
     use {
         crate::{
             Chats,
-            tests::{host, message, replies},
+            tests::{host, message, published, replies},
         },
         moonframe_providers::Native,
     };
+    #[test]
+    fn only_desktop_providers_serving_the_shell_advertise_shared_notes() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        for (clipboard, allowed) in [(false, true), (true, false), (true, true)] {
+            let starters = if allowed {
+                "shell"
+            } else {
+                "other"
+            };
+            let (host, seen) = host(&format!(r#"{{"starters":["{starters}"]}}"#), dir.path());
+            let mut chats = if clipboard {
+                Chats::with_link_copy(|_, _| panic!("no invitation"))
+            } else {
+                Chats::default()
+            };
+            chats.starters = moonframe_providers::Mods::from_settings(host.settings(), "starters");
+            crate::lock(&chats.state).dirty = true;
+            chats.publish(&host);
+            assert_eq!(
+                published(&seen)["shared_notes"] == true,
+                clipboard && allowed
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn only_the_guarded_note_panel_can_open_or_request_a_name() -> std::io::Result<()> {
         let dir = tempfile::tempdir()?;

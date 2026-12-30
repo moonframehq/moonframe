@@ -13,7 +13,7 @@ use {
     crate::{
         Relay,
         editing::{
-            Error, Server, Tunnel, admit,
+            Error, Server, admit,
             link::{Offer, signing_key},
             note::model::{LIMIT, MAX_PEOPLE, Room, valid_name},
             wire::DEADLINE,
@@ -50,6 +50,11 @@ pub enum Event {
     Ended,
 }
 
+enum Connection {
+    Host(Server),
+    Guest(stream::Tunnel),
+}
+
 pub struct Session {
     commands: mpsc::Sender<Command>,
     _stop: oneshot::Sender<()>,
@@ -66,6 +71,19 @@ impl Session {
         if !valid_name(&name) {
             return Err(Error::Invitation);
         }
+        Self::spawn(name, notify, async move {
+            match link {
+                Some(link) => connect(&relays, &link).await.map(Connection::Guest),
+                None => Server::listen(relays).await.map(Connection::Host),
+            }
+        })
+    }
+
+    fn spawn(
+        name: String,
+        notify: impl Fn(Event) + Send + 'static,
+        open: impl Future<Output = Result<Connection, Error>> + Send + 'static,
+    ) -> Result<Self, Error> {
         let (commands, rx) = mpsc::channel(32);
         let (stop, mut stopped) = oneshot::channel();
         thread::Builder::new()
@@ -76,19 +94,34 @@ impl Session {
                     .build()
                 {
                     runtime.block_on(async {
+                        let mut connection = tokio::select! {
+                            biased;
+                            _ = &mut stopped => return,
+                            result = open => match result {
+                                Ok(connection) => connection,
+                                Err(_) => return,
+                            },
+                        };
                         let run = async {
-                            if let Some(link) = link {
-                                let mut tunnel = connect(&relays, &link).await?;
-                                guest(&mut tunnel.io, name, rx, &notify).await
-                            } else {
-                                let server = Server::listen(relays).await?;
-                                owner(&server, name, rx, &notify).await
+                            match &mut connection {
+                                Connection::Guest(tunnel) => {
+                                    guest(&mut tunnel.io, name, rx, &notify).await
+                                },
+                                Connection::Host(server) => owner(server, name, rx, &notify).await,
                             }
                         };
                         tokio::select! {
                             biased;
                             _ = &mut stopped => {},
                             _ = timeout(MAX_LIFETIME, run) => {},
+                        }
+                        // This thread owns the entire network runtime. A plain drop
+                        // strands the peer until the relay's idle timeout.
+                        match connection {
+                            Connection::Guest(tunnel) => {
+                                let _ = tunnel.close().await;
+                            },
+                            Connection::Host(server) => server.finish().await,
                         }
                     });
                 }
@@ -117,20 +150,19 @@ impl Session {
     }
 }
 
-async fn connect(relays: &[Relay], link: &SecretString) -> Result<Tunnel, Error> {
+async fn connect(relays: &[Relay], link: &SecretString) -> Result<stream::Tunnel, Error> {
     let (offer, relay) = Offer::decode_for(link.expose_secret(), relays, PREFIX)?;
     let connection = client::reach_pinned(&relay.endpoint, Some(relay.pin)).await?;
     dial(offer, &connection).await
 }
 
-async fn dial(offer: Offer, connection: &quinn::Connection) -> Result<Tunnel, Error> {
+async fn dial(offer: Offer, connection: &quinn::Connection) -> Result<stream::Tunnel, Error> {
     timeout(DEADLINE, async {
         let (send, recv) = client::dial(connection, offer.route, &offer.dial).await?;
         let (initiator, first) =
             Initiator::session(&offer.guest, &offer.host, offer.route.as_bytes())?;
-        let mut tunnel = Tunnel::new(
-            stream::connect(join(recv, send), initiator, &first, offer.host.x25519()).await?,
-        );
+        let mut tunnel =
+            stream::connect(join(recv, send), initiator, &first, offer.host.x25519()).await?;
         io::write(&mut tunnel.io, HELLO, HELLO.len()).await?;
         Ok(tunnel)
     })

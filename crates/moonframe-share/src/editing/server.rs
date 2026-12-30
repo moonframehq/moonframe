@@ -47,6 +47,7 @@ pub struct Server {
     pub(super) route: RouteId,
     register: mpsc::Sender<Registration>,
     locks: DocLocks,
+    dispatcher: tokio::task::JoinHandle<()>,
 }
 
 impl Server {
@@ -75,11 +76,12 @@ impl Server {
             .map_err(|_| Error::Timeout)??;
         let route = listener.route();
         let (register, registrations) = mpsc::channel(sheprd_share::MAX_GRANTS);
-        tokio::spawn(dispatch(listener, registrations));
+        let dispatcher = tokio::spawn(dispatch(listener, registrations));
         Ok(Self {
             endpoint,
             route,
             register,
+            dispatcher,
             locks: Mutex::new(BTreeMap::new()),
         })
     }
@@ -109,6 +111,12 @@ impl Server {
         let lock = Arc::new(AsyncMutex::new(()));
         locks.insert(key, Arc::downgrade(&lock));
         lock
+    }
+
+    /// Let the relay acknowledge the last revocation before the private runtime exits.
+    pub(super) async fn finish(self) {
+        drop(self.register);
+        let _ = timeout(DEADLINE, self.dispatcher).await;
     }
 
     pub(super) async fn closed(&self) {
@@ -192,8 +200,14 @@ async fn dispatch(mut listener: Listener, mut registrations: mpsc::Receiver<Regi
                 active.remove(&key).is_some()
             }
             next = registrations.recv() => {
-                let Some(reg) = next else { return };
-                accept_registration(&mut active, &mut ended, &mut notify, reg)
+                match next {
+                    Some(reg) => accept_registration(&mut active, &mut ended, &mut notify, reg),
+                    None if active.is_empty() => return,
+                    None => {
+                        active.clear();
+                        true
+                    },
+                }
             }
             Some(result) = headers.join_next() => {
                 if let Ok(Some(dial)) = result && let Some((tx, _)) = active.get(&dial.key) {

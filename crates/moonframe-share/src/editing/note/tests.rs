@@ -6,13 +6,13 @@ use {
             Error, Server,
             link::Offer,
             note::{
-                Command, Event, Frame, Input, PREFIX, Reply, dial, guest,
+                Command, Connection, Event, Frame, Input, PREFIX, Reply, Session, dial, guest,
                 model::{LIMIT, Room},
                 owner,
             },
         },
     },
-    secrecy::ExposeSecret,
+    secrecy::{ExposeSecret, SecretString},
     sheprd_relay::{Endpoint, client, endpoint::decode_pin},
     std::{net::SocketAddr, time::Duration},
     tokio::{sync::mpsc, time::timeout},
@@ -207,4 +207,108 @@ async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
     })
     .await
     .expect("relay session stalled");
+}
+
+// Each panel owns its Tokio runtime, just as on the desktop. Sharing the
+// relay's runtime with a panel would keep pumping QUIC after that panel exits.
+#[tokio::test]
+async fn leaving_and_ending_reach_peers_before_the_idle_timeout() {
+    let (socket, info) =
+        sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+    let addr = socket.local_addr().unwrap();
+    let pin = decode_pin(&info.pin).unwrap();
+    let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
+    let running = tokio::spawn(sheprd_relay::quic::run(socket, hub));
+    tokio::task::spawn_blocking(move || {
+        departures(|name, link, events| {
+            Session::spawn(
+                name.into(),
+                move |event| {
+                    let _ = events.send(event);
+                },
+                async move {
+                    let conn = client::connect(addr, pin).await?;
+                    let endpoint = Endpoint::parse("https://example.org").unwrap();
+                    if let Some(link) = link {
+                        let trusted = [Relay { endpoint, pin }];
+                        let (offer, _) = Offer::decode_for(link.expose_secret(), &trusted, PREFIX)?;
+                        dial(offer, &conn).await.map(Connection::Guest)
+                    } else {
+                        Server::start(endpoint, conn).await.map(Connection::Host)
+                    }
+                },
+            )
+            .unwrap()
+        });
+    })
+    .await
+    .unwrap();
+    running.abort();
+}
+
+#[test]
+#[ignore = "exchanges synthetic notes through a public Sheprd relay"]
+fn public_note_departure() {
+    departures(|name, link, events| {
+        let mut trusted = Relay::public();
+        if let Ok(endpoint) = std::env::var("MOONFRAME_TEST_RELAY") {
+            trusted.retain(|relay| relay.endpoint.to_string() == endpoint);
+            assert!(!trusted.is_empty(), "expected a built-in public relay URL");
+        }
+        if let Some(link) = &link {
+            let (_, relay) = Offer::decode_for(link.expose_secret(), &trusted, PREFIX).unwrap();
+            eprintln!("Joining through {}", relay.endpoint);
+        }
+        Session::start(trusted, name.into(), link, move |event| {
+            let _ = events.send(event);
+        })
+        .unwrap()
+    });
+}
+
+fn departures(
+    start: impl Fn(&str, Option<SecretString>, std::sync::mpsc::Sender<Event>) -> Session,
+) {
+    use std::{sync::mpsc, time::Instant};
+    let wait = Duration::from_secs(15);
+    let prompt = Duration::from_secs(4);
+    let (events, host) = mpsc::channel();
+    let owner = start("Anna", None, events);
+    assert!(matches!(host.recv_timeout(wait), Ok(Event::Frame(_))));
+    let join = |name| {
+        owner.send(Command::Invite).unwrap();
+        let Event::Invitation(link) = host.recv_timeout(wait).unwrap() else {
+            panic!("expected a one-use invitation")
+        };
+        let (events, guest) = mpsc::channel();
+        let session = start(name, Some(link), events);
+        let Event::Frame(joined) = guest.recv_timeout(wait).unwrap() else {
+            panic!("guest could not join")
+        };
+        assert_eq!(joined.people.len(), 2);
+        assert!(matches!(host.recv_timeout(wait), Ok(Event::Frame(_))));
+        (session, guest, joined)
+    };
+    let (ben, _events, _) = join("Ben");
+    ben.send(Command::Input(edit("", "Friday"))).unwrap();
+    let Event::Frame(updated) = host.recv_timeout(wait).unwrap() else {
+        panic!("note edit")
+    };
+    assert_eq!(updated.text.as_deref(), Some("Friday"));
+    assert_eq!(updated.people[1].caret, Some(6));
+    let start = Instant::now();
+    drop(ben);
+    let Event::Frame(left) = host.recv_timeout(prompt).unwrap() else {
+        panic!("departure")
+    };
+    assert_eq!(left.people.len(), 1);
+    assert_eq!(left.people[0].name, "Anna");
+    eprintln!("Guest left in {:?}", start.elapsed());
+
+    let (_cam, guest, joined) = join("Cam");
+    assert_eq!(joined.text.as_deref(), Some("Friday"));
+    let start = Instant::now();
+    drop(owner);
+    assert!(matches!(guest.recv_timeout(prompt), Ok(Event::Ended)));
+    eprintln!("Host ended the note in {:?}", start.elapsed());
 }
