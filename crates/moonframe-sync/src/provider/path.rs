@@ -4,8 +4,8 @@
 
 use {
     loro::{
-        Container, ContainerID, ContainerTrait, LoroDoc, LoroMap, LoroMovableList, LoroValue,
-        ValueOrContainer,
+        Container, ContainerID, ContainerTrait, ContainerType, LoroDoc, LoroMap, LoroMovableList,
+        LoroValue, ValueOrContainer,
     },
     moonframe_core::Data,
     std::collections::BTreeMap,
@@ -293,6 +293,231 @@ pub(super) fn value(doc: &LoroDoc) -> Data {
         root.insert(key.to_owned(), of(value));
     });
     Data::Map(root)
+}
+
+/// Exact JSON byte length of [`value`] when serialized by `serde_json`, without
+/// building an intermediate `Data` or `Value` tree.
+pub(crate) fn json_size(doc: &LoroDoc) -> usize {
+    map_json_size(&doc.get_map(ROOT), false)
+}
+
+/// Whether `raw` is the exact `_id` of a live, non-root table visible in [`value`].
+pub(super) fn has_table(doc: &LoroDoc, raw: &str) -> bool {
+    let Ok(id) = ContainerID::try_from(raw) else {
+        return false;
+    };
+    if id.is_root() || id.container_type() != ContainerType::Map || id.to_string() != raw {
+        return false;
+    }
+    let Some(Container::Map(map)) = doc.get_container(id.clone()) else {
+        return false;
+    };
+    if map.is_deleted() {
+        return false;
+    }
+    let Some(chain) = doc.get_path_to_container(&id) else {
+        return false;
+    };
+    let root = doc.get_map(ROOT).id();
+    chain.len() >= 2
+        && chain.first().is_some_and(|(first, _)| *first == root)
+        && chain.iter().all(|(cid, _)| {
+            matches!(
+                cid.container_type(),
+                ContainerType::Map | ContainerType::MovableList | ContainerType::List
+            )
+        })
+}
+
+/// The live map and key that a `Set` at `path` replaces, if any.
+pub(super) fn replaced_target(doc: &LoroDoc, path: &[Data]) -> Option<(ContainerID, String)> {
+    let (parent, Data::String(key)) = split(path).ok()? else {
+        return None;
+    };
+    let Target::Map(map) = target(doc, parent).ok()? else {
+        return None;
+    };
+    Some((map.id(), key.clone()))
+}
+
+/// Exact JSON bytes occupied by `(id, key)` in `doc` if that map is still live
+/// and reachable, excluding any separating comma (matching `json_growth`).
+pub(crate) fn replaced_json_size(doc: &LoroDoc, (id, key): &(ContainerID, String)) -> usize {
+    let Some(Container::Map(map)) = doc.get_container(id.clone()) else {
+        return 0;
+    };
+    if map.is_deleted() || doc.get_path_to_container(id).is_none() {
+        return 0;
+    }
+    let Some(existing) = map.get(key) else {
+        return 0;
+    };
+    json_str_len(key)
+        .saturating_add(1)
+        .saturating_add(of_json_size(existing))
+}
+
+// Maximum length of `cid:<i32>@<u64>:Map`, used to bound `_id` fields on maps
+// before they have been assigned a Loro container id.
+const MAX_ID_LEN: usize = "cid:-2147483648@18446744073709551615:Map".len();
+
+/// Upper bound on the JSON byte length of `value` once inserted into a document
+/// (including `_id` fields on every map and `serde_json` string escaping).
+pub(super) fn data_json_size(value: &Data) -> usize {
+    match value {
+        Data::Nil => 4,
+        Data::Bool(true) => 4,
+        Data::Bool(false) => 5,
+        Data::Integer(n) => i64_len(*n),
+        Data::Number(n) => f64_json_len(*n),
+        Data::String(s) => json_str_len(s),
+        Data::List(items) => {
+            let mut len = 2usize.saturating_add(items.len().saturating_sub(1));
+            for item in items {
+                len = len.saturating_add(data_json_size(item));
+            }
+            len
+        },
+        Data::Map(fields) => {
+            let mut count = 1usize; // `_id`
+            // `"_id":"<MAX_ID>"`
+            let mut len = 2usize.saturating_add(8 + MAX_ID_LEN);
+            for (key, child) in fields {
+                if matches!(child, Data::Nil) {
+                    continue;
+                }
+                count += 1;
+                len = len
+                    .saturating_add(json_str_len(key))
+                    .saturating_add(1)
+                    .saturating_add(data_json_size(child));
+            }
+            len.saturating_add(count.saturating_sub(1))
+        },
+        Data::VirtualList(_) => 2,
+    }
+}
+
+pub(super) fn json_str_len(s: &str) -> usize {
+    let mut len = 2usize;
+    for b in s.bytes() {
+        len = len.saturating_add(match b {
+            b'"' | b'\\' | b'\x08' | b'\x0c' | b'\n' | b'\r' | b'\t' => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        });
+    }
+    len
+}
+
+fn i64_len(n: i64) -> usize {
+    let mut v = n.unsigned_abs();
+    let mut digits = 1usize + usize::from(n < 0);
+    while v >= 10 {
+        v /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::fmt::Write for ByteCounter {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0 = self.0.saturating_add(s.len());
+        Ok(())
+    }
+}
+
+fn f64_json_len(n: f64) -> usize {
+    let Some(number) = serde_json::Number::from_f64(n) else {
+        return 4;
+    };
+    let mut counter = ByteCounter(0);
+    if serde_json::to_writer(&mut counter, &number).is_ok() {
+        counter.0
+    } else {
+        24
+    }
+}
+
+fn map_json_size(map: &LoroMap, with_id: bool) -> usize {
+    let mut len = 2usize;
+    let mut count = 0usize;
+    map.for_each(|key, value| {
+        count += 1;
+        len = len
+            .saturating_add(json_str_len(key))
+            .saturating_add(1)
+            .saturating_add(of_json_size(value));
+    });
+    if with_id {
+        use std::fmt::Write as _;
+        let mut id_len = ByteCounter(0);
+        let _ = write!(id_len, "{}", map.id());
+        count += 1;
+        // `"_id":"<id>"` (container ids contain only ASCII digits, letters, `:`, `@`, `-`)
+        len = len.saturating_add(8 + id_len.0);
+    }
+    len.saturating_add(count.saturating_sub(1))
+}
+
+fn of_json_size(value: ValueOrContainer) -> usize {
+    match value {
+        ValueOrContainer::Value(value) => plain_json_size(&value),
+        ValueOrContainer::Container(Container::Map(map)) => map_json_size(&map, true),
+        ValueOrContainer::Container(Container::MovableList(list)) => {
+            let mut len = 2usize.saturating_add(list.len().saturating_sub(1));
+            list.for_each(|item| len = len.saturating_add(of_json_size(item)));
+            len
+        },
+        ValueOrContainer::Container(Container::List(list)) => {
+            let mut len = 2usize.saturating_add(list.len().saturating_sub(1));
+            list.for_each(|item| len = len.saturating_add(of_json_size(item)));
+            len
+        },
+        ValueOrContainer::Container(Container::Text(text)) => json_str_len(&text.to_string()),
+        ValueOrContainer::Container(_) => 4,
+    }
+}
+
+fn plain_json_size(value: &LoroValue) -> usize {
+    match value {
+        LoroValue::Bool(true) => 4,
+        LoroValue::Bool(false) => 5,
+        LoroValue::I64(n) => i64_len(*n),
+        LoroValue::Double(n) => f64_json_len(*n),
+        LoroValue::String(s) => json_str_len(s),
+        LoroValue::List(items) => {
+            let mut len = 2usize.saturating_add(items.len().saturating_sub(1));
+            for item in items.iter() {
+                len = len.saturating_add(plain_json_size(item));
+            }
+            len
+        },
+        LoroValue::Map(fields) => {
+            let mut len = 2usize.saturating_add(fields.len().saturating_sub(1));
+            for (key, child) in fields.iter() {
+                len = len
+                    .saturating_add(json_str_len(key))
+                    .saturating_add(1)
+                    .saturating_add(plain_json_size(child));
+            }
+            len
+        },
+        LoroValue::Null | LoroValue::Binary(_) | LoroValue::Container(_) => 4,
+    }
 }
 
 fn of(value: ValueOrContainer) -> Data {

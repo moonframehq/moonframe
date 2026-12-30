@@ -265,7 +265,7 @@ end
 return component {
 	title = "Simple Environment",
 	category = "Simple",
-	icon = "variable",
+	icon = "terminal",
 	description = "Settings' Environment page: the variables and secrets Simple's terminals and agents start with, to filter, add, import, edit and delete.",
 	when = "Simple's Settings only: the `env` provider takes changes from its `env` mods.",
 	props = {

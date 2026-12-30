@@ -1,4 +1,4 @@
--- Settings, General: the skill that teaches agents outside Simple to build
+-- Settings, Plugins: the skill that teaches agents outside Simple to build
 -- plugins for it. A row says whether they have it, and a dialog names each
 -- folder, to install it there or take it away. The `agent_skill` provider
 -- does both, and never over a copy the user changed.
@@ -64,7 +64,7 @@ return component {
 	category = "Simple",
 	icon = "sparkles",
 	description = "A setting: whether agents outside Simple have its plugin-building skill, and the dialog that installs or removes it.",
-	when = "Simple's Settings, General, only: the `agent_skill` provider hears no other page.",
+	when = "Simple's Settings, Plugins, only: the `agent_skill` provider hears no other page.",
 	props = {
 		["skill"] = "`app.agent_skill`",
 	},

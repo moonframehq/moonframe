@@ -10,6 +10,7 @@ local header_plugins = use "header-plugins"
 local history_button = use "history-button"
 local icon_button = use "icon-button"
 local layout_button = use "layout-button"
+local shared_note = use "shared-note"
 local simple_ideas = use "simple-ideas"
 local tabs = use "tabs"
 local ui_bookmark = use "ui-bookmark"
@@ -17,9 +18,9 @@ local update_button = use "update-button"
 local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
-local PINNED = { memories = true }
+local PINNED = { ["agent-inbox"] = true, memories = true }
 -- What the buttons take of the bar beside the open chats, or the title.
-local BUTTONS = 460
+local BUTTONS = 540
 
 type Props = {
 	app: any,
@@ -215,6 +216,7 @@ return component {
 			props.places and window_places(props.places),
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
+			service and shared_note { id = "live" },
 			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.

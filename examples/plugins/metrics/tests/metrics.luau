@@ -43,6 +43,7 @@ return {
 		test.equal(app.sent "metrics", { { look = true, range = "7d" } })
 		-- Back to chats works without any other activity plugin installed.
 		app.send("shell", { activity = false }, "shell")
+		test.equal(app.state("shell").app, nil)
 		test.equal(app.sent "metrics", { { look = false } })
 		app.send("shell", { activity = "metrics" }, "shell")
 		test.equal(app.sent "metrics", { { look = true, range = "7d" } })
