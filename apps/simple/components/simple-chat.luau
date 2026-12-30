@@ -657,14 +657,16 @@ end
 -- the user may pick another in the line under the box. Its own
 -- window it changes without asking, in any mode (`builds` in
 -- providers/chat).
-local function modes_of(app: any): { [string]: string }
+-- `careful` is for a chat that reads what strangers wrote: an agent with no mode
+-- that asks starts in one that can't act, not in the one last picked.
+local function modes_of(app: any, careful: boolean): { [string]: string }
 	-- Claude's is known before the agents are listed, or it ever ran.
 	local modes: { [string]: string } = { claude = "default" }
 	local service = app.chat or {}
 	for _, source in { service, table.unpack(service.hosts or {}) } :: { any } do
 		for agent, offered in source.controls or {} do
 			for _, choice in (offered.mode and offered.mode.choices) or {} do
-				if choice.id == "default" then
+				if choice.id == "default" or (careful and modes[agent] == nil and (choice.id == "read-only" or choice.id == "plan")) then
 					modes[agent] = choice.id
 				end
 			end
@@ -731,7 +733,7 @@ return component {
 		["warm"] = "false: no agent starts before the first prompt (an app's panel)",
 		["inside"] = "the title of the app whose panel shows the chat (components/app-chat): the agent is told so",
 		["folder"] = "the worktree a new chat is to work in, { path, sure }: it writes no window (components/tree-chat)",
-		["aside"] = "what the agent of a new chat is told with its first prompt, out of the user's sight",
+		["aside"] = "what the agent of a new chat is told with its first prompt, out of the user's sight. That agent starts in a mode that asks before it acts, or can't",
 		["beside"] = "it shows with the current chat, which keeps the keyboard and what other chats ask",
 		["suggested"] = "a package's words for the message box, as `agent-chat` takes them",
 	},
@@ -809,7 +811,7 @@ return component {
 			start = props.seed and { seed = props.seed.id, linked = props.seed.linked },
 			chip = if tree then tree.chip else props.seed and not props.seed.linked and { icon = "bookmark", label = props.seed.name, msg = { seed = false } } or nil,
 			agent = service and service.default,
-			modes = modes_of(app),
+			modes = modes_of(app, props.aside ~= nil),
 			started = props.started,
 			sending = props.sending,
 			link = props.link,

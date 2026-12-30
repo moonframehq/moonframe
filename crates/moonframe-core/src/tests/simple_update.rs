@@ -124,13 +124,19 @@ fn updated(ws: &mut Workspace) {
     ws.set_host("update", update);
 }
 
-fn chat_service(ws: &mut Workspace) {
+fn chat_service(ws: &mut Workspace, agent: &str, modes: &[&str]) {
+    let choices = modes.iter().map(|id| Data::map([("id", (*id).into())]));
+    let mode = Data::map([("choices", Data::List(choices.collect()))]);
     ws.set_host(
         "chat",
         Data::map([
             ("available", true.into()),
-            ("default", "claude".into()),
-            ("agents", Data::List(vec!["claude".into()])),
+            ("default", agent.into()),
+            ("agents", Data::List(vec![agent.into()])),
+            (
+                "controls",
+                Data::map([(agent, Data::map([("mode", mode)]))]),
+            ),
             ("chats", Data::List(vec![])),
         ]),
     );
@@ -147,7 +153,7 @@ fn saw(ws: &mut Workspace) -> bool {
 fn what_s_new_asks_a_new_chat_with_a_note_for_its_agent() {
     let (_dir, mut ws) = simple(&[]);
     sized(&mut ws, 1100, 700);
-    chat_service(&mut ws);
+    chat_service(&mut ws, "claude", &["bypassPermissions", "default"]);
     updated(&mut ws);
     ws.take_requests();
     ws.take_outbox();
@@ -164,6 +170,7 @@ fn what_s_new_asks_a_new_chat_with_a_note_for_its_agent() {
         .map(|(_, _, msg)| msg)
         .find(|msg| msg.get("start").is_some())
         .expect("a chat starts");
+    assert_eq!(start.get("mode"), Some(&"default".into()));
     let Some(Data::String(context)) = start.get("context") else {
         panic!("{start:?}");
     };
@@ -191,7 +198,7 @@ fn what_s_new_asks_a_new_chat_with_a_note_for_its_agent() {
 fn what_s_new_can_be_put_away_without_a_chat() {
     let (_dir, mut ws) = simple(&[]);
     sized(&mut ws, 1100, 700);
-    chat_service(&mut ws);
+    chat_service(&mut ws, "claude", &["bypassPermissions", "default"]);
     updated(&mut ws);
     ws.take_requests();
     ws.take_outbox();
@@ -202,4 +209,22 @@ fn what_s_new_can_be_put_away_without_a_chat() {
             .iter()
             .any(|(_, _, msg)| msg.get("start").is_some())
     );
+}
+
+/// It reads what anyone whose change was merged wrote, so an agent with no
+/// mode that asks gets one that can't act, not the one last picked.
+#[test]
+fn what_s_new_never_starts_an_agent_that_acts_unasked() {
+    let (_dir, mut ws) = simple(&[]);
+    sized(&mut ws, 1100, 700);
+    chat_service(&mut ws, "codex", &["full-access", "read-only"]);
+    updated(&mut ws);
+    ws.take_outbox();
+    ws.send(SHELL, BUTTON, "ask".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let outbox = ws.take_outbox();
+    let mut starts = outbox.iter().map(|(_, _, msg)| msg);
+    let start = starts.find(|msg| msg.get("start").is_some());
+    let mode = start.expect("a chat starts").get("mode");
+    assert_eq!(mode, Some(&"read-only".into()));
 }
