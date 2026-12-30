@@ -405,7 +405,36 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
             }
         }),
     );
+    assert!(
+        !voice_local_cmd[0]
+            .what
+            .contains("on this computer by default")
+    );
     assert!(voice_local_cmd[1].what.starts_with("Can run by default:"));
+}
+
+#[test]
+fn voice_discloses_preferred_services_and_programs_even_under_local_model_names() {
+    let got = asks(
+        None,
+        "voice",
+        &serde_json::json!({
+            "prefer": ["parakeet", "tinyasr"],
+            "engines": {
+                "parakeet": { "kind": "remote", "provider": "openai" },
+                "tinyasr": { "kind": "command", "command": ["transcribe", "{file}"] }
+            }
+        }),
+    );
+    assert!(!got[0].what.contains("on this computer by default"));
+    assert!(
+        got.iter()
+            .any(|row| row.icon == "globe" && row.what.starts_with("Can run by default"))
+    );
+    assert!(
+        got.iter()
+            .any(|row| row.icon == "terminal" && row.what.starts_with("Can run by default"))
+    );
 }
 
 #[test]

@@ -26,16 +26,18 @@ const SPEECH_SERVICES: &[(&str, &str, &str)] = &[
 /// Summarizes `[settings.engines]` and `[settings.voices]` into dedicated rows
 /// for online services and local commands, preserving unrecognized entries and
 /// reflecting `prefer` defaults so remote or command defaults are never hidden.
+/// Returns whether a service or program can run by default.
 pub(super) fn collect(
     provider_name: &str,
     table: &Map<String, Value>,
     handled: &mut BTreeSet<String>,
     notes: &mut Vec<String>,
     extra_rows: &mut Vec<Ask>,
-) {
-    // Match Engines::read, which keeps string entries even in a mixed list.
+) -> bool {
     let mut preferred = BTreeSet::new();
     if let Some(list) = table.get("prefer").and_then(Value::as_array) {
+        // Match Engines::read even for mixed arrays. Report malformed
+        // settings separately without overlooking a valid remote default.
         preferred.extend(list.iter().filter_map(Value::as_str));
         if list.iter().all(Value::is_string) {
             handled.insert("prefer".to_owned());
@@ -168,6 +170,7 @@ pub(super) fn collect(
         ));
     }
 
+    let external_default = remote_preferred || commands.values().any(|&preferred| preferred);
     for (cmd, is_preferred) in commands {
         let when = if is_preferred {
             "Can run by default"
@@ -179,6 +182,7 @@ pub(super) fn collect(
             format!("{when}: runs {cmd} with your access."),
         ));
     }
+    external_default
 }
 
 /// Categorizes one `kind = "remote"` speech engine or voice, using only its
