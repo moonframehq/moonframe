@@ -29,8 +29,8 @@ fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
     assert_eq!(mic.icon, "mic");
     assert_eq!(
         mic.what,
-        "Listens to your microphone and reads answers aloud, on this computer by default. \
-         Voice started by shell; managed by shell and voice-settings."
+        "Listens to your microphone and reads answers aloud. \
+         Default engine order: parakeet; voice started by shell; managed by shell and voice-settings."
     );
 
     let online = got
@@ -362,6 +362,18 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
 
     assert!(command_default[1].what.starts_with("Only if you pick it:"));
     assert!(command_default[2].what.starts_with("Can run by default:"));
+
+    let voice_remote = asks(
+        None,
+        "voice",
+        &serde_json::json!({
+            "prefer": ["cloud"],
+            "engines": {
+                "cloud": { "kind": "remote", "provider": "openai", "key_env": "OPENAI_API_KEY" }
+            }
+        }),
+    );
+    assert!(voice_remote[1].what.starts_with("Can run by default:"));
 
     // On `voice`, `voices.local` is chosen by default when the user has not
     // picked a voice yet, so a remote or command entry named `local` must not

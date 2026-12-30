@@ -291,7 +291,7 @@ const KNOWN: &[Native] = &[
         name: "voice",
         title: "Use your microphone",
         icon: "mic",
-        what: "Listens to your microphone and reads answers aloud, on this computer by default.",
+        what: "Listens to your microphone and reads answers aloud.",
     },
     Native {
         name: "words",
@@ -324,6 +324,7 @@ const ACTION_ROLES: &[(&str, &str)] = &[
     ("recorders", "recorded by"),
     ("managers", "managed by"),
     ("keepers", "kept by"),
+    ("launchers", "apps launched by"),
     ("openers", "opened by"),
     ("owners", "owned by"),
     ("askers", "asked by"),
