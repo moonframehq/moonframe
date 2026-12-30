@@ -24,7 +24,7 @@
 
 use {
     super::{Job, Places, Versions, change, files, tell_agent},
-    crate::{Shared, lock, now_ms, send},
+    crate::{Shared, lock, now_ms, send_to},
     files::Files,
     herdr_chat_protocol::EntryKind,
     moonframe_core::{
@@ -253,6 +253,7 @@ pub(super) fn handle(
         })
     };
     let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+    let origin = host.origin();
     let (shared, host, from) = (Arc::clone(shared), host.clone(), from.to_owned());
     thread::Builder::new()
         .name("chat-mends".to_owned())
@@ -269,7 +270,7 @@ pub(super) fn handle(
             answer["action"] = json!(action);
             answer["reply"] = reply;
             host.wake();
-            send(&host, &from, &answer);
+            send_to(&host, origin, &from, &answer);
         })
         .map_err(|error| error.to_string())?;
     Ok(None)

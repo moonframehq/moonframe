@@ -575,6 +575,7 @@ where it went; it can't run scripts in the page.
 ui.browser {
 	id = "docs",                      -- one page per mod and id
 	url = state.url,                  -- http, https or file
+	resume_url = state.last,          -- optional http(s) address for a recreated web view only
 	navigate = { navigated = true },  -- arrives as { navigated = true, url, title, loading, back, forward }
 	loading = "loading",              -- arrives as { msg = "loading", loading = true|false, url = ... }
 	zoom = 1.25,                      -- 0.25 to 5
@@ -1718,8 +1719,8 @@ return state, { { to = "app:window", msg = { open = "settings", send = { page = 
   each: never typing, a shortcut or an agent's click; the shell
   hears `app/start-chat` with `{ text, by }`.
 - `app:page`, `msg` `{ browser, act, reply? }`: an agent's side of the mod's own
-  `ui.browser` with a `profile`: `read`, `click`, `fill`, `press`, `scroll`,
-  `picture` and `pause`, with the permission `pages.control` (`PageMsg`, macOS).
+  `ui.browser` with a `profile`: `go`, `back`, `read`, `click`, `fill`, `press`,
+  `scroll`, `picture` and `pause`, drawn with `use "shared-page"`, with the permission `pages.control` (`PageMsg`, macOS).
 - `app:keep-chat`, `msg` `{ chat, on, reply? }`: the chat is not deleted for its
   age while `on`. As `app:suggest`, with the permission `chats.keep`; the shell
   hears `app/keep-chat` with `{ chat, on, by }`, and `app/keepers` with the
@@ -2876,7 +2877,8 @@ return state, { { to = "app:brief", msg = { text = "Use `recall` first." } } }
 
 An app's own `main.luau` may give tools too: agents use those without asking,
 and each call also says `by`, the chat's window (`window-3`), or "" for no
-chat, as the app knows it. A plugin is not told which chat calls.
+chat, as the app knows it. So does a call to a plugin with `pages.control`, which
+has a page beside each chat. No other plugin is told which chat calls.
 
 See "Tools for agents" in docs/plugins.md.
 
@@ -3728,19 +3730,27 @@ fixture in the provider settings and lists Mockup alongside installed agents. Se
 
 `app.speech` (speech, native, the `speech` feature, crates/moonframe-speech):
 dictation. Only `[settings] recorders` may listen, and a take obeys only the
-mod that started it: `{ start = true, id?, engine? }` (answered `{ reply,
+mod that started it: `{ start = true, id?, engine?, language? }` (answered `{ reply,
 action = "start", ok, engine | error }`), `{ stop = true }` (answered `{
 reply, action = "transcript", ok, text | error, engine }`), `{ release = true
 }` (the button coming up: a stop for a take held 350 ms, nothing for a tap),
-`{ cancel = true }` (answered as a transcript with `cancelled = true`). Any other message
+`{ cancel = true }` (answered as a transcript with `cancelled = true`). Only
+`[settings] managers` may send `{ download = { listen = engine, language? } }`,
+which fetches the model of an engine that runs here, and `{ remove = { … } }`,
+which deletes it; `use "speech-models"` draws both. Any other message
 checks the engines again. It publishes `{ available, reason?, engine?,
-engines, state ("idle" "recording" "transcribing"), owner?, level, seconds
-}`, each engine `{ name, title, kind ("apple" "command" "host" "remote" "sherpa"),
-remote, ready, reason? }`; what was said goes only to the mod that asked. Engines are
+engines, state ("idle" "recording" "transcribing"), owner?, level, seconds,
+problem? (why the last `download` or `remove` failed) }`, each engine `{ name, title, kind ("apple" "command" "host" "parakeet" "remote" "sherpa" "tinyasr"),
+remote, ready, reason?, model? = { state, percent, size, error? }, language?,
+languages? = { { id, name, pack, ready, size } } }`; what was said goes only to the mod that asked. Engines are
 `[settings.engines.<name>]`: `kind = "apple"` (macOS, on device, the bundled
 app only), `"command"` (`command = { ..., "{file}" }`, run without a shell,
 its output is the text), `"sherpa"` (`model`, the folder of a sherpa-onnx
-model; `command` when it is not `sherpa-onnx-offline`), `"remote"` (`provider`: openai, groq, deepgram,
+model; `command` when it is not `sherpa-onnx-offline`), `"parakeet"` (the
+`parakeet` feature: 25 European languages, 740 MB) and `"tinyasr"` (the
+`tinyasr` feature: over 70 languages in packs of about 35 MB, one heard at a
+time; `languages` to offer and the `language` to start with), which run here
+once downloaded, `"remote"` (`provider`: openai, groq, deepgram,
 elevenlabs, mistral or google, with its own address and default `model`; or
 without it `url` and `model`, a server with OpenAI's `audio/transcriptions`
 request, https or http on this machine; `key_env`, `language`, `prompt`). `prefer`
