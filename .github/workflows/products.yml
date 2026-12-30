@@ -39,6 +39,12 @@ on:
         required: false
         type: string
         default: ''
+      # The macOS app is signed afterwards, so it may keep sign-ins in the
+      # Keychain (moonframe-providers' `signed`). Never true for a pull request.
+      signed:
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       app:
@@ -103,6 +109,8 @@ jobs:
     env:
       APP: ${{ matrix.app }}
       TASK: ${{ matrix.task }}
+      # Read as the crates compile.
+      MOONFRAME_SIGNED_BUILD: ${{ inputs.signed && '1' || '' }}
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
       AWS_LC_SYS_PREBUILT_NASM: '1'
