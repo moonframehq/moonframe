@@ -174,11 +174,14 @@ impl Store<'_> {
         if a["reopen"] == true {
             let gone = self.left_behind(a["app"].as_i64())?;
             let last = "state='failed',at=NULL,error='The app quit before it ended.'";
-            for (which, end) in [("<", "state='waiting',at=?2"), (">=", last)] {
+            for (which, end) in [
+                ("attempt<?3 AND NOT last", "state='waiting',at=?2"),
+                ("(attempt>=?3 OR last)", last),
+            ] {
                 self.db.execute(
                     &format!(
                         "UPDATE plugin_runs SET {end},updated=?2 WHERE state='running'
-                         AND attempt{which}?3
+                         AND {which}
                          AND job IN (SELECT seq FROM plugin_jobs WHERE scope=?1)
                          AND (app IS NULL OR app IN (SELECT value FROM json_each(?4)))"
                     ),
@@ -280,7 +283,10 @@ impl Store<'_> {
                     self.make_room(&by, old.as_ref().map(|old| old.seq))?;
                 }
                 let (seq, paused) = match old {
-                    Some(old) => (old.seq, old.paused),
+                    Some(old) => {
+                        self.start_over(old.seq)?;
+                        (old.seq, old.paused)
+                    },
                     None => (self.insert_plugin_job(&by, name)?, false),
                 };
                 let state = PluginJobState::Active;
@@ -307,6 +313,21 @@ impl Store<'_> {
             "paused": job.paused,
             "next": job.next,
         }))
+    }
+
+    /// Has the runs of the times the job `seq` had come no more: one that
+    /// waits for another attempt is over, and one that goes on gets no other.
+    fn start_over(&self, seq: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE plugin_runs SET state='failed',at=NULL,updated=?2
+             WHERE job=?1 AND state='waiting'",
+            params![seq, self.now],
+        )?;
+        self.db.execute(
+            "UPDATE plugin_runs SET last=1 WHERE job=?1 AND state='running'",
+            [seq],
+        )?;
+        Ok(())
     }
 
     fn insert_plugin_job(&self, by: &Owner<'_>, name: &str) -> Result<i64> {
@@ -539,6 +560,12 @@ impl Store<'_> {
             .ok()
             .and_then(|attempt| RETRY_AFTER.get(attempt))
             .map(|after| self.now + after);
+        let last: bool =
+            self.db
+                .query_row("SELECT last FROM plugin_runs WHERE seq=?", [seq], |r| {
+                    r.get(0)
+                })?;
+        let again = again.filter(|_| !last);
         let state = match again {
             Some(_) => PluginRunState::Waiting,
             None => PluginRunState::Failed,

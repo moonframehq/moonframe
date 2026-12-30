@@ -12,12 +12,28 @@ use {
 };
 
 #[derive(Clone, Default)]
-struct Store(
+pub(in super::super) struct Store(
     Arc<Mutex<Vec<Published>>>,
     Arc<Mutex<String>>,
     /// Whose the newest event is at the next look, if not the package's above.
     Arc<Mutex<Option<String>>>,
+    /// Whether reading an event fails.
+    Arc<Mutex<bool>>,
 );
+
+impl Store {
+    pub(in super::super) fn publish(&self, seq: i64) {
+        held(&self.0).push(event("weather/reading", seq));
+    }
+
+    pub(in super::super) fn comes_from(&self, package: &str) {
+        *held(&self.1) = package.into();
+    }
+
+    pub(in super::super) fn fails(&self, on: bool) {
+        *held(&self.3) = on;
+    }
+}
 
 impl Source for Store {
     fn streams(&self) -> Result<BTreeMap<String, String>, String> {
@@ -30,6 +46,9 @@ impl Source for Store {
     }
 
     fn latest(&self, stream: &str) -> Result<Option<(Published, String)>, String> {
+        if *held(&self.3) {
+            return Err("the disk is busy".into());
+        }
         let other = held(&self.2).take();
         let package = other.unwrap_or_else(|| held(&self.1).clone());
         let all = held(&self.0);
@@ -40,16 +59,15 @@ impl Source for Store {
     fn listen_elsewhere(&self) {}
 }
 
-/// The stream `weather/reading` with an event, told to the service in `home`,
-/// and what says which package it comes from.
-pub(in super::super) fn weather(home: &Home) -> (Streams, Arc<Mutex<String>>) {
+/// The stream `weather/reading` with an event, told to the service in `home`.
+pub(in super::super) fn weather(home: &Home) -> (Streams, Store) {
     let store = Store::default();
-    held(&store.0).push(event("weather/reading", 1));
-    let package = Arc::clone(&store.1);
+    store.publish(1);
+    let kept = store.clone();
     let home = home.clone();
     let tell = Box::new(move |op: &str, args| home.tell_streams(op, &args));
     let news = mpsc::channel().1;
-    (Streams::with(Box::new(store), tell, news), package)
+    (Streams::with(Box::new(store), tell, news), kept)
 }
 
 /// A store, the service's side of what it was told, and the way to publish.

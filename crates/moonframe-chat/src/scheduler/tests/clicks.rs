@@ -246,9 +246,9 @@ fn editing_for_a_changed_chat_waits_for_approval() {
 #[test]
 fn events_of_another_plugin_wait_for_approval() {
     let mut page = Page::new();
-    let (streams, package) = events::weather(&page.worker.home);
+    let (streams, store) = events::weather(&page.worker.home);
     page.worker.streams = streams;
-    *package.lock().unwrap() = "packages/ada/weather".into();
+    store.comes_from("packages/ada/weather");
     page.ask(json!({"scheduler":"refresh"}));
     let plan = json!({"title":"Rain","trigger":{"kind":"every","seconds":3600},
         "action":{"id":"source.latest","version":1,"input":{"source":"event:weather/reading"}},
@@ -256,7 +256,16 @@ fn events_of_another_plugin_wait_for_approval() {
     let mut rpc = page.worker.home.rpc(McpRole::Agent).unwrap();
     let asked = json!({"request_id":request(),"plan":plan});
     let review = rpc.call("schedule_propose", asked).unwrap();
-    let data = page.ask(json!({"scheduler":"approve","review_id":review["review_id"]}));
+    // Its newest event is not known: one there already would count as new.
+    let approve = json!({"scheduler":"approve","review_id":review["review_id"]});
+    store.publish(2);
+    store.fails(true);
+    let said = page.worker.update(&approve).unwrap_err().to_string();
+    assert!(said.contains("could not be read"), "{said}");
+    let data = page.ask(json!({"scheduler":"refresh"}));
+    assert_eq!(data["reviews"].as_array().unwrap().len(), 1, "{data}");
+    store.fails(false);
+    let data = page.ask(approve);
     let rain = |data: &V| {
         let mut jobs = data["jobs"].as_array().unwrap().iter();
         jobs.find(|job| job["title"] == "Rain" || job["title"] == "Rain again")
@@ -274,7 +283,7 @@ fn events_of_another_plugin_wait_for_approval() {
     let job = rain(&data);
     assert_eq!(job["revision"], 2);
 
-    *package.lock().unwrap() = "packages/bob/weather".into();
+    store.comes_from("packages/bob/weather");
     let data = page.ask(form(&job, "Rain"));
     assert_eq!(rain(&data)["revision"], 2, "{data}");
     assert_eq!(data["reviews"][0]["package"], "packages/bob/weather");

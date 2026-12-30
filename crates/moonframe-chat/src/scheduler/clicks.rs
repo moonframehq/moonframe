@@ -72,14 +72,18 @@ impl Worker {
         done
     }
 
+    /// Whether `r`, once approved, reads a plugin's events from then on.
+    pub(super) fn reads_events_anew(&self, r: &V) -> bool {
+        let source = r["plan"]["action"]["input"]["source"].as_str();
+        matches!(r["operation"].as_str(), Some("create" | "edit" | "resume"))
+            && source.is_some_and(|source| source.starts_with("event:"))
+    }
+
     /// Whether approving `r` would let the schedule read another plugin's events
     /// than it may now. That is not told with the answer to a request, which
     /// an agent could have made.
     fn taken_over(&self, r: &V) -> Result<bool> {
-        let source = r["plan"]["action"]["input"]["source"].as_str();
-        if !matches!(r["operation"].as_str(), Some("edit" | "resume"))
-            || !source.is_some_and(|source| source.starts_with("event:"))
-        {
+        if r["operation"] == "create" || !self.reads_events_anew(r) {
             return Ok(false);
         }
         let reviews = self.home.admin("reviews", json!({}))?;

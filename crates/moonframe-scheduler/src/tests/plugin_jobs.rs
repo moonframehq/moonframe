@@ -111,6 +111,61 @@ fn unchanged_it_keeps_its_times_and_only_new_times_start_over() -> Result<()> {
     Ok(())
 }
 
+/// Else an attempt at the old time would come with the new one's `data`.
+#[test]
+fn a_new_time_leaves_no_attempt_of_the_old_one() -> Result<()> {
+    let state = |db: &Connection, now: i64| -> Result<V> {
+        let mut jobs = ask(db, now, "jobs_list", &json!({}))?;
+        Ok(jobs["jobs"][0]["runs"][0]["state"].take())
+    };
+    let now = NOW + 3600;
+    let retry = now + RETRY_AFTER[0];
+    // It failed before the plugin asked for another time.
+    let db = memory()?;
+    ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+    let run = taken(&db, now)?.remove(0);
+    ask(&db, now, "jobs_end", &end(&run, false))?;
+    // New data alone leaves the attempt.
+    let mut job = every("sync", 3600);
+    job["data"] = json!("Rome");
+    ask(&db, now, "jobs_schedule", &job)?;
+    assert_eq!(state(&db, now)?, "waiting");
+    let week = 7 * 86400;
+    let reply = ask(&db, now, "jobs_schedule", &every("sync", week))?;
+    assert_eq!(
+        (state(&db, now)?, &reply["wake"]),
+        (json!("failed"), &json!(now + week))
+    );
+    assert!(taken(&db, retry)?.is_empty());
+    assert_eq!(taken(&db, now + week)?[0]["attempt"], 1);
+
+    // It asks during the run, which may still end well, or not, or never.
+    for ending in ["done", "failed", "late", "quit"] {
+        let db = memory()?;
+        allow(&db, NOW, &["weather"])?;
+        ask(&db, NOW, "jobs_schedule", &every("sync", 3600))?;
+        let run = taken(&db, now)?.remove(0);
+        ask(&db, now, "jobs_schedule", &every("sync", week))?;
+        match ending {
+            "late" => assert!(taken(&db, now + RUN_SECONDS)?.is_empty()),
+            "quit" => drop(allow(&db, now, &["weather"])?),
+            ending => drop(ask(&db, now, "jobs_end", &end(&run, ending == "done"))?),
+        }
+        let expected = if ending == "done" {
+            "done"
+        } else {
+            "failed"
+        };
+        assert_eq!(state(&db, now)?, expected, "{ending}");
+        assert!(
+            taken(&db, now + RUN_SECONDS + RETRY_AFTER[0])?.is_empty(),
+            "{ending}"
+        );
+        assert_eq!(taken(&db, now + week)?.len(), 1, "{ending}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_failed_run_is_tried_again_later_each_time_then_given_up() -> Result<()> {
     let db = memory()?;

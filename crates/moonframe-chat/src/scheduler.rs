@@ -533,6 +533,13 @@ impl Worker {
     }
 
     fn settle(&self, r: &V, pin: Option<V>) -> Result<()> {
+        // It hears what comes from here on: approved without knowing the newest
+        // event, one published before would count as new.
+        if self.reads_events_anew(r) {
+            self.streams.sync().context(
+                "The plugin's events could not be read, so nothing was approved. Try again in a moment.",
+            )?;
+        }
         let decision = self.home.admin("approve", json!({"id":r["review_id"]}))?;
         ensure!(
             decision["status"] == "approved",
