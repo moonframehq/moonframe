@@ -3,7 +3,7 @@
 use {
     super::*,
     crate::{
-        AppLayer, Roots, SHELL, WindowState,
+        AppLayer, Request, Room, Roots, SHELL, WindowState,
         view_access::{Acting, ViewAct},
     },
     serde_json::{Value, json},
@@ -271,6 +271,65 @@ fn installing_an_agent_waits_until_something_is_sent() {
             .iter()
             .any(|(_, _, msg)| msg.get("start").is_some())
     );
+}
+
+#[test]
+fn an_agent_can_be_connected_before_anything_is_sent() {
+    let user = tempfile::tempdir().unwrap();
+    let mut ws = launch(user.path(), &Memory::default());
+    publish(&mut ws, json!({ "agents": [] }));
+    press(&mut ws, TALK, "Connect an agent");
+    assert!(ws.slot(WELCOME).is_none());
+    assert!(drawn(&ws, SETUP).contains("Choose an agent to start"));
+    assert!(!drawn(&ws, TALK).contains("Your message is kept"));
+
+    // Back to the examples, also from a message held back, which stays.
+    press(&mut ws, TALK, "Not now");
+    assert!(ws.slot(WELCOME).is_some() && ws.slot(SETUP).is_none());
+    send(&mut ws, "Plan my week");
+    press(&mut ws, TALK, "Not now");
+    assert!(ws.slot(WELCOME).is_some() && ws.slot(SETUP).is_none());
+    assert!(drawn(&ws, TALK).contains("Plan my week"));
+
+    // With an agent there is nothing to connect.
+    publish(&mut ws, json!({}));
+    assert!(!drawn(&ws, TALK).contains("Connect an agent"));
+
+    // The next launch begins with the welcome again.
+    let user = tempfile::tempdir().unwrap();
+    let memory = Memory::default();
+    let mut ws = launch(user.path(), &memory);
+    publish(&mut ws, json!({ "agents": [] }));
+    press(&mut ws, TALK, "Connect an agent");
+    drop(ws);
+    let mut ws = launch(user.path(), &memory);
+    publish(&mut ws, json!({ "agents": [] }));
+    assert!(ws.slot(WELCOME).is_some() && ws.slot(SETUP).is_none());
+}
+
+#[test]
+fn room_is_asked_for_once_a_launch() {
+    let user = tempfile::tempdir().unwrap();
+    let memory = Memory::default();
+    let grows = |ws: &mut Workspace| {
+        let asked = ws.take_requests();
+        asked
+            .iter()
+            .any(|(_, request)| matches!(request, Request::Grow(Room::AtLeast { .. })))
+    };
+    for _ in 0..2 {
+        let mut ws = launch(user.path(), &memory);
+        publish(&mut ws, json!({}));
+        assert!(grows(&mut ws));
+
+        // Back from an example, the window keeps the size the user gave it.
+        ws.send(SHELL, SHELL, data(&json!({ "example": "factory" })));
+        assert!(ws.slot(WELCOME).is_none());
+        grows(&mut ws);
+        ws.send(SHELL, SHELL, "new".into());
+        assert!(ws.slot(WELCOME).is_some());
+        assert!(!grows(&mut ws));
+    }
 }
 
 #[test]

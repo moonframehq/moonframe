@@ -166,7 +166,7 @@ local RAIL = 48 -- how wide components/app-rail is
 -- It opens as a launcher, only as high as the field to write in, and grows
 -- to a chat once there is more to show. Over the field, a row of ideas.
 local LAUNCHER = { width = 680, height = 184 }
-local CHAT, WELCOME = { width = 680, height = 480 }, { width = 760, height = 500 }
+local CHAT, WELCOME = { width = 680, height = 480 }, { width = 760, height = 516 }
 
 -- Earlier Chats has its folders beside the list.
 local LIST = { width = 860, height = 560 }

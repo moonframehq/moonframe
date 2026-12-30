@@ -8,7 +8,8 @@ local history_watch = use "history-watch"
 
 type Props = { id: string?, examples: { any }, launches: number?, low: boolean?, active: boolean?, room: any }
 -- `step` counts the cards turned, and starts over once all are back in place.
-type State = { step: number, over: boolean }
+-- `launch` is the one, by `launches`, whose window was asked to make room.
+type State = { step: number, over: boolean, launch: number? }
 
 -- Always the first: agents at work is what most who come here know.
 local FIRST = "factory"
@@ -86,13 +87,17 @@ return component {
 		},
 	},
 
-	-- Once a launch: a window made small again meanwhile stays so.
+	-- Room is asked for once a launch: a window made small again since stays so.
+	-- `restored` can't tell, as it is also set when this comes back after an example.
 	init = function(previous: State?, props: Props, restored: boolean): (State, { any }?)
-		if previous and not restored then
-			previous.over = false
-			return previous, nil
+		local launch = props.launches or 0
+		local state: State = if previous and not restored then previous else { step = 0, over = false, launch = previous and previous.launch }
+		state.over = false
+		if state.launch == launch or props.room == nil then
+			return state, nil
 		end
-		return { step = 0, over = false }, if props.room ~= nil then { { to = "shell", msg = props.room } } else nil
+		state.launch = launch
+		return state, { { to = "shell", msg = props.room } }
 	end,
 
 	leave = function(): { any }

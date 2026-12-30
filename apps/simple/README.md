@@ -19,8 +19,9 @@ every five seconds (`components/simple-welcome`). They hold still under the
 pointer and behind another window. They need no agent. The first window an
 agent builds for you says once that you can ask to change it.
 
-On a computer with no agent, sending your first message lists every agent Simple can use
-(`components/agent-setup`). **Install** gets one in a click, in your user folder
+On a computer with no agent, **Connect an agent** under the message box, or
+sending your first message, lists every agent Simple can use
+(`components/agent-setup`). **Not now** goes back to the examples. **Install** gets one in a click, in your user folder
 and never as an administrator, then offers its sign-in, in the browser or with
 an API key. Where one can't be installed in a click, **Copy command** gives its
 maker's own. What you typed meanwhile stays in the box for you to send. A chat
