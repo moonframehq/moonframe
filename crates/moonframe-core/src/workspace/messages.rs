@@ -740,7 +740,7 @@ impl Workspace {
     }
 
     /// The module at the top of `key`'s chain of owners: itself, for a mod.
-    fn root_owner(&self, key: &str) -> String {
+    pub(super) fn root_owner(&self, key: &str) -> String {
         let mut at = key;
         while let Some(mounted) = self.instances.get(at) {
             at = &mounted.owner;
