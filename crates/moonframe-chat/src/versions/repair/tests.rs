@@ -124,6 +124,15 @@ fn retries_are_bounded_and_each_needs_a_new_error_and_turn() {
         assert!(!finished(&chat, entry));
         // Until its agent begins, no other repair of the window does.
         assert!(asked(&chat));
+        let sent = chat.validation.as_ref().unwrap().after;
+        // Nor is it waited for once it can not begin.
+        unsent(&mut chat, Some(CommandId::random()));
+        assert!(asked(&chat));
+        for gone in [sent.map(|(command, _)| command), None] {
+            unsent(&mut chat, gone);
+            assert!(!asked(&chat));
+            chat.validation.as_mut().unwrap().after = sent;
+        }
         let Some(ClientMessage::Command {
             command: Command::Prompt { text, .. },
             ..

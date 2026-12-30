@@ -16,14 +16,24 @@ const NOTICE: &str = "Simple automatically checked this window. This is a diagno
 pub(crate) struct Run {
     pub(crate) sent: usize,
     pub(crate) checks: Vec<Option<String>>,
-    /// The chat's last entry as the latest was sent.
-    after: Option<u64>,
+    /// The latest sent, and the chat's last entry as it was.
+    after: Option<(CommandId, u64)>,
 }
 
 /// Whether a repair was sent to `chat` that its agent has not begun on yet.
 pub(super) fn asked(chat: &Chat) -> bool {
     let after = chat.validation.as_ref().and_then(|run| run.after);
-    after.is_some() && after == last(chat)
+    after.is_some_and(|(_, entry)| last(chat) == Some(entry))
+}
+
+/// The agent of `chat` takes up no repair sent before: the program refused
+/// `command`, or the connection is gone, with none.
+pub(crate) fn unsent(chat: &mut Chat, command: Option<CommandId>) {
+    if let Some(run) = &mut chat.validation
+        && command.is_none_or(|command| run.after.is_some_and(|(sent, _)| sent == command))
+    {
+        run.after = None;
+    }
 }
 
 fn last(chat: &Chat) -> Option<u64> {
@@ -122,7 +132,8 @@ pub(super) fn check(keeping: &Keeping, job: &Job, files: &Files) {
 }
 
 fn respond(chat: &mut Chat, problem: Option<String>) {
-    let after = last(chat);
+    let entry = last(chat);
+    let command = CommandId::random();
     let Some(run) = &mut chat.validation else {
         return;
     };
@@ -143,14 +154,9 @@ fn respond(chat: &mut Chat, problem: Option<String>) {
         serde_json::Value::String(problem)
     );
     let text = moonframe_chat_view::frame(&context, "Simple · Automatic window repair");
-    if link::command(
-        writer,
-        CommandId::random(),
-        commands::typed(text, vec![]),
-        false,
-    ) {
+    if link::command(writer, command, commands::typed(text, vec![]), false) {
         run.sent += 1;
-        run.after = after;
+        run.after = entry.map(|entry| (command, entry));
     }
 }
 

@@ -45,7 +45,8 @@ impl Chats {
             "new_chat_keys": state.quick.keys,
             "versions": versions::shared(&state),
             "mends": state.versions.mends.on(),
-            "checking": state.versions.checking(&state.chats),
+            "mends_full": state.versions.mends.full(now_ms()),
+            "busy": state.versions.all_busy(&state.chats),
             "auto": auto::shared(&state),
         });
         #[cfg(unix)]

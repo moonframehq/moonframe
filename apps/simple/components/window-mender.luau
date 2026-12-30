@@ -47,6 +47,8 @@ type Run = {
 	-- The window: its mod and the copy of it that broke.
 	mod: string,
 	copy: string,
+	-- Its key in `seen`.
+	fault: string?,
 	-- In the ids of what it sends, another for each answer tried: a late reply
 	-- to a run or a chat that ended is no reply to this one.
 	step: number,
@@ -101,15 +103,17 @@ local function next_one(service: any, props: Props, seen: { [string]: boolean })
 	end
 	for _, part in broken do
 		local window = tonumber(string.match(part.mod, "^window%-(%d+)$") or "")
-		if not window or seen[signature(part)] then
+		-- `false` is of one refused for now: too many were repaired today.
+		local asked = seen[signature(part)]
+		if not window or asked or (asked == false and service.mends_full) then
 			continue
 		end
 		for _, own in props.chats do
 			local chat = if (own.window or own.n) == window then chat_of(service, own.chat) else nil
 			local view = chat and chat.view
 			-- A new window is looked at as its turn ends, which may go on then.
-			local checked = table.find(service.checking or {}, own.chat) ~= nil
-			if chat and not checked and not chat.host and view and view.status ~= "working" and #(view.permissions or {}) == 0 then
+			local busy = table.find(service.busy or {}, own.chat) ~= nil
+			if chat and not busy and not chat.host and view and view.status ~= "working" and #(view.permissions or {}) == 0 then
 				return { part = part, chat = own.chat }
 			end
 		end
@@ -167,6 +171,9 @@ local function replied(state: State, run: Run, reply: string, msg: any, props: P
 		return done(state)
 	elseif not msg.ok then
 		-- They did not do; the provider may have another asked.
+		if msg.later and run.fault then
+			state.seen[run.fault] = false
+		end
 		if not msg.ask then
 			return done(state)
 		end
@@ -241,7 +248,7 @@ return component {
 			state.n += 1
 			-- The provider remembers for good; this is so none is asked of twice.
 			state.seen[signature(part)] = true
-			local started: any = { chat = msg.chat, planned = msg.planned, left = msg.left or {}, mod = part.mod, copy = part.copy, step = state.n }
+			local started: any = { chat = msg.chat, planned = msg.planned, left = msg.left or {}, mod = part.mod, copy = part.copy, fault = signature(part), step = state.n }
 			state.failed = nil
 			state.run = started
 			return state, { { to = "app:window-state", msg = { mod = part.mod, id = part.copy, reply = { looked = part } } } }

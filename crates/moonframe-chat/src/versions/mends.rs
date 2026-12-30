@@ -153,10 +153,16 @@ impl Mends {
         }
     }
 
-    /// Whether a repair may start `now`: the day may have had its share.
+    /// `app.chat.mends_full`: the day had its share of repairs.
+    pub(crate) fn full(&self, now: u64) -> bool {
+        let today = |at: &&u64| **at <= now && now - **at < DAY_MS;
+        self.started.iter().filter(today).count() >= A_DAY
+    }
+
+    /// Whether a repair may start `now`.
     fn may_start(&mut self, now: u64) -> Result<(), String> {
         self.started.retain(|at| *at <= now && now - *at < DAY_MS);
-        if self.started.len() >= A_DAY {
+        if self.full(now) {
             return Err("enough windows were repaired today".to_owned());
         }
         Ok(())
@@ -193,6 +199,16 @@ pub(super) fn handle(
     }
     let named = message[action].as_str().unwrap_or_default();
     let work: Box<dyn FnOnce(&Shared) -> Value + Send> = if action == "mend_look" {
+        // Its agent began just now: what it leaves may break the same way.
+        let state = lock(shared);
+        if state
+            .chat(named)
+            .is_some_and(|chat| chat.owner == owner && state.versions.busy(chat))
+        {
+            let error = "the agent is still changing the window";
+            return Ok(Some(json!({ "ok": false, "error": error, "later": true })));
+        }
+        drop(state);
         let job = job(shared, named, owner)?;
         let (chat, it, error) = (
             named.to_owned(),
@@ -201,7 +217,7 @@ pub(super) fn handle(
         );
         Box::new(move |shared| match look(shared, &job, chat, it, &error) {
             Ok(answer) => answer,
-            Err(error) => json!({ "ok": false, "error": error }),
+            Err(Refused { why, again }) => json!({ "ok": false, "error": why, "later": again }),
         })
     } else {
         let case = lock(shared).versions.mends.case.clone();
@@ -364,7 +380,7 @@ fn look(
     chat: String,
     mut it: Rehearsal,
     error: &str,
-) -> Result<Value, String> {
+) -> Result<Value, Refused> {
     let work = Arc::clone(&lock(shared).versions.work);
     let held = work.lock().unwrap_or_else(PoisonError::into_inner);
     let files = files::read(&job.folder())?.ok_or("this chat has no window yet")?;
@@ -374,7 +390,7 @@ fn look(
         let state = lock(shared);
         let mends = &state.versions.mends;
         if mends.left.contains(&whole) || mends.tried.contains(&this) {
-            return Err("that was tried already".to_owned());
+            return Err("that was tried already".into());
         }
         let window = state.versions.windows.get(&job.window);
         window.and_then(|window| {
@@ -400,18 +416,20 @@ fn look(
         && did_better(&job.places, &earlier, &it)?
     {
         drop(held);
-        return take_back(shared, job, &chat, &before);
+        return Ok(take_back(shared, job, &chat, &before)?);
     }
     let mut state = lock(shared);
+    // `mends_full` may be another now, which says when to ask again.
+    state.dirty = true;
     // Taking one back asks nobody, so only what follows has a limit.
     if fails {
-        state.versions.mends.may_start(now_ms())?;
+        state.versions.mends.may_start(now_ms()).map_err(again)?;
     }
     // Whatever comes of it, once is enough.
     state.versions.mends.seen_to(this);
     state.unsaved = true;
     if !fails {
-        return Err("it does not break that way on its own".to_owned());
+        return Err("it does not break that way on its own".into());
     }
     let ask = prompt(
         &files,
@@ -527,6 +545,12 @@ fn is_luau(name: &str) -> bool {
 struct Refused {
     why: String,
     again: bool,
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
 }
 
 impl From<String> for Refused {

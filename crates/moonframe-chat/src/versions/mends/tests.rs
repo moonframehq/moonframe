@@ -297,7 +297,8 @@ fn a_window_changed_meanwhile_is_left_alone() {
     assert_eq!(app.text("window-1/main.luau"), newer);
     // Nor is one looked at while its agent works.
     lock(&app.shared).chats[0].transcript = Some(transcript("working", &["More"]));
-    assert!(app.tell("mend_look", &broke(&kept(), "x")).is_err());
+    let told = app.tell("mend_look", &broke(&kept(), "x")).unwrap();
+    assert_eq!(told.unwrap()["later"], true);
 }
 
 #[test]
@@ -408,6 +409,7 @@ fn a_repair_that_does_not_fail_as_told_stays() {
     // The version before draws from this too, which is no reason to go back.
     let seen = app.ask("mend_look", broke(&ticks(1), "a hiccup"));
     assert_eq!(seen["error"], "it does not break that way on its own");
+    assert_eq!(seen["later"], false);
     assert_eq!(app.text("window-1/main.luau"), repaired);
 }
 
@@ -591,6 +593,7 @@ fn it_can_be_off_and_does_so_much_in_a_day() {
     // One that does not fail when tried is not touched.
     let seen = app.ask("mend_look", broke(&ticks(1), "a hiccup"));
     assert_eq!(seen["error"], "it does not break that way on its own");
+    assert_eq!(seen["later"], false);
     assert!(lock(&app.shared).versions.mends.started.is_empty());
 
     lock(&app.shared)
@@ -600,10 +603,13 @@ fn it_can_be_off_and_does_so_much_in_a_day() {
         .extend([now_ms(); A_DAY]);
     let seen = look(&app, &kept());
     assert_eq!(seen["error"], "enough windows were repaired today");
+    assert_eq!(seen["later"], true);
+    assert!(lock(&app.shared).versions.mends.full(now_ms()));
     // A day later there is room, and that one was not given up.
     for at in &mut lock(&app.shared).versions.mends.started {
         *at -= DAY_MS;
     }
+    assert!(!lock(&app.shared).versions.mends.full(now_ms()));
     assert_eq!(look(&app, &kept())["ok"], true);
 
     app.tell("mend_windows", &json!({ "mend_windows": false }))
@@ -621,19 +627,23 @@ fn it_can_be_off_and_does_so_much_in_a_day() {
 #[test]
 fn no_repair_starts_while_what_a_turn_left_is_looked_at() {
     let app = app();
-    let checking = || {
+    let busy = || {
         let state = lock(&app.shared);
-        state.versions.checking(&state.chats)
+        state.versions.all_busy(&state.chats)
     };
-    assert!(checking().is_empty());
+    assert!(busy().is_empty());
     let keep = |entry: Option<u64>| {
         let keeping = &mut lock(&app.shared).versions.keeping;
         keeping.clear();
         keeping.extend(entry.map(|entry| ("a".to_owned(), entry)));
     };
     keep(Some(9));
-    assert_eq!(checking(), ["a"]);
-    assert!(app.tell("mend_look", &broke(&kept(), "x")).is_err());
+    assert_eq!(busy(), ["a"]);
+    let told = app
+        .tell("mend_look", &broke(&kept(), "x"))
+        .unwrap()
+        .unwrap();
+    assert_eq!((&told["ok"], &told["later"]), (&json!(false), &json!(true)));
     assert!(still(&app.shared, "a").is_err());
     keep(None);
     assert_eq!(look(&app, &kept())["ok"], true);
