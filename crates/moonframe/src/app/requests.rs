@@ -139,7 +139,13 @@ impl MoonframeApp {
             // The workspace answers it before it gets here.
             Request::Chats(_) | Request::Show(_) | Request::Suggest(_) => {},
             #[cfg(any(feature = "acp", feature = "chat"))]
-            Request::Answer(answer) => crate::agent_access::tools::answered(from, answer),
+            Request::Answer(answer) => {
+                let picture = answer.picture.as_deref().and_then(|path| {
+                    let access = self.workspace.page_access(from).ok()?;
+                    self.pictures.find(&access, path)
+                });
+                crate::agent_access::tools::answered(from, answer, picture);
+            },
             #[cfg(any(feature = "acp", feature = "chat"))]
             Request::Brief(text) => self.brief_request(from, text),
             #[cfg(not(any(feature = "acp", feature = "chat")))]

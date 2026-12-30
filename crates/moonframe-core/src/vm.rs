@@ -297,8 +297,9 @@ impl CompiledCache {
         }
     }
 
-    fn peek(&self, source: &str) -> Option<Arc<[u8]>> {
-        self.entries.get(source).map(|entry| entry.bytecode.clone())
+    fn peek(&self, source: &str) -> Option<(Arc<str>, Arc<[u8]>)> {
+        let entry = self.entries.get(source)?;
+        Some((entry.key.clone(), entry.bytecode.clone()))
     }
 
     fn contains(&self, source: &str) -> bool {
@@ -396,25 +397,21 @@ pub(crate) fn compile_time() -> Duration {
 
 /// Only this module can pair compiler output with its exact source.
 /// Catalogue workers move bytecode between caches, never a Lua state.
-pub(crate) struct CachedChunk<'a> {
-    source: &'a str,
+pub(crate) struct CachedChunk {
+    source: Arc<str>,
     bytecode: Arc<[u8]>,
 }
 
-impl<'a> CachedChunk<'a> {
-    pub(crate) fn get(source: &'a str) -> Option<Self> {
-        COMPILED.with_borrow(|cache| {
-            Some(Self {
-                source,
-                bytecode: cache.peek(source)?,
-            })
-        })
+impl CachedChunk {
+    pub(crate) fn get(source: &str) -> Option<Self> {
+        let (source, bytecode) = COMPILED.with_borrow(|cache| cache.peek(source))?;
+        Some(Self { source, bytecode })
     }
 
     pub(crate) fn install(self) {
         COMPILED.with_borrow_mut(|cache| {
-            if !cache.contains(self.source) {
-                cache.insert(self.source.into(), self.bytecode);
+            if !cache.contains(&self.source) {
+                cache.insert(self.source, self.bytecode);
             }
         });
     }
@@ -430,6 +427,11 @@ struct Compiled {
 /// `source`'s bytecode, compiled once; `None` when it does not compile, so
 /// the error comes from loading the text as before.
 fn compiled(source: &str) -> Option<Compiled> {
+    compiled_as(source, || source.into())
+}
+
+/// [`compiled`], with the allocation a new cache entry keeps `source` in.
+fn compiled_as(source: &str, key: impl FnOnce() -> Arc<str>) -> Option<Compiled> {
     if let Some((source, bytecode)) = COMPILED.with_borrow_mut(|cache| cache.get(source)) {
         return Some(Compiled { source, bytecode });
     }
@@ -437,7 +439,7 @@ fn compiled(source: &str) -> Option<Compiled> {
     let result = compiler().compile(source);
     COMPILE_TIME.set(compile_time() + started.elapsed());
     let bytecode: Arc<[u8]> = result.ok()?.into();
-    let source: Arc<str> = source.into();
+    let source = key();
     COMPILED.with_borrow_mut(|cache| cache.insert(source.clone(), bytecode.clone()));
     Some(Compiled { source, bytecode })
 }
@@ -475,7 +477,7 @@ impl PreviewCache {
     pub(crate) fn capture<'a>(sources: impl Iterator<Item = &'a Arc<str>>) -> Self {
         COMPILED.with_borrow(|cache| {
             let entries = sources
-                .filter_map(|source| Some((source.clone(), cache.peek(source.as_ref())?)))
+                .filter_map(|source| Some((source.clone(), cache.peek(source)?.1)))
                 .collect();
             Self(Arc::new(entries))
         })
@@ -513,6 +515,15 @@ pub(crate) fn text<'a>(lua: &Lua, source: &'a str, name: &str) -> Chunk<'a> {
     text_with_source(lua, source, name).0
 }
 
+/// [`text`] for a source its owner keeps, which the cache then shares
+/// instead of holding a copy.
+pub(crate) fn shared_text<'a>(lua: &Lua, source: &'a Arc<str>, name: &str) -> Chunk<'a> {
+    match compiled_as(source, || source.clone()) {
+        Some(compiled) => binary(lua, &compiled, name),
+        None => moonkit_luau::text(lua, source, name),
+    }
+}
+
 pub(crate) fn text_with_source<'a>(
     lua: &Lua,
     source: &'a str,
@@ -521,11 +532,13 @@ pub(crate) fn text_with_source<'a>(
     let Some(compiled) = compiled(source) else {
         return (moonkit_luau::text(lua, source, name), source.into());
     };
-    let chunk = lua
-        .load(compiled.bytecode.to_vec())
+    (binary(lua, &compiled, name), compiled.source)
+}
+
+fn binary(lua: &Lua, compiled: &Compiled, name: &str) -> Chunk<'static> {
+    lua.load(compiled.bytecode.to_vec())
         .set_mode(ChunkMode::Binary)
-        .set_name(format!("={name}"));
-    (chunk, compiled.source)
+        .set_name(format!("={name}"))
 }
 
 #[cfg(test)]
@@ -654,6 +667,25 @@ assert(not pcall(ui.action, "doc.save", 42, shared))
             &code,
             &compiled("return 456").unwrap().bytecode
         ));
+    }
+
+    #[test]
+    fn components_and_catalogue_workers_share_the_library_source_with_the_cache() {
+        let source: Arc<str> = "return 124 -- component".into();
+        vm::clear_compiled_cache();
+        let worker = source.clone();
+        // As a catalogue worker does: compile there, install here.
+        let chunk = std::thread::spawn(move || {
+            let value: i64 = vm::shared_text(&Lua::new(), &worker, "part")
+                .eval()
+                .unwrap();
+            assert_eq!(value, 124);
+            vm::CachedChunk::get(&worker).unwrap()
+        })
+        .join()
+        .unwrap();
+        chunk.install();
+        assert!(Arc::ptr_eq(&source, &compiled(&source).unwrap().source));
     }
 
     #[test]
