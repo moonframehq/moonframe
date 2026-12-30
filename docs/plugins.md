@@ -313,7 +313,7 @@ line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
 
-An agent can build one for you: Simple's Settings, under General, installs a skill that
+An agent can build one for you: Simple's Settings, under Plugins, installs a skill that
 teaches Claude Code, Codex and others how.
 
 ## An icon in Simple's header

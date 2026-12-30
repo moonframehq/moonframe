@@ -48,12 +48,13 @@ local ITEMS: { [string]: { icon: string, first: boolean?, words: string?, chat: 
 	-- keep-sorted end
 }
 
-local SETTINGS: { { mod: string, open: string?, label: string, words: string, shortcut: string?, first: boolean? } } = {
-	{ mod = "settings-general", label = "Settings…", words = "general preferences shortcut menu bar", shortcut = "secondary-,", first = true },
-	{ mod = "settings-chats", label = "Chat Settings", words = "keep delete old" },
+local SETTINGS: { { id: string?, mod: string, open: string?, label: string, words: string, shortcut: string?, first: boolean? } } = {
+	{ id = "settings", mod = "settings-chats", label = "Settings…", words = "preferences shortcut menu bar chats", shortcut = "secondary-,", first = true },
+	{ mod = "settings-chats", label = "Chats", words = "settings keep delete old shortcut menu bar" },
 	{ mod = "settings-connections", open = "settings/connections", label = "Connections", words = "settings accounts tools mcp servers" },
-	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar layout stacked beside" },
 	{ mod = "settings-environment", label = "Environment", words = "settings variables" },
+	{ mod = "settings-interface", label = "Interface", words = "settings navigation left side bar layout stacked beside" },
+	{ mod = "settings-plugins", label = "Plugins", words = "settings agent skill extensions" },
 	{ mod = "settings-security", label = "Security", words = "settings ssh gpg keys commit signing hosts" },
 }
 
@@ -136,7 +137,7 @@ local function rest_of(app: any, apps: any, shown: string?, mute_popups: boolean
 	end
 	for _, page in SETTINGS do
 		if table.find(app.mods, page.mod) then
-			table.insert(out, { id = `settings:{page.mod}`, label = page.label, tag = "Settings", icon = "settings", words = page.words, shortcut = page.shortcut, first = page.first, pick = { settings = page.open or page.mod } })
+			table.insert(out, { id = `settings:{page.id or page.mod}`, label = page.label, tag = "Settings", icon = "settings", words = page.words, shortcut = page.shortcut, first = page.first, pick = { settings = page.open or page.mod } })
 		end
 	end
 	for _, list in { apps.kept or {}, apps.recent or {} } do
