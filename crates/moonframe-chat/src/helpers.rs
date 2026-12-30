@@ -2,7 +2,7 @@
 //! Workers hold a weak link back to their chat and a revocable action ticket.
 use {
     crate::{Chats, Handle, Shared, State, lock},
-    moonframe_providers::{Natives, to_json},
+    moonframe_providers::to_json,
     serde_json::{Value, json},
     std::{
         path::Path,
@@ -192,20 +192,15 @@ impl Worker {
     }
 }
 
-impl Bridge {
-    pub fn register(&self, mut natives: Natives) -> Natives {
-        let bridge = self.clone();
-        natives.insert(
-            "chat".into(),
-            Arc::new(move || {
-                let mut chats = Chats::default();
-                chats.bridge = bridge.clone();
-                Box::new(chats)
-            }),
-        );
-        natives
+impl Chats {
+    /// Connect the window's helpers without replacing the desktop's chat configuration.
+    pub fn with_helpers(mut self, bridge: Bridge) -> Self {
+        self.bridge = bridge;
+        self
     }
+}
 
+impl Bridge {
     pub(crate) fn bind(&self, host: &Handle, shared: &Shared) {
         if to_json(host.settings())["helpers"] == true {
             *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Link {

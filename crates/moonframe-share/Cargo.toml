@@ -44,3 +44,4 @@ tokio                         = { features = ["io-util", "macros", "rt", "sync",
 
 [dev-dependencies]
 sheprd-relay = { features = ["server"], workspace = true }
+tokio        = { features = ["test-util"], workspace = true }
