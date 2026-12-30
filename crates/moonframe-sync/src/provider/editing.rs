@@ -120,6 +120,17 @@ impl Editor {
         Ok(path::value(self.document()?.loro()))
     }
 
+    /// Whether applying `message` keeps this replica's projected JSON view
+    /// within [`MAX_VIEW_BYTES`], using the same bound the sync thread checks.
+    pub fn fits_view(&self, message: &Data) -> Result<bool, String> {
+        let edit = Edit::read(message)?;
+        if edit.doc != self.name {
+            return Err("the edit names a different document".to_owned());
+        }
+        let current = path::json_size(self.document()?.loro());
+        Ok(current.saturating_add(edit.json_growth()) <= MAX_VIEW_BYTES)
+    }
+
     /// Apply locally before the round trip. True means a delta was sent and
     /// will receive one [`Change::Accepted`]. False means nothing changed.
     pub fn edit(&mut self, message: &Data) -> Result<bool, String> {

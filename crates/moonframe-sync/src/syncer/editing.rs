@@ -5,7 +5,7 @@ use {
     crate::{
         DocId, Document, Error, Limits,
         provider::json_size,
-        syncer::{Command, Syncer, fresh_peer},
+        syncer::{Command, Syncer},
     },
     futures::task::AtomicWaker,
     std::{
@@ -338,54 +338,43 @@ impl Editors {
     fn fits(&mut self, submission: &Submission, doc: &Document) -> bool {
         let more_snapshot = submission.bytes.len().saturating_add(submission.weight);
         let more_json = submission.json_growth;
-        let fits = |size: Size| {
-            size.snapshot.saturating_add(more_snapshot) <= DOC_BYTES
-                && size.json.saturating_add(more_json) <= MAX_VIEW_BYTES
-        };
         if let Some(size) = self.sizes.get_mut(&submission.doc)
-            && fits(*size)
+            && size.snapshot.saturating_add(more_snapshot) <= DOC_BYTES
+            && size.json.saturating_add(more_json) <= MAX_VIEW_BYTES
         {
             size.snapshot += more_snapshot;
             size.json += more_json;
             return true;
         }
-        // The estimate only grows, so measure again before refusing.
-        let Ok(snapshot) = doc.snapshot() else {
-            return false;
+        // Each estimate only grows, so re-measure only whichever bound was
+        // missing or crossed, without copying or mutating the document.
+        let cached = self.sizes.get(&submission.doc).copied();
+        let snapshot = match cached
+            .map(|size| size.snapshot)
+            .filter(|size| size.saturating_add(more_snapshot) <= DOC_BYTES)
+        {
+            Some(size) => size,
+            None => match doc.snapshot() {
+                Ok(bytes) => bytes.len(),
+                Err(_) => return false,
+            },
         };
-        let current = Size {
-            snapshot: snapshot.len(),
-            json: json_size(doc.loro()),
+        let json = match cached
+            .map(|size| size.json)
+            .filter(|size| size.saturating_add(more_json) <= MAX_VIEW_BYTES)
+        {
+            Some(size) => size,
+            None => json_size(doc.loro()),
         };
-        if current.snapshot.saturating_add(more_snapshot) > DOC_BYTES {
-            self.sizes.insert(submission.doc.clone(), current);
-            return false;
-        }
-        if current.json.saturating_add(more_json) <= MAX_VIEW_BYTES {
-            self.sizes.insert(submission.doc.clone(), Size {
-                snapshot: current.snapshot + more_snapshot,
-                json: current.json + more_json,
-            });
-            return true;
-        }
-        // Near the JSON ceiling (for example, replacing a large field with a
-        // smaller one, or merging alongside a concurrent edit), measure the
-        // exact merged view on a temporary copy before touching the owner's doc.
-        let Ok(copy) = Document::new(fresh_peer(), Limits::default()) else {
-            return false;
-        };
-        if copy.apply(&snapshot).is_err() || copy.apply(&submission.bytes).is_err() {
-            return false;
-        }
-        let after_json = json_size(copy.loro());
-        let ok = after_json <= MAX_VIEW_BYTES;
+        let ok = snapshot.saturating_add(more_snapshot) <= DOC_BYTES
+            && json.saturating_add(more_json) <= MAX_VIEW_BYTES;
         let next = if ok {
             Size {
-                snapshot: current.snapshot + more_snapshot,
-                json: after_json,
+                snapshot: snapshot + more_snapshot,
+                json: json + more_json,
             }
         } else {
-            current
+            Size { snapshot, json }
         };
         self.sizes.insert(submission.doc.clone(), next);
         ok

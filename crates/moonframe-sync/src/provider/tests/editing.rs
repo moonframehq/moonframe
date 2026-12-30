@@ -501,5 +501,28 @@ fn guest_edit_timings() -> TestResult {
             times[30], times[59]
         );
     }
+    // Near the 2 MiB JSON view ceiling, where the cached estimate crosses
+    // MAX_VIEW_BYTES and re-measures json_size without exporting a snapshot.
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell(
+        "trip",
+        json!({"doc":"plan","set":["pad"],"value":"\u{0001}".repeat(349_400)}),
+    )?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    let mut times = Vec::new();
+    for n in 0..60 {
+        let edit = from_json(&json!({"doc":"plan","set":["n"],"value":n}))?;
+        let start = std::time::Instant::now();
+        assert!(guest.edit(&edit)?);
+        receive(&mut guest, Change::Accepted)?;
+        times.push(start.elapsed());
+    }
+    times.sort_unstable();
+    println!(
+        "guest edit to accepted, near 2 MiB JSON limit: median {:?}, max {:?}",
+        times[30], times[59]
+    );
     Ok(())
 }

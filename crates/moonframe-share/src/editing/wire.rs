@@ -4,7 +4,7 @@
 use {
     crate::editing::Error,
     moonframe_providers::{from_json, to_json},
-    moonframe_sync::provider::editing::{Change, Editor, MAX_VIEW_BYTES},
+    moonframe_sync::provider::editing::{Change, Editor},
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
     sheprd_share::gateway::io,
@@ -118,162 +118,6 @@ fn visible(value: &Value, id: &str) -> bool {
     }
 }
 
-// A Loro container id is at most `cid:<i32>@<u64>:Map`. Reserve that width
-// on every inserted table so `_id` expansion cannot push a reply past RESPONSE.
-const MAX_ID: &str = "cid:-2147483648@18446744073709551615:Map";
-
-fn stamp_ids(value: &mut Value) {
-    match value {
-        Value::Object(fields) => {
-            fields.retain(|_, v| !v.is_null());
-            for child in fields.values_mut() {
-                stamp_ids(child);
-            }
-            fields.insert("_id".to_owned(), Value::String(MAX_ID.to_owned()));
-        },
-        Value::Array(items) => {
-            for item in items {
-                stamp_ids(item);
-            }
-        },
-        _ => {},
-    }
-}
-
-fn index(segment: &Value, len: usize) -> Option<usize> {
-    let at = usize::try_from(segment.as_u64()?).ok()?;
-    at.checked_sub(1).filter(|&at| at < len)
-}
-
-fn find_by_id_mut<'a>(value: &'a mut Value, id: &str) -> Option<&'a mut Value> {
-    if value.get("_id").and_then(Value::as_str) == Some(id) {
-        return Some(value);
-    }
-    match value {
-        Value::Object(fields) => fields
-            .values_mut()
-            .find_map(|child| find_by_id_mut(child, id)),
-        Value::Array(items) => items.iter_mut().find_map(|child| find_by_id_mut(child, id)),
-        _ => None,
-    }
-}
-
-fn target_mut<'a>(current: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
-    let (mut node, rest) = match path.first().and_then(Value::as_str) {
-        Some(id) if id.starts_with("cid:") => (find_by_id_mut(current, id)?, &path[1..]),
-        _ => (current, path),
-    };
-    for segment in rest {
-        node = match (node, segment) {
-            (Value::Object(fields), Value::String(key)) => fields.get_mut(key)?,
-            (Value::Array(items), segment) => {
-                let at = index(segment, items.len())?;
-                items.get_mut(at)?
-            },
-            _ => return None,
-        };
-    }
-    Some(node)
-}
-
-struct Counter(usize);
-
-impl std::io::Write for Counter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-fn value_len(value: &Value) -> Result<usize, Error> {
-    let mut counter = Counter(0);
-    serde_json::to_writer(&mut counter, value).map_err(|_| Error::Protocol)?;
-    Ok(counter.0)
-}
-
-// Check the serialized JSON view before submitting to the owner so an edit
-// whose JSON escapes or `_id` fields exceed MAX_VIEW_BYTES is refused as
-// Invalid instead of saving and disconnecting guests.
-fn fits_response(
-    current: &mut Value,
-    edit: &Edit,
-    mut replacement: Option<Value>,
-) -> Result<bool, Error> {
-    if let Some(value) = replacement.as_mut() {
-        stamp_ids(value);
-    }
-    match edit {
-        Edit::Set { path, .. } => {
-            let Some((last, parent)) = path.split_last() else {
-                return Ok(false);
-            };
-            let Some(target) = target_mut(current, parent) else {
-                return Ok(false);
-            };
-            let Some(value) = replacement else {
-                return Ok(false);
-            };
-            match (target, last) {
-                (Value::Object(map), Value::String(key)) => {
-                    if value.is_null() {
-                        map.remove(key);
-                    } else {
-                        map.insert(key.clone(), value);
-                    }
-                },
-                (Value::Array(items), segment) => {
-                    let Some(at) = index(segment, items.len()) else {
-                        return Ok(false);
-                    };
-                    if value.is_null() {
-                        return Ok(false);
-                    }
-                    items[at] = value;
-                },
-                _ => return Ok(false),
-            }
-        },
-        Edit::Insert { path, .. } => {
-            let Some(Value::Array(items)) = target_mut(current, path) else {
-                return Ok(false);
-            };
-            let Some(value) = replacement else {
-                return Ok(false);
-            };
-            if value.is_null() {
-                return Ok(false);
-            }
-            items.push(value);
-        },
-        Edit::Remove { path } => {
-            let Some((last, parent)) = path.split_last() else {
-                return Ok(false);
-            };
-            let Some(target) = target_mut(current, parent) else {
-                return Ok(false);
-            };
-            match (target, last) {
-                (Value::Object(map), Value::String(key)) => {
-                    map.remove(key);
-                },
-                (Value::Array(items), segment) => {
-                    let Some(at) = index(segment, items.len()) else {
-                        return Ok(false);
-                    };
-                    items.remove(at);
-                },
-                _ => return Ok(false),
-            }
-        },
-        Edit::Move { .. } => {},
-    }
-    Ok(value_len(current)? <= MAX_VIEW_BYTES)
-}
-
 async fn send(
     writer: &mut (impl AsyncWrite + Unpin),
     editor: &mut Editor,
@@ -337,7 +181,7 @@ pub(super) async fn serve(
         } else {
             // Serialize per-document guest submissions so two concurrent guests
             // near MAX_VIEW_BYTES see each other's accepted changes rather than
-            // both passing fits_response against a stale view. Never hold this
+            // both passing fits_view against a stale view. Never hold this
             // across network reads or writes.
             let _guard = doc_lock.lock().await;
             while let Some(change) = editor.receive(Duration::ZERO).map_err(|_| Error::Closed)? {
@@ -349,13 +193,10 @@ pub(super) async fn serve(
             if request.revision != revision {
                 Outcome::Stale
             } else {
-                let mut current = to_json(&editor.value().map_err(|_| Error::Closed)?);
+                let current = to_json(&editor.value().map_err(|_| Error::Closed)?);
                 let message = request.edit.message(&name, &current)?;
                 let data = from_json(&message).map_err(|_| Error::Protocol)?;
-                let replacement = to_json(&data)
-                    .as_object_mut()
-                    .and_then(|fields| fields.remove("value"));
-                if !fits_response(&mut current, &request.edit, replacement)? {
+                if !matches!(editor.fits_view(&data), Ok(true)) {
                     Outcome::Invalid
                 } else {
                     match editor.edit(&data) {
