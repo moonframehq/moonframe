@@ -106,7 +106,10 @@ picker.
   `view` with `title` and `status`. What is said in them needs `chats.read`, below.
 - `app.<provider>`: what your provider published; nil until it has.
 - `subscribe = { "simple/chats" }` in the mod: `update` hears
-  `{ topic = "simple/chats", value = { current, titles } }`, the chat on screen.
+  `{ topic = "simple/chats", value = { current, window, titles } }`, the chat on screen.
+  Only the shell publishes it. Only a mod with `region = "stage"` may publish
+  `{ windows = { "window-3" } }` on `simple/stage`. The host adds `by`, the mod’s
+  name. An empty list clears that mod’s windows.
 
 Test each field for nil: a build may lack what fills it.
 
@@ -144,8 +147,15 @@ permissions = ["chats.read", "chats.suggest"]
 - `chats.keep`: keep a chat from being deleted for its age:
   `{ to = "app:keep-chat", msg = { chat = "<id>", on = true } }`. Say it again
   from `init`.
+- `chats.poke`: wake the agent of a chat with a message, marked as the plugin's
+  and not the user's: `{ to = "app:poke-chat", msg = { chat = "<id>", text =
+  "Is cart.ts free?" } }`. It costs the user a turn, and a chat takes five in a
+  row before they write in it again.
 - `pages.control`: work a web page the mod shows, a `ui.browser` with a `profile`:
-  `{ to = "app:page", msg = { browser = "<id>", act = "read", reply? } }` (macOS).
+  `{ to = "app:page", msg = { browser = "<id>", act = "read", reply = { call = msg.call } } }`
+  (macOS). Use the plain id in the module that drew it. After Pause, read again
+  and check whether the last action happened before retrying. Pass the returned
+  text directly (up to 32 KiB) or an unchanged picture from this session.
 
 Ask only for what the plugin uses, and have it work without: the user may take
 one back. With any of them, set `guarded = true` on the mod, so that no other

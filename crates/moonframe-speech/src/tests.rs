@@ -6,12 +6,14 @@ mod capture;
 mod cloud;
 mod host_engine;
 mod http_client;
+#[cfg(all(feature = "parakeet", feature = "talk", feature = "tinyasr"))]
+mod local_engines;
 mod remote_cancel;
 mod remote_providers;
 // keep-sorted end
 
 use {
-    super::{audio::*, *},
+    crate::{audio::*, *},
     moonframe_providers::Event,
     std::{
         io::Read,
@@ -81,6 +83,16 @@ impl Rig {
     }
 
     fn build(audio: Audio, refuse: Option<&str>, settings: Value, hosts: Vec<HostEngine>) -> Self {
+        Self::placed(audio, refuse, settings, hosts, Place::shared())
+    }
+
+    fn placed(
+        audio: Audio,
+        refuse: Option<&str>,
+        settings: Value,
+        hosts: Vec<HostEngine>,
+        place: Place,
+    ) -> Self {
         let sent: Shared<Vec<(String, Value)>> = Arc::default();
         let published: Shared<Vec<Value>> = Arc::default();
         let (to_sent, to_published) = (Arc::clone(&sent), Arc::clone(&published));
@@ -103,6 +115,7 @@ impl Rig {
             problem: Arc::clone(&problem),
         }))
         .with_hosts(hosts);
+        speech.place = place;
         speech.start(&host).expect("started");
         let mut rig = Self {
             speech,
@@ -183,7 +196,11 @@ fn a_rate_change_keeps_the_length_and_the_level() {
 
 #[test]
 fn a_wav_says_what_it_holds() {
-    let bytes = wav(&[1.0, -1.0, 0.0, 2.0], RATE);
+    let bytes = Audio {
+        samples: vec![1.0, -1.0, 0.0, 2.0],
+        rate: RATE,
+    }
+    .wav();
     assert_eq!(&bytes[..4], b"RIFF");
     assert_eq!(bytes.len(), 44 + 8);
     assert_eq!(&bytes[8..16], b"WAVEfmt ");

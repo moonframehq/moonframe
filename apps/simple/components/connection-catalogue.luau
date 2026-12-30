@@ -4,6 +4,7 @@
 
 local account_row = use "account-row"
 local mcp_add = use "mcp-add"
+local own_app = use "own-app"
 local search_field = use "search-field"
 local sign_in = use "sign-in"
 
@@ -11,8 +12,11 @@ type Props = { accounts: any?, mcp: any? }
 
 type State = {
 	query: string,
-	-- The service whose sign-in is open.
+	-- The service whose sign-in is open, or the preset whose setup is.
 	service: string?,
+	-- The servers to finish connecting the user closed: each is open until
+	-- then, while nothing else is.
+	closed: { [string]: boolean },
 	busy: boolean,
 	problem: string?,
 	-- Why a change an agent asked for failed. The page opens to say so, so it
@@ -42,6 +46,32 @@ local function group(title: string, rows: { any }): any
 	}
 end
 
+-- What a server the user added asks of them: to finish in their browser, or
+-- its key, by the names it has.
+local function finish_form(one: any): any
+	local methods: { any } = {}
+	if one.auth == "oauth" then
+		methods = { { kind = "browser" } }
+	elseif one.auth == "header" and #(one.keys or {}) > 1 then
+		local fields: { any } = {}
+		for _, name in one.keys do
+			table.insert(fields, { id = name, label = name, secret = true })
+		end
+		methods = { { kind = "fields", fields = fields } }
+	else
+		methods = { { kind = "token", placeholder = if one.keys then one.keys[1] else "Token" } }
+	end
+	return sign_in {
+		id = `finish-{one.name}`,
+		name = one.name,
+		icon = "globe",
+		auth = { status = if one.state == "signing_in" then "pending" else "signed_out", error = one.problem },
+		methods = methods,
+		to = "provider:mcp",
+		account = one.name,
+	}
+end
+
 local function server(one: any, state: State, about: string, icon: string, msg: any): any
 	return ui.row {
 		-- A preset's name may have a space, which a key may not.
@@ -58,6 +88,17 @@ local function server(one: any, state: State, about: string, icon: string, msg: 
 		},
 		ui.button { "Add", small = true, variant = "outline", disabled = state.busy or one.needs ~= nil, msg = msg },
 	}
+end
+
+-- Where a server another app has is set up, and how it will be here when that
+-- is not on in every chat.
+local function import_about(one: any): string
+	if one.off then
+		return `Set up in {one.source}, and off there: it is added off`
+	elseif one.limited then
+		return `Set up in {one.source} for some folders: new chats start without it`
+	end
+	return `Set up in {one.source}`
 end
 
 return component {
@@ -88,7 +129,7 @@ return component {
 	},
 
 	init = function(previous: State?): State
-		return { query = if previous then previous.query else "", service = previous and previous.service, busy = false, agent_problem = previous and previous.agent_problem }
+		return { query = if previous then previous.query else "", service = previous and previous.service, closed = previous and previous.closed or {}, busy = false, agent_problem = previous and previous.agent_problem }
 	end,
 
 	update = function(state: State, msg: any): (State?, { any }?)
@@ -103,7 +144,13 @@ return component {
 			return nil, nil
 		elseif msg.msg == "query" then
 			state.query = msg.value or ""
+		elseif msg.close then
+			state.closed[msg.close] = true
+			if state.service == msg.close then
+				state.service = nil
+			end
 		elseif msg.service then
+			state.closed[msg.service] = nil
 			state.service = if state.service == msg.service then nil else msg.service
 		elseif msg.add or msg.import then
 			state.busy = true
@@ -113,6 +160,18 @@ return component {
 		elseif msg.reply == "change" then
 			state.busy = false
 			state.problem = if msg.ok then nil else msg.error or "That did not work."
+		elseif msg.connect then
+			-- A preset with an app of the user's own: added, then signed in to.
+			state.busy = true
+			state.problem = nil
+			state.agent_problem = nil
+			return state, { { to = "provider:mcp", msg = { add = { service = msg.connect, client_id = msg.client_id, read_only = msg.read_only == true or nil }, id = "connect" } } }
+		elseif msg.reply == "connect" and msg.ok and msg.name then
+			state.service = nil
+			return state, { { to = "provider:mcp", msg = { sign_in = msg.name, id = "change" } } }
+		elseif msg.reply == "connect" then
+			state.busy = false
+			state.problem = msg.error or "That did not work."
 		elseif msg.agent_problem ~= nil then
 			state.agent_problem = msg.agent_problem or nil
 		else
@@ -127,7 +186,26 @@ return component {
 		local found: { any } = {}
 		for _, one in mcp.imports or {} do
 			if matches(state, one.name, one.target, one.source) then
-				table.insert(found, server(one, state, `Set up in {one.source}`, "download", { import = one.name, source = one.source }))
+				table.insert(found, server(one, state, import_about(one), "download", { import = one.name, source = one.source }))
+			end
+		end
+		-- Added, and of no use until the user types its key or signs in. One
+		-- that waits for a first browser sign-in is in the list of connections.
+		local unfinished: { any } = {}
+		for _, one in mcp.servers or {} do
+			local waits = one.state == "signing_in" or (one.state == "sign_in" and (one.auth ~= "oauth" or one.problem ~= nil))
+			if waits and matches(state, one.name, one.target) then
+				local id = `finish:{one.name}`
+				local open = state.service == id or (state.service == nil and not state.closed[id])
+				table.insert(unfinished, account_row {
+					name = one.name,
+					icon = "globe",
+					about = if one.auth == "oauth" then "Did not sign in" else "Needs its key",
+					auth = { status = if one.state == "signing_in" then "pending" else "signed_out" },
+					open = open,
+					msg = if open then { close = id } else { service = id },
+					open and finish_form(one),
+				})
 			end
 		end
 		local services: { any } = {}
@@ -154,7 +232,21 @@ return component {
 			end
 		end
 		for _, preset in mcp.presets or {} do
-			if not preset.added and matches(state, preset.name, preset.target, preset.about) then
+			if preset.added or not matches(state, preset.name, preset.target, preset.about) then
+				continue
+			end
+			if preset.own_app then
+				local open = state.service == preset.id
+				table.insert(services, account_row {
+					name = preset.name,
+					icon = preset.icon,
+					about = preset.about,
+					auth = { status = "signed_out" },
+					open = open,
+					msg = { service = preset.id },
+					open and own_app { id = preset.id, service = preset.id, name = preset.name, app = preset.own_app, busy = state.busy },
+				})
+			else
 				local about = if preset.needs then `Needs {preset.needs}` else preset.about or preset.target
 				local icon = preset.icon or if preset.kind == "http" then "globe" else "terminal"
 				table.insert(services, server(preset, state, about, icon, { add = preset.id }))
@@ -163,6 +255,8 @@ return component {
 		local searched = string.match(state.query, "%S") ~= nil
 		return ui.column {
 			gap = "small",
+			-- As tall as its rows, or the page around it has nothing to scroll.
+			shrink = false,
 			accounts.unsaved and ui.row {
 				class = "catalogue-note",
 				align = "center",
@@ -191,15 +285,16 @@ return component {
 			},
 			search_field { id = "connection-search", value = state.query, placeholder = "Search apps and services", change = "query" },
 			state.problem and ui.text { state.problem, class = "catalogue-note", size = "small", tone = "danger", wrap = true },
+			group("Finish connecting", unfinished),
 			group("Set up in other apps", found),
 			group("Services", services),
-			searched and #found + #services == 0 and ui.text { "Nothing by that name. Add it by its address below.", class = "catalogue-note", tone = "muted" },
+			searched and #unfinished + #found + #services == 0 and ui.text { "Nothing by that name. Add it by its address below.", class = "catalogue-note", tone = "muted" },
 			mcp.available and ui.column {
 				gap = "small",
 				shrink = false,
 				class = "catalogue-own",
 				ui.text { "Something else", size = "small", weight = "semibold" },
-				ui.text { "Any MCP server, by its address or a command. Every chat can use it, here and in Sheprd.", size = "small", tone = "muted", wrap = true },
+				ui.text { "Any MCP server, by its address or a command. Every chat in Simple can use it.", size = "small", tone = "muted", wrap = true },
 				mcp_add { id = "own", options = true },
 			},
 			mcp.error and ui.text { mcp.error, class = "catalogue-note", size = "small", tone = "danger", wrap = true },

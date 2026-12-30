@@ -10,6 +10,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use {
     crate::{BUSY_TIMEOUT, Error, Table, reader::next_prefix},
+    moonkit_sqlite::{CheckpointMode, WalCheckpoint},
     rusqlite::{Connection, TransactionBehavior, params},
     std::{
         collections::BTreeMap,
@@ -48,30 +49,6 @@ pub(crate) enum Write {
     InspectPragmas(Sender<(i64, i64)>),
     Set(Table, String, String),
     // keep-sorted end
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct WalCheckpoint {
-    busy: i64,
-    log_frames: i64,
-    checkpointed_frames: i64,
-}
-
-#[derive(Clone, Copy)]
-enum CheckpointMode {
-    // keep-sorted start
-    Passive,
-    Truncate,
-    // keep-sorted end
-}
-
-impl CheckpointMode {
-    fn sql(self) -> &'static str {
-        match self {
-            Self::Passive => "PRAGMA wal_checkpoint(PASSIVE)",
-            Self::Truncate => "PRAGMA wal_checkpoint(TRUNCATE)",
-        }
-    }
 }
 
 struct ShutdownState {
@@ -337,7 +314,7 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
     }
 
     if wal_path.is_some()
-        && let Err(error) = wal_checkpoint_truncate_nowait(&connection)
+        && let Err(error) = moonkit_sqlite::checkpoint_truncate_nowait(&connection)
     {
         tracing::warn!("state writer shutdown WAL truncate checkpoint failed: {error}");
     }
@@ -405,19 +382,6 @@ fn commit(
     transaction.commit()
 }
 
-fn wal_checkpoint(
-    connection: &Connection,
-    mode: CheckpointMode,
-) -> rusqlite::Result<WalCheckpoint> {
-    connection.query_row(mode.sql(), [], |row| {
-        Ok(WalCheckpoint {
-            busy: row.get(0)?,
-            log_frames: row.get(1)?,
-            checkpointed_frames: row.get(2)?,
-        })
-    })
-}
-
 fn wal_file_len(path: &Path) -> u64 {
     #[cfg(windows)]
     {
@@ -438,7 +402,7 @@ fn run_passive_checkpoint(
     connection: &Connection,
     #[cfg_attr(not(test), allow(unused_variables))] shutdown: &ShutdownState,
 ) -> Option<WalCheckpoint> {
-    match wal_checkpoint(connection, CheckpointMode::Passive) {
+    match moonkit_sqlite::checkpoint(connection, CheckpointMode::Passive) {
         Ok(checkpoint) => {
             #[cfg(test)]
             shutdown.passive_checkpoints.fetch_add(1, Ordering::Release);
@@ -448,17 +412,5 @@ fn run_passive_checkpoint(
             tracing::warn!("state writer passive WAL checkpoint failed: {error}");
             None
         },
-    }
-}
-
-/// Runs `PRAGMA wal_checkpoint(TRUNCATE)` with zero `busy_timeout` so shutdown
-/// never stalls on active readers, falling back to non-blocking `PASSIVE`.
-fn wal_checkpoint_truncate_nowait(connection: &Connection) -> rusqlite::Result<WalCheckpoint> {
-    let _ = connection.busy_timeout(Duration::ZERO);
-    let result = wal_checkpoint(connection, CheckpointMode::Truncate);
-    let _ = connection.busy_timeout(BUSY_TIMEOUT);
-    match result {
-        Ok(cp) if cp.busy == 0 => Ok(cp),
-        Ok(_) | Err(_) => wal_checkpoint(connection, CheckpointMode::Passive),
     }
 }

@@ -1,5 +1,6 @@
 use {
     crate::{Error, Result},
+    moonkit_sqlite::{CheckpointMode, Retry, WalRequest},
     moonmail_core::{IndexChange, MessageId, SearchIndex, SearchQuery, TextField, TextTerm},
     rusqlite::{Connection, OpenFlags, TransactionBehavior, params},
     std::{path::Path, time::Duration},
@@ -8,31 +9,11 @@ use {
 /// Current `search.sqlite3` schema version (`PRAGMA user_version`).
 pub const SCHEMA_VERSION: i64 = 2;
 
-fn is_busy(error: &rusqlite::Error) -> bool {
-    matches!(
-        error.sqlite_error_code(),
-        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
-    )
-}
-
-fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        match connection.pragma_query_value::<String, _>(None, "journal_mode", |row| row.get(0)) {
-            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
-            Ok(_) => {},
-            Err(error) if is_busy(&error) && std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            },
-            Err(error) => return Err(error),
-        }
-        match connection.pragma_update(None, "journal_mode", "WAL") {
-            Ok(()) => return Ok(()),
-            Err(error) if is_busy(&error) && std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            },
-            Err(error) => return Err(error),
+impl From<moonkit_sqlite::Error> for Error {
+    fn from(error: moonkit_sqlite::Error) -> Self {
+        match error {
+            moonkit_sqlite::Error::Sqlite(source) => Error::Sqlite(source),
+            other => Error::Wal(other),
         }
     }
 }
@@ -104,43 +85,27 @@ impl SqliteIndex {
 
     /// Run a non-blocking `PRAGMA wal_checkpoint(PASSIVE)` on this connection.
     pub fn wal_checkpoint_passive(&self) -> Result<()> {
-        let _: (i64, i64, i64) =
-            self.connection
-                .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })?;
+        moonkit_sqlite::checkpoint(&self.connection, CheckpointMode::Passive)?;
         Ok(())
     }
 
     /// Run `PRAGMA wal_checkpoint(TRUNCATE)` on this connection (clean shutdown).
     pub fn wal_checkpoint_truncate(&self) -> Result<()> {
-        let _: (i64, i64, i64) =
-            self.connection
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })?;
+        moonkit_sqlite::checkpoint(&self.connection, CheckpointMode::Truncate)?;
         Ok(())
     }
 
     /// Run `PRAGMA wal_checkpoint(TRUNCATE)` without blocking on `busy_timeout`,
     /// falling back to `PASSIVE` if a read-only handle is still exiting.
     pub fn wal_checkpoint_truncate_nowait(&self) -> Result<()> {
-        let _ = self.connection.busy_timeout(Duration::ZERO);
-        let result: rusqlite::Result<(i64, i64, i64)> =
-            self.connection
-                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                });
-        let _ = self.connection.busy_timeout(Duration::from_secs(5));
-        match result {
-            Ok((0, _, _)) => Ok(()),
-            Ok(_) | Err(_) => self.wal_checkpoint_passive(),
-        }
+        moonkit_sqlite::checkpoint_truncate_nowait(&self.connection)?;
+        Ok(())
     }
 
     fn initialize(mut connection: Connection) -> Result<Self> {
         connection.busy_timeout(Duration::from_secs(5))?;
-        enable_wal(&connection)?;
+        let retry = Retry::fixed(Duration::from_secs(5), Duration::from_millis(10))?;
+        moonkit_sqlite::enable_wal(&connection, WalRequest::Probe, retry)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;

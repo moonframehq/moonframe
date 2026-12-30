@@ -5,7 +5,7 @@ fn browsers_take_web_addresses_and_commands_name_them() {
     use crate::{Browser, BrowserCommand};
     let source = r#"return mod { view = function()
         return ui.column {
-            ui.browser "https://example.com",
+            ui.browser { url = "https://example.com", resume_url = "https://example.com/later" },
             ui.browser { id = "docs", url = "file:///tmp/a.html", zoom = 2, navigate = { go = true } },
             ui.button { "Back", command = "browser-back", browser = "docs" },
             ui.button { "Open", command = "browser-open", browser = "docs", to = "other" },
@@ -30,6 +30,10 @@ fn browsers_take_web_addresses_and_commands_name_them() {
     assert_eq!(
         (first.id.as_str(), first.url.as_deref()),
         ("browser", Some("https://example.com"))
+    );
+    assert_eq!(
+        first.resume_url.as_deref(),
+        Some("https://example.com/later")
     );
     let Browser { zoom, navigate, .. } = docs;
     assert_eq!((*zoom, navigate.is_some()), (2.0, true));
@@ -62,6 +66,14 @@ fn browsers_take_web_addresses_and_commands_name_them() {
         (
             r#"ui.browser { url = "https://a b" }"#,
             "not an http, https or file address",
+        ),
+        (
+            r#"ui.browser { url = "https://example.com", resume_url = "file:///tmp/a" }"#,
+            "resume_url and url must both be web addresses",
+        ),
+        (
+            r#"ui.browser { resume_url = "https://example.com" }"#,
+            "resume_url and url must both be web addresses",
         ),
         (
             r#"ui.button { "x", command = "browser-back" }"#,

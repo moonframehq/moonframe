@@ -35,7 +35,7 @@ files = ["dep:base64", "wasm"]
 moondata = ["moonframe-core/moondata"]
 # The `secrets` capability: a wasm provider's own sign-in secrets, in the
 # system's keyring (a private file in a macOS development build).
-secrets = ["dep:herdr-credentials", "dep:secrecy", "dep:sha2", "wasm"]
+secrets = ["dep:herdr-credentials", "dep:sha2", "wasm"]
 # Passes that tell an agent server's chat from another (`mcp::pass`).
 passes = ["dep:getrandom", "dep:sha2"]
 # `restart = "on-failure"`: a process that goes by itself starts again.
@@ -71,9 +71,10 @@ herdr-credentials            = { optional = true, workspace = true }
 moonframe-core.workspace     = true
 moonframe-desktop            = { optional = true, workspace = true }
 moonframe-provider.workspace = true
+moonkit-host.workspace       = true
 rusqlite                     = { optional = true, workspace = true }
 rustls                       = { features = ["ring"], optional = true, workspace = true }
-secrecy                      = { optional = true, workspace = true }
+secrecy.workspace            = true
 serde.workspace              = true
 serde_json.workspace         = true
 sha2                         = { optional = true, workspace = true }

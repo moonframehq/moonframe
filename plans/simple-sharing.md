@@ -2,7 +2,8 @@
 
 Status (2026-12-29). Step 1 is mostly built, as is the received-window mode
 of step 0. Step 2 has read-only chat links and controls. The shared
-window is still planned. See `design/simple-sharing/mockups.luau` for the
+window is still planned. Step 3 has in-process document editing, with
+no remote editing yet. See `design/simple-sharing/mockups.luau` for the
 agreed design.
 
 You share a Simple chat with people, live: they read the conversation, use the
@@ -282,11 +283,19 @@ and a hostile archive is refused.
 
 **Available in the chat provider.** The native `moonframe-share` crate runs
 Sheprd's v0 gateway on a worker thread. It allows one live link at a time
-to a connected local chat owned by the shell. The chat program must
-acknowledge the sharing notice before the host contacts a relay. Guests see
+to a connected local chat owned by the shell. Create Link becomes available
+once pending, held and queued prompts have been sent or removed; the share
+panel says so meanwhile. The chat
+program must acknowledge the sharing notice before the host contacts a relay.
+If a previously queued prompt arrives during that handshake, setup stops.
+Guests see
 owner and agent text starting at the click, including replies begun during
 setup. The host omits prior entries, Auto and guest prompts, app context,
-attachments, tools and reasoning. Agent components appear as inert code.
+attachments, tools and reasoning. A scheduled prompt, its turn, and whatever
+the agent says afterwards on its own or to Auto stay private until someone
+next sends a prompt. A prompt steered into the scheduled turn stays private
+too. If history was cut and no turn boundary is left, the guest likewise sees
+nothing until a new prompt follows the turn's end. Agent components appear as inert code.
 Recognized invitation fragments are masked, but other secrets can still
 appear in conversation text. The link lasts up to 12 hours and ends on
 stop, chat disconnect, session replacement or app exit.
@@ -294,7 +303,11 @@ stop, chat disconnect, session replacement or app exit.
 In Simple, open Share beside a local chat's name and choose **Create Link**.
 Once the bar says **Live**, choose **Copy Link**. Anyone with that link can
 read new messages. Simple asks macOS and Windows to exclude the invitation
-from clipboard history and device sync. While running, it tries to clear
+from clipboard history and device sync. On Linux a worker uses Wayland
+data control or X11 and marks the link as private for clipboard managers
+that honor the hint. A plain copy it cannot
+write, as on Wayland with neither data control nor XWayland, falls back to the
+window's clipboard without the hint; a link reports the failure. While running, Simple tries to clear
 the link after a minute if still present. Clipboard managers may keep it.
 **Stop Sharing** disconnects readers. **Cancel** stops a connection in progress.
 
@@ -340,6 +353,28 @@ for the panel.
 Done when a browser follows a chat and its map, and stopping cuts it off at once.
 
 ### 3. Collaborate
+
+**Native editing (2026-12-29).** The owner can use
+`moonframe_sync::provider::native_with_editing` to get the provider and a
+handle for inviting editors. Each invitation names one existing mod and
+document. A guest worker receives a private Loro copy, edits it immediately
+with the same four operations as the mod, and receives the other editors'
+changes. The owner saves the merged document and publishes it to the window.
+Dropping the grant cuts off that editor, including edits still in the queue.
+Removing a document ends every grant to it.
+One guest edit writes at most 64 KiB, a document past 2 MiB takes no more guest
+edits (one that tries is disconnected and told why), and no edit nests it
+deeper than 32 tables and lists.
+
+This runs inside one process. Live Links remain read-only. A remote session
+still needs authenticated edit grants and transport, plus the guest UI.
+Never send the internal snapshot to a viewer. It includes deleted history.
+
+Run `cargo test -p moonframe-sync --features provider` for concurrent edits,
+isolation and revocation. Run `cargo test -p moonframe --features shared,markdown --lib e2e::shared_documents`
+for a guest and a real Luau window editing the same checklist.
+
+**Still to build**
 
 - **Protocol v1 takes five requests:** say (to people), ask (the agent), act (on
   the window), sync (shared data), take back. Each is checked against the grant

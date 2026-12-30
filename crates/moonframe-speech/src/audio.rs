@@ -2,12 +2,10 @@
 //! microphone runs at.
 
 /// The rate every speech engine takes.
-pub(crate) const RATE: u32 = 16_000;
+pub(crate) use moonkit_voice::vad::RATE;
 /// The loudest a take may peak at and still count as silence. A microphone
 /// the system refused access to delivers exact zeros.
 const SILENCE: f32 = 0.002;
-/// The quietest level [`level`] shows, in dBFS.
-const FLOOR_DB: f32 = -60.0;
 
 /// What a take recorded: mono samples from -1 to 1.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,7 +30,7 @@ impl Audio {
 
     /// The take at [`RATE`] as a WAV file's bytes.
     pub fn wav(&self) -> Vec<u8> {
-        wav(&resample(&self.samples, self.rate, RATE), RATE)
+        self.to_wav().to_bytes()
     }
 
     /// The take at 16 kHz, as every engine and `cloud::transcribe` take it.
@@ -41,9 +39,10 @@ impl Audio {
     }
 }
 
-/// `samples` at `to` instead of `from`: each output sample averages the
-/// input it covers when going down, which keeps what lies above the new
-/// limit from folding back as noise, and interpolates when going up.
+/// Whole takes have a fixed output length and include the final interpolated
+/// sample. The streaming converter needs the next block for that sample.
+/// Average covered samples when downsampling to limit aliasing, and
+/// interpolate between adjacent samples when upsampling.
 pub(crate) fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
     if from == to || from == 0 || to == 0 || samples.is_empty() {
         return samples.to_vec();
@@ -69,36 +68,8 @@ pub(crate) fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
         .collect()
 }
 
-/// 16-bit mono PCM in a RIFF container.
-pub(crate) fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
-    let data = (samples.len() * 2) as u32;
-    let mut out = Vec::with_capacity(44 + data as usize);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // mono
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 2).to_le_bytes()); // bytes a second
-    out.extend_from_slice(&2u16.to_le_bytes()); // bytes a frame
-    out.extend_from_slice(&16u16.to_le_bytes()); // bits a sample
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data.to_le_bytes());
-    for sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-    out
-}
-
 /// How loud a block of samples is, from 0 to 1 along a decibel scale, for a
 /// meter: speech sits in the middle instead of at the bottom.
 pub(crate) fn level(samples: &[f32]) -> f32 {
-    if samples.is_empty() {
-        return 0.0;
-    }
-    let power = samples.iter().map(|sample| sample * sample).sum::<f32>() / samples.len() as f32;
-    let db = 10.0 * power.max(1e-12).log10();
-    ((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0)
+    moonkit_voice::vad::loudness(moonkit_voice::vad::rms(samples))
 }

@@ -216,6 +216,56 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_copy_keeps_the_shipped_mod_and_the_apps_own_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path());
+        write(&app, "mods/in-app/main.luau", "return mod {}");
+        write(&app, "plugins/brain/mods/brain/main.luau", "return mod {}");
+        let user = dir.path().join("user");
+        let own = crate::paths::profile(&user, "mine");
+        packages::link(&own, app.to_str().unwrap(), &|_| Ok(())).unwrap();
+        let folders = crate::paths::Folders {
+            builtin: dir.path().join("toolbox"),
+            host: None,
+            user: Some(user),
+            profile: Some("mine".into()),
+            bundled: None,
+        };
+        let copy = shipped(&dir.path().join("copy"));
+        for name in ["in-app", "only-here", "disabled"] {
+            write(&copy[0], &format!("mods/{name}/main.luau"), "return mod {}");
+        }
+        let other = dir.path().join("other");
+        write(&other, "mods/disabled/main.luau", "return mod {}");
+        packages::link(&own, other.to_str().unwrap(), &|_| Ok(())).unwrap();
+        packages::set_enabled(&own, "other", false).unwrap();
+        let listing = super::super::bundled(&copy).remove(0);
+        super::super::install(&own, &[], &listing, &|_| true).unwrap();
+        let removal = super::super::Removal::new(&own, "brain").unwrap();
+        super::super::remove(&own, "bundled/brain").unwrap();
+        assert_eq!(removal.gone(&own, &folders).unwrap(), ["only-here"]);
+    }
+
+    #[test]
+    fn a_bad_package_list_after_removal_never_means_all_mods_are_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let folders = crate::paths::Folders {
+            builtin: dir.path().join("builtin"),
+            host: None,
+            user: Some(own.clone()),
+            profile: None,
+            bundled: None,
+        };
+        let plugin = shipped(dir.path());
+        packages::link(&own, plugin[0].to_str().unwrap(), &|_| Ok(())).unwrap();
+        let removal = super::super::Removal::new(&own, "local/brain").unwrap();
+        packages::remove(&own, "brain").unwrap();
+        fs::write(own.join(packages::FILE), "broken [").unwrap();
+        assert!(removal.gone(&own, &folders).is_err());
+    }
+
+    #[test]
     fn what_an_app_turns_on_is_reviewed_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let contents = Contents::read(&app(dir.path()), "mine").unwrap();

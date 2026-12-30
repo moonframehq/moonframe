@@ -10,6 +10,8 @@ pub enum Error {
     LimitOutOfRange,
     #[error("search database schema version {0} is not supported")]
     SchemaVersion(i64),
+    #[error(transparent)]
+    Wal(moonkit_sqlite::Error),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

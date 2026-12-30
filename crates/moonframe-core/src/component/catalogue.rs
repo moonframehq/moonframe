@@ -15,7 +15,7 @@ use {
 struct Job<'a> {
     name: &'a str,
     source: &'a Source,
-    cached: Option<CachedChunk<'a>>,
+    cached: Option<CachedChunk>,
     result: Option<Component>,
 }
 

@@ -224,7 +224,7 @@ impl Slot {
             Some(Err(error)) => (None, false, Some(lost_state(error))),
             None => {
                 let saved = self.restored.clone();
-                let restored = saved.is_some();
+                let restored = saved.is_some() && !self.reloaded;
                 (saved, restored, None)
             },
         }

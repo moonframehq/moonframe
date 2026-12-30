@@ -32,6 +32,7 @@ const ALL: Grants = Grants {
     brief: true,
     start_chats: false,
     keep_chats: false,
+    poke_chats: false,
     pages: false,
 };
 
@@ -144,8 +145,17 @@ fn a_copy_works_its_pages_as_those_that_draw_it_may() {
     assert_eq!(ws.may_work_pages("brain#panel").as_deref(), Ok("brain"));
     // One in the user's folder borrows no leave with a copy of its own.
     assert!(ws.may_work_pages("brain#taken").is_err());
+    let access = ws.page_access("brain#panel").unwrap();
+    ws.send(
+        "brain#panel",
+        "brain#panel",
+        Data::map([("tool", "noop".into())]),
+    );
+    assert_eq!(ws.page_access("brain#panel").unwrap(), access);
+    ws.reload();
+    assert_ne!(ws.page_access("brain#panel").unwrap(), access);
     ws.set_roots(roots.granting(&plugin, ALL));
-    assert!(ws.may_work_pages("brain#panel").is_err());
+    assert!(ws.page_access("brain#panel").is_err());
 }
 
 #[test]

@@ -30,12 +30,20 @@ pub(crate) fn run(only: Option<String>) {
     let tests: &[(&str, fn(MainThreadMarker))] = &[
         // keep-sorted start
         (
+            "a_click_given_up_on_is_not_done_later",
+            a_click_given_up_on_is_not_done_later,
+        ),
+        (
             "a_page_cannot_change_what_is_read",
             a_page_cannot_change_what_is_read,
         ),
         (
             "a_page_that_goes_answers_once",
             a_page_that_goes_answers_once,
+        ),
+        (
+            "names_on_a_page_do_not_hide_it",
+            names_on_a_page_do_not_hide_it,
         ),
         (
             "pictures_show_the_part_asked_for",
@@ -319,6 +327,51 @@ fn a_page_that_goes_answers_once(main: MainThreadMarker) {
             .iter()
             .all(|error| matches!(error, Some(Error::Gone)))
     );
+}
+
+/// A click given up on is not done once the page is free, nor is another before
+/// the page is read again: what it buys is bought once.
+fn a_click_given_up_on_is_not_done_later(main: MainThreadMarker) {
+    let shown = show(
+        r#"<button onclick="document.title += 'paid '">Pay</button>"#,
+        main,
+    );
+    let mut reader = Reader::default();
+    let read = answer(|done| shown.page.call(reader.read(), done)).unwrap();
+    let pay = read.elements[0].id;
+    let busy = "setTimeout(() => { const end = Date.now() + 8000; while (Date.now() < end); }, 0)";
+    shown.evaluate(&format!("String({busy})")).unwrap();
+    turn(0.2);
+    let clicked = answer(|done| shown.page.call(Action::Click.on(&reader, pay), done));
+    assert!(matches!(clicked, Err(Error::TimedOut)), "{clicked:?}");
+    let again = answer(|done| shown.page.call(Action::Click.on(&reader, pay), done));
+    assert!(
+        matches!(
+            again,
+            Ok(Outcome::Refused(Refusal::Unsure)) | Err(Error::TimedOut)
+        ),
+        "{again:?}"
+    );
+    until("the page is free", || shown.evaluate("'free'").is_ok());
+    assert_eq!(shown.evaluate("document.title").unwrap(), "");
+
+    let read = answer(|done| shown.page.call(reader.read(), done)).unwrap();
+    let click = Action::Click.on(&reader, read.elements[0].id);
+    let clicked = answer(|done| shown.page.call(click, done)).unwrap();
+    assert!(matches!(clicked, Outcome::Done(_)), "{clicked:?}");
+    assert_eq!(shown.evaluate("document.title").unwrap(), "paid");
+}
+
+fn names_on_a_page_do_not_hide_it(main: MainThreadMarker) {
+    let shown = show(
+        "<img name=querySelectorAll><form name=body></form>
+        <form><input name=matches></form><p>Hello</p><button>Go</button>",
+        main,
+    );
+    let mut reader = Reader::default();
+    let read = answer(|done| shown.page.call(reader.read(), done)).unwrap();
+    assert!(read.text.contains("Hello"), "{read}");
+    assert!(read.elements.iter().any(|one| one.name == "Go"), "{read}");
 }
 
 /// Last, as its page takes a processor until it closes.

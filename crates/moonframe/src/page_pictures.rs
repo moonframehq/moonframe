@@ -1,6 +1,6 @@
 //! The pictures `app:page` takes of a mod's pages: PNGs in the image cache,
 //! where its `ui.image` shows them, in a folder for each mod. An agent is
-//! given one only of the mod it asked ([`read`]).
+//! given one only of the mod it asked (`Capture::read`).
 //!
 //! A mod may have a program that writes in the image cache, so its folder is
 //! opened step by step, never through a link ([`dir`]), and pictures are
@@ -13,7 +13,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The most a mod keeps, the newest: more than a chat's steps show.
+/// The newest pictures across every page of one mod.
 const MOST: usize = 50;
 /// How long one is kept at most, once another is taken.
 const AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -24,13 +24,95 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 #[cfg(any(feature = "acp", feature = "chat", test))]
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
+/// The file is for display. Only the host retains proof of what it wrote,
+/// separate from the writable cache. Both hashes run off the UI thread.
+#[derive(Clone)]
+pub(crate) struct Capture {
+    pub(crate) path: PathBuf,
+    #[cfg(any(feature = "acp", feature = "chat", test))]
+    digest: [u8; 32],
+}
+
+pub(crate) fn capture(
+    images: &Path,
+    owner: &str,
+    png: &[u8],
+) -> io::Result<(Capture, Vec<PathBuf>)> {
+    let (path, expired) = keep(images, owner, png)?;
+    let shot = Capture {
+        path,
+        #[cfg(any(feature = "acp", feature = "chat", test))]
+        digest: digest(png),
+    };
+    Ok((shot, expired))
+}
+
+#[cfg(any(feature = "acp", feature = "chat", test))]
+fn digest(png: &[u8]) -> [u8; 32] {
+    use sha2::{Digest as _, Sha256};
+    Sha256::digest(png).into()
+}
+
+#[cfg(any(feature = "acp", feature = "chat", test))]
+impl Capture {
+    pub(crate) fn read(&self, images: &Path, owner: &str) -> Result<Vec<u8>, String> {
+        let bytes = read(images, owner, &self.path)?;
+        if digest(&bytes) != self.digest {
+            return Err("the picture changed since it was taken".into());
+        }
+        Ok(bytes)
+    }
+}
+
+/// Captures actually delivered in this app, scoped to the tool owner's
+/// current load. A new mod with the same name inherits no pictures.
+#[cfg(any(feature = "acp", feature = "chat"))]
+#[derive(Default)]
+pub(crate) struct Pictures(std::collections::HashMap<String, Published>);
+
+#[cfg(any(feature = "acp", feature = "chat"))]
+struct Published {
+    access: moonframe_core::PageAccess,
+    recent: std::collections::VecDeque<Capture>,
+}
+
+#[cfg(any(feature = "acp", feature = "chat"))]
+impl Pictures {
+    pub(crate) fn publish(&mut self, access: moonframe_core::PageAccess, capture: Capture) {
+        let key = access.owner.clone();
+        if self.0.get(&key).is_some_and(|old| old.access != access) {
+            self.0.remove(&key);
+        }
+        let published = self.0.entry(key).or_insert_with(|| Published {
+            access,
+            recent: Default::default(),
+        });
+        if published.recent.len() == MOST {
+            published.recent.pop_front();
+        }
+        published.recent.push_back(capture);
+    }
+
+    pub(crate) fn find(&self, access: &moonframe_core::PageAccess, path: &str) -> Option<Capture> {
+        let published = self.0.get(&access.owner)?;
+        if &published.access != access {
+            return None;
+        }
+        published
+            .recent
+            .iter()
+            .find(|picture| picture.path == Path::new(path))
+            .cloned()
+    }
+}
+
 /// Where the pictures of the mod `owner` are, whose name is a folder's.
 fn folder(images: &Path, owner: &str) -> PathBuf {
     images.join("pages").join(owner)
 }
 
 /// Keeps `png` for the mod `owner`, and lets go of its oldest.
-pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<PathBuf> {
+fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<(PathBuf, Vec<PathBuf>)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now();
     let since = now
@@ -44,8 +126,16 @@ pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<PathBuf
         since.as_millis(),
         std::process::id()
     );
-    dir::write(images, owner, &name, png, |names| gone(names, since))?;
-    Ok(folder(images, owner).join(name))
+    let root = folder(images, owner);
+    let mut expired = Vec::new();
+    dir::write(images, owner, &name, png, |names| {
+        let remove = gone(names, since);
+        // At most MOST previous captures could still be in use. Bound the
+        // reply even if another program filled the folder.
+        expired.extend(remove.iter().rev().take(MOST).map(|old| root.join(old)));
+        remove
+    })?;
+    Ok((root.join(name), expired))
 }
 
 /// Which of the files `names` go as another is kept at `now`: only pictures,
@@ -172,9 +262,8 @@ mod dir {
 /// The picture at `path`, if it is one of the mod `owner`'s, which
 /// names it: only a PNG is read.
 #[cfg(any(feature = "acp", feature = "chat", test))]
-pub(crate) fn read(images: &Path, owner: &str, path: &str) -> Result<Vec<u8>, String> {
+fn read(images: &Path, owner: &str, path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
-    let path = Path::new(path);
     let name = path
         .file_name()
         .filter(|_| path.parent() == Some(&folder(images, owner)))
@@ -209,8 +298,8 @@ mod tests {
         use std::os::unix::fs::symlink;
         let images = tempfile::tempdir().unwrap();
         let images = images.path();
-        let own = keep(images, "browser", PNG).unwrap();
-        let read = |owner: &str, path: &Path| read(images, owner, path.to_str().unwrap());
+        let (own, _) = keep(images, "browser", PNG).unwrap();
+        let read = |owner: &str, path: &Path| read(images, owner, path);
         assert_eq!(read("browser", &own).unwrap(), PNG);
         assert!(read("other", &own).is_err());
         let other = images.join("other.png");
@@ -228,6 +317,47 @@ mod tests {
         }
         symlink(images, images.join("pages/linked")).unwrap();
         assert!(read("linked", &images.join("pages/linked/other.png")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_capture_cannot_be_sent_even_if_it_is_a_png() {
+        let images = tempfile::tempdir().unwrap();
+        let (shot, _) = capture(images.path(), "browser", PNG).unwrap();
+        assert_eq!(shot.read(images.path(), "browser").unwrap(), PNG);
+        assert!(shot.read(images.path(), "other").is_err());
+        fs::write(&shot.path, [PNG, b"other content"].concat()).unwrap();
+        assert!(
+            shot.read(images.path(), "browser")
+                .unwrap_err()
+                .contains("changed")
+        );
+    }
+
+    #[cfg(all(unix, any(feature = "acp", feature = "chat")))]
+    #[test]
+    fn only_published_captures_of_the_running_mod_are_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("main.luau"),
+            "return mod { view = function() return ui.text 'ok' end }",
+        )
+        .unwrap();
+        let mut ws = moonframe_core::Workspace::open(dir.path().to_owned(), false);
+        let owner = moonframe_core::SHELL;
+        let (shot, _) = capture(dir.path(), owner, PNG).unwrap();
+        let path = shot.path.to_str().unwrap().to_owned();
+        let mut pictures = Pictures::default();
+        let access = || ws.page_access(owner).unwrap();
+        assert!(pictures.find(&access(), &path).is_none());
+        pictures.publish(access(), shot);
+        assert!(pictures.find(&access(), &path).is_some());
+        ws.reload();
+        assert!(
+            pictures
+                .find(&ws.page_access(owner).unwrap(), &path)
+                .is_none()
+        );
     }
 
     /// A link in place of a folder has nothing written, or removed, past it.
@@ -282,12 +412,14 @@ mod tests {
     #[test]
     fn the_oldest_go() {
         let images = tempfile::tempdir().unwrap();
-        let first = keep(images.path(), "browser", b"1").unwrap();
-        for _ in 0..MOST {
-            keep(images.path(), "browser", b"2").unwrap();
+        let (first, _) = keep(images.path(), "browser", b"1").unwrap();
+        for _ in 1..MOST {
+            assert!(keep(images.path(), "browser", b"2").unwrap().1.is_empty());
         }
+        let (_, expired) = keep(images.path(), "browser", b"3").unwrap();
         let kept = fs::read_dir(first.parent().unwrap()).unwrap().count();
         assert_eq!(kept, MOST);
         assert!(!first.exists());
+        assert_eq!(expired, [first]);
     }
 }

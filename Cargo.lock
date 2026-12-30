@@ -9269,6 +9269,7 @@ version = "1.11.0"
 dependencies = [
  "anstream",
  "anstyle",
+ "arboard",
  "base64 0.23.1",
  "block2 0.6.2",
  "core-graphics-types 0.2.0",
@@ -9419,6 +9420,7 @@ version = "1.11.0"
 dependencies = [
  "chrono",
  "moonframe-core",
+ "moonkit-sqlite",
  "rusqlite",
  "serde",
  "serde_json",
@@ -9864,8 +9866,11 @@ version = "1.11.0"
 dependencies = [
  "moonframe-connections",
  "moonframe-core",
+ "moonframe-packages",
  "moonframe-providers",
+ "secrecy",
  "serde_json",
+ "sheprd-credentials",
  "sheprd-mcp",
  "tempfile",
  "tracing",
@@ -9959,6 +9964,7 @@ dependencies = [
  "moonframe-html",
  "moonframe-packages",
  "moonframe-providers",
+ "moonkit-sqlite",
  "notify",
  "rusqlite",
  "serde",
@@ -10095,6 +10101,7 @@ dependencies = [
  "moonframe-core",
  "moonframe-desktop",
  "moonframe-provider",
+ "moonkit-host",
  "rusqlite",
  "rustix 1.1.6",
  "rustls",
@@ -10257,12 +10264,15 @@ dependencies = [
 name = "moonframe-speech"
 version = "1.11.0"
 dependencies = [
+ "anyhow",
  "block2 0.6.2",
  "cpal",
+ "flate2",
  "moonframe-core",
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-voice-core",
+ "moonkit-voice",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-speech",
@@ -10273,6 +10283,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "tinyasr",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
  "ureq",
@@ -10283,6 +10294,7 @@ name = "moonframe-store"
 version = "1.11.0"
 dependencies = [
  "moonframe-core",
+ "moonkit-sqlite",
  "rusqlite",
  "serde_json",
  "tempfile",
@@ -10380,6 +10392,7 @@ name = "moonframe-voice-core"
 version = "1.11.0"
 dependencies = [
  "base64 0.23.1",
+ "moonkit-voice",
  "secrecy",
  "serde",
  "serde_json",
@@ -10390,7 +10403,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -10399,9 +10412,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-host"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
@@ -10410,7 +10431,7 @@ dependencies = [
 [[package]]
 name = "moonkit-page"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "serde",
  "serde_json",
@@ -10421,7 +10442,7 @@ dependencies = [
 [[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -10431,9 +10452,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonkit-sqlite"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
+ "rusqlite",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "serde",
 ]
@@ -10441,10 +10471,18 @@ dependencies = [
 [[package]]
 name = "moonkit-tokens"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
 dependencies = [
  "moonkit-time",
  "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "moonkit-voice"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#bde6c8c3ebf4ad9f2880b7a8a4a128adba8a0797"
+dependencies = [
  "thiserror 2.0.21",
 ]
 
@@ -10616,6 +10654,7 @@ dependencies = [
 name = "moonmail-search"
 version = "0.1.0"
 dependencies = [
+ "moonkit-sqlite",
  "moonmail-core",
  "rusqlite",
  "tempfile",
@@ -10631,6 +10670,7 @@ dependencies = [
  "flate2",
  "html2text",
  "mail-parser",
+ "moonkit-sqlite",
  "moonmail-core",
  "moonmail-mime",
  "moonmail-search",
@@ -16512,6 +16552,11 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/tinyasr?rev=059a88d7b1a8f353b80b40826378a1e69f12a1ab#059a88d7b1a8f353b80b40826378a1e69f12a1ab"
 
 [[package]]
 name = "tinystr"

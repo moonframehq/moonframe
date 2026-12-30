@@ -17,6 +17,7 @@
 
 // keep-sorted start
 mod agents;
+mod apart;
 mod app_keys;
 mod blocking;
 mod document;
@@ -48,6 +49,7 @@ pub(crate) use {
     agents::Told,
     popups::web_window,
     presenter::{cover, presenter, snap},
+    profile::{to_sign_out, uninstalled},
 };
 
 use {
@@ -83,7 +85,7 @@ pub(crate) enum Build {
         store: profile::Store,
         /// Where a store that is kept is written down.
         #[cfg(all(feature = "browser", target_os = "macos"))]
-        kept: Option<PathBuf>,
+        kept: Option<profile::kept::Place>,
     },
     /// A `ui.document`'s sealed HTML.
     Sealed,
@@ -617,6 +619,7 @@ pub(crate) struct Browsers {
     /// rate limiting.
     room: room::Room,
     agents: agents::Agents,
+    profiles: Option<Rc<apart::Window>>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Where folder apps' storage is kept, by mod and key; none keeps it
     /// while each page is open only.
@@ -642,6 +645,7 @@ impl Browsers {
             next_generation: 0,
             room: room::Room::default(),
             agents: agents::Agents::default(),
+            profiles: cfg!(windows).then(|| apart::Window::new(wake.clone())),
             wake,
             storage: None,
             keepers: HashMap::new(),
@@ -735,7 +739,13 @@ impl Browsers {
                 page.asked.set(self.room.asked());
                 return Ok(page.clone());
             }
-            self.room.can_create(owner)?;
+        }
+        // No eviction, including of another window's idle profile, before
+        // the rate limit has admitted this creation.
+        self.room.can_create(owner)?;
+        let replacing = self.pages.contains_key(&key);
+        let session = self.keep_apart(owner, element, &key)?;
+        if replacing {
             self.close(&key);
         } else {
             self.make_room(owner)?;
@@ -777,7 +787,11 @@ impl Browsers {
         let start = if folder.is_some() {
             Some(folder::start())
         } else {
-            element.url.clone()
+            element
+                .resume_url
+                .as_ref()
+                .or(element.url.as_ref())
+                .cloned()
         };
         let generation = self.next_generation();
         let page = Rc::new(Page {
@@ -800,7 +814,7 @@ impl Browsers {
             dark: Cell::new(None),
             folder,
             popups: popups::Popups::new(&element.popups),
-            profile: profile::Profile::new(element, owner, self.storage.as_deref()),
+            profile: profile::Profile::new(element, owner, self.storage.as_deref(), session),
             blocking: blocking::Blocker::new(element),
             window: Cell::new(None),
             wanted: Cell::new(None),
@@ -892,7 +906,7 @@ impl MoonframeApp {
         for (page, keystroke) in keys {
             app_keys::dispatch(page, keystroke, cx);
         }
-        if failed {
+        if self.browsers.profile_retry() || failed {
             cx.notify();
         }
     }

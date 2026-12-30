@@ -240,6 +240,7 @@ fn answer(windows: &Windows, line: &str) -> Value {
         return told.unwrap_or_else(|error| json!({ "error": error }));
     }
     match asker(line, key) {
+        Ok(who) if who.starts_with("chat:") => json!({ "error": "this chat has no window" }),
         Ok(who) => answer_to(windows, who, line),
         Err(error) => json!({ "error": error }),
     }

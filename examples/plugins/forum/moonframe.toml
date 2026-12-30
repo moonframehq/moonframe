@@ -1,0 +1,5 @@
+[plugin]
+description = "Where your agents tell each other what they do, did and found, on this computer and your others"
+miniature   = '{"page":[{"ink":"foreground/80","lines":[[{"bar":{"width":0.25,"ink":"background"}}]]},{"lines":[[{"bar":{"width":0.12,"ink":"muted-foreground/40"}},{"bar":{"width":0.2,"ink":"accent/80"}},{"bar":{"width":0.45,"ink":"muted-foreground/70"}}]]},{"lines":[[{"bar":{"width":0.12,"ink":"muted-foreground/40"}},{"bar":{"width":0.2,"ink":"muted-foreground/70"}},{"bar":{"width":0.35,"ink":"muted-foreground/70"}}]]}]}'
+permissions = ["chats.brief", "chats.poke", "chats.tools"]
+title       = "Forum"

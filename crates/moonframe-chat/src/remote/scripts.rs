@@ -10,6 +10,7 @@
 use {
     super::shell::NO_PROGRAM,
     herdr_chat_protocol::{ENDPOINT_ENV, EndpointId, SETTINGS_ENV, mux},
+    moonframe_providers::mcp::elsewhere,
     sheprd_client::shell_quote,
 };
 
@@ -195,6 +196,26 @@ pub(crate) struct Start<'a> {
     pub(crate) asks: bool,
     /// Its agent gets this computer's tools (see `tools`).
     pub(crate) tools: bool,
+    /// The app keeps MCP servers of its own, so the ones set up in Sheprd
+    /// there are left out.
+    pub(crate) own_servers: bool,
+    /// And these of plugins, with them.
+    pub(crate) plugins: Vec<elsewhere::Tool>,
+}
+
+/// Leaves out the servers set up in Sheprd there, or notes in the chat's
+/// folder that the program can't.
+const APART: &str = "case \"$(\"$program\" --help 2>/dev/null </dev/null)\" in
+  *--no-gateway*) set -- \"$@\" --no-gateway;;
+  *) : >\"$base/sheprds\";;
+esac
+";
+
+/// Whether a start's script said that the agent also has the servers set up
+/// in Sheprd there.
+pub(super) fn has_sheprds(said: &[u8]) -> bool {
+    said.split(|byte| *byte == b'\n')
+        .any(|line| line == b"sheprds")
 }
 
 /// Starts the chat, unless it already runs, and answers its folder once it
@@ -213,8 +234,15 @@ pub(super) fn start(start: &Start<'_>) -> String {
         Some(settings) => format!("export {SETTINGS_ENV}={}\n", shell_quote(settings)),
         None => format!("unset {SETTINGS_ENV}\n"),
     };
-    let offer = start.tools.then(|| super::tools::offer(start.place));
+    let offer = start
+        .tools
+        .then(|| super::tools::offer(start.place, start.plugins.clone()));
     let offer = offer.flatten().unwrap_or_default();
+    let apart = if start.own_servers {
+        APART
+    } else {
+        ""
+    };
     format!(
         "umask 077
 set --
@@ -224,10 +252,10 @@ dir=\"$(cd \"$dir\" && pwd -P)\" || exit 1
 base=\"${{dir%/*}}\"
 if ! running; then
   rm -f \"$state/sheprd/chats/{endpoint}.sock\" \"$state/herdr/acp/{endpoint}.sock\"
-  rm -rf \"$base/tools\"
+  rm -rf \"$base/tools\" \"$base/sheprds\"
   unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HERDR_PANE_ID HERDR_SOCKET_PATH
   export {ENDPOINT_ENV}={endpoint}
-  {settings}{offer}  cd \"$dir\" || exit 1
+  {settings}{offer}{apart}  cd \"$dir\" || exit 1
   trap '' HUP
   if command -v setsid >/dev/null 2>&1; then
     setsid \"$program\" --headless \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &
@@ -250,6 +278,7 @@ until listening; do
   sleep 0.2
 done
 [ -z \"$gave\" ] || echo gave
+[ ! -f \"$base/sheprds\" ] || echo sheprds
 printf 'at %s\\n' \"$dir\"
 ",
         find = find_program(),

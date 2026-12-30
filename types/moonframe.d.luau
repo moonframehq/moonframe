@@ -2987,6 +2987,9 @@ export type BrowserProps = {
 	state: string?,
 	id: string?,
 	url: string?,
+	-- Last http(s) address to restore when the host creates a view. Changing
+	-- it leaves a live browser alone. Requires an http(s) url.
+	resume_url: string?,
 	-- A folder app, in place of `url`: an absolute folder whose
 	-- `index.html` shows in an opaque origin with no network, its scripts
 	-- and stylesheets from the folder only.
@@ -2998,10 +3001,11 @@ export type BrowserProps = {
 	-- the mod, apart from the sign-ins the app's other pages share: a page
 	-- for an agent, or a second account. It starts signed out. Kept across
 	-- launches on macOS 14 and later, but for sign-ins a site ends with the
-	-- session, and deleted when the user agrees to `forget-sign-ins`; on
-	-- older macOS and on Windows it lasts while the page is open. Another
-	-- name is another page. Windows is not proved to keep two profiles that
-	-- are open at once apart: use one at a time there.
+	-- session, and deleted when the user agrees to `forget-sign-ins` or
+	-- uninstalls the mod; past eight of a mod's, on older macOS and on
+	-- Windows it lasts while the page is open. Another name is another page.
+	-- Windows shows one profile at a time: a page with another waits, with an
+	-- error in its place, until the first is on screen no longer.
 	profile: string?,
 	-- The page's zoom factor, 0.25 to 5.
 	zoom: number?,
@@ -4634,16 +4638,35 @@ export type Acp = {
 	runs: { AcpRun },
 }
 
+-- A model an engine or a voice runs on this computer; `size` in bytes.
+export type SpeechModel = {
+	state: "missing" | "downloading" | "ready" | "failed",
+	percent: number,
+	size: number,
+	error: string?,
+}
+
+-- A language of an engine that hears one at a time. Those with one `pack`
+-- share a model: `ready` once it is there, `size` in bytes, and `model` while
+-- it downloads or once that failed.
+export type SpeechLanguage = { id: string, name: string, pack: string, ready: boolean, size: number, model: SpeechModel? }
+
 -- `app.speech`, from providers/speech: dictation, for `use "dictation"`.
 export type SpeechEngine = {
 	name: string,
 	title: string,
-	kind: "apple" | "command" | "remote" | "host",
+	kind: "apple" | "command" | "host" | "parakeet" | "remote" | "sherpa" | "tinyasr",
 	-- Whether the user's voice leaves this machine.
 	remote: boolean,
 	ready: boolean,
 	-- What the user can do about it, when it is not ready.
 	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
 }
 
 export type Speech = {
@@ -4659,6 +4682,8 @@ export type Speech = {
 	-- How loud it is, from 0 to 1, and how long it has listened.
 	level: number,
 	seconds: number,
+	-- Why the last `download` or `remove` of a model could not be done.
+	problem: string?,
 }
 
 -- `app.voice`, from the Voice plugin's providers/voice: a spoken conversation
@@ -4672,6 +4697,12 @@ export type VoiceChoice = {
 	ready: boolean,
 	-- What the user can do about it, when it is not ready.
 	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
 }
 
 export type Voice = {
@@ -4699,7 +4730,8 @@ export type Voice = {
 	-- What can hear and what can read, each with its voices.
 	engines: { VoiceChoice },
 	voices: { VoiceChoice & { voices: { { id: string, name: string } } } },
-	-- Those picked, by name; `voice` is one of the reader's.
+	-- Those picked, by name; `voice` is one of the reader's, and `language`
+	-- what answers are written and read in.
 	listen: string,
 	speak: string,
 	voice: string?,
@@ -4717,8 +4749,6 @@ export type Voice = {
 	server_error: string?,
 	-- A voice is being tried.
 	sampling: boolean,
-	-- The models of `local`; `size` in bytes.
-	models: { state: "missing" | "downloading" | "ready" | "failed", percent: number, size: number, error: string? },
 }
 
 -- A native provider's answer to an action a mod asked for, arriving in that
@@ -5167,23 +5197,28 @@ export type PdfMsg = {
 
 -- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
 -- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
--- needs a `profile`, and a web address: not a file. `act` is
--- "read": the page as `text` for an agent, with `title` and `url`. What can
---   be used in it has a name such as `s1e2`, good until the page is read again
---   or changes;
+-- needs a `profile` and an HTTP or HTTPS address. Use the plain browser id in its own
+-- module. Reloads and permission loss discard pending results.
+-- "go": to `url`, an http or https address, even the one it shows; "back": to
+--   the page before. `navigate` says when it loaded;
+-- "read": up to 32 KiB of `text` with omissions marked, plus `title` and `url`.
+--   Each element has a name such as `s1e2`, good until the page changes
+--   or is read again;
 -- "click", "fill" (`text`) and "press" (`key`), each on an `element` by that
 --   name: heard back with where it was, `at` `{ x, y, width, height }`;
 -- "scroll" by `x` and `y`: heard back with where the page is then;
 -- "picture": what shows, a PNG, as `picture`, a path `ui.image` shows and
 --   `app:answer` takes. A mod keeps its newest 50, for a day;
 -- "pause": while `paused` every other act is refused, and what was asked
---   before is not heard. For the user's own button.
+--   before is not heard. A dispatched action may still happen. Read again
+--   after resuming and check before retrying. For the user's own button.
 -- With `reply`, the mod hears it back with those, or `error`. What a page
 -- says is its own: give it to an agent as data. Only of a plugin the user gave
 -- `pages.control`, or of a mod the app ships.
 export type PageMsg = {
 	browser: string,
-	act: "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	act: "go" | "back" | "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	url: string?,
 	element: string?,
 	text: string?,
 	key: ("enter" | "escape" | "up" | "down" | "left" | "right")?,
@@ -5255,7 +5290,8 @@ export type ShowMsg = {
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
 -- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
--- `picture` shows the agent one `app:page` took for this mod: its path.
+-- `picture` takes the path of an unchanged `app:page` capture for this mod
+-- from the current window session since its last reload (up to 8 MiB).
 export type AnswerMsg = {
 	call: string,
 	text: string?,
@@ -5295,6 +5331,36 @@ export type KeepChatMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:poke-chat", msg = ... }` says to the agent of the chat
+-- `chat`, which goes to work on it: `text`, within the limits of `SuggestMsg`,
+-- marked as a plugin's and not the user's. Only a mod of an installed package
+-- the user gave `chats.poke` may; the app's shell hears `{ chat, text, by, key? }`
+-- on `app/poke-chat`. `reply` comes back as `SuggestMsg`'s; in Simple, whether
+-- the chat was woken is on `shell/poked`, `{ chat, by, key?, ok, error?, n }`.
+export type PokeChatMsg = {
+	chat: string,
+	text: string,
+	key: string?,
+	reply: Data?,
+}
+
+-- What the app's shell alone hears on the topic `app/broken`: a list of these,
+-- each time what is broken of the mods it draws changes, and `{}` once all
+-- draws again. `error` may quote what the window holds.
+export type BrokenPart = {
+	mod: string,
+	-- The mounted copy (`shown` of `window-5#shown`), and the part of it that
+	-- broke (`window-5#shown/list#a`).
+	copy: string,
+	key: string,
+	error: string,
+	phase: "load" | "update" | "view",
+	-- What the copy is drawn with, and the message its `update` failed on.
+	props: Data?,
+	msg: Data?,
+	-- How often it was loaded: a changed file that fails alike is news.
+	loads: number,
+}
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
 -- with `id = field`, around its selection, keeping undo and focus; the
 -- field then sends its `change`. `wrap` puts `{ before, after }` around the
@@ -5979,8 +6045,8 @@ export type AgentToolField = string | {
 }
 
 -- A tool of the mod's for the agents in the user's chats, under the plugin's
--- name. A call arrives in `update` as `{ tool = name, args = { ... }, call =
--- "..." }`; answer it with `app:answer` within a minute. Only of a plugin the
+-- name. A call arrives in `update` as an `AgentToolCall`; answer it with
+-- `app:answer` within a minute. Only of a plugin the
 -- user gave `chats.tools`, or of a mod the app ships. A mod gives up to 20, with
 -- 8000 characters in all their names and descriptions: every chat pays for them. The mods of a
 -- plugin share these limits.
@@ -5995,6 +6061,25 @@ export type AgentTool = {
 	reads: boolean?,
 	-- The app asks the user each time.
 	asks: boolean?,
+	-- The agent of a chat on another computer gets it too, where the user let
+	-- that chat use this computer. Not one that `asks`.
+	elsewhere: boolean?,
+}
+
+-- A call of one of the mod's tools. All but `args` is the app's word, not the
+-- agent's.
+export type AgentToolCall = {
+	tool: string,
+	args: { [string]: string | number | boolean },
+	-- For `app:answer`.
+	call: string,
+	-- When, in seconds after 1970 (UTC), as `ui.date` takes it.
+	at: number,
+	-- The window of the agent's chat (`"window-3"`), the last part of that
+	-- chat's `cwd` in `app.chat.chats`; nil when the app can't tell.
+	by: string?,
+	-- The computer the agent runs on, by name, when it is another.
+	host: string?,
 }
 
 -- What agents may do with a mod, through the app's own tools (`look`, `act`,
@@ -6834,6 +6919,7 @@ type UseChatPromptProps = {
 	read guest: string?,
 	read context: boolean?,
 	read auto: boolean?,
+	read poke: string?,
 }
 type UseChatPullsProps = {
 	read pulls: { any }?,
@@ -9156,6 +9242,22 @@ type UseShareBarProps = {
 	read width: number?,
 	read height: number?,
 }
+type UseSharedPageStep = any
+type UseSharedPagePage = any
+type UseSharedPageProps = {
+	read id: string?,
+	read url: string?,
+	read profile: string?,
+	read page: UseSharedPagePage?,
+	read navigate: any,
+	read agent: string?,
+	read at: { read x: number, read y: number }?,
+	read paused: boolean?,
+	read pause: any,
+	read close: any,
+	read steps: { UseSharedPageStep }?,
+	read event: string?,
+}
 type UseSheetProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -9286,6 +9388,19 @@ type UseSparklineProps = {
 	read height: number?,
 	read hot: number?,
 }
+type UseSpeechModelsProps = {
+	read id: string?,
+	read engines: { any }?,
+	read voices: { any }?,
+	read listen: string?,
+	read speak: string?,
+	read to: string,
+	read asked: any,
+	read compact: boolean?,
+	read together: boolean?,
+}
+type UseSpeechModelsState = any
+type UseSpeechModelsRow = any
 type UseSplitTreeTreeNode = any
 type UseSplitTreeProps = {
 	read root: UseSplitTreeTreeNode,
@@ -10303,6 +10418,7 @@ type UseProps = {
 	["settings-page"]: UseSettingsPageProps,
 	["settings-row"]: UseSettingsRowProps,
 	["share-bar"]: UseShareBarProps,
+	["shared-page"]: UseSharedPageProps,
 	["sheet"]: UseSheetProps,
 	["shortcut-field"]: UseShortcutFieldProps,
 	["shortcuts"]: UseShortcutsProps,
@@ -10313,6 +10429,7 @@ type UseProps = {
 	["sign-in"]: UseSignInProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
+	["speech-models"]: UseSpeechModelsProps,
 	["split-tree"]: UseSplitTreeProps,
 	["split-view"]: UseSplitViewProps,
 	["spotlight-bars"]: UseSpotlightBarsProps,

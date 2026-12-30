@@ -5,7 +5,7 @@
 
 use {
     super::APP,
-    crate::{Data, Error, with_fields},
+    crate::{Data, Error, is_remote_url, with_fields},
     std::collections::BTreeMap,
 };
 
@@ -27,6 +27,10 @@ pub struct PageRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageAct {
+    /// Goes to a web address, even the one it shows.
+    Go(String),
+    /// To the page before.
+    Back,
     /// Its text, and what can be used in it, each with a name such as `s1e2`.
     Read,
     Click(String),
@@ -75,7 +79,8 @@ impl PageRequest {
 /// The keys `act` takes besides `browser`, `act` and `reply`.
 fn takes(act: &str) -> Option<&'static [&'static str]> {
     Some(match act {
-        "read" | "picture" => &[],
+        "read" | "picture" | "back" => &[],
+        "go" => &["url"],
         "click" => &["element"],
         "fill" => &["element", "text"],
         "press" => &["element", "key"],
@@ -100,7 +105,7 @@ pub(super) fn page(msg: &Data) -> Result<PageRequest, Error> {
     };
     let act = text("act", MAX_NAME)?;
     let takes = takes(&act).ok_or_else(|| {
-        fail("`act` is \"read\", \"click\", \"fill\", \"press\", \"scroll\", \"picture\" or \"pause\"")
+        fail("`act` is \"go\", \"back\", \"read\", \"click\", \"fill\", \"press\", \"scroll\", \"picture\" or \"pause\"")
     })?;
     if let Some(key) = (fields.keys()).find(|key| {
         !matches!(key.as_str(), "browser" | "act" | "reply") && !takes.contains(&key.as_str())
@@ -124,6 +129,12 @@ pub(super) fn page(msg: &Data) -> Result<PageRequest, Error> {
     };
     let element = || text("element", MAX_NAME);
     let act = match act.as_str() {
+        "go" => PageAct::Go(
+            (text("url", MAX_TEXT).ok())
+                .filter(|url| is_remote_url(url))
+                .ok_or_else(|| fail("`url` is an http or https address"))?,
+        ),
+        "back" => PageAct::Back,
         "read" => PageAct::Read,
         "click" => PageAct::Click(element()?),
         "fill" => PageAct::Fill {
@@ -145,8 +156,12 @@ pub(super) fn page(msg: &Data) -> Result<PageRequest, Error> {
             _ => return Err(fail("`paused` is a boolean")),
         },
     };
+    let browser = text("browser", MAX_NAME)?;
+    if !crate::node::is_plain_id(&browser) {
+        return Err(fail("`browser` must be a plain ui.browser id"));
+    }
     Ok(PageRequest {
-        browser: text("browser", MAX_NAME)?,
+        browser,
         act,
         reply: (fields.get("reply"))
             .filter(|reply| **reply != Data::Nil)
@@ -175,6 +190,9 @@ mod tests {
     fn each_act_takes_its_own() {
         let act = |name: &str| ("act", Data::from(name));
         let element = ("element", Data::from("s1e2"));
+        for id in ["", "child#one/a", "a/b", &"x".repeat(65)] {
+            assert!(read(&[act("read"), ("browser", id.into())]).is_err());
+        }
         assert_eq!(read(&[act("read")]), Ok(PageAct::Read));
         assert_eq!(
             read(&[act("press"), element.clone(), ("key", "enter".into())]),
@@ -191,6 +209,14 @@ mod tests {
             read(&[act("pause"), ("paused", true.into())]),
             Ok(PageAct::Pause(true))
         );
+        let go = |url: &str| read(&[act("go"), ("url", url.into())]);
+        assert_eq!(
+            go("http://localhost:3000"),
+            Ok(PageAct::Go("http://localhost:3000".to_owned()))
+        );
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "a.test"] {
+            assert!(go(url).unwrap_err().contains("http or https"), "{url}");
+        }
         for (wrong, why) in [
             (vec![act("run")], "`act` is"),
             (vec![act("read"), element.clone()], "takes no `element`"),

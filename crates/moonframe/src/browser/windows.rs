@@ -42,6 +42,7 @@ impl Browsers {
             }
         }
         self.room.left(window);
+        self.release_idle_profiles();
     }
 }
 

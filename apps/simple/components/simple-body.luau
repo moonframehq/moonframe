@@ -1,7 +1,6 @@
 -- What fills Simple under its bar: Earlier Chats, or a chat with its window
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
-local chat_history = use "chat-history"
 local chat_lookup = use "chat-lookup"
 local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
@@ -26,6 +25,7 @@ type Props = {
 	linked: boolean?,
 	mod: string?,
 	there: boolean,
+	staged: boolean?,
 	main: boolean?,
 	panes: { any }?,
 	shown: boolean,
@@ -63,6 +63,7 @@ return component {
 		["linked"] = "and it shows beside the chat",
 		["mod"] = "the window's mod",
 		["there"] = "the window is written",
+		["staged"] = "a plugin shows in its place",
 		["main"] = "false while its own view shows elsewhere (components/window-places)",
 		["panes"] = "its panes that show here",
 		["shown"] = "and shows",
@@ -94,6 +95,7 @@ return component {
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
 		if state.history then
+			local chat_history = use "chat-history"
 			return chat_history {
 				id = "list",
 				history = service and service.history,
@@ -156,7 +158,7 @@ return component {
 			}
 		end
 		local function stage(taken: any): any
-			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
+			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
 		end
 		if not columns then
 			return stage(props.taken)

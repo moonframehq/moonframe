@@ -200,7 +200,15 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
+| `stage` | | beside a chat, as large as its own window: for the chats that mod names on `simple/stage` |
 | `chat` | | right over the message box of the chat shown: `shell/panel-chat` if it has one, else `current` of `simple/chats` |
+
+Only the shell publishes `simple/chats`. A mod in `stage` can publish
+`{ windows = { "window-3" } }` on `simple/stage`. The host sets `by` to the
+publishing mod’s name. Send an empty list to clear just your own windows.
+Other regions cannot publish on this topic. Use the exact `window` key from
+`simple/chats`. For a worktree chat without its own window, this is `chat-<id>`
+and identifies a manual page only.
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
@@ -367,10 +375,11 @@ said in them, unless you allow it as you install it:
 |---|---|---|
 | `chats.read` | Read your chats: what you and your agents write, and what their tools do. It could send them to a website. | `app.chat` whole |
 | `chats.suggest` | Put messages in the chat's box for you to send. It cannot send them. | `app:suggest` |
-| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them, and could send it to a website. | `agents.tools` |
+| `chats.tools` | Give the agents in your chats tools. It gets what an agent passes them and which chat it is in, and could send both to a website. | `agents.tools` |
 | `chats.brief` | Tell the agent of each new chat something before your first message, which may change how it works. | `app:brief` |
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
+| `chats.poke` | Send a message to the agent of a chat you have, which goes to work on it by itself. The agent is told that you did not write it. | `app:poke-chat` |
 | `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
 
 The question lists each with an icon, a short name and these words, whether you
@@ -381,8 +390,9 @@ An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
 `~/.config/moonframe` (`profiles/simple` for Simple). It counts at once.
 
-No plugin can send a message in a chat you have, answer an agent's question, change a chat's mode
-or hide text in a message. Its components can't take the place of the app's
+Without `chats.poke`, no plugin can send a message in a chat you have; and no
+plugin can answer an agent's question, change a chat's mode, or hide text in a
+message. Its components can't take the place of the app's
 either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
 plugins bring one of the same name, each plugin's own mods use its own; any
@@ -458,6 +468,30 @@ from `init`: turned off or removed, a plugin keeps none. One keeps 100 at most.
 
 [Crew](../examples/plugins/crew) uses both.
 
+To wake the agent of a chat, send `app:poke-chat`:
+
+```lua
+return state, { { to = "app:poke-chat", msg = {
+	chat = "<id>",
+	text = "Checkout tests asks: is cart.ts free?",
+	key = "1", -- optional, echoed on shell/poked
+	reply = { msg = "asked" }, -- optional, as above
+} } }
+```
+
+- The agent gets `text` as a message, after the turn it is in, with words of the
+  app's that say a plugin sent it and that it allows nothing the user had not
+  asked for. The chat shows it as **Poke from** your package. What the agent does
+  then asks as that chat's mode says, and costs the user a turn.
+- The limits of `app:suggest` hold. No click is needed, so use it sparingly.
+- One poke waits in a chat at a time, and after five in a row a chat takes no more
+  until the user writes in it: two agents can't keep each other at work.
+- `reply` says whether you may ask. Whether the chat was woken comes on the topic
+  `shell/poked`: `{ chat, by, key?, ok, error?, n }`, `by` your package. A chat that ended is
+  the user's to resume; one asleep since the app closed is started again.
+
+[Forum](../examples/plugins/forum) has agents wake each other so.
+
 ## Tools for agents
 
 With `chats.tools`, a mod gives the agents in chats tools of its own, and with
@@ -514,16 +548,31 @@ return mod {
   each taking up to 16 values, with 8000 characters in all their names and
   descriptions. More is your mod's error. The mods of one plugin share these
   limits, and the brief's: those past them, by name, give none.
+- A call also says who made it, which the agent can't change: `by`, the window
+  of its chat (`"window-3"`, the last part of that chat's `cwd` in
+  `app.chat.chats`, or `"chat:<id>"` for a chat without a window), `at`, the
+  time in seconds as `ui.date` takes it, and `host`, the other computer's name
+  when it runs on one. `by` is nil when the app can't tell.
 - Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
   `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
+- With `pages.control`, `msg.by` also identifies the window (`window-3`) whose
+  page beside the chat the agent acts on.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it
   again to change it, or `{}` to take it back. A new chat hears the front window's,
   as your mod runs in each on its own. The app forgets it as it closes,
   so send it from `init`.
-- Chats on another computer get neither.
+- A chat on another computer gets no brief, and only tools with `elsewhere =
+  true`, once the user turned on **Let it use this computer** for that chat. So
+  say in `about` when to use them. It has them as `<mod>__<tool>`, the two at most
+  42 characters. The app asks the user there, with what the agent passes, unless
+  they let agents use the plugin's tools without asking. One with `asks = true`
+  never goes there.
+
+[Forum](../examples/plugins/forum) does all of it: agents tell each other what
+they do.
 
 ### One of a kind
 
@@ -584,19 +633,30 @@ return state, { { to = "app:page", msg = {
 } } }
 ```
 
-- `read` gives the page's text and what can be used in it, each with a name such as
-  `s1e2`. `click`, `fill` and `press` take that name as `element`. One that is gone,
-  hidden, disabled or covered is refused, and the error says so.
-- `picture` takes one of what shows: a path for `ui.image`, and for `app:answer`'s
-  `picture`.
-- `pause` stops the agent for the user. While a page is paused, every other act is
-  refused, and what was asked before is not heard.
+- `go` takes a web address as `url`, and `back` goes to the page before. The first page
+  is the element's own `url`.
+- Use the browser's plain `id` in the module that drew it. A parent cannot name a
+  mounted component's browser by path. Reloading a module in the mount chain or
+  removing its permission discards pending page replies.
+- `read` gives up to 32 KiB of page text and elements, marking omissions so
+  the result fits directly in `app:answer`. Each element has a name such as
+  `s1e2`. Pass that name as `element` to `click`, `fill` or `press`. The host
+  reports an error if the element is gone, hidden, disabled or covered.
+- `picture` returns a path for `ui.image`. For `app:answer`, use an unchanged
+  capture returned to this mod in the current window session since its last
+  reload. The host verifies the contents and accepts up to 8 MiB. When a capture
+  evicts older pictures, `expired` lists their paths.
+- `pause` refuses new actions and discards pending results. WebKit may still
+  execute an action it already received, including navigation. After resuming,
+  read the page again and check the outcome before retrying. The host requires
+  a successful new read before another action.
 - What a page says is its own. Give it to the agent as data, as `read` words it.
 - A copy of your mod that a panel shows has pages of its own, and works them if all
   that draw it may. An agent's call comes to the mod itself, so put a page it works
   where the app draws the mod.
 
-`PageMsg` in the types lists all of it.
+`PageMsg` in the types lists all of it. [Browser](../examples/plugins/browser) does all
+of this with the component `shared-page`.
 
 ## Its version
 

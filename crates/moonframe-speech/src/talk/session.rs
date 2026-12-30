@@ -5,15 +5,16 @@
 //! over it with headphones on: without them it would hear the answer.
 
 use {
-    super::{
-        choices::Choices,
-        mouth::{Mouth, Reader},
-    },
     crate::{
         Cancel, Shared,
         audio::Audio,
         capture::{Heard, Listener},
         engine::Engine,
+        local::Models,
+        talk::{
+            choices::Choices,
+            mouth::{Mouth, Reader},
+        },
         voice::{SpeechChunks, Wav},
     },
     moonframe_providers::Origin,
@@ -118,6 +119,19 @@ pub(super) struct Session {
 }
 
 impl Session {
+    /// Whether it hears or reads with the files `models`.
+    pub(super) fn uses(&self, models: &Arc<Models>) -> bool {
+        #[cfg(feature = "recognizers")]
+        let hears = self.engine.local().map(|local| local.files());
+        #[cfg(not(feature = "recognizers"))]
+        let hears: Option<Arc<Models>> = None;
+        let reads = self.reader.as_ref().and_then(|it| it.speaker.files());
+        [hears, reads]
+            .iter()
+            .flatten()
+            .any(|used| Arc::ptr_eq(used, models))
+    }
+
     pub(super) fn new(
         (owner, origin): (String, Origin),
         engine: Engine,
@@ -198,14 +212,15 @@ impl Session {
         };
         reading.at = Instant::now();
         reading.done = done;
+        if reading.hushed {
+            return;
+        }
         let pieces = if done {
             reading.chunks.finish(text)
         } else {
             reading.chunks.next(text)
         };
-        if !reading.hushed
-            && let Some(reader) = &self.reader
-        {
+        if let Some(reader) = &self.reader {
             self.mouth.say(pieces, reader);
         }
     }
@@ -494,7 +509,7 @@ fn meaningful(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::meaningful;
+    use crate::talk::session::meaningful;
 
     #[test]
     fn a_breath_or_a_named_sound_is_no_message() {
