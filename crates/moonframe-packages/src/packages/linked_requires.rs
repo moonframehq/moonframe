@@ -346,4 +346,29 @@ mod tests {
             "-- reviewed"
         );
     }
+
+    #[test]
+    fn cli_remove_refuses_required_package_and_disable_keeps_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let kit = app.join("kit");
+        write(&app, MANIFEST, "[app]\nname = 'x'\nrequires = ['./kit']\n");
+        write(&app, "main.luau", SHELL);
+        write(&kit, "components/kit.luau", COMPONENT);
+
+        let own = dir.path().join("own");
+        link(&own, app.to_str().unwrap(), &yes).unwrap();
+        link_shipped(&own, kit.to_str().unwrap(), &yes).unwrap();
+
+        let run = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            super::super::run(&own, None, &[], &[], &args)
+        };
+        assert_eq!(run(&["remove", "kit"]), std::process::ExitCode::FAILURE);
+        let kit_real = kit.canonicalize().unwrap();
+        assert_eq!(enabled_layers(&own, true).0, vec![kit_real]);
+
+        assert_eq!(run(&["disable", "kit"]), std::process::ExitCode::SUCCESS);
+        assert!(enabled_layers(&own, true).0.is_empty());
+    }
 }

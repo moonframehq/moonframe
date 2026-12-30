@@ -384,7 +384,7 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
 }
 
 /// The ids of the packages an app in `own` requires.
-fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
+pub(super) fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
     let list = List::read(own)?;
     let mut needed = BTreeSet::new();
     for (id, entry) in &list.package {
