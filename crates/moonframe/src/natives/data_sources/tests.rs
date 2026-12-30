@@ -29,7 +29,7 @@ fn only_the_guarded_picker_receives_its_page_in_its_own_window() {
         Arc::new(move |event| {
             let _ = send.send(event);
         }),
-        crate::natives::natives(),
+        crate::natives::natives(&crate::app::Windows::default()),
         Some(Default::default()),
     );
     assert!(!providers.running(NAME));
