@@ -1,0 +1,5 @@
+kind  = "native"
+start = "on-demand"
+
+[settings]
+launchers = ["launcher#shown"]

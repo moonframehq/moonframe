@@ -42,7 +42,24 @@ local function id_of(item: any): string?
 	return if item.row then item.row.chat elseif item.copy then item.copy.id else nil
 end
 
-local all = { MARK = MARK, pack = pack, unpack_row = unpack_row, id_of = id_of }
+local function place_of(state: any, props: any): any
+	if state.place ~= nil then
+		return state.place
+	elseif props.start then
+		return props.start
+	end
+	-- With no chat yet, there are the examples to see.
+	local none = props.history and props.history.total == 0 and #(props.copies or {}) == 0
+	local examples = props.examples
+	return if none and examples and not examples.hidden then "examples" else "recent"
+end
+
+-- Whether the provider has the chats of a place.
+local function paged(place: any): boolean
+	return place ~= "examples" and place ~= "received" and place ~= "saved"
+end
+
+local all = { place_of = place_of, paged = paged, MARK = MARK, pack = pack, unpack_row = unpack_row, id_of = id_of }
 
 return component {
 	title = "History Lines",

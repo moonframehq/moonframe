@@ -2,6 +2,7 @@
 -- same pane of the same splits, with room for the window on each side of it,
 -- so the window slides in and the chat only moves over.
 
+local plugin_stage = use "plugin-stage"
 local window_frame = use "window-frame"
 
 type Size = { width: number, height: number }
@@ -12,6 +13,7 @@ type Props = {
 	mod: string?,
 	talk: any,
 	there: boolean,
+	staged: boolean?,
 	main: boolean?,
 	panes: { any }?,
 	shown: boolean,
@@ -33,7 +35,8 @@ return component {
 		["room"] = "counts the times it was opened with no room for its window, which then asks again",
 		["mod"] = "the window's mod",
 		["talk"] = "the chat",
-		["there"] = "its window is written",
+		["there"] = "its window is written, or a plugin has something there",
+		["staged"] = "a plugin shows there instead (components/plugin-stage)",
 		["main"] = "false while its own view shows elsewhere (components/window-places)",
 		["panes"] = "its panes that show here: { key, title, min }",
 		["shown"] = "and shows",
@@ -52,7 +55,8 @@ return component {
 		local height = math.clamp(tonumber(place.height) or 260, 160, 600)
 		-- Its own id, so each chat's window asks for room once, and again each time
 		-- its chat is opened without it.
-		local content = props.there and props.mod and window_frame { id = `w{n}-{props.room or 0}`, mod = props.mod, width = props.roomy.width + taken.wanted, height = props.roomy.height + taken.height, small = place.small == true, main = props.main, panes = props.panes }
+		local grown = { width = props.roomy.width + taken.wanted, height = props.roomy.height + taken.height }
+		local content = if props.staged then plugin_stage { n = n, width = grown.width, height = grown.height } else props.there and props.mod and window_frame { id = `w{n}-{props.room or 0}`, mod = props.mod, width = grown.width, height = grown.height, small = place.small == true, main = props.main, panes = props.panes }
 		if side == "float" and shown then
 			return ui.column {
 				grow = true,

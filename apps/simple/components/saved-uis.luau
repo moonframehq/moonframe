@@ -1,10 +1,11 @@
 -- The saved UIs, as cards with their pictures: a place of Earlier
 -- Chats. A click opens one beside a new chat; its menu starts a chat on a copy,
--- makes it what Simple opens with, copies a simple:// link to it, renames or
+-- makes it what Simple opens with, shares it, copies a link, renames or
 -- deletes it.
 
 local context_menu = use "context-menu"
 local icon_button = use "icon-button"
+local share_ui = use "share-ui"
 local start_picker = use "start-picker"
 local ui_sketch = use "ui-sketch"
 
@@ -17,6 +18,7 @@ type State = {
 	focus: boolean,
 	-- The card whose menu is open, and the one being renamed.
 	menu: string?,
+	sharing: { id: string, name: string, updated: string, missing_board: boolean? }?,
 	naming: string?,
 	name: string,
 	-- "When Simple opens" is open.
@@ -45,6 +47,7 @@ local function card(props: Props, state: State, saved: any): Element
 			{ id = "start", label = if props.start == saved.id then "Use Default Home" else "Make This My Home", icon = "house" },
 			"separator",
 			{ id = "rename", label = "Rename…", icon = "pencil" },
+			{ id = "share", label = "Share…", icon = "share" },
 			-- components/simple-links opens it.
 			{ id = "link", label = "Copy Link", icon = "link", copy = `simple://saved/{saved.id}` },
 			{ id = "delete", label = "Delete", icon = "trash-2", danger = true },
@@ -106,7 +109,9 @@ return component {
 		state.problem = nil
 		-- A field names its message beside what is typed.
 		local kind = if type(msg) == "table" then msg.msg else msg
-		if kind == "close" then
+		if kind == "dismiss-share" then
+			state.sharing = nil
+		elseif kind == "close" then
 			state.menu = nil
 			state.naming = nil
 			state.choosing = false
@@ -153,11 +158,15 @@ return component {
 				return state, { { to = "parent", msg = { start_with = if props.start == id then "home" else id } } }
 			elseif msg.act == "delete" then
 				return state, { { to = "parent", msg = { ask = { delete_ui = id } } } }
-			elseif msg.act == "rename" then
-				state.naming = id
+			elseif msg.act == "rename" or msg.act == "share" then
 				for _, saved in state.list or {} do
 					if saved.id == id then
-						state.name = saved.name
+						if msg.act == "share" then
+							state.sharing = { id = id, name = saved.name, updated = saved.updated, missing_board = saved.missing_board }
+						else
+							state.naming, state.name = id, saved.name
+						end
+						break
 					end
 				end
 			end
@@ -173,6 +182,7 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
+		local sharing = state.sharing
 		local found: { any } = {}
 		local query = string.lower(state.query)
 		for _, saved in state.list or {} do
@@ -218,7 +228,7 @@ return component {
 						id = "saved",
 						class = "history-field",
 						grow = true,
-						focus = state.focus and state.naming == nil,
+						focus = state.focus and state.naming == nil and not sharing,
 						blur = "left",
 						value = state.query,
 						placeholder = "Search saved UIs",
@@ -241,6 +251,7 @@ return component {
 					query == "" and ui.text { "The bookmark over a chat's window saves it here.", size = "small", tone = "muted" },
 				}
 				else ui.list { id = "saved-uis", grow = true, count = math.ceil(#found / across), row_height = CARD.height + CARD.gap, row = row },
+			sharing and share_ui { id = sharing.id, saved = sharing.id, name = sharing.name, updated = sharing.updated, missing_board = sharing.missing_board, mac = props.mac },
 		}
 	end,
 }

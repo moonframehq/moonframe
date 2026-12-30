@@ -2,19 +2,25 @@
 //! each, for a writing app (`apps/folio`). It works on the user's own
 //! files, so it needs the user's access, which Wasm has not.
 //!
-//! Publishes `app.library`:
+//! By default publishes `app.library`. Set `[settings] readers` to send
+//! this data only as `{ library = ... }` to named instances that send
+//! `{ watch = true }`. Only readers can act, further limited by `writers`
+//! if set. Both lists match exact instance names.
+//!
+//! The library contains:
 //!
 //! - `documents`: every document, newest first: `{ id, title, excerpt,
 //!   words, modified ("Today, 14:02"), favorite, trashed }`
-//! - `current`: the open document, `{ id, text, opened }`. `text` is the file
-//!   as it was when opened (and stays so while it is edited), so the editor
-//!   never gets its own keystrokes back late; `opened` identifies an opening
-//!   across restarts too. One too large to send has `too_large = true` and
-//!   no text.
+//! - `current`: the open document, `{ id, text, opened, trashed }`. `text` is the file
+//!   as opened in Folio, or the latest draft for a private reader that may
+//!   remount between edits. `opened` identifies an opening
+//!   across restarts too. Private openings change when another editor saves.
+//!   One too large to send has `too_large = true` and no text.
 //! - `folder`: where the files are
 //! - `hidden`: documents left out past [`MAX_DOCUMENTS`], the oldest
 //!
-//! Messages, one key each: `open = id`; `save = { id, opened, text }`, its
+//! Messages: `open = id` (add `trashed = true` to open only from the trash);
+//! `save = { id, opened, text }`, its
 //! new text, written once typing stops; `new = true`; `favorite = id`;
 //! `trash = id` and `restore = id`; `trash_current = true`; `purge = id`,
 //! which only ever takes a document from the trash.
@@ -25,8 +31,11 @@
 //! folder. Each edit is journaled before it is published, then recovered at
 //! the next start if the app stopped before its debounced write.
 
+// keep-sorted start
+mod access;
 mod store;
 mod text;
+// keep-sorted end
 
 use {
     moonframe_core::Data,
@@ -63,6 +72,7 @@ pub fn native() -> Box<dyn Native> {
 
 #[derive(Default)]
 struct Provider {
+    access: access::Access,
     library: Option<Library>,
     /// What was published last.
     last: Option<String>,
@@ -70,6 +80,19 @@ struct Provider {
 }
 
 impl Provider {
+    fn start_in(&mut self, host: &Handle, root: PathBuf) -> Result<(), String> {
+        self.access = access::Access::new(host.settings());
+        let library = Library::open(root, &samples(host))
+            .map_err(|problem| format!("the documents folder: {problem}"))?;
+        self.library = Some(library);
+        if self.access.private() {
+            host.publish_json(&json!({ "available": true }));
+        } else {
+            self.publish(host);
+        }
+        Ok(())
+    }
+
     fn publish(&mut self, host: &Handle) {
         let Some(library) = &mut self.library else {
             return;
@@ -77,7 +100,7 @@ impl Provider {
         self.looked = Some(Instant::now());
         let (value, line) = library.published();
         if self.last.as_ref() != Some(&line) {
-            host.publish_json(&value);
+            self.access.publish(host, value);
             self.last = Some(line);
         }
     }
@@ -85,12 +108,27 @@ impl Provider {
 
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
-        let samples = samples(host);
-        let library = Library::open(folder(host), &samples)
-            .map_err(|problem| format!("the documents folder: {problem}"))?;
-        self.library = Some(library);
-        self.publish(host);
-        Ok(())
+        self.start_in(host, folder(host))
+    }
+
+    fn needs_tick(&self) -> bool {
+        // Reading just the public availability flag never starts folder scans.
+        self.looked.is_some()
+            || self
+                .library
+                .as_ref()
+                .is_some_and(|lib| lib.pending.is_some())
+    }
+
+    fn next_tick(&self) -> Option<Duration> {
+        let library = self.library.as_ref()?;
+        if library.pending.is_some() {
+            return Some(QUIET.saturating_sub(library.typed.elapsed()));
+        }
+        Some(
+            self.looked
+                .map_or(LOOK, |last| LOOK.saturating_sub(last.elapsed())),
+        )
     }
 
     fn tick(&mut self, host: &Handle) {
@@ -101,7 +139,10 @@ impl Native for Provider {
         if written && let Err(problem) = library.flush() {
             // The journal keeps the edit; try again after another wait.
             library.typed = Instant::now();
-            host.fail(format!("saving: {problem}"));
+            // A successful retry must clear the error even for identical text.
+            self.last = None;
+            self.access
+                .error(host, &format!("Saving failed, retrying: {problem}"));
             return;
         }
         if written || self.looked.is_none_or(|looked| quiet(looked, LOOK)) {
@@ -109,12 +150,58 @@ impl Native for Provider {
         }
     }
 
-    fn receive(&mut self, host: &Handle, _from: &str, message: Data) {
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        if !self.access.may_read(from) {
+            return;
+        }
+        if message.get("watch").and_then(Data::as_bool) == Some(true) {
+            // Never run an action piggybacked on a read-only request.
+            if self.access.private() {
+                self.access.watch(host.origin(), from);
+                self.last = None;
+                self.publish(host);
+            }
+            return;
+        }
+        if !self.access.may_write(from) {
+            return;
+        }
         let Some(library) = &mut self.library else {
             return;
         };
-        if let Err(problem) = library.receive(&to_json(&message)) {
-            host.fail(problem.to_string());
+        let mut message = to_json(&message);
+        let private_edit = self.access.private() && message["save"].is_object();
+        if private_edit {
+            let Some(current) = &library.current else {
+                return;
+            };
+            let save = &mut message["save"];
+            let Some(token) = self.access.opening(host.origin(), from, &current.opened) else {
+                return;
+            };
+            if save["opened"].as_str() != Some(&token) || !save["text"].is_string() {
+                return;
+            }
+            save["opened"] = current.opened.clone().into();
+        }
+        if let Err(problem) = library.receive(&message) {
+            self.last = None;
+            self.access.error(host, &problem.to_string());
+            return;
+        }
+        if private_edit {
+            // The editor already has this text. Keep it for a fresh mount,
+            // but rescan and send the list only after the debounced write.
+            if let Some((path, text)) = &library.pending
+                && let Some(current) = library.current.as_mut().filter(|c| c.path == *path)
+            {
+                current.text = Some(text.clone());
+                self.access.edited(host.origin(), from);
+                // Even undoing back to the last published text invalidates
+                // other editors' tokens.
+                self.last = None;
+            }
+            return;
         }
         self.publish(host);
     }
@@ -238,9 +325,15 @@ impl Library {
         Ok(())
     }
 
-    fn open_doc(&mut self, doc: &str) -> io::Result<()> {
+    fn open_doc(&mut self, doc: &str, trash: bool) -> io::Result<()> {
         self.flush()?;
-        let Some((path, _)) = self.folder.find(doc) else {
+        let found = if trash && valid(doc) {
+            let path = self.folder.path_of(doc, true);
+            path.is_file().then_some(path)
+        } else {
+            self.folder.find(doc).map(|(path, _)| path)
+        };
+        let Some(path) = found else {
             return Ok(());
         };
         self.opened += 1;
@@ -321,7 +414,7 @@ impl Library {
         let word = |key: &str| message.get(key).and_then(Value::as_str);
         let flag = |key: &str| message.get(key).and_then(Value::as_bool) == Some(true);
         if let Some(doc) = word("open") {
-            return self.open_doc(doc);
+            return self.open_doc(doc, flag("trashed"));
         }
         if let Some(save) = message.get("save").filter(|save| save.is_object()) {
             return self.save(save);
@@ -330,7 +423,7 @@ impl Library {
             self.flush()?;
             let doc = self.folder.fresh_name();
             fs::write(self.folder.path_of(&doc, false), "# ")?;
-            return self.open_doc(&doc);
+            return self.open_doc(&doc, false);
         }
         if let Some(doc) = word("favorite").filter(|doc| self.folder.find(doc).is_some()) {
             let mut stars = self.folder.favorites();
@@ -377,7 +470,7 @@ impl Library {
                 .or(documents.first());
             if let Some(id) = first.and_then(|doc| doc["id"].as_str()) {
                 // Nothing is pending with no document open.
-                let _ = self.open_doc(id);
+                let _ = self.open_doc(id, false);
             }
         }
         documents
@@ -393,7 +486,11 @@ impl Library {
             json!({
                 "documents": documents,
                 "hidden": hidden,
-                "current": current.map(Current::json),
+                "current": current.map(|doc| {
+                    let mut value = doc.json();
+                    value["trashed"] = (doc.path == self.folder.path_of(&doc.id, true)).into();
+                    value
+                }),
                 "folder": self.folder.root.to_string_lossy(),
             })
         };

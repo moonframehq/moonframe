@@ -9320,6 +9320,7 @@ dependencies = [
  "moonframe-mcp-servers",
  "moonframe-media",
  "moonframe-memories",
+ "moonframe-metrics",
  "moonframe-msgvault",
  "moonframe-mux",
  "moonframe-notes",
@@ -9898,6 +9899,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-metrics"
+version = "1.11.0"
+dependencies = [
+ "chrono",
+ "memchr",
+ "moonframe-activity",
+ "moonframe-core",
+ "moonframe-env",
+ "moonframe-past",
+ "moonframe-providers",
+ "moonkit-tokens",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sysinfo 0.40.5",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-msgvault"
 version = "1.11.0"
 dependencies = [
@@ -10236,8 +10258,10 @@ dependencies = [
 name = "moonframe-speech"
 version = "1.11.0"
 dependencies = [
+ "anyhow",
  "block2 0.6.2",
  "cpal",
+ "flate2",
  "moonframe-core",
  "moonframe-packages",
  "moonframe-providers",
@@ -10252,6 +10276,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "tinyasr",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
  "ureq",
@@ -10415,6 +10440,16 @@ version = "0.1.0"
 source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "moonkit-tokens"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+dependencies = [
+ "moonkit-time",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -16481,6 +16516,11 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/tinyasr?rev=059a88d7b1a8f353b80b40826378a1e69f12a1ab#059a88d7b1a8f353b80b40826378a1e69f12a1ab"
 
 [[package]]
 name = "tinystr"

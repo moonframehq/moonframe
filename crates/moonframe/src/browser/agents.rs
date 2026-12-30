@@ -137,7 +137,7 @@ mod working {
         super::{Answer, Heard, Told},
         crate::browser::Page,
         futures::channel::oneshot,
-        moonframe_core::{Data, PageAct, PageKey},
+        moonframe_core::{BrowserCommand, Data, PageAct, PageKey},
         moonkit_page::{
             Action, Call, Error, Key, Outcome, Page as _, PageExt as _, Reader, Rect, scroll_by,
         },
@@ -149,7 +149,16 @@ mod working {
                        that shares the person's sign-ins";
             return Box::pin(std::future::ready(Err(why.to_owned())));
         }
+        let done = || -> Answer { Box::pin(std::future::ready(Ok(Told::Heard(Heard::new())))) };
         match act {
+            PageAct::Go(url) => {
+                page.visit(&url);
+                done()
+            },
+            PageAct::Back => {
+                page.command(BrowserCommand::Back);
+                done()
+            },
             PageAct::Read => told(page, reader.read(), |read| {
                 Ok(Heard::from([
                     ("text".to_owned(), read.to_string().into()),
@@ -176,7 +185,7 @@ mod working {
                 Box::pin(async move { heard(told.await).map(Told::Picture) })
             },
             // Done before it gets here.
-            PageAct::Pause(_) => Box::pin(std::future::ready(Ok(Told::Heard(Heard::new())))),
+            PageAct::Pause(_) => done(),
         }
     }
 
