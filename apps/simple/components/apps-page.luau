@@ -38,8 +38,9 @@ type Props = {
 local EDGE, GAP, MOST = 24, 10, 1100
 -- An example's picture is this wide: a card never is wider.
 local CARD = 208
--- How many ideas a search shows.
-local IDEAS = 6
+-- How many ideas a search shows, and lines of cards: each has a picture, drawn
+-- again with each letter typed.
+local IDEAS, LINES = 6, 2
 
 local LIST = { to = "provider:chat", msg = { list_ui = true } }
 local PLACES: { [string]: string } = { saved = "saved-uis#saved", new = "recipe-picker#ideas", improve = "improve-picker#improve" }
@@ -191,8 +192,7 @@ return component {
 		local function cards(list: { any }, draw: (any) -> any): Element?
 			local out: { Element } = {}
 			for _, one in list do
-				-- A search shows all it finds; without one, a line of each.
-				if query == "" and #out == across then
+				if #out == across * (if query == "" then 1 else LINES) then
 					break
 				end
 				local card = draw(one)
@@ -218,6 +218,9 @@ return component {
 		local tried = cards(trials, function(example)
 			return { id = `example-{example.id}`, title = example.title, picture = example.picture, icon = "sparkles", unread = example.unread, width = width, msg = { example = example.id } }
 		end)
+
+		-- Those found past the last line: another word finds them.
+		local more = if query == "" then 0 else math.max(0, #own - across * LINES)
 
 		local ideas: { Element } = {}
 		if query ~= "" then
@@ -261,7 +264,7 @@ return component {
 				},
 				props.narrow and ui.row { shrink = false, field },
 				query == "" and app_doors { id = "doors", width = room, to = "parent" },
-				(query == "" or made) and heading("Your apps", #(props.saved or {}) > 0 and ui.button { "Saved UIs", small = true, variant = "ghost", msg = { go = "saved" } }),
+				(query == "" or made) and heading(if more > 0 then `Your apps, and {more} more` else "Your apps", #(props.saved or {}) > 0 and ui.button { "Saved UIs", small = true, variant = "ghost", msg = { go = "saved" } }),
 				made or (query == "" and ui.text { "Apps you make in a chat are here once you keep or save them.", size = "small", tone = "muted", wrap = true }),
 				tried and heading("Examples to try", query == "" and ui.button { "See all", small = true, variant = "ghost", msg = { go = "examples" } }),
 				tried,

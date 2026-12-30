@@ -4,14 +4,18 @@
 
 local app_card = use "app-card"
 local app_improvements: any = use "app-improvements"
+local icon_button = use "icon-button"
 local search = use "search-field"
 local segmented = use "segmented"
 
 type App = { id: string, title: string, icon: string?, sketch: any?, chat: any?, saved: string? }
-type State = { app: string?, query: string, focus: boolean }
+-- `page`: which of the lines of apps shows, from 0.
+type State = { app: string?, query: string, focus: boolean, page: number }
 type Props = { apps: { App }, width: number }
 
 local CARD, GAP = 142, 10
+-- What is beside a line of apps: the padding, and the buttons to the others.
+local EDGES = 2 * 16 + 2 * 38
 
 local function picked(props: Props, state: State): App?
 	for _, app in props.apps do
@@ -20,6 +24,12 @@ local function picked(props: Props, state: State): App?
 		end
 	end
 	return props.apps[1]
+end
+
+-- How many apps are on a line, and the last of the lines.
+local function lines_of(props: Props): (number, number)
+	local across = math.max(1, math.floor((props.width - EDGES + GAP) / (CARD + GAP)))
+	return across, math.max(0, math.ceil(#props.apps / across) - 1)
 end
 
 local function ask(app: App, text: string): any
@@ -43,7 +53,7 @@ return component {
 	example = { width = 640, apps = { { id = "saved-1", title = "Lisbon trip", icon = "map", saved = "saved-1" } } },
 
 	init = function(): State
-		return { query = "", focus = true }
+		return { query = "", focus = true, page = 0 }
 	end,
 
 	update = function(state: State, msg: any, props: Props)
@@ -62,6 +72,9 @@ return component {
 			return state, { { to = "parent", msg = msg } }
 		elseif msg.app then
 			state.app = msg.app
+		elseif msg.turn then
+			local _, last = lines_of(props)
+			state.page = math.clamp(math.min(state.page, last) + msg.turn, 0, last)
 		elseif msg.idea or msg.own then
 			local app = picked(props, state)
 			if not app then
@@ -118,7 +131,12 @@ return component {
 			})
 		end
 		local cards: { Element } = {}
-		for _, one in props.apps do
+		-- Only the line that shows: each card has a picture, and this draws again
+		-- with each letter typed.
+		local across, last = lines_of(props)
+		local page = math.min(state.page, last)
+		for at = page * across + 1, math.min((page + 1) * across, #props.apps) do
+			local one = props.apps[at]
 			table.insert(cards, app_card { id = one.id, title = one.title, icon = one.icon, sketch = one.sketch, width = CARD, selected = app ~= nil and one.id == app.id, msg = { app = one.id } })
 		end
 		return ui.column {
@@ -149,7 +167,14 @@ return component {
 				segmented { selected = "improve", event = "go", options = { { id = "new", label = "New app" }, { id = "improve", label = "Improve an app" } } },
 			},
 			-- One line however many there are, so the ideas keep their room.
-			#cards > 0 and ui.row { class = "improve-apps", scroll = "x", shrink = false, table.unpack(cards) },
+			#cards > 0 and ui.row {
+				shrink = false,
+				align = "center",
+				gap = "small",
+				last > 0 and icon_button { icon = "chevron-left", tooltip = "Previous apps", disabled = page == 0, msg = { turn = -1 } },
+				ui.row { class = "improve-apps", grow = true, shrink = false, table.unpack(cards) },
+				last > 0 and icon_button { icon = "chevron-right", tooltip = "More apps", disabled = page == last, msg = { turn = 1 } },
+			},
 			if #rows > 0
 				then ui.column { key = `ideas-{if app then app.id else ""}`, grow = true, scroll = true, gap = "small", table.unpack(rows) }
 				else ui.column {

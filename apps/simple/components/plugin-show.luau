@@ -75,17 +75,17 @@ local function go(state: any, ask: any, shell: Shell): (string?, { any })
 	elseif region == "activity" then
 		state.app, state.from, state.history = ask.mod, nil, false
 		state.seen[ask.mod] = true
-		return `Opened {ask.title}`, { grow(chat, 48), { to = "app-chat#app-chat", msg = "rekey" } }
+		return `Opened {ask.title}`, { grow(chat), { to = "app-chat#app-chat", msg = "rekey" } }
 	elseif region == "right" then
 		to_chat(state, shell)
 		state.panel = true
 		state.fronts = (state.fronts or 0) + 1
 		state.front, state.fronted = { n = state.fronts, mod = ask.mod, at = state.current }, state.fronts
-		return "Opened the panel", { grow(chat, 48 + (if state.sidebar then shell.sidebar else 0) + shell.panel) }
+		return "Opened the panel", { grow(chat, (if state.sidebar then shell.sidebar else 0) + shell.panel) }
 	elseif region == "sidebar" then
 		to_chat(state, shell)
 		state.sidebar = true
-		return "Opened the sidebar", { grow(chat, 48 + shell.sidebar) }
+		return "Opened the sidebar", { grow(chat, shell.sidebar) }
 	elseif region == "header" then
 		state.app = nil
 		return "Opened from the header", {}

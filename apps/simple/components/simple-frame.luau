@@ -31,7 +31,8 @@ type Props = {
 	open: any,
 	-- The shell's: the app picked, and those opened once.
 	-- `note`: what components/plugin-note says.
-	state: { app: string?, seen: { [string]: boolean }, note: any? },
+	-- `barred`: the window was asked for with room for the bar.
+	state: { app: string?, seen: { [string]: boolean }, note: any?, barred: boolean? },
 	-- What the status line is given, when one shows.
 	status: any,
 	-- The command palette, while it shows.
@@ -165,8 +166,10 @@ return component {
 			props.popups and agent_popups(props.popups),
 			props.state.app and not props.apps.all[props.state.app] and app_gone { id = `gone-{props.state.app}` },
 			props.state.note and plugin_note { note = props.state.note },
-			-- Once, as the bar first shows: the rest keeps its width.
-			icons and make_room { id = "rail-room", width = (props.window.width or 680) + RAIL, height = props.window.height or 480 },
+			-- Once, as the bar first shows in a window from before it: the rest
+			-- keeps its width. Any the shell asked for has the bar's in it, and one
+			-- whose size isn't known yet may be the launcher.
+			icons and props.window.width and not props.state.barred and make_room { id = "rail-room", width = props.window.width + RAIL, height = props.window.height or 480 },
 			-- As wide as it needs, whichever came before: opening one chat after
 			-- another never adds up.
 			mod and make_room { id = `room-{mod}`, width = CHAT + navigation.width, height = 480 },

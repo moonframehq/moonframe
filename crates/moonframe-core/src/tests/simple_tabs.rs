@@ -346,7 +346,7 @@ fn a_tab_the_panel_does_not_take_leaves_the_empty_one() {
 #[test]
 #[ignore = "a timing, run by hand"]
 fn panel_cost() {
-    const ROUNDS: usize = 1048;
+    const ROUNDS: usize = 1000;
     let tabs: Vec<_> = (0..8)
         .map(|n| format!("{{ id = 't{n}', title = 'T{n}' }}"))
         .collect();

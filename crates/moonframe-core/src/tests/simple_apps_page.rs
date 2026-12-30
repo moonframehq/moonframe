@@ -211,3 +211,151 @@ fn another_mod_cannot_put_its_words_in_a_box_as_an_idea() {
         assert!(ws.slot(PAGE).is_some(), "{to}: the page stays");
     }
 }
+
+/// Which of a few ideas comes first.
+fn first_idea(ws: &Workspace) -> String {
+    let view = format!("{:?}", ws.slot(IMPROVE).unwrap().view());
+    let ideas = ["Add a budget", "Add a chart", "Show who does what"];
+    let first = ideas
+        .into_iter()
+        .filter(|idea| view.contains(idea))
+        .min_by_key(|idea| view.find(idea));
+    first.unwrap_or_default().to_owned()
+}
+
+#[test]
+fn an_app_s_name_puts_what_suits_it_first_with_an_s_or_without() {
+    for (name, idea) in [
+        ("Sales", "Add a chart"),
+        ("Sales pipeline", "Add a chart"),
+        ("Hours", "Add a chart"),
+        ("Working hours", "Add a chart"),
+        ("Boards", "Show who does what"),
+        ("Été", "Add a budget"),
+    ] {
+        let (_dir, mut ws) = opened();
+        let saved = map([("id", "saved-1".into()), ("name", name.into())]);
+        let saved = Data::List(vec![saved]);
+        ws.set_host("chat", map([("available", true.into()), ("saved", saved)]));
+        ws.send(SHELL, SHELL, map([("apps", "improve".into())]));
+        fine(&ws);
+        assert_eq!(first_idea(&ws), idea, "{name}");
+    }
+}
+
+/// Enter in the search is what `submit` sends.
+fn enter(ws: &mut Workspace) {
+    fn find(node: &Node) -> Option<Data> {
+        match node {
+            Node::Input(input) => input.submit.clone(),
+            Node::Stack(stack) => stack.children.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let msg = find(ws.slot(IMPROVE).unwrap().view().unwrap()).expect("Enter does something");
+    ws.send(IMPROVE, IMPROVE, msg);
+    fine(ws);
+}
+
+#[test]
+fn enter_asks_for_what_was_typed_when_no_idea_has_it_in_any_script() {
+    for (typed, asked) in [
+        ("添加图表", "添加图表"),
+        ("добавь график", "добавь график"),
+        ("thème été", "thème été"),
+        ("???", "???"),
+        // Punctuation is not a word to look for.
+        ("undo!", "Let me undo my last changes in this app."),
+    ] {
+        let (_dir, mut ws) = opened();
+        ws.send(SHELL, SHELL, map([("apps", "improve".into())]));
+        ws.send(IMPROVE, IMPROVE, map([("app", "window-7".into())]));
+        let query = map([("msg", "query".into()), ("value", typed.into())]);
+        ws.send(IMPROVE, IMPROVE, query);
+        ws.take_outbox();
+        enter(&mut ws);
+        let Some(Data::Integer(seat)) = state(&ws, "current") else {
+            panic!("its chat shows")
+        };
+        assert_eq!(draft(&ws, seat), asked);
+        nothing_said(&mut ws);
+    }
+}
+
+#[test]
+fn a_saved_ui_that_could_not_be_deleted_says_so_wherever_the_user_went() {
+    let failed = || {
+        map([
+            ("action", "delete_ui".into()),
+            ("ok", false.into()),
+            ("error", "It is in use.".into()),
+        ])
+    };
+    let says = |ws: &Workspace, slot: &str| {
+        format!("{:?}", ws.slot(slot).unwrap().view()).contains("It is in use.")
+    };
+    let shelf = "shell/apps-page#apps/saved-uis#saved";
+    // Still there: among the saved UIs, and only once.
+    let (_dir, mut ws) = opened();
+    ws.send(SHELL, SHELL, "show-saved".into());
+    ws.send(SHELL, SHELL, failed());
+    fine(&ws);
+    assert!(says(&ws, shelf) && !says(&ws, SHELL));
+    // Back on all the apps, in another place of the page, or out of it.
+    for (to, msg) in [
+        (shelf, Data::from("back")),
+        (PAGE, map([("go", "improve".into())])),
+        (SHELL, "new".into()),
+    ] {
+        let (_dir, mut ws) = opened();
+        ws.send(SHELL, SHELL, "show-saved".into());
+        ws.send(to, to, msg);
+        assert!(ws.slot(shelf).is_none());
+        ws.send(SHELL, SHELL, failed());
+        fine(&ws);
+        assert!(says(&ws, SHELL), "{to}");
+    }
+}
+
+/// Each card has a picture: drawing all of them with each letter typed once ran
+/// the page out of memory.
+#[test]
+fn many_saved_uis_are_a_few_cards_at_a_time_and_all_in_reach() {
+    const MANY: usize = 60;
+    let (_dir, mut ws) = opened();
+    let saved = (1..=MANY).map(|number| {
+        map([
+            ("id", format!("saved-{number}").as_str().into()),
+            ("name", format!("Trip {number}.").as_str().into()),
+        ])
+    });
+    let saved = Data::List(saved.collect());
+    ws.set_host("chat", map([("available", true.into()), ("saved", saved)]));
+    let cards = |ws: &Workspace, slot: &str| -> Vec<usize> {
+        let view = format!("{:?}", ws.slot(slot).unwrap().view());
+        (1..=MANY)
+            .filter(|number| view.contains(&format!("Trip {number}.")))
+            .collect()
+    };
+    ws.send(SHELL, SHELL, "apps".into());
+    let query = map([("msg", "query".into()), ("value", "trip".into())]);
+    ws.send(PAGE, PAGE, query);
+    fine(&ws);
+    let found = cards(&ws, PAGE).len();
+    assert!((1..MANY / 2).contains(&found), "{found}");
+    let view = format!("{:?}", ws.slot(PAGE).unwrap().view());
+    assert!(view.contains(&format!("and {} more", MANY - found)));
+
+    ws.send(PAGE, PAGE, map([("go", "improve".into())]));
+    let mut reached = Vec::new();
+    for _ in 0..MANY {
+        let line = cards(&ws, IMPROVE);
+        assert!((1..MANY / 2).contains(&line.len()), "{line:?}");
+        reached.extend(line);
+        ws.send(IMPROVE, IMPROVE, map([("turn", Data::Integer(1))]));
+        fine(&ws);
+    }
+    reached.sort_unstable();
+    reached.dedup();
+    assert_eq!(reached.len(), MANY);
+}

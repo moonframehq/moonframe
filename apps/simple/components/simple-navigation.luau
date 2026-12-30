@@ -153,6 +153,7 @@ return component {
 		return {
 			shown = if asked and not back then asked else usual,
 			usual = usual.id,
+			usual_width = usual.width,
 			-- The chat brings another than the user's: whether it shows.
 			brought = if asked then not back else nil,
 			styles = styles,

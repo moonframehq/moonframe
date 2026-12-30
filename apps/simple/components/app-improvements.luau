@@ -18,28 +18,60 @@ local improvements: { Improvement } = {
 	{ id = "review", title = "Ask what to improve", icon = "sparkles", prompt = "Look at this app and suggest three improvements. Tell me about them and wait for my pick before you change anything." },
 }
 
-local function list(name: string, query: string): { Improvement }
+-- What is between spaces, small and without punctuation, in any script: `%w`
+-- is only the letters of English.
+local function words_of(text: string): { string }
 	local words: { string } = {}
-	for word in string.gmatch(string.lower(query), "%w+") do
+	for word in string.gmatch(string.lower(text), "[^%s%p]+") do
 		table.insert(words, word)
 	end
+	return words
+end
+
+-- "Boards" is a board too.
+local function single(word: string): string
+	return if #word > 3 then (string.gsub(word, "s$", "")) else word
+end
+
+-- The words each suits, by its place in the list.
+local suited: { { [string]: boolean } } = {}
+for at, one in improvements do
+	suited[at] = {}
+	for _, word in words_of(one.terms or "") do
+		suited[at][single(word)] = true
+	end
+end
+
+local function suits(at: number, name: { string }): boolean
+	for _, word in name do
+		if suited[at][single(word)] then
+			return true
+		end
+	end
+	return false
+end
+
+local function has_all(one: Improvement, words: { string }): boolean
+	local text = string.lower(`{one.title} {one.prompt} {one.terms or ""}`)
+	for _, word in words do
+		if not string.find(text, word, 1, true) then
+			return false
+		end
+	end
+	return true
+end
+
+local function list(name: string, query: string): { Improvement }
+	local asked, named = words_of(query), words_of(name)
+	-- Something typed that has no word finds nothing, rather than everything.
+	if #asked == 0 and string.find(query, "%S") then
+		return {}
+	end
 	local first: { Improvement }, rest: { Improvement } = {}, {}
-	for _, one in improvements do
-		local text = string.lower(`{one.title} {one.prompt} {one.terms or ""}`)
-		local found = true
-		for _, word in words do
-			found = found and string.find(text, word, 1, true) ~= nil
+	for at, one in improvements do
+		if has_all(one, asked) then
+			table.insert(if suits(at, named) then first else rest, one)
 		end
-		if not found then
-			continue
-		end
-		local suits = false
-		for word in string.gmatch(string.lower(name), "%w+") do
-			-- "Boards" is a board too.
-			local single = if #word > 3 then string.gsub(word, "s$", "") else word
-			suits = suits or string.find(` {one.terms or ""} `, ` {single} `, 1, true) ~= nil
-		end
-		table.insert(if suits then first else rest, one)
 	end
 	return table.move(rest, 1, #rest, #first + 1, first)
 end

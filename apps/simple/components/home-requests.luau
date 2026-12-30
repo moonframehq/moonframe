@@ -43,11 +43,12 @@ return component {
 			if msg.ok and msg.saved == state.start then
 				state.start = "home"
 			end
-			if pages.shown(state) then
-				return { { to = pages.PAGE, msg = msg } }
+			local shown = pages.shown(state)
+			-- The saved UIs say themselves why one is still there.
+			if not (shown and state.place == "saved") then
+				state.refused = if msg.ok then nil else msg.error
 			end
-			state.refused = if msg.ok then nil else msg.error
-			return {}
+			return if shown then { { to = pages.PAGE, msg = msg } } else {}
 		end
 		local reply = msg.reply
 		if type(reply) ~= "table" or not reply.home then

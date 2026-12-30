@@ -22,6 +22,17 @@ pub(super) fn simple_kept(
     built: &[&str],
     store: Option<Box<dyn crate::Persist>>,
 ) -> (tempfile::TempDir, Workspace) {
+    let (dir, mut ws) = simple_unsized(regions, built, store);
+    sized(&mut ws, 680, 480);
+    (dir, ws)
+}
+
+/// Simple as it is loaded, before the app says how large its window is.
+pub(super) fn simple_unsized(
+    regions: &[&str],
+    built: &[&str],
+    store: Option<Box<dyn crate::Persist>>,
+) -> (tempfile::TempDir, Workspace) {
     let dir = tempfile::tempdir().unwrap();
     let plugin = dir.path().join("plugin");
     for region in regions {
@@ -51,7 +62,6 @@ pub(super) fn simple_kept(
         .collect();
     let mut ws = Workspace::open_with_capabilities(roots, false, store, built);
     ws.take_outbox();
-    sized(&mut ws, 680, 480);
     (dir, ws)
 }
 
@@ -122,17 +132,18 @@ fn a_launcher_shows_none_and_its_button_makes_room() {
     ws.take_requests();
     panel(&mut ws, true, 960);
     let asked = ws.take_requests();
+    // And the activity bar's.
     assert!(
         matches!(asked[..], [(
             _,
             Request::Grow(Room::AtLeast {
-                width: 960.0,
+                width: 1008.0,
                 height: 480.0
             })
         )]),
         "{asked:?}"
     );
-    sized(&mut ws, 960, 480);
+    sized(&mut ws, 1008, 480);
     assert_eq!(shown(&ws), ["right", "status"]);
     // Closing Earlier Chats leaves the panel its room.
     ws.send(SHELL, SHELL, "history".into());
