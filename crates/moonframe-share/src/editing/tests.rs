@@ -502,10 +502,12 @@ async fn an_edit_whose_json_view_exceeds_the_reply_limit_is_refused_without_disc
             .unwrap(),
         Outcome::Applied
     );
-    // Replacing the large field with a smaller value fits and succeeds.
+    // Replacing the large field with a smaller value that still exceeds the
+    // remaining ~27 KiB headroom fits once the replaced field is accounted for.
+    let replacement = "x".repeat(30_000);
     assert_eq!(
         guest
-            .edit(guest.revision(), set("pad", json!("short")))
+            .edit(guest.revision(), set("pad", json!(replacement)))
             .await
             .unwrap(),
         Outcome::Applied
@@ -513,7 +515,7 @@ async fn an_edit_whose_json_view_exceeds_the_reply_limit_is_refused_without_disc
     timeout(
         WAIT,
         room.current
-            .wait_for(|v| v["window-7"]["plan"]["pad"] == "short"),
+            .wait_for(|v| v["window-7"]["plan"]["pad"] == replacement),
     )
     .await
     .unwrap()

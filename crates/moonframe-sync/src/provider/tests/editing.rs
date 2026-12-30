@@ -245,6 +245,14 @@ fn concurrent_edits_cannot_save_a_view_past_the_json_limit() -> TestResult {
     assert!(settled.get("b").is_none());
     let encoded = serde_json::to_vec(&settled)?;
     assert!(encoded.len() <= crate::provider::editing::MAX_VIEW_BYTES);
+    // Replacing the large field with 30 KiB (more than the ~27 KiB headroom)
+    // still shrinks the view and succeeds without losing the session.
+    let replacement = "x".repeat(30_000);
+    assert!(a.edit(&from_json(
+        &json!({"doc":"plan","set":["pad"],"value":replacement})
+    )?)?);
+    receive(&mut a, Change::Accepted)?;
+    assert_eq!(owner.settled()?["trip"]["plan"]["pad"], replacement);
     Ok(())
 }
 

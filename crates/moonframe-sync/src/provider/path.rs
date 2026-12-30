@@ -301,6 +301,34 @@ pub(crate) fn json_size(doc: &LoroDoc) -> usize {
     map_json_size(&doc.get_map(ROOT), false)
 }
 
+/// The live map and key that a `Set` at `path` replaces, if any.
+pub(super) fn replaced_target(doc: &LoroDoc, path: &[Data]) -> Option<(ContainerID, String)> {
+    let (parent, Data::String(key)) = split(path).ok()? else {
+        return None;
+    };
+    let Target::Map(map) = target(doc, parent).ok()? else {
+        return None;
+    };
+    Some((map.id(), key.clone()))
+}
+
+/// Exact JSON bytes occupied by `(id, key)` in `doc` if that map is still live
+/// and reachable, excluding any separating comma (matching `json_growth`).
+pub(crate) fn replaced_json_size(doc: &LoroDoc, (id, key): &(ContainerID, String)) -> usize {
+    let Some(Container::Map(map)) = doc.get_container(id.clone()) else {
+        return 0;
+    };
+    if map.is_deleted() || doc.get_path_to_container(id).is_none() {
+        return 0;
+    }
+    let Some(existing) = map.get(key) else {
+        return 0;
+    };
+    json_str_len(key)
+        .saturating_add(1)
+        .saturating_add(of_json_size(existing))
+}
+
 // Maximum length of `cid:<i32>@<u64>:Map`, used to bound `_id` fields on maps
 // before they have been assigned a Loro container id.
 const MAX_ID_LEN: usize = "cid:-2147483648@18446744073709551615:Map".len();

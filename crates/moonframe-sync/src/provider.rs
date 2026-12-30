@@ -34,7 +34,7 @@ use {
 pub mod editing;
 mod path;
 
-pub(crate) use path::json_size;
+pub(crate) use path::{json_size, replaced_json_size};
 #[cfg(test)]
 mod tests;
 
@@ -305,6 +305,16 @@ impl Edit {
             },
             Kind::Insert { value, .. } => path::data_json_size(value).saturating_add(1),
             Kind::Move { .. } | Kind::Remove { .. } => 0,
+        }
+    }
+
+    /// The live map container and key replaced by a non-nil `Set`, if any.
+    fn replaced(&self, doc: &loro::LoroDoc) -> Option<(loro::ContainerID, String)> {
+        match &self.kind {
+            Kind::Set { path, value } if !matches!(value, Data::Nil) => {
+                path::replaced_target(doc, path)
+            },
+            _ => None,
         }
     }
 

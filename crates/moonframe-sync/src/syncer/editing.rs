@@ -4,10 +4,11 @@
 use {
     crate::{
         DocId, Document, Error, Limits,
-        provider::json_size,
+        provider::{json_size, replaced_json_size},
         syncer::{Command, Syncer},
     },
     futures::task::AtomicWaker,
+    loro::ContainerID,
     std::{
         collections::BTreeMap,
         sync::{
@@ -222,6 +223,7 @@ impl Port {
         bytes: Vec<u8>,
         weight: usize,
         json_growth: usize,
+        replaced: Option<(ContainerID, String)>,
     ) -> Result<(), String> {
         self.check()?;
         if bytes.len() > DELTA_BYTES || weight > EDIT_BYTES {
@@ -234,6 +236,7 @@ impl Port {
                 bytes,
                 weight,
                 json_growth,
+                replaced,
             }))
             .map_err(|_| CLOSED.to_owned())?;
         self.pending += 1;
@@ -253,6 +256,8 @@ pub(super) struct Submission {
     weight: usize,
     /// Upper bound on JSON bytes this edit may add to the projected view.
     json_growth: usize,
+    /// Live map container and key replaced by a non-nil `Set`, if any.
+    replaced: Option<(ContainerID, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -338,13 +343,35 @@ impl Editors {
     fn fits(&mut self, submission: &Submission, doc: &Document) -> bool {
         let more_snapshot = submission.bytes.len().saturating_add(submission.weight);
         let more_json = submission.json_growth;
+        let mut replaced = None;
+        let mut replaced_bytes = || {
+            *replaced.get_or_insert_with(|| {
+                submission
+                    .replaced
+                    .as_ref()
+                    .map_or(0, |target| replaced_json_size(doc.loro(), target))
+            })
+        };
         if let Some(size) = self.sizes.get_mut(&submission.doc)
             && size.snapshot.saturating_add(more_snapshot) <= DOC_BYTES
-            && size.json.saturating_add(more_json) <= MAX_VIEW_BYTES
         {
-            size.snapshot += more_snapshot;
-            size.json += more_json;
-            return true;
+            if size.json.saturating_add(more_json) <= MAX_VIEW_BYTES {
+                size.snapshot += more_snapshot;
+                size.json += more_json;
+                return true;
+            }
+            if size.json <= MAX_VIEW_BYTES {
+                let net = size
+                    .json
+                    .saturating_sub(replaced_bytes())
+                    .saturating_add(more_json);
+                if net <= MAX_VIEW_BYTES {
+                    size.snapshot += more_snapshot;
+                    // Keep a true upper bound even if a concurrent LWW edit retains the old value.
+                    size.json = size.json.max(net);
+                    return true;
+                }
+            }
         }
         // Each estimate only grows, so re-measure only whichever bound was
         // missing or crossed, without copying or mutating the document.
@@ -359,19 +386,22 @@ impl Editors {
                 Err(_) => return false,
             },
         };
-        let json = match cached
-            .map(|size| size.json)
-            .filter(|size| size.saturating_add(more_json) <= MAX_VIEW_BYTES)
-        {
+        let replaced_len = replaced_bytes();
+        let json = match cached.map(|size| size.json).filter(|&size| {
+            size <= MAX_VIEW_BYTES
+                && size.saturating_sub(replaced_len).saturating_add(more_json) <= MAX_VIEW_BYTES
+        }) {
             Some(size) => size,
             None => json_size(doc.loro()),
         };
+        let net_json = json.saturating_sub(replaced_len).saturating_add(more_json);
         let ok = snapshot.saturating_add(more_snapshot) <= DOC_BYTES
-            && json.saturating_add(more_json) <= MAX_VIEW_BYTES;
+            && json <= MAX_VIEW_BYTES
+            && net_json <= MAX_VIEW_BYTES;
         let next = if ok {
             Size {
                 snapshot: snapshot + more_snapshot,
-                json: json + more_json,
+                json: json.max(net_json),
             }
         } else {
             Size { snapshot, json }
