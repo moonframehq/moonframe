@@ -143,9 +143,9 @@ impl Port {
         Ok(())
     }
 
-    pub(crate) fn submit(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+    pub(crate) fn submit(&mut self, bytes: Vec<u8>, weight: usize) -> Result<(), String> {
         self.check()?;
-        if bytes.len() > EDIT_BYTES {
+        if bytes.len().max(weight) > EDIT_BYTES {
             return Err("edit too large".to_owned());
         }
         self.commands
@@ -153,6 +153,7 @@ impl Port {
                 doc: self.doc.clone(),
                 lease: self.lease.clone(),
                 bytes,
+                weight,
             }))
             .map_err(|_| CLOSED.to_owned())?;
         self.pending += 1;
@@ -168,13 +169,16 @@ pub(super) struct Submission {
     pub(super) doc: DocId,
     lease: Weak<Lease>,
     bytes: Vec<u8>,
+    /// What the edit may add once saved, beyond its bytes.
+    weight: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Editors {
     subscribers: Vec<Subscriber>,
-    /// About how large each joined document is: its last snapshot plus every
-    /// change since, so a guest edit doesn't export it to find out.
+    /// The most each joined document may be: its last snapshot plus what every
+    /// change since may have added, so a guest edit doesn't export it to find
+    /// out.
     sizes: BTreeMap<DocId, usize>,
 }
 
@@ -229,21 +233,34 @@ impl Editors {
 
     /// Whether the document has room for a guest's change.
     fn fits(&mut self, submission: &Submission, doc: &Document) -> bool {
-        let more = submission.bytes.len();
+        let more = submission.bytes.len().saturating_add(submission.weight);
         let fits = |size: usize| size.saturating_add(more) <= DOC_BYTES;
-        if self.sizes.get(&submission.doc).copied().is_some_and(fits) {
+        if let Some(size) = self.sizes.get_mut(&submission.doc)
+            && fits(*size)
+        {
+            *size += more;
             return true;
         }
         // The estimate only grows, so measure again before refusing.
         let Ok(snapshot) = doc.snapshot() else {
             return false;
         };
-        self.sizes.insert(submission.doc.clone(), snapshot.len());
-        fits(snapshot.len())
+        let fits = fits(snapshot.len());
+        let size = snapshot.len()
+            + if fits {
+                more
+            } else {
+                0
+            };
+        self.sizes.insert(submission.doc.clone(), size);
+        fits
     }
 
     pub(super) fn broadcast(&mut self, id: &DocId, bytes: &[u8], source: Option<&Submission>) {
-        if let Some(size) = self.sizes.get_mut(id) {
+        // A guest's change was already charged, with its weight, in `fits`.
+        if source.is_none()
+            && let Some(size) = self.sizes.get_mut(id)
+        {
             *size = size.saturating_add(bytes.len());
         }
         let mut update = None;

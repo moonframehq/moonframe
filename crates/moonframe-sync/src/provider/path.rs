@@ -200,6 +200,21 @@ fn levels(value: &Data) -> usize {
     }
 }
 
+/// About the most `value` can add to a saved document. A change names each key
+/// once, but the document keeps it again in every table that has it.
+pub(super) fn weight(value: &Data) -> usize {
+    match value {
+        Data::String(string) => 16 + string.len(),
+        Data::Map(fields) => fields.iter().fold(128, |size, (key, value)| {
+            size.saturating_add(16 + key.len() + weight(value))
+        }),
+        Data::List(items) => items
+            .iter()
+            .fold(128, |size, item| size.saturating_add(16 + weight(item))),
+        _ => 16,
+    }
+}
+
 /// Refuses the keys kept for items' ids.
 fn kept(key: &str) -> Result<(), String> {
     if key == ID_KEY || key.starts_with(ID_PREFIX) {

@@ -272,3 +272,37 @@ fn a_guest_cannot_grow_a_document_past_what_can_be_shared() -> TestResult {
     receive(&mut next, Change::Opened)?;
     Ok(())
 }
+
+#[test]
+fn repeated_keys_cannot_outgrow_what_a_document_is_measured_at() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell("trip", json!({"doc":"plan","set":["notes"],"value":[]}))?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    // A key that doesn't compress, stored again by every table that has it,
+    // though a change carries it once.
+    let mut seed = 1u64;
+    let mut accepted = 0;
+    loop {
+        let key: String = (0..30_000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                char::from(b'a' + (seed % 26) as u8)
+            })
+            .collect();
+        let row = Value::Object([(key, json!(1))].into_iter().collect());
+        let rows = vec![row; 200];
+        let edit = from_json(&json!({"doc":"plan","insert":["notes"],"value":rows}))?;
+        if guest.edit(&edit).is_err() || guest.receive(WAIT).is_err() {
+            break;
+        }
+        accepted += 1;
+        assert!(accepted < 100, "never refused");
+    }
+    let (_new, mut next) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut next, Change::Opened)?;
+    Ok(())
+}

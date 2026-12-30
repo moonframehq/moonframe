@@ -139,7 +139,7 @@ impl Editor {
         let result = doc
             .updates_since(&before)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| self.port.submit(bytes));
+            .and_then(|bytes| self.port.submit(bytes, edit.weight()));
         if let Err(error) = result {
             // A later edit may depend on this change. Never let it follow a
             // delta the owner missed.

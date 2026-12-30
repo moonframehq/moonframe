@@ -277,6 +277,17 @@ impl Edit {
         })
     }
 
+    /// About the most the change adds to the saved document: its value, and
+    /// a new key its path may name.
+    fn weight(&self) -> usize {
+        let (path, value) = match &self.kind {
+            Kind::Set { path, value } | Kind::Insert { path, value, .. } => (path, Some(value)),
+            Kind::Move { path, .. } | Kind::Remove { path } => (path, None),
+        };
+        let path: usize = path.iter().map(path::weight).sum();
+        path.saturating_add(value.map_or(0, path::weight))
+    }
+
     /// Makes the change, only once all of it is known to be valid and to fit
     /// the document's limit: a refused edit changes nothing.
     fn apply(&self, document: &Document) -> Result<(), String> {
