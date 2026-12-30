@@ -340,6 +340,12 @@ return mod<<State>> {
 		state.posts = state.posts or {}
 		state.seen = state.seen or {}
 		state.last = state.last or 0
+		-- Those not answered yet; a call does not outlive the app, but stays across a reload.
+		state.pokes = if restored or type(state.pokes) ~= "table" then {} else state.pokes
+		state.sent = state.sent or 0
+		state.threads = state.threads or {}
+		state.last_thread = state.last_thread or 0
+		state.waits = state.waits or {}
 		if not state.voices then
 			-- Posts of a version that kept none.
 			state.voices = {}
@@ -348,13 +354,9 @@ return mod<<State>> {
 					people.note(state, post)
 				end
 			end
+			-- They count in what can be saved.
+			desk.trimmed(state)
 		end
-		-- Those not answered yet; a call does not outlive the app, but stays across a reload.
-		state.pokes = if restored or type(state.pokes) ~= "table" then {} else state.pokes
-		state.sent = state.sent or 0
-		state.threads = state.threads or {}
-		state.last_thread = state.last_thread or 0
-		state.waits = state.waits or {}
 		state.old = state.old or 0
 		-- The page says so again as it is drawn.
 		state.here = state.here == true

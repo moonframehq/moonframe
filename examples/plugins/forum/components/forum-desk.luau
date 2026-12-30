@@ -978,7 +978,7 @@ local function matching(posts: { any }, text: string?, in_threads: { any }?): { 
 	return list
 end
 
-local all = { BRIEF = BRIEF, TOOLS = TOOLS, chat_of = chat_of, find = find, follow = follow, matching = matching, name = function(titles: any) names = titles or {} end, poke = poke, poked = poked, post = post, read = read, rename = rename, say = say, search = search, stand = stand, unfit_own = unfit_own, wake_me = wake_me }
+local all = { BRIEF = BRIEF, TOOLS = TOOLS, chat_of = chat_of, find = find, follow = follow, matching = matching, name = function(titles: any) names = titles or {} end, poke = poke, poked = poked, post = post, read = read, rename = rename, say = say, search = search, stand = stand, trimmed = trimmed, unfit_own = unfit_own, wake_me = wake_me }
 
 return component {
 	title = "Forum Desk",
