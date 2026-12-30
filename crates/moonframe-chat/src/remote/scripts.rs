@@ -8,7 +8,7 @@
 //! the endpoint the chat was first started with, so it is nobody else's.
 
 use {
-    super::shell::NO_PROGRAM,
+    crate::remote::{Worker, shell::NO_PROGRAM, tools},
     herdr_chat_protocol::{ENDPOINT_ENV, EndpointId, SETTINGS_ENV, mux},
     moonframe_providers::mcp::elsewhere,
     sheprd_client::shell_quote,
@@ -196,6 +196,7 @@ pub(crate) struct Start<'a> {
     pub(crate) asks: bool,
     /// Its agent gets this computer's tools (see `tools`).
     pub(crate) tools: bool,
+    pub(crate) worker: Option<&'a Worker>,
     /// The app keeps MCP servers of its own, so the ones set up in Sheprd
     /// there are left out.
     pub(crate) own_servers: bool,
@@ -236,8 +237,9 @@ pub(super) fn start(start: &Start<'_>) -> String {
     };
     let offer = start
         .tools
-        .then(|| super::tools::offer(start.place, start.plugins.clone()));
+        .then(|| tools::offer(start.place, start.plugins.clone()));
     let offer = offer.flatten().unwrap_or_default();
+    let worker = start.worker.map(Worker::offer).unwrap_or_default();
     let apart = if start.own_servers {
         APART
     } else {
@@ -255,7 +257,7 @@ if ! running; then
   rm -rf \"$base/tools\" \"$base/sheprds\"
   unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HERDR_PANE_ID HERDR_SOCKET_PATH
   export {ENDPOINT_ENV}={endpoint}
-  {settings}{offer}{apart}  cd \"$dir\" || exit 1
+  {settings}{offer}{worker}{apart}  cd \"$dir\" || exit 1
   trap '' HUP
   if command -v setsid >/dev/null 2>&1; then
     setsid \"$program\" --headless \"$@\" {words} </dev/null >/dev/null 2>\"$base/log\" &

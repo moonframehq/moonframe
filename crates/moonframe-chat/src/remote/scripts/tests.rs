@@ -1,5 +1,5 @@
 use {
-    super::*,
+    crate::remote::scripts::*,
     serde_json::json,
     std::{path::Path, process::Command},
 };
@@ -70,6 +70,7 @@ fn a_computer_without_the_program_says_so() {
         settings: None,
         asks: true,
         tools: false,
+        worker: None,
         own_servers: false,
         plugins: Vec::new(),
     });
@@ -166,6 +167,7 @@ fn what_a_chat_starts_with_is_never_run_by_the_shell() {
         settings: Some(odd),
         asks: false,
         tools: false,
+        worker: None,
         own_servers: false,
         plugins: Vec::new(),
     });
@@ -235,6 +237,7 @@ exec sleep 3
         settings: None,
         asks: false,
         tools: !plugins.is_empty(),
+        worker: None,
         own_servers,
         plugins,
     });
@@ -270,5 +273,78 @@ fn leaving_out_the_servers_of_sheprd_there_keeps_the_tools_of_plugins() {
     let (said, words) = started(help, true, vec![tool]);
     assert!(words.starts_with("--headless --mcp-server {"), "{words}");
     assert!(words.contains(" --no-gateway --cwd "), "{words}");
-    assert!(super::super::tools::gave(&said) && !has_sheprds(&said));
+    assert!(tools::gave(&said) && !has_sheprds(&said));
+}
+
+#[test]
+fn worker_launch_appends_one_direct_server_for_new_and_loaded_sessions() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let cwd = place().cwd().replacen('~', root.to_str().unwrap(), 1);
+    let there = Place::of(&cwd).unwrap();
+    let worker = Worker::parse("Build_7-a").unwrap();
+    for (load, tools) in [(None, false), (Some("saved session"), true)] {
+        let endpoint = EndpointId::random();
+        let mut request = Start {
+            place: &there,
+            endpoint: &endpoint,
+            agent: "codex",
+            load,
+            settings: None,
+            asks: false,
+            tools,
+            worker: None,
+            own_servers: true,
+            plugins: Vec::new(),
+        };
+        let plain = start(&request);
+        assert!(!plain.contains("simple-worker"));
+        request.worker = Some(&worker);
+        let script = start(&request);
+        assert_eq!(script.replace(&worker.offer(), ""), plain);
+        assert_eq!(script.contains("--load"), load.is_some());
+        assert_eq!(script.contains("their-computer"), tools);
+        // Let /bin/sh parse the real argument line, including any earlier server.
+        let append = script
+            .lines()
+            .find(|line| line.starts_with("set -- \"$@\" --mcp-server "))
+            .unwrap();
+        let earlier = if tools {
+            "set -- --mcp-server desktop"
+        } else {
+            "set --"
+        };
+        let (code, said) = run(
+            home.path(),
+            &format!("{earlier}\n{append}\nprintf '%s\\n' \"$@\""),
+        );
+        assert_eq!(code, Some(0));
+        let mut args = said.lines();
+        if tools {
+            assert_eq!(args.next(), Some("--mcp-server"));
+            assert_eq!(args.next(), Some("desktop"));
+        }
+        assert_eq!(args.next(), Some("--mcp-server"));
+        let server: serde_json::Value = serde_json::from_str(args.next().unwrap()).unwrap();
+        assert_eq!(
+            server,
+            json!({"name":"simple-worker","command":"simple-worker-host",
+            "args":["mcp","--target","Build_7-a"],"env":[]})
+        );
+        assert_eq!(args.next(), None);
+    }
+}
+
+#[test]
+fn worker_preflight_stops_before_launch_without_support_or_host() {
+    let home = tempfile::tempdir().unwrap();
+    let offer = Worker::parse("box").unwrap().offer();
+    let check = |script: &str| {
+        let (code, said) = run(home.path(), &format!("{script}\necho started"));
+        assert_eq!(code, Some(1));
+        assert!(said.is_empty());
+    };
+    check(&format!("program=/usr/bin/false\n{offer}"));
+    let (_, host) = offer.split_once("command -v").unwrap();
+    check(&format!("PATH=/nonexistent\ncommand -v{host}"));
 }

@@ -1,8 +1,7 @@
 //! Simple's chats whose agent runs on another of the user's computers: where
 //! one is picked, what its start asks for, and how it is drawn.
 use {
-    super::*,
-    crate::{AppLayer, Roots, SHELL, entries::Entries},
+    crate::{AppLayer, Roots, SHELL, entries::Entries, tests::*},
     serde_json::{Value, json},
 };
 
@@ -96,6 +95,7 @@ fn a_new_chat_starts_here_unless_another_computer_is_picked() {
     // The agent wanted, unless that computer lacks it, and a brief of its own.
     let start = prompt(&mut ws);
     assert_eq!(start.get("host"), Some(&"studio".into()));
+    assert_eq!(start.get("worker"), None);
     assert_eq!(start.get("start"), Some(&"".into()));
     assert_eq!(start.get("prefers"), Some(&"claude".into()));
     let modes = start.get("modes").unwrap();
@@ -105,6 +105,33 @@ fn a_new_chat_starts_here_unless_another_computer_is_picked() {
     };
     assert!(brief.contains("another computer than the app: \"{machine}\""));
     assert!(!brief.contains("--check"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn worker_is_picked_only_for_the_selected_remote_chat() {
+    let (_user, mut ws) = simple(&Entries::default());
+    publish(&mut ws, json!([]), studio());
+    assert!(!drawn(&ws, TALK).contains("Worker ID"));
+    ws.send(TALK, TALK, data(&json!({ "machine": "studio" })));
+    assert!(drawn(&ws, TALK).contains("Worker ID"));
+    ws.send(
+        TALK,
+        TALK,
+        data(&json!({ "msg":"worker-id", "value":"Build_2" })),
+    );
+    let start = prompt(&mut ws);
+    assert_eq!(start.get("host"), Some(&"studio".into()));
+    assert_eq!(start.get("worker"), Some(&"Build_2".into()));
+    ws.send(
+        "chat",
+        TALK,
+        data(&json!({"reply":"agent-chat-start","ok":false,"error":"Invalid worker"})),
+    );
+    assert!(drawn(&ws, TALK).contains("Watch the disks"));
+    ws.send(TALK, TALK, data(&json!({ "machine": "" })));
+    ws.send(TALK, TALK, data(&json!({ "machine": "studio" })));
+    assert_eq!(prompt(&mut ws).get("worker"), None);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
 
@@ -138,7 +165,7 @@ fn a_chat_elsewhere_says_where_and_its_window_runs_confined() {
         json!([{ "id": "a", "owner": SHELL, "agent": "claude",
             "cwd": "/home/me/.local/state/moonframe/chats/0f/window-4",
             "status": if away.is_null() { "live" } else { "reconnecting" },
-            "host": { "id": "studio", "name": "Studio", "away": away, "mod": shown },
+            "host": { "id": "studio", "name": "Studio", "away": away, "mod": shown, "worker":"Build_2" },
             "view": { "status": "idle", "accepts": true, "title": "Disks",
                 "rows": [{ "type": "answer", "key": "e1", "text": "Half full" }] } }])
     };
@@ -156,6 +183,11 @@ fn a_chat_elsewhere_says_where_and_its_window_runs_confined() {
     // Away, it says so and can be tried now; what was said stays.
     publish(&mut ws, chat(json!("Studio can't be reached.")), studio());
     let status = drawn(&ws, TALK);
+    assert!(
+        status.contains("worker_exec runs on worker Build_2"),
+        "{status}"
+    );
+    assert!(!status.contains("Worker ID"));
     assert!(status.contains("Half full"), "{status}");
     assert!(status.contains("Studio can't be reached."), "{status}");
     ws.send(TALK, TALK, "try-now".into());

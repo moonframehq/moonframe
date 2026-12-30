@@ -2,17 +2,18 @@
 //! mods ask, in the order it was asked.
 
 use {
-    super::{
-        Ask, Job, Wake, claude,
-        db::{Db, Fault, Record, Result, time},
-        pages::{self, Now, Place},
-        past::Stands,
-        retention::Keep,
-        save::Words,
-        span::Span,
-    },
     crate::{
-        Chat, Phase, Shared, keep, lock, now_ms, recording,
+        Chat, Phase, Shared,
+        history::{
+            Ask, Job, Wake, claude,
+            db::{Db, Fault, Record, Result, time},
+            pages::{self, Now, Place},
+            past::Stands,
+            retention::Keep,
+            save::Words,
+            span::Span,
+        },
+        keep, lock, now_ms, recording,
         remote::{self, Host},
         versions, wake,
     },
@@ -554,8 +555,9 @@ impl Worker {
     fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
-                hosts.id, hosts.name, pinned.folder
+                hosts.id, hosts.name, pinned.folder, chat_workers.target
              FROM chats LEFT JOIN hosts ON hosts.chat = n LEFT JOIN pinned ON pinned.chat = n
+             LEFT JOIN chat_workers ON chat_workers.chat = n
              WHERE chats.id = ?",
             [id],
             |row| {
@@ -576,10 +578,18 @@ impl Worker {
                 if chat.host.is_some() {
                     chat.endpoint = remote::Place::of(&chat.cwd).and_then(|place| place.endpoint());
                 }
-                Ok((row.get(0)?, chat))
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    chat,
+                    row.get::<_, Option<String>>(12)?,
+                ))
             },
         )?;
-        let (n, mut chat): (i64, Chat) = found.ok_or("no such chat")?;
+        let (n, mut chat, worker) = found.ok_or("no such chat")?;
+        if let Some(target) = worker {
+            let host = chat.host.as_mut().ok_or("missing worker chat host")?;
+            host.worker = Some(remote::Worker::parse(&target)?);
+        }
         chat.recall(self.db.messages(n)?);
         if chat.host.is_some() {
             chat.show_kept_window();

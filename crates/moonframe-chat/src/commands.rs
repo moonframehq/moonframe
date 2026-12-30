@@ -240,6 +240,11 @@ pub(crate) fn send(
         .chat_mut(id)
         .filter(|chat| chat.owner == owner(from))
         .ok_or_else(|| "no such chat".to_owned())?;
+    if let Command::SetAgent { agent } = &command
+        && chat.host.as_ref().is_some_and(|host| host.worker.is_some())
+    {
+        crate::remote::Worker::supports(agent.name())?;
+    }
     let command_id = CommandId::random();
     let prompts = matches!(
         &command,

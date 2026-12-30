@@ -105,6 +105,10 @@ impl Chats {
             // While the app ran, so it waits for the user to resume it.
             let ended = record.get("ended") == Some(&Value::Bool(true));
             let there = record.get("host").and_then(remote::Host::restore);
+            if there.is_none() && record["host"].get("worker").is_some() {
+                // Never recover a malformed binding as a local chat.
+                continue;
+            }
             // Whether one runs on another computer is not known before that is
             // reached.
             let running = !ended

@@ -31,6 +31,84 @@ Sheprd says so.
 machine reached by a command that runs a script (`ssh box`, `docker exec -i
 box`). The tests use it, with a second state folder as the "remote" computer.
 
+## Optional worker for a new remote chat
+
+In Simple, choose another computer beside the agent. Leave **Worker ID** empty
+for an ordinary chat, or type one exact ID from the chat host's
+`$HOME/.config/simple/targets.json` before sending the first prompt. Changing
+computers clears the field. IDs are case-sensitive and match
+`[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. The saved ID stays visible above the composer.
+Start a new chat to choose a different worker.
+
+The agent, its normal tools and typed `!` commands still run on the chat host.
+Only `worker_exec` goes to the selected worker, for operations and exact arguments
+allowed there. This gives the agent an additional tool, with no isolation of its
+existing tools. It does not turn on desktop sharing, or require it.
+
+The shell includes `worker = "linux-1"` with `start` and `host`. The detached
+chat program must support `--mcp-server` and the agent must accept MCP (Pi does
+not). The chat host needs `simple-worker-host` on its trusted PATH. On launch
+and Resume, Simple checks `simple-worker-host mcp --target linux-1` with empty
+stdin. The host validates the configured target before EOF, without running an
+operation. A missing target, binary or unsupported program fails the launch.
+This does not verify worker availability. The same command and arguments go
+directly to the agent as the `simple-worker` stdio MCP server. Worker failures
+are never routed to another computer.
+
+Reconnecting attaches to the existing process. Restart and history reopen keep
+the same ID in `host.worker` in the chat record and `chat_workers(chat, target)`
+in SQLite. Neither the desktop tools script nor plugin messages select a target.
+
+### Try a worker over SSH
+
+The desktop needs neither binary. Build each binary for its destination.
+Installation is manual. For a first run, use a read-only operation.
+
+1. On the **worker** (Linux or macOS), build with
+   `cargo build --release --locked -p simple-worker`. Install
+   `target/release/simple-worker` on the dedicated account's noninteractive
+   SSH PATH. Follow the [worker setup](../crates/simple-worker/README.md)
+   to protect the executable, configuration and project. The allowlist
+   restricts commands but cannot isolate an executable from its account.
+   Create `$HOME/.config/simple/worker.json` for that account, replacing
+   the root with an existing absolute directory.
+
+   ```json
+   {
+     "id": "linux-1",
+     "root": "/srv/project",
+     "commands": [{"name": "where", "program": "/bin/pwd", "args": []}],
+     "maxTimeoutMs": 5000
+   }
+   ```
+
+2. On the **chat host**, build with
+   `cargo build --release --locked -p simple-worker-host` and install
+   `target/release/simple-worker-host` on the chat program's PATH. Set up
+   a trusted SSH alias `build-box` and verified host key for the worker.
+   The chat host must be able to log in without help from the desktop.
+   Add the matching ID to `$HOME/.config/simple/targets.json`.
+
+   ```json
+   {"targets":[{"id":"linux-1","ssh":{"destination":"build-box"}}]}
+   ```
+
+   From the chat host, verify the worker returns its project directory.
+
+   ```sh
+   printf '%s\n' '{"program":"where","timeoutMs":5000}' |
+     simple-worker-host run --target linux-1
+   ```
+
+3. On the **desktop**, select the chat host in a new Simple chat, enter
+   `linux-1`, and ask the agent to call `worker_exec` with program `where`,
+   no arguments and a 5000 ms timeout. Expect the same directory. If the
+   outcome is unknown, inspect the worker before doing anything again.
+
+The [host guide](../crates/simple-worker-host/README.md) covers local pipes
+and failure handling. To test both binaries locally with temporary homes,
+build them together and run [the integration tests](../scripts/test_simple_worker.py).
+
 ## Staying connected
 
 | What happens | What the chat does |

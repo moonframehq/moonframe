@@ -3,8 +3,10 @@
 //! cuts it, from which no text can be read back whole.
 
 use {
-    super::{said::Said, words},
-    crate::Chat,
+    crate::{
+        Chat,
+        history::{said::Said, words},
+    },
     rusqlite::{Connection, OptionalExtension as _, Params, Row, params},
     std::{fs, path::Path, time::Duration},
 };
@@ -108,6 +110,10 @@ CREATE TABLE IF NOT EXISTS hosts (
     id TEXT NOT NULL,
     name TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_workers (
+    chat INTEGER PRIMARY KEY REFERENCES hosts (chat) ON DELETE CASCADE,
+    target TEXT NOT NULL
+);
 ";
 
 /// The real folder of each chat, from before its agent first ran (see
@@ -141,7 +147,7 @@ pub(crate) struct Record {
     /// The chat's own `folder`: `cwd` as it was, with no link left in it.
     pub(super) folder: Option<String>,
     /// The computer it runs on when that is another: its id and name.
-    pub(super) host: Option<(String, String)>,
+    pub(super) host: Option<(String, String, Option<crate::remote::Worker>)>,
     pub(super) created: u64,
     pub(super) session: Option<String>,
     pub(super) favorite: bool,
@@ -158,7 +164,8 @@ impl Record {
             agent: chat.agent.clone(),
             cwd: chat.cwd.clone(),
             folder: (chat.folder.as_ref()).and_then(|folder| folder.to_str().map(str::to_owned)),
-            host: (chat.host.as_ref()).map(|host| (host.id.clone(), host.name.clone())),
+            host: (chat.host.as_ref())
+                .map(|host| (host.id.clone(), host.name.clone(), host.worker.clone())),
             created: chat.created,
             session: chat.session.clone(),
             favorite: chat.favorite,
@@ -283,7 +290,7 @@ impl Db {
                 i64::from(!record.old),
             ],
         )?;
-        if let Some((id, name)) = &record.host {
+        if let Some((id, name, worker)) = &record.host {
             self.run(
                 "INSERT INTO hosts (chat, id, name)
                  SELECT n, ?2, ?3 FROM chats WHERE id = ?1
@@ -291,6 +298,13 @@ impl Db {
                  WHERE (id, name) IS NOT (?2, ?3)",
                 params![record.id, id, name],
             )?;
+            if let Some(worker) = worker {
+                self.run(
+                    "INSERT INTO chat_workers (chat, target)
+                     SELECT n, ?2 FROM chats WHERE id = ?1 ON CONFLICT (chat) DO NOTHING",
+                    params![record.id, worker.id()],
+                )?;
+            }
         }
         if let Some(folder) = &record.folder {
             self.run(
