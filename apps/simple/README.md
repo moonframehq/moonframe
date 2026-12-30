@@ -830,7 +830,9 @@ moonframe --profile simple mod link examples/simple-threads
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
 `{ current?, window?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
-deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
+deleted last. For automatic history cleanup, subscribe to `shell/deleted-chats`
+as well. Each batch is a table with `true` at every deleted chat id. Only the
+shell can publish either topic. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
 on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
 `folder = <path>` the new chat is to work in that git worktree, one of those in
 `app.projects`; its name shows over the box, and no agent starts before the user

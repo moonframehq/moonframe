@@ -84,12 +84,11 @@ local function told(state: any): any
 end
 
 local function deleted(state: any, chats: { string }): { any }
-	local sends = {}
-	for _, id in chats do
-		if state.opening and state.opening.chat == id then state.opening = nil end
-		table.insert(sends, { to = "topic:shell/closed-chat", msg = id })
-	end
-	return sends
+	-- A full retention batch exceeds the message limit for one action.
+	local gone: { [string]: boolean } = {}
+	for _, id in chats do gone[id] = true end
+	if state.opening and gone[state.opening.chat] then state.opening = nil end
+	return { { to = "topic:shell/deleted-chats", msg = gone } }
 end
 
 local all = { hear = hear, told = told, loaded = loaded, deleted = deleted, page_key = page_key }

@@ -59,7 +59,12 @@ return {
 		app.sent("chat")
 		app.send(NAME, { open = 1 })
 		local pending = app.sent("chat")[1]
-		app.answer("chat", { deleted_chats = { "old", "older" } }, "shell")
+		local deleted = { "older" }
+		for i = 2, 127 do table.insert(deleted, `gone-{i}`) end
+		table.insert(deleted, "old")
+		app.answer("chat", { deleted_chats = deleted }, "shell")
+		test.equal(app.state("shell").opening, nil)
+		test.equal(app.state(NAME).pending, nil)
 		app.answer("chat", { reply = pending.id, ok = true, chat = "old" }, "shell")
 		local alerts = app.state(NAME).alerts
 		test.equal(alerts[1].origin.chat, "kept")

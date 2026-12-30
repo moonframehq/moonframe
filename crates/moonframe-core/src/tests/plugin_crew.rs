@@ -347,6 +347,22 @@ fn a_member_whose_chat_is_deleted_goes_and_an_agent_has_to_ask() {
 }
 
 #[test]
+fn crew_handles_the_last_chat_in_a_full_retention_batch() {
+    let (_user, mut ws) = joined(&Memory::default());
+    kept(&mut ws);
+    let mut deleted: Vec<_> = (1..128).map(|n| format!("gone-{n}")).collect();
+    deleted.push("a".to_owned());
+    ws.send(
+        "provider:chat",
+        SHELL,
+        data(json!({ "deleted_chats": deleted })),
+    );
+    fine(&ws);
+    assert_eq!(list(&told(&ws), "members"), 0);
+    assert_eq!(kept(&mut ws), [keep(false)]);
+}
+
+#[test]
 fn the_crew_is_there_at_the_next_launch_and_kept_again() {
     let memory = Memory::default();
     let (_first, mut ws) = joined(&memory);
@@ -405,6 +421,7 @@ fn no_other_mod_drives_the_crew() {
         (CARD, nobody.clone()),
         ("crew-settings", nobody),
         ("topic:shell/closed-chat", json!("a")),
+        ("topic:shell/deleted-chats", json!({ "a": true })),
     ] {
         let go = data(json!({ "go": { "to": to, "msg": msg } }));
         ws.dispatch_press("rival", &Action::Send { to: None, msg: go });

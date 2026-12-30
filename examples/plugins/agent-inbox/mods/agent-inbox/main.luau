@@ -91,7 +91,7 @@ return mod<<State>> {
 	-- Workspace.hears_from blocks other mods' direct messages before update.
 	-- Plugin posts arrive through simple/inbox without an agent or chat link.
 	guarded = true,
-	subscribe = { "simple/header-open", "simple/inbox", "simple/chats", "shell/opened-chat", "shell/closed-chat" },
+	subscribe = { "simple/header-open", "simple/inbox", "simple/chats", "shell/opened-chat", "shell/closed-chat", "shell/deleted-chats" },
 	styles = {
 		[".inbox-alert:unread"] = { background = "card" },
 		[".inbox-link:unread"] = { background = "card" },
@@ -129,10 +129,11 @@ return mod<<State>> {
 		elseif msg.topic == "simple/chats" then
 			if type(msg.value) == "table" and type(msg.value.heard) == "number" then state.heard = msg.value.heard end
 			return state
-		elseif msg.topic == "shell/closed-chat" then
-			if state.pending and state.pending.chat == msg.value then state.pending = nil end
+		elseif msg.topic == "shell/closed-chat" or msg.topic == "shell/deleted-chats" then
+			local gone = if msg.topic == "shell/closed-chat" then { [msg.value] = true } else msg.value
+			if state.pending and gone[state.pending.chat] then state.pending = nil end
 			for _, alert in state.alerts do
-				if alert.origin and alert.origin.chat == msg.value then alert.origin = nil end
+				if alert.origin and gone[alert.origin.chat] then alert.origin = nil end
 			end
 			return state
 		elseif msg.topic == "shell/opened-chat" then
