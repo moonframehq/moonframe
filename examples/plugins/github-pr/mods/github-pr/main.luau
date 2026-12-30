@@ -334,7 +334,7 @@ local function merge_status(pr: PullRequest): (string, string, string)
 	elseif pr.merge_state == "behind" then
 		local base = if pr.base_ref ~= "" then pr.base_ref else "main"
 		return "triangle-alert", "warning", `Behind {base}`
-	elseif pr.checks_summary.failed > 0 or pr.merge_state == "unstable" then
+	elseif pr.checks_summary.failed > 0 or (pr.merge_state == "unstable" and pr.checks_summary.pending == 0) then
 		return "circle-x", "danger", "Checks failing"
 	elseif pr.checks_summary.pending > 0 then
 		return "circle-dot", "warning", "Checks running"
@@ -476,7 +476,7 @@ local function draw_pr(state: State, worktree: Worktree, data: Published, pr: Pu
 		})
 	end
 
-	local has_failed = pr.checks_summary.failed > 0 or pr.merge_state == "unstable"
+	local has_failed = pr.checks_summary.failed > 0 or (pr.merge_state == "unstable" and pr.checks_summary.pending == 0)
 	local is_conflicted = pr.mergeable == "conflicting" or pr.merge_state == "dirty"
 	local needs_base = is_conflicted or pr.merge_state == "behind"
 	local base_name = if pr.base_ref ~= "" then pr.base_ref else "main"
