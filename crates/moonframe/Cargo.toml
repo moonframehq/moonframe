@@ -127,6 +127,10 @@ agent-map = [
 # The `runs` native provider: when the agent sessions on this computer
 # worked and who started them, for `ui.agent_map` (apps/simple).
 runs = ["dep:moonframe-runs"]
+# The `metrics` native provider: the tokens, turns, memory and actions of an
+# app's chats over time, for Simple's Metrics plugin (examples/plugins/metrics).
+# Off by default; the starter turns it on.
+metrics = ["dep:moonframe-metrics"]
 # The `agent_skill` native provider: installs the skill an app ships for
 # coding agents where they look for skills (apps/simple). Off by default; the
 # starter turns it on.
@@ -440,6 +444,7 @@ moonframe-location            = { optional = true, workspace = true }
 moonframe-mcp-servers         = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
 moonframe-memories            = { optional = true, workspace = true }
+moonframe-metrics             = { optional = true, workspace = true }
 moonframe-msgvault            = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
