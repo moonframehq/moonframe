@@ -99,10 +99,18 @@ impl Source {
 
     pub fn capture(endpoint: &EndpointId, cursor: Cursor, chat: &Transcript) -> Option<Self> {
         let session = Self::session(chat)?;
-        // Starting mid-delivery must not expose the agent's reply either.
-        let private_turn = chat.entries.iter().rev()
-            .take_while(|entry| !matches!(entry.kind, EntryKind::Turn(_)))
-            .any(|entry| matches!(&entry.kind, EntryKind::User { text, .. } if scheduled::is_delivery(text)));
+        // Starting mid-delivery must not expose the agent's reply either. A
+        // cut window with no boundary may have dropped the delivery prompt.
+        let private_turn = chat
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.kind {
+                EntryKind::Turn(_) => Some(false),
+                EntryKind::User { text, .. } if scheduled::is_delivery(text) => Some(true),
+                _ => None,
+            })
+            .unwrap_or(chat.truncated);
         Some(Self {
             endpoint: endpoint.clone(),
             cursor,

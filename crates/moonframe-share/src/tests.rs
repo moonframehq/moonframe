@@ -34,6 +34,47 @@ fn only_an_accepted_notice_opens_the_source() {
 }
 
 #[test]
+fn a_link_started_after_the_prompt_was_cut_hides_the_rest_of_that_turn() {
+    let chat = EndpointId::random();
+    let cursor = Cursor::new_epoch();
+    let said = |id, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::Agent { text: text.into() },
+    };
+    let mut transcript = Transcript {
+        session: Some(SessionInfo {
+            id: "session".into(),
+            restored_entries: Default::default(),
+            can_steer: false,
+            continued: None,
+            cwd: None,
+            title: None,
+        }),
+        truncated: true,
+        ..Transcript::default()
+    };
+    transcript.entries = vec![said(1, "private so far")];
+    let source = Source::capture(&chat, cursor, &transcript).unwrap();
+    transcript.entries.push(said(2, "still private"));
+    let hidden = source.collect(&chat, cursor, &transcript).unwrap().finish();
+    assert!(hidden.transcript.entries.is_empty());
+    transcript.entries.push(Entry {
+        id: EntryId(3),
+        kind: EntryKind::Turn(herdr_chat_protocol::TurnSummary {
+            duration_ms: 1,
+            ended_ms: None,
+            end: herdr_chat_protocol::TurnEnd::Done,
+            patch: None,
+            tokens: None,
+        }),
+    });
+    transcript.entries.push(said(4, "public"));
+    let shown = source.collect(&chat, cursor, &transcript).unwrap().finish();
+    assert_eq!(shown.transcript.entries.len(), 1);
+    assert_eq!(shown.transcript.entries[0].id, EntryId(4));
+}
+
+#[test]
 fn relay_requires_secure_transport_and_a_pin() {
     let pin = sheprd_relay::endpoint::encode_pin(&[1; 32]);
     assert!(Relay::pinned("https://example.org", &pin).is_some());

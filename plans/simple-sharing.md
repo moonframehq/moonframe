@@ -290,7 +290,8 @@ Guests see
 owner and agent text starting at the click, including replies begun during
 setup. The host omits prior entries, Auto and guest prompts, app context,
 attachments, tools and reasoning. Scheduled prompts and the agent's replies
-in those turns stay private. Agent components appear as inert code.
+in those turns stay private. If history was cut and no turn boundary is
+left, the guest sees nothing until the next turn ends. Agent components appear as inert code.
 Recognized invitation fragments are masked, but other secrets can still
 appear in conversation text. The link lasts up to 12 hours and ends on
 stop, chat disconnect, session replacement or app exit.
