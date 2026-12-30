@@ -27,7 +27,7 @@ const KEY_AGE: i64 = 90 * DAY;
 pub(crate) const MAX_STREAMS: i64 = 32;
 /// Streams a mod follows, its instances and components counted with it.
 pub(crate) const MAX_FOLLOWS: i64 = 64;
-/// A place nobody came back to is forgotten.
+/// A place nobody came back to, or was told of an event at, is forgotten.
 const PLACE_AGE: i64 = 180 * DAY;
 /// Times an event is told before it is set aside.
 pub(crate) const MAX_ATTEMPTS: i64 = 8;
@@ -417,9 +417,9 @@ impl Store {
             }
             let due = now + wait(attempts + 1);
             tx.execute(
-                "UPDATE follows SET tried = ?3, attempts = ?4, due = ?5
+                "UPDATE follows SET tried = ?3, attempts = ?4, due = ?5, at = ?6
                  WHERE follower = ?1 AND stream = ?2",
-                params![follower, stream, event.seq, attempts + 1, due],
+                params![follower, stream, event.seq, attempts + 1, due, now],
             )
             .map_err(told)?;
             Ok(Next::Tell {

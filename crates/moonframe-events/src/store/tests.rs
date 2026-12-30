@@ -341,3 +341,31 @@ fn a_new_store_opens_from_many_places_at_once() {
         });
     }
 }
+
+/// It may run for months, and follows only as it starts.
+#[test]
+fn the_place_of_one_that_is_told_events_is_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("events.sqlite");
+    let mut store = Store::open(&path, NOW).unwrap();
+    for follower in ["dash", "gone"] {
+        store
+            .follow(follower, follower, "weather/reading", false, true, NOW)
+            .unwrap();
+    }
+    let later = NOW + PLACE_AGE - DAY;
+    say(&mut store, "1", later);
+    assert_eq!(
+        seq(&store.next("dash", "weather/reading", later).unwrap()),
+        1
+    );
+    store.ack("dash", "weather/reading", 1).unwrap();
+
+    // Another copy of the app opens.
+    let now = NOW + PLACE_AGE + DAY;
+    let mut other = Store::open(&path, now).unwrap();
+    say(&mut other, "2", now);
+    assert_eq!(seq(&store.next("dash", "weather/reading", now).unwrap()), 2);
+    let gone = store.next("gone", "weather/reading", now).unwrap();
+    assert_eq!(gone, Next::Nothing);
+}
