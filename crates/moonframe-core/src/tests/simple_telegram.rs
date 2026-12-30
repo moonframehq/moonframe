@@ -94,6 +94,24 @@ fn the_link_shows_and_is_not_saved() {
 }
 
 #[test]
+fn a_bot_that_cannot_be_read_is_tried_again_or_removed() {
+    let (_user, mut ws) = simple(false);
+    open(&mut ws);
+    tell(&mut ws, "bot", vec![
+        ("unread", true.into()),
+        ("error", "The saved Telegram bot can't be read.".into()),
+    ]);
+    let view = drawn(&ws, SETUP);
+    for shown in ["Try again", "Remove", "can't be read"] {
+        assert!(view.contains(shown), "{shown}");
+    }
+    assert!(!view.contains("BotFather"));
+    tell(&mut ws, "bot", vec![("unread", false.into())]);
+    assert!(drawn(&ws, SETUP).contains("BotFather"));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
 fn the_yes_is_for_the_account_shown() {
     let (_user, mut ws) = simple(false);
     open(&mut ws);

@@ -2,7 +2,7 @@
 //! the user does there.
 
 use {
-    super::{CHANNEL, Event, Telegram},
+    super::{CHANNEL, Event, Telegram, now},
     moonframe_connections::{Act, Added, Connection, Fact, Service, State, shared},
     moonframe_providers::Handle,
     std::{
@@ -98,10 +98,21 @@ impl Telegram {
     pub(super) fn act(&mut self, act: Act) -> Result<(), String> {
         match act {
             Act::Turn(on) => {
-                let before = std::mem::replace(&mut self.record.on, on);
-                self.save().inspect_err(|_| self.record.on = before)?;
+                let before = (self.record.on, self.record.busy, self.record.since);
+                if on && !self.record.on {
+                    self.record.since = now();
+                }
+                self.record.on = on;
+                // No answer is owed once it is off.
+                self.record.busy &= on;
+                if let Err(error) = self.save() {
+                    (self.record.on, self.record.busy, self.record.since) = before;
+                    return Err(error);
+                }
                 if !on {
-                    self.typing(false);
+                    // What came with this is not acted on either.
+                    self.listening = None;
+                    self.hush();
                 }
                 Ok(())
             },

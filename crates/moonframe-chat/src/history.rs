@@ -102,6 +102,8 @@ enum Job {
     Fill(String),
     /// The chats of the last launch are all told.
     Launch,
+    /// Load this chat, which no window asked for.
+    Load(String),
     Records(Vec<Record>),
     Save(Box<Words>),
     /// This chat is shown to the user.
@@ -176,6 +178,9 @@ pub(crate) struct History {
     /// The day the pages' headings are for.
     day: i32,
     wakes: Vec<Wake>,
+    /// Chats asked for with [`Self::load`], once looked for, and whether they
+    /// are loaded now.
+    pub(crate) loaded: Vec<(String, bool)>,
     /// `[settings] keep`.
     keep: Option<usize>,
     /// The user's folder over the app, and in it the one its chats work in,
@@ -216,6 +221,11 @@ impl History {
     /// Has `ask` answered from the database's thread.
     pub(crate) fn ask(&self, ask: Ask) {
         self.send(Job::Ask(ask));
+    }
+
+    /// Has the chat `id` loaded, with none shown; [`Self::loaded`] then says so.
+    pub(crate) fn load(&self, id: &str) {
+        self.send(Job::Load(id.to_owned()));
     }
 
     /// The mod of a window shows `chat` now, or none.

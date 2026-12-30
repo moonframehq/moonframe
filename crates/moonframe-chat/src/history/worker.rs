@@ -255,6 +255,18 @@ impl Worker {
                     }
                 }
             },
+            Job::Load(chat) => {
+                let loaded = if self.deleted.contains(&chat) {
+                    Err("no such chat".into())
+                } else {
+                    self.load(&chat, |_| ())
+                };
+                let mut state = lock(&self.shared);
+                state.history.loaded.push((chat, loaded.is_ok()));
+                drop(state);
+                self.log(loaded);
+                self.host.wake();
+            },
             Job::Launch => {
                 let launched = self.launch(now);
                 self.log(launched);
@@ -550,8 +562,22 @@ impl Worker {
         Ok(Some(answer))
     }
 
-    /// Loads the chat `id` among the others, with what was said in it.
+    /// Loads the chat `id` for a window that shows it.
     pub(super) fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
+        self.load(id, |state| {
+            state.show(id);
+            if wake {
+                state.history.wakes.push(Wake {
+                    owner: owner.to_owned(),
+                    chat: id.to_owned(),
+                });
+            }
+        })
+    }
+
+    /// Loads the chat `id` among the others, with what was said in it, and does
+    /// `then` before any may leave memory for it.
+    fn load(&self, id: &str, then: impl FnOnce(&mut crate::State)) -> Result<()> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
                 hosts.id, hosts.name, pinned.folder, unbriefed.chat IS NOT NULL
@@ -591,15 +617,9 @@ impl Worker {
         if !state.chats.iter().any(|loaded| loaded.id == id) {
             state.chats.insert(0, chat);
         }
-        state.show(id);
+        then(&mut state);
         let most = state.history.keep;
         keep::trim(&mut state, false, most);
-        if wake {
-            state.history.wakes.push(Wake {
-                owner: owner.to_owned(),
-                chat: id.to_owned(),
-            });
-        }
         state.unsaved = true;
         state.dirty = true;
         drop(state);

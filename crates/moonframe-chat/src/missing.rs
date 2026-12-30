@@ -88,7 +88,7 @@ fn last_words(log: &str) -> Option<String> {
     (!line.is_empty()).then(|| line.chars().take(WORDS).collect())
 }
 
-fn name(agent: &str) -> &str {
+pub(crate) fn name(agent: &str) -> &str {
     agent
         .parse::<Agent>()
         .map_or(agent, |agent| agent.display_name())

@@ -111,6 +111,23 @@ local function bot(props: Props, state: State, stands: any): { any }
 	}
 end
 
+-- What the last launch saved is there and can't be read: nothing is written
+-- over it unless the user says so.
+local function unread(): { any }
+	return {
+		heading("Your bot can't be read", "It is saved on this computer, but Simple can't open it. If your Keychain is locked, unlock it and try again. Or remove it, and connect a bot anew."),
+		ui.row {
+			align = "center",
+			gap = "small",
+			shrink = false,
+			ui.button { "Cancel", variant = "ghost", msg = "leave" },
+			ui.spacer(),
+			ui.button { "Remove", variant = "outline", to = PROVIDER, msg = { forget = true } },
+			ui.button { "Try again", variant = "primary", to = PROVIDER, msg = { read = true } },
+		},
+	}
+end
+
 local function pair(stands: any): { any }
 	local link = stands.link
 	return {
@@ -214,7 +231,7 @@ return component {
 	description = "The three steps that connect a Telegram bot of the user's: its token, its link on their phone, and their yes to who opened it.",
 	when = "Simple's Settings only, under Connections' Add: the `telegram` provider takes them from no other page.",
 	props = {
-		["stands"] = "what the `telegram` provider last told, after `look`: { step, busy, error?, trouble?, bot?, link?, expired?, person? }",
+		["stands"] = "what the `telegram` provider last told, after `look`: { step, busy, unread?, error?, trouble?, bot?, link?, expired?, person? }",
 		["leave"] = "message for the drawing component or mod, to close it",
 	},
 	styles = {
@@ -262,6 +279,7 @@ return component {
 		local now = AT[stands and stands.step or "bot"] or 1
 		local body = if not stands
 			then { loading { text = "Looking…" } }
+			elseif stands.unread then unread()
 			elseif now == 1 then bot(props, state, stands)
 			elseif now == 2 then pair(stands)
 			elseif now == 3 then confirm(stands)

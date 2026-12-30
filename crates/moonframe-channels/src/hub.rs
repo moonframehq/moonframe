@@ -47,6 +47,11 @@ pub enum Told {
         what: String,
         question: bool,
     },
+    /// Chats take what is asked again, after a launch or a reload, and know of
+    /// nothing asked before.
+    Back,
+    /// The chats stopped, perhaps to start again.
+    Gone,
     /// Why nothing came of it, for the user; `more` as above.
     Problem { why: String, more: bool },
     /// The chat the prompts of `thread` go to.
@@ -80,6 +85,16 @@ pub fn shared() -> &'static Hub {
 
 fn lock(held: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Tells every channel, with no lock held: one may ask at once.
+fn tell_all(held: &Mutex<Inner>, told: &Told) {
+    let channels: Vec<Heard> = (lock(held).channels.iter())
+        .map(|(_, _, heard)| Arc::clone(heard))
+        .collect();
+    for heard in channels {
+        heard(told.clone());
+    }
 }
 
 impl Hub {
@@ -120,6 +135,8 @@ impl Hub {
         inner.next += 1;
         let number = inner.next;
         inner.chats = Some((number, Arc::new(wake)));
+        drop(inner);
+        tell_all(&self.0, &Told::Back);
         Serving {
             number,
             inner: Arc::downgrade(&self.0),
@@ -169,15 +186,18 @@ pub struct Serving {
 
 impl Drop for Serving {
     fn drop(&mut self) {
-        let Some(inner) = self.inner.upgrade() else {
+        let Some(held) = self.inner.upgrade() else {
             return;
         };
-        let mut inner = lock(&inner);
+        let mut inner = lock(&held);
         let number = self.number;
         // Not one that took its place meanwhile, as at a reload.
-        if inner.chats.take_if(|(at, _)| *at == number).is_some() {
-            inner.asks.clear();
+        if inner.chats.take_if(|(at, _)| *at == number).is_none() {
+            return;
         }
+        inner.asks.clear();
+        drop(inner);
+        tell_all(&held, &Told::Gone);
     }
 }
 
@@ -264,5 +284,24 @@ mod tests {
         hub.tell("telegram", Told::Working);
         let heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
         assert_eq!(*heard, [Told::Working]);
+    }
+
+    #[test]
+    fn a_channel_hears_that_the_chats_stop_and_are_back() {
+        let hub = Hub::default();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&heard);
+        let _hearing = hub.hear("telegram", move |told| {
+            kept.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(told);
+        });
+        let first = hub.serve(|| {});
+        // At a reload the next may be there before the first left.
+        let next = hub.serve(|| {});
+        drop(first);
+        drop(next);
+        let heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*heard, [Told::Back, Told::Back, Told::Gone]);
     }
 }

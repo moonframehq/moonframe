@@ -3725,7 +3725,7 @@ microphone stays on until `max_seconds`. `mods/feedback` is the example.
 the user talks with the app's chats through a Telegram bot of their own, and
 answers what an agent asks in the app only. It publishes `{ available,
 connected }`; the mods in `[settings] keepers` connect it (`look`, `connect`,
-`pair`, `confirm`, `refuse`, `forget`, see its module comment), and what is
+`pair`, `confirm`, `refuse`, `read`, `forget`, see its module comment), and what is
 written goes to the `chat` provider with no mod in between, into chats in the
 folder its `channels` setting names (`user:mods/window-*`). Without `channels`
 the chats take nothing. A chat started so has `unbriefed = true` until a prompt

@@ -5,18 +5,20 @@
 //! What the user wrote there comes from the service's own provider, in this
 //! process, and never through a mod. It goes on in the chat the service names,
 //! or starts one, as the shell's own. They get the answer, but answer nothing
-//! an agent asks from there: that waits for them in the app. So nothing is
-//! sent to a chat in a mode that never asks, and what they write is never a
-//! `!` command (`bang`) or one of the agent's `/` commands.
+//! an agent asks from there: that waits for them in the app. So a prompt goes
+//! only to an agent known to ask, in a mode in which it does
+//! (`offers::asks_first`), and what they write is never a `!` command (`bang`)
+//! or one of the agent's `/` commands.
 //!
 //! Such a chat starts without the app's brief, which only a view has: it is
 //! shared as `unbriefed` until a view sends it a prompt, with that brief as
 //! its `context`.
 
 use {
-    crate::{Chat, Chats, Phase, State, bang, lock, offers, send_command},
+    crate::{Chat, Chats, Phase, State, bang, lock, missing, offers, send_command},
     herdr_chat_protocol::{
-        Command, Device, EntryId, EntryKind, Origin, PermissionId, Status, Transcript, TurnEnd, Via,
+        Command, Device, Entry, EntryId, EntryKind, Origin, PermissionId, Status, Transcript,
+        TurnEnd, Via,
     },
     moonframe_channels::{Ask, Hub, Place, Serving, Told, shared},
     moonframe_providers::Handle,
@@ -41,6 +43,7 @@ const SHOWS: Duration = Duration::from_secs(60);
 const MAX_WHAT: usize = 300;
 /// Prompts of one channel that wait for its chat.
 const MAX_WAITING: usize = 8;
+const TOO_MUCH: &str = "Too much waits already. Try again after the next answer.";
 
 /// What the agent is told with each prompt from there.
 const NOTE: &str = "The user is away from this computer and wrote this in a messaging app on their phone, where they read your answer. \
@@ -88,6 +91,8 @@ struct Sent {
     number: u64,
     text: String,
     after: Option<EntryId>,
+    /// Its own entry, once there: a long turn has the chat let go of it.
+    seen: Option<EntryId>,
     at: Instant,
 }
 
@@ -108,12 +113,21 @@ impl Talk {
     }
 }
 
+/// A prompt for a chat that left memory, until the history has it loaded.
+struct Held {
+    channel: String,
+    thread: u64,
+    chat: String,
+    text: String,
+}
+
 #[derive(Default)]
 pub(crate) struct Channels {
     /// Where a new chat works; none, and nothing is taken.
     cwd: Option<String>,
     hub: Hub,
     talks: Vec<Talk>,
+    held: Vec<Held>,
     /// The chat each channel's thread of now is in.
     threads: Vec<(String, u64, String)>,
     _serving: Option<Serving>,
@@ -134,13 +148,18 @@ impl Channels {
             _serving: Some(hub.serve(move || host.wake())),
             hub,
             talks: Vec::new(),
+            held: Vec::new(),
             threads: Vec::new(),
         }
     }
 
     /// Whether an answer is still to come on `channel`, from any of its chats.
     fn more(&self, channel: &str) -> bool {
-        self.talks.iter().any(|t| t.channel == channel && t.more())
+        self.holds(channel) || self.talks.iter().any(|t| t.channel == channel && t.more())
+    }
+
+    fn holds(&self, channel: &str) -> bool {
+        self.held.iter().any(|held| held.channel == channel)
     }
 
     /// The chat of `place`: messages sent before the channel knew of it have
@@ -188,53 +207,121 @@ impl Chats {
         for one in refused {
             self.channels.refused(one);
         }
-        for (channel, ask) in self.channels.hub.take() {
+        self.go_on_with_loaded(host);
+        // Until it is known which agents there are, a new chat could start with
+        // one that is not installed, or in a mode in which it does not ask.
+        let asks = if lock(&self.state).setup.first_look() {
+            Vec::new()
+        } else {
+            self.channels.hub.take()
+        };
+        for (channel, ask) in asks {
             let done = match ask {
                 Ask::Leave => {
                     self.channels.talks.retain(|talk| talk.channel != channel);
+                    self.channels.held.retain(|held| held.channel != channel);
                     self.channels.threads.retain(|(name, ..)| *name != channel);
                     Ok(())
                 },
-                Ask::Prompt { place, text } => self.channel_prompt(host, &channel, place, text),
+                Ask::Prompt { place, text } => {
+                    self.channel_prompt(host, &channel, place, text, true)
+                },
                 Ask::Stop { place } => self.channel_stop(&channel, place),
             };
-            if let Err(why) = done {
-                let more = self.channels.more(&channel);
-                self.channels
-                    .hub
-                    .tell(&channel, Told::Problem { why, more });
-            }
+            self.channel_done(&channel, done);
         }
         let mut talks = std::mem::take(&mut self.channels.talks);
         for at in 0..talks.len() {
-            let others = talks.iter().enumerate().any(|(other, talk)| {
-                other != at && talk.channel == talks[at].channel && talk.more()
-            });
+            let others = self.channels.holds(&talks[at].channel)
+                || talks.iter().enumerate().any(|(other, talk)| {
+                    other != at && talk.channel == talks[at].channel && talk.more()
+                });
             self.follow(&mut talks[at], others, Instant::now());
         }
         talks.retain(Talk::more);
         self.channels.talks = talks;
     }
 
+    /// Tells `channel` why nothing came of what it asked, if so.
+    fn channel_done(&self, channel: &str, done: Result<(), String>) {
+        if let Err(why) = done {
+            let more = self.channels.more(channel);
+            self.channels.hub.tell(channel, Told::Problem { why, more });
+        }
+    }
+
+    /// Goes on with the prompts whose chat the history has looked for: in it,
+    /// or where it is gone in a new one.
+    fn go_on_with_loaded(&mut self, host: &Handle) {
+        let loaded = std::mem::take(&mut lock(&self.state).history.loaded);
+        for (id, found) in loaded {
+            let held = self.channels.held.extract_if(.., |held| held.chat == id);
+            for held in held.collect::<Vec<_>>() {
+                let place = Place {
+                    thread: held.thread,
+                    chat: found.then(|| id.clone()),
+                };
+                let done = self.channel_prompt(host, &held.channel, place, held.text, false);
+                self.channel_done(&held.channel, done);
+            }
+        }
+    }
+
+    /// Whether a chat that never started with `agent` is better left for a new
+    /// one: that would be with another. With the same one, it is tried again.
+    fn is_dud(&self, agent: &str) -> bool {
+        self.ask(&json!({ "start": "" }), "start")
+            .is_ok_and(|ask| ask.agent != agent)
+    }
+
+    /// With `may_load`, one whose chat left memory waits for that.
     fn channel_prompt(
         &mut self,
         host: &Handle,
         channel: &str,
         place: Place,
         text: String,
+        may_load: bool,
     ) -> Result<(), String> {
         if bang::is_slash_command(&text) {
             return Err("The agent's own commands work only in the app.".to_owned());
         }
         let thread = place.thread;
         let chat = self.channels.chat_at(channel, place);
-        let ended = {
+        let mut failed = None;
+        let mut ended = {
             let state = lock(&self.state);
             let known = chat.as_deref().and_then(|id| state.chat(id));
-            known
-                .filter(|chat| chat.owner == OWNER && !chat.closing)
-                .map(|chat| matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)))
+            if let Some(id) = chat.as_deref().filter(|_| known.is_none() && may_load)
+                && state.history.on()
+            {
+                let held = &mut self.channels.held;
+                if held.iter().filter(|held| held.channel == channel).count() >= MAX_WAITING {
+                    return Err(TOO_MUCH.to_owned());
+                }
+                if !held.iter().any(|held| held.chat == id) {
+                    state.history.load(id);
+                }
+                held.push(Held {
+                    channel: channel.to_owned(),
+                    thread,
+                    chat: id.to_owned(),
+                    text,
+                });
+                return Ok(());
+            }
+            let known = known.filter(|chat| chat.owner == OWNER && !chat.closing);
+            if let Some(chat) = known
+                && matches!(chat.phase, Phase::Failed(_))
+                && chat.session.is_none()
+            {
+                failed = Some(chat.agent.clone());
+            }
+            known.map(|chat| matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)))
         };
+        if failed.is_some_and(|agent| self.is_dud(&agent)) {
+            ended = None;
+        }
         // One deleted since is not there: the next is new.
         let id = match (chat, ended) {
             (Some(id), Some(ended)) => {
@@ -251,7 +338,7 @@ impl Chats {
             .find(|t| t.channel == channel && t.chat == id)
         {
             if talk.waits.len() >= MAX_WAITING {
-                return Err("Too much waits already. Try again after the next answer.".to_owned());
+                return Err(TOO_MUCH.to_owned());
             }
             talk.waits.push(text);
             return Ok(());
@@ -276,7 +363,13 @@ impl Chats {
         let cwd = self.channels.cwd.clone().unwrap_or_default();
         let mut start = json!({ "start": "", "cwd": cwd });
         let agent = self.ask(&start, "start")?.agent;
-        offers::ask_first(&mut start, &agent, &lock(&self.state).offers);
+        if !offers::ask_first(&mut start, &agent, &lock(&self.state).offers) {
+            return Err(format!(
+                "{} can run commands without asking you, so no chat with it starts from here. \
+                 Claude, Codex and Gemini can.",
+                missing::name(&agent)
+            ));
+        }
         start["start"] = json!(agent);
         let started = self.start_chat(host, OWNER, &start)?;
         let id = started["chat"].as_str().unwrap_or_default().to_owned();
@@ -298,45 +391,45 @@ impl Chats {
         Ok(id)
     }
 
+    /// Stops the chat of `place`, or where nothing runs in it, the channel's
+    /// last other one that still has an answer to give, as after a `/new`.
     fn channel_stop(&mut self, channel: &str, place: Place) -> Result<(), String> {
-        let Some(id) = self.channels.chat_at(channel, place) else {
-            return Err("Nothing is running.".to_owned());
-        };
-        let id = id.as_str();
+        let here = self.channels.chat_at(channel, place);
+        let before = self.channels.held.len();
+        self.channels.held.retain(|held| held.channel != channel);
+        let dropped = self.channels.held.len() < before;
         let talks = &mut self.channels.talks;
-        let waited = talks
-            .iter_mut()
-            .find(|t| t.channel == channel && t.chat == id);
-        let mut dropped = false;
-        if let Some(talk) = waited {
-            dropped = !talk.waits.is_empty();
-            talk.waits.clear();
-            if dropped && talk.sent.is_empty() {
+        let others = talks.iter().rev().filter(|talk| talk.channel == channel);
+        let others = others.map(|talk| talk.chat.clone());
+        let mut ids: Vec<String> = here.iter().cloned().collect();
+        ids.extend(others.filter(|id| Some(id) != here.as_ref()));
+        let mut state = lock(&self.state);
+        for id in ids {
+            let talk = (talks.iter_mut()).find(|t| t.channel == channel && t.chat == id);
+            let (waited, sent) = talk.map_or((false, false), |talk| {
+                let waited = !std::mem::take(&mut talk.waits).is_empty();
+                (waited, !talk.sent.is_empty())
+            });
+            let works = state.chat(&id).is_some_and(|chat| {
+                let transcript = chat.transcript.as_ref();
+                chat.owner == OWNER && transcript.is_some_and(|t| t.status == Status::Working)
+            });
+            // One just sent is on its way to the agent, and this comes after.
+            if works || sent {
+                let from = format!("{FROM}{channel}");
+                let reply = (json!("channel"), "cancel");
+                return send_command(&mut state, &from, &id, Command::Cancel, reply).map(drop);
+            }
+            if waited {
                 return Err("Stopped.".to_owned());
             }
         }
-        let mut state = lock(&self.state);
-        let works = state.chat(id).is_some_and(|chat| {
-            let transcript = chat.transcript.as_ref();
-            chat.owner == OWNER && transcript.is_some_and(|t| t.status == Status::Working)
-        });
-        if !works {
-            return Err(if dropped {
-                "Stopped."
-            } else {
-                "Nothing is running."
-            }
-            .to_owned());
+        Err(if dropped {
+            "Stopped."
+        } else {
+            "Nothing is running."
         }
-        let from = format!("{FROM}{channel}");
-        send_command(
-            &mut state,
-            &from,
-            id,
-            Command::Cancel,
-            (json!("channel"), "cancel"),
-        )
-        .map(drop)
+        .to_owned())
     }
 
     /// Sends what waits once the chat takes it, and tells what came of the rest.
@@ -436,6 +529,7 @@ impl Chats {
             number,
             text,
             after,
+            seen: None,
             at: Instant::now(),
         })
     }
@@ -462,14 +556,31 @@ fn takes(chat: &Chat) -> Result<bool, String> {
     if matches!(transcript.status, Status::Starting) || transcript.session.is_none() {
         return Ok(false);
     }
-    if transcript.auto_accept || moonframe_chat_view::never_asks(transcript) {
+    if !offers::asks_first(&chat.agent, transcript) {
         return Err(
-            "This chat acts without asking you, so it takes nothing from here. \
+            "This chat can run commands without asking you, so it takes nothing from here. \
              Pick a mode that asks in the app, or send /new for another chat."
                 .to_owned(),
         );
     }
     Ok(transcript.status.accepts_prompts())
+}
+
+/// Where the entry of `one` is, not among those `taken`. Once seen, it may be
+/// gone: the chat keeps the end of a long turn, and that is then its first.
+fn place(entries: &[Entry], one: &Sent, taken: &[Option<usize>]) -> Option<usize> {
+    if let Some(seen) = one.seen {
+        let at = entries.partition_point(|entry| entry.id < seen);
+        if (entries.get(at)).is_some_and(|entry| at == 0 || entry.id == seen) {
+            return Some(at);
+        }
+    }
+    // Auto puts words of its own before a prompt.
+    entries.iter().enumerate().position(|(at, entry)| {
+        one.after.is_none_or(|after| entry.id > after)
+            && !taken.contains(&Some(at))
+            && matches!(&entry.kind, EntryKind::User { text, .. } if text.ends_with(&one.text))
+    })
 }
 
 /// How the turn of the first of `sent` ended, which takes it and those sent
@@ -478,13 +589,9 @@ fn ended(transcript: &Transcript, sent: &mut Vec<Sent>, now: Instant) -> Option<
     let entries = &transcript.entries;
     // Each has an entry of its own, also where two say the same.
     let mut places: Vec<Option<usize>> = Vec::with_capacity(sent.len());
-    for one in sent.iter() {
-        // Auto puts words of its own before a prompt.
-        let place = entries.iter().enumerate().position(|(at, entry)| {
-            one.after.is_none_or(|after| entry.id > after)
-                && !places.contains(&Some(at))
-                && matches!(&entry.kind, EntryKind::User { text, .. } if text.ends_with(&one.text))
-        });
+    for one in sent.iter_mut() {
+        let place = place(entries, one, &places);
+        one.seen = one.seen.or(place.map(|at| entries[at].id));
         places.push(place);
     }
     let first = sent.first()?;

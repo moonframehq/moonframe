@@ -139,6 +139,12 @@ impl Setup {
         changed
     }
 
+    /// Whether the first look for agents still runs: which there are, and what
+    /// they offer, is not known yet.
+    pub(crate) fn first_look(&self) -> bool {
+        self.ended == 0 && self.looking()
+    }
+
     fn looking(&self) -> bool {
         self.looks > self.ended
     }

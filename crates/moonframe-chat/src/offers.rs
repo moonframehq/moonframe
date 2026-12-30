@@ -10,6 +10,7 @@ use {
     crate::{Chats, lock, program, recording, setup},
     herdr_chat_protocol::{
         Agent, ConfigOption, Modes, OptionCategory, OptionKind, OptionValue, Setting, Settings,
+        Transcript,
     },
     serde_json::{Map, Value, json},
     std::{collections::BTreeMap, sync::Arc, thread},
@@ -121,45 +122,76 @@ fn offer(listed: &Value) -> Option<Offer> {
     })
 }
 
-/// Has `start` open a chat with `agent` in a mode in which it asks, as nobody
-/// is there to pick one: its default, else the user's own, unless that is one
-/// that never does. Agents have their modes as such, or as a setting.
-pub(crate) fn ask_first(start: &mut Value, agent: &str, offers: &[Offer]) {
-    let asking = |ids: &[&str], own: &str| {
-        let asks = |id: &&str| !moonframe_chat_view::is_free(id);
-        let default = ids.iter().copied().find(|id| *id == "default");
-        default
-            .or_else(|| Some(own).filter(asks))
-            .or_else(|| ids.iter().copied().find(asks))
-            .map(str::to_owned)
+/// The modes in which an agent asks before it goes further than the files of
+/// its folder, the one to start in first: that asks before each change too,
+/// and the user may pick one that edits unasked (Codex's `auto` also runs
+/// commands, in its sandbox). Only what is known to ask is here: Pi has no
+/// approvals at all, and Codex's `configured` is whatever its own settings say.
+const ASKING: &[(&str, &[&str])] = &[
+    // keep-sorted start
+    ("claude", &["default", "plan", "acceptEdits"]),
+    ("codex", &["read-only", "auto"]),
+    ("gemini", &["default", "plan", "autoEdit"]),
+    // keep-sorted end
+];
+
+fn asking(agent: &str) -> &'static [&'static str] {
+    let known = ASKING.iter().find(|(name, _)| *name == agent);
+    known.map_or(&[], |(_, modes)| modes)
+}
+
+/// Whether `agent` is known to ask in the mode `transcript` says it is in.
+/// One that names no mode, or another, is not.
+pub(crate) fn asks_first(agent: &str, transcript: &Transcript) -> bool {
+    let mode = match &transcript.modes {
+        Some(modes) => Some(&modes.current),
+        None => transcript
+            .option(OptionCategory::Mode)
+            .and_then(|option| match &option.kind {
+                OptionKind::Select { current, .. } => Some(current),
+                OptionKind::Toggle { .. } => None,
+            }),
     };
+    !transcript.auto_accept && mode.is_some_and(|mode| asking(agent).contains(&mode.as_str()))
+}
+
+/// Has `start` open a chat with `agent` in a mode in which it asks, as nobody
+/// is there to pick one; false when it has none. Agents have their modes as
+/// such, or as a setting.
+pub(crate) fn ask_first(start: &mut Value, agent: &str, offers: &[Offer]) -> bool {
+    // Never one that edits unasked: only the user picks that.
+    let strict = asking(agent).first().copied();
+    let first = |ids: &[&str]| strict.filter(|id| ids.contains(id));
     let offer = offers.iter().find(|offer| offer.agent == agent);
     if let Some(modes) = offer.and_then(|offer| offer.modes.as_ref()) {
         let ids: Vec<&str> = modes.available.iter().map(|mode| &*mode.id).collect();
-        if let Some(mode) = asking(&ids, &modes.current) {
-            start["mode"] = json!(mode);
-        }
-        return;
+        let Some(mode) = first(&ids) else {
+            return false;
+        };
+        start["mode"] = json!(mode);
+        return true;
     }
     let setting = offer.and_then(|offer| {
         let mut options = offer.options.iter();
-        let option = options.find(|option| option.category == OptionCategory::Mode)?;
-        let OptionKind::Select { choices, current } = &option.kind else {
-            return None;
+        options.find(|option| option.category == OptionCategory::Mode)
+    });
+    if let Some(option) = setting {
+        let OptionKind::Select { choices, .. } = &option.kind else {
+            return false;
         };
         let ids: Vec<&str> = choices.iter().map(|choice| &*choice.id).collect();
-        let own = match offer.picked(option) {
-            Some(OptionValue::Choice { id }) => id,
-            _ => current,
+        let Some(mode) = first(&ids) else {
+            return false;
         };
-        Some((option.id.clone(), asking(&ids, own)?))
-    });
-    if let Some((id, mode)) = setting {
-        start["settings"] = json!({ id: mode });
-    } else if agent == "claude" {
-        // Its modes are known before it ever ran.
-        start["mode"] = json!("default");
+        start["settings"] = json!({ option.id.clone(): mode });
+        return true;
     }
+    // Its modes are not known before it ever ran.
+    let Some(mode) = strict else {
+        return false;
+    };
+    start["mode"] = json!(mode);
+    true
 }
 
 impl Offer {

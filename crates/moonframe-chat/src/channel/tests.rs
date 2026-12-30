@@ -33,6 +33,7 @@ fn rig() -> Rig {
     let mut state = lock(&chats.state);
     let transcript = state.chats[0].transcript.as_mut().unwrap();
     transcript.session = serde_json::from_value(json!({ "id": "s1", "cwd": "/w" })).unwrap();
+    transcript.modes = in_mode("default");
     drop(state);
     Rig {
         chats,
@@ -86,6 +87,13 @@ impl Rig {
     fn told(&self) -> Vec<Told> {
         std::mem::take(&mut self.told.lock().unwrap())
     }
+}
+
+fn in_mode(id: &str) -> Option<herdr_chat_protocol::Modes> {
+    serde_json::from_value(json!({
+        "available": [{ "id": id, "name": id }], "current": id,
+    }))
+    .unwrap()
 }
 
 fn c1() -> Place {
@@ -172,18 +180,64 @@ fn nothing_is_sent_to_a_chat_that_never_asks() {
     );
     rig.transcript(|transcript| {
         transcript.auto_accept = false;
-        transcript.modes = serde_json::from_value(json!({
-            "available": [{ "id": "bypassPermissions", "name": "Bypass" }],
-            "current": "bypassPermissions",
-        }))
-        .unwrap();
     });
-    rig.ask("Delete it all");
-    assert!(matches!(&rig.told()[..], [Told::Problem { .. }]));
+    // Nor to one that may not: Pi has no modes, and Codex's `configured` is
+    // what its own settings say.
+    for (agent, mode) in [
+        ("claude", in_mode("bypassPermissions")),
+        ("claude", None),
+        ("codex", in_mode("configured")),
+        ("codex", in_mode("full-access")),
+        ("gemini", in_mode("yolo")),
+        ("pi", None),
+        ("opencode", in_mode("default")),
+    ] {
+        lock(&rig.chats.state).chats[0].agent = agent.to_owned();
+        rig.transcript(|transcript| transcript.modes = mode);
+        rig.ask("Delete it all");
+        assert!(matches!(&rig.told()[..], [Told::Problem { .. }]), "{agent}");
+    }
     // The next thing the chat hears is what comes once it asks again.
-    rig.transcript(|transcript| transcript.modes = None);
+    lock(&rig.chats.state).chats[0].agent = "codex".to_owned();
+    rig.transcript(|transcript| transcript.modes = in_mode("read-only"));
     rig.ask("Hello");
     assert!(matches!(rig.command(), Command::Prompt { text, .. } if text.ends_with("Hello")));
+}
+
+#[test]
+fn a_chat_that_only_edits_unasked_takes_prompts() {
+    for (agent, mode) in [
+        ("claude", "acceptEdits"),
+        ("codex", "auto"),
+        ("gemini", "autoEdit"),
+    ] {
+        let mut rig = rig();
+        lock(&rig.chats.state).chats[0].agent = agent.to_owned();
+        rig.transcript(|transcript| transcript.modes = in_mode(mode));
+        rig.ask("Fix it");
+        assert!(rig.told().is_empty(), "{agent}");
+        assert!(framed(rig.command()).ends_with("Fix it"), "{agent}");
+    }
+}
+
+#[test]
+fn no_chat_starts_with_an_agent_that_never_asks() {
+    let mut rig = rig();
+    rig.chats.default_agent = "pi".to_owned();
+    assert!(rig.hub.ask("test", Ask::Prompt {
+        place: Place {
+            thread: 9,
+            chat: None
+        },
+        text: "Delete it all".to_owned(),
+    }));
+    rig.tick();
+    let told = rig.told();
+    assert!(
+        matches!(&told[..], [Told::Problem { why, more: false }] if why.starts_with("Pi can run commands")),
+        "{told:?}"
+    );
+    assert_eq!(lock(&rig.chats.state).chats.len(), 1);
 }
 
 #[test]
@@ -374,6 +428,7 @@ fn a_refused_prompt_takes_only_itself_off() {
         number,
         text: "Go".to_owned(),
         after: None,
+        seen: None,
         at: Instant::now(),
     };
     let talk = |chat: &str, sent| Talk {
@@ -430,4 +485,142 @@ fn an_answer_says_that_another_chat_still_works() {
     rig.chats.follow(&mut talk, true, Instant::now());
     let text = "One.".to_owned();
     assert_eq!(rig.told(), [Told::Answer { text, more: true }]);
+}
+
+#[test]
+fn the_answer_of_a_turn_that_let_its_prompt_go_is_told() {
+    let mut rig = rig();
+    rig.ask("Do all of it");
+    let text = framed(rig.command());
+    rig.push(user(&text));
+    rig.push(agent("I start."));
+    rig.transcript(|transcript| transcript.status = Status::Working);
+    rig.tick();
+    // The chat keeps only its end, long after the prompt was sent.
+    rig.transcript(|transcript| {
+        transcript.entries.clear();
+        transcript.entries.push(Entry {
+            id: EntryId(5000),
+            kind: agent("All done."),
+        });
+        transcript.truncated = true;
+    });
+    rig.chats.channels.talks[0].sent[0].at -= SHOWS;
+    rig.tick();
+    assert!(rig.told().is_empty());
+    rig.push(turn(TurnEnd::Done));
+    rig.transcript(|transcript| transcript.status = Status::Idle);
+    rig.tick();
+    let text = "All done.".to_owned();
+    assert_eq!(rig.told(), [Told::Answer { text, more: false }]);
+}
+
+#[test]
+fn nothing_is_asked_of_the_chats_before_the_agents_are_known() {
+    let mut rig = rig();
+    let look = lock(&rig.chats.state).setup.look();
+    rig.ask("Hello");
+    assert!(rig.chats.channels.talks.is_empty() && rig.told().is_empty());
+    lock(&rig.chats.state).setup.looked(look, None, Vec::new());
+    // A later look holds nothing up.
+    lock(&rig.chats.state).setup.look();
+    rig.tick();
+    assert!(framed(rig.command()).ends_with("Hello"));
+}
+
+#[test]
+fn a_chat_that_never_started_is_left_for_one_with_another_agent() {
+    let mut rig = rig();
+    let fail = |rig: &Rig| {
+        let mut state = lock(&rig.chats.state);
+        state.chats[0].agent = "claude".to_owned();
+        state.chats[0].session = None;
+        state.chats[0].phase = Phase::Failed("not installed".to_owned());
+    };
+    let why = |rig: &Rig| match &rig.told()[..] {
+        [Told::Problem { why, .. }] => why.clone(),
+        told => panic!("{told:?}"),
+    };
+    // With the same agent it is tried again, and no other is listed.
+    fail(&rig);
+    rig.chats.default_agent = "claude".to_owned();
+    rig.ask("Hello");
+    assert!(why(&rig).starts_with("The chat did not start"));
+    // This one starts a new chat, which the test has no folder for.
+    fail(&rig);
+    rig.chats.default_agent = "codex".to_owned();
+    rig.ask("Hello");
+    assert!(!why(&rig).starts_with("The chat did not start"));
+}
+
+#[test]
+fn stopping_reaches_a_prompt_just_sent_and_a_chat_before_a_new_one() {
+    let mut rig = rig();
+    rig.ask("Go on");
+    let _ = rig.command();
+    // The chat does not say yet that it works, and `/new` was sent since.
+    let place = Place {
+        thread: 2,
+        chat: None,
+    };
+    assert!(rig.hub.ask("test", Ask::Stop { place }));
+    rig.tick();
+    assert!(matches!(rig.command(), Command::Cancel));
+    assert!(rig.told().is_empty());
+}
+
+#[test]
+fn a_chat_that_left_memory_is_gone_on_with() {
+    let mut rig = rig();
+    rig.chats.store = Some(rig._dir.path().join("chats.json"));
+    let host = rig.host.clone();
+    rig.chats.open_history(&host, &json!({})).unwrap();
+    {
+        let mut state = lock(&rig.chats.state);
+        state.keep_records();
+        state.chats.clear();
+    }
+    let until_loaded = |rig: &mut Rig| {
+        for _ in 0..500 {
+            if !lock(&rig.chats.state).history.loaded.is_empty() {
+                return rig.tick();
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it was not looked for");
+    };
+    rig.ask("Where were we?");
+    assert!(rig.told().is_empty() && rig.chats.channels.more("test"));
+    until_loaded(&mut rig);
+    assert_eq!(lock(&rig.chats.state).chats[0].id, "c1");
+    assert!(rig.chats.channels.held.is_empty());
+    // It was started again: this computer has no program for it.
+    assert!(
+        matches!(&rig.told()[..], [Told::Problem { why, .. }] if why.contains("not installed"))
+    );
+
+    // One that is nowhere is not waited for, and `/stop` drops what waits.
+    let gone = || Place {
+        thread: 1,
+        chat: Some("gone".to_owned()),
+    };
+    let text = "Hello".to_owned();
+    assert!(rig.hub.ask("test", Ask::Prompt {
+        place: gone(),
+        text: text.clone(),
+    }));
+    assert!(rig.hub.ask("test", Ask::Stop { place: gone() }));
+    rig.tick();
+    let why = "Stopped.".to_owned();
+    assert_eq!(rig.told(), [Told::Problem { why, more: false }]);
+    until_loaded(&mut rig);
+    assert!(rig.told().is_empty());
+    assert!(rig.hub.ask("test", Ask::Prompt {
+        place: gone(),
+        text,
+    }));
+    rig.tick();
+    until_loaded(&mut rig);
+    assert!(rig.chats.channels.held.is_empty());
+    assert!(matches!(&rig.told()[..], [Told::Problem { .. }]));
 }

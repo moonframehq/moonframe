@@ -158,44 +158,51 @@ fn a_started_program_is_given_the_picked_settings() {
 fn a_chat_nobody_picked_a_mode_for_is_one_that_asks() {
     let start = |offers: &Value, agent: &str| {
         let mut start = json!({ "start": agent });
-        ask_first(&mut start, agent, &parse(&offers.to_string()));
-        (start["mode"].clone(), start["settings"].clone())
+        ask_first(&mut start, agent, &parse(&offers.to_string()))
+            .then(|| (start["mode"].clone(), start["settings"].clone()))
     };
+    let mode = |id: &str| Some((json!(id), Value::Null));
+    // Codex as it is: its own default keeps what the user's settings say.
+    let modes = |agent: &str, ids: &[&str]| {
+        let available: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "id": id, "name": id }))
+            .collect();
+        json!({ "agents": [{ "agent": agent, "modes": {
+            "available": available, "current": ids[0],
+        } }] })
+    };
+    let codex = modes("codex", &["configured", "read-only", "auto", "full-access"]);
+    assert_eq!(start(&codex, "codex"), mode("read-only"));
+    let claude = modes("claude", &["bypassPermissions", "acceptEdits", "default"]);
+    assert_eq!(start(&claude, "claude"), mode("default"));
+    assert_eq!(start(&modes("codex", &["configured"]), "codex"), None);
+    // One that edits unasked is only ever the user's own pick.
+    assert_eq!(start(&modes("codex", &["auto"]), "codex"), None);
+    assert_eq!(start(&modes("pi", &["default"]), "pi"), None);
+
     // One that has them as a setting, last left in what never asks.
-    let codex = |choices: &[&str], current: &str, picked: &str| {
-        let mode = json!({ "id": "access", "value": { "type": "choice", "id": picked } });
-        json!({ "agents": [{
-            "agent": "codex",
-            "options": [select("access", "mode", choices, current)],
-            "picked": { "agent": "codex", "options": [mode] },
-        }] })
-    };
-    let all = ["full-access", "read-only", "auto"];
-    let setting = |id: &str| (Value::Null, json!({ "access": id }));
-    let offers = codex(&all, "full-access", "full-access");
-    assert_eq!(start(&offers, "codex"), setting("read-only"));
-    assert_eq!(
-        start(&codex(&all, "read-only", "auto"), "codex"),
-        setting("auto")
-    );
+    let picked = json!({ "id": "access", "value": { "type": "choice", "id": "full-access" } });
+    let offers = json!({ "agents": [{
+        "agent": "codex",
+        "options": [select("access", "mode", &["full-access", "read-only"], "full-access")],
+        "picked": { "agent": "codex", "options": [picked] },
+    }] });
+    let asked = json!({ "access": "read-only" });
+    assert_eq!(start(&offers, "codex"), Some((Value::Null, asked.clone())));
     // It is what the program is given, in place of the last pick.
-    let given = json!({ "settings": { "access": "read-only" } });
+    let given = json!({ "settings": asked });
     let given = settings(&given, "codex", &parse(&offers.to_string())).unwrap();
     let given = given.unwrap();
     assert!(
         given.contains("read-only") && !given.contains("full-access"),
         "{given}"
     );
-    // None asks: the chat then says so itself.
-    let free = codex(&["yolo"], "yolo", "yolo");
-    assert_eq!(start(&free, "codex"), (Value::Null, Value::Null));
 
-    let modes = json!({ "agents": [{ "agent": "pi", "modes": {
-        "available": [{ "id": "yolo", "name": "Yolo" }, { "id": "ask", "name": "Ask" }],
-        "current": "yolo",
-    } }] });
-    assert_eq!(start(&modes, "pi"), (json!("ask"), Value::Null));
+    // Before they ever ran.
     let none = json!({ "agents": [] });
-    assert_eq!(start(&none, "claude"), (json!("default"), Value::Null));
-    assert_eq!(start(&none, "codex"), (Value::Null, Value::Null));
+    assert_eq!(start(&none, "claude"), mode("default"));
+    assert_eq!(start(&none, "codex"), mode("read-only"));
+    assert_eq!(start(&none, "pi"), None);
+    assert_eq!(start(&none, "opencode"), None);
 }

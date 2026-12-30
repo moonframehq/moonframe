@@ -72,6 +72,9 @@ pub(super) struct Record {
     /// Who may write.
     pub(super) person: Option<Person>,
     pub(super) on: bool,
+    /// When it was last turned on again (Unix seconds): what was written before
+    /// is not acted on.
+    pub(super) since: u64,
     /// The chat they are in.
     pub(super) chat: Option<String>,
     /// They wait for an answer.
@@ -125,6 +128,7 @@ impl Record {
             bot: serde_json::from_value(kept["bot"].take()).unwrap_or_default(),
             person: serde_json::from_value(kept["person"].take()).unwrap_or_default(),
             on: kept["on"] != false,
+            since: kept["since"].as_u64().unwrap_or_default(),
             chat: kept["chat"].as_str().map(str::to_owned),
             busy: kept["busy"] == true,
         })
@@ -136,7 +140,7 @@ impl Record {
         };
         let record = json!({
             "token": token.expose_secret(), "bot": self.bot, "person": self.person,
-            "on": self.on, "chat": self.chat, "busy": self.busy,
+            "on": self.on, "since": self.since, "chat": self.chat, "busy": self.busy,
         });
         keep.save(Some(&SecretString::from(record.to_string())))
     }

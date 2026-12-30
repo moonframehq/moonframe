@@ -438,14 +438,24 @@ then say on this computer that the account is yours.
 
 - A message starts a chat, which is in Simple's list as any other, and the next
   ones go on with it. `/new` starts another, `/stop` stops the agent.
-- The agent asks before it acts, and you answer in Simple: Telegram only says
-  that it waits. A chat you set to never ask takes nothing from Telegram.
+- A chat started from Telegram asks before it acts (but for its own window, as
+  in any chat), and you answer in Simple: Telegram only says that it waits. In
+  Simple you can let that chat edit files without asking: Claude's Accept
+  Edits, Codex's Auto (which also runs commands, in its sandbox) or Gemini's
+  Auto Edit.
+- Telegram reaches only Claude, Codex and Gemini, which are known to ask. A chat
+  in a mode that never asks, such as Bypass Permissions, in Codex's Session
+  Policy, or with another agent takes nothing from it.
+- Forwarded messages are refused: they are someone else's words.
+- Turned off in Settings, it also sends nothing more, not even an answer that
+  was on its way: that is in the chat.
 - One account may write, known by its number and not its name, and only in its
   private chat with the bot. Everyone else gets no answer.
 - It can't see your other chats, run `!` commands, or send an agent's own `/`
   commands.
 - It works while Simple is open and the computer awake. What you wrote more than
-  ten minutes before is not acted on: the bot asks you to send it again.
+  ten minutes before, or while it was turned off, is not acted on: the bot asks
+  you to send it again.
 - Bot chats are not end-to-end encrypted: Telegram can read what you write and
   what Simple answers.
 - The token is kept in the Keychain (in a build of your own, a private file), and

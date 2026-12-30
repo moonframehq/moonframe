@@ -17,9 +17,11 @@
 //! what can be connected):
 //! - `{ look = true }`: how it stands, now and at each change, to the sender,
 //!   as `{ telegram = { step = "bot" | "pair" | "confirm" | "done", busy,
-//!   error?, trouble?, bot?, link?, expired?, person? = { id, name, username? } } }`;
+//!   unread, error?, trouble?, bot?, link?, expired?, person? = { id, name, username? } } }`;
 //! - `{ connect = "<the bot's token>" }`, `{ pair = true }` for a new link,
-//!   `{ confirm = "<person's id>" }`, `{ refuse = true }`, `{ forget = true }`.
+//!   `{ confirm = "<person's id>" }`, `{ refuse = true }`, `{ forget = true }`;
+//! - while what was saved can't be read (`unread`), `{ read = true }` tries
+//!   again, as `look` does, and `forget` deletes it.
 //!
 //! `app.telegram = { available = true, connected }`: the rest is one page's.
 //! Once paired it is one of the app's connections.
@@ -172,6 +174,44 @@ impl Telegram {
             hearing: None,
             added: None,
         }
+    }
+
+    /// Reads what the last launch kept.
+    fn load(&mut self) {
+        let Some(keep) = &self.keep else {
+            return;
+        };
+        match Record::load(keep.as_ref()) {
+            Ok(record) => {
+                self.record = record;
+                self.unread = None;
+            },
+            Err(error) => self.unread = Some(error),
+        }
+    }
+
+    /// Reads it again, where it could not be: the Keychain may have been
+    /// locked.
+    fn load_again(&mut self) {
+        if self.unread.is_none() {
+            return;
+        }
+        self.load();
+        self.owed("was closed");
+    }
+
+    /// Says that the answer the user waits for, if any, is not to come, for
+    /// what the app did.
+    fn owed(&mut self, why: &str) {
+        if !std::mem::take(&mut self.record.busy) {
+            return;
+        }
+        self.note();
+        self.typing(false);
+        self.reply(&format!(
+            "{} {why} before I could send you the last answer. It is in the chat, in the app.",
+            self.title
+        ));
     }
 
     fn save(&self) -> Result<(), String> {
@@ -366,23 +406,31 @@ impl Telegram {
         ));
     }
 
-    /// Forgets the bot, its token and who may write.
-    fn forget(&mut self) -> Result<(), String> {
-        let before = std::mem::take(&mut self.record);
-        if let Err(error) = self.save() {
-            self.record = before;
-            return Err(format!("The token could not be deleted: {error}"));
-        }
-        // An answer on its way is not for who connects next.
+    /// Drops what was asked and what is still to be said: nothing that comes of
+    /// it is sent any more.
+    fn hush(&mut self) {
         self.hub.ask(&self.channel(), Ask::Leave);
         self.hearing = None;
         self.paired = self.hub.fresh();
-        self.thread = self.hub.fresh();
-        // Nor does who connects next wait for what is still to be said.
         if let Some(voice) = self.voice.take() {
             voice.cut();
         }
         self.voice = Voice::start(self.call.clone());
+    }
+
+    /// Forgets the bot, its token and who may write.
+    fn forget(&mut self) -> Result<(), String> {
+        let before = std::mem::take(&mut self.record);
+        // Also one that can't be read, which nothing else writes over.
+        let deleted = (self.keep.as_ref()).map_or(Ok(()), |keep| self.record.save(keep.as_ref()));
+        if let Err(error) = deleted {
+            self.record = before;
+            return Err(format!("The token could not be deleted: {error}"));
+        }
+        self.unread = None;
+        // An answer on its way is not for who connects next.
+        self.hush();
+        self.thread = self.hub.fresh();
         self.checking = None;
         self.pairing = None;
         self.expired = false;
@@ -402,7 +450,7 @@ impl Telegram {
                 }
                 if late {
                     self.reply(&format!(
-                        "{} was closed when you wrote. Send it again if you still want it.",
+                        "{} was closed, or Telegram turned off in it, when you wrote. Send it again if you still want it.",
                         self.title
                     ));
                 }
@@ -436,13 +484,17 @@ impl Telegram {
             return false;
         }
         let sent = message["date"].as_u64().unwrap_or_default();
-        if now().saturating_sub(sent) > FRESH {
+        if sent < self.record.since || now().saturating_sub(sent) > FRESH {
             return true;
         }
         let Some(text) = text.filter(|text| !text.is_empty()) else {
             self.reply("I can only read text for now.");
             return false;
         };
+        if !own_words(message) {
+            self.reply("I don't take forwarded messages: they are someone else's words. Write what you want in your own.");
+            return false;
+        }
         if text.starts_with('/') {
             let word = text.split_whitespace().next().unwrap_or_default();
             // `/new@the_bot`, as Telegram writes it at times.
@@ -534,6 +586,8 @@ impl Telegram {
                 }
             },
             Told::Working => self.typing(true),
+            Told::Gone => self.typing(false),
+            Told::Back => self.owed("had to start its chats again"),
             Told::Asks {
                 agent,
                 what,
@@ -600,6 +654,7 @@ impl Telegram {
         json!({
             "step": step,
             "busy": self.checking.is_some(),
+            "unread": self.unread.is_some(),
             "error": self.error.as_ref().or(self.unread.as_ref()),
             "trouble": self.trouble,
             "bot": bot.map(|bot| format!("@{}", bot.username)),
@@ -650,6 +705,15 @@ impl Telegram {
     }
 }
 
+/// Whether its sender wrote `message`, and not someone whose words they passed
+/// on, or a bot they wrote through.
+fn own_words(message: &Value) -> bool {
+    // The later ones are from before `forward_origin`.
+    ["forward_origin", "forward_date", "via_bot"]
+        .iter()
+        .all(|key| message[key].is_null())
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -665,23 +729,11 @@ impl Native for Telegram {
         if self.keep.is_none() {
             self.keep = Some(Box::new(Secrets(host.clone())));
         }
-        if let Some(keep) = &self.keep {
-            match Record::load(keep.as_ref()) {
-                Ok(record) => self.record = record,
-                Err(error) => self.unread = Some(error),
-            }
-        }
+        self.load();
         self.voice = Voice::start(self.call.clone());
         self.added = Some(connected::add(self.sender.clone(), host.clone()));
-        if self.record.busy {
-            // Its answer was for an app that is gone.
-            self.record.busy = false;
-            self.note();
-            self.reply(&format!(
-                "{} was closed before I could send you the last answer. It is in the chat, in the app.",
-                self.title
-            ));
-        }
+        // Its answer was for an app that is gone.
+        self.owed("was closed");
         self.after(host);
         Ok(())
     }
@@ -707,12 +759,16 @@ impl Native for Telegram {
         let on = |key: &str| message.get(key) == Some(&Value::Bool(true));
         if on("look") {
             self.viewer = Some((host.origin(), from.to_owned()));
+            self.load_again();
             // One closed midway goes on where it was.
             let unpaired = self.record.token.is_some() && self.record.person.is_none();
             if unpaired && self.pairing.is_none() && !self.expired {
                 self.pair();
             }
             self.shown = Value::Null;
+        } else if on("read") {
+            self.error = None;
+            self.load_again();
         } else if let Some(token) = text("connect") {
             self.connect(host, token);
         } else if on("pair") || on("refuse") {
