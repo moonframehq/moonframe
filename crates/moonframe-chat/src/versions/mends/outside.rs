@@ -5,12 +5,17 @@
 use {
     super::{Files, is_luau},
     moonframe_core::{Data, entries::Rehearsal},
-    std::collections::{BTreeSet, HashMap, HashSet},
+    std::{
+        collections::{BTreeSet, HashMap, HashSet},
+        ops::Range,
+    },
 };
 
-/// Characters in a row, of what a window holds, that are left out of an error:
-/// fewer say nothing to an agent, and may be a field's name.
+/// Characters in a row, of what a window holds, that are left out of an error.
 const RUN: usize = 12;
+/// The shortest whole value left out, such as a code: any part of a text this
+/// short would be a word of the error itself.
+const VALUE: usize = 4;
 /// The most of an error that is told, in characters.
 const MOST: usize = 2_000;
 /// What begins the name of something out of the window, in a string.
@@ -29,6 +34,20 @@ fn runs(text: &[char]) -> impl Iterator<Item = Run> + '_ {
     text.windows(RUN).filter_map(|run| run.try_into().ok())
 }
 
+/// Where `value` is in `told` by itself, not within a word.
+fn whole<'a>(told: &'a [char], value: &'a [char]) -> impl Iterator<Item = Range<usize>> + 'a {
+    let word = |at: Option<usize>| {
+        at.and_then(|at| told.get(at))
+            .is_some_and(|c| c.is_alphanumeric())
+    };
+    told.windows(value.len())
+        .enumerate()
+        .filter(move |(at, there)| {
+            *there == value && !word(at.checked_sub(1)) && !word(Some(at + value.len()))
+        })
+        .map(|(at, _)| at..at + value.len())
+}
+
 /// `error` without what it quotes of what `it` holds, unless the window's own
 /// `files` say the same.
 pub(super) fn redacted(error: &str, files: &Files, it: &Rehearsal) -> String {
@@ -38,10 +57,13 @@ pub(super) fn redacted(error: &str, files: &Files, it: &Rehearsal) -> String {
     for (index, run) in runs(&told_plain).enumerate() {
         at.entry(run).or_default().push(index);
     }
+    let mut source = String::new();
     for (_, bytes) in files.iter().filter(|(name, _)| is_luau(name)) {
-        for run in runs(&plain(&String::from_utf8_lossy(bytes))) {
-            at.remove(&run);
-        }
+        source.extend(plain(&String::from_utf8_lossy(bytes)));
+        source.push('\n');
+    }
+    for run in runs(&source.chars().collect::<Vec<_>>()) {
+        at.remove(&run);
     }
     let mut quoted: HashSet<usize> = HashSet::new();
     let mut held = vec![&it.props];
@@ -49,7 +71,15 @@ pub(super) fn redacted(error: &str, files: &Files, it: &Rehearsal) -> String {
     held.extend(it.msg.iter().map(|(_, msg)| msg));
     while let Some(data) = held.pop() {
         let mut seen = |text: &str| {
-            for run in runs(&plain(text)) {
+            let text = plain(text.trim());
+            if (VALUE..RUN).contains(&text.len()) {
+                let whole = whole(&told_plain, &text).collect::<Vec<_>>();
+                if !whole.is_empty() && !source.contains(&text.iter().collect::<String>()) {
+                    quoted.extend(whole.into_iter().flatten());
+                }
+                return;
+            }
+            for run in runs(&text) {
                 for start in at.remove(&run).unwrap_or_default() {
                     quoted.extend(start..start + RUN);
                 }
@@ -57,6 +87,8 @@ pub(super) fn redacted(error: &str, files: &Files, it: &Rehearsal) -> String {
         };
         match data {
             Data::String(text) => seen(text),
+            Data::Integer(number) => seen(&number.to_string()),
+            Data::Number(number) => seen(&number.to_string()),
             Data::List(list) => held.extend(list),
             Data::Map(map) => {
                 for (key, value) in map {
@@ -64,7 +96,8 @@ pub(super) fn redacted(error: &str, files: &Files, it: &Rehearsal) -> String {
                     held.push(value);
                 }
             },
-            _ => {},
+            // What it holds came as JSON, which has no virtual list.
+            Data::Nil | Data::Bool(_) | Data::VirtualList(_) => {},
         }
     }
     let mut kept = String::new();
@@ -141,6 +174,19 @@ mod tests {
         // A part of it is no less from there.
         let part = redacted("bad: and send all the no", &source, &it);
         assert_eq!(part, "bad:…");
+    }
+
+    #[test]
+    fn nor_a_short_value_that_is_all_there_is_of_it() {
+        let source = files("tab = \"main\" error(\"bad code: \" .. state.code)");
+        let it =
+            holds(json!({ "code": "493012", "pin": 7741, "tab": "main", "at": 3, "n": "call" }));
+        let told = redacted(
+            "main:3: bad code: 493012, 7741 (17741) called",
+            &source,
+            &it,
+        );
+        assert_eq!(told, "main:3: bad code: …, … (17741) called");
     }
 
     #[test]
