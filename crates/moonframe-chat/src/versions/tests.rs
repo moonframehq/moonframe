@@ -55,7 +55,7 @@ impl App {
         Versions::restore(kept, Some(&editable), Some(&cwds))
     }
 
-    fn chat(&self, id: &str, window: &str) {
+    pub(super) fn chat(&self, id: &str, window: &str) {
         let cwd = self.mods().join(window);
         fs::create_dir_all(&cwd).unwrap();
         let cwd = cwd.display().to_string();

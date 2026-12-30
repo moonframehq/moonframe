@@ -175,7 +175,7 @@ fn an_answer_that_does_not_repair_it_never_reaches_the_window() {
 fn a_repair_is_not_written_once_the_agent_works_again() {
     let app = app();
     let seen = look(&app, &kept());
-    let case = lock(&app.shared).versions.mends.case.clone().unwrap();
+    let case = lock(&app.shared).versions.mends.running[0].clone();
     assert_eq!(seen["case"], case.id);
     let job = job(&app.shared, "a", "shell").unwrap();
     lock(&app.shared).chats[0].transcript = Some(transcript("working", &["More"]));
@@ -185,6 +185,37 @@ fn a_repair_is_not_written_once_the_agent_works_again() {
     assert!(refused.why.contains("again"), "{}", refused.why);
     assert_eq!(app.text("window-1/main.luau"), LIST);
     assert_eq!(app.versions().len(), 1);
+}
+
+/// Each window of the app may have one repaired, of a chat of its own.
+#[test]
+fn a_repair_goes_on_while_that_of_another_chat_starts() {
+    let app = app();
+    let first = look(&app, &kept());
+    app.chat("b", "window-2");
+    app.file("window-2/main.luau", LIST);
+    let mut other = broke(
+        &kept(),
+        &error(&app, &kept()).replace("window-1", "window-2"),
+    );
+    other["mend_look"] = json!("b");
+    other["key"] = json!("window-2#shown");
+    let second = app.ask("mend_look", other);
+    assert_eq!(second["ok"], true, "{second}");
+    assert_ne!(first["case"], second["case"]);
+    for (seen, window) in [(&first, "window-1"), (&second, "window-2")] {
+        let done = attempt(&app, &seen["case"], GOOD);
+        assert_eq!((&done["ok"], &done["mod"]), (&json!(true), &json!(window)));
+    }
+    assert!(lock(&app.shared).versions.mends.running.is_empty());
+    // Two write at once, each to its own.
+    let one = still(&app.shared, "a").ok().unwrap();
+    let two = still(&app.shared, "b").ok().unwrap();
+    assert!(still(&app.shared, "a").is_err());
+    drop(one);
+    let writes = |chat| lock(&app.shared).versions.mends.writes(chat);
+    assert!(!writes("a") && writes("b"));
+    drop(two);
 }
 
 /// Its agent would change the files being written.

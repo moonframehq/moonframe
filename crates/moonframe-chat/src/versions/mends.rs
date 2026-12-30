@@ -82,19 +82,20 @@ pub(crate) struct Mends {
     left: BTreeSet<String>,
     /// When each repair of the last day started (Unix ms).
     started: VecDeque<u64>,
-    case: Option<Case>,
+    /// Those under way, the oldest first: each window of the app may have one.
+    running: Vec<Case>,
     cases: u64,
-    /// The chat whose window is being written: see [`Writing`].
-    writing: Option<String>,
+    /// The chats whose window is being written: see [`Writing`].
+    writing: BTreeSet<String>,
 }
 
 /// While it is there, what starts a turn of the chat waits (see `hold`), as
 /// its agent would change the files being written.
-struct Writing<'a>(&'a Shared);
+struct Writing<'a>(&'a Shared, String);
 
 impl Drop for Writing<'_> {
     fn drop(&mut self) {
-        lock(self.0).versions.mends.writing = None;
+        lock(self.0).versions.mends.writing.remove(&self.1);
     }
 }
 
@@ -137,11 +138,21 @@ impl Mends {
     }
 
     pub(super) fn writes(&self, chat: &str) -> bool {
-        self.writing.as_deref() == Some(chat)
+        self.writing.contains(chat)
     }
 
     pub(crate) fn on(&self) -> bool {
         !self.off
+    }
+
+    /// `case` goes on, as it is now. Those nobody came back to go as others
+    /// start, of which a day has few.
+    fn under_way(&mut self, case: Case) {
+        self.running.retain(|one| one.id != case.id);
+        self.running.push(case);
+        while self.running.len() > A_DAY {
+            self.running.remove(0);
+        }
     }
 
     fn seen_to(&mut self, fault: String) {
@@ -220,9 +231,13 @@ pub(super) fn handle(
             Err(Refused { why, again }) => json!({ "ok": false, "error": why, "later": again }),
         })
     } else {
-        let case = lock(shared).versions.mends.case.clone();
-        let mut case = case
-            .filter(|case| case.id == named && case.tries < MOST_TRIES)
+        let mut case = lock(shared)
+            .versions
+            .mends
+            .running
+            .iter()
+            .find(|case| case.id == named && case.tries < MOST_TRIES)
+            .cloned()
             .ok_or("no such repair")?;
         let job = job(shared, &case.chat, owner)?;
         let answer = answer_of(shared, message["by"].as_str().unwrap_or_default(), owner)?;
@@ -234,7 +249,7 @@ pub(super) fn handle(
         }
         case.tries += 1;
         let more = case.tries < MOST_TRIES;
-        lock(shared).versions.mends.case = Some(case.clone());
+        lock(shared).versions.mends.under_way(case.clone());
         Box::new(move |shared| match attempt(shared, &job, &case, &answer) {
             Ok(answer) => answer,
             Err(Refused { why, again }) => {
@@ -333,8 +348,10 @@ fn still<'a>(shared: &'a Shared, id: &str) -> Result<Writing<'a>, String> {
     {
         return Err("the agent is changing the window again".to_owned());
     }
-    state.versions.mends.writing = Some(id.to_owned());
-    Ok(Writing(shared))
+    if !state.versions.mends.writing.insert(id.to_owned()) {
+        return Err("another repair is changing the window".to_owned());
+    }
+    Ok(Writing(shared, id.to_owned()))
 }
 
 /// What `message` says of the copy that broke, one of the window's own.
@@ -441,7 +458,7 @@ fn look(
     mends.started.push_back(now_ms());
     mends.cases += 1;
     let id = format!("{:x}-{}", now_ms(), mends.cases);
-    mends.case = Some(Case {
+    mends.under_way(Case {
         id: id.clone(),
         chat,
         files,
@@ -656,7 +673,7 @@ fn attempt(shared: &Shared, job: &Job, case: &Case, answer: &str) -> Result<Valu
         Ok(replaced)
     })?;
     let mut state = lock(shared);
-    state.versions.mends.case = None;
+    state.versions.mends.running.retain(|one| one.id != case.id);
     tell_agent(
         &mut state,
         &case.chat,
