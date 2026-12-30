@@ -788,7 +788,7 @@ impl Acp {
     fn locate(&self, agent: &agents::Agent) -> agents::Found {
         let custom = self.commands.iter().find(|(name, _)| name == agent.name);
         if let Some((program, args)) = custom.and_then(|(_, words)| words.split_first()) {
-            let program = moonframe_providers::program::find(program, &self.path)
+            let program = moonframe_providers::program::find_configured(program, &self.path)
                 .unwrap_or_else(|| PathBuf::from(program));
             return agents::Found::Installed(program, args.to_vec());
         }

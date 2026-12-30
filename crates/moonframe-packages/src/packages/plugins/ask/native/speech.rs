@@ -34,19 +34,14 @@ pub(super) fn collect(
     notes: &mut Vec<String>,
     extra_rows: &mut Vec<Ask>,
 ) -> bool {
-    let mut preferred = BTreeSet::new();
-    if let Some(list) = table.get("prefer").and_then(Value::as_array) {
-        // Match Engines::read even for mixed arrays. Report malformed
-        // settings separately without overlooking a valid remote default.
-        preferred.extend(list.iter().filter_map(Value::as_str));
-        if list.iter().all(Value::is_string) {
-            handled.insert("prefer".to_owned());
-            let ordered: Vec<_> = list.iter().filter_map(Value::as_str).map(token).collect();
-            if !ordered.is_empty() {
-                notes.push(format!("default engine order: {}", ordered.join(", ")));
-            }
-        }
-    }
+    // Match Engines::read even for mixed arrays, leaving malformed settings
+    // for other_notes to report in full.
+    let order = table.get("prefer").and_then(Value::as_array);
+    let preferred: BTreeSet<_> = order
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     if matches!(provider_name, "speech" | "words")
         && let Some(cache) = table.get("cache")
     {
@@ -171,6 +166,15 @@ pub(super) fn collect(
     }
 
     let external_default = remote_preferred || commands.values().any(|&preferred| preferred);
+    if let Some(list) = order.filter(|list| list.iter().all(Value::is_string)) {
+        handled.insert("prefer".to_owned());
+        // The microphone row covers local defaults. For external defaults
+        // keep the order, since changing it can leave the service list identical.
+        if !list.is_empty() && (provider_name != "voice" || external_default) {
+            let ordered: Vec<_> = list.iter().filter_map(Value::as_str).map(token).collect();
+            notes.insert(0, format!("default engine order: {}", ordered.join(", ")));
+        }
+    }
     for (cmd, is_preferred) in commands {
         let when = if is_preferred {
             "Can run by default"
