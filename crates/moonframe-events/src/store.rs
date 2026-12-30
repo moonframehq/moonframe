@@ -191,11 +191,6 @@ impl Store {
         Ok(done)
     }
 
-    /// Notes that `owner` comes from `package`, as [`settle`] does.
-    pub(crate) fn settle(&mut self, owner: &str, package: &str) -> Result<(), String> {
-        self.change(|tx| settle(tx, owner, package))
-    }
-
     /// Adds an event to `stream`, one of `by`'s.
     pub(crate) fn publish(
         &mut self,
@@ -523,8 +518,8 @@ fn event(
 }
 
 /// Notes that `owner` comes from `package`. When it came from another one
-/// before, that one's events, keys and places are not the new one's: they go,
-/// and the numbers go on, so who follows is told what it missed.
+/// before, that one's events and keys are not the new one's: they go, and the
+/// numbers go on, so who follows is told what it missed.
 fn settle(tx: &Transaction<'_>, owner: &str, package: &str) -> Result<(), String> {
     let before: Option<String> = tx
         .query_row("SELECT package FROM mods WHERE name = ?1", [owner], |row| {
@@ -540,7 +535,6 @@ fn settle(tx: &Transaction<'_>, owner: &str, package: &str) -> Result<(), String
             "DELETE FROM events WHERE stream IN (SELECT name FROM streams WHERE owner = ?1)",
             "DELETE FROM keys WHERE stream IN (SELECT name FROM streams WHERE owner = ?1)",
             "UPDATE streams SET bytes = 0 WHERE owner = ?1",
-            "DELETE FROM follows WHERE owner = ?1",
         ] {
             tx.execute(sql, [owner]).map_err(told)?;
         }

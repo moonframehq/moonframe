@@ -32,6 +32,8 @@ pub(crate) struct Out {
 /// A follower that is running, in one window or several.
 pub(crate) struct Live {
     follower: String,
+    /// Its name in the store, which has the package ([`place`]).
+    place: String,
     stream: String,
     /// The windows it runs in. One is told, the first: the others are there
     /// for when that one closes or does not answer.
@@ -109,14 +111,15 @@ impl Engine {
             self.host(origin, message);
             return None;
         }
+        self.replaced(from, package);
         let action = ["publish", "follow", "ack", "unfollow"]
             .into_iter()
             .find(|action| !message[*action].is_null());
         let done = match action {
             Some("publish") => self.publish(from, package, message, now),
             Some("follow") => self.follow(from, package, origin, message, now),
-            Some("ack") => self.ack(from, message, now),
-            Some("unfollow") => self.unfollow(from, message),
+            Some("ack") => self.ack(from, package, message, now),
+            Some("unfollow") => self.unfollow(from, package, message),
             _ => Err("the events take `publish`, `follow`, `ack` or `unfollow`".to_owned()),
         };
         let id = &message["id"];
@@ -152,7 +155,7 @@ impl Engine {
             let first = one.origins.first() == Some(&origin);
             one.origins.retain(|known| *known != origin);
             if first && let Some(seq) = one.told.take() {
-                if let Err(problem) = store.unheard(&one.follower, &one.stream, seq) {
+                if let Err(problem) = store.unheard(&one.place, &one.stream, seq) {
                     tracing::warn!("{problem}");
                 }
                 one.look = Some(0);
@@ -236,13 +239,13 @@ impl Engine {
             Value::String(at) if at == "start" => true,
             _ => return Err("`from` is \"now\" or \"start\"".to_owned()),
         };
-        let owner = module(from);
-        self.settle(owner, package)?;
-        let at = (self.live.iter()).position(|one| one.follower == from && one.stream == stream);
-        let place = (self.store).follow(from, owner, stream, start, at.is_none(), now)?;
+        let (named, owner) = (place(from, package), place(module(from), package));
+        let at = (self.live.iter()).position(|one| one.place == named && one.stream == stream);
+        let kept = (self.store).follow(&named, &owner, stream, start, at.is_none(), now)?;
         let at = at.unwrap_or_else(|| {
             self.live.push(Live {
                 follower: from.to_owned(),
+                place: named,
                 stream: stream.to_owned(),
                 origins: Vec::new(),
                 told: None,
@@ -256,17 +259,24 @@ impl Engine {
             }
             one.look = Some(0);
         }
-        Ok(json!({ "stream": stream, "seq": place.seen, "aside": place.aside }))
+        Ok(json!({ "stream": stream, "seq": kept.seen, "aside": kept.aside }))
     }
 
-    fn ack(&mut self, from: &str, message: &Value, now: i64) -> Result<Value, String> {
+    fn ack(
+        &mut self,
+        from: &str,
+        package: Option<&str>,
+        message: &Value,
+        now: i64,
+    ) -> Result<Value, String> {
+        let from = place(from, package);
         let stream = stream(&message["ack"])?;
         let seq = message["seq"]
             .as_i64()
             .ok_or("`ack` takes `seq`, the event's number")?;
-        self.store.ack(from, stream, seq)?;
+        self.store.ack(&from, stream, seq)?;
         for one in (self.live.iter_mut())
-            .filter(|one| one.follower == from && one.stream == stream)
+            .filter(|one| one.place == from && one.stream == stream)
             .filter(|one| one.told.is_some_and(|told| told <= seq))
         {
             one.told = None;
@@ -275,11 +285,17 @@ impl Engine {
         Ok(json!({ "stream": stream, "seq": seq }))
     }
 
-    fn unfollow(&mut self, from: &str, message: &Value) -> Result<Value, String> {
+    fn unfollow(
+        &mut self,
+        from: &str,
+        package: Option<&str>,
+        message: &Value,
+    ) -> Result<Value, String> {
+        let from = place(from, package);
         let stream = stream(&message["unfollow"])?;
         self.live
-            .retain(|one| one.follower != from || one.stream != stream);
-        self.store.unfollow(from, stream)?;
+            .retain(|one| one.place != from || one.stream != stream);
+        self.store.unfollow(&from, stream)?;
         Ok(json!({ "stream": stream }))
     }
 
@@ -304,13 +320,13 @@ impl Engine {
         Ok(())
     }
 
-    /// Sees that what is kept under the name `owner` is of `package`. A mod of
-    /// the app's or the user's own goes on where the one before it was.
-    fn settle(&mut self, owner: &str, package: Option<&str>) -> Result<(), String> {
-        let Some(package) = package else {
-            return Ok(());
-        };
-        self.store.settle(owner, package)
+    /// Drops what a package that had the mod's name here before `package`
+    /// followed: its events are not told to this one.
+    fn replaced(&mut self, from: &str, package: Option<&str>) {
+        let name = module(from);
+        self.live.retain(|one| {
+            module(&one.follower) != name || one.place == place(&one.follower, package)
+        });
     }
 
     /// What the followers are to be told at `now`, and when to look again.
@@ -319,7 +335,7 @@ impl Engine {
         let Self { live, store, .. } = self;
         for one in live.iter_mut() {
             while one.look.is_some_and(|look| look <= now) {
-                match store.next(&one.follower, &one.stream, now) {
+                match store.next(&one.place, &one.stream, now) {
                     Ok(next) => one.hear(next, now, &mut news),
                     Err(problem) => {
                         tracing::warn!("{problem}");
@@ -410,6 +426,16 @@ fn publisher(from: &str) -> Result<&str, String> {
         ));
     }
     Ok(name)
+}
+
+/// What the store calls the follower `from` of `package`. Two packages may have
+/// a mod of one name, one in each copy of the app, and each has places of its
+/// own. No mod's name has a space.
+fn place(from: &str, package: Option<&str>) -> String {
+    match package {
+        Some(package) => format!("{from} ({package})"),
+        None => from.to_owned(),
+    }
 }
 
 /// The mod `from` is, is a copy of, or is drawn by.

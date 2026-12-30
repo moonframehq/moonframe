@@ -187,36 +187,29 @@ fn a_clock_set_back_does_not_hold_an_event() {
 }
 
 #[test]
-fn another_package_under_the_name_gets_neither_events_nor_places() {
+fn another_package_under_the_name_does_not_get_its_events() {
     let folder = tempfile::tempdir().unwrap();
     let mut store = open(&folder);
-    store
-        .settle("weather", "packages/github.com/ana/weather")
-        .unwrap();
-    store
-        .publish(by("weather"), "weather/reading", "1", Some("mon"), NOW)
-        .unwrap();
-    say(&mut store, "2", NOW);
-    store
-        .follow("weather", "weather", "notes/saved", false, true, NOW)
-        .unwrap();
+    let add = |store: &mut Store, package, data, key| {
+        let by = Publisher {
+            owner: "weather",
+            package,
+        };
+        store
+            .publish(by, "weather/reading", data, key, NOW)
+            .unwrap()
+    };
+    let (ana, bo) = ("packages/ana/weather", "packages/bo/weather");
+    add(&mut store, ana, "1", Some("mon"));
+    // An update of the same one keeps them.
+    assert!(add(&mut store, ana, "1", Some("mon")).again);
+    add(&mut store, ana, "2", None);
     store
         .follow("dash", "dash", "weather/reading", true, true, NOW)
         .unwrap();
-    // An update of the same one keeps them.
-    store
-        .settle("weather", "packages/github.com/ana/weather")
-        .unwrap();
-    assert_eq!(store.latest("weather/reading").unwrap().unwrap().0.seq, 2);
 
-    store
-        .settle("weather", "packages/github.com/bo/weather")
-        .unwrap();
-    assert_eq!(store.latest("weather/reading").unwrap(), None);
-    assert!(store.ack("weather", "notes/saved", 0).is_err());
-    let added = store
-        .publish(by("weather"), "weather/reading", "3", Some("mon"), NOW)
-        .unwrap();
+    // The same key is another one's: its event is kept.
+    let added = add(&mut store, bo, "3", Some("mon"));
     assert_eq!(added, Published {
         seq: 3,
         again: false

@@ -518,3 +518,28 @@ fn what_is_published_can_be_told() {
     }
     assert!(heard > 0);
 }
+
+/// Two copies of the app may have different packages of one name for a while.
+#[test]
+fn packages_of_one_name_follow_apart() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut old, mut new) = (engine(folder.path()), engine(folder.path()));
+    let (ana, bo) = (Some("packages/ana/dash"), Some("packages/bo/dash"));
+    let follow = json!({ "follow": "weather/reading", "id": 1 });
+    ask_as(&mut old, "dash", ana, follow.clone(), NOW);
+    ask_as(&mut new, "dash", bo, follow, NOW);
+    // The older one goes on under the name.
+    ask_as(&mut old, "dash", ana, json!({ "publish": "own" }), NOW);
+    ask(&mut old, "weather", json!({ "publish": "reading" }), NOW);
+    new.look_again();
+    assert_eq!(told(&mut old, NOW), one("dash", 1, 1));
+    assert_eq!(told(&mut new, NOW), one("dash", 1, 1));
+    let ack = json!({ "ack": "weather/reading", "seq": 1, "id": 2 });
+    assert_eq!(ask_as(&mut new, "dash", bo, ack, NOW)["ok"], true);
+
+    // The older one is replaced here too: what it followed is not told to the
+    // one that has its name now, which asks for nothing.
+    ask_as(&mut old, "dash", bo, json!({ "publish": "own" }), NOW);
+    ask(&mut old, "weather", json!({ "publish": "reading" }), NOW);
+    assert_eq!(told(&mut old, NOW), []);
+}
