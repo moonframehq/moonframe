@@ -3,7 +3,7 @@
 //! program of the user's (`command`: Piper, a script) or a service
 //! (`remote`: ElevenLabs, OpenAI, Gemini, Google Cloud, Deepgram, OpenRouter,
 //! or a server with OpenAI's speech request). The servers the user adds bring
-//! theirs too (see [`super::servers`]). Each gives samples as they are ready.
+//! theirs too (see [`crate::talk::servers`]). Each gives samples as they are ready.
 
 use {
     crate::{
@@ -473,11 +473,7 @@ impl Speak for Service {
             cloud::speak(&account, text, cancel).map_err(|error| error.to_string())?;
         match answer {
             SpeechAnswer::Pcm(rate) => {
-                let (pairs, _) = bytes.as_chunks::<2>();
-                let samples: Vec<f32> = pairs
-                    .iter()
-                    .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
-                    .collect();
+                let samples = moonkit_voice::wav::floats(&bytes);
                 sink(&samples, rate);
                 Ok(())
             },
@@ -541,7 +537,7 @@ fn play_mp3(bytes: Vec<u8>, sink: Sink<'_>) -> Result<(), String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::*;
+    use crate::talk::voices::*;
 
     #[test]
     fn sentences_keep_abbreviations_and_initials_whole() {

@@ -14,6 +14,9 @@ use {
     },
 };
 
+#[cfg(feature = "provider")]
+pub(crate) mod editing;
+
 /// What the sync thread tells its owner. Called on the sync thread.
 pub trait Events: Send + 'static {
     /// The documents a burst of commands changed, each once, after they were
@@ -45,10 +48,14 @@ enum Command {
     // keep-sorted start
     Apply(DocId, Vec<u8>),
     Edit(DocId, Job),
+    #[cfg(feature = "provider")]
+    Join(editing::Subscriber),
     Open(DocId),
     Read(DocId, Job),
     Remove(Removal),
     Stop,
+    #[cfg(feature = "provider")]
+    Submit(editing::Submission),
     // keep-sorted end
 }
 
@@ -71,6 +78,8 @@ impl Syncer {
             limits,
             events,
             docs: BTreeMap::new(),
+            #[cfg(feature = "provider")]
+            editors: editing::Editors::default(),
         };
         let thread = thread::Builder::new()
             .name("moonframe-sync".to_owned())
@@ -188,6 +197,8 @@ struct Worker<E> {
     limits: Limits,
     events: E,
     docs: BTreeMap<DocId, Document>,
+    #[cfg(feature = "provider")]
+    editors: editing::Editors,
 }
 
 impl<E: Events> Worker<E> {
@@ -222,6 +233,18 @@ impl<E: Events> Worker<E> {
     fn handle(&mut self, command: Command, burst: &mut Burst) -> bool {
         let changed = &mut burst.changed;
         match command {
+            #[cfg(feature = "provider")]
+            Command::Join(sub) => {
+                let doc = self.docs.get(&sub.doc);
+                self.editors.join(sub, doc);
+            },
+            #[cfg(feature = "provider")]
+            Command::Submit(submission) => {
+                let id = submission.doc.clone();
+                if self.editors.submit(submission, self.docs.get(&id)) {
+                    changed.insert(id);
+                }
+            },
             Command::Open(id) => match self.document(&id) {
                 Ok(_) => {
                     burst.opened.insert(id);
@@ -242,8 +265,16 @@ impl<E: Events> Worker<E> {
                 document.commit();
                 if document.version() != before {
                     match document.updates_since(&before) {
-                        Ok(update) => self.events.outgoing(&id, update),
-                        Err(error) => self.events.failed(&id, &error),
+                        Ok(update) => {
+                            #[cfg(feature = "provider")]
+                            self.editors.broadcast(&id, &update, None);
+                            self.events.outgoing(&id, update);
+                        },
+                        Err(error) => {
+                            #[cfg(feature = "provider")]
+                            self.editors.end(&id);
+                            self.events.failed(&id, &error);
+                        },
                     }
                     changed.insert(id);
                 }
@@ -258,6 +289,8 @@ impl<E: Events> Worker<E> {
                 };
                 match document.apply(&update) {
                     Ok(true) => {
+                        #[cfg(feature = "provider")]
+                        self.editors.broadcast(&id, &update, None);
                         changed.insert(id);
                     },
                     Ok(false) => {},
@@ -291,6 +324,8 @@ impl<E: Events> Worker<E> {
                             continue;
                         },
                     }
+                    #[cfg(feature = "provider")]
+                    self.editors.end(&id);
                     self.docs.remove(&id);
                     changed.remove(&id);
                     burst.opened.remove(&id);
@@ -350,7 +385,7 @@ fn write_then_rename(partial: &Path, path: &Path, bytes: &[u8]) -> io::Result<()
 /// A peer id for this copy of a document for this run. Never reused across
 /// runs: an edit made after the last save and lost in a crash may already have
 /// been sent, and writing again as that peer would clash with it.
-fn fresh_peer() -> u64 {
+pub(crate) fn fresh_peer() -> u64 {
     // Each `RandomState` is seeded at random; loro reserves `u64::MAX`.
     RandomState::new().hash_one(std::process::id()) & (u64::MAX >> 1)
 }
