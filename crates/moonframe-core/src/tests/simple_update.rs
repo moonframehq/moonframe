@@ -211,6 +211,59 @@ fn what_s_new_can_be_put_away_without_a_chat() {
     );
 }
 
+/// With no agent here the question waits, for the user to pick a computer that
+/// has one: that agent has to know where to look too.
+#[test]
+fn what_s_new_tells_an_agent_on_another_computer_too() {
+    const TALK: &str = "shell/agent-chat#talk-2";
+    let (_dir, mut ws) = simple(&[]);
+    sized(&mut ws, 1100, 700);
+    let modes = ["full-access", "read-only"].map(|id| Data::map([("id", id.into())]));
+    let mode = Data::map([("choices", Data::List(modes.to_vec()))]);
+    let host = Data::map([
+        ("id", "studio".into()),
+        ("name", "Studio".into()),
+        ("state", "ready".into()),
+        ("agents", Data::List(vec!["codex".into()])),
+        (
+            "controls",
+            Data::map([("codex", Data::map([("mode", mode)]))]),
+        ),
+    ]);
+    ws.set_host(
+        "chat",
+        Data::map([
+            ("available", true.into()),
+            ("agents", Data::List(vec![])),
+            ("chats", Data::List(vec![])),
+            ("hosts", Data::List(vec![host])),
+        ]),
+    );
+    updated(&mut ws);
+    ws.send(SHELL, BUTTON, "ask".into());
+    ws.send(TALK, TALK, Data::map([("machine", "studio".into())]));
+    ws.take_outbox();
+    let send = [
+        ("msg", "send".into()),
+        ("value", "What's new in Simple 2.0.0?".into()),
+    ];
+    ws.send(TALK, TALK, Data::map(send));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    let outbox = ws.take_outbox();
+    let mut starts = outbox.iter().map(|(_, _, msg)| msg);
+    let start = starts.find(|msg| msg.get("start").is_some());
+    let start = start.expect("a chat starts");
+    assert_eq!(start.get("host"), Some(&"studio".into()));
+    let modes = start.get("modes").and_then(|modes| modes.get("codex"));
+    assert_eq!(modes, Some(&"read-only".into()));
+    let Some(Data::String(context)) = start.get("context") else {
+        panic!("{start:?}");
+    };
+    for part in ["another computer than the app", "`apps-v1.9.0`", "compare/"] {
+        assert!(context.contains(part), "{part}");
+    }
+}
+
 /// It reads what anyone whose change was merged wrote, so an agent with no
 /// mode that asks gets one that can't act, not the one last picked.
 #[test]
