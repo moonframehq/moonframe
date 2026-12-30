@@ -6,8 +6,8 @@ use crate::{
     Align, Anchor, Arrow, Axis, Border, BrowserCommand, CarryModifier, Case, Command, Cursor,
     Direction, Dots, Element, Fit, Font, Justify, ListScrollbar, MachineFit, MapProvider, Part,
     PinShape, Placement, ReasonDisplay, RowFit, Scroll, ShadowPreset, Side, Space, Surface,
-    TerminalBackend, TerminalEngine, TextSize, TimelineLabels, TimelineSide, Token, Tone,
-    TransitionKind, TravelMode, Variant, VideoFilter, Weight,
+    TerminalBackend, TerminalEngine, TextSize, TimelineEmphasis, TimelineLabels, TimelineSide,
+    Token, Tone, TransitionKind, TravelMode, Variant, VideoFilter, Weight,
     schema::{KeyType, TokenSet},
     style::State,
 };
@@ -59,6 +59,7 @@ pub(super) fn token_sets() -> Vec<TokenSet> {
         token_set!(TerminalBackend),
         token_set!(TerminalEngine),
         token_set!(TextSize),
+        token_set!(TimelineEmphasis),
         token_set!(TimelineLabels),
         token_set!(TimelineSide),
         token_set!(Token),
@@ -99,8 +100,12 @@ pub(super) fn key_type(element: &str, key: &str) -> KeyType {
         ("popover", "side") => Tokens(token_set!(Side)),
         ("revision_timeline", "side") => Tokens(token_set!(TimelineSide)),
         ("revision_timeline", "labels") => Tokens(token_set!(TimelineLabels)),
+        ("revision_timeline", "card_width") => number(48.0, 640.0),
+        ("revision_timeline", "emphasis") => Tokens(token_set!(TimelineEmphasis)),
+        ("revision_timeline", "inset") => number(0.0, 1000.0),
         ("revision_timeline", "selected") => String,
         ("revision_timeline", "spread") => number(0.0, 5.0),
+        ("revision_timeline", "summary_lines") => number(1.0, 12.0),
         ("revision_timeline", "tick_width") => number(1.0, 128.0),
         ("revision_timeline", "tick_height") => number(0.5, 16.0),
         ("pane", "size" | "reset" | "min" | "max") => PIXELS,
@@ -160,15 +165,15 @@ fn by_key(key: &str) -> KeyType {
         | "multiline" | "open" | "prose" | "scrollbar" | "selected" | "shrink" | "small"
         | "spin" | "spread" | "strike" | "truncate" | "typewriter" | "visible" | "wrap" => Bool,
         "badge" | "browser" | "carry_label" | "class" | "code" | "component" | "copy" | "cwd"
-        | "detail" | "folder" | "id" | "key" | "label" | "mod" | "name" | "placeholder" | "src"
-        | "state" | "storage" | "syntax" | "text" | "title" | "to" | "tooltip" | "url"
+        | "detail" | "fly" | "folder" | "id" | "key" | "label" | "mod" | "name" | "placeholder"
+        | "src" | "state" | "storage" | "syntax" | "text" | "title" | "to" | "tooltip" | "url"
         | "value" => String,
         "accept" | "at_end" | "blur" | "capture" | "carry" | "carry_end" | "change" | "context"
         | "declaration" | "dismiss" | "drop" | "exit" | "force" | "found" | "hover" | "image"
-        | "link" | "loading" | "locate" | "measure" | "move" | "msg" | "navigate" | "outline"
-        | "outside" | "pointer" | "props" | "reach_end" | "resize" | "rotate" | "routed"
-        | "scroll_end" | "scrolled" | "section" | "select" | "selection" | "semantic"
-        | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
+        | "landed" | "link" | "loading" | "locate" | "measure" | "move" | "msg" | "navigate"
+        | "outline" | "outside" | "pointer" | "props" | "reach_end" | "resize" | "rotate"
+        | "routed" | "scroll_end" | "scrolled" | "section" | "select" | "selection"
+        | "semantic" | "smart_zoom" | "submit" | "swipe" | "wheel" => Data,
         "border" => OneOf(vec![Bool, Tokens(token_set!(Border))]),
         "carry_on" => Tokens(token_set!(CarryModifier)),
         "color" => Color,

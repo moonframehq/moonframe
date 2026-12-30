@@ -11,6 +11,8 @@ checkout of this repository:
 moonframe --profile simple mod link examples/plugins/crew
 ```
 
+- Turned on, it opens Home with the field to add the first one ready, and a note
+  that leads back to your chat.
 - **New agent** on Home asks what it should look after, and starts a chat with
   your words. In any other chat, say "join my crew".
 - Its agent draws the face and proposes a name. A card over the message box asks

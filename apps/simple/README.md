@@ -20,16 +20,26 @@ an API key. Where one can't be installed in a click, **Copy command** gives its
 maker's own. What you typed meanwhile stays in the box for you to send. A chat
 whose agent is signed out offers the same sign-in over its message box.
 
-- Choose **View → Schedules → Enable schedules** on macOS or Linux. In a
+- The [Schedules plugin](../../examples/plugins/schedules) comes turned on.
+  On macOS or Linux, choose **View → Schedules → Enable schedules**. In a
   new chat, try “Every day at 9 AM Pacific, check my followed feeds. Wake
   this chat only when the headlines change and summarize new releases.”
   Review the proposed time, source, agent and limits under Schedules.
-  You can also create a daily reminder there. Expand a schedule to see
-  recent runs, run it now, pause, resume or delete it. Every change
-  requires approval. A dot marks pending reviews and new inbox results.
+  You can also create a daily reminder there. Switch between an agenda and
+  the week ahead, and open a schedule to see recent runs, run it now, pause,
+  resume or delete it. What an agent proposes waits for your approval. A dot marks pending reviews and new inbox results.
   Feed refresh and chat delivery need Simple open. The local daemon keeps
   time and queues work while Simple is closed. See the
   [scheduler guide](../../docs/scheduler.md) for limits and recovery.
+- While you work in another chat, agents can show a progress update,
+  a question with a few choices, or a card they design. Each popup
+  names the chat it is from, which the agent can't change, and has a button to
+  mute that chat's popups. A question or a centered card opens over the window
+  only in its own chat; from another it is a toast that leads there. What you
+  pick goes to that chat as your next message and never grants a permission.
+  **View → Mute Agent Popups** silences all chats in this window and dismisses
+  pending popups without answering. Individual chat mutes still apply when
+  you turn popups back on.
 - **View → Agents** is a map of every session Claude Code, Codex and Pi had on
   this computer over the last week, in Simple or elsewhere: a bubble each, as
   large as the time it worked, in a circle for each project, joined to the one
@@ -48,7 +58,7 @@ whose agent is signed out offers the same sign-in over its message box.
   without the names in it: sped up to fit in 15 seconds when it is longer, and
   made while you go on.
   The logs here are read where they are, only once the map is on screen, and
-  nothing of them is copied (`mods/agents`, `providers/runs`). Right-click it
+  nothing of them is copied ([Agents plugin](../../examples/plugins/agents), on by default). Right-click it
   in the activity bar to keep it there.
 - The first time it opens as a launcher, on a new chat, and grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
@@ -62,7 +72,7 @@ whose agent is signed out offers the same sign-in over its message box.
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
-  Favorites, your folders and the examples. Drag a chat onto a folder, or use
+  Favorites, your saved UIs, your folders and the examples. Drag a chat onto a folder, or use
   its `⋯` menu. To delete several, press the checklist button beside the search
   (or Cmd-click a chat, Shift-click for a range), tick them and press Delete.
   A dot marks a chat whose agent finished while you were not
@@ -95,14 +105,25 @@ whose agent is signed out offers the same sign-in over its message box.
   by what you asked, with what was ticked in it then. Going back needs no
   confirmation, as the window it replaces is a version too, and **Undo** brings
   it back. The newest 30 are kept, and go with their chat.
+- A chat's window that breaks repairs itself, with no click from you. Simple sees
+  the error again on a copy, says in the window that it is being fixed (with
+  **Stop**), asks an agent for a fix in a chat no list shows
+  (`~/.config/moonframe/profiles/simple/mends`), and tries the fix on the copy. The
+  agent gets the window's code and the error, without what it quotes of what the
+  window holds, and can only answer. A fix that draws and
+  loses nothing you had there goes in as a version, and the window says so, with
+  **Undo**. One that breaks what worked before is taken back. An error is tried
+  once, and at most 8 repairs start in a day. Settings, under Chats, turns it
+  off (`components/window-mender.luau`). A new window's first turn is checked
+  before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
-- **Saved UIs**, beside Chats under Earlier Chats (Shift-Cmd-Y), shows them all.
+- **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
   A click opens one beside a new chat, where changes can be saved back to it;
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
   Deleting a chat leaves the UIs saved from it. Each is a mod, `saved-<number>`,
   in the profile's `mods`.
-- Click the house in the top bar or choose **View → Home** for chats that
+- Click the house in the top bar or pick **Home** in the command palette (Cmd-K) for chats that
   need a reply, work in progress (how long each has run, and with how many
   sub-agents) and recent conversations. **When Simple
   opens** lets you start here, resume where you left off (the default), open
@@ -167,6 +188,13 @@ whose agent is signed out offers the same sign-in over its message box.
   asks you before it ends a chat, changes the model, turns a plugin on, or sets the shortcut or
   what could delete chats. How much it may do without asking, and the answers
   to its questions, stay yours (`agents` in `main.luau`).
+- With the [Metrics plugin](../../examples/plugins/metrics) on, a page in the activity bar
+  shows the tokens, turns and memory your chats used over time. Off until you turn it on.
+- With the [Voice plugin](../../examples/plugins/voice) on, hold the mic beside Send
+  to speak and release to send one text message. Click for hands-free conversation
+  and spoken answers. Download open models or use the Mac's built-in voices
+  without a key. To use another service, open the gear beside Voice in
+  Settings → Plugins.
 - The brain in the bar is the [Memories plugin](../../examples/plugins/memories), on
   until you turn it off in Settings… ▸ Plugins. It has your memories: what you, or an agent you asked,
   wanted kept for later chats. It shows once there is one, with a dot when an
@@ -180,8 +208,8 @@ whose agent is signed out offers the same sign-in over its message box.
   pinned, nor save for your other apps. Passwords and keys are
   refused. They are in `~/.local/state/moonframe/memories.sqlite`, which your
   Moonframe apps share: each memory is for every app, or for Simple alone.
-- **Learn from my past chats**, over the list in Earlier Chats and under the
-  brain, learns from a year of your chats with Claude Code, Codex, Copilot,
+- The Memories plugin also offers **Learn from my past chats** in Earlier
+  Chats and under the brain. It learns from a year of chats with Claude Code, Codex, Copilot,
   Gemini, OpenCode and Pi, without asking you to pick memories. Untick the
   agents and projects that are off limits (all the worktrees of a repository
   are one project). Your computer picks out the lines you typed that sound like
@@ -191,7 +219,7 @@ whose agent is signed out offers the same sign-in over its message box.
   is saved before, and what is private or contradicts a memory is asked about
   on its own. It goes on while you work and after you quit, can be
   paused, and can look at new chats once a week if you tick that
-  (`components/learn-year.luau`). Lines that look like passwords or keys are
+  ([`learn-year`](../../examples/plugins/memories/components/learn-year.luau)). Lines that look like passwords or keys are
   left out, as far as they can be told.
 - The same dialog lists your other computers: those saved in Sheprd and those
   `~/.ssh/config` names. **Import** copies the last year's chats with the same
@@ -200,10 +228,20 @@ whose agent is signed out offers the same sign-in over its message box.
   connects only when you press it, and needs Python 3 on
   that computer. The chats are then learned from as those here
   are, and show in the window of all your chats; the bin deletes the copy
-  (`components/learn-computers.luau`).
+  ([`learn-computers`](../../examples/plugins/memories/components/learn-computers.luau)).
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
   30 days, and you edit, keep or refuse each memory it proposes
-  (`components/learn-chats.luau`).
+  ([`learn-chats`](../../examples/plugins/memories/components/learn-chats.luau)).
+- To send just a UI, open **Saved UIs** (Shift-Cmd-Y), choose **… → Share…**
+  on the card and save a `.simple` file or use the macOS share menu. Check for
+  private information in the saved code, pictures and values first. The copy
+  leaves out the conversation and later unsaved changes. If a diagram only
+  links to a shared board, Simple warns before sharing and leaves its contents
+  out. This avoids sending later changes to that board. If an update was
+  interrupted, update the saved UI again before sharing. A rename or update
+  while the dialog is open requires reopening Saved UIs. **Copy Link** points
+  to your local bookmark. The recipient uses **File → Open a Copy…** and
+  finds the independent, confined copy under **Earlier Chats → Received**.
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is
@@ -231,7 +269,7 @@ whose agent is signed out offers the same sign-in over its message box.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
   The photos and words come from Wikimedia Commons and Wikipedia, which are
   sent the place's name (or where it is, when they don't know the name), never
-  where you are (`providers/places`). Each photo names who took it.
+  where you are ([Trip Map plugin](../../examples/plugins/trip-map), on by default). Each photo names who took it.
 - Ask about a video ("show me a video of the calculator", "cut my recording
   into a short demo") and the window grows to show it beside the chat
   (`clip-editor`). One clip has a thin strip under it: drag its ends to trim.
@@ -242,17 +280,28 @@ whose agent is signed out offers the same sign-in over its message box.
   `Movies/Simple`, never over another. A video from elsewhere that you did not
   drop in the chat asks you to pick it first, once each time the app runs. On
   macOS, one video plays at a time
-  (`providers/media`). The player is a program of its own that needs FFmpeg.
+  ([Video Editor plugin](../../examples/plugins/media), on by default). The player is a program of its own that needs FFmpeg.
   Without it the video's place offers **Install FFmpeg**: a terminal opens over
   the window with the command typed (`brew install ffmpeg@7`, after Homebrew's
   own when that is missing too), and nothing runs until you press Return. A
   checkout builds the player with the first video; a bundle has to carry it,
   see [docs/media.md](../../docs/media.md).
-- Say "open my downloads" and the window is that folder (`folder-window`), in
-  columns as in the Finder: walk through it with a click or the arrows, see the
-  file you pick, open it in its own app. It is live, and changes no file. What is
-  in your folders is for you alone: the agent and the windows it writes can't
-  see it (`providers/folders`), unless you let the agent look for itself.
+- Say "open my downloads" to browse that folder in columns, a list or a grid.
+  The [Folder Browser plugin](../../examples/plugins/folder-browser) is on by default.
+  Open tabs, filter the listing, preview a file or open it in its own app.
+  On Linux and macOS you can create a folder, rename an item or undo the last
+  rename within the folder you opened. Review and confirm each change in the
+  browser. Other platforms are read-only. The browser keeps listings and
+  previews private from the chat and its window. The agent needs separate
+  access to read a file itself.
+- Ask "what's taking the most space on this computer?" and the window is a map
+  of your disk (`disk-window`): a box for each folder and file, as large as the
+  room it takes, in the color of the folder it is in, under a bar of the whole
+  disk. Click a box, then again to go into it, or switch to a list.
+  What could be freed, such as build output and caches, is pointed out; nothing
+  is deleted. It is Cabinet's Storage Map, measured by Tobi Lütke's
+  [disktree](https://github.com/tobi/disktree), and as with your folders, the
+  agent and the windows it writes can't see it ([Disk Map plugin](../../examples/plugins/disk-map), on by default).
 - Ready-made windows: `trip-map` (stops, cards, routes, times), `calendar-window`
   (your own day, week or month), `folder-window` and `project-window`
   (files, a code editor that saves as you leave a file, a shell). For anything
@@ -262,7 +311,7 @@ whose agent is signed out offers the same sign-in over its message box.
   every half hour while Simple is open. Its agent adds only what you
   ask for. Ask for another and it joins the list;
   the bin over a feed's articles drops it. The feeds you follow
-  are kept on this Mac and shared by all your chats (`providers/feeds`), and any
+  are kept on this Mac and shared by all your chats ([Feeds plugin](../../examples/plugins/feeds), on by default), and any
   window can see their headlines.
 - Diagrams are the app's `diagram-board`: ask for another and it opens as a tab
   beside the first, each with layers to show and hide. What you move, rename,
@@ -283,6 +332,20 @@ whose agent is signed out offers the same sign-in over its message box.
   three"), you see it: its own pointer goes to each thing, which scrolls into
   view, before it clicks. Your mouse stays yours. Click there yourself and it
   waits; a pill at the foot of the window has Pause and Stop.
+- Ask for several helpers in a local chat with a window. Review the tasks
+  above the message box and expand each name to see its controls. **Start
+  helpers** starts them together. Up to five can work at once. Each sees the
+  window and its task, has its own pointer, and can click or fill only its
+  assigned controls, once each. Controls that ask stay yours. A helper has
+  no shell, other tools, parent transcript or way to start another helper.
+  These are window actions. A test checkbox alone cannot prove a test ran.
+  Helpers use a signed-in Claude Code with `--safe-mode` and Haiku, even when
+  the parent uses another model.
+  Expand a name for its activity, result and a field to redirect work still
+  underway. **Stop** cancels its remaining actions. **Remember these controls**
+  lets later batches in this chat reuse the same or fewer controls and helpers.
+  Stopping a helper, dismissing the card or closing Simple clears that choice.
+  Reports live on the card for this session until dismissed or replaced.
 - Ask for an office for what you run and the window has pages: what waits on
   your decision, with your answers and what came of them (`decision-card`,
   `answer-row`), the goals (`goal-row`), who works on what, with a timeline to
@@ -298,7 +361,7 @@ whose agent is signed out offers the same sign-in over its message box.
   the activity bar and its chat's agent builds it.
 - The map's "Go to My Location" button, under its zoom buttons, asks macOS
   where you are on each click, and marks it on the map. The position is not
-  saved, and only the map of a chat's window hears it (`providers/location`). The button shows
+  saved, and only the map of a chat's window hears it ([Location plugin](../../examples/plugins/location), on by default). The button shows
   where macOS answers: in the app bundle, as below.
 - When where you are matters, the agent calls `user_location` and macOS asks
   you the first time. macOS answers only an app bundle: `just bundle-app
@@ -310,7 +373,7 @@ whose agent is signed out offers the same sign-in over its message box.
   read them, in a dialog, and once for the agents, on a card in the chat;
   macOS asks once for the app. What the agent reads goes to the company that
   runs its model. Nobody can add or change an event. Like where you are, it
-  needs the app's bundle (`providers/calendars`).
+  needs the app's bundle ([Calendars plugin](../../examples/plugins/calendars), on by default).
 - With [msgvault](https://github.com/kenn-io/msgvault) installed, ask for a
   message ("find the washing machine invoice") and the agent searches your
   archive with the tool `mail_search`. The app asks you first, on a card in
@@ -321,7 +384,7 @@ whose agent is signed out offers the same sign-in over its message box.
   (`j` `k`, enter, `[` `]` for the years, `/` to find, `f` for filters). The
   agent marks the best match. What it reads goes to the company that runs its
   model; the list itself is not saved, and is searched again when you come
-  back (`providers/msgvault`).
+  back ([Mail Archive plugin](../../examples/plugins/msgvault), on by default).
 - Ask for your chats ("show me a table with all this week's chats") and the
   window lists every one you had with an agent, live (`chats-window`): yours in
   Simple, and those Claude Code, Codex, Copilot, Gemini, OpenCode and Pi keep on
@@ -335,8 +398,7 @@ whose agent is signed out offers the same sign-in over its message box.
 
   Other apps' chats are read where they are, each time: nothing of them is
   copied, changed or kept until you carry one on. The component asks for them
-  itself and the window's code gets nothing (`components` in
-  `providers/past` and `providers/chat`), but an agent that looks at its
+  itself and the window's code gets nothing ([Past Chats plugin](../../examples/plugins/past-chats), on by default, and `providers/chat`), but an agent that looks at its
   window sees what you see there.
 - Mail in an account you signed in to (Fastmail) shows in the same list:
   "show my inbox", or "find the washing machine invoice in my Fastmail", which
@@ -354,16 +416,20 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has five pages: how a
-  new chat opens from other apps (macOS), the environment of its terminals and
-  agents, how long chats are kept, its connections, and the plugins.
+  Ctrl-, on Linux and Windows) has seven pages. They cover how a
+  new chat opens from other apps (macOS), what shows on the left
+  ([the navigation](#the-navigation)) and how open chats show together
+  ([the layout](#the-layout)), the environment of terminals and agents,
+  the keys made for agents, how long chats are kept, connections, and plugins.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
-  The first three and what Add shows are Simple's own (`mods/settings-general`,
-  `mods/settings-environment`, `mods/settings-chats`,
-  `mods/settings-connections`, with `region = "settings"`), and an agent can change what is on them when you ask.
+  The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
+  `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
+  `mods/settings-connections`, with `region = "settings"`). Only you can change
+  Environment and Security. An agent can change the other settings in these
+  mods when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
   changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
   app's. Who may read what you do here is yours alone to change, and so is which
@@ -371,17 +437,131 @@ whose agent is signed out offers the same sign-in over its message box.
   [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.
 
+## Build an app
+
+Try “Make a sales pipeline with a board and an editable table, plus an expenses
+tab.” Or open **Earlier Chats → Examples → App ideas** and search for a task
+or an app name. Pick a suggestion to put it in a new chat, edit it and send
+when ready. **Track sales and expenses** in Examples is a working version
+with sample records that you can try without starting an agent.
+
+On the first message of a new local chat, Simple looks up at most two related
+layouts in the built-in catalogue. The agent gets names of relevant
+components and [starter windows](templates) to read and adapt. These
+examples can share a layout and use sample data. A match neither opens a
+window nor gives it access to your files. Worktree
+chats, remote agents and edits to saved UIs keep their own instructions.
+A layout can describe an app whose service you don’t have. A bundled plugin
+can be turned on with your approval. You still sign in and approve access.
+
+- `app-workspace` arranges views in rows, columns and tabs. A window keeps
+  its own divider sizes and tab selections. Its theme applies to that
+  workspace. Use functions for tab contents to build only the visible tab.
+- `record-views` keeps a small collection in the window’s saved state. Edit
+  the same records as a table, list or board. A field with choices supplies
+  the board columns. Keep component ids and field keys stable across edits.
+  Initial rows are used once. Separate collections are independent, with
+  no shared database or sync. A copy of the window can include its records.
+
+The [sales tracker](examples/leads/window/main.luau) uses both components.
+In Examples, open **See where your time goes** to try a [timesheet](examples/hours/window/main.luau).
+Edit the hours on a job and save. The report uses its project to find
+the client and updates their total. Try these prompts in your own chat.
+
+| Ask Simple | What it can use |
+|---|---|
+| “Track clients and projects. Show how many jobs each client has.” | `record-database` links up to eight tables and computes totals in the window (500 rows overall). See the [database guide](database.md). |
+| “Chart sales by region and let me filter the orders underneath.” | `data-dashboard` filters charts and a detail table together from rows supplied to the window. |
+| “Put two terminal tabs next to my editor and show the changes.” | `project-workspace` combines the project editor and `terminal-workspace`. It can show `git-workspace` alongside. Choose a Git repository directly under ~/code, ~/dev, ~/src, ~/Projects or ~/work. |
+| “Browse my Downloads folder and preview a file.” | `folder-window` keeps the file listing private. |
+| “Give me two inboxes with a reading pane and drafts.” | [`mail-workspace`](mail.md) accepts supplied accounts and threads. Drafts stay local. For a connected Fastmail inbox, `account-mail` requests access separately. |
+| “Make a field journal that shows which notes link here.” | [`knowledge-base`](knowledge.md) saves notes, links, searches and tasks in the window. For a folder of Markdown files, open Commonplace. |
+| “Build a team chat with channels and threaded replies.” | [`messaging-workspace`](messaging.md) supports channels and direct messages. Conversations stay local unless you supply a connected service. |
+| “Plan a walking tour of Paris with two lists of places.” | [`map-explorer`](maps.md) searches supplied places, saves guides and organizes stops. You choose when to request online maps and directions. |
+| “Let me browse albums and queue songs.” | [`media-library`](media.md) browses tracks, films and episodes. Sample entries contain only metadata. Playback needs local files and the macOS media player with FFmpeg. |
+| “Compare exposure and clipping on two scans.” | `live-instruments` displays a preview and scopes. The starter computes them from two sample color strips. |
+| “Tile my cover proof, recordings and notes. Let me send a take to the cover.” | [`desktop-workspace`](desktop.md) keeps independent views in one window. The window decides which objects each view can use. |
+| “Drop notes on a shelf and send one to a reading list.” | [`desktop-shelf`](shelf.md) checks compatible actions and destinations. The starter sends items to local views. A file name alone grants no access to its contents. |
+| “Show me why the venue disappears on small screens.” | [`ui-inspector`](inspector.md) shows the layout tree, visibility rules and editable properties. Undo a change without resetting the booking form. |
+| “Build a keyboard launcher for my own shortcuts.” | The [local starter](templates/launcher.luau) ranks commands, remembers recent choices and calculates simple expressions. Use Launcher for applications installed on this computer. |
+| “Let me try different transfer speeds.” | The [transfer simulator](templates/torrents.luau) advances only when you click. Use Downloads for a connected qBittorrent client. |
+
+Ask for an optional tool in chat or turn it on yourself in **Plugins**.
+These tools start disabled. **Data Sources** browses a CSV or
+SQLite file you choose. **Planner** keeps a local agenda, tasks, notes and
+habits. **Documents** saves Markdown drafts in your local library. **Agent
+Desk** finds Simple chats by project and status and lets you resume one.
+Turning on a tool doesn't copy its private data into a generated window.
+For a sealed build, enable the plugins you need before packaging Simple.
+The build includes only the plugins selected at that point.
+
+- [Video Studio](../../examples/plugins/video-studio/README.md) arranges clips,
+  audio, titles and captions on a multitrack timeline. Save a project as JSON.
+  For preview and export, use `clip-editor` in a separate window with the
+  [macOS media player](../../docs/media.md).
+- [Audio Studio](../../examples/plugins/audio-studio/README.md) opens WAV files
+  and starts microphone capture only when you press Record.
+- [Live Instruments](../../examples/plugins/live-instruments/README.md) uses
+  a local Python 3.8+ process to generate a test signal when you press Start.
+  It doesn't access a camera or scanner.
+- [Window Manager](../../examples/plugins/window-manager/README.md) finds and
+  groups existing Simple apps, saved windows and related chats. Window
+  controls apply to Simple.
+- [Launcher](../../examples/plugins/launcher/README.md) searches installed
+  applications. Choose a result yourself to open it.
+- [Downloads](../../examples/plugins/downloads/README.md) connects to your
+  configured qBittorrent Web UI on request. Keep credentials out of prompts
+  and generated windows. For files already on disk, ask for a folder browser.
+
+The inspector starter edits the model you give it. To identify an element
+in the running app itself, use **Developer → Inspect Element** in builds
+with Developer Mode.
+
+The [catalogue](../../app/components/app-recipes.luau) connects prompts to
+layouts. Include components used by generated windows in `[bundle.dynamic]`
+so sealed builds can load them too.
+
+### Automatic window checks
+
+After the first turn of a new local window chat, Simple checks the saved
+window in a temporary profile without connected accounts, user state or
+running providers. It checks the initial view. A successful check does
+not verify interactions, later screens or live data.
+
+On a load or rendering error, the same agent can receive up to two
+**Automatic window repair** messages. These turns use agent tokens and
+the chat's existing permissions. A repeated diagnostic stops the loop.
+Sending a follow-up or cancelling takes precedence. Simple skips repairs
+while you have a draft, Auto is enabled, or approval is pending. It also
+skips remote chats, restored chats, saved UI copies and replies without a
+window. To disable these extra turns, set `repair_windows = false` in the
+chat provider settings.
+
+Run `python3 scripts/bench-prompt-to-app.py --live --jobs 3` to try each
+catalogue prompt in a fresh chat with signed-in Codex. This spends tokens.
+Use `--replay DIR` instead of `--live` to score saved windows offline.
+The report separates the first validation error, repair count, interaction
+and persistence. A restored filter or selection counts as persistence.
+
 ## Accounts
 
 Settings, under Connections, signs in to services, for now Fastmail (an API
-token), GitHub (a classic token with `repo` and `read:org`) and Anthropic (an
-API key). A chat can then show your inbox or your pull requests, or a window
-can ask Claude.
+token), GitHub (a classic token with `repo` and `read:org`), Linear (a personal
+key) and Anthropic (an API key). A chat can then show your inbox or your pull
+requests, or a window can ask Claude. The
+[Linear plugin](../../examples/plugins/linear) shows your issues as a list or a
+board in the activity bar; you allow it once, and what you click in it is then
+changed without another question. Any chat that changes Linear still asks.
 
 - The `accounts` provider keeps the tokens in the Keychain (in a
   build of your own, a private file) and makes the
   requests itself, only to that service's own addresses
   (`crates/moonframe-accounts`). Agents and windows never see a token.
+- What it reads from GitHub's REST API is kept in `~/.cache/moonframe/http`,
+  in files only you can open (they are not encrypted), so a window can show
+  the last answer at once. GitHub is still asked each time, and sends an
+  answer again only when it changed, which costs none of its hourly limit
+  otherwise. Signing out deletes them.
 - The first time a chat wants an account, the app asks you. A yes covers that
   chat, its agent and its window, until you take it back or delete the chat.
   An answer still on its way then is not handed over.
@@ -455,6 +635,52 @@ shows once there is one, and the top bar and status line join it as a frame.
 
 What is kept, and what you took off, is the same in every window of Simple.
 
+## The navigation
+
+The activity bar is one way to have the left of the window. **Settings,
+Interface** picks which shows, for every window:
+
+| Navigation | What shows on the left |
+| --- | --- |
+| Icons | the activity bar, once there is an app |
+| None | nothing; an app then has a **Chats** button back |
+| a plugin's | what the plugin draws ([A navigation](#a-navigation)) |
+
+A chat's agent can pick another for its own chat, or draw one, with
+`navigation` in its window's `tab.props`. It shows only while that chat, or the
+app it is, does. The compass at the top left, or **View, Switch to My Usual
+Navigation and Back**, goes back to yours there, and stays so. An agent can make
+one yours everywhere only by asking you first (`set_navigation`). One that is no
+longer there, or whose file does not load at launch, gives way to the icons; one
+that breaks while it shows keeps its last view, with the error over it.
+
+## The layout
+
+Simple shows one chat at a time. A plugin can add a layout, which shows several
+you have open together, all of them live:
+
+| Layout | How the open chats show |
+| --- | --- |
+| One Chat | the current one alone, with its window |
+| [Stacked](../../examples/plugins/stacked) | as sheets that slide over each other, each with a strip at its left |
+| [Beside](../../examples/plugins/beside) | next to each other, as many as fit |
+| another plugin's | where the plugin puts each ([A layout](#a-layout)) |
+
+Turn one on in **Plugins…**, then pick it in **Settings, Interface** for every
+window, or for the chat shown with the layout button at the top right. The chats
+you open then have a tab each at the top: click one, or the chat itself, to make
+it the current one. A tab's × closes the chat there; it stays in Earlier Chats.
+Six are open at most, and four show whole at once.
+
+- Two chats can have different layouts. The current one's holds: what you picked
+  for it, else what its agent asked for, else the one you were in as you clicked
+  it or started it there, if not your usual one, else yours everywhere.
+- A chat's agent can ask for one for its own chat, with `layout` in its window's
+  `tab.props`. It can make one yours everywhere only by asking you first
+  (`set_layout`).
+- Only the current chat shows its window. The others show what is said.
+- With too little room for two, the current chat shows alone.
+
 ## Plugins
 
 A package can add to Simple in these places, without changing it. A mod names
@@ -464,12 +690,21 @@ its own with `region`:
 | --- | --- |
 | `header` | the menu of the plugins button in the bar, and an icon beside it once pinned |
 | `sidebar` | on the left, 240 wide |
+| `navigation` | all of the left, in place of the activity bar, once picked in Settings |
+| `layout` | nowhere: it says where each open chat goes, once picked ([A layout](#a-layout)) |
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
 | `home` | at the top of Home, unless a saved UI is your Home |
+| `stage` | beside a chat, as large as its own window and in its place, for the chats the mod names on `simple/stage` |
 | `chat` | right over the message box of the chat shown, once it has started. What another chat asks comes first |
 
 - Nothing of a place shows until a mod asks for it.
+- A mod of `stage` publishes `{ windows = { "window-3" } }` on `simple/stage`: the chats
+  it has something to show beside, each by the `window` `simple/chats` gives for the
+  one shown. Its view draws what is for that one. Only the shell can publish
+  `simple/chats`. Only a mod in `stage` can publish `simple/stage`. The host sets
+  `by` to its name, so an empty list clears only that mod’s windows. Worktree
+  chats use `chat-<id>` in place of a numbered window.
 - A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
   its mod.
 - Drag a tab to put it elsewhere in the strip, and what is on the status line
@@ -484,8 +719,16 @@ its own with `region`:
   reaches, and before it loads a change to any that reaches outside the app.
   The agent edits the plugin's own files, so its mode says whether each edit
   asks.
+- **Report issue**, at the right of the line under the chat, opens Moonframe's bug
+  report form on GitHub with your versions, system, agent and last error filled
+  in. A panel shows all of it first, and nothing is posted until you submit it
+  there. It can't read your chats. It is the plugin
+  [Report Issue](../../examples/plugins/report-issue): turn it off in Plugins.
 - Pin a plugin in the header's menu to keep its icon in the bar: four at most, the
   others stay in the menu. Memories starts pinned.
+- A plugin you turn on can open where it is, Home for Crew, with a note that
+  says so and leads back to your chat (components/plugin-show). After that only
+  your click in it can ([Plugins](../../docs/plugins.md#showing-itself)).
 - `Plugins…` in the app menu installs them. To try one you write:
   `moonframe --profile simple mod link <folder>`.
 - An agent can write one. A chat's own agent knows how; Claude Code, Codex and
@@ -579,15 +822,83 @@ moonframe --profile simple mod link examples/simple-threads
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
-`{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
+`{ current?, window?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
 deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
-on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. That is all it
-can ask: only the shell starts, prompts or deletes chats.
+on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
+`folder = <path>` the new chat is to work in that git worktree, one of those in
+`app.projects`; its name shows over the box, and no agent starts before the user
+sends. `{ n = heard + 1, worktree = <repository> }` has Simple ask the user for a
+new worktree's branch. While a new chat has a folder, `simple/chats` says which in
+`folder`. That is all it can ask: only the shell starts, prompts or deletes chats,
+or adds a worktree. [Worktrees](../../examples/plugins/worktrees) does all three.
+
+### A navigation
+
+A mod with `region = "navigation"` is one more choice in **Settings,
+Interface**. Its `tab` names it: `title`, and in `props` `about` (a line under
+it, which agents read too) and `width` (48 to 400, 240 unless set). While it
+shows, its `view(state, app, props)` gets in `props`:
+
+| | |
+| --- | --- |
+| `apps`, `recent` | the apps kept, and those just made: `{ id, title, icon, kept, dot }` |
+| `app` | the `id` of the app shown, if one is |
+| `chat` | the `id` of the chat shown, if one is |
+| `heard` | the `n` of the last ask on `simple/open` |
+
+The chats are in `app.chat.chats`, as for a sidebar. It asks as a sidebar does:
+on `simple/open`, `{ n = heard + 1, chat, window }`, `new = true`, `home = true`
+or `earlier = true` (Earlier Chats), and on `simple/go`, `{ app = <id> }` or
+`{ chats = true }`, from an app back to the chats. The top bar, its buttons and
+Settings stay Simple's, so there is always a way out.
+
+[Chat List](../../examples/plugins/chat-list) is one, to turn on in **Plugins…** or
+to start your own from.
+
+### A layout
+
+A mod with `region = "layout"` is one more choice for [the layout](#the-layout).
+Its `tab` names it: `title`, `icon`, and in `props` `about` (a line under it,
+which agents read too). It draws nothing, so its `view` returns an empty
+`ui.row {}`, and it is told only which chats are open, by number, never their
+names or what is said in them. Simple draws the chats, so a layout cannot cover
+or imitate what an agent asks you.
+
+While its layout is picked, it hears the topic `simple/layout` each time the
+chats or the room for them change:
+
+```lua
+{ layout = "stacked", width = 1180, height = 720, whole = 4, chats = { { chat = 3 }, { chat = 5, current = true, window = true } } }
+```
+
+`layout` is the mod's own name: leave the ask of another alone. `window` is true
+for the current chat while its own window shows, which needs more room.
+`whole` is how many chats may show whole. It answers on `simple/arranged`, with
+columns from left to right:
+
+```lua
+{ layout = "stacked", columns = {
+	{ chats = { 3 }, width = 38, strip = 38 },
+	{ chats = { 5 }, width = 1142, strip = 38 },
+} }
+```
+
+| | |
+| --- | --- |
+| `chats` | the numbers of those in the column; two or more go one over the other |
+| `width` | how wide it is |
+| `strip` | gives it a strip at its left, 24 to 64 wide. As wide as the column, only the strip shows |
+| `full` | how wide the chat is laid out, when the next column covers the end of it. Not for the current chat, nor one that asks something |
+
+The current chat gets what the others leave. With less than 280, or left out of
+the answer, it shows alone. At most four chats show whole, those in one column
+each counted; past that a column shows its strip, or nothing. A chat left out is still a tab at the top.
 
 ## Keys
 
 | Keys | |
 | --- | --- |
+| Cmd-K | Command palette: chats, apps, actions and settings by name |
 | Cmd-N | New chat |
 | Cmd-Y | Earlier chats, each with the icon of its window |
 | Cmd-F | Search them, while they show |

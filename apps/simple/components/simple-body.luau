@@ -1,13 +1,15 @@
 -- What fills Simple under its bar: Earlier Chats, or a chat with its window
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
-local chat_history = use "chat-history"
+local chat_lookup = use "chat-lookup"
+local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
 local example_chat = use "example-chat"
 local received_chat = use "received-chat"
-local saved_uis = use "saved-uis"
+local side_panel = use "side-panel"
 local simple_chat = use "simple-chat"
 local simple_home = use "simple-home"
+local look: any = chat_lookup {}
 
 type Size = { width: number, height: number }
 type Props = {
@@ -23,15 +25,20 @@ type Props = {
 	linked: boolean?,
 	mod: string?,
 	there: boolean,
+	staged: boolean?,
 	main: boolean?,
 	panes: { any }?,
 	shown: boolean,
 	place: any,
+	standalone: boolean?,
+	primary_tabs: { any }?,
 	launcher: boolean?,
 	blank: boolean?,
 	taken: { width: number, height: number, wanted: number },
 	roomy: Size,
 	size: Size,
+	-- What components/simple-layout returned: with `columns`, several show.
+	layout: any?,
 }
 
 -- Earlier Chats folds its folders away in less than this.
@@ -56,15 +63,19 @@ return component {
 		["linked"] = "and it shows beside the chat",
 		["mod"] = "the window's mod",
 		["there"] = "the window is written",
+		["staged"] = "a plugin shows in its place",
 		["main"] = "false while its own view shows elsewhere (components/window-places)",
 		["panes"] = "its panes that show here",
 		["shown"] = "and shows",
+		["standalone"] = "a received UI without a conversation",
+		["primary_tabs"] = "tabs that make up the entire received UI",
 		["place"] = "the window's `tab.props`",
 		["launcher"] = "the app's window is only as high as the field",
 		["blank"] = "the panel shows an empty tab, which its agent may fill",
 		["taken"] = "what packages show around it takes, as `chat-stage` has it",
 		["roomy"] = "what the app's window grows to for a chat's window",
 		["size"] = "how large a chat alone is",
+		["layout"] = "what `simple-layout` returned: with `columns`, the open chats show in them",
 	},
 	example = {
 		app = { window = {}, kinds = {} },
@@ -83,16 +94,19 @@ return component {
 		local chat, copy, example, seed = props.chat, props.copy, props.example, props.seed
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
-		if state.history and state.shelf then
-			return saved_uis { id = "saved", start = state.start, kinds = app.kinds, width = width }
-		elseif state.history then
+		if state.history then
+			local chat_history = use "chat-history"
 			return chat_history {
 				id = "list",
 				history = service and service.history,
-				examples = service and service.examples,
+				examples = look.examples(service, app),
 				copies = service and service.copies,
 				shown = if chat then chat.chat elseif copy then copy.id else nil,
 				start = state.place,
+				saved = service and service.saved,
+				opens = state.start,
+				width = width,
+				words = state.words,
 				narrow = width < NARROW,
 				mac = app.window.platform == "macos",
 			}
@@ -102,10 +116,19 @@ return component {
 		elseif props.custom then
 			return ui.mount { props.custom.id, id = "shown", props = { shown = true, alone = true } }
 		elseif state.home then
-			return simple_home { id = "home", start = state.start, questions = state.questions, service = service, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
+			return simple_home { id = "home", start = state.start, questions = state.questions, width = width, chats = state.chats, extras = #((app.regions or {}).home or {}) > 0 }
 		end
+		local layout = props.layout
+		local columns: { any }? = layout and layout.columns
 		local seat: number | string, room: number?, talk: any = n, nil, nil
 		if copy then
+			-- A shared UI has no conversation. Keep the received sandbox and
+			-- give the window the space its empty transcript would take.
+			if props.primary_tabs then
+				return side_panel { id = "received-tabs", plugins = {}, mod = props.mod, listed = props.primary_tabs }
+			elseif props.standalone and props.shown and props.mod then
+				return ui.mount { props.mod, id = "shown", props = { shown = true, alone = true } }
+			end
 			seat, talk = `copy-{copy.id}`, received_chat { copy = copy, link = "link" }
 		elseif example then
 			seat, talk = `example-{example.id}`, example_chat { id = `said-{example.id}`, example = example, link = "link" }
@@ -121,7 +144,6 @@ return component {
 				room = "room",
 				seat = n,
 				window = chat and chat.window,
-				locates = app.location ~= nil and app.location.available == true,
 				chat = chat and chat.chat,
 				started = { started = n },
 				link = "link",
@@ -129,11 +151,39 @@ return component {
 				ideas = state.ideas,
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
+				folder = if chat then nil else state.folder,
 				seed = seed and { id = seed.id, name = seed.name, linked = props.linked == true } or nil,
 				-- A saved UI a link or a window opened starts no agent before the user sends.
 				warm = not (state.opened and state.from and state.from.asked),
 			}
 		end
-		return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = props.taken, roomy = props.roomy, chat = props.size }
+		local function stage(taken: any): any
+			return chat_stage { app = app, n = seat, room = room, mod = props.mod, talk = talk, there = props.there, staged = props.staged, main = props.main, panes = props.panes, shown = props.shown, place = props.place, taken = taken, roomy = props.roomy, chat = props.size }
+		end
+		if not columns then
+			return stage(props.taken)
+		end
+		-- Several at once: the others with their chat alone, on the same stage,
+		-- so one stays as it is as it becomes the current one.
+		local talks: { [number]: any } = {}
+		local by_n = {}
+		for _, sheet in layout.sheets do
+			by_n[sheet.n] = sheet
+		end
+		local around = { width = 0, height = 0, wanted = 0 }
+		for _, column in columns do
+			for _, at in if column.shut then {} else column.chats do
+				local sheet = by_n[at]
+				if at == n then
+					local taken = table.clone(props.taken)
+					taken.width = (app.window.width or props.roomy.width) - math.min(column.width - (column.strip or 0), width)
+					talks[at] = stage(taken)
+				elseif sheet and sheet.chat then
+					local other = simple_chat { app = app, seat = at, window = sheet.chat.window, chat = sheet.chat.chat, room = "room", started = { started = at }, link = "link", beside = true }
+					talks[at] = chat_stage { app = app, n = at, talk = other, there = false, shown = false, place = {}, taken = around, roomy = props.roomy, chat = props.size }
+				end
+			end
+		end
+		return chat_sheets { columns = columns, width = width, sheets = layout.sheets, talks = talks }
 	end,
 }

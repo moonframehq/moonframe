@@ -9,8 +9,11 @@
 //! (`-ojf`) or a list of words with times (see `words::transcript`).
 
 use {
-    super::{Cancel, FileRequest, expand},
-    crate::{run, words::Word},
+    crate::{
+        engine::{Cancel, FileRequest, expand},
+        run,
+        words::Word,
+    },
     moonframe_providers::program,
     serde_json::Value,
     std::{
@@ -156,15 +159,15 @@ impl Command {
     }
 }
 
-fn resolve(name: &str) -> Option<PathBuf> {
+pub(crate) fn resolve(name: &str) -> Option<PathBuf> {
     let path = Path::new(name);
     if path.is_absolute() {
         return path.is_file().then(|| path.to_owned());
     }
-    program::find(name, &program::default_search_path())
+    program::find_configured(name, &program::default_search_path())
 }
 
-fn check(name: &str, arguments: &[String]) -> Option<String> {
+pub(crate) fn check(name: &str, arguments: &[String]) -> Option<String> {
     if resolve(name).is_none() {
         return Some(format!("`{name}` isn't installed"));
     }
@@ -174,4 +177,15 @@ fn check(name: &str, arguments: &[String]) -> Option<String> {
         .iter()
         .find(|word| !home.is_empty() && word.starts_with(&home) && !Path::new(word).exists())
         .map(|word| format!("`{word}` is missing"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use crate::engine::command::resolve;
+
+    #[test]
+    fn configured_speech_command_can_be_relative_to_a_path_entry() {
+        assert!(resolve("./sh").is_some_and(|path| path.is_file() && path.ends_with("sh")));
+        assert!(resolve("./moonframe-missing-command").is_none());
+    }
 }

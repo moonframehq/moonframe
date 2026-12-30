@@ -30,6 +30,7 @@ impl Browsers {
             page.asked.set(self.room.asked());
             return Ok(page.clone());
         }
+        self.room.can_create(owner)?;
         self.make_room(owner)?;
         let mut document = sealed::State::default();
         document.update(element, html, dark);
@@ -51,6 +52,7 @@ impl Browsers {
             folder: None,
             dark: Cell::new(None),
             popups: super::popups::Popups::default(),
+            profile: super::profile::Profile::default(),
             blocking: super::blocking::Blocker::default(),
             window: Cell::new(None),
             wanted: Cell::new(None),

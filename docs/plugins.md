@@ -8,17 +8,30 @@ app you are in.
 ## Using them
 
 - **Available** lists what you can install. A grey label says what a plugin
-  reaches outside the app; one without it runs only inside the app. Its
-  author's name opens its repository.
+  reaches outside the app; one without it runs only inside the app. Beside
+  each name is the repository it comes from, which a click opens, or `core` for
+  one that comes with the app. A `core` one also says
+  what it is made of, such as Luau and Wasm, and how big it is.
 - **Installed**, above it, turns a plugin on or off, or removes it from its
   **…** menu. A package the app itself needs is shown there and cannot be
   removed. Neither can a plugin that comes with the app turned on, such as
-  [Memories](../examples/plugins/memories) in Simple: turn it off instead.
+  [Memories](../examples/plugins/memories) and
+  [Report Issue](../examples/plugins/report-issue) in Simple: turn it off instead.
+  Each says what it is made of, how big its own files are, and how much data its
+  providers and web pages keep. `built-in Rust` is a provider the app already
+  has, and `program` a command it runs or a program it connects to; neither the app's own code nor what a
+  command installs is counted. Nor are notes you keep in a folder of your own,
+  git's files, and what the app builds a provider into.
+- Each heading says how many plugins are under it and how big they are together,
+  once the size of every one is known.
 - **Add from Git…** installs any other plugin: type `owner/repo` for GitHub,
   or the address of any git repository, `https://` or SSH. End it with `@` and
   a branch, tag or commit to pick a version. Nobody has reviewed these, so the
-  app always asks first.
+  app always asks first. The address of a
+  [plugin repository](#plugin-repositories) adds all it lists.
 - The app changes as soon as a plugin does; nothing restarts.
+- A newer version shows what is new and an **Update** button. See
+  [Newer versions](#newer-versions).
 
 A reviewed plugin that only draws in the app's window installs at once. One that runs a
 program, builds a provider, uses a capability such as web requests, or takes
@@ -34,12 +47,125 @@ replaces a plugin that came with the app with the one the app ships now, asking
 first about anything new it wants to do; edits made to the installed copy are lost.
 An app built sealed has no Plugins… item.
 
+## Newer versions
+
+An installed app looks for them by itself: after it starts, at the plugins it
+ships, as a new version of the app may bring new ones of them, and once a day at
+the reviewed list. A run from source looks only when you open **Plugins…**.
+
+- With **Update automatically** on, as it is at first, a newer version is put in
+  place and a note says so. Not one that asks for more than you allowed, nor
+  over files you or an agent changed: those wait for you to press **Update**,
+  and what is new to allow is asked first.
+- **Go Back to…**, in a plugin's **…** menu, returns to the version before, with
+  any changes that were made to it. The one you left is still offered, but is
+  not put in place by itself again.
+- One added from Git is never looked at by itself. Use **Check for Update** in
+  its **…** menu. Nobody reviewed the new version either, so the app always asks.
+- One from a [plugin repository](#plugin-repositories) is updated by
+  `moonframe mod update`, not from here.
+- A linked folder is yours, and always current.
+
+A plugin installed by a Moonframe without this counts as changed until its first
+**Update**: the app can't tell whether it was.
+
+## Plugin repositories
+
+A plugin repository is one git repository, public or private, that holds
+several plugins: a team's own, say. Add it with **Add from Git…** and its
+plugins are listed under its name, each to install on its own. Adding it runs
+nothing.
+
+- For a private one, git on your computer must be able to fetch it. With SSH
+  keys, use its SSH address, `git@github.com:acme/plugins.git`.
+- Nobody reviewed these plugins, so installing one always asks, listing what it
+  reaches outside the app.
+- The list is fetched again as you open Plugins, if it is over ten minutes old,
+  or with **Check for New Plugins** in the repository's **…** menu.
+- **Remove Repository…** leaves the plugins you installed, which then get no
+  updates.
+- `moonframe mod update` puts newer versions in place, only of the plugins
+  whose own folder changed, and leaves one whose installed files you or an agent
+  changed. To update from the window, remove the plugin and install it again.
+
+Each app keeps its own list. From a terminal, for Simple:
+
+```sh
+moonframe --profile simple mod install acme/plugins     # adds the repository
+moonframe --profile simple mod install clock            # installs one of its plugins
+moonframe --profile simple mod repositories             # what is added, and what each lists
+moonframe --profile simple mod repositories remove github.com/acme/plugins
+```
+
+### Making one
+
+Put each plugin in a folder of its own, up to four deep, with a `moonframe.toml`
+that has a `[plugin]`, and push. That is all: the app finds them. The root itself
+must not be a plugin, and as only its own folder is installed, a plugin can't use
+files outside it, such as a shared crate.
+
+For a large repository, add `moonframe-plugins.json` at the root, an index as
+a package manager's: the app reads it in place of looking through the folders.
+It also names the repository, says which apps it is for, and carries icons drawn
+from the plugins' views. With it, only the plugins it lists are shown:
+
+```
+moonframe-plugins.json
+clock/moonframe.toml
+clock/mods/clock/main.luau
+tools/tally/main.luau
+```
+
+```json
+{
+  "name": "Acme",
+  "apps": ["simple"],
+  "plugins": [
+    { "folder": "clock", "title": "Clock", "description": "The time in the status bar" },
+    { "folder": "tools/tally", "access": "Runs a small shell script as you" }
+  ]
+}
+```
+
+| Field | Holds |
+|---|---|
+| `name` | what the repository is called in the app, up to 40 characters; its address says it if left out |
+| `apps` | the apps its plugins are for, such as `simple`; every app if left out |
+| `plugins` | the plugins, each with the fields below |
+| `folder` | where the plugin is, the only field it needs. The folder's own name is the plugin's: `a-z`, `0-9`, `-` and `_`, and no two alike |
+| `title`, `description`, `access`, `icon`, `miniature` | as in [the reviewed list](#getting-yours-listed) |
+| `apps` in a plugin | the apps for that one, in place of the repository's |
+
+Rather than write it by hand, run this in the repository. It finds the plugins
+and takes `title`, `description` and `access` from the `[plugin]` of each one's
+`moonframe.toml`, and its icon from its files or its view. What you wrote for
+the other fields stays:
+
+```sh
+moonframe --profile simple mod index
+moonframe --profile simple mod index --check   # for CI: fails if it is out of date
+```
+
+Commit the file and push. An entry that can't be read is left
+out of the list, not the others.
+
+### Why it is fast
+
+The app clones the repository one commit deep and without its files. To show the
+plugins it reads the index alone, or without one, each plugin's `moonframe.toml`
+and icon, fetched together. A plugin's other files come as you install it. The size of the repository and its history don't matter, as
+long as its host supports partial clones, as GitHub and GitLab do; from another
+it fetches the files of the last commit. The clone and the list are kept in
+`~/.cache/moonframe/plugin-repositories`, so the list shows at once, also
+offline.
+
 ## Asking an agent
 
 In Simple, ask a chat to turn a plugin on or off, or to change one. The app asks
 you before it turns one on. One that comes with the app is installed first, if
 it was not. The agent edits the files in the plugin's folder, and the app then
-loads them and tells it what is wrong.
+loads them and tells it what is wrong. A plugin turned on this way can also
+[show you where it is](#showing-itself).
 
 Whatever the agent asks for, the app asks you first if it would load changed
 files that reach outside the app: those of any plugin, and your own or the
@@ -74,13 +200,62 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
+| `stage` | | beside a chat, as large as its own window: for the chats that mod names on `simple/stage` |
 | `chat` | | right over the message box of the chat shown: `shell/panel-chat` if it has one, else `current` of `simple/chats` |
+
+Only the shell publishes `simple/chats`. A mod in `stage` can publish
+`{ windows = { "window-3" } }` on `simple/stage`. The host sets `by` to the
+publishing mod’s name. Send an empty list to clear just your own windows.
+Other regions cannot publish on this topic. Use the exact `window` key from
+`simple/chats`. For a worktree chat without its own window, this is `chat-<id>`
+and identifies a manual page only.
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
 there. In Simple the user can drag tabs and status items into another order. See
 [Simple's README](../apps/simple/README.md#plugins) for what it
 shares with plugins.
+
+## Showing itself
+
+Once turned on, a plugin can take the user to where it is, so nobody has to look
+for it. In Simple, Crew opens Home on its faces, with a note: “Crew is on”, what
+was opened, a line of the plugin's own, and **Back to chat**.
+
+```lua
+return mod {
+	region = "home",
+	title = "Crew",
+	subscribe = { "app/turned-on" },
+	update = function(state, msg)
+		if msg.topic == "app/turned-on" then
+			return state, { { to = "app:show", msg = { text = "Say one thing an agent should look after." } } }
+		end
+	end,
+	-- …
+}
+```
+
+- `app/turned-on` comes as the user installs the plugin or turns it on, in
+  **Plugins…** or by asking an agent. Not as the app starts, nor from the
+  terminal's `moonframe mod`.
+- `app:show` opens the place of the mod's `region`: Home (also where a saved UI
+  is the user's Home), its app, its tab of the panel on the right, the sidebar,
+  or its panel in the header. For `status` and `chat` there is only the note.
+- `text` is optional: one line, up to 160 characters. The app says itself which
+  plugin it is and what it opened. The note stays until the user closes it or
+  goes elsewhere.
+- `mod = "<name>"` shows another mod of the same plugin.
+- It works only in the `update` that `app/turned-on` set off, or the user's own
+  click in that mod, or Enter in its field: a timer, a topic or a provider's
+  answer is refused. So **Open** on a status item can bring up the plugin's
+  app. On a click without `text`, no note shows.
+- With `reply = { msg = "shown" }` your `update` hears `ok`, and `error` when it
+  was refused. Without, a refusal is your mod's error.
+- It needs no permission. Only Simple goes to its plugins so far: elsewhere
+  `app/turned-on` never comes, and `app:show` is refused. Another app does by
+  hearing `app/show`, `{ mod, region, title, text?, turned_on, by }`, in its
+  `main.luau`.
 
 ## Its settings
 
@@ -175,6 +350,21 @@ return mod {
 [Memories](../examples/plugins/memories) is one. To replace it, turn it off and
 install yours: while it is on, no plugin takes the place of its mod.
 
+A shell can check `app.bundled_components["learn-year"]` before it calls
+`use "learn-year"`. This table lists components that the app's trusted
+packages supply to the shell. Turning off Memories removes its learning
+components from the table. Installing a plugin with the same names does
+not let its components run as part of Simple's shell.
+
+## What an app keeps to itself
+
+A provider whose data has `private = true` at its top, such as one that shares
+the clipboard, is kept from installed plugins whole, and no permission changes
+it. A plugin gets `app.<name>` as `{ private = true }`, hears nothing on
+`provider/<name>`, and can't read what the app draws of it. In such an app no
+plugin reads conversations either, `chats.read` or not. The app's own mods and
+yours, in `~/.config/moonframe`, see it all.
+
 ## Your chats
 
 In an app with chats, such as Simple, a plugin sees the list of them: titles,
@@ -189,6 +379,11 @@ said in them, unless you allow it as you install it:
 | `chats.brief` | Tell the agent of each new chat something before your first message, which may change how it works. | `app:brief` |
 | `chats.start` | Start a new chat with its own words when you click something it drew. The agent reads them as if you wrote them. | `app:start-chat` |
 | `chats.keep` | Keep chats from being deleted for their age. | `app:keep-chat` |
+| `pages.control` | Read, click and type in the web pages it opens, with the sign-ins made in them, and let agents do so. It could send what they show to a website. | `app:page` |
+
+The question lists each with an icon, a short name and these words, whether you
+install the plugin or an agent in a chat asks to turn it on. Enter alone never
+agrees to an agent's: click, or pick a button with Tab first.
 
 An update that asks for one more asks you about that one. To take one back, set
 its `on` to `false` in `capabilities.toml`, in the app's folder in
@@ -198,8 +393,9 @@ No plugin can send a message in a chat you have, answer an agent's question, cha
 or hide text in a message. Its components can't take the place of the app's
 either: one with the name of a component the app has is left out, even if you
 agreed to it as you installed the plugin. Where two
-plugins bring one of the same name, it is the one's you allowed all the other
-is, so none runs with more than you gave it.
+plugins bring one of the same name, each plugin's own mods use its own; any
+other mod uses the one's you allowed all the other is, so none runs with more
+than you gave it.
 
 A plugin can still restyle the app, and one with a program or a provider of its
 own may do what you allowed that program or provider.
@@ -224,6 +420,11 @@ user may turn one off:
 - With any of these permissions, set `guarded = true` on your mod, so no other mod
   can ask it for what it read or have it act. In a plugin of several mods that
   message each other, set `guarded = "package"` on each: then only they can.
+  Both settings also keep the plugin's displayed text, including text drawn
+  by child components, out of other packages' `app:text` requests, selections
+  and picks. A provider in another plugin cannot inspect that activity through
+  `moonframe.view`. These protections apply even when the activity appears
+  inside another view.
 
 To suggest a message, send this from `update`:
 
@@ -321,8 +522,12 @@ return mod {
   each taking up to 16 values, with 8000 characters in all their names and
   descriptions. More is your mod's error. The mods of one plugin share these
   limits, and the brief's: those past them, by name, give none.
-- Answer within a minute, with `text` (up to 32 KB) or `error`. The answer may
+- Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
+  `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
+- With `pages.control`, `msg.by` is the window of the chat whose agent calls, such as
+  `window-3`: the `window` of `simple/chats` while that chat shows, and empty for an
+  agent that is no chat's. No other plugin is told which chat calls it.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it
@@ -376,6 +581,92 @@ has no network, and knows only what its mod tells it, so it needs no
 permission. [Excalidraw](../examples/plugins/excalidraw) is one, and the
 moonframe skill's "A page of your own" has how the two talk.
 
+## A web page an agent works
+
+With `pages.control`, a mod lets an agent work a web page it shows (macOS so
+far): a `ui.browser` with a `profile` of its own, never one with the user's
+other sign-ins, and never a file.
+
+```lua
+return state, { { to = "app:page", msg = {
+	browser = "agent", -- the element's id
+	act = "read",
+	reply = { call = msg.call }, -- heard back with `text`, or `error`
+} } }
+```
+
+- `go` takes a web address as `url`, and `back` goes to the page before. The first page
+  is the element's own `url`.
+- Use the browser's plain `id` in the module that drew it. A parent cannot name a
+  mounted component's browser by path. Reloading a module in the mount chain or
+  removing its permission discards pending page replies.
+- `read` gives up to 32 KiB of page text and elements, marking omissions so
+  the result fits directly in `app:answer`. Each element has a name such as
+  `s1e2`. Pass that name as `element` to `click`, `fill` or `press`. The host
+  reports an error if the element is gone, hidden, disabled or covered.
+- `picture` returns a path for `ui.image`. For `app:answer`, use an unchanged
+  capture returned to this mod in the current window session since its last
+  reload. The host verifies the contents and accepts up to 8 MiB. When a capture
+  evicts older pictures, `expired` lists their paths.
+- `pause` refuses new actions and discards pending results. WebKit may still
+  execute an action it already received, including navigation. After resuming,
+  read the page again and check the outcome before retrying. The host requires
+  a successful new read before another action.
+- What a page says is its own. Give it to the agent as data, as `read` words it.
+- A copy of your mod that a panel shows has pages of its own, and works them if all
+  that draw it may. An agent's call comes to the mod itself, so put a page it works
+  where the app draws the mod.
+
+`PageMsg` in the types lists all of it. [Browser](../examples/plugins/browser) does all
+of this with the component `shared-page`.
+
+## Its version
+
+```toml
+[plugin]
+version = "1.2.0"
+news = "Timers survive a restart."
+moonframe = "1.12.0"
+```
+
+| Field | Holds |
+|---|---|
+| `version` | its version: one to three numbers. Raise it with each one you publish |
+| `news` | what is new in it, up to 300 characters, shown beside **Update** |
+| `moonframe` | the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why |
+
+All are optional. Moonframe 1.11.0 and older refuse a `moonframe.toml` with any
+of them.
+
+## Testing it
+
+Put tests in `tests/`, Luau files that each return a table of functions by what
+they check:
+
+```luau
+return {
+	["a click counts"] = function(test: PluginTest)
+		local app = test.open "simple"
+		app.send("counter", "add")
+		test.has(app.text "counter", "1 click")
+	end,
+}
+```
+
+```sh
+moonframe mod test <folder>
+```
+
+runs them with no window. `test.open` names the app: `moonframe` is the starter,
+and any other is one you have installed. It opens as it first does, with nothing
+of yours in it, the plugin has the permissions it declares, and no provider runs: `app.host` says what one publishes,
+`app.answer` what it replies, and `app.sent` reads what your mods sent it.
+`PluginTest` in [`types/moonframe.d.luau`](../types/moonframe.d.luau) lists it all.
+
+For a plugin in this repository, `just test-plugins <name>` also checks its types.
+One with a `tests/` folder that no Rust code reads has only those run in CI, not
+Moonframe's whole suite.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe
@@ -403,16 +694,17 @@ moonframe skill's "A page of your own" has how the two talk.
    | `title` | up to 40 characters |
    | `description` | what it does, up to 160 characters |
    | `access` | what it reaches outside the app's window, up to 160 characters; leave it out if nothing |
+   | `version`, `news`, `moonframe` | what the plugin's `moonframe.toml` says at that commit (see [Its version](#its-version)); leave out what it does not have |
    | `icon` or `miniature` | what `moonframe mod icon` prints (see [Its icon](#its-icon)); a plug if left out |
 
 3. Check it: `python3 website/tools/plugins.py --fetch`. To see your entry in
    the app, start it with `MOONFRAME_PLUGINS=/path/to/plugins.json`.
 4. Open a pull request.
 
-To publish a new version, send another pull request with its commit, and its
-icon if that changed. People
-who have the plugin keep the version they installed; to move to the new one,
-they remove it and install it again.
+To publish a new version, send another pull request with its commit, `version`
+and `news`, and its icon if that changed. People who have the plugin get it
+within a day, or when they press **Update** (see
+[Newer versions](#newer-versions)).
 
 ## Its icon
 

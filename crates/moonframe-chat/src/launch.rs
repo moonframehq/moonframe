@@ -3,8 +3,8 @@
 
 use {
     crate::{
-        Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program, recording,
-        remote, versions,
+        Chat, Chats, Phase, attach, end_chat, history::Ask, lock, missing, place, program,
+        recording, remote, versions,
     },
     moonframe_providers::Handle,
     serde_json::{Value, json},
@@ -14,6 +14,20 @@ use {
         thread,
     },
 };
+
+impl Chat {
+    /// Whether its agent has the server `name`, or may: a program that has
+    /// not started yet has still to say which it takes.
+    pub(crate) fn may_have(&self, name: &str) -> bool {
+        matches!(self.phase, Phase::Starting) || self.given.iter().any(|one| one == name)
+    }
+}
+
+/// `cwd` when no link is in it, for a chat from before its folder was kept:
+/// its agent ran, and may have put a link to another in its place.
+fn unlinked(cwd: &Path) -> Option<PathBuf> {
+    cwd.canonicalize().ok().filter(|real| real == cwd)
+}
 
 impl Chats {
     /// Starts the chat's program on a thread, then attaches to it.
@@ -36,6 +50,10 @@ impl Chats {
         let shared = Arc::clone(&self.state);
         let host = host.clone();
         let launched = id;
+        let fresh = {
+            let state = lock(&shared);
+            state.is_warm(id) || state.chat(id).is_some_and(|chat| chat.fresh)
+        };
         let (id, agent, cwd, path) = (
             id.to_owned(),
             agent.to_owned(),
@@ -92,6 +110,7 @@ impl Chats {
                     }
                     servers
                 };
+                let mut birth = None;
                 let started = program::spawn(
                     &program::Spawn {
                         program: &program,
@@ -107,6 +126,12 @@ impl Chats {
                         mcp_servers: &servers,
                     },
                     |pid| {
+                        if fresh
+                            && !scripted
+                            && servers.iter().any(|s| s["name"] == moonframe_env::SERVER)
+                        {
+                            birth = moonframe_env::signing_birth(pid);
+                        }
                         if !lock(&shared).is_warm(&id) {
                             return;
                         }
@@ -145,6 +170,7 @@ impl Chats {
                         endpoint,
                         given,
                     }) => {
+                        chat.signing_birth = birth;
                         chat.given = given;
                         chat.pid = Some(pid);
                         chat.endpoint = Some(endpoint.clone());
@@ -205,6 +231,8 @@ impl Chats {
             if keeps {
                 chat.hold_words();
             }
+            chat.signing_birth = None;
+            chat.fresh = false;
             chat.phase = Phase::Starting;
             chat.cursor = None;
             (
@@ -217,6 +245,12 @@ impl Chats {
         if there {
             self.launch_there(host, id, session);
             return Ok(Some(json!({ "chat": id })));
+        }
+        let folder = unlinked(&cwd);
+        if let Some(chat) = lock(&self.state).chat_mut(id)
+            && chat.folder.is_none()
+        {
+            chat.folder = folder;
         }
         self.launch(host, id, &agent, &cwd, session, false);
         Ok(Some(json!({ "chat": id })))
@@ -235,6 +269,7 @@ impl Chats {
             .iter()
             .position(|chat| chat.id == id && chat.owner == owner)
             .ok_or_else(|| "no such chat".to_owned())?;
+        state.stop_sharing(id);
         let mut chat = state.chats.remove(at);
         chat.closing = true;
         state.settle(host, id, "the chat was closed");
@@ -263,5 +298,61 @@ impl Chats {
         }
         // With a history, answered once the chat is gone from that too.
         Ok((!kept).then(|| json!({ "chat": id })))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::*, crate::history};
+
+    #[test]
+    fn a_chat_may_have_a_server_until_its_program_says_which_it_took() {
+        let mut chat = Chat {
+            id: "new".to_owned(),
+            owner: "chat".to_owned(),
+            agent: "claude".to_owned(),
+            cwd: "/".to_owned(),
+            folder: None,
+            created: 0,
+            pid: None,
+            signing_birth: None,
+            endpoint: None,
+            session: None,
+            phase: Phase::Starting,
+            context: None,
+            fresh: true,
+            validation: None,
+            settings: None,
+            given: Vec::new(),
+            transcript: None,
+            output_revisions: Default::default(),
+            opened: Default::default(),
+            cursor: None,
+            writer: None,
+            held: Vec::new(),
+            closing: false,
+            favorite: false,
+            host: None,
+            past: history::Past::default(),
+            ran: Default::default(),
+        };
+        assert!(chat.may_have("moonframe-ssh"));
+        chat.phase = Phase::Reconnecting;
+        assert!(!chat.may_have("moonframe-ssh"));
+        chat.given = vec!["moonframe-ssh".to_owned()];
+        assert!(chat.may_have("moonframe-ssh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_that_ran_before_is_in_no_folder_a_link_leads_to() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("work")).unwrap();
+        assert_eq!(unlinked(&root.join("work")), Some(root.join("work")));
+        std::os::unix::fs::symlink(root.join("work"), root.join("other")).unwrap();
+        assert_eq!(unlinked(&root.join("other")), None);
+        assert_eq!(unlinked(&root.join("none")), None);
     }
 }

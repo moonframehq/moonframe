@@ -46,11 +46,13 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         cwd: "/".to_owned(),
         created: 0,
         pid: None,
+        signing_birth: None,
         endpoint: None,
         session: None,
         phase,
         context: None,
         fresh: false,
+        validation: None,
         settings: None,
         given: Vec::new(),
         transcript: Some(transcript),
@@ -61,6 +63,7 @@ pub(crate) fn busy(id: usize, turns: u64, phase: Phase) -> Chat {
         held: Vec::new(),
         closing: false,
         favorite: false,
+        folder: None,
         host: None,
         past: crate::history::Past::default(),
         ran: Default::default(),
@@ -76,7 +79,7 @@ fn ended() -> Phase {
 fn taken(chats: &[Chat], ids: &[&str], raw: bool) -> Vec<Value> {
     let mut shown = Shown::default();
     ids.iter().for_each(|id| {
-        shown.show(id);
+        shown.show(id, |_| false);
     });
     let mut whole = json!({ "agents": ["claude"], "chats": [] });
     whole["chats"] = json!(share(chats, &shown, raw, 0, &whole));
@@ -180,4 +183,34 @@ fn what_is_reserved_still_fits_once_added() {
     }
     assert!(values(&whole) <= MAX_ENTRIES, "{}", values(&whole));
     moonframe_providers::from_json(&whole).unwrap();
+}
+
+/// What sharing the chats of two windows costs, four of them whole or all six:
+/// the work of one publish, off the main thread, and how many values it holds.
+#[test]
+#[ignore = "a timing, run by hand: cargo test --release -p moonframe-chat share_cost -- --ignored --nocapture"]
+fn share_cost() {
+    for turns in [5, 40, 400] {
+        let chats: Vec<Chat> = (0..24).map(|id| busy(id, turns, Phase::Live)).collect();
+        for count in [1, 4, 6, 12] {
+            let mut shown = Shown::default();
+            for id in 0..count {
+                shown.show(&format!("c{id}"), |_| true);
+            }
+            let rest = json!({ "agents": ["claude"], "chats": [] });
+            let once = || {
+                let started = std::time::Instant::now();
+                let shared = json!(share(&chats, &shown, true, 0, &rest));
+                let size = values(&shared);
+                std::hint::black_box(moonframe_providers::from_json(&shared).unwrap());
+                (started.elapsed(), size)
+            };
+            let mut times: Vec<_> = (0..200).map(|_| once()).collect();
+            times.sort();
+            let whole = shown.ids().len();
+            let (p50, size) = times[100];
+            let p95 = times[190].0;
+            println!("{turns} turns, {whole} whole: p50 {p50:.2?}, p95 {p95:.2?}, {size} values");
+        }
+    }
 }

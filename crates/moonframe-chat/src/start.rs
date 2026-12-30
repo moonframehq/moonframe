@@ -117,6 +117,7 @@ impl Chats {
         Ok(Chat {
             session: ask.load.clone(),
             settings: ask.settings.clone(),
+            folder: cwd.canonicalize().ok(),
             ..Chat::starting(
                 id,
                 owner.to_owned(),
@@ -154,6 +155,17 @@ impl Chats {
             return Err("a saved UI is changed on this computer".to_owned());
         }
         let (chat, cwd) = self.start(host, owner, message)?;
+        if seed.is_none() && owner == "shell" && message["cwd"] == "user:mods/window-*" {
+            let mut state = lock(&self.state);
+            if state.versions.repair
+                && let Some(new) = state.chat_mut(&chat)
+                && new.fresh
+                && new.host.is_none()
+                && new.agent != recording::AGENT
+            {
+                new.validation = Some(Default::default());
+            }
+        }
         let state = seed
             .map(|seed| seed.plant(&self.state, &chat))
             .transpose()?;

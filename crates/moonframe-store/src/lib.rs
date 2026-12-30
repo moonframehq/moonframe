@@ -10,6 +10,7 @@
 //! `PRAGMA synchronous = NORMAL`, and checkpoints the WAL when idle or large.
 
 // keep-sorted start
+pub mod data_sources;
 mod json;
 pub mod personal;
 mod reader;
@@ -22,7 +23,8 @@ use {
         writer::{DROP_SHUTDOWN_TIMEOUT, Write, Writer},
     },
     moonframe_core::Data,
-    rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior},
+    moonkit_sqlite::{Retry, WalRequest},
+    rusqlite::{Connection, OpenFlags, TransactionBehavior},
     std::{
         collections::BTreeMap,
         path::{Path, PathBuf},
@@ -78,6 +80,8 @@ pub enum Error {
     },
     #[error("cannot start the writer: {0}")]
     Thread(std::io::Error),
+    #[error(transparent)]
+    Wal(moonkit_sqlite::Error),
 }
 
 /// Which table a value lives in.
@@ -257,11 +261,13 @@ impl Drop for Store {
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
-fn is_busy(error: &rusqlite::Error) -> bool {
-    matches!(
-        error.sqlite_error_code(),
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-    )
+impl From<moonkit_sqlite::Error> for Error {
+    fn from(error: moonkit_sqlite::Error) -> Self {
+        match error {
+            moonkit_sqlite::Error::Sqlite(source) => Error::Migration { step: 0, source },
+            other => Error::Wal(other),
+        }
+    }
 }
 
 fn read_user_version(connection: &Connection) -> rusqlite::Result<usize> {
@@ -269,31 +275,7 @@ fn read_user_version(connection: &Connection) -> rusqlite::Result<usize> {
     loop {
         match connection.pragma_query_value::<i64, _>(None, "user_version", |row| row.get(0)) {
             Ok(version) => return Ok(usize::try_from(version).unwrap_or(0)),
-            Err(error) if is_busy(&error) && Instant::now() < deadline => {
-                thread::sleep(WAL_RETRY_DELAY);
-            },
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-/// Enable WAL mode without failing on simultaneous first-open races, where
-/// SQLite returns `SQLITE_BUSY` immediately instead of waiting `busy_timeout`.
-fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
-    let deadline = Instant::now() + WAL_OPEN_TIMEOUT;
-    loop {
-        match connection.pragma_query_value::<String, _>(None, "journal_mode", |row| row.get(0)) {
-            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
-            Ok(_) => {},
-            Err(error) if is_busy(&error) && Instant::now() < deadline => {
-                thread::sleep(WAL_RETRY_DELAY);
-                continue;
-            },
-            Err(error) => return Err(error),
-        }
-        match connection.pragma_update(None, "journal_mode", "WAL") {
-            Ok(()) => return Ok(()),
-            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+            Err(error) if moonkit_sqlite::is_busy(&error) && Instant::now() < deadline => {
                 thread::sleep(WAL_RETRY_DELAY);
             },
             Err(error) => return Err(error),
@@ -334,7 +316,7 @@ fn run_migrations(connection: &mut Connection) -> Result<bool, Error> {
                 }
                 return Ok(false);
             },
-            Err(error) if is_busy(&error) && Instant::now() < deadline => {
+            Err(error) if moonkit_sqlite::is_busy(&error) && Instant::now() < deadline => {
                 thread::sleep(WAL_RETRY_DELAY);
             },
             Err(source) => return Err(Error::Migration { step: 1, source }),
@@ -355,7 +337,8 @@ fn prepare(connection: &mut Connection, use_wal: bool) -> Result<bool, Error> {
     }
     if use_wal {
         // Writes from the writer and reads from read-only connections can overlap.
-        enable_wal(connection).map_err(migration(0))?;
+        let retry = Retry::fixed(WAL_OPEN_TIMEOUT, WAL_RETRY_DELAY)?;
+        moonkit_sqlite::enable_wal(connection, WalRequest::Probe, retry)?;
     }
     connection
         .pragma_update(None, "synchronous", "NORMAL")

@@ -11,15 +11,35 @@ version.workspace      = true
 [lints]
 workspace = true
 
+[features]
+# Models that run on this computer: their files and their place in memory. The
+# features below bring it in.
+models = ["dep:moonframe-packages", "dep:sha2"]
+# Engines of kind `parakeet`: 25 European languages, 740 MB.
+parakeet    = ["dep:speech-engine", "recognizers"]
+recognizers = ["models"]
+# The `voice` provider: a spoken conversation, with voices that run on this
+# computer.
+talk = ["dep:speech-engine", "dep:symphonia", "models"]
+# Engines of kind `tinyasr`: over 70 languages, about 35 MB for each pack.
+tinyasr = ["dep:flate2", "dep:tinyasr", "recognizers"]
+
 [dependencies]
 cpal.workspace                 = true
+flate2                         = { optional = true, workspace = true }
 moonframe-core.workspace       = true
+moonframe-packages             = { optional = true, workspace = true }
 moonframe-providers.workspace  = true
 moonframe-voice-core.workspace = true
+moonkit-voice.workspace        = true
 serde.workspace                = true
 serde_json.workspace           = true
+sha2                           = { optional = true, workspace = true }
+speech-engine                  = { optional = true, workspace = true }
+symphonia                      = { optional = true, workspace = true }
 tempfile.workspace             = true
 thiserror.workspace            = true
+tinyasr                        = { optional = true, workspace = true }
 tracing.workspace              = true
 ureq.workspace                 = true
 
@@ -31,4 +51,5 @@ objc2-foundation = { features = ["NSError", "NSLocale", "NSOperation", "NSURL"],
 objc2-speech     = { features = ["SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription", "SFTranscriptionSegment", "block2", "std"], workspace = true }
 
 [dev-dependencies]
-toml.workspace = true
+anyhow.workspace = true
+toml.workspace   = true

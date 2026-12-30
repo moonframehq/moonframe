@@ -12,17 +12,42 @@ import tomllib
 import unittest
 from unittest import mock
 
-from plan import PRODUCTS, ROOT, plan
+from plan import PRODUCTS, RELEASED, ROOT, plan
 from release_plan import bundled, in_production, last_release, releases, unreleased, without_apps
 
 spec = spec_from_file_location("stamp_version", ROOT / "scripts/release/stamp-version.py")
 stamp_version = module_from_spec(spec)
 spec.loader.exec_module(stamp_version)
+spec = spec_from_file_location("app_notes", ROOT / "scripts/release/app-notes.py")
+app_notes = module_from_spec(spec)
+spec.loader.exec_module(app_notes)
+
+
+class AppNotes(unittest.TestCase):
+    def test_only_what_is_named_for_the_app(self):
+        generated = textwrap.dedent("""\
+            ## What's Changed
+            * Simple: a live map of your disk by @penso in https://github.com/o/r/pull/871
+            * Commonplace: a faster test by @penso in https://github.com/o/r/pull/879
+            * Fly cards across a board by @penso in https://github.com/o/r/pull/878
+
+
+            **Full Changelog**: https://github.com/o/r/compare/a...b
+            """)
+        self.assertEqual(app_notes.app_notes(generated, "Simple"),
+                         "* A live map of your disk by @penso in https://github.com/o/r/pull/871")
+        self.assertEqual(app_notes.app_notes("", "Simple"), "")
+
+    def test_they_start_from_the_app_s_own_last_release(self):
+        tags = ["apps-v1.11.150", "v1.11.150", "simple-v1.11.99", "simple-v1.11.148", "cabinet-v1.12.0"]
+        self.assertEqual(app_notes.since("simple", tags), "simple-v1.11.148")
+        self.assertEqual(app_notes.since("folio", tags), "apps-v1.11.150")
+        self.assertEqual(app_notes.since("folio", []), "")
 
 
 class ReleasePlan(unittest.TestCase):
     tags = ["v1.9.0", "v1.11.7", "v1.11.43", "v2.0.0-beta.1", "apps-v1.11.43", "vnext",
-            *(f"{app}-v0.1.{number}" for app in PRODUCTS for number in (9, 10))]
+            *(f"{app}-v0.1.{number}" for app in RELEASED for number in (9, 10))]
 
     def plan(self, *files, tags=None):
         asked = []
@@ -38,12 +63,12 @@ class ReleasePlan(unittest.TestCase):
 
     def test_each_is_compared_with_its_own_last_release(self):
         _, asked = self.plan()
-        self.assertEqual(sorted(set(asked)), sorted(["v1.11.43", "apps-v1.11.43", *(f"{app}-v0.1.10" for app in PRODUCTS)]))
+        self.assertEqual(sorted(set(asked)), sorted(["v1.11.43", "apps-v1.11.43", *(f"{app}-v0.1.10" for app in RELEASED)]))
 
     def test_a_change_releases_what_it_reaches(self):
         for files, framework, apps, products in (
             (["apps/simple/main.luau"], False, ["simple"], []),
-            (["apps/simple/moonframe.toml", "apps/simple/providers/places/src/lib.rs"], False, ["simple"], []),
+            (["apps/simple/moonframe.toml", "apps/simple/style.luau"], False, ["simple"], []),
             (["examples/cairn/main.luau", "apps/folio/main.luau"], False, ["cairn", "folio"], []),
             (["crates/moonframe/src/lib.rs"], True, [], []),
             (["scripts/release/make-dmg.sh"], True, [], []),
@@ -51,6 +76,8 @@ class ReleasePlan(unittest.TestCase):
             (["examples/plugins/weather/main.luau"], True, ["simple"], []),
             (["apps/moonmap/crates/moonmap-app/src/main.rs"], False, [], ["moonmap"]),
             (["apps/moonmux/app/main.luau", "apps/simple/main.luau"], False, ["simple"], ["moonmux"]),
+            # Checked in CI, but not released.
+            (["apps/mooncast/src/main.rs"], False, [], []),
             (["docs/library.md", "website/site/index.html", "apps/moonmap/README.md"], False, [], []),
             ([], False, [], []),
         ):
@@ -129,9 +156,9 @@ jq -r "${!#}" <<<'[{"tag_name": "v1.11.44", "draft": true, "prerelease": true},
 
     def test_what_was_never_released_is(self):
         names = [app["name"] for app in bundled.apps()]
-        self.assertEqual(self.plan(tags=[])[0], (True, names, sorted(PRODUCTS)))
+        self.assertEqual(self.plan(tags=[])[0], (True, names, sorted(RELEASED)))
         # A diff git could not make: release rather than miss a change.
-        self.assertEqual(releases(self.tags, lambda tag: None), (True, names, sorted(PRODUCTS)))
+        self.assertEqual(releases(self.tags, lambda tag: None), (True, names, sorted(RELEASED)))
 
 
 class Version(unittest.TestCase):

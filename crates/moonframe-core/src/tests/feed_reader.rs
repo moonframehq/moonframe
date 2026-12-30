@@ -389,3 +389,24 @@ fn a_build_without_html_shows_every_word() {
     let view = read(&mut ws, "a line\n".repeat(3000) + "the last");
     assert!(view.contains("the last"));
 }
+
+#[test]
+fn an_address_entered_while_connecting_waits_for_explicit_follow() {
+    let (_dir, mut ws) = fixture("sidebar = false");
+    ws.set_host("feeds", Data::Nil);
+    assert!(shown(&ws).contains("Website or feed address"));
+    let url = "https://example.org/blog";
+    assert!(
+        say(
+            &mut ws,
+            map(&[("msg", "address".into()), ("value", url.into())])
+        )
+        .is_empty()
+    );
+    feeds(&mut ws, Vec::new());
+    assert!(shown(&ws).contains(url));
+    let out = ws.take_outbox();
+    assert!(!out.iter().any(|(to, ..)| to == "feeds"));
+    let requests = say(&mut ws, "add".into());
+    assert_eq!(requests[0].get("add"), Some(&url.into()));
+}

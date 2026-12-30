@@ -7,8 +7,10 @@
 //!
 //! Messages (only from mods in `[settings] recorders`; a take obeys only
 //! the mod that started it):
-//! - `{ start = true, id?, engine? }` starts a take, with the engine named
-//!   or the first ready in `prefer`. Answered with
+//! - `{ start = true, id?, engine?, language? }` starts a take, with the
+//!   engine named or the first ready in `prefer`; `language` is for one that
+//!   hears one at a time (`tinyasr`), refused if it does not hear that one.
+//!   Answered with
 //!   `{ reply = id, action = "start", ok, engine | error }`.
 //! - `{ stop = true }` ends it and transcribes it. Answered with
 //!   `{ reply = id, action = "transcript", ok, text | error, engine }`.
@@ -18,16 +20,25 @@
 //!   a view, which has no clock, need not tell them apart.
 //! - `{ cancel = true }` throws it away, at any point. Answered as a
 //!   transcript with `cancelled = true`.
+//! - `{ download = { listen = engine, language? } }` fetches the model of an
+//!   engine that runs here (`parakeet`, `tinyasr`), and `remove` deletes it:
+//!   only from mods in `[settings] managers`.
 //! - Anything else, from anyone, checks the engines again.
 //!
 //! `app.speech` is `{ available, reason?, engine?, engines, state, owner?,
-//! level, seconds }`: `state` is `"idle"`, `"recording"` or
+//! level, seconds, problem? }`: `state` is `"idle"`, `"recording"` or
 //! `"transcribing"`, `level` how loud it is from 0 to 1, and `engines`
-//! `{ name, title, kind, remote, ready, reason? }`. What was said is never
+//! `{ name, title, kind, remote, ready, reason?, model?, language?,
+//! languages? }`, `model` being `{ state, percent, size, error? }` and
+//! `languages` `{ id, name, pack, ready, size, model? }`. `problem` is why the
+//! last `download` or `remove` could not be done. What was said is never
 //! published: only the mod that asked gets it.
 //!
 //! The crate's other provider, [`words()`], hears media files rather than
 //! the microphone, with the same engines, and gives each word's times.
+//!
+//! With the `talk` feature there is a third, `voice` ([`talk()`]): a spoken
+//! conversation, hands-free, whose answers are read aloud.
 //!
 //! An app embedding this crate can also use it from its own Rust, without
 //! a mod: [`capture`] records a take or listens hands-free until each pause,
@@ -39,8 +50,12 @@ mod audio;
 pub mod capture;
 pub mod cloud;
 mod engine;
+#[cfg(any(feature = "recognizers", feature = "talk"))]
+mod local;
 mod mic;
 mod run;
+#[cfg(feature = "talk")]
+mod talk;
 pub mod words;
 // keep-sorted end
 
@@ -58,7 +73,7 @@ pub use {
     mic::{Microphone, System, Take},
 };
 use {
-    engine::{Engine, Engines, Status},
+    engine::{Engine, Engines, Place, Status},
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, from_json, owner, to_json},
     serde_json::{Value, json},
@@ -85,6 +100,13 @@ const MIN_SECONDS: f32 = 0.2;
 /// Makes the provider, for the app's registry.
 pub fn native() -> Box<dyn Native> {
     native_with(Vec::new())
+}
+
+/// Makes the `voice` provider, a spoken conversation with a chat's agent
+/// (see `talk`), for the app's registry.
+#[cfg(feature = "talk")]
+pub fn talk() -> Box<dyn Native> {
+    talk::native()
 }
 
 /// Makes the `words` provider, a media file's words with their times (see
@@ -131,6 +153,12 @@ pub struct Speech {
     /// The app's own engines, in the order it registered them.
     hosts: Vec<HostEngine>,
     recorders: Mods,
+    /// Who may fetch and delete the models that run here.
+    #[cfg(feature = "recognizers")]
+    managers: Mods,
+    #[cfg(feature = "recognizers")]
+    problem: Option<String>,
+    place: Place,
     engines: Engines,
     max_seconds: u32,
     /// What the last check found; `None` while it runs for the first time.
@@ -149,6 +177,11 @@ impl Speech {
             microphone,
             hosts: Vec::new(),
             recorders: Mods::default(),
+            #[cfg(feature = "recognizers")]
+            managers: Mods::default(),
+            #[cfg(feature = "recognizers")]
+            problem: None,
+            place: Place::shared(),
             engines: Engines::default(),
             max_seconds: MAX_SECONDS,
             statuses: Arc::default(),
@@ -197,7 +230,13 @@ impl Speech {
         }
     }
 
-    fn begin(&mut self, from: &str, wanted: Option<&str>) -> Result<Asker, String> {
+    #[cfg_attr(not(feature = "recognizers"), allow(unused_variables, unused_mut))]
+    fn begin(
+        &mut self,
+        from: &str,
+        wanted: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<Asker, String> {
         if !self.recorders.allows(from) {
             return Err(format!(
                 "`{}` isn't in the speech provider's recorders",
@@ -210,10 +249,26 @@ impl Speech {
         let Some(statuses) = lock(&self.statuses).clone() else {
             return Err("Looking for speech engines".into());
         };
+        // Told before it is picked: each language has a model of its own.
+        let mut engines = self.engines.clone();
+        #[cfg(feature = "recognizers")]
+        let deaf = match language {
+            Some(language) => engines.speak(&[language]),
+            None => Vec::new(),
+        };
+        let mut statuses = engines.current(&statuses);
+        // It would write down another language as if it were its own.
+        #[cfg(feature = "recognizers")]
+        for status in &mut statuses {
+            if deaf.contains(&status.name) {
+                let language = language.unwrap_or_default();
+                status.ready = false;
+                status.reason = Some(engine::does_not_hear(&status.name, language));
+            }
+        }
         let engine = match wanted {
             Some(name) => {
-                let engine = self
-                    .engines
+                let engine = engines
                     .named(name)
                     .ok_or_else(|| format!("No speech engine named `{name}`"))?;
                 if let Some(reason) = statuses
@@ -225,8 +280,7 @@ impl Speech {
                 }
                 engine
             },
-            None => self
-                .engines
+            None => engines
                 .default_engine(&statuses)
                 .ok_or_else(|| nothing_ready(&statuses))?,
         };
@@ -235,6 +289,19 @@ impl Speech {
             id: Value::Null,
             engine: engine.clone(),
         })
+    }
+
+    /// Fetches the model a mod names, or deletes it.
+    #[cfg(feature = "recognizers")]
+    fn manage(&self, asked: &Value, fetch: bool) -> Result<(), String> {
+        let Some(models) = self.engines.model(asked)? else {
+            return Ok(());
+        };
+        if !fetch {
+            return self.place.store.remove(&models);
+        }
+        self.place.store.download("speech", &models);
+        Ok(())
     }
 
     /// Ends the take and hands it to its engine.
@@ -316,6 +383,7 @@ impl Speech {
         // reads we take one extra tick rather than sleeping through it.
         self.check_pending = self.checking.load(Ordering::Acquire);
         let statuses = lock(&self.statuses).clone();
+        let statuses = statuses.map(|found| self.engines.current(&found));
         let list = statuses.as_deref().unwrap_or_default();
         let engines: Vec<Value> = self
             .engines
@@ -352,6 +420,10 @@ impl Speech {
         } else {
             value["reason"] = json!("Looking for speech engines");
         }
+        #[cfg(feature = "recognizers")]
+        if let Some(problem) = &self.problem {
+            value["problem"] = json!(problem);
+        }
         if let Some(asker) = asker {
             value["owner"] = json!(owner(&asker.from));
         }
@@ -366,7 +438,15 @@ impl Native for Speech {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         let settings = to_json(host.settings());
         self.recorders = Mods::from_settings(host.settings(), "recorders");
-        self.engines = Engines::read_with(host.settings(), &self.hosts);
+        self.engines = Engines::read_with(host.settings(), &self.hosts, &self.place);
+        #[cfg(feature = "recognizers")]
+        {
+            self.managers = Mods::from_settings(host.settings(), "managers");
+            let waker = host.clone();
+            self.place.store.watch("speech", move || {
+                waker.wake();
+            });
+        }
         for problem in &self.engines.problems {
             tracing::warn!(target: "moonframe::speech", "{problem}");
         }
@@ -385,7 +465,20 @@ impl Native for Speech {
     }
 
     fn needs_tick(&self) -> bool {
+        #[cfg(feature = "recognizers")]
+        if self.place.store.downloading() || self.place.store.loaded() {
+            return true;
+        }
         self.check_pending || !matches!(self.phase, Phase::Idle)
+    }
+
+    #[cfg(feature = "recognizers")]
+    fn next_tick(&self) -> Option<Duration> {
+        let busy = self.check_pending
+            || !matches!(self.phase, Phase::Idle)
+            || self.place.store.downloading();
+        // Only to let a model go once nobody talks.
+        (!busy).then_some(local::RESTING)
     }
 
     fn tick(&mut self, host: &Handle) {
@@ -412,6 +505,10 @@ impl Native for Speech {
                 }
             },
         }
+        #[cfg(feature = "recognizers")]
+        if matches!(self.phase, Phase::Idle) {
+            self.place.store.rest();
+        }
         self.publish(host);
     }
 
@@ -425,8 +522,9 @@ impl Native for Speech {
         };
         if flag("start") {
             let wanted = message.get("engine").and_then(Value::as_str);
+            let language = message.get("language").and_then(Value::as_str);
             let reply = id("start");
-            let opened = self.begin(from, wanted).and_then(|mut asker| {
+            let opened = self.begin(from, wanted, language).and_then(|mut asker| {
                 asker.id = reply.clone();
                 // Counted from before the microphone opens: a release that
                 // waited on it was still a press that long.
@@ -468,6 +566,16 @@ impl Native for Speech {
                 self.cancel(host);
             }
         } else {
+            #[cfg(feature = "recognizers")]
+            if self.managers.allows(from) {
+                for (key, fetch) in [("download", true), ("remove", false)] {
+                    if let Some(asked) = message.get(key) {
+                        self.problem = self.manage(asked, fetch).err();
+                    }
+                }
+            }
+            #[cfg(feature = "recognizers")]
+            self.place.store.look();
             self.check_engines();
         }
         self.publish(host);
@@ -480,6 +588,8 @@ impl Drop for Speech {
         if let Phase::Transcribing { cancel, .. } = &self.phase {
             cancel.set();
         }
+        #[cfg(feature = "recognizers")]
+        self.place.store.stop_downloads("speech");
     }
 }
 

@@ -1,0 +1,5 @@
+[plugin]
+access      = "Your microphone, while a chat's mic button is on. Your voice stays on this computer unless you pick a service"
+description = "Talk with a chat and hear its agent answer, on this computer with no key"
+miniature   = '{"page":[{"ink":"muted-foreground/16","lines":[[{"bar":{"width":0.5,"ink":"muted-foreground/50"}},{"icon":{"name":"mic","ink":"accent"}}]]}]}'
+title       = "Voice"

@@ -1,10 +1,11 @@
-# The projects provider (examples/projects, crates/moonframe-projects) as
-# Simple has it: no mod may commit, push or add work trees, and only the
-# project editor (mods/project-editor), whose text is what the user typed,
-# saves files. A window an agent wrote can place that editor, not drive it.
+# Generic writers (which can commit everything in the globally selected
+# project) stay off. Only Simple's guarded Git pane gets the separate,
+# repository-bound operations. The shell still only adds work trees.
 interval = 0.25
 kind     = "native"
 
 [settings]
-editors = ["project-editor"]
-writers = []
+adders        = ["shell"]
+editors       = ["project-editor"]
+git_workspace = true
+writers       = []

@@ -2,7 +2,7 @@
 //! such messages; a copy that must follow its server calls this.
 
 use {
-    crate::{Archive, Result, thread_graph},
+    crate::{Archive, Result, reply_zero, thread_graph},
     moonmail_core::MessageId,
     rusqlite::{OptionalExtension, params},
 };
@@ -60,17 +60,17 @@ impl Archive {
         let tx = self.connection.transaction()?;
         for id in ids {
             let id = id.0 as i64;
-            let gone = tx
+            let account = tx
                 .query_row(
-                    "SELECT 1 FROM messages m WHERE id=?1
+                    "SELECT account FROM messages m WHERE id=?1
                      AND NOT EXISTS(SELECT 1 FROM occurrences o WHERE o.message_id=m.id)",
                     [id],
-                    |_| Ok(()),
+                    |row| row.get::<_, String>(0),
                 )
                 .optional()?;
-            if gone.is_none() {
+            let Some(account) = account else {
                 continue;
-            }
+            };
             let linked = tx
                 .prepare_cached(
                     "SELECT n.id FROM thread_edges e JOIN thread_nodes n ON n.id IN (e.a,e.b)
@@ -78,8 +78,21 @@ impl Archive {
                 )?
                 .query_map([id], |row| row.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            for table in ["addresses", "bodies", "changes", "message_lists"] {
+            for table in [
+                // keep-sorted start
+                "addresses",
+                "bodies",
+                "changes",
+                "message_lists",
+                "message_unsubscribe",
+                // keep-sorted end
+            ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE message_id=?1"), [id])?;
+            }
+            // It names who waits for an answer. What is left of the
+            // conversation is looked at anew.
+            if tx.execute("DELETE FROM reply_threads WHERE last_message_id=?1", [id])? > 0 {
+                reply_zero::mark_account_dirty_on(&tx, &account)?;
             }
             // Lists that are empty, not missing: nothing is looked for in the
             // original to fill them.

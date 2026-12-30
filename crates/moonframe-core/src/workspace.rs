@@ -13,6 +13,7 @@
 mod agent_tools;
 mod agents;
 mod ahead;
+mod breaks;
 mod capture;
 mod cause;
 mod commands;
@@ -23,16 +24,19 @@ mod gallery;
 mod history;
 mod incremental;
 mod kept;
+mod keys;
 mod limited;
 mod load;
 mod look;
 mod luau_mount;
 mod messages;
+mod outgoing;
 pub mod personal;
 mod preview;
 mod render;
 mod scope;
 mod sent_state;
+mod show;
 mod slot;
 mod suggest;
 mod text;
@@ -41,7 +45,7 @@ mod windows;
 // keep-sorted end
 
 pub use {
-    agent_tools::AgentTools,
+    agent_tools::{AgentTools, PageAccess},
     agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
     capture::{
@@ -96,9 +100,8 @@ pub const SHELL: &str = "shell";
 /// that answer each other cannot hang the window.
 const MAX_MESSAGES: usize = 64;
 
-/// Every message one click may cause, including those to providers and
-/// topics, which do not run an `update` here but still cost: a provider's
-/// queue fills, a topic is saved.
+/// Every message one click may cause, those to providers and topics too: they
+/// run no `update` here, but fill a provider's queue or save a topic.
 const MAX_SENDS: usize = 1024;
 
 /// The most messages one `update` may send.
@@ -111,6 +114,7 @@ pub struct Workspace {
     view_diagnostics: Option<ViewDiagnostics>,
     /// What was told of each module's view problems.
     told: BTreeMap<String, diagnose::Told>,
+    breaks: breaks::Breaks,
     /// Set while reloading, which reports every entry at its end.
     reloading: bool,
     /// Whether views are read strictly, as a check reads them.
@@ -194,10 +198,10 @@ pub struct Workspace {
     topics: BTreeMap<String, Data>,
     /// What views last got as `app`.
     app: Rc<AppData>,
-    /// When each key of `app` last changed, for views to tell whether
-    /// what they read is still current.
+    /// When each key of `app` last changed, which tells what views are stale.
     versions: Versions,
-    /// The same, for modules that may not read the user's chats.
+    unsaved_topics: BTreeSet<String>, // cleared on disk: see `Module::is_saved`
+    /// As `app`, for modules that may not read the user's chats.
     limited: limited::Limited,
     /// Counts stylesheet loads: every view draws again after one.
     style_generation: u64,
@@ -344,7 +348,7 @@ pub(crate) fn scratch(name: &str) -> bool {
 /// the last good view instead of blanking the window.
 #[derive(Default)]
 pub struct Slot {
-    brief: Option<String>, // what it tells new chats (`app:brief`)
+    brief: Option<crate::Brief>, // what it tells new chats (`app:brief`)
     personal: Option<Box<personal::Overrides>>,
     /// The last working module and its file path until the new module's first
     /// view succeeds.
@@ -352,8 +356,8 @@ pub struct Slot {
     module: Option<Module>,
     /// The file it was last loaded from.
     source: Option<PathBuf>,
-    /// Whether `source` may read the user's chats, once asked.
-    limited: std::cell::OnceCell<bool>,
+    /// What `source` may not read, once asked.
+    limited: std::cell::OnceCell<limited::Withheld>,
     view: Option<Node>,
     /// The mod's own `styles`, which apply only to what it draws, over
     /// `scoped`.
@@ -381,6 +385,8 @@ pub struct Slot {
     reads: Reads,
     /// The state saved from an earlier run, for its first load.
     restored: Option<Data>,
+    /// That state is not from an earlier run: it starts as if reloaded.
+    reloaded: bool,
     /// The state last saved, so an unchanged one is not saved again.
     saved: Option<Data>,
     /// What an instance is drawn with; nil for a mod in its own place.
@@ -463,6 +469,7 @@ impl Workspace {
             entry_statuses: None,
             view_diagnostics: None,
             told: BTreeMap::new(),
+            breaks: breaks::Breaks::default(),
             reloading: false,
             strict: false,
             shared: None,
@@ -503,12 +510,13 @@ impl Workspace {
             appearance: (Appearance::System, BTreeMap::new()),
             topics: persist
                 .as_ref()
-                .map(|persist| persist.topics())
+                .map(|persist| crate::persist::saved_topics(&**persist))
                 .unwrap_or_default(),
             persist,
             returned: sent_state::Returned::default(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
+            unsaved_topics: BTreeSet::new(),
             limited: limited::Limited::default(),
             style_generation: 0,
             views_run: 0,
@@ -755,74 +763,6 @@ impl Workspace {
             .map(|(key, problem)| (key.as_str(), problem))
     }
 
-    /// Pending destinations in dispatch order. A host can check whether a
-    /// whole batch can go to existing workers without starting a provider.
-    pub fn outbox_targets(&self) -> impl Iterator<Item = &str> {
-        self.outbox.iter().map(|(name, ..)| name.as_str())
-    }
-
-    /// Messages mods sent to providers since the last call, as
-    /// `(provider, sending module, message)`.
-    pub fn take_outbox(&mut self) -> Vec<(String, String, Data)> {
-        causal::drained(&self.trace);
-        std::mem::take(&mut self.outbox)
-    }
-
-    /// Makes `problem` the module `name`'s update error: what it asked of
-    /// the app could not be done.
-    pub fn refuse(&mut self, name: &str, problem: Error) {
-        if let Some(slot) = self.slot_mut(name) {
-            slot.update_error = Some(problem);
-        }
-    }
-
-    /// Whether mods sent providers, or asked the app, something not taken
-    /// yet: a redraw that ran mods (an instance told its new window) may
-    /// leave some for the app to pass on.
-    pub fn has_outgoing(&self) -> bool {
-        !self.outbox.is_empty() || !self.requests.is_empty()
-    }
-
-    /// What modules asked of the app since the last call, as `(sending
-    /// module, request)`, in the order they asked.
-    pub fn take_requests(&mut self) -> Vec<(String, Request)> {
-        std::mem::take(&mut self.requests)
-    }
-
-    /// The menus the shell adds to the menu bar.
-    pub fn menus(&self) -> &[crate::AppMenu] {
-        self.shell.module.as_ref().map_or(&[], Module::menus)
-    }
-
-    /// Whether a shell menu item's check mark changed since the last call,
-    /// so the bar is built again.
-    pub fn take_menus_changed(&mut self) -> bool {
-        self.shell
-            .module
-            .as_mut()
-            .is_some_and(Module::take_menus_changed)
-    }
-
-    /// What the About panel shows, as the shell says.
-    pub fn about(&self) -> crate::About {
-        self.shell
-            .module
-            .as_ref()
-            .and_then(Module::about)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// What the shell asks of the window; the system title bar when it
-    /// says nothing or fails to load.
-    pub fn chrome(&self) -> Chrome {
-        self.shell
-            .module
-            .as_ref()
-            .and_then(Module::window)
-            .unwrap_or_default()
-    }
-
     pub fn shell(&self) -> &Slot {
         &self.shell
     }
@@ -951,34 +891,6 @@ impl Workspace {
             self.languages = languages;
             self.reload();
         }
-    }
-
-    /// The shell, each mod and each mounted copy of a mod (a tab's
-    /// `editor#1`) with `keys` of its own: who a keystroke nothing nearer
-    /// takes goes to. Every copy hears it, so the one on screen does.
-    pub fn mod_keys(&self) -> impl Iterator<Item = (&str, &crate::Keys)> {
-        std::iter::once((SHELL, &self.shell))
-            .chain(self.mods.iter().map(|(name, slot)| (name.as_str(), slot)))
-            .chain(
-                self.instances
-                    .iter()
-                    .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
-            )
-            .filter_map(|(name, slot)| Some((name, slot.keys()?)))
-            .filter(|(_, keys)| !keys.is_empty())
-    }
-
-    /// Each module with `paste` of its own, and what it hears a paste as:
-    /// files or a picture pasted while no field or terminal has focus.
-    pub fn mod_pastes(&self) -> impl Iterator<Item = (&str, &Data)> {
-        std::iter::once((SHELL, &self.shell))
-            .chain(self.mods.iter().map(|(name, slot)| (name.as_str(), slot)))
-            .chain(
-                self.instances
-                    .iter()
-                    .map(|(key, mounted)| (key.as_str(), &mounted.slot)),
-            )
-            .filter_map(|(name, slot)| Some((name, slot.paste()?)))
     }
 
     pub fn mod_names(&self) -> impl Iterator<Item = &str> {

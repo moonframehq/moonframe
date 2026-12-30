@@ -52,6 +52,7 @@ mod keeper;
 mod launch;
 mod place;
 mod run;
+mod session;
 mod tree;
 mod verify;
 mod within;
@@ -129,6 +130,11 @@ pub struct Acp {
     allow: Vec<(String, Allow)>,
     /// What each mod's `within` runs may change (`[settings] within`).
     within: Vec<(String, Vec<String>)>,
+    /// What each mod's sessions open with (`[settings] session`).
+    sessions: session::Sessions,
+    /// Kept from plugins (`[settings] private`), as an app whose agent
+    /// answers what is the user's own asks.
+    private: bool,
     /// The agent a start without `agent` gets (`[settings] agent`).
     default_agent: String,
     /// Where agents work.
@@ -169,6 +175,8 @@ impl Native for Acp {
             .filter_map(|(name, level)| Some((name.clone(), Allow::parse(level.as_str()?)?)))
             .collect();
         self.within = within::settings(&settings);
+        self.sessions = session::Sessions::from_settings(&settings);
+        self.private = settings.get("private") == Some(&json!(true));
         self.default_agent = settings
             .get("agent")
             .and_then(Value::as_str)
@@ -597,8 +605,11 @@ impl Acp {
         // adopted, a new one starts under that id. Tailor runs never adopt a
         // warm agent so MCP servers and session model checks stay isolated.
         let now = now();
+        let meta = self
+            .sessions
+            .of(moonframe_providers::owner(from), agent.name, &self.path);
         let id = (!is_tailor)
-            .then(|| self.warm_id(agent, &cwd))
+            .then(|| self.warm_id(agent, &cwd, meta.as_ref()))
             .flatten()
             .unwrap_or_else(|| {
                 self.serial += 1;
@@ -666,6 +677,7 @@ impl Acp {
                 ..self.scope(&cwd, on_app)
             },
             cwd: cwd.clone(),
+            meta,
             installed: self.installed.clone(),
             now,
         };
@@ -776,7 +788,7 @@ impl Acp {
     fn locate(&self, agent: &agents::Agent) -> agents::Found {
         let custom = self.commands.iter().find(|(name, _)| name == agent.name);
         if let Some((program, args)) = custom.and_then(|(_, words)| words.split_first()) {
-            let program = moonframe_providers::program::find(program, &self.path)
+            let program = moonframe_providers::program::find_configured(program, &self.path)
                 .unwrap_or_else(|| PathBuf::from(program));
             return agents::Found::Installed(program, args.to_vec());
         }
@@ -852,6 +864,9 @@ impl Acp {
             "pid": std::process::id(),
             "running": running,
         });
+        if self.private {
+            value["private"] = json!(true);
+        }
         let room = fit::PUBLISH_LIMIT.saturating_sub(fit::values(&value));
         if let Value::Object(fields) = &mut value {
             fields.insert("runs".to_owned(), fit::runs(runs, room));

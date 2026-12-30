@@ -2,9 +2,8 @@
 //! asking. Such a chat works in its window's folder (`user:mods/<name>`, see
 //! `place`), and each question about these is answered "allow once":
 //! - an edit whose every file is a `.luau` file in that folder;
-//! - a read of the app's own components, which it builds the window from: the
-//!   `.luau` files in the `components` of the app, its packages and the
-//!   toolbox, not of the user's folder;
+//! - a read of bundled Luau components from the app, packages or toolbox,
+//!   or of a standalone Luau starter directly in the app's templates folder.
 //! - the app's own tools for its agents (`look`, `act`, `run`): they reach only
 //!   what its mods offer agents, and the app itself asks the user before a
 //!   command that a mod says asks. Its accounts too (`accounts`,
@@ -199,7 +198,7 @@ fn edits_only(tool: &Tool, own: impl Fn(&str) -> bool) -> bool {
         && changed(tool).chain(&tool.locations).all(|path| own(path))
 }
 
-/// Whether `tool` only reads components that came with the app, going by the
+/// Whether `tool` only reads components or starters that came with the app, going by the
 /// files it names. They have to be there: a path that leads nowhere asks.
 fn reads(tool: &Tool, editable: &Editable) -> bool {
     tool.kind == ToolKind::Read
@@ -212,8 +211,22 @@ fn reads(tool: &Tool, editable: &Editable) -> bool {
                     .layers
                     .iter()
                     .filter(|(role, _)| matches!(role.as_str(), "app" | "package" | "toolbox"))
-                    .filter_map(|(_, layer)| layer.join("components").canonicalize().ok())
-                    .any(|components| holds(&components, path))
+                    .any(|(role, layer)| {
+                        if layer
+                            .join("components")
+                            .canonicalize()
+                            .is_ok_and(|dir| holds(&dir, path))
+                        {
+                            return true;
+                        }
+                        // Only direct, bundled starter files. Never follow a
+                        // replaced templates directory out of the app.
+                        let templates = layer.join("templates");
+                        role == "app"
+                            && path.parent() == Some(templates.as_path())
+                            && !templates.is_symlink()
+                            && templates.canonicalize().is_ok_and(|dir| holds(&dir, path))
+                    })
         })
 }
 
@@ -271,7 +284,9 @@ fn named(tool: &Tool) -> Option<&str> {
 }
 
 /// Whether `tool` is one the app gives its agents to manage it (`moonframe
-/// mcp app`). `memory_add` and `memory_update` only
+/// mcp app`). `ssh_key` lets the chat it is asked from, and nothing else,
+/// log in for a while where the user added the key, and what hosts it notes no
+/// other chat hears of until they confirm them. `memory_add` and `memory_update` only
 /// propose: the user is shown the words, and no other chat hears of them, nor
 /// does anything change, until they keep them.
 fn manages(tool: &Tool) -> bool {
@@ -284,6 +299,7 @@ fn manages(tool: &Tool) -> bool {
                     | "accounts__accounts"
                     | "app__act"
                     | "app__appear"
+                    | "app__helpers"
                     | "app__look"
                     | "app__run"
                     | "boards__board_change"
@@ -297,6 +313,7 @@ fn manages(tool: &Tool) -> bool {
                     | "memories__memory_add"
                     | "memories__memory_search"
                     | "memories__memory_update"
+                    | "ssh__ssh_key"
             )
         })
 }

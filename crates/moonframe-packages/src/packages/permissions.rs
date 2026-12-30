@@ -19,50 +19,72 @@ use {
     std::path::{Path, PathBuf},
 };
 
-/// A permission: its name in `moonframe.toml`, what the user is told it
-/// allows, and the grant it is.
+/// A permission: its name in `moonframe.toml`, a short one for the user and
+/// its icon, what they are told it allows, and the grant it is.
 struct Permission {
     name: &'static str,
+    title: &'static str,
+    icon: &'static str,
     what: &'static str,
     grant: fn(&mut Grants),
 }
 
-/// In the order the user reads them. Changing what one says asks everyone
-/// about it again.
+/// In the order the user reads them. Changing `what` one says asks
+/// everyone about it again; its title and icon do not.
 const PERMISSIONS: &[Permission] = &[
     Permission {
         name: "chats.read",
+        title: "Read your chats",
+        icon: "eye",
         what: "Read your chats: what you and your agents write, and what their tools do. \
                It could send them to a website.",
         grant: |grants| grants.read_chats = true,
     },
     Permission {
         name: "chats.suggest",
+        title: "Suggest messages",
+        icon: "message-square",
         what: "Put messages in the chat's box for you to send. It cannot send them.",
         grant: |grants| grants.suggest = true,
     },
     Permission {
         name: "chats.tools",
+        title: "Give agents tools",
+        icon: "wrench",
         what: "Give the agents in your chats tools. It gets what an agent passes them, and \
                could send it to a website.",
         grant: |grants| grants.tools = true,
     },
     Permission {
         name: "chats.brief",
+        title: "Brief new chats",
+        icon: "notebook-pen",
         what: "Tell the agent of each new chat something before your first message, which \
                may change how it works.",
         grant: |grants| grants.brief = true,
     },
     Permission {
         name: "chats.start",
+        title: "Start chats",
+        icon: "message-square-plus",
         what: "Start a new chat with its own words when you click something it drew. \
                The agent reads them as if you wrote them.",
         grant: |grants| grants.start_chats = true,
     },
     Permission {
         name: "chats.keep",
+        title: "Keep chats",
+        icon: "archive",
         what: "Keep chats from being deleted for their age.",
         grant: |grants| grants.keep_chats = true,
+    },
+    Permission {
+        name: "pages.control",
+        title: "Use web pages",
+        icon: "globe",
+        what: "Read, click and type in the web pages it opens, with the sign-ins you make in \
+               them, and let agents do so. It could send what they show to a website.",
+        grant: |grants| grants.pages = true,
     },
 ];
 
@@ -86,6 +108,13 @@ pub(super) fn declared(folder: &Path) -> Result<Vec<(String, String)>, String> {
         .filter(|one| names.iter().any(|name| name == one.name))
         .map(|one| (one.name.to_owned(), one.what.to_owned()))
         .collect())
+}
+
+/// The title and icon of the permission `name`.
+pub(super) fn looks(name: &str) -> (&'static str, &'static str) {
+    known(name).map_or(("Use your chats", "message-square"), |one| {
+        (one.title, one.icon)
+    })
 }
 
 fn known(name: &str) -> Option<&'static Permission> {
@@ -157,6 +186,18 @@ pub(crate) fn granted(mut roots: Roots, own: &Path, app: Option<&Path>) -> Roots
         roots = roots.granting(&folder, grants);
     }
     roots
+}
+
+/// `roots` with the package in `folder` allowed all it declares, asking
+/// nobody: for its own tests, which open it on nothing of the user's.
+pub fn granting_declared(roots: Roots, folder: &Path) -> Result<Roots, String> {
+    let mut grants = Grants::default();
+    for (asks, _) in declared(folder)? {
+        if let Some(permission) = known(&asks) {
+            (permission.grant)(&mut grants);
+        }
+    }
+    Ok(roots.granting(folder, grants))
 }
 
 #[cfg(test)]

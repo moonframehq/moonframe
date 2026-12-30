@@ -14,9 +14,15 @@ use {
     std::sync::Arc,
 };
 
+// keep-sorted start
+mod data_sources;
+mod launcher_apps;
+// keep-sorted end
+
 pub(crate) fn natives() -> Natives {
     let built_in: &[(&str, fn() -> Box<dyn Native>)] = &[
         // keep-sorted start
+        ("about", about),
         ("accounts", accounts),
         ("acp", acp),
         ("agent_skill", agent_skill),
@@ -26,6 +32,7 @@ pub(crate) fn natives() -> Natives {
         ("chat", chat),
         ("clock", moonframe_providers::clock::native),
         ("connections", connections),
+        ("data_sources", data_sources::native),
         // The demo gallery's (examples/demo): it opens apps on this binary.
         #[cfg(feature = "studio")]
         ("demos", crate::demos::native),
@@ -43,11 +50,13 @@ pub(crate) fn natives() -> Natives {
         ("gitlab", gitlab),
         ("gmail", gmail),
         ("history", history),
+        ("launcher_apps", launcher_apps::native),
         ("library", library),
         ("location", location),
         ("mcp", mcp),
         ("media", media),
         ("memories", memories),
+        ("metrics", metrics),
         ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
@@ -63,6 +72,7 @@ pub(crate) fn natives() -> Natives {
         ("terminals", terminals),
         ("torrent", torrent),
         ("usage", usage),
+        ("voice", voice),
         ("words", words),
         // keep-sorted end
     ];
@@ -137,6 +147,10 @@ fn boards() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+fn about() -> Box<dyn Native> {
+    moonframe_providers::about::native(&crate::identity().version, env!("CARGO_PKG_VERSION"))
+}
+
 #[cfg(feature = "calendars")]
 fn calendars() -> Box<dyn Native> {
     moonframe_calendars::native()
@@ -149,6 +163,11 @@ fn calendars() -> Box<dyn Native> {
 
 #[cfg(feature = "chat")]
 fn chat() -> Box<dyn Native> {
+    #[cfg(feature = "env")]
+    return Box::new(moonframe_chat::Chats::with_link_copy(
+        crate::signing_dialog::copy_link,
+    ));
+    #[cfg(not(feature = "env"))]
     moonframe_chat::native()
 }
 
@@ -186,6 +205,17 @@ fn location() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+/// The files the provider `name`, built into the app, keeps for the user in
+/// a place of its own.
+pub(crate) fn kept_files(name: &str) -> Vec<std::path::PathBuf> {
+    #[cfg(feature = "memories")]
+    if name == "memories" {
+        return moonframe_packages::space::database(&moonframe_memories::file()).into();
+    }
+    let _ = name;
+    Vec::new()
+}
+
 #[cfg(feature = "memories")]
 fn memories() -> Box<dyn Native> {
     moonframe_memories::native()
@@ -218,6 +248,9 @@ fn mcp() -> Box<dyn Native> {
 
 #[cfg(feature = "diskmap")]
 fn diskmap() -> Box<dyn Native> {
+    #[cfg(feature = "fs")]
+    return moonframe_diskmap::native_with_reveal(folder_views::reveal);
+    #[cfg(not(feature = "fs"))]
     moonframe_diskmap::native()
 }
 
@@ -322,6 +355,21 @@ fn runs() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 
+#[cfg(feature = "metrics")]
+fn metrics() -> Box<dyn Native> {
+    let profile = moonframe_providers::profile();
+    let activity = crate::paths::activity(profile);
+    moonframe_metrics::native(moonframe_metrics::Places {
+        store: activity.with_file_name(format!("metrics-{}.sqlite", profile.unwrap_or("default"))),
+        activity,
+    })
+}
+
+#[cfg(not(feature = "metrics"))]
+fn metrics() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "pi")]
 fn pi() -> Box<dyn Native> {
     moonframe_pi::pi()
@@ -372,6 +420,16 @@ fn usage() -> Box<dyn Native> {
     moonframe_usage::native()
 }
 
+#[cfg(feature = "voice")]
+fn voice() -> Box<dyn Native> {
+    moonframe_speech::talk()
+}
+
+#[cfg(not(feature = "voice"))]
+fn voice() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
 #[cfg(feature = "words")]
 fn words() -> Box<dyn Native> {
     moonframe_speech::words()
@@ -409,7 +467,7 @@ fn edit() -> Box<dyn Native> {
 
 #[cfg(feature = "env")]
 fn env() -> Box<dyn Native> {
-    moonframe_env::native()
+    moonframe_env::native_with_signing(crate::signing_dialog::show, crate::signing_dialog::copy)
 }
 
 #[cfg(not(feature = "env"))]
@@ -575,6 +633,7 @@ fn words() -> Box<dyn Native> {
         feature = "torrent",
         feature = "tracks",
         feature = "usage",
+        feature = "voice",
         feature = "words"
     ),
     allow(dead_code)
@@ -626,6 +685,7 @@ mod tests {
     fn every_built_in_native_is_registered() {
         let natives = natives();
         for name in [
+            "about",
             "accounts",
             "acp",
             "agent_skill",
@@ -635,6 +695,7 @@ mod tests {
             "chat",
             "clock",
             "connections",
+            "data_sources",
             "diagrams",
             "diskmap",
             "docs",
@@ -645,6 +706,7 @@ mod tests {
             "github",
             "gitlab",
             "gmail",
+            "launcher_apps",
             "library",
             "location",
             "media",
@@ -661,6 +723,7 @@ mod tests {
             "terminals",
             "torrent",
             "usage",
+            "voice",
             "words",
         ] {
             assert!(natives.contains_key(name), "{name}");

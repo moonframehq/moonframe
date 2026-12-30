@@ -28,6 +28,8 @@ mod install;
 #[cfg(feature = "updates")]
 mod later;
 #[cfg(feature = "updates")]
+mod notes;
+#[cfg(feature = "updates")]
 mod release;
 #[cfg(feature = "updates")]
 mod schedule;
@@ -45,7 +47,10 @@ pub use {
 };
 
 #[cfg(feature = "updates")]
-use std::fs;
+use std::{
+    fs,
+    time::{Duration, SystemTime},
+};
 use std::{
     path::{Path, PathBuf},
     sync::OnceLock,
@@ -207,6 +212,31 @@ fn keep(file: &Path, text: &str) {
         tracing::warn!("cannot write {}: {error}", file.display());
     }
 }
+
+/// How often an app left open looks whether [`plugins_due`].
+#[cfg(feature = "updates")]
+pub const POLL: Duration = Duration::from_secs(60 * 60);
+
+/// Whether to look at the reviewed list for newer plugins: a day after the
+/// last time that reached it.
+#[cfg(feature = "updates")]
+pub fn plugins_due(profile: Option<&str>) -> bool {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    !fs::metadata(state_file(PLUGINS, profile))
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age < DAY)
+}
+
+/// Notes that the reviewed list was reached, so the next look is a day away.
+#[cfg(feature = "updates")]
+pub fn plugins_checked(profile: Option<&str>) {
+    keep(&state_file(PLUGINS, profile), "");
+}
+
+#[cfg(feature = "updates")]
+const PLUGINS: &str = "plugins-checked";
 
 /// Whether this run checks by itself: an installed app (a bundle, or a
 /// Linux prefix), or an app on the library built for release. A run from

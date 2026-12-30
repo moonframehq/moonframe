@@ -151,6 +151,11 @@ enum Scene {
     // keep-sorted end
 }
 
+#[path = "../tests/support/simple.rs"]
+mod simple;
+#[path = "../tests/support/simple_manifest.rs"]
+mod simple_manifest;
+
 fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> BenchResult {
     if let Some(filter) = std::env::args().skip(1).find(|arg| !arg.starts_with('-'))
         && !label.contains(&filter)
@@ -175,35 +180,15 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
             "return mod { tab = { title = 'App', props = { app = true } }, view = function() return ui.text 'app' end }",
         )?;
     }
-    // The plugin Simple has on, unless the checkout still had it built in.
-    let memories_plugin = repo.join("examples/plugins/memories");
-    let mut layers = vec![repo.join("app")];
-    if memories_plugin.is_dir() {
-        layers.push(memories_plugin.clone());
-    }
-    layers.extend([
-        repo.join("examples/projects"),
-        repo.join("apps/simple"),
-        user.path().to_owned(),
-    ]);
     let crew = matches!(scene, Scene::HomeCrew);
-    let plugin = repo.join("examples/plugins/crew");
-    if crew && !plugin.is_dir() {
+    if crew && !repo.join("examples/plugins/crew").is_dir() {
         return Ok(());
     }
-    let roots = if crew {
-        let app = AppLayer {
-            path: repo.join("apps/simple"),
-            keep: Vec::new(),
-        };
-        let mut packages = vec![repo.join("examples/projects"), plugin];
-        packages.extend(memories_plugin.is_dir().then_some(memories_plugin));
-        let user = user.path().to_owned();
-        Roots::profile(repo.join("app"), packages, Some(app), None, user)
-    } else {
-        Roots::new(layers)
-    };
-    let mut workspace = Workspace::open(roots, false);
+    let mut plugins = simple::defaults(&repo)?;
+    if crew {
+        plugins.push("crew".to_owned());
+    }
+    let mut workspace = simple::open(&repo, user.path(), plugins.iter().map(String::as_str))?;
     workspace.set_window(WindowState {
         size: Some((1180, 760)),
         ..WindowState::default()
@@ -293,6 +278,90 @@ fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> B
     Ok(())
 }
 
+/// The command palette: opened, the last chats arriving, then a word typed a
+/// letter at a time, each with the window's drawing.
+fn palette(chats: usize) -> BenchResult {
+    const PALETTE: &str = "shell/simple-palette#palette";
+    const ROUNDS: usize = 100;
+    let label = format!("the palette, {chats} chats");
+    let repo = std::env::var_os("MOONFRAME_SIMPLE_REPO").map_or(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        PathBuf::from,
+    );
+    // A checkout from before it has none to time.
+    if std::env::args()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-'))
+        .is_some_and(|filter| !label.contains(&filter))
+        || !repo
+            .join("apps/simple/components/simple-palette.luau")
+            .is_file()
+    {
+        return Ok(());
+    }
+    let user = tempfile::tempdir()?;
+    let plugins = simple::defaults(&repo)?;
+    let mut workspace = simple::open(&repo, user.path(), plugins.iter().map(String::as_str))?;
+    workspace.set_window(WindowState {
+        size: Some((1180, 760)),
+        ..WindowState::default()
+    });
+    workspace.set_host("chat", service(chats, 20));
+    let rows = (1..=chats).map(|number| {
+        Data::map([
+            ("chat", format!("c{number}").as_str().into()),
+            ("cwd", format!("/mods/window-{number}").as_str().into()),
+            ("title", format!("Chat {number}").as_str().into()),
+            ("reply", "I moved the kitchen to Friday.".into()),
+            ("time", "Yesterday".into()),
+        ])
+    });
+    let reply = Data::map([
+        ("reply", "palette:chats".into()),
+        ("ok", true.into()),
+        ("rows", Data::List(rows.collect())),
+    ]);
+    let (mut opened, mut arrived, mut typed) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..ROUNDS {
+        let started = Instant::now();
+        workspace.send(SHELL, SHELL, "palette".into());
+        opened.push(started.elapsed());
+        let reply = reply.clone();
+        let started = Instant::now();
+        workspace.send(SHELL, SHELL, reply);
+        arrived.push(started.elapsed());
+        if workspace.slot(PALETTE).is_none() {
+            return Err("the palette did not open".into());
+        }
+        for letters in ["c", "ch", "cha", "chat", "chat 1", "chat 12"] {
+            let query = Data::map([("msg", "query".into()), ("value", letters.into())]);
+            let started = Instant::now();
+            workspace.send(SHELL, PALETTE, query);
+            typed.push(started.elapsed());
+        }
+        workspace.send(SHELL, SHELL, "palette".into());
+        workspace.take_outbox();
+        workspace.take_requests();
+    }
+    if let Some((owner, problem)) = workspace.problems().into_iter().next() {
+        return Err(format!("{label}: {owner}: {problem}").into());
+    }
+    for (what, mut samples) in [
+        ("opened", opened),
+        ("its chats arrived", arrived),
+        ("a letter", typed),
+    ] {
+        samples.sort_unstable();
+        println!(
+            "{label}, {what}: best={:.1?}  p50={:.1?}  p95={:.1?}",
+            samples[0],
+            samples[samples.len() / 2],
+            samples[samples.len() * 95 / 100],
+        );
+    }
+    Ok(())
+}
+
 fn main() -> BenchResult {
     println!("=== Simple's window, a word more each time (n={ITERATIONS}) ===");
     for chats in [3, 50] {
@@ -326,5 +395,7 @@ fn main() -> BenchResult {
     )?;
     bench("Home, 50 chats", 50, None, Scene::Home)?;
     bench("Home, 50 chats, a full crew", 50, None, Scene::HomeCrew)?;
+    palette(20)?;
+    palette(200)?;
     Ok(())
 }

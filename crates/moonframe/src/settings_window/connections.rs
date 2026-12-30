@@ -23,6 +23,7 @@ use {
 
 // keep-sorted start
 mod adding;
+mod disk;
 mod empty;
 mod reading;
 // keep-sorted end
@@ -58,6 +59,8 @@ pub(super) struct ConnectionsPage {
     selected: Option<Key>,
     /// The services being read, and whether to read each again after.
     reading: HashMap<String, bool>,
+    /// How much disk space each takes.
+    disk: disk::Disk,
     /// The first read took long enough to say so.
     slow: bool,
     /// Other apps here have some to import, as last looked, and whether that
@@ -97,6 +100,7 @@ impl ConnectionsPage {
             listed: Vec::new(),
             selected: None,
             reading: HashMap::new(),
+            disk: disk::Disk::default(),
             slow: false,
             importable: false,
             looking: false,
@@ -110,8 +114,15 @@ impl ConnectionsPage {
     /// The list or Add takes the window: what failed before is over, and what
     /// each connection is may have changed.
     pub(super) fn enter(&mut self, cx: &mut Context<Self>) {
+        self.disk.hidden = false;
         self.problem = None;
         self.read(cx);
+    }
+
+    /// [`Self::enter`], for Add.
+    pub(super) fn enter_add(&mut self, cx: &mut Context<Self>) {
+        self.enter(cx);
+        self.disk.hidden = true;
     }
 
     /// Runs `work` on a thread of its own: it may wait for minutes on the
@@ -353,19 +364,14 @@ impl ConnectionsPage {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .children(connection.facts.iter().map(|fact| {
-                        div()
-                            .flex()
-                            .text_sm()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(92.))
-                                    .text_color(theme.muted_foreground)
-                                    .child(fact.label.clone()),
-                            )
-                            .child(div().min_w_0().child(fact.value.clone()))
-                    })),
+                    .children(
+                        (connection.facts.iter())
+                            .map(|fact| fact_row(fact.label.clone(), fact.value.clone(), cx)),
+                    )
+                    .child(
+                        fact_row("Disk space".to_owned(), self.disk_words(), cx)
+                            .debug_selector(|| "connection-disk".to_owned()),
+                    ),
             )
             .when_some(self.trouble(connection), |page, trouble| {
                 page.child(
@@ -649,6 +655,20 @@ fn summary(connection: &Connection) -> (String, bool) {
             (line, false)
         },
     }
+}
+
+fn fact_row(label: String, value: String, cx: &App) -> Div {
+    div()
+        .flex()
+        .text_sm()
+        .child(
+            div()
+                .flex_none()
+                .w(px(92.))
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(div().min_w_0().child(value))
 }
 
 fn muted(text: impl Into<SharedString>, cx: &App) -> Div {

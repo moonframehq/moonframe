@@ -9,8 +9,8 @@
 //!   `sign_in` (Sheprd needs a sign-in or token), `approval` (Sheprd has not
 //!   approved it yet) or `unknown` (it needs a sign-in, and Sheprd is not
 //!   here to say whether it has one).
-//! - `presets`: `{ id, name, kind, target, added, needs? }`, `needs` naming
-//!   a program missing here (`npx`).
+//! - `presets`: `{ id, name, kind, target, added, icon?, about?, needs? }`,
+//!   `needs` naming a program missing here (`npx`).
 //! - `imports`, once a view looked: `{ id, name, kind, target, source }`
 //!   found in Claude's or Codex's settings and not added yet; both may have
 //!   one of the same name. The `id` is another once anything of
@@ -20,7 +20,7 @@
 //!   new one does: those whose `new_chats` is not false.
 
 use {
-    crate::{chats, sheprd::Status},
+    crate::{chats, look, sheprd::Status},
     herdr_mcp::gateway::{Auth, Config, PRESETS, PresetKind, Record, Server},
     serde_json::{Value, json},
     std::{
@@ -98,6 +98,10 @@ pub(crate) fn view(
                 "target": preset.target_display(),
                 "added": records.iter().any(|record| preset.matches_server(&record.server)),
             });
+            if let Some(look) = look::look(preset.id) {
+                row["icon"] = look.icon.into();
+                row["about"] = look.about.into();
+            }
             if preset.uses_npx() && !npx {
                 row["needs"] = "npx".into();
             }
@@ -252,5 +256,6 @@ fn auth(auth: Auth) -> &'static str {
         Auth::Oauth => "oauth",
         Auth::Bearer => "bearer",
         Auth::Header => "header",
+        Auth::ClientCredentials => "client_credentials",
     }
 }

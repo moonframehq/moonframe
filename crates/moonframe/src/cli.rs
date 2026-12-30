@@ -3,7 +3,7 @@
 
 use {
     crate::{app::MoonframeApp, backends::Backends, launch::Moonframe, packages, paths, profiles},
-    gpui_kit::{AppContext as _, WindowOptions, component::Root},
+    gpui_kit::{AppContext as _, Styled as _, WindowOptions, component::Root},
     moonframe_core::{Roots, Workspace},
     moonframe_providers::Capabilities,
     std::{
@@ -166,6 +166,10 @@ fn catalogue(roots: Roots) -> ExitCode {
 /// What `Moonframe::run` does.
 pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     moonframe_core::perf::startup::mark("main_start");
+    #[cfg(feature = "env")]
+    if let Some(code) = moonframe_env::git_signer() {
+        return code;
+    }
     // An MCP server speaks on stdout: before anything else can print.
     if let Some(code) = crate::mcp::run_if_asked() {
         return code;
@@ -291,6 +295,17 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         {
             return crate::plugin_icon::run(&folders, rest);
         }
+        if let [index, rest @ ..] = words.as_slice()
+            && index == "index"
+        {
+            return crate::plugin_index::run(&folders, rest);
+        }
+        if let [test, rest @ ..] = words.as_slice()
+            && test == "test"
+        {
+            let (folders, rest) = (folders.clone(), rest.to_vec());
+            return on_a_view_stack(move || crate::plugin_tests::run(&folders, &rest));
+        }
         let Some(own) = folders.own() else {
             eprintln!(
                 "{} mod: packages go in the user's folder; drop --no-user",
@@ -298,13 +313,32 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             return ExitCode::from(2);
         };
-        return packages::run(
+        let mut command = words
+            .iter()
+            .map(String::as_str)
+            .filter(|word| !matches!(*word, "--yes" | "-y"));
+        let removal = match (command.next(), command.next(), command.next()) {
+            (Some("remove" | "uninstall"), Some(name), None) => {
+                Some(packages::plugins::Removal::new(&own, name))
+            },
+            _ => None,
+        };
+        let done = packages::run(
             &own,
             folders.known_shipped().as_deref(),
             &folders.bundled_plugins(),
             &folders.plugins_on(),
             words,
         );
+        if done == ExitCode::SUCCESS
+            && let Some(removal) = removal
+        {
+            match removal.and_then(|removed| removed.gone(&own, &folders)) {
+                Ok(gone) => crate::browser::to_sign_out(folders.profile.as_deref(), &gone),
+                Err(error) => eprintln!("Browser profiles were left unchanged: {error}"),
+            }
+        }
+        return done;
     }
     if cfg!(feature = "studio")
         && let Some(Command::History(words)) = &args.command
@@ -377,6 +411,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     let component = args.component.filter(|_| !crate::release());
     let (natives, views) = (launch.natives, launch.views);
     let panel = launch.panel.take();
+    let launcher = launch.launcher.take();
     let placement = window::last_place(&folders);
     // Links on the command line (Windows hands one to the app this way).
     let links = args.links;
@@ -405,6 +440,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
     moonframe_core::perf::startup::mark("gpui_application_new");
     let application =
         gpui_kit::application().with_assets(crate::assets::Assets::new(launch.assets));
+    let application = crate::launcher::windowing(application, launcher.is_some());
     crate::app::links::listen(&application, folders.schemes());
     crate::app::links::opened(links);
     crate::panel::listen(&application);
@@ -418,6 +454,9 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
         // A panel app has no Dock icon, from before its window opens.
         if let Some(owner) = &panel {
             crate::panel::start(owner, cx);
+        }
+        if let Some(keys) = &launcher {
+            crate::launcher::start(keys, cx);
         }
         let panel = crate::panel::on();
         cx.on_action(|_: &crate::actions::Quit, cx| crate::app::guard::quit(cx));
@@ -462,6 +501,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             let provider_options = window::provider_options(&launch.providers, &folders);
             let chrome = workspace.chrome();
             // Before the providers start: a window asks for its days at once.
+            #[cfg(feature = "env")]
+            crate::signing_dialog::install(cx);
             #[cfg(feature = "connections")]
             {
                 crate::connection_access::tell_parts_apart(&folders, &launch.entries);
@@ -495,6 +536,7 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                 show: !panel && !crate::variants::hidden(),
                 ..window::placed(chrome, saved, cx)
             };
+            let options = crate::launcher::options(options);
             #[cfg(feature = "profiler")]
             let options = crate::frame_log::window_options(options);
             crate::opening::window(
@@ -526,7 +568,15 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                         }
                         main
                     });
-                    cx.new(|cx| Root::new(view, window, cx))
+                    cx.new(|cx| {
+                        let root = Root::new(view, window, cx);
+                        if crate::launcher::on() {
+                            crate::launcher::follow(window, cx);
+                            root.bg(gpui_kit::transparent_black())
+                        } else {
+                            root
+                        }
+                    })
                 },
                 move |opened, cx| {
                     if let Err(error) = opened {

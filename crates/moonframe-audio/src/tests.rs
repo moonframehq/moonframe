@@ -1,5 +1,6 @@
 use {
     super::*,
+    crate::files::OPEN_FAILED,
     moonframe_providers::{Event, Events, from_json},
     serde_json::json,
     std::{
@@ -641,6 +642,8 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
 #[cfg(unix)]
 #[test]
 fn open_rejects_oversized_and_symlinked_wav_files() {
+    use crate::files::{MAX_WAV_OPEN_BYTES, open_wav};
+
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -679,6 +682,8 @@ fn open_rejects_oversized_and_symlinked_wav_files() {
 #[cfg(unix)]
 #[test]
 fn save_is_pinned_to_verified_directory_handle() {
+    use crate::files::prepare_save;
+
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -800,4 +805,157 @@ fn preview_is_independent_of_selected_edits_and_live_capture() {
     drop(preview);
     assert_eq!(backend.stops.load(Ordering::Relaxed), 2);
     assert!(matches!(editor.phase, Phase::Recording { .. }));
+}
+
+const STUDIO: &str = "audio-studio#shown";
+
+fn studio(events: Events) -> (AudioProvider, Handle) {
+    let settings = from_json(&json!({
+        "recorders":[STUDIO], "picker_only":true, "stop_on_hide":true
+    }))
+    .unwrap();
+    let host = Handle::new("audio", Path::new("."), settings, events);
+    let mut provider = AudioProvider::new(Arc::new(MockBackend::stereo(48_000, 4800, 0.5)));
+    provider.start(&host).unwrap();
+    provider.receive(&host, STUDIO, "subscribe".into());
+    (provider, host)
+}
+
+#[test]
+fn picker_only_checks_sender_path_extension_and_single_use_before_writing() {
+    let (mut provider, host) = studio(Arc::new(|_| {}));
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let source = root.join("Take.WAV");
+    let target = root.join("Edit.wav");
+    let neighbor = root.join("Another.wav");
+    let wav = encode_wav(&[vec![0.25; 4800]], 48000, BitDepth::Pcm16).unwrap();
+    fs::write(&source, &wav).unwrap();
+    fs::write(&neighbor, &wav).unwrap();
+    let open = |p: &mut AudioProvider, path: &Path| {
+        p.receive(
+            &host,
+            STUDIO,
+            from_json(&json!({"action":"open","path":path})).unwrap(),
+        );
+    };
+    let save = |p: &mut AudioProvider, path: &Path| {
+        p.receive(
+            &host,
+            STUDIO,
+            from_json(&json!({"action":"save","path":path})).unwrap(),
+        );
+    };
+    moonframe_providers::given::give("window-1#shown", &source);
+    open(&mut provider, &source);
+    assert_eq!(provider.error.as_deref(), Some(OPEN_FAILED));
+    moonframe_providers::given::give(STUDIO, &source);
+    open(&mut provider, &neighbor);
+    assert_eq!(provider.error.as_deref(), Some(OPEN_FAILED));
+    assert_eq!(provider.buffer.frames(), 0);
+    open(&mut provider, &source);
+    assert_eq!(provider.error, None);
+    assert_eq!(provider.buffer.frames(), 4800);
+
+    // Open confers no write access, even to the original.
+    save(&mut provider, &source);
+    assert_eq!(provider.error.as_deref(), Some(files::SAVE_FAILED));
+    moonframe_providers::grant_save("window-1#shown", &target);
+    save(&mut provider, &target);
+    assert!(!target.exists());
+    moonframe_providers::grant_save(STUDIO, &target);
+    save(&mut provider, &neighbor);
+    assert_eq!(provider.error.as_deref(), Some(files::SAVE_FAILED));
+    save(&mut provider, &target);
+    assert_eq!(provider.error, None);
+    assert_eq!(fs::read(&target).unwrap(), wav);
+    save(&mut provider, &target);
+    assert_eq!(provider.error.as_deref(), Some(files::SAVE_FAILED));
+    for name in ["no-extension", "wrong.txt", "trailing.wav "] {
+        let path = root.join(name);
+        moonframe_providers::grant_save(STUDIO, &path);
+        save(&mut provider, &path);
+        assert_eq!(provider.error.as_deref(), Some(files::SAVE_FAILED));
+        assert!(!path.exists());
+        assert!(!path.with_extension("wav").exists());
+    }
+    #[cfg(unix)]
+    {
+        let link = root.join("link.wav");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        moonframe_providers::grant_save(STUDIO, &link);
+        save(&mut provider, &link);
+        assert_eq!(provider.error.as_deref(), Some(files::SAVE_FAILED));
+        open(&mut provider, &link);
+        assert_eq!(provider.error.as_deref(), Some(OPEN_FAILED));
+        assert!(link.is_symlink());
+    }
+}
+
+#[test]
+fn hidden_and_lost_sessions_stop_and_tick_only_in_an_active_window() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let capture = events.clone();
+    let (mut provider, host) = studio(Arc::new(move |event| lock(&capture).push(event)));
+    assert!(!provider.needs_tick());
+    assert!(provider.cached_inputs.is_empty());
+    for from in [
+        "window-1#shown",
+        "window-1#shown/audio-studio#shown",
+        "audio-studio",
+        "audio-studio#tab",
+        "audio-studio#shown/waveform-editor#wave",
+    ] {
+        for action in ["subscribe", "record"] {
+            provider.receive(&host, from, action.into());
+            assert!(!provider.needs_tick());
+            assert_eq!(provider.session_owner.as_deref(), Some(STUDIO));
+            assert!(
+                matches!(lock(&events).last(),Some(Event::Sent {to,msg,..}) if to==from && to_json(msg)["ok"]==false)
+            );
+        }
+    }
+    provider.receive(&host, STUDIO, "record".into());
+    assert!(provider.needs_tick());
+    provider.last_visible = Instant::now() - Duration::from_millis(1500);
+    provider.tick(&host);
+    assert!(
+        matches!(lock(&events).last(),Some(Event::Sent {to,msg,..}) if to==STUDIO && to_json(msg)["confirm_visible"]==true)
+    );
+    provider.receive(&host, STUDIO, "visible".into());
+    provider.tick(&host);
+    assert!(provider.needs_tick());
+    provider.session_origin = Some(7).into();
+    provider.receive(&host, STUDIO, "subscribe".into());
+    provider.tick(&host);
+    assert!(
+        matches!(lock(&events).last(),Some(Event::Sent{origin:Some(7),to,msg,..}) if to==STUDIO && to_json(msg)["state"]=="recording")
+    );
+    let child = "audio-studio#shown/audio-studio-presence#screen";
+    provider.receive(&host, child, "stop".into());
+    assert!(provider.needs_tick(), "other window must not own transport");
+    provider.session_origin = Origin::default();
+    lock(&events).clear();
+    provider.receive(&host, child, "stop".into());
+    assert!(!provider.needs_tick());
+    assert_eq!(provider.session_owner, None);
+    assert!(
+        !lock(&events)
+            .iter()
+            .any(|e| matches!(e, Event::Sent { .. }))
+    );
+    assert_eq!(provider.buffer.frames(), 4800);
+    provider.receive(&host, STUDIO, "record".into());
+    assert!(
+        !provider.needs_tick(),
+        "late message cannot restart capture"
+    );
+    provider.receive(&host, STUDIO, "subscribe".into());
+    for action in ["play", "record"] {
+        provider.receive(&host, STUDIO, action.into());
+        assert!(provider.needs_tick());
+        provider.last_visible = Instant::now() - Duration::from_secs(4);
+        provider.tick(&host);
+        assert!(!provider.needs_tick());
+    }
 }

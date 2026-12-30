@@ -141,9 +141,11 @@ return component {
 
 	example = { id = "example", name = "default" },
 
-	init = function(previous: State?, props: Props): State
+	init = function(previous: State?, props: Props, restored: boolean): State
 		local state: State = previous or { control = props.control == true, target = target_of(props) }
-		state.control = state.control == true
+		-- Control ends with the app: after a restart the user takes it again,
+		-- so no click or key reaches a machine they forgot they were driving.
+		state.control = state.control == true and not restored
 		return state
 	end,
 

@@ -73,9 +73,10 @@ mod machine;
 mod main_window;
 mod measuring;
 mod menu;
-mod menu_bar;
+pub(crate) mod menu_bar;
 mod notifications;
 mod omarchy;
+mod pages;
 mod panes;
 mod pdfs;
 mod picking;
@@ -116,7 +117,7 @@ pub(crate) use {
     hub::{Hub, Launch, every as main_windows},
     listeners::display_number,
     main_window::MainWindow,
-    window_state::{window_state, window_state_under},
+    window_state::{main_state, window_state, window_state_under},
     zooming::zoom_every,
 };
 // keep-sorted end
@@ -161,6 +162,8 @@ pub(crate) struct MoonframeApp {
     /// Saves what mods keep across launches; `None` keeps nothing.
     /// The pages `ui.browser` elements show.
     pub(crate) browsers: Browsers,
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    pictures: crate::page_pictures::Pictures,
     /// The text `ui.input` fields edit.
     pub(crate) inputs: Inputs,
     /// The app's own views `ui.view` elements show.
@@ -305,7 +308,7 @@ impl MoonframeApp {
             radius: theme.radius / zoom,
         };
         workspace.set_dark(theme.is_dark());
-        workspace.set_window(window_state(chrome.titlebar, window, cx));
+        workspace.set_window(main_state(joined.id, chrome.titlebar, window, cx));
         // The app's name, as the menu bar shows it (`app.title`), and what the
         // providers shared before this window opened.
         let title = ("title".to_owned(), Data::from(crate::title()), None);
@@ -386,6 +389,8 @@ impl MoonframeApp {
         let mut app = Self {
             #[cfg(feature = "terminal")]
             terminals,
+            #[cfg(any(feature = "acp", feature = "chat"))]
+            pictures: Default::default(),
             browsers: Browsers::new(crate::browser::wake_on_report(cx))
                 .keeping_storage(
                     folders
@@ -464,7 +469,7 @@ impl MoonframeApp {
         app.load_zoom(cx);
         // `app.window` at the zoom just loaded, before the views draw.
         app.workspace
-            .set_window(window_state(app.chrome.titlebar, window, cx));
+            .set_window(main_state(app.id, app.chrome.titlebar, window, cx));
         cx.observe_self(Self::schedule_report).detach();
         app.load_inspect_shortcut(cx);
         app.apply_theme(cx);
@@ -727,7 +732,7 @@ impl MoonframeApp {
             Command::Inspect => self.inspect_for(from, cx),
             Command::InspectLayout => self.inspect_layout_for(from, cx),
             Command::CheckForUpdates => self.check_for_updates(true, cx),
-            Command::ForgetSignIns => crate::browser::forget_sign_ins(window, cx),
+            Command::ForgetSignIns => self.browsers.forget_sign_ins(window, cx),
             Command::NewWindow => cx.defer(open_main_window),
             Command::Activate => {
                 cx.activate(true);
@@ -754,7 +759,7 @@ impl MoonframeApp {
                 .set_modifiers(crate::render::held_modifiers(&Modifiers::none()));
         }
         self.workspace
-            .set_window(window_state(self.chrome.titlebar, window, cx));
+            .set_window(main_state(self.id, self.chrome.titlebar, window, cx));
         // What the views mounted for it may want providers, or have sent.
         self.flush("window", cx);
     }

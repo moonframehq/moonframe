@@ -93,6 +93,8 @@ pub struct Browser {
     /// Where to go: loaded when it differs from the last one the mod gave,
     /// so the user's own navigation stands until the mod asks again.
     pub url: Option<String>,
+    /// Last web address to use when creating a view. Changes never navigate a live view.
+    pub resume_url: Option<String>,
     /// The page's zoom factor; 1 is its own size.
     pub zoom: f32,
     /// Sent to the mod as the page goes somewhere or its title changes,
@@ -108,6 +110,9 @@ pub struct Browser {
     /// host, for this mod, across launches. Without it the storage lasts
     /// while the page is open.
     pub storage: Option<String>,
+    /// For a web page: the name its cookies and storage are kept under for
+    /// this mod, apart from the sign-ins the app's other pages share.
+    pub profile: Option<String>,
     /// Hosts its pages may open sign-in popups onto (`window.open` with a
     /// size), besides the page's own host: windows of their own sharing
     /// its data store. None for a folder app.

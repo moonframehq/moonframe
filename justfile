@@ -122,9 +122,19 @@ test-media:
 notes-lockbench:
     cargo test --locked --release -p moonframe-notes --all-features --lib two_apps_bench -- --ignored --nocapture
 
+# What a disk map costs while its folder is measured again: telling it, and
+# drawing it. DISKBENCH_ROOT for a folder of yours, which is only read.
+diskbench:
+    cargo test --locked --release -p moonframe-diskmap diskbench -- --ignored --nocapture
+
 # Measure native listings, previews and real Cabinet Luau selections (100 to 100k files).
 finderbench:
     cargo test --locked --release -p moonframe-fs finderbench -- --ignored --nocapture
+
+# Time a fast wheel over a `ui.machine` you control: the commands it runs in
+# the guest, and how long the guest goes on scrolling after it.
+wheelbench:
+    cargo test --locked --release -p moonframe --features machine --lib wheelbench -- --ignored --nocapture
 
 # Time decoding a frame of a `ui.machine` at the sizes it is drawn at. Set
 # MACHINEBENCH_PNG to a real `sheprd machine screenshot` for one of yours.
@@ -147,6 +157,13 @@ atlasbench:
 tabbench *args:
     cargo build --quiet --release -p moonframe-app --features profiler
     python3 -B scripts/tabbench.py {{args}}
+
+# Simple's frames while several chats answer next to each other, each frame
+# against 120 Hz. `--app DIR` times another checkout's Simple with this build.
+# The window must be on screen, as for tabbench; `-- --help` lists the options.
+layoutbench *args:
+    cargo build --quiet --release -p moonframe-app --features profiler
+    python3 -B scripts/layoutbench.py {{args}}
 
 # What apps cost while nobody touches them: frames, slow frames and CPU of
 # each idle (`app` for the starter, example names, or --all).
@@ -256,6 +273,11 @@ providers dir="app":
         fi
         cargo clippy --quiet --release --target wasm32-wasip2 --manifest-path "$manifest" --target-dir target/providers -- -D warnings
         cargo build --quiet --release --target wasm32-wasip2 --manifest-path "$manifest" --target-dir target/providers
+        # A plugin's provider that has tests of its own, natively.
+        if [[ $manifest == examples/plugins/* && -e $(dirname "$manifest")/src/tests.rs ]]; then
+            cargo clippy --quiet --all-targets --manifest-path "$manifest" --target-dir target/providers -- -D warnings
+            cargo test --quiet --manifest-path "$manifest" --target-dir target/providers
+        fi
     done
 
 # Build and lint the example apps' wasm providers.
@@ -279,8 +301,6 @@ providers-examples:
     cargo clippy --quiet --manifest-path examples/http-provider/Cargo.toml --target-dir target/providers -- -D warnings
     cargo clippy --quiet --all-targets --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers -- -D warnings
     cargo test --quiet --manifest-path examples/portable/app/providers/focus/Cargo.toml --target-dir target/providers
-    cargo clippy --quiet --all-targets --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers -- -D warnings
-    cargo test --quiet --manifest-path examples/plugins/weather/providers/weather/Cargo.toml --target-dir target/providers
     for provider in fleet issues; do cargo test --quiet --manifest-path "examples/kiln/providers/$provider/Cargo.toml" --target-dir target/providers || exit; done
     # The help desk's output against its published.json, natively.
     cargo test --quiet --manifest-path examples/helpdesk/providers/desk/Cargo.toml --target-dir target/providers
@@ -323,9 +343,11 @@ commonplace-plugin-check:
 test-t3:
     python3 -I scripts/test_t3_provider.py
 
-# The machines process provider, against a fake sheprd.
+# The plugins' process providers: machines against a fake sheprd, footprint
+# against a fake ps and the real one.
 test-machines:
     python3 -I scripts/test_machines_provider.py
+    python3 -I scripts/test_footprint_provider.py
 
 # Type-check the app's Luau against types/moonframe.d.luau in strict mode;
 # an app with its own typed providers, against those types too.
@@ -335,6 +357,26 @@ types dir="app":
     lsp=$(scripts/setup-luau-lsp.sh)
     python3 -I scripts/luau-types.py "$lsp" "{{dir}}"
     echo "ok: types in {{dir}}"
+
+# Type-check plugins of examples/plugins and run the tests in their tests/
+# folders, those of NAMES or all that have some. MOONFRAME is a built binary
+# to run them with, in place of building one.
+[positional-arguments]
+test-plugins *names:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ $# -eq 0 ]; then
+        for tests in examples/plugins/*/tests; do
+            set -- "$@" "$(basename "$(dirname "$tests")")"
+        done
+    fi
+    dirs=()
+    for name; do
+        just types "examples/plugins/$name"
+        dirs+=("examples/plugins/$name")
+    done
+    [ -n "${MOONFRAME:-}" ] || cargo build --quiet --locked -p moonframe-app
+    RUST_LOG=${RUST_LOG:-error} "${MOONFRAME:-target/debug/moonframe}" --no-user mod test --shipped "${dirs[@]}"
 
 # Capture a running window to a PNG (macOS); pass the PID of the one you started.
 screenshot out="target/screenshot.png" pid="":

@@ -33,6 +33,14 @@ impl<'w> Draw<'w> for Stack {
     fn draw(&'w self, painter: &mut Painter<'w, '_>, place: &Place<'w>, cx: Cx) -> AnyElement {
         let in_drag = painter.in_drag;
         painter.in_drag |= self.drag;
+        let fly = self.fly.as_deref().and_then(|fly| {
+            let key = super::fly::key(fly, painter, place)?;
+            Some((fly, key))
+        });
+        let flier = painter.flier.clone();
+        if let Some((_, key)) = &fly {
+            painter.flier = Some(key.clone());
+        }
         let in_fit = painter.in_fit;
         painter.in_fit |= self.fit.is_some();
         let inside = self.outside.as_ref().map(|_| {
@@ -198,7 +206,14 @@ impl<'w> Draw<'w> for Stack {
             Some(pointer) => super::carry::attach(element, pointer, painter, place, cx),
             None => element.into_any_element(),
         };
-        super::anchor::wrap(element, anchoring, &handle, painter, place)
+        let element = super::anchor::wrap(element, anchoring, &handle, painter, place);
+        // Inside what flies, so that its box is where it is on its way.
+        let element = match &painter.solid {
+            Some(notes) => notes.noting_stack(element, self, &look, place, cx),
+            None => element,
+        };
+        painter.flier = flier;
+        super::fly::wrap(element, fly, &look.base, painter, place, cx)
     }
 }
 
@@ -212,7 +227,9 @@ fn draggable(element: Stateful<Div>, cx: Cx) -> Stateful<Div> {
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, window, _| {
                 this.drag = event.click_count < 2;
-                if event.click_count == 2 {
+                // One on the desktop has no size to zoom to.
+                let zooms = !super::solid::is_noted(window.window_handle().window_id());
+                if event.click_count == 2 && zooms {
                     if cfg!(target_os = "macos") {
                         // Zoom or minimize, as the user's settings say.
                         window.titlebar_double_click();

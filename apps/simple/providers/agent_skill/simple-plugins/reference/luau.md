@@ -106,9 +106,23 @@ picker.
   `view` with `title` and `status`. What is said in them needs `chats.read`, below.
 - `app.<provider>`: what your provider published; nil until it has.
 - `subscribe = { "simple/chats" }` in the mod: `update` hears
-  `{ topic = "simple/chats", value = { current, titles } }`, the chat on screen.
+  `{ topic = "simple/chats", value = { current, window, titles } }`, the chat on screen.
+  Only the shell publishes it. Only a mod with `region = "stage"` may publish
+  `{ windows = { "window-3" } }` on `simple/stage`. The host adds `by`, the mod’s
+  name. An empty list clears that mod’s windows.
 
 Test each field for nil: a build may lack what fills it.
+
+## Showing itself once turned on
+
+With `subscribe = { "app/turned-on" }`, `update` hears
+`{ topic = "app/turned-on" }` as the user installs the plugin or turns it on.
+Answer with `{ to = "app:show", msg = { text = "Pick a city to start." } }`: the
+app opens the place the mod's `region` names and shows that line there, with a
+way back. `text` is one line of up to 160 characters: what to do first, not that
+it is on, which the app says. It also works in the `update` a click on what the
+mod drew set off, with `mod = "<name>"` for another mod of the plugin; anywhere
+else it is refused.
 
 ## Permissions
 
@@ -133,6 +147,11 @@ permissions = ["chats.read", "chats.suggest"]
 - `chats.keep`: keep a chat from being deleted for its age:
   `{ to = "app:keep-chat", msg = { chat = "<id>", on = true } }`. Say it again
   from `init`.
+- `pages.control`: work a web page the mod shows, a `ui.browser` with a `profile`:
+  `{ to = "app:page", msg = { browser = "<id>", act = "read", reply = { call = msg.call } } }`
+  (macOS). Use the plain id in the module that drew it. After Pause, read again
+  and check whether the last action happened before retrying. Pass the returned
+  text directly (up to 32 KiB) or an unchanged picture from this session.
 
 Ask only for what the plugin uses, and have it work without: the user may take
 one back. With any of them, set `guarded = true` on the mod, so that no other

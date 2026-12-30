@@ -24,10 +24,13 @@ moonframe-env.workspace         = true
 moonframe-packages.workspace    = true
 moonframe-providers.workspace   = true
 moonframe-reach.workspace       = true
+moonframe-share.workspace       = true
 rusqlite.workspace              = true
+secrecy.workspace               = true
 serde.workspace                 = true
 serde_json.workspace            = true
 sheprd-client.workspace         = true
+tempfile.workspace              = true
 tracing.workspace               = true
 unicode-normalization.workspace = true
 zip.workspace                   = true
@@ -38,7 +41,10 @@ anyhow.workspace    = true
 iana-time-zone      = "0.1"
 libc.workspace      = true
 moonframe-scheduler = { path = "../moonframe-scheduler" }
+nix                 = { features = ["user"], workspace = true }
 rustix              = { features = ["process"], workspace = true }
+sha2.workspace      = true
+ureq.workspace      = true
 
 # When a program began, to tell it from a later one of the same number, and
 # whether one listens. Where an open file really is.
@@ -46,7 +52,7 @@ rustix              = { features = ["process"], workspace = true }
 windows-sys = { features = ["Win32_System_Pipes", "Win32_System_Threading"], workspace = true }
 
 [dev-dependencies]
-tempfile.workspace = true
+chrono-tz.workspace = true
 
 # Runs itself as the chat program, with that program's arguments.
 [[test]]

@@ -1,7 +1,7 @@
 //! The `folders` provider: folders to look through, each for the one mod
 //! instance that asked and in the window it asked from. `fs` is Cabinet's:
 //! one folder for a whole window, published to every mod, with moving and
-//! trashing. An app whose windows are written by agents wants neither: what
+//! trashing. Here an agent may have written the window itself. What
 //! is on the user's disk goes only to the mod that shows it to them.
 //!
 //! - `{ look = "<path>" }` opens a folder, or the folder of a file. The mod
@@ -9,8 +9,10 @@
 //!   it changes, or `{ missing = "<path>" }`.
 //! - While one is open it takes what `fs` does to look around (`LOOKS`):
 //!   `open_dir`, `watch`, `preview`, `thumbs`, `show_hidden`, and `open`,
-//!   which opens a file in its default app. Everything that would change a
-//!   file is left out, whoever asks.
+//!   which opens a document in its default app. Never pass a write on to `fs`.
+//! - On Linux and macOS, `prepare` reviews a single new folder or rename in
+//!   the current listing, or the last rename in reverse. Only `confirm` with
+//!   that review's one-use ticket can change anything (see `changes`).
 //! - `{ reveal = "<path>" }` shows it in the system's file browser, and never
 //!   opens it. `open` does the same for all but the kinds of file known to be
 //!   read (`READ`), wherever a link or an alias leads. Who wrote the window
@@ -24,6 +26,10 @@
 //! `[settings] readers` names the mods that may ask. Such a mod should be
 //! `guarded` and offer agents nothing, so whoever places it learns nothing.
 //! `app.folders = { available = true }`, and no more.
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "folders/changes.rs"]
+mod changes;
 
 use {
     crate::{Data, Handle, Native, natives::file_session},
@@ -75,7 +81,16 @@ struct Session {
     fs: Box<dyn Native>,
     host: Handle,
     /// The folders last told of, by path, as in `app.fs.directories`.
-    listed: Arc<Mutex<Data>>,
+    listed: Arc<Mutex<Listing>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    changes: Option<changes::Changes>,
+}
+
+#[derive(Clone, Default)]
+struct Listing {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    path: String,
+    directories: Data,
 }
 
 #[derive(Default)]
@@ -125,14 +140,21 @@ impl Native for Folders {
                 return;
             };
             if let Some(path) = message.get("find").and_then(Data::as_str) {
-                let index = {
-                    let listed = session.listed.lock();
-                    row_of(&listed.unwrap_or_else(PoisonError::into_inner), path)
-                };
+                let dirs = session
+                    .listed
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .directories
+                    .clone();
+                let index = row_of(&dirs, path);
                 let index = index.map_or(Data::from(false), Data::from);
                 let by = message.get("by").cloned().unwrap_or(Data::Nil);
                 let told = [("found", path.into()), ("index", index), ("by", by)];
                 host.send(from, Data::map(told));
+                return;
+            }
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if session.change(host, &message) {
                 return;
             }
             let (looks, revealed) = looks_only(message);
@@ -154,6 +176,13 @@ impl Folders {
             return;
         };
         let origin = host.origin();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        // Adding another reader must never give it write access. Only
+        // mounted instances of the guarded browser have review controls.
+        let changes = from
+            .strip_prefix("folder-browser#")
+            .filter(|id| !id.is_empty())
+            .and_then(|_| changes::Changes::new(&root));
         let root = Data::from(root.to_string_lossy().into_owned());
         let file = file.map_or(Data::Nil, |file| file.to_string_lossy().into_owned().into());
         let settings = Data::map([
@@ -161,17 +190,29 @@ impl Folders {
             ("writers", Data::List(vec![from.into()])),
         ]);
         let (to, sender) = (from.to_owned(), host.clone());
-        let listed = Arc::new(Mutex::new(Data::Nil));
+        let listed = Arc::new(Mutex::new(Listing::default()));
         let last = Arc::clone(&listed);
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let editable = changes.is_some();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let editable = false;
         let local = Handle::new(
             host.name(),
             host.dir(),
             settings,
             Arc::new(move |event| {
                 if let Event::Published { data, .. } = event {
-                    *last.lock().unwrap_or_else(PoisonError::into_inner) =
-                        data.get("directories").cloned().unwrap_or(Data::Nil);
+                    *last.lock().unwrap_or_else(PoisonError::into_inner) = Listing {
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        path: data
+                            .get("path")
+                            .and_then(Data::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        directories: data.get("directories").cloned().unwrap_or(Data::Nil),
+                    };
                     let told = [
+                        ("editable", editable.into()),
                         ("folder", data),
                         ("root", root.clone()),
                         ("file", file.clone()),
@@ -192,6 +233,8 @@ impl Folders {
             fs,
             host: local,
             listed,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            changes,
         });
         for closed in self.open.drain(MOST.min(self.open.len())..) {
             let told = Data::map([("folder", false.into())]);
@@ -315,7 +358,7 @@ fn folder_of(path: &Path) -> Option<&Path> {
 }
 
 /// Shows `path` in the system's file browser, without opening it.
-fn reveal(path: &Path) {
+pub(super) fn reveal(path: &Path) {
     let Some(folder) = folder_of(path) else {
         return;
     };
@@ -396,6 +439,11 @@ mod tests {
 
     fn ask(key: &str, value: &Path) -> Data {
         Data::map([(key, value.to_str().unwrap().into())])
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    mod edits {
+        include!("folders/tests.rs");
     }
 
     #[test]

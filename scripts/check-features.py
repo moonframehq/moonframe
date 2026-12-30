@@ -56,7 +56,8 @@ def main():
                                 "--no-deps", capture=True))
     manifests = {package["name"]: package["features"] for package in metadata["packages"]}
     library, starter = manifests["moonframe"], manifests["moonframe-app"]
-    features = set(library) - {"default"}
+    # `launcher` makes the whole app one, which the starter is not.
+    features = set(library) - {"default", "launcher"}
     # `gpui` and `rune` choose the renderer; `moonframe` is `gpui`'s dependency.
     starter_only = {"gpui", "moonframe", "pattern-capture", "patterns", "rune"}
     assert features == set(starter) - {"default"} - starter_only, "starter must forward every capability"
@@ -72,8 +73,8 @@ def main():
         assert sorted(starter[name]) == sorted(expected), name
     # Off in the library, on in the starter: Ghostty needs Zig, and few apps
     # need a street map, LaTeX, live video or what long runs ask of the machine.
-    opt_in = {"accounts", "agent-map", "agent-skill", "audio", "awake", "boards", "calendars", "chat-ui", "connections", "crash", "diagram", "diskmap", "displays", "dock", "documents", "env", "exec", "feeds", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "location", "machine", "map", "math", "mcp-servers", "media", "memories", "messaging", "msgvault", "notes", "past", "pi", "planner", "procs", "projects", "restart", "runs",
-              "secrets", "share", "shared", "socket", "speech", "status-item", "storage", "tcp", "terminals", "torrent", "tracks", "transcripts", "video", "web-view", "words"}
+    opt_in = {"accounts", "agent-map", "agent-skill", "audio", "awake", "boards", "calendars", "chat-ui", "connections", "crash", "diagram", "diskmap", "displays", "dock", "documents", "env", "exec", "feeds", "files", "fs", "ghostty", "guard", "hotkey", "html", "http", "location", "machine", "map", "math", "mcp-servers", "media", "memories", "messaging", "metrics", "msgvault", "notes", "parakeet", "past", "pi", "planner", "procs", "projects", "restart", "runs",
+              "secrets", "share", "shared", "socket", "speech", "status-item", "storage", "tcp", "terminals", "tinyasr", "torrent", "tracks", "transcripts", "video", "voice", "web-view", "words"}
     expected_defaults = set(library["default"]) | opt_in | {"gpui"}
     assert set(starter["default"]) == expected_defaults, set(starter["default"]) ^ expected_defaults
     check_moondata()
@@ -102,6 +103,7 @@ def main():
         "mcp-servers": "moonframe-mcp-servers",
         "media": "moonframe-media",
         "memories": "moonframe-memories",
+        "metrics": "moonframe-metrics",
         "msgvault": "moonframe-msgvault",
         "notes": "moonframe-notes",
         "past": "moonframe-past",

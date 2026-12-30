@@ -269,6 +269,66 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The scheduler as a program of its own, which the app installs on the user's
+  # other computers (crates/moonframe-chat/src/scheduler/elsewhere). Linux's are
+  # static, to run on any distribution.
+  scheduler:
+    if: inputs.platforms == '' || contains(fromJSON(inputs.platforms), 'linux')
+    name: Scheduler (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Give the build its release's version
+        if: inputs.number != ''
+        env:
+          NUMBER: ${{ inputs.number }}
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -B scripts/release/stamp-version.py "$NUMBER"
+      - name: Install the musl C compiler
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends musl-tools
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - name: Require Rosetta for the x86_64 check
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Build the scheduler
+        run: cargo build --locked --release -p moonframe-scheduler --target "$TARGET"
+      - name: Package the scheduler
+        run: scripts/release/package-scheduler.sh "$TARGET" "target/$TARGET/release/moonframe-schedulerd" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-scheduler-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
   # The same app drawn with Rune, on every platform, beside the GPUI packages
   # above. `rune-package-*` stays out of the release's `package-*` download, so
   # what ships signed is unchanged until a release chooses to carry these.

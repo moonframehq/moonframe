@@ -2,6 +2,8 @@
 //! shell hands the chat provider what the window keeps, gives it back as an
 //! earlier version returns, and starts new chats on a saved one.
 
+mod received;
+
 use {
     super::*,
     crate::{AppLayer, Request, Roots, SHELL},
@@ -9,7 +11,7 @@ use {
 
 const BOOKMARK: &str = "shell/ui-bookmark#versions-1";
 const HOME: &str = "shell/simple-home#home";
-const SAVED: &str = "shell/saved-uis#saved";
+const SAVED: &str = "shell/chat-history#list/saved-uis#saved";
 
 const TICKS: &str = r#"return mod {
   tab = { title = "List", icon = "list", props = { chat = "left" } },
@@ -23,7 +25,10 @@ fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
 }
 
 fn roots(user: &Path) -> Roots {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    roots_at(user, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+fn roots_at(user: &Path, root: &Path) -> Roots {
     let app = AppLayer {
         path: root.join("apps/simple"),
         keep: Vec::new(),
@@ -453,6 +458,21 @@ fn deleting_a_custom_home_does_not_make_the_next_ui_with_its_number_home() {
 }
 
 #[test]
+fn escape_leaves_a_saved_ui_with_the_name_it_had() {
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "show-saved".into());
+    ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+    ws.send(SAVED, SAVED, map([("act", "rename".into())]));
+    let typed = |msg: &'static str| map([("msg", msg.into()), ("value", "Other".into())]);
+    for msg in ["name", "close", "rename"] {
+        ws.send(SAVED, SAVED, typed(msg));
+    }
+    let sent = settle(&mut ws);
+    assert!(sent.iter().all(|msg| msg.get("rename_ui").is_none()));
+}
+
+#[test]
 fn home_reads_recent_chats_only_while_visible_and_opens_the_one_picked() {
     let user = folder();
     let mut ws = launch(user.path(), &Memory::default());
@@ -714,6 +734,67 @@ fn pictures_cost() {
     }
 }
 
+/// What thirty saved UIs with pictures cost: opening them, a key of their
+/// search, and a chat's update while they show:
+/// `cargo test --release -p moonframe-core saved_uis_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a timing, run by hand"]
+fn saved_uis_cost() {
+    use std::time::{Duration, Instant};
+    let user = folder();
+    write(user.path(), "mods/window-1/main.luau", MONTH);
+    let mut ws = launch(user.path(), &Memory::default());
+    show(&mut ws);
+    settle(&mut ws);
+    let sketch = ws.window_sketch("window-1", Some("shown")).unwrap();
+    let list = (0..30).map(|id| {
+        map([
+            ("id", format!("saved-{id}").into()),
+            ("name", format!("Month {id}").into()),
+            ("from", "Make it a calendar".into()),
+            ("sketch", sketch.clone()),
+        ])
+    });
+    let answer = map([
+        ("action", "list_ui".into()),
+        ("ok", true.into()),
+        ("list", Data::List(list.collect())),
+    ]);
+    let (mut opens, mut keys, mut updates) = (Vec::new(), Vec::new(), Vec::new());
+    for run in 0..60 {
+        let started = Instant::now();
+        ws.send(SHELL, SHELL, "show-saved".into());
+        ws.send(SAVED, SAVED, answer.clone());
+        opens.push(started.elapsed());
+        let typed = if run % 2 == 0 {
+            "m"
+        } else {
+            "month 1"
+        };
+        let query = map([("msg", "query".into()), ("value", typed.into())]);
+        let started = Instant::now();
+        ws.send(SAVED, SAVED, query);
+        keys.push(started.elapsed());
+        let status = if run % 2 == 0 {
+            "working"
+        } else {
+            "idle"
+        };
+        let started = Instant::now();
+        publish(&mut ws, "v2", status);
+        updates.push(started.elapsed());
+        assert!(text(&ws, SAVED).contains("Month 1"));
+        ws.send(SHELL, SHELL, "history".into());
+        settle(&mut ws);
+    }
+    for (what, mut times) in [("open", opens), ("a key", keys), ("an update", updates)] {
+        times.sort();
+        let at = |part: usize| -> Duration { times[times.len() * part / 100] };
+        // The best says the most on a busy computer.
+        println!("{what}: best {:?} p50 {:?} p95 {:?}", at(0), at(50), at(95));
+    }
+}
+
 /// An agent wrote it, as it does a chat's window: it gets the list of chats,
 /// and nothing said in them.
 #[test]
@@ -758,4 +839,126 @@ fn a_saved_ui_reads_nothing_said_in_the_chats() {
     ws.send(SHELL, SHELL, map([("open_ui", "saved-1".into())]));
     let view = format!("{:?}", ws.slot("saved-1#shown").unwrap().view());
     assert!(view.contains("Runs rows false saved false"), "{view}");
+}
+
+#[test]
+fn share_from_a_saved_card_never_asks_for_a_live_window_or_chat() {
+    const SHARE: &str = "shell/chat-history#list/saved-uis#saved/share-ui#saved-1";
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "show-saved".into());
+    settle(&mut ws);
+    let card = map([
+        ("id", "saved-1".into()),
+        ("name", "My/day".into()),
+        ("updated", "123".into()),
+        ("missing_board", true.into()),
+    ]);
+    ws.send(
+        SAVED,
+        SAVED,
+        map([
+            ("action", "list_ui".into()),
+            ("list", Data::List(vec![card])),
+        ]),
+    );
+    ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+    ws.send(SAVED, SAVED, map([("act", "share".into())]));
+    assert!(text(&ws, SHARE).contains("Your chat stays private"));
+    assert!(text(&ws, SHARE).contains("leave out shared diagram contents"));
+    let picked = map([("picked", true.into()), ("path", "/out/day.simple".into())]);
+    ws.send(SHARE, SHARE, picked.clone());
+    assert!(settle(&mut ws).is_empty());
+    ws.send(SHARE, SHARE, "save".into());
+    let requests = ws.take_requests();
+    let [(_, Request::Pick(pick))] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(pick.name.as_deref(), Some("My day.simple"));
+    ws.send(SHARE, SHARE, map([("picked", true.into())]));
+    assert!(settle(&mut ws).is_empty());
+    ws.send(SHARE, SHARE, "save".into());
+    ws.take_requests();
+    ws.send(SHARE, SHARE, picked);
+    assert!(ws.take_requests().is_empty());
+    let messages = settle(&mut ws);
+    let send = find(&messages, "send_ui");
+    assert_eq!(send.get("send_ui"), Some(&"saved-1".into()));
+    assert_eq!(send.get("updated"), Some(&"123".into()));
+    assert_eq!(send.get("to"), Some(&"/out/day.simple".into()));
+    assert!(send.get("state").is_none() && send.get("send_copy").is_none());
+    ws.send(
+        SHARE,
+        SHARE,
+        map([
+            ("action", "send_ui".into()),
+            ("reply", "save".into()),
+            ("ok", false.into()),
+            ("error", "No space".into()),
+        ]),
+    );
+    assert!(text(&ws, SHARE).contains("No space"));
+    ws.send(SHARE, SHARE, "share".into());
+    let messages = settle(&mut ws);
+    assert!(find(&messages, "send_ui").get("to").is_none());
+    let reply = map([
+        ("action", "send_ui".into()),
+        ("reply", "share".into()),
+        ("ok", true.into()),
+        ("path", "/cache/day.simple".into()),
+    ]);
+    ws.send(SHARE, SHARE, reply.clone());
+    assert!(matches!(&ws.take_requests()[..], [(_, Request::Share(_))]));
+    ws.send(SHARE, SHARE, reply);
+    assert!(ws.take_requests().is_empty());
+    ws.send(SHARE, SHARE, "dismiss".into());
+    assert!(ws.slot(SHARE).is_none());
+}
+
+#[test]
+fn a_received_ui_has_no_chat_pane_and_stays_confined() {
+    let user = folder();
+    let copy = tempfile::tempdir().unwrap();
+    write(
+        copy.path(),
+        "window/main.luau",
+        r#"return mod {
+        init = function(previous) return previous or { count = 0 } end,
+        view = function(state, app, props)
+            return ui.text(`alone {tostring(props and props.alone)} chat {tostring(app.chat)} count {state.count}`)
+        end,
+    }"#,
+    );
+    write(
+        copy.path(),
+        "state.json",
+        r##"{ "#shown": { "count": 7 } }"##,
+    );
+    let entries = crate::entries::Entries::default();
+    entries
+        .add_received("snapshot", copy.path().join("window"))
+        .unwrap();
+    let mut ws = Workspace::open(entries.apply(roots(user.path())), false);
+    let item = map([
+        ("id", "snapshot".into()),
+        ("title", "Calendar".into()),
+        ("window", true.into()),
+        ("messages", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", map([("copies", Data::List(vec![item]))]));
+    // "Show Only the Chat" can already be set or invoked while the copy is open.
+    ws.send(SHELL, SHELL, "alone".into());
+    ws.send(SHELL, SHELL, map([("copy", "snapshot".into())]));
+    let check = |ws: &Workspace| {
+        let visible = ws.drawn_text(&crate::TextOf::Mod(SHELL.into())).unwrap();
+        assert!(visible.contains("alone true chat nil count 7"), "{visible}");
+        assert!(!visible.contains("A copy someone sent"));
+        assert!(!text(ws, SHELL).contains("Show the window again"));
+    };
+    check(&ws);
+    for command in ["alone", "alone", "show-window", "hide-window"] {
+        ws.send(SHELL, SHELL, command.into());
+        check(&ws);
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

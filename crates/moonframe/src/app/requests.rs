@@ -133,12 +133,19 @@ impl MoonframeApp {
             Request::Corner(request) => self.corner_request(from, request, cx),
             Request::StatusItem(request) => self.status_item_request(from, request, cx),
             Request::Hotkey(request) => self.hotkey_request(from, request, cx),
+            Request::Page(request) => self.page_request(from, request, cx),
             Request::Pdf(request) => self.pdf_request(from, request, cx),
             Request::Privacy(request) => self.privacy_request(from, request, cx),
             // The workspace answers it before it gets here.
-            Request::Chats(_) | Request::Suggest(_) => {},
+            Request::Chats(_) | Request::Show(_) | Request::Suggest(_) => {},
             #[cfg(any(feature = "acp", feature = "chat"))]
-            Request::Answer(answer) => crate::agent_access::tools::answered(from, answer),
+            Request::Answer(answer) => {
+                let picture = answer.picture.as_deref().and_then(|path| {
+                    let access = self.workspace.page_access(from).ok()?;
+                    self.pictures.find(&access, path)
+                });
+                crate::agent_access::tools::answered(from, answer, picture);
+            },
             #[cfg(any(feature = "acp", feature = "chat"))]
             Request::Brief(text) => self.brief_request(from, text),
             #[cfg(not(any(feature = "acp", feature = "chat")))]
@@ -159,6 +166,7 @@ impl MoonframeApp {
                     tracing::warn!("{from}: `app:web-window` asked too often; not opened");
                 }
             },
+            Request::Update(asked) => self.update_request(from, asked, cx),
             Request::Variants(asked) => self.variants_request(from, asked, window, cx),
             Request::Open(url) => {
                 if self.may_open() {

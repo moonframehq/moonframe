@@ -1,8 +1,15 @@
 //! The Plugins window, driven by clicks: what it lists, and that turning a
 //! plugin off or removing it lays the app over again.
 
+// keep-sorted start
+mod frames;
+mod made;
+mod repositories;
 mod rivals;
 mod unasked;
+mod updates;
+mod welcome;
+// keep-sorted end
 
 use {
     super::folder,
@@ -153,6 +160,10 @@ fn plugins_are_listed_turned_off_and_removed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("plugin-picture-local/threads").is_some());
     let clock = "plugin-picture-github.com/someone/clock";
     assert!(cx.debug_bounds(clock).is_none());
+
+    until(cx, "how much disk space it takes", |cx| {
+        cx.debug_bounds("plugin-space-0").is_some()
+    });
 
     click(cx, "plugin-on-0");
     until(cx, "threads to stop", |cx| !runs(&app, cx, "threads"));
@@ -319,7 +330,7 @@ async fn what_was_read_for_a_change_outlives_a_window_but_not_a_permission(
     let older = cx.update(|cx| read_ahead(folders.clone(), cx)).unwrap();
     let older = older.await;
     fs::write(&list, off).unwrap();
-    packages_changed(folders, &mut cx.to_async()).await;
+    packages_changed(folders, false, &mut cx.to_async()).await;
     assert_eq!(runs(cx), (false, false));
     assert!(!cx.update(|cx| lay_over_read(older, cx)));
     assert_eq!(runs(cx), (false, false));

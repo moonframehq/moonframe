@@ -10,8 +10,8 @@
 //!
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
-//! it; those in `keepers` may send only `keep_chats`, `hide_examples`,
-//! `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
+//! it; those in `keepers` may send only `interface`, `keep_chats`, `hide_examples`,
+//! `mend_windows`, `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
 //! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
@@ -71,14 +71,17 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
+//! - `{ live_link = chat }` starts a read-only link. The shell and its panel also accept
+//!   `{ copy_live_link = chat, generation }` or `{ stop_sharing = chat, generation }`.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
 //! - `history`, `search`, `open_past`, `viewing`, `read`, `move`, the folders'
 //!   and `keep_chats`: every chat there was, for an app that keeps them (see
 //!   `history`).
-//! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
-//!   window, are shared whole; the others share their last few entries. With
+//! - `{ focus = chat, wake?, beside? }`: a chat a view shows, `beside` the one
+//!   shown last. The last four, and any more open in a window (see `history`),
+//!   are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
 //! - What `setup` lists: installing an agent here, and signing in to one.
@@ -135,8 +138,10 @@ pub mod copy;
 mod earlier;
 mod examples;
 mod export;
+pub mod helpers;
 mod history;
 mod hold;
+mod interface;
 mod keep;
 mod kept;
 mod launch;
@@ -156,6 +161,7 @@ mod room;
 #[cfg(unix)]
 mod scheduler;
 mod setup;
+mod share;
 mod shown;
 mod start;
 mod store;
@@ -163,9 +169,11 @@ mod subagents;
 mod versions;
 mod wake;
 mod warm;
+mod words;
 // keep-sorted end
 
 pub use copies::{Fill, set_copy_fill};
+use program::end_chat;
 
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
@@ -203,10 +211,14 @@ pub(crate) struct Chat {
     pub(crate) agent: String,
     /// A path on `host`, when that is set: never to be read here.
     pub(crate) cwd: String,
+    /// `cwd` as it was before its agent first ran, with no link left in it.
+    pub(crate) folder: Option<PathBuf>,
     /// The computer its agent runs on, when that is another (see `remote`).
     pub(crate) host: Option<remote::Host>,
     pub(crate) created: u64,
     pub(crate) pid: Option<u32>,
+    /// Only captured at a new local launch. Never persisted.
+    pub(crate) signing_birth: Option<u64>,
     pub(crate) endpoint: Option<EndpointId>,
     pub(crate) session: Option<String>,
     pub(crate) phase: Phase,
@@ -215,6 +227,7 @@ pub(crate) struct Chat {
     /// Nothing was sent yet: its first prompt also brings the words the app
     /// has for every new chat (`mcp::offer_words`).
     pub(crate) fresh: bool,
+    pub(crate) validation: Option<versions::repair::Run>,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
     /// The names of the MCP servers its program was started with: an agent may
@@ -246,14 +259,17 @@ impl Chat {
             owner,
             agent,
             cwd,
+            folder: None,
             host: None,
             created: now_ms(),
             pid: None,
+            signing_birth: None,
             endpoint: None,
             session: None,
             phase: Phase::Starting,
             context: None,
             fresh: false,
+            validation: None,
             settings: None,
             given: Vec::new(),
             transcript: None,
@@ -282,6 +298,8 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct State {
+    teams: helpers::Teams,
+    sharing: share::Sharing,
     #[cfg(unix)]
     scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
@@ -327,6 +345,8 @@ pub(crate) struct State {
     pub(crate) autos: auto::Autos,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
+    /// The styles the user picked for the parts of the window.
+    pub(crate) interface: interface::Interface,
     /// Those a plugin keeps however old.
     pub(crate) kept: kept::Kept,
     /// A new chat from any other app.
@@ -341,6 +361,7 @@ impl State {
 
     /// Chat `id` changed, so what is shared did, unless no mod sees it yet.
     pub(crate) fn touch(&mut self, id: &str) {
+        self.sharing.changed(id);
         self.dirty |= !self.is_warm(id);
     }
 
@@ -354,6 +375,7 @@ impl State {
         why: &str,
         include_held: bool,
     ) {
+        self.stop_sharing(chat);
         let held_ids: Vec<CommandId> = if include_held {
             Vec::new()
         } else {
@@ -422,11 +444,13 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    copy_link: Option<share::CopyLink>,
+    bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
     state: Shared,
     starters: Mods,
-    /// Mods that may only change what [`KEEPS`] names (`keepers`).
+    /// Mods that may only change what [`keep::SETTINGS`] names (`keepers`).
     keepers: Mods,
     /// Components that may only read the history (`components`).
     components: Components,
@@ -466,6 +490,8 @@ pub struct Chats {
 impl Native for Chats {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
         caller::offer(&self.state);
+        caller::offer_running(&self.state);
+        self.bridge.bind(host, &self.state);
         let settings = to_json(host.settings());
         self.starters = Mods::from_settings(host.settings(), "starters");
         self.keepers = Mods::from_settings(host.settings(), "keepers");
@@ -576,12 +602,14 @@ impl Native for Chats {
                 cwds.extend(state.chats.iter().map(|chat| chat.cwd.clone()));
                 cwds
             });
-            state.versions =
-                versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
+            state.versions = versions::mends::restored(&saved["mends"], kept, cwds.as_deref());
+            state.versions.repair = state.builds && on("repair_windows");
         }
         #[cfg(unix)]
         if scheduler_enabled && let Some(store) = &self.store {
-            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store);
+            let computers = on("scheduler_elsewhere")
+                .then(|| moonframe_reach::Computers::new(&settings, !self.isolated));
+            self.scheduler = scheduler::Bridge::start(host, self.state.clone(), store, computers);
         }
         self.look_for_agents(host);
         lock(&self.state).dirty = true;
@@ -611,6 +639,12 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        if let Some(control) = message.get("helper") {
+            if self.starters.allows(from) && owner(from) == "shell" {
+                self.control_helper(host, control);
+            }
+            return;
+        }
         #[cfg(unix)]
         if message.get("scheduler").is_some() {
             if scheduler::is_page(from)
@@ -642,7 +676,7 @@ impl Native for Chats {
             }
             send(host, from, &answer);
             // What it answers with is no part of `app.chat`.
-            if matches!(action, "earlier" | "tool_output") {
+            if matches!(action, "earlier" | "tool_output" | "share_name") {
                 return;
             }
         }
@@ -657,6 +691,8 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.stop_active_share();
+        state.teams.stop();
         state.hang_up();
         let recordings: Vec<Chat> = state
             .chats
@@ -695,9 +731,6 @@ impl Drop for Chats {
     }
 }
 
-/// What a page of settings may change, without driving chats.
-const KEEPS: &[&str] = &["hide_examples", "keep_chats", "menu_bar", "new_chat_keys"];
-
 type Handled = Option<(&'static str, Result<Option<Value>, String>)>;
 
 impl Chats {
@@ -716,7 +749,7 @@ impl Chats {
         };
         // Focus too: the chats shown are shared whole, so a mod that could
         // show one could read any chat.
-        let keeps = KEEPS.contains(&action) && self.keepers.allows(from);
+        let keeps = keep::SETTINGS.contains(&action) && self.keepers.allows(from);
         // One message asks for one thing: another action would have come first.
         let reads = history::READS.contains(&action) && self.components.allows(from);
         if !keeps && !reads && !self.starters.allows(from) {
@@ -728,7 +761,11 @@ impl Chats {
         if let Some(chat) = text("focus") {
             {
                 let mut state = lock(&self.state);
-                state.show(chat);
+                if message.get("beside") == Some(&Value::Bool(true)) {
+                    state.show_beside(chat);
+                } else {
+                    state.show(chat);
+                }
                 state.fill(chat);
                 state.copies.unpin(host.origin().window());
             }
@@ -781,6 +818,9 @@ impl Chats {
                 return None;
             },
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
+            "share_name" | "live_link" | "copy_live_link" | "stop_sharing" => {
+                self.share(host, from, action, message)
+            },
             "export" => export::start(
                 &self.state,
                 host,
@@ -800,6 +840,7 @@ impl Chats {
             _ if setup::asks_chat(action, message) => self.sign_in_to_chat(from, action, message),
             action if setup::ACTIONS.contains(&action) => self.set_up(host, action, message),
             "favorite" => keep::favorite(&self.state, owner, message),
+            "interface" => interface::handle(&self.state, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
             "keep_chat" | "keep_only" => {
                 kept::handle(&self.state, host, (from, owner), action, message)
@@ -875,28 +916,6 @@ impl Chats {
         }
         Ok(None)
     }
-
-    /// `context`, after the words the app has for new chats while `id` is one.
-    fn with_words(&self, id: &str, context: Option<String>) -> Option<String> {
-        // They are of the app's own tools, which an agent elsewhere has not.
-        let fresh = lock(&self.state)
-            .chat(id)
-            .is_some_and(|chat| chat.fresh && chat.host.is_none());
-        let words = fresh.then(moonframe_providers::mcp::words).flatten();
-        match (words, context) {
-            (Some(words), Some(context)) => Some(format!("{context}\n\n{words}")),
-            (words, context) => words.or(context),
-        }
-    }
-
-    /// The context `start` gave chat `id`, while its first prompt is unsent.
-    fn start_context(&self, owner: &str, id: &str) -> Option<String> {
-        let state = lock(&self.state);
-        state
-            .chat(id)
-            .filter(|chat| chat.owner == owner)
-            .and_then(|chat| chat.context.clone())
-    }
 }
 
 /// Sends `command` as [`Chats::command`] does.
@@ -920,6 +939,8 @@ fn send_command(
         &command,
         Command::Prompt { text, .. } if !bang::is_slash_command(text)
     );
+    let supersedes = matches!(command, Command::Cancel | Command::SendNow { .. })
+        || matches!(command, Command::Prompt { .. }) && (!chat.fresh || !prompts);
     let uploads = chat.uploads(&command);
     match chat.writer.as_mut() {
         Some(writer) if !uploads && !waits && chat.held.is_empty() => {
@@ -941,6 +962,9 @@ fn send_command(
             }
         },
     }
+    if supersedes {
+        chat.validation = None;
+    }
     // The start's context belongs to the first prompt sent, even one that
     // brought its own instead.
     if prompts {
@@ -956,19 +980,6 @@ fn send_command(
     });
     // Answered when the program acknowledges it.
     Ok(None)
-}
-
-/// Ends a chat's program, when it is still the one the chat started. It waits
-/// on other programs: `chat` is out of the state, and that unlocked.
-fn end_chat(chat: &mut Chat) {
-    if let Some(writer) = chat.writer.take() {
-        writer.close();
-    }
-    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
-    let alive = here.is_some_and(program::alive);
-    if alive && let Some(pid) = chat.pid {
-        program::end(pid);
-    }
 }
 
 fn now_ms() -> u64 {

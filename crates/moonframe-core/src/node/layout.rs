@@ -104,6 +104,8 @@ pub struct Stack {
     /// go: with a `transition` rule it grows in when it appears and shrinks
     /// away when it goes, as tabs open and close.
     pub key: Option<String>,
+    /// Flies to its new place when it moves; boxed, as most stacks stay put.
+    pub fly: Option<Box<Fly>>,
     /// Keys it takes while focus is inside it (a click in it gives it
     /// focus) and no text field has it, ahead of the page's own.
     pub keys: Keys,
@@ -121,6 +123,18 @@ pub struct Stack {
     /// Told of its end, and scrolled to it; boxed, as most stacks have
     /// neither.
     pub ends: Option<Box<Ends>>,
+}
+
+/// A row or column that travels from where it was to where it is drawn next,
+/// when that is in another container or another position among its siblings:
+/// a card changing columns. Its `transition` says how long it takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fly {
+    /// Names it in all its mod draws, wherever it goes.
+    pub name: String,
+    /// Sent once it has had the time to arrive, whether or not it was seen
+    /// to move: in its first place too.
+    pub landed: Option<Action>,
 }
 
 /// What a scrolling row or column's `scroll_to` reveals, scrolling only as

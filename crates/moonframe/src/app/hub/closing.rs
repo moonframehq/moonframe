@@ -4,8 +4,9 @@
 use {super::Hub, moonframe_core::Data};
 
 /// The providers told `{ closed = true }`, from no mod: the files a window
-/// follows or looks through, and the drafts in it that hold a chat's Auto.
-const TOLD: &[&str] = &["chat", "files", "folders"];
+/// follows, looks through or measures, the drafts in it that hold a chat's
+/// Auto, and the metrics it shows.
+const TOLD: &[&str] = &["chat", "diskmap", "files", "folders", "metrics"];
 
 impl Hub {
     pub(super) fn window_closed(&mut self, id: gpui::WindowId) {

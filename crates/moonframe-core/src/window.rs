@@ -228,6 +228,10 @@ pub struct WindowPlace {
     /// the keyboard without bringing the app forward, and closed when
     /// another window takes the keyboard.
     pub panel: bool,
+    /// Part of the desktop (`desktop = true`, or the corner it opens at):
+    /// under every window and over the wallpaper and its icons, on every
+    /// Space, with no title bar, shadow or background of its own.
+    pub desktop: bool,
     /// Above every other app's windows (`on_top = true`), staying there
     /// while another app is in front.
     pub on_top: bool,
@@ -238,9 +242,10 @@ pub struct WindowPlace {
 
 impl WindowPlace {
     /// Whether it asks for what only the app's own mods may: a panel, a
-    /// window above every app, or one hidden from captures.
+    /// window above every app or on the desktop, or one hidden from
+    /// captures.
     pub fn special(&self) -> bool {
-        self.panel || self.on_top || self.private
+        self.panel || self.desktop || self.on_top || self.private
     }
 }
 
@@ -370,6 +375,7 @@ impl Read for ModWindowSize {
                 fullscreen,
                 corner: None,
                 panel: false,
+                desktop: false,
                 on_top: false,
                 private: false,
             },
@@ -383,6 +389,9 @@ impl Read for ModWindowSize {
 /// The window as views see it: `app.window`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowState {
+    /// Which of the app's main windows it is, as a provider names the one a
+    /// message came from; none for another kind, or where the host has one.
+    pub id: Option<u64>,
     pub platform: Platform,
     /// The title bar the window has: `hidden` only where the system agreed
     /// to leave it out (a Linux compositor may insist on its own).
@@ -404,6 +413,7 @@ pub struct WindowState {
 impl Default for WindowState {
     fn default() -> Self {
         Self {
+            id: None,
             platform: Platform::current(),
             titlebar: Titlebar::System,
             maximized: false,
@@ -426,6 +436,9 @@ impl WindowState {
             ("active".to_owned(), Data::Bool(self.active)),
             ("hidden".to_owned(), Data::Bool(self.hidden)),
         ]);
+        if let Some(id) = self.id.and_then(|id| i64::try_from(id).ok()) {
+            fields.insert("id".to_owned(), Data::Integer(id));
+        }
         if let Some(display) = self.display {
             fields.insert("display".to_owned(), Data::Integer(display));
         }

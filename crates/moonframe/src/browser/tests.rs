@@ -15,11 +15,12 @@ use {
     },
 };
 
-fn element(id: &str, url: Option<&str>) -> Browser {
+pub(super) fn element(id: &str, url: Option<&str>) -> Browser {
     Browser {
         look: Look::default(),
         id: id.to_owned(),
         url: url.map(str::to_owned),
+        resume_url: None,
         zoom: 1.0,
         navigate: Some(Data::Map(BTreeMap::from([(
             "go".to_owned(),
@@ -28,6 +29,7 @@ fn element(id: &str, url: Option<&str>) -> Browser {
         loading: Some(Data::String("loading".to_owned())),
         folder: None,
         storage: None,
+        profile: None,
         popups: Vec::new(),
         block: None,
         blocking: true,
@@ -53,6 +55,21 @@ fn pages_are_kept_by_mod_and_id_and_bounded() {
     }
     let refused = browsers.open("docs", &element("e", None));
     assert!(refused.is_err_and(|error| error.contains("already has")));
+}
+
+#[test]
+fn another_profile_is_another_page() {
+    let mut browsers = browsers();
+    let shared = browsers.open("docs", &element("a", None)).unwrap();
+    let mut own = element("a", None);
+    own.profile = Some("agent".to_owned());
+    let apart = browsers.open("docs", &own).unwrap();
+    assert!(!Rc::ptr_eq(&shared, &apart));
+    assert!(Rc::ptr_eq(&apart, &browsers.open("docs", &own).unwrap()));
+    assert!(!Rc::ptr_eq(
+        &apart,
+        &browsers.open("docs", &element("a", None)).unwrap()
+    ));
 }
 
 #[test]
@@ -685,4 +702,19 @@ fn pages_an_open_window_draws_no_more_give_their_places_to_new_ones() {
     browsers.draw_in(main);
     browsers.open("docs", &element("e", None)).unwrap();
     assert!(browsers.open("docs", &element("f", None)).is_err());
+}
+
+#[test]
+fn a_resume_address_only_applies_when_the_page_is_created() {
+    let mut browsers = browsers();
+    let mut spec = element("chat", Some("https://start.test/"));
+    let page = browsers.open("docs", &spec).unwrap();
+    page.state.borrow_mut().pending = None;
+    spec.resume_url = Some("https://later.test/".to_owned());
+    let live = browsers.open("docs", &spec).unwrap();
+    assert!(Rc::ptr_eq(&page, &live));
+    assert!(live.state.borrow().pending.is_none());
+    browsers.close("docs/chat");
+    let back = browsers.open("docs", &spec).unwrap();
+    assert_eq!(back.state.borrow().pending, spec.resume_url);
 }

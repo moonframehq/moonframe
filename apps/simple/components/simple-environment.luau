@@ -2,12 +2,15 @@
 -- Simple starts are given, as a table to filter, with an editor that opens
 -- under a row. The `env` provider keeps them (crates/moonframe-env); this
 -- never sees a secret's value, only its last characters, and sends one only
--- as the user types it.
+-- as the user types it. The agents' SSH and GPG keys are variables too, so
+-- they show here, but Security (components/simple-security) changes them.
 
 local checkbox = use "checkbox"
-local chips = use "chips"
+local given_to_field = use "given-to-field"
+local given_to_pill = use "given-to-pill"
 local icon_button = use "icon-button"
 local menu = use "menu"
+local notice = use "notice"
 local pill = use "pill"
 local segmented = use "segmented"
 
@@ -20,9 +23,9 @@ type Draft = {
 	secret: boolean,
 	-- It was kept as a secret: its value is not here to send again.
 	kept_secret: boolean,
-	kind: string,
-	folder: string,
-	agents: { [string]: boolean },
+	-- Who gets it, as `given-to-field` sends it.
+	scope: any,
+	request: number?,
 }
 
 type State = {
@@ -32,7 +35,6 @@ type State = {
 	open: (number | string)?,
 	draft: Draft?,
 	problem: string?,
-	busy: boolean,
 	-- The id whose menu is open.
 	menu: number?,
 	importing: boolean,
@@ -46,14 +48,20 @@ type State = {
 }
 
 local PROVIDER = "provider:env"
+local SECURITY = "settings-security"
 
 -- What the user typed as a value (for a secret kept already, empty keeps
 -- it) and the .env text pasted: in this module's memory, never in state,
 -- which is saved to disk as it changes.
 local typed = { value = "", import = "" }
--- Counts the imports sent; never starts over, so no two share a number.
-local imports = 0
-local AGENTS = { "claude", "codex" }
+-- One sequence for saves and imports, so a late answer cannot match another edit.
+local requests = 0
+
+local function save_draft(draft: Draft, save: any): { any }
+	requests += 1
+	draft.request = requests
+	return { { to = PROVIDER, msg = { save = save, request = requests } } }
+end
 
 local function find(env: any, id: number): any
 	for _, var in (env and env.vars) or {} do
@@ -67,51 +75,20 @@ end
 local function draft_of(var: any?): Draft
 	-- A plain value shows whole, so it is edited in place.
 	typed.value = if var and not var.secret then var.shown else ""
-	local scope = (var and var.scope) or { kind = "everywhere" }
-	local agents: { [string]: boolean } = {}
-	for _, agent in scope.agents or {} do
-		agents[agent] = true
-	end
 	return {
 		id = var and var.id,
 		name = (var and var.name) or "",
 		secret = if var then var.secret else true,
 		kept_secret = var ~= nil and var.secret,
-		kind = scope.kind or "everywhere",
-		folder = scope.folder or "",
-		agents = agents,
+		scope = if var then table.clone(var.scope) else { kind = "everywhere" },
 	}
 end
 
-local function scope_of(draft: Draft): any
-	if draft.kind == "folder" then
-		return { kind = "folder", folder = draft.folder }
-	elseif draft.kind == "agents" then
-		local agents: { string } = {}
-		for agent, on in draft.agents do
-			if on then
-				table.insert(agents, agent)
-			end
-		end
-		table.sort(agents)
-		return { kind = "agents", agents = agents }
-	end
-	return { kind = "everywhere" }
-end
-
-local function scope_pill(scope: any): any
-	if scope.kind == "folder" then
-		return pill { label = scope.folder, icon = "folder" }
-	elseif scope.kind == "agents" then
-		return pill { label = `Only {table.concat(scope.agents or {}, ", ")}`, icon = "bot" }
-	end
-	return pill { label = "Everywhere", icon = "globe", tone = "warning", tooltip = "Every terminal and agent can read it" }
-end
-
 local function shows(state: State, var: any): boolean
-	if state.filter == "secret" and not var.secret then
+	local secret = var.secret or var.ssh ~= nil or var.gpg ~= nil
+	if state.filter == "secret" and not secret then
 		return false
-	elseif state.filter == "plain" and var.secret then
+	elseif state.filter == "plain" and secret then
 		return false
 	end
 	local query = string.lower(state.query)
@@ -121,17 +98,6 @@ end
 local function editor(state: State, props: Props): any
 	local draft = state.draft :: Draft
 	local kept = draft.kept_secret
-	local agents: { any } = {}
-	local selected: { string } = {}
-	local offered = if props.agents and #props.agents > 0 then props.agents else AGENTS
-	for _, agent in offered do
-		table.insert(agents, { id = agent, label = agent, icon = `agent-{agent}` })
-	end
-	for agent, on in draft.agents do
-		if on then
-			table.insert(selected, agent)
-		end
-	end
 	return ui.column {
 		key = "editor",
 		class = "env-editor",
@@ -151,27 +117,18 @@ local function editor(state: State, props: Props): any
 				submit = "save",
 			},
 		},
-		ui.row {
-			gap = "normal",
-			align = "center",
-			ui.text { "Given to", size = "small", tone = "muted" },
-			segmented {
-				small = true,
-				event = "kind",
-				selected = draft.kind,
-				options = { { id = "everywhere", label = "Everywhere" }, { id = "folder", label = "A folder" }, { id = "agents", label = "Some agents" } },
-			},
-			ui.row { grow = true },
+		given_to_field {
+			id = "env-folder",
+			scope = draft.scope,
+			agents = props.agents,
 			checkbox { label = "Secret", checked = draft.secret, msg = "secret" },
 		},
-		draft.kind == "folder" and ui.input { id = "env-folder", value = draft.folder, placeholder = "~/code/project", mono = true, change = { field = "folder" } },
-		draft.kind == "agents" and chips { chips = agents, selected = selected, event = "agent" },
 		ui.text {
-			if draft.kind == "agents" then "Only those agents' chats get it. Terminals never do."
-			elseif draft.kind == "folder" then "Terminals and agents started in that folder or under it get it."
+			if draft.scope.kind == "agents" then "Only those agents' chats get it. Terminals never do."
+			elseif draft.scope.kind == "folder" then "Terminals and agents started in that folder or under it get it."
 			else "Every terminal and agent Simple starts gets it, and anything they run can read it.",
 			size = "small",
-			tone = if draft.kind == "everywhere" and draft.secret then "warning" else "muted",
+			tone = if draft.scope.kind == "everywhere" and draft.secret then "warning" else "muted",
 			wrap = true,
 		},
 		state.problem and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
@@ -180,7 +137,7 @@ local function editor(state: State, props: Props): any
 			align = "center",
 			ui.row { grow = true },
 			ui.button { "Cancel", small = true, variant = "ghost", msg = "cancel" },
-			ui.button { "Save", small = true, variant = "primary", disabled = state.busy or draft.name == "", msg = "save" },
+			ui.button { "Save", small = true, variant = "primary", disabled = draft.request ~= nil or draft.name == "", msg = "save" },
 		},
 	}
 end
@@ -213,24 +170,35 @@ local function more(state: State, var: any): any
 	}
 end
 
+-- A key made for agents: a click opens Security, where it is changed.
 local function row(state: State, var: any): any
+	local made = var.ssh ~= nil or var.gpg ~= nil
+	local shown = if var.gpg then var.gpg.email else var.shown
+	if var.ssh then
+		local waiting = #(var.ssh.waiting or {})
+		shown = if waiting > 0
+			then (if waiting == 1 then "1 host to confirm" else `{waiting} hosts to confirm`)
+			elseif #var.ssh.hosts > 0 then table.concat(var.ssh.hosts, ", ")
+			else "Not on a host yet"
+	end
 	return ui.row {
 		key = `var-{var.id}`,
 		class = if state.open == var.id or state.menu == var.id then "env-row env-row-open" else "env-row",
 		align = "center",
 		gap = "normal",
-		msg = { edit = var.id },
-		context = { menu = var.id },
+		to = if made then "app:window" else nil,
+		msg = if made then { open = SECURITY } else { edit = var.id },
+		context = if made then nil else { menu = var.id },
 		ui.row {
 			width = 200,
 			gap = "small",
 			align = "center",
-			ui.icon { if var.secret then "lock" else "variable", tone = "muted" },
+			ui.icon { if made then "key-round" elseif var.secret then "lock" else "variable", tone = "muted" },
 			ui.text { var.name, truncate = true, class = "env-mono" },
 		},
-		ui.row { grow = true, ui.text { var.shown, truncate = true, tone = "muted", class = "env-mono" } },
-		ui.row { width = 170, if var.refused then pill { label = "Not given", icon = "ban", tone = "warning", tooltip = `{var.refused}. Delete it, or rename it.` } else scope_pill(var.scope) },
-		ui.row { width = 28, shrink = false, justify = "end", more(state, var) },
+		ui.row { grow = true, ui.text { shown, truncate = true, tone = "muted", class = "env-mono" } },
+		ui.row { width = 170, if var.refused then pill { label = "Not given", icon = "ban", tone = "warning", tooltip = `{var.refused}. Delete it, or rename it.` } else given_to_pill { scope = var.scope } },
+		ui.row { width = 28, shrink = false, justify = "end", if made then icon_button { icon = "chevron-right", size = "small", tooltip = "Change in Security", to = "app:window", msg = { open = SECURITY } } else more(state, var) },
 	}
 end
 
@@ -262,9 +230,9 @@ end
 
 -- Sends the pasted text; it stays until the answer, which may ask about it.
 local function import(state: State, risky: string?): { any }
-	imports += 1
-	state.waiting, state.problem = imports, nil
-	return { { to = PROVIDER, msg = { import = typed.import, risky = risky, request = imports } } }
+	requests += 1
+	state.waiting, state.problem = requests, nil
+	return { { to = PROVIDER, msg = { import = typed.import, risky = risky, request = requests } } }
 end
 
 local function importer(state: State): any
@@ -321,6 +289,7 @@ return component {
 			vars = {
 				{ id = 1, name = "GITHUB_TOKEN", secret = true, shown = "••••••••Q7aF", scope = { kind = "everywhere" } },
 				{ id = 2, name = "OPENAI_API_KEY", secret = true, shown = "••••••••x2Lm", scope = { kind = "agents", agents = { "codex" } } },
+				{ id = 4, name = "AGENT_SSH_KEY", secret = false, shown = "/home/me/.local/state/simple/agent_ed25519.pub", scope = { kind = "agents", agents = { "claude" } }, ssh = { public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample agents-of-me@laptop", hosts = { "deploy@web1", "db" }, waiting = {}, path = "/home/me/.local/state/simple/agent_ed25519.pub" } },
 				{ id = 3, name = "RUST_LOG", secret = false, shown = "moonframe=debug", scope = { kind = "folder", folder = "~/code/moonframe" } },
 			},
 		},
@@ -329,7 +298,7 @@ return component {
 	init = function(previous: any): State
 		local state = previous or {}
 		typed.value, typed.import = "", ""
-		return { filter = state.filter or "all", query = state.query or "", busy = false, importing = false }
+		return { filter = state.filter or "all", query = state.query or "", importing = false }
 	end,
 
 	update = function(state: State, msg: any, props: Props): (State?, { any }?)
@@ -348,19 +317,19 @@ return component {
 			state.draft.secret = not state.draft.secret
 		elseif msg == "save" or (type(msg) == "table" and msg.msg == "save") then
 			local draft = state.draft
-			if not draft then
+			if not draft or draft.request then
 				return nil, nil
 			end
 			if type(msg) == "table" and msg.value ~= nil then
 				typed.value = msg.value
 			end
-			local save: any = { id = draft.id, name = draft.name, secret = draft.secret, scope = scope_of(draft) }
+			local save: any = { id = draft.id, name = draft.name, secret = draft.secret, scope = draft.scope }
 			-- Empty keeps a secret's value; a plain one is sent as it reads.
 			if typed.value ~= "" or draft.id == nil or not draft.kept_secret then
 				save.value = typed.value
 			end
-			state.busy, state.problem = true, nil
-			return state, { { to = PROVIDER, msg = { save = save } } }
+			state.problem = nil
+			return state, save_draft(draft, save)
 		elseif msg == "close-menu" then
 			state.menu = nil
 		elseif msg == "import" then
@@ -369,6 +338,18 @@ return component {
 			return nil, nil
 		elseif msg.import then
 			return state, import(state, msg.import)
+		elseif msg.saved or (msg.error and msg.request and msg.request ~= state.waiting) then
+			local draft = state.draft
+			if not draft or not msg.request or msg.request ~= draft.request then
+				return nil, nil
+			end
+			draft.request = nil
+			if msg.error then
+				state.problem = msg.error
+			else
+				state.open, state.draft = nil, nil
+				typed.value = ""
+			end
 		elseif msg.request and msg.request ~= state.waiting then
 			-- Of a text changed or closed since. What it imported still was.
 			if not msg.imported then
@@ -380,7 +361,7 @@ return component {
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.delete then
-			state.menu = nil
+			state.menu, state.problem = nil, nil
 			if state.open == msg.delete then
 				state.open, state.draft, state.problem = nil, nil, nil
 				typed.value = ""
@@ -393,14 +374,15 @@ return component {
 				typed.value = ""
 			else
 				local var = find(props.env, msg.edit)
+				if not var or var.ssh or var.gpg then
+					return nil, nil
+				end
 				state.open, state.draft, state.problem, state.importing = msg.edit, draft_of(var), nil, false
 			end
 		elseif msg.filter then
 			state.filter = msg.filter
-		elseif msg.kind and state.draft then
-			state.draft.kind = msg.kind
-		elseif msg.agent and state.draft then
-			state.draft.agents[msg.agent] = not state.draft.agents[msg.agent]
+		elseif msg.scope and state.draft then
+			state.draft.scope = msg.scope
 		elseif msg.field == "query" then
 			state.query = msg.value or ""
 		elseif msg.field == "import" then
@@ -413,12 +395,9 @@ return component {
 		elseif msg.field == "name" and state.draft then
 			state.draft.name = msg.value or ""
 		elseif msg.field == "folder" and state.draft then
-			state.draft.folder = msg.value or ""
-		elseif msg.saved then
-			state.busy, state.open, state.draft = false, nil, nil
-			typed.value = ""
+			state.draft.scope.folder = msg.value or ""
 		elseif msg.error then
-			state.busy, state.waiting, state.problem = false, nil, msg.error
+			state.waiting, state.problem = nil, msg.error
 		elseif msg.imported then
 			typed.import, state.importing, state.asks, state.waiting = "", false, nil, nil
 			state.told = told(msg)
@@ -433,7 +412,7 @@ return component {
 		local vars = env.vars or {}
 		local secrets = 0
 		for _, var in vars do
-			if var.secret then
+			if var.secret or var.ssh or var.gpg then
 				secrets += 1
 			end
 		end
@@ -469,7 +448,13 @@ return component {
 		end
 		return ui.column {
 			gap = "normal",
-			ui.text { "Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. Secrets stay in the Keychain; a change reaches what starts next.", size = "small", tone = "muted", wrap = true },
+			ui.text { `Terminals and agents start with these. Anything they run can read a secret, so give each only where it's needed. {if env.in_file then "A" else "Secrets stay in the Keychain; a"} change reaches what starts next.`, size = "small", tone = "muted", wrap = true },
+			env.in_file and notice {
+				id = "in-file",
+				tone = "warning",
+				title = "This development build can't use the Keychain",
+				text = "Secrets you add here are kept in a file that any program you run can read. Use a released version of Simple.",
+			},
 			trouble and ui.row {
 				gap = "small",
 				align = "center",
@@ -490,6 +475,7 @@ return component {
 				ui.button { "Import .env", icon = "file-down", small = true, variant = "ghost", msg = "show-import" },
 			},
 			state.importing and importer(state),
+			state.problem and not state.draft and not state.importing and ui.text { state.problem, tone = "danger", size = "small", wrap = true },
 			state.told and ui.text { state.told, size = "small", tone = "muted", wrap = true },
 			not (empty and state.importing) and ui.column { gap = "none", table.unpack(rows) },
 			idle and ui.row {

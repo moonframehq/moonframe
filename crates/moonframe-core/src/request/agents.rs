@@ -20,16 +20,34 @@ pub struct ToolAnswer {
     pub call: String,
     /// What the agent reads: the tool's answer, or why there is none.
     pub told: Result<String, String>,
+    /// A picture `app:page` took for the mod, which the agent sees too.
+    pub picture: Option<String>,
 }
 
-/// `{ call = msg.call, text = "<answer>" }`, or `error` for `text`.
+impl ToolAnswer {
+    /// Keep complete lines of a page snapshot, including its data warning.
+    /// A partial element could give an agent a misleading name or value.
+    pub fn page_text(mut text: String) -> String {
+        const OMITTED: &str = "\n[Page truncated: more elements or text omitted.]";
+        if text.len() <= MAX_ANSWER {
+            return text;
+        }
+        let end = text.floor_char_boundary(MAX_ANSWER - OMITTED.len());
+        text.truncate(text[..end].rfind('\n').unwrap_or(end));
+        text.push_str(OMITTED);
+        text
+    }
+}
+
+/// `{ call = msg.call, text = "<answer>", picture = "<path>" }`, or `error`
+/// alone.
 pub(super) fn answer(msg: &Data) -> Result<ToolAnswer, Error> {
     let shape = || {
         Error::new(format!(
-            "`{APP}answer`: takes {{ call = msg.call, text = \"<answer>\" }}, or `error` for `text`"
+            "`{APP}answer`: takes {{ call = msg.call, text = \"<answer>\" }}, or `error` for `text`, and `picture` beside `text`"
         ))
     };
-    let fields = only(msg, &["call", "text", "error"]).ok_or_else(shape)?;
+    let fields = only(msg, &["call", "text", "error", "picture"]).ok_or_else(shape)?;
     let Some(Data::String(call)) = fields.get("call") else {
         return Err(shape());
     };
@@ -42,17 +60,40 @@ pub(super) fn answer(msg: &Data) -> Result<ToolAnswer, Error> {
         (None, Some(Data::String(error))) => Err(error.chars().take(1000).collect()),
         _ => return Err(shape()),
     };
+    let picture = match fields.get("picture") {
+        None | Some(Data::Nil) => None,
+        // One beside a text that was too long goes with it.
+        Some(Data::String(picture)) if fields.contains_key("text") => {
+            told.is_ok().then(|| picture.clone())
+        },
+        Some(_) => return Err(shape()),
+    };
     Ok(ToolAnswer {
         call: call.clone(),
         told,
+        picture,
     })
 }
 
-/// `{ text = "<words>" }`; `{}` takes them back.
-pub(super) fn brief(msg: &Data) -> Result<Option<String>, Error> {
+/// What `app:brief` tells the agent of each new chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Brief {
+    /// Instructions appended before the user's first prompt.
+    pub text: String,
+    /// Only for chats that write a window beside them (never worktree or quiet chats).
+    pub window: bool,
+}
+
+/// `{ text = "<words>", window? = true }`; `{}` takes them back.
+pub(super) fn brief(msg: &Data) -> Result<Option<Brief>, Error> {
     let fail = |problem: String| Error::new(format!("`{APP}brief`: {problem}"));
-    let fields =
-        only(msg, &["text"]).ok_or_else(|| fail("takes { text = \"<words>\" }".to_owned()))?;
+    let fields = only(msg, &["text", "window"])
+        .ok_or_else(|| fail("takes { text = \"<words>\", window? = true }".to_owned()))?;
+    let window = match fields.get("window") {
+        None | Some(Data::Nil) => false,
+        Some(Data::Bool(window)) => *window,
+        Some(_) => return Err(fail("`window` is not a boolean".to_owned())),
+    };
     let text = match fields.get("text") {
         None | Some(Data::Nil) => return Ok(None),
         Some(Data::String(text)) => text.trim(),
@@ -69,7 +110,10 @@ pub(super) fn brief(msg: &Data) -> Result<Option<String>, Error> {
             c.escape_unicode()
         )));
     }
-    Ok((!text.is_empty()).then(|| text.to_owned()))
+    Ok((!text.is_empty()).then(|| Brief {
+        text: text.to_owned(),
+        window,
+    }))
 }
 
 /// The fields of `msg`, if it has no other than `keys`.
@@ -91,6 +135,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_dense_page_fits_in_a_tool_answer() {
+        let exact = "x".repeat(MAX_ANSWER);
+        assert_eq!(ToolAnswer::page_text(exact.clone()), exact);
+        let text = ToolAnswer::page_text(format!("Page data\n{}", "[s1e2] 表示\n".repeat(5000)));
+        assert!(text.starts_with("Page data\n"));
+        assert!(text.ends_with("表示\n[Page truncated: more elements or text omitted.]"));
+        let msg = Data::map([("call", "c1".into()), ("text", text.clone().into())]);
+        assert_eq!(answer(&msg).unwrap().told, Ok(text));
+    }
+
+    #[test]
     fn an_answer_is_text_or_an_error() {
         let read =
             |key: &str, text: &str| answer(&Data::map([("call", "c1".into()), (key, text.into())]));
@@ -106,6 +161,22 @@ mod tests {
                 .is_err()
         );
         assert!(read("say", "x").is_err());
+        let seen = |key: &str| {
+            answer(&Data::map([
+                ("call", "c1".into()),
+                (key, "x".into()),
+                ("picture", "/p.png".into()),
+            ]))
+        };
+        assert_eq!(seen("text").unwrap().picture.as_deref(), Some("/p.png"));
+        assert!(seen("error").is_err());
+        let long = answer(&Data::map([
+            ("call", "c1".into()),
+            ("text", "a".repeat(MAX_ANSWER + 1).into()),
+            ("picture", "/p.png".into()),
+        ]))
+        .unwrap();
+        assert!(long.told.is_err() && long.picture.is_none());
         assert!(answer(&Data::map([("text", "x".into())])).is_err());
     }
 
@@ -113,9 +184,24 @@ mod tests {
     fn a_brief_is_short_and_can_be_seen() {
         let read = |text: &str| brief(&Data::map([("text", text.into())]));
         assert_eq!(
-            read(" Likes tea.\n").unwrap().as_deref(),
-            Some("Likes tea.")
+            read(" Likes tea.\n").unwrap(),
+            Some(Brief {
+                text: "Likes tea.".to_owned(),
+                window: false,
+            })
         );
+        assert_eq!(
+            brief(&Data::map([
+                ("text", "Use map.".into()),
+                ("window", true.into())
+            ]))
+            .unwrap(),
+            Some(Brief {
+                text: "Use map.".to_owned(),
+                window: true,
+            })
+        );
+        assert!(brief(&Data::map([("text", "x".into()), ("window", "yes".into())])).is_err());
         assert_eq!(read("  ").unwrap(), None);
         assert_eq!(brief(&Data::Map(BTreeMap::new())).unwrap(), None);
         assert!(read(&"a".repeat(MAX_BRIEF + 1)).is_err());

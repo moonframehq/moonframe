@@ -1,4 +1,5 @@
--- Settings, Chats: how long chats are kept, and whether the examples show.
+-- Settings, Chats: how long chats are kept, whether the examples show, and
+-- whether a window that breaks is repaired.
 -- The `chat` provider takes those from it (`keepers`), so it is `guarded`.
 
 local chat_settings = use "chat-settings"
@@ -11,7 +12,7 @@ local FIELDS: { [string]: string } = { ["keep-favorites"] = "favorites", ["keep-
 return mod {
 	title = "Chats",
 	region = "settings",
-	order = 4,
+	order = 5,
 	guarded = true,
 	tab = { title = "Chats", icon = "history" },
 	-- Told as the page shows, to count again what a limit would delete.
@@ -24,6 +25,7 @@ return mod {
 			{ name = "always_keep_favorites", about = "Whether favorites stay however old they are.", msg = "keep-favorites", value = "on or off", asks = true },
 			{ name = "always_keep_chats_in_folders", about = "Whether chats in folders stay however old they are.", msg = "keep-filed", value = "on or off", asks = true },
 			{ name = "show_examples", about = "Show or hide the example chats in Earlier Chats.", msg = "examples", value = "on or off" },
+			{ name = "repair_windows", about = "Whether a chat's window that breaks is repaired by itself.", msg = "mends", value = "on or off" },
 		},
 		tells = function(_, app)
 			local chat = app.chat
@@ -33,6 +35,7 @@ return mod {
 				keep_favorites = keep == nil or keep.favorites,
 				keep_chats_in_folders = keep == nil or keep.filed,
 				examples = chat ~= nil and chat.examples ~= nil and not chat.examples.hidden,
+				repair_windows = chat ~= nil and chat.mends == true,
 			}
 		end,
 		question = function(_, _, command: string, value: string?): string?
@@ -56,6 +59,8 @@ return mod {
 			return state, nil
 		elseif msg.msg == "examples" then
 			return state, { { to = PAGE, msg = { examples = msg.value == "on" } } }
+		elseif msg.msg == "mends" then
+			return state, { { to = PAGE, msg = { mends = msg.value == "on" } } }
 		elseif FIELDS[msg.msg] then
 			return state, { { to = PAGE, msg = { agreed = { [FIELDS[msg.msg]] = msg.value == "on" } } } }
 		end
@@ -68,7 +73,7 @@ return mod {
 			class = "settings-body",
 			grow = true,
 			scroll = true,
-			chat_settings { id = "page", keep = history and history.keep, examples = app.chat and app.chat.examples },
+			chat_settings { id = "page", keep = history and history.keep, examples = app.chat and app.chat.examples, mends = app.chat and app.chat.mends },
 		}
 	end,
 }

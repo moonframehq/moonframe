@@ -318,6 +318,8 @@ return mod {
 			state.chat = nil
 			state.generation += 1
 			state.page = nil
+			state.brief_prompt_gen = nil
+			state.brief_prompt_req = nil
 		elseif msg == "larger" then
 			state.text_size = math.min(MAX_TEXT_SIZE, state.text_size + 1)
 		elseif msg == "smaller" then
@@ -327,6 +329,10 @@ return mod {
 			if state.page == "prompt" then
 				return state, { { to = "provider:mail", msg = "agent_instructions" } }
 			end
+		elseif type(msg) == "table" and msg.meeting_brief_summarize ~= nil then
+			state.page = nil
+			state.brief_prompt_gen = state.generation
+			state.brief_prompt_req = msg.meeting_brief_summarize
 		elseif type(msg) == "table" and type(msg.shell_context) == "table" then
 			state.pane = msg.shell_context.pane
 			state.calendar_event = msg.shell_context.calendar_event
@@ -363,11 +369,21 @@ return mod {
 		else
 			local on_calendar = state.pane == "calendars"
 			local cal = (app.calendar and app.calendar.view) or mail.calendar
+			local brief_prompt = mail.meeting_brief and mail.meeting_brief.summary_prompt
+			local suggested = nil
+			if brief_prompt and state.brief_prompt_gen == state.generation then
+				if state.brief_prompt_req == nil or brief_prompt.request_seq == state.brief_prompt_req then
+					suggested = brief_prompt
+				end
+			elseif brief_prompt and state.brief_prompt_gen == nil and state.generation == 1 and brief_prompt.request_seq == nil then
+				suggested = brief_prompt
+			end
 			body = agent_chat {
 				id = `mail-assistant-{state.generation}`,
 				chat = state.chat,
 				cwd = mail.agent.dir,
 				context = context(state, mail, cal, transcript),
+				suggested = suggested,
 				title = if on_calendar then "Ask about your calendar" else "Ask about your mail",
 				placeholder = if on_calendar then "Ask about your calendar…" else "Ask about your mail…",
 				suggestions = if on_calendar then CALENDAR_SUGGESTIONS else MAIL_SUGGESTIONS,

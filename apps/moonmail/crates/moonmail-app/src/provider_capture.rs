@@ -50,6 +50,15 @@ impl Mail {
             self.calendar_slot.with(|cal| cal.view = Some(captured));
             return Ok(());
         }
+        if view == "meeting-brief" {
+            return self.prepare_meeting_brief(root);
+        }
+        if view == "reply-zero" {
+            return self.prepare_reply_zero(root);
+        }
+        if view == "subscriptions" {
+            return self.prepare_subscriptions(root);
+        }
         if view.starts_with("outbox") {
             self.handle_outbox(Action::OutboxOpen, &Data::Nil)?;
             self.write_high("capture_reconcile_sent", |archive| {
@@ -338,6 +347,189 @@ impl Mail {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         self.ask("security_details", [("message", id_data(selected))])
+    }
+
+    fn prepare_reply_zero(&mut self, root: &Path) -> Result<()> {
+        let now = chrono::Utc::now().timestamp();
+        let inbox_msgs = [
+            (
+                "rz-1",
+                now - 6 * 86_400,
+                "Message-ID: <rz-1@example.org>\r\nFrom: Clara Jensen <clara@example.org>\r\nTo: you@example.com\r\nSubject: Q4 Apollo renewal redlines — need your sign-off\r\n\r\nCan you confirm the SLA wording by Thursday?",
+            ),
+            (
+                "rz-2",
+                now - 5 * 86_400,
+                "Message-ID: <rz-2@example.org>\r\nFrom: Julian Park <julian@studio.example>\r\nTo: you@example.com\r\nSubject: Print proof approval for winter issue\r\n\r\nAre we good to send the final cover proofs to press?",
+            ),
+            (
+                "rz-3",
+                now - 86_400,
+                "Message-ID: <rz-3@example.org>\r\nFrom: Maya Lin <maya@design.example>\r\nTo: you@example.com\r\nSubject: Workshop agenda feedback\r\n\r\nLet me know if you want to add a live demo slot.",
+            ),
+        ];
+        for (origin, received_at, raw) in inbox_msgs {
+            self.arrive(
+                root,
+                Arrival {
+                    account: "you@example.com",
+                    origin,
+                    seen: false,
+                    received_at,
+                    raw,
+                },
+            )?;
+        }
+        let sent_raw = moonmail_store::StoredMime::prepare(
+            &moonmail_mime::StalwartParser::default(),
+            &FileBlobs::new(root),
+            b"Message-ID: <rz-sent-1@example.com>\r\nFrom: You <you@example.com>\r\nTo: Sam Patel <sam@partner.io>\r\nSubject: Updated integration timeline\r\n\r\nFollowing up on the sandbox credentials.",
+        )?;
+        self.write_high("capture_rz_sent", move |archive| {
+            let sent = archive.mailbox("you@example.com", "Sent")?;
+            archive.mailbox_server_role(sent, Some(MailboxRole::Sent))?;
+            archive.ingest_stored_with_keywords(
+                moonmail_store::IncomingMessage {
+                    account: "you@example.com",
+                    mailbox: sent,
+                    origin: "rz-sent-1",
+                    epoch: 0,
+                    uid: None,
+                    seen: true,
+                    starred: false,
+                    received_at: now - 5 * 86_400,
+                    raw: sent_raw,
+                },
+                &[],
+            )
+        })?;
+        self.ask("reply_zero_open", [])
+    }
+
+    fn prepare_subscriptions(&mut self, root: &Path) -> Result<()> {
+        let now = chrono::Utc::now().timestamp();
+        let batches: &[(&str, &str, &str, usize, usize)] = &[
+            (
+                "Weekly Cloud Deals <deals@cloudpromo.example>",
+                "List-Unsubscribe: <https://unsub.cloudpromo.example/u/1>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+                "Save 40% on managed GPUs this week",
+                12,
+                1,
+            ),
+            (
+                "Daily Startup Digest <digest@news.example>",
+                "List-Id: \"Daily Startup Digest\" <digest.news.example>\r\nList-Unsubscribe: <https://news.example/unsub>, <mailto:leave@news.example>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n",
+                "Funding rounds and product launches",
+                9,
+                1,
+            ),
+            (
+                "Retail Flash Alerts <alerts@shopflash.example>",
+                "List-Unsubscribe: <https://shopflash.example/optout>\r\n",
+                "48-hour member sale ends tonight",
+                7,
+                0,
+            ),
+            (
+                "Design Systems Weekly <hello@designweekly.example>",
+                "List-Id: \"Design Systems Weekly\" <weekly.designweekly.example>\r\nList-Unsubscribe: <https://designweekly.example/unsubscribe>\r\n",
+                "Issue #142: Token typography scales",
+                5,
+                4,
+            ),
+            (
+                "Rust Core Announcements <announce@lists.rust.example>",
+                "List-Id: \"Rust Core Announcements\" <announce.lists.rust.example>\r\nList-Unsubscribe: <mailto:announce-leave@lists.rust.example>\r\n",
+                "Compiler release notes",
+                6,
+                5,
+            ),
+        ];
+        for (b_idx, (from, headers, subject, total, read)) in batches.iter().enumerate() {
+            for i in 0..*total {
+                let raw = format!(
+                    "Message-ID: <sub-{b_idx}-{i}@example>\r\nFrom: {from}\r\nTo: you@example.com\r\nSubject: {subject} #{i}\r\n{headers}\r\nBody"
+                );
+                let stored = moonmail_store::StoredMime::prepare(
+                    &moonmail_mime::StalwartParser::default(),
+                    &FileBlobs::new(root),
+                    raw.as_bytes(),
+                )?;
+                let origin = format!("sub-{b_idx}-{i}");
+                let seen = i < *read;
+                let ts = now - ((b_idx as i64) * 3600 + (i as i64) * 86_400);
+                self.write_high("capture_sub_ingest", move |archive| {
+                    let inbox = archive.mailbox("you@example.com", "INBOX")?;
+                    archive.ingest_stored_with_keywords(
+                        moonmail_store::IncomingMessage {
+                            account: "you@example.com",
+                            mailbox: inbox,
+                            origin: &origin,
+                            epoch: 0,
+                            uid: None,
+                            seen,
+                            starred: false,
+                            received_at: ts,
+                            raw: stored,
+                        },
+                        &[],
+                    )
+                })?;
+            }
+        }
+        self.ask("subscriptions_refresh", [])
+    }
+
+    fn prepare_meeting_brief(&mut self, root: &Path) -> Result<()> {
+        self.prepare_reply_zero(root)?;
+        let captured = calendar::capture(root, "week")?;
+        let view_json = serde_json::to_value(&captured)?;
+        let rev = view_json["revision"].as_str().unwrap_or_default();
+        let idx = view_json["events"]
+            .as_array()
+            .and_then(|events| {
+                events
+                    .iter()
+                    .position(|ev| ev["title"].as_str() == Some("Apollo Renewal Call"))
+            })
+            .unwrap_or(0)
+            + 1;
+        let key = format!("{rev}/{idx}");
+        self.calendar_slot.with(|cal| cal.view = Some(captured));
+        let (_, cal_id, target) = self
+            .calendar_slot
+            .event_for_key(&key)
+            .context("Capture calendar has no events")?;
+        let req = meeting_briefs::BriefRequest::from_event(
+            "you@example.com".into(),
+            if cal_id.is_empty() {
+                "Calendars".into()
+            } else {
+                cal_id
+            },
+            &target,
+            true,
+        );
+        self.meeting_brief.request_brief_with(
+            root.to_owned(),
+            req,
+            self.writer_handle.clone(),
+            Some(Arc::clone(&self.wake)),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while self
+            .meeting_brief
+            .snapshot(chrono::Local::now().fixed_offset())["loading"]
+            == true
+        {
+            anyhow::ensure!(
+                std::time::Instant::now() < deadline,
+                "Timed out building capture meeting brief"
+            );
+            let _ = self.meeting_brief.poll_brief();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(())
     }
 }
 

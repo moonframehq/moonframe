@@ -1,6 +1,14 @@
 //! A disconnected control client can reattach; a shell exit is final.
 
-use super::*;
+use {
+    crate::{Tmux, tests::wait_for},
+    moonframe_terminal::{Backend as _, Engine, Open, Screen, Session, Size},
+    std::{
+        process::Command,
+        sync::Arc,
+        time::{Duration, Instant},
+    },
+};
 
 struct Server(String);
 
@@ -38,13 +46,11 @@ fn tmux_detach_reconnect_and_shell_exit_have_distinct_outcomes() {
         eprintln!("tmux is not installed; skipped");
         return;
     };
-    // Both a server with another session and one that stops at the last exit.
-    for keep_server in [false, true] {
-        let server = Server(format!(
-            "moonframe-end-test-{}-{keep_server}",
-            std::process::id()
-        ));
-        if keep_server {
+    // An empty server is the interval between the last session disappearing
+    // and the server exiting. Keep it open to exercise that interval reliably.
+    for mode in ["last", "empty", "keeper"] {
+        let server = Server(format!("moonframe-end-test-{}-{mode}", std::process::id()));
+        if mode == "keeper" {
             assert!(
                 server
                     .command(&["new-session", "-d", "-s", "keeper"])
@@ -69,6 +75,14 @@ fn tmux_detach_reconnect_and_shell_exit_have_distinct_outcomes() {
             .unwrap()
         };
         let first = start();
+        if mode == "empty" {
+            assert!(
+                server
+                    .command(&["set-option", "-s", "exit-empty", "off"])
+                    .status
+                    .success()
+            );
+        }
         first.type_when_ready(b"echo still-$((20 + 2))\r".to_vec());
         assert!(wait_for(&first, "still-22"));
         assert!(
@@ -95,7 +109,16 @@ fn tmux_detach_reconnect_and_shell_exit_have_distinct_outcomes() {
         assert!(wait_for(&second, "reattached-4"));
         second.write(b"exit\r");
         let screen = ended(&second);
-        assert!(second.exited(), "keep_server={keep_server}: {screen:?}");
+        assert!(
+            second.exited(),
+            "mode={mode}, disconnected={}",
+            screen.disconnected
+        );
         assert!(!screen.disconnected);
+        if mode == "empty" {
+            let sessions = server.command(&["list-sessions", "-F", "#{session_id}"]);
+            assert!(sessions.status.success());
+            assert!(sessions.stdout.is_empty());
+        }
     }
 }

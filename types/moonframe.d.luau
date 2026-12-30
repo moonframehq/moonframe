@@ -186,6 +186,9 @@ export type Range = {
 -- beyond while dragging outside); `dx` and `dy` pixels since then.
 export type PointerMsg = {
 	phase: "down" | "move" | "up" | "hover" | "leave",
+	-- With `pointer = { cancel_on_loss = true, ... }`, an interrupted
+	-- press gets an up with cancelled set. Discard the operation.
+	cancelled: boolean?,
 	x: number,
 	y: number,
 	dx: number,
@@ -421,6 +424,19 @@ export type StackProps = {
 	-- A `ui.list` row with one eases to its new place when the rows change
 	-- order.
 	key: string?,
+	-- Names it in all the mod draws (as `key`, but not only among siblings):
+	-- drawn in another container, or at another position among its siblings,
+	-- it travels there from where it was as its `transition` says (duration,
+	-- curve and `delay`) instead of jumping, over what is between. A card
+	-- that changes columns, an avatar that goes from a list to a card. Lifted
+	-- by a `carry`, it follows the pointer itself and flies from there. A
+	-- size that changes around it moves it at once. The GPUI window only;
+	-- Rune draws it in its new place.
+	fly: string?,
+	-- With `fly`: sent (to `to`, else this mod) once it has had the time to
+	-- arrive in each new place, its first included, seen to move or not, so
+	-- one move can start the next. GPUI only.
+	landed: Data,
 	-- Keys it takes while focus is inside it (a click in it gives it focus)
 	-- and no text field has it, ahead of the mod's own `keys`. A letter or
 	-- symbol (`j`, `/`) too, while no terminal has it either.
@@ -467,7 +483,8 @@ export type StackProps = {
 	-- Dragging it carries this data to a row or column with `accept`: a
 	-- card to another column, a row to another place in its list. A box of
 	-- its size (the `carry` rule) follows the pointer while it dims, or a
-	-- compact chip when `carry_label` is given. Not with `pointer` or `drag`.
+	-- compact chip when `carry_label` is given; with `fly` on it or around
+	-- it, the thing itself does. Not with `pointer` or `drag`.
 	carry: Data,
 	-- Only lift `carry` while this modifier key is held ("cmd", "secondary",
 	-- "alt", "ctrl" or "shift"): lets a whole pane (holding a terminal,
@@ -2778,6 +2795,14 @@ export type RevisionTimelineProps = {
 	labels: ("all" | "active" | "hover" | "none")?,
 	dates: boolean?,
 	preview: boolean?,
+	-- Pixels above the first tick and below the last, for a card taller than the ticks.
+	inset: number?,
+	-- Width of the preview card, which may then reach past the timeline's box.
+	card_width: number?,
+	-- Lines of summary the preview card shows at most.
+	summary_lines: number?,
+	-- Which of the card's texts is drawn in the foreground color.
+	emphasis: ("label" | "summary")?,
 	class: Class?,
 	style: Style?,
 	state: string?,
@@ -2962,6 +2987,9 @@ export type BrowserProps = {
 	state: string?,
 	id: string?,
 	url: string?,
+	-- Last http(s) address to restore when the host creates a view. Changing
+	-- it leaves a live browser alone. Requires an http(s) url.
+	resume_url: string?,
 	-- A folder app, in place of `url`: an absolute folder whose
 	-- `index.html` shows in an opaque origin with no network, its scripts
 	-- and stylesheets from the folder only.
@@ -2969,6 +2997,16 @@ export type BrowserProps = {
 	-- With `folder`: the key its localStorage is kept under for the mod,
 	-- across launches; without it, it lasts while the page is open.
 	storage: string?,
+	-- For a web page: the name its cookies and storage are kept under for
+	-- the mod, apart from the sign-ins the app's other pages share: a page
+	-- for an agent, or a second account. It starts signed out. Kept across
+	-- launches on macOS 14 and later, but for sign-ins a site ends with the
+	-- session, and deleted when the user agrees to `forget-sign-ins` or
+	-- uninstalls the mod; past eight of a mod's, on older macOS and on
+	-- Windows it lasts while the page is open. Another name is another page.
+	-- Windows shows one profile at a time: a page with another waits, with an
+	-- error in its place, until the first is on screen no longer.
+	profile: string?,
 	-- The page's zoom factor, 0.25 to 5.
 	zoom: number?,
 	-- Sent as the page navigates, its title changes or a load starts or
@@ -3950,6 +3988,9 @@ export type Titlebar = "system" | "hidden"
 
 -- The window, for a title bar the layout draws itself.
 export type WindowState = {
+	-- Which of the app's main windows it is, as a provider that shares the
+	-- window it answers names it (`Voice.window`). Nil for another kind.
+	id: number?,
 	platform: Platform,
 	-- `hidden` when the shell asked for it and the system agreed (a Linux
 	-- compositor can insist on its own title bar).
@@ -4013,6 +4054,23 @@ export type AwakeState = {
 	display: boolean,
 	-- Why it would not, if it would not.
 	problem: string?,
+}
+
+-- A newer release of the app, in `app.update`: offered by the check it makes
+-- by itself, or being installed.
+export type AppUpdate = {
+	step: "offered" | "downloading" | "installing",
+	version: string,
+	-- The version running.
+	current: string?,
+	-- The release's page.
+	page: string,
+	-- Whether taking it installs it; otherwise it opens the download.
+	installs: boolean,
+	-- What is new since the version running, a line each, newest first.
+	notes: { string },
+	-- How much is downloaded, once the server has said how large it is.
+	percent: number?,
 }
 
 -- The last run's panic, in `app.crash`.
@@ -4512,7 +4570,8 @@ export type AcpRun = {
 	plan: { { content: string, status: string } },
 	-- A permission question waiting on the user; answer with
 	-- `{ answer = id, option = option.id }` (or `option = false`).
-	question: { title: string, options: { { id: string, name: string, kind: string } } }?,
+	-- `input` is what the tool will be given, as JSON, when the agent says.
+	question: { title: string, input: string?, options: { { id: string, name: string, kind: string } } }?,
 	-- It left the app's folders different; undo it with `{ undo = id }`.
 	changed: boolean,
 	-- The app was taken back to before it: by the user, or because the
@@ -4579,16 +4638,35 @@ export type Acp = {
 	runs: { AcpRun },
 }
 
+-- A model an engine or a voice runs on this computer; `size` in bytes.
+export type SpeechModel = {
+	state: "missing" | "downloading" | "ready" | "failed",
+	percent: number,
+	size: number,
+	error: string?,
+}
+
+-- A language of an engine that hears one at a time. Those with one `pack`
+-- share a model: `ready` once it is there, `size` in bytes, and `model` while
+-- it downloads or once that failed.
+export type SpeechLanguage = { id: string, name: string, pack: string, ready: boolean, size: number, model: SpeechModel? }
+
 -- `app.speech`, from providers/speech: dictation, for `use "dictation"`.
 export type SpeechEngine = {
 	name: string,
 	title: string,
-	kind: "apple" | "command" | "remote" | "host",
+	kind: "apple" | "command" | "host" | "parakeet" | "remote" | "sherpa" | "tinyasr",
 	-- Whether the user's voice leaves this machine.
 	remote: boolean,
 	ready: boolean,
 	-- What the user can do about it, when it is not ready.
 	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
 }
 
 export type Speech = {
@@ -4604,6 +4682,73 @@ export type Speech = {
 	-- How loud it is, from 0 to 1, and how long it has listened.
 	level: number,
 	seconds: number,
+	-- Why the last `download` or `remove` of a model could not be done.
+	problem: string?,
+}
+
+-- `app.voice`, from the Voice plugin's providers/voice: a spoken conversation
+-- with a chat. What was said is never here: only its chat hears it.
+export type VoiceChoice = {
+	name: string,
+	title: string,
+	kind: string,
+	-- Whether what is said or read leaves this machine.
+	remote: boolean,
+	ready: boolean,
+	-- What the user can do about it, when it is not ready.
+	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
+}
+
+export type Voice = {
+	-- The engines and voices were looked at once.
+	looked: boolean,
+	-- The user picked what hears and what reads.
+	chosen: boolean,
+	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
+	muted: boolean,
+	-- A press is collecting one text message, including while it finishes.
+	held: boolean,
+	-- The user is done, and what they said last is being written down.
+	finishing: boolean,
+	-- The microphone gave no sound at all: refused, or switched off.
+	silent: boolean,
+	-- What was said last had no words in it.
+	missed: boolean,
+	-- How loud whoever talks is, from 0 to 1, in eighths.
+	level: number,
+	-- The mod talking, while it is on.
+	owner: string?,
+	-- The main window that mod is in: its `app.window.id`.
+	window: number?,
+	error: string?,
+	-- What can hear and what can read, each with its voices.
+	engines: { VoiceChoice },
+	voices: { VoiceChoice & { voices: { { id: string, name: string } } } },
+	-- Those picked, by name; `voice` is one of the reader's, and `language`
+	-- what answers are written and read in.
+	listen: string,
+	speak: string,
+	voice: string?,
+	language: string,
+	languages: { { id: string, name: string } },
+	speed: number,
+	-- Seconds of quiet that end what was said.
+	pause: number,
+	-- Listens while it reads.
+	interrupt: boolean,
+	-- The speech servers the user added, with the models of each that hear and
+	-- read; whether one is being looked for, and why the last look failed.
+	servers: { { address: string, hears: { string }, reads: { string } } },
+	finding: boolean,
+	server_error: string?,
+	-- A voice is being tried.
+	sampling: boolean,
 }
 
 -- A native provider's answer to an action a mod asked for, arriving in that
@@ -4731,6 +4876,9 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
+	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- of the app's pill, with `app:update`.
+	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);
 	-- nil until the system says, read again as a window comes forward.
 	notifications: NotificationPermission?,
@@ -4738,10 +4886,13 @@ export type App = {
 	crash: CrashReport?,
 	-- How each system-wide shortcut mods claimed (`app:hotkey`) stands, by
 	-- its keys; nil until a mod first claims one. "taken" when another app
-	-- holds them for itself alone.
-	hotkeys: { [string]: "claimed" | "taken" | "unsupported" }?,
+	-- holds them for itself alone, "unsupported" on a Wayland desktop,
+	-- "asked" for the moment Windows or X11 takes to answer.
+	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
+	-- Components available to the shell from the app's trusted packages.
+	bundled_components: { [string]: boolean },
 	mods: { string },
 	regions: { [string]: { string } },
 	-- Nil until each provider first publishes.
@@ -4753,6 +4904,7 @@ export type App = {
 	herdr: Herdr?,
 	acp: Acp?,
 	speech: Speech?,
+	voice: Voice?,
 	usage: Usage?,
 	-- What tab bars can open: each component and mod with a `tab` entry.
 	kinds: { TabKind },
@@ -4763,6 +4915,7 @@ export type App = {
 	-- Each provider with a types.luau beside its provider.toml (`system`,
 	-- `agents`, ...), nil until it first publishes.
 	-- generated: provider fields (just provider-types) start
+	about: ProviderAboutPublished?,
 	agents: ProviderAgentsPublished?,
 	audio: ProviderAudioPublished?,
 	clock: ProviderClockPublished?,
@@ -5042,6 +5195,39 @@ export type PdfMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
+-- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
+-- needs a `profile` and an HTTP or HTTPS address. Use the plain browser id in its own
+-- module. Reloads and permission loss discard pending results.
+-- "go": to `url`, an http or https address, even the one it shows; "back": to
+--   the page before. `navigate` says when it loaded;
+-- "read": up to 32 KiB of `text` with omissions marked, plus `title` and `url`.
+--   Each element has a name such as `s1e2`, good until the page changes
+--   or is read again;
+-- "click", "fill" (`text`) and "press" (`key`), each on an `element` by that
+--   name: heard back with where it was, `at` `{ x, y, width, height }`;
+-- "scroll" by `x` and `y`: heard back with where the page is then;
+-- "picture": what shows, a PNG, as `picture`, a path `ui.image` shows and
+--   `app:answer` takes. A mod keeps its newest 50, for a day;
+-- "pause": while `paused` every other act is refused, and what was asked
+--   before is not heard. A dispatched action may still happen. Read again
+--   after resuming and check before retrying. For the user's own button.
+-- With `reply`, the mod hears it back with those, or `error`. What a page
+-- says is its own: give it to an agent as data. Only of a plugin the user gave
+-- `pages.control`, or of a mod the app ships.
+export type PageMsg = {
+	browser: string,
+	act: "go" | "back" | "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	url: string?,
+	element: string?,
+	text: string?,
+	key: ("enter" | "escape" | "up" | "down" | "left" | "right")?,
+	x: number?,
+	y: number?,
+	paused: boolean?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:text", msg = ... }` asks: the text `mod` (or the mods
 -- of `region`) draws, rows across and columns down, with what it mounts
 -- and without fields, hidden panes or closed popovers; and the text the
@@ -5088,22 +5274,40 @@ export type SuggestMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:show", msg = ... }` shows: where a mod of an installed
+-- package is, `mod` or the sender, by its `region`, with a note that says
+-- `text` (one line, up to 160 characters). Only in the `update` set off by the
+-- topic `app/turned-on`, which a package's mods hear as the user turns it on,
+-- or by the user's own click in the mod, or Enter in its field. The app's
+-- shell hears `{ mod, region, title, text?, turned_on, by }` on `app/show` and
+-- goes there. `reply` comes back as `SuggestMsg`'s.
+export type ShowMsg = {
+	text: string?,
+	mod: string?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
--- `text` (up to 32 KB), or why there is none in `error`.
+-- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
+-- `picture` takes the path of an unchanged `app:page` capture for this mod
+-- from the current window session since its last reload (up to 8 MiB).
 export type AnswerMsg = {
 	call: string,
 	text: string?,
+	picture: string?,
 	error: string?,
 }
 
 -- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
 -- before the user's first message, until it is sent again: up to 4000
--- characters; no `text` takes it back. The app forgets it as it closes, so
--- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
--- mod the app ships.
+-- characters; no `text` takes it back. With `window = true`, it is given only
+-- to chats that have a window beside them (not worktree or quiet chats). The
+-- app forgets it as it closes, so send it from `init`. Only of a plugin the
+-- user gave `chats.brief`, or of a mod the app ships.
 export type BriefMsg = {
 	text: string?,
+	window: boolean?,
 }
 
 -- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
@@ -5125,6 +5329,24 @@ export type KeepChatMsg = {
 	chat: string,
 	on: boolean,
 	reply: Data?,
+}
+
+-- What the app's shell alone hears on the topic `app/broken`: a list of these,
+-- each time what is broken of the mods it draws changes, and `{}` once all
+-- draws again. `error` may quote what the window holds.
+export type BrokenPart = {
+	mod: string,
+	-- The mounted copy (`shown` of `window-5#shown`), and the part of it that
+	-- broke (`window-5#shown/list#a`).
+	copy: string,
+	key: string,
+	error: string,
+	phase: "load" | "update" | "view",
+	-- What the copy is drawn with, and the message its `update` failed on.
+	props: Data?,
+	msg: Data?,
+	-- How often it was loaded: a changed file that fails alike is news.
+	loads: number,
 }
 
 -- What `{ to = "app:edit", msg = ... }` does to the sending mod's input
@@ -5167,6 +5389,11 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `desktop = true`, or the corner it opens at ("bottom-right" when true),
+-- makes it part of the desktop: under every window, on every Space, with no
+-- title bar, shadow or background, so that only what it draws is seen, and
+-- clicks beside that reach the desktop (macOS). Only as it opens: a window
+-- already open elsewhere is raised where it is.
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
 --
@@ -5189,6 +5416,7 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 		panel: boolean?,
+		desktop: (boolean | "top-left" | "top-right" | "bottom-left" | "bottom-right")?,
 		on_top: boolean?,
 		private: boolean?,
 		closed: Data?,
@@ -5239,13 +5467,22 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:page"` (`msg` a `PageMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
 }
 
 -- generated: provider types (just provider-types) start
+type ProviderAboutPublished = {
+	-- The app's own version, "1.11.0".
+	app: string,
+	-- That of the Moonframe it is built on.
+	moonframe: string,
+	-- "macOS 26.2 Tahoe, Apple M1 Pro, 32 GB RAM"; nil in a build without the
+	-- `system` capability.
+	system: string?,
+}
 type ProviderAgentsAgent = {
 	pid: number,
 	ppid: number,
@@ -5733,6 +5970,7 @@ export type MenuItem = {
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
 	hidden: boolean?,
+	mod: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -5847,6 +6085,10 @@ export type Mod<State> = {
 	-- `"package"` lets the mods of its own package (or app folder) message
 	-- it too: for one made of several.
 	guarded: (boolean | "package")?,
+	-- `false` writes nothing of it to the disk: neither its state nor the
+	-- topics it publishes. For what must not outlive the app, or starts
+	-- anew each time. Components it draws with an `id` still save theirs.
+	saved: boolean?,
 	-- What agents may do with it: `true` for its view, or commands and
 	-- what to tell them. Unset, nothing: leave it so for a mod with the
 	-- buttons that answer an agent's questions. A `guarded` one offers
@@ -6098,6 +6340,7 @@ type UseAgentChatProps = {
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
+	read recipes: boolean?,
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read machines: boolean?,
@@ -6114,12 +6357,14 @@ type UseAgentChatProps = {
 	read setup: { read card: any, read waits: string? }?,
 	read above: { any }?,
 	read tools: any,
+	read voice: any,
 	read no_agents: boolean?,
 	read title: string?,
 	read started: any,
 	read link: any,
 	read to: string?,
 	read view: any,
+	read focus: boolean?,
 }
 type UseAgentChatState = any
 type UseAgentRunTool = any
@@ -6498,6 +6743,7 @@ type UseChatBoxProps = {
 	read field: any,
 	read settings: { any }?,
 	read tools: any,
+	read voice: any,
 	read starting: boolean?,
 	read typed: boolean?,
 	read working: boolean?,
@@ -6651,6 +6897,7 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatRecipesProps = { read brief: string?, read prompt: string, read shows: boolean? }
 type UseChatShellProps = {
 	read key: string?,
 	read row: any,
@@ -7717,6 +7964,7 @@ type UseKanbanColumnProps = {
 	read accept: any,
 	read over: boolean?,
 	read marker: number?,
+	read fly: { string }?,
 	read [number]: any,
 }
 type UseKbdProps = {
@@ -8962,6 +9210,22 @@ type UseShareBarProps = {
 	read width: number?,
 	read height: number?,
 }
+type UseSharedPageStep = any
+type UseSharedPagePage = any
+type UseSharedPageProps = {
+	read id: string?,
+	read url: string?,
+	read profile: string?,
+	read page: UseSharedPagePage?,
+	read navigate: any,
+	read agent: string?,
+	read at: { read x: number, read y: number }?,
+	read paused: boolean?,
+	read pause: any,
+	read close: any,
+	read steps: { UseSharedPageStep }?,
+	read event: string?,
+}
 type UseSheetProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -9092,6 +9356,19 @@ type UseSparklineProps = {
 	read height: number?,
 	read hot: number?,
 }
+type UseSpeechModelsProps = {
+	read id: string?,
+	read engines: { any }?,
+	read voices: { any }?,
+	read listen: string?,
+	read speak: string?,
+	read to: string,
+	read asked: any,
+	read compact: boolean?,
+	read together: boolean?,
+}
+type UseSpeechModelsState = any
+type UseSpeechModelsRow = any
 type UseSplitTreeTreeNode = any
 type UseSplitTreeProps = {
 	read root: UseSplitTreeTreeNode,
@@ -9928,6 +10205,7 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-recipes"]: UseChatRecipesProps,
 	["chat-shell"]: UseChatShellProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,
@@ -10108,6 +10386,7 @@ type UseProps = {
 	["settings-page"]: UseSettingsPageProps,
 	["settings-row"]: UseSettingsRowProps,
 	["share-bar"]: UseShareBarProps,
+	["shared-page"]: UseSharedPageProps,
 	["sheet"]: UseSheetProps,
 	["shortcut-field"]: UseShortcutFieldProps,
 	["shortcuts"]: UseShortcutsProps,
@@ -10118,6 +10397,7 @@ type UseProps = {
 	["sign-in"]: UseSignInProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
+	["speech-models"]: UseSpeechModelsProps,
 	["split-tree"]: UseSplitTreeProps,
 	["split-view"]: UseSplitViewProps,
 	["spotlight-bars"]: UseSpotlightBarsProps,
@@ -10201,6 +10481,43 @@ end
 -- same but is too complex for the solver at every call.
 declare function use<K>(name: K & ("" | string)): (props: UseOf<K>) -> Element
 -- generated: component props end
+
+-- What each test in a plugin's `tests/*.luau` is given (docs/plugins.md): the
+-- file returns a table of `function(test: PluginTest)`, by what they check.
+export type PluginTest = {
+	-- An app as it first opens, with the plugin in it: `"moonframe"`, the
+	-- starter, or another by its name, such as `"simple"`. Nothing it had
+	-- before is there, and no provider runs.
+	open: (app: string) -> PluginTestApp,
+	-- A JSON file in the plugin's folder, such as a provider's published.json.
+	json: (path: string) -> any,
+	-- Fail unless both are the same, tables by what they hold.
+	equal: (got: any, want: any) -> (),
+	-- Fail unless `text` has `part` in it, as written; `lacks` if it has.
+	has: (text: string, part: string) -> (),
+	lacks: (text: string, part: string) -> (),
+}
+export type PluginTestApp = {
+	-- What the provider `name` publishes: `app.<name>` in views.
+	host: (name: string, value: any) -> (),
+	-- What pressing a control of the mod sends it; with `from`, a message from
+	-- that mod instead.
+	send: (to: string, msg: any, from: string?) -> (),
+	-- What the provider `name` answers the mod `to`.
+	answer: (name: string, msg: any, to: string) -> (),
+	-- What the app's shell says on a topic, such as `simple/chats`.
+	topic: (name: string, value: any) -> (),
+	-- The texts and buttons a mod shows, in order, parted by ` | `. A
+	-- component that keeps state of its own is left out.
+	text: (mod: string) -> string,
+	state: (mod: string) -> any,
+	-- What mods sent the provider since the last look.
+	sent: (provider: string) -> { any },
+	-- What mods asked of the app since the last look: `{ to = "app:notify",
+	-- title, body }`, `{ to = "app:awake", hold, display }`, and anything
+	-- else as text in `shown`.
+	asked: () -> { any },
+}
 
 -- Prints to the terminal that runs the app.
 declare function log(...: any): ()

@@ -4,7 +4,7 @@ use {
     crate::{Chats, auto, lock, missing, now_ms, project, room, versions},
     moonframe_core::Data,
     moonframe_providers::Handle,
-    serde_json::json,
+    serde_json::{Value, json},
 };
 
 impl Chats {
@@ -15,10 +15,12 @@ impl Chats {
             self.save(&state);
             state.keep_records();
         }
+        state.dirty |= state.teams.apply_stops();
         if !std::mem::take(&mut state.dirty) {
             return;
         }
         let now = now_ms();
+        let helpers = state.share_helpers();
         state.ticking = state.chats.iter().any(project::ticking);
         state.published_ms = now;
         let program = self.program.as_ref().map(|path| path.display().to_string());
@@ -38,14 +40,31 @@ impl Chats {
             "saved": state.versions.shared(),
             "setup": state.setup.shared(),
             "bar": state.bar.shared(),
+            "interface": state.interface.shared(),
             "menu_bar": state.quick.menu_bar,
             "new_chat_keys": state.quick.keys,
             "versions": versions::shared(&state),
+            "mends": state.versions.mends.on(),
+            "mends_full": state.versions.mends.full(now_ms()),
+            "busy": state.versions.all_busy(&state.chats),
             "auto": auto::shared(&state),
         });
         #[cfg(unix)]
         if self.scheduler.is_some() {
             published["scheduler"] = state.scheduler.badge.clone();
+        }
+        if self.copy_link.is_some() {
+            let eligible = state
+                .chats
+                .iter()
+                .filter(|chat| state.is_shareable(chat))
+                .map(|chat| (chat.id.clone(), state.can_start_share(chat).into()))
+                .collect();
+            published["live_links"] = Value::Object(eligible);
+            published["sharing"] = state.sharing.status();
+        }
+        if !helpers.is_empty() {
+            published["helpers"] = json!(helpers);
         }
         if !self.list_only.is_empty() {
             published["list_only_mods"] = json!(self.list_only);

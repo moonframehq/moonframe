@@ -1,7 +1,8 @@
 //! A row's or column's `carry` and `accept`: dragging things inside the
 //! app. Dragging a row with `carry` lifts a box of its size (the
 //! stylesheet's `carry` part) — or a compact chip when `carry_label` is
-//! given — that follows the pointer while the row dims; a row with `accept`
+//! given — that follows the pointer while the row dims. One in a stack with
+//! `fly` goes along with that itself, as `fly` draws it. A row with `accept`
 //! hears it move over, leave, and drop, as GPUI's own drag and drop delivers
 //! them. The innermost target under the pointer takes the drop.
 //!
@@ -170,11 +171,31 @@ impl Carried {
 }
 
 thread_local! {
-    /// The place of the row being carried, to draw it faint.
-    static CARRYING: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The row being carried, to draw it faint or under the pointer.
+    static CARRYING: RefCell<Option<Carrying>> = const { RefCell::new(None) };
     /// Set by Escape right before `stop_active_drag`, so `Ghost`'s release
     /// distinguishes cancellation from an outside drop.
     static CANCELLED: Cell<bool> = const { Cell::new(false) };
+}
+
+struct Carrying {
+    path: String,
+    /// The stack that flies it is in, which follows the pointer with it, and
+    /// where that lifted it.
+    flier: Option<Rc<str>>,
+    lifted_at: Point<Pixels>,
+}
+
+/// Where the pointer lifted the stack that flies under `key`, while it
+/// carries it.
+pub(super) fn lifted(key: &str, cx: &App) -> Option<Point<Pixels>> {
+    if !cx.has_active_drag() {
+        return None;
+    }
+    CARRYING.with_borrow(|carrying| {
+        let carrying = carrying.as_ref()?;
+        (carrying.flier.as_deref()? == key).then_some(carrying.lifted_at)
+    })
 }
 
 /// Marks the active carried drag as cancelled by Escape before GPUI drops it.
@@ -185,6 +206,8 @@ pub(crate) fn cancel() {
 /// What follows the pointer: a compact labeled chip when `carry_label` is
 /// set, else a box of the carried row's size in the `carry` look.
 struct Ghost {
+    /// The row itself is under the pointer, in the window it is from.
+    flies: bool,
     size: Size<Pixels>,
     offset: Point<Pixels>,
     label: Option<SharedString>,
@@ -193,7 +216,11 @@ struct Ghost {
 }
 
 impl Render for Ghost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let source = self.carried.source_window.get();
+        if self.flies && source == Some(window.window_handle().window_id()) {
+            return Empty.into_any_element();
+        }
         let theme = cx.theme();
         let base = &self.look.base;
         if let Some(label) = &self.label {
@@ -294,8 +321,18 @@ fn carry(
     place: &Place<'_>,
     cx: Cx,
 ) -> Stateful<Div> {
-    let lifted = cx.has_active_drag()
-        && CARRYING.with_borrow(|carrying| carrying.as_deref() == Some(place.path.as_str()));
+    // A chip stands for what it carries, which then stays where it is.
+    let flier = painter
+        .flier
+        .clone()
+        .filter(|_| pointer.carry_label.is_none());
+    let lifted = flier.is_none()
+        && cx.has_active_drag()
+        && CARRYING.with_borrow(|carrying| {
+            carrying
+                .as_ref()
+                .is_some_and(|carrying| carrying.path == place.path)
+        });
     let gated = pointer.carry_on.is_some();
     let armed = pointer
         .carry_on
@@ -332,7 +369,11 @@ fn carry(
     let start =
         move |carried: &Carried, offset: Point<Pixels>, window: &mut Window, cx: &mut App| {
             CANCELLED.set(false);
-            CARRYING.set(Some(carried.path.clone()));
+            CARRYING.set(Some(Carrying {
+                path: carried.path.clone(),
+                flier: flier.clone(),
+                lifted_at: window.mouse_position(),
+            }));
             carried
                 .source_window
                 .set(Some(window.window_handle().window_id()));
@@ -366,6 +407,7 @@ fn carry(
                 })
                 .detach();
                 Ghost {
+                    flies: flier.is_some(),
                     size,
                     offset,
                     label,

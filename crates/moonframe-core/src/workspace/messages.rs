@@ -19,6 +19,8 @@ struct Actor<'a> {
     /// The user pressed it: a click, or Enter in a field. Not what typing,
     /// scrolling, resizing or an agent brings about.
     pressed: bool,
+    /// Its package was turned on just now: nobody clicked in it.
+    turned_on: bool,
 }
 
 impl Workspace {
@@ -99,6 +101,7 @@ impl Workspace {
                 let actor = Actor {
                     name: from,
                     pressed,
+                    turned_on: false,
                 };
                 let to = to.as_deref().unwrap_or(from);
                 self.dispatch_message(from, to, msg.clone(), Some(actor));
@@ -157,16 +160,33 @@ impl Workspace {
         self.process_from(queue, None, None);
     }
 
+    /// Delivers `msg` to the mod `name`, whose package was just turned on.
+    /// Whether it had the app show where it is.
+    pub(super) fn tell_turned_on(&mut self, name: String, msg: Data) -> bool {
+        let actor = Actor {
+            name: &name,
+            pressed: false,
+            turned_on: true,
+        };
+        let queue = VecDeque::from([(TOPIC.to_owned(), name.clone(), msg)]);
+        self.process_from(queue, Some(actor), None)
+    }
+
     // A local control or a checked view action enters with a real actor.
     // Initialization, provider updates, topics and host replies do not.
+    // Returns whether a package had the shell show it.
     fn process_from(
         &mut self,
         mut queue: VecDeque<(String, String, Data)>,
         actor: Option<Actor<'_>>,
         publication: Option<&str>,
-    ) {
+    ) -> bool {
         let pressed = actor.is_some_and(|actor| actor.pressed);
+        let turned_on = actor.filter(|actor| actor.turned_on);
+        let turned_on = turned_on.map(|actor| actor.name);
+        let actor = actor.filter(|actor| !actor.turned_on);
         let actor = actor.map(|actor| actor.name);
+        let mut showed = false;
         let mut causes = (self.trace.strong_count() != 0)
             .then(|| causal::Cascade::new(actor, publication, &self.versions, queue.len()));
         let mut menu_target = None;
@@ -229,6 +249,22 @@ impl Workspace {
                     started_chat |= ask.kind == ChatAskKind::Start;
                     match self.ask_chats(&from, ask, clicked) {
                         Ok(sends) => {
+                            if let Some(c) = &mut causes {
+                                c.forward(queue.len(), sends.len());
+                            }
+                            queue.extend(sends);
+                        },
+                        Err(error) => self.refuse(&from, error),
+                    }
+                    continue;
+                }
+                if let Ok(Request::Show(ask)) = request {
+                    let is_from = |name: &str| agent_mod(name) == agent_mod(&from);
+                    let clicked = pressed && actor.is_some_and(is_from);
+                    let turned_on = turned_on.is_some_and(is_from);
+                    match self.show(&from, ask, clicked || turned_on, turned_on) {
+                        Ok(sends) => {
+                            showed |= sends.iter().any(|(_, to, _)| to == SHELL);
                             if let Some(c) = &mut causes {
                                 c.forward(queue.len(), sends.len());
                             }
@@ -444,6 +480,7 @@ impl Workspace {
             let started = history.as_ref().map(|_| Instant::now());
             let span = crate::span!("update", module = to.as_str()).entered();
             let updated = module.update(&msg);
+            let failed = updated.is_err();
             drop(span);
             match updated {
                 Ok(sends) if sends.len() > MAX_SENDS_PER_UPDATE => {
@@ -474,7 +511,11 @@ impl Workspace {
                         .update(causes.as_ref().and_then(|c| c.current), false);
                 }
             }
+            if failed {
+                self.breaks.failed(&to, msg);
+            }
         }
+        showed
     }
 
     /// Whether `from` may message `to`: always, unless `to` is a `guarded`
@@ -524,8 +565,13 @@ impl Workspace {
     }
 
     /// Whether the mods `a` and `b` are of one package, or one app folder.
-    fn come_together(&self, a: &str, b: &str) -> bool {
-        let source = |name| self.slot(name).and_then(Slot::source);
+    pub(super) fn come_together(&self, a: &str, b: &str) -> bool {
+        // An instance that is gone says its last words (a component's `leave`)
+        // as the mod it was one of.
+        let source = |name: &str| {
+            let of = name.split_once('#').map_or(name, |(of, _)| of);
+            (self.slot(name).or_else(|| self.slot(of))).and_then(Slot::source)
+        };
         let (Some(a), Some(b)) = (source(a), source(b)) else {
             return false;
         };
@@ -538,7 +584,7 @@ impl Workspace {
         &mut self,
         from: &str,
         name: &str,
-        value: Data,
+        mut value: Data,
         kept: bool,
     ) -> Result<Vec<(String, String, Data)>, Error> {
         let plain = !name.is_empty()
@@ -551,10 +597,40 @@ impl Workspace {
                 "`topic:{name}`: a topic is 1 to {MAX_TOPIC} of a-z, A-Z, 0-9, - _ . /; provider/ topics are the providers', app/ ones the app's and shell/ ones the shell's"
             )));
         }
+        // Simple's guarded shell and browser trust these two snapshots.
+        // Check the publisher before either delivery or retention for replay.
+        match name {
+            "simple/chats" if from != SHELL => {
+                return Err(Error::new("only the shell may publish simple/chats"));
+            },
+            "simple/stage" => {
+                let region = self
+                    .mods
+                    .get(from)
+                    .and_then(Slot::meta)
+                    .and_then(|m| m.region.as_deref());
+                if region != Some("stage") || scratch(from) {
+                    return Err(Error::new("only a stage mod may publish simple/stage"));
+                }
+                let Data::Map(fields) = &mut value else {
+                    return Err(Error::new("simple/stage needs a table of windows"));
+                };
+                fields.insert("by".to_owned(), from.into());
+            },
+            _ => {},
+        }
         let deliveries = self.deliveries(name, &value);
         if kept {
+            let module = self.slot(from).and_then(|slot| slot.module.as_ref());
+            let saved = module.is_none_or(Module::is_saved);
             if let Some(persist) = &self.persist {
-                persist.save_topic(name, &value);
+                if saved {
+                    self.unsaved_topics.remove(name);
+                    persist.save_topic(name, &value);
+                } else if self.unsaved_topics.insert(name.to_owned()) {
+                    // What a version of it that was saved may have left.
+                    persist.save_topic(name, &Data::Nil);
+                }
             }
             self.topics.insert(name.to_owned(), value);
         }
@@ -660,7 +736,7 @@ impl Workspace {
     }
 
     /// Whether `key` is an instance drawn, at any depth, by `owner`.
-    fn owned_by(&self, key: &str, owner: &str) -> bool {
+    pub(super) fn owned_by(&self, key: &str, owner: &str) -> bool {
         let mut at = key;
         while let Some(mounted) = self.instances.get(at) {
             if mounted.owner == owner {

@@ -216,3 +216,72 @@ fn edit_in_a_rows_menu_never_closes_its_editor() {
     let save = sent[0].get("save").unwrap();
     assert_eq!(save.get("value"), Some(&"typed".into()));
 }
+
+#[test]
+fn a_build_with_no_keychain_says_where_secrets_are() {
+    let (_dir, mut ws) = page();
+    let shown = lines(&ws);
+    assert!(shown.contains("Secrets stay in the Keychain") && !shown.contains("development build"));
+    // Also before anything was added.
+    let env = [("vars", Data::List(Vec::new())), ("in_file", true.into())];
+    ws.set_host("env", Data::map(env));
+    let shown = lines(&ws);
+    assert!(shown.contains("This development build can't use the Keychain"));
+    assert!(!shown.contains("stay in the Keychain"));
+}
+
+#[test]
+fn an_unavailable_agent_can_be_removed() {
+    let (_dir, mut ws) = page();
+    let scope = Data::map([
+        ("kind", "agents".into()),
+        ("agents", Data::List(vec!["codex".into(), "retired".into()])),
+    ]);
+    let var = Data::map([
+        ("name", "TOKEN".into()),
+        ("shown", "••••".into()),
+        ("secret", true.into()),
+        ("id", Data::Integer(4)),
+        ("scope", scope),
+    ]);
+    ws.set_host("env", Data::map([("vars", Data::List(vec![var]))]));
+    tell(&mut ws, Data::map([("edit", Data::Integer(4))]));
+    assert!(lines(&ws).contains("retired (unavailable)"));
+    pick(&mut ws, "retired (unavailable)");
+    tell(&mut ws, "save".into());
+    let sent = asked(&mut ws);
+    let scope = sent[0].get("save").unwrap().get("scope").unwrap();
+    assert_eq!(scope.get("agents"), Some(&Data::List(vec!["codex".into()])));
+}
+
+#[test]
+fn an_agents_key_is_a_row_that_opens_security() {
+    let (_dir, mut ws) = page();
+    let hosts = |names: &[&str]| Data::List(names.iter().map(|name| (*name).into()).collect());
+    let ssh = Data::map([
+        ("public", "ssh-ed25519 AAAA".into()),
+        ("hosts", hosts(&["db"])),
+        ("waiting", hosts(&["web"])),
+    ]);
+    let key = Data::map([
+        ("id", Data::Integer(9)),
+        ("name", "AGENT_SSH_KEY".into()),
+        ("secret", false.into()),
+        ("shown", "/keys/agent".into()),
+        ("scope", Data::map([("kind", "everywhere".into())])),
+        ("ssh", ssh),
+    ]);
+    ws.set_host("env", Data::map([("vars", Data::List(vec![key]))]));
+    let shown = lines(&ws);
+    assert!(shown.contains("1 host to confirm") && !shown.contains("/keys/agent"));
+    // Nothing here edits it, even asked to.
+    tell(&mut ws, Data::map([("edit", Data::Integer(9))]));
+    assert!(!lines(&ws).contains("Save"));
+    ws.take_requests();
+    pick(&mut ws, "AGENT_SSH_KEY 1 host to confirm Everywhere");
+    let asked = ws.take_requests();
+    assert!(
+        format!("{asked:?}").contains("settings-security"),
+        "{asked:?}"
+    );
+}

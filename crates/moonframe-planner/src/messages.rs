@@ -5,6 +5,7 @@ use {
     crate::{
         Planner,
         dates::{civil, day, format, label, last_day, split},
+        recurrence,
         values::{field, integer, scalar, text, truthy},
     },
     chrono::NaiveDate,
@@ -161,6 +162,9 @@ impl Planner {
             let today_str = day(today, None, 0);
             let is_habit = item.get("habit").is_some_and(truthy);
             let done = !is_done_today(item, &today_str);
+            if done && !is_habit && recurrence::advance(item).is_some() {
+                return true;
+            }
             item.insert("done".to_owned(), json!(done));
             if is_habit {
                 sync_habit_today(item, today, done);
@@ -348,6 +352,7 @@ impl Planner {
             }
         }
 
+        recurrence::configure(&mut item, msg, false);
         if let Some(items) = self.store.get_mut("items").and_then(Value::as_array_mut) {
             items.push(Value::Object(item));
         }
@@ -367,14 +372,30 @@ impl Planner {
                 changed = true;
             }
         }
+        let mut moved = false;
         if let Some(date) = msg.get("date").and_then(Value::as_str) {
             if date.is_empty() {
                 item.remove("date");
+                moved = true;
                 changed = true;
             } else if split(date).is_some() {
+                moved = item.get("date").and_then(Value::as_str) != Some(date);
                 item.insert("date".to_owned(), json!(day(today, Some(date), 0)));
                 changed = true;
             }
+        }
+        changed |= recurrence::configure(item, msg, moved);
+        if item.get("habit").is_some_and(truthy)
+            && let Some(goal) = msg.get("goal").and_then(integer).filter(|&g| g > 0)
+            && item.get("goal").and_then(integer) != Some(goal)
+        {
+            let progress = habit_progress_for_day(item, &day(today, None, 0));
+            item.insert("goal".into(), json!(goal));
+            item.insert("progress".into(), json!(progress.min(goal)));
+            item.insert("progress_date".into(), json!(day(today, None, 0)));
+            item.insert("done".into(), json!(progress >= goal));
+            sync_habit_today(item, today, progress >= goal);
+            changed = true;
         }
         if let Some(time) = msg.get("time").and_then(Value::as_str) {
             if time.is_empty() {
@@ -682,6 +703,7 @@ impl Planner {
                 .is_some_and(|d| d < today_str);
             if is_task && !done && earlier {
                 item.insert("date".to_owned(), json!(today_str));
+                item.remove("repeat_day");
                 if item.get("habit").is_some_and(truthy) {
                     item.insert("done".to_owned(), json!(false));
                 }

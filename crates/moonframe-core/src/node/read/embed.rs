@@ -63,12 +63,32 @@ pub(super) fn plain_id(value: &Value, cx: &Cx) -> Result<String, Error> {
 
 impl Build for Browser {
     const KEYS: &'static [&'static [&'static str]] = &[TYPE, LOOK, &[
-        "id", "url", "folder", "storage", "zoom", "navigate", "loading", "popups", "block", "hide",
+        "id",
+        "url",
+        "folder",
+        "storage",
+        "profile",
+        "zoom",
+        "navigate",
+        "loading",
+        "popups",
+        "block",
+        "hide",
         "blocking",
+        "resume_url",
     ]];
 
     fn build(_: Element, fields: &Fields, _: &mut Tree<'_>) -> Result<Self, Error> {
         let url = fields.get::<WebUrl>("url")?.map(|url| url.0);
+        let resume_url = fields.get::<WebUrl>("resume_url")?.map(|url| url.0);
+        if let Some(resume) = &resume_url
+            && (!is_remote_url(resume) || !url.as_deref().is_some_and(is_remote_url))
+        {
+            return Err(fields
+                .cx()
+                .key("resume_url")
+                .fail("resume_url and url must both be web addresses"));
+        }
         let folder = fields.get::<AppFolder>("folder")?.map(|folder| folder.0);
         if url.is_some() && folder.is_some() {
             return Err(fields
@@ -82,6 +102,13 @@ impl Build for Browser {
                 .cx()
                 .key("storage")
                 .fail("`storage` keeps a folder app's localStorage: it goes with `folder`"));
+        }
+        let profile = fields.get::<StorageKey>("profile")?.map(|key| key.0);
+        if profile.is_some() && folder.is_some() {
+            return Err(fields
+                .cx()
+                .key("profile")
+                .fail("`profile` is for web pages: a folder app keeps its own `storage`"));
         }
         let popups = fields
             .get::<hosts::PopupHosts>("popups")?
@@ -115,11 +142,13 @@ impl Build for Browser {
             block: (!block.is_empty()).then(|| std::sync::Arc::new(block)),
             blocking: fields.get("blocking")?.unwrap_or(true),
             url,
+            resume_url,
             zoom: fields.number("zoom", 0.25..=5.0)?.unwrap_or(1.0),
             navigate: fields.get("navigate")?,
             loading: fields.get("loading")?,
             folder,
             storage,
+            profile,
         })
     }
 }

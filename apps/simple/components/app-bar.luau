@@ -7,18 +7,23 @@ local account_asks = use "account-asks"
 local app_pin = use "app-pin"
 local copy_link = use "copy-link"
 local icon_button = use "icon-button"
+local update_button = use "update-button"
 
 type Props = {
 	-- One of `simple-apps`.
 	app: any,
 	-- The way back to what showed before, with its `title`.
 	back: any?,
+	-- The navigation may have no way back to the chats, so the bar has one.
+	chats_button: boolean?,
 	-- Room for the window's buttons.
 	lights: any,
 	-- For a chat's question about an account, heard while an app shows too.
 	accounts: any,
 	chats: { any }?,
 	live: { any }?,
+	-- `app.update`.
+	update: any,
 }
 
 return component {
@@ -30,8 +35,10 @@ return component {
 	props = {
 		["app"] = "one of `simple-apps`",
 		["back"] = "what showed before, from `app-go`: a button leads back to it",
+		["chats_button"] = "it has a button back to the chats, where the navigation may have none",
 		["lights"] = "room for the window's buttons",
 		["accounts"] = "`app.accounts`, whose questions show here too",
+		["update"] = "`app.update`, offered here too",
 	},
 	example = { app = { id = "example", title = "Calendar" } },
 
@@ -45,9 +52,12 @@ return component {
 			align = "center",
 			props.lights or false,
 			props.back and props.back.title and ui.button { props.back.title, icon = "arrow-left", small = true, variant = "ghost", tooltip = `Back to {props.back.title}`, msg = { go = { back = true } } },
+			props.chats_button and not (props.back and props.back.title) and ui.button { "Chats", icon = "arrow-left", small = true, variant = "ghost", tooltip = "Back to the chats", msg = { activity = false } },
 			ui.spacer(),
 			ui.text { found.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
+			-- The same one as `simple-bar`'s, so it stays open from one to the other.
+			update_button { id = "update", update = props.update },
 			props.accounts and account_asks { accounts = props.accounts, chats = props.chats or {}, live = props.live or {} },
 			app_pin { mod = found.id, on = found.kept },
 			copy_link { kind = "app", target = found.id },

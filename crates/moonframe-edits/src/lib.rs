@@ -41,6 +41,9 @@
 //! which meets the provider in a folder ([`mailbox`]): the provider keeps
 //! the edit there as `current.json` and answers the requests left in its
 //! `inbox/` on each tick, with what a click could do and no more.
+//!
+//! With `[settings] private = true`, Video Studio instead uses the isolated
+//! request/reply protocol in [`private`]. No mailbox, publication or ticks.
 
 // keep-sorted start
 mod file;
@@ -48,6 +51,7 @@ mod here;
 pub mod mailbox;
 pub mod mcp;
 mod panel;
+mod private;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
@@ -70,6 +74,7 @@ const HISTORY: usize = 30;
 
 #[derive(Default)]
 pub struct Edits {
+    private: Option<private::Studio>,
     /// The mods that may change the edit (`[settings] editors`).
     editors: Mods,
     /// The mods that may name a file to open or save (`[settings] files`):
@@ -131,6 +136,14 @@ pub fn blank(name: &str, fps: f64, width: u32, height: u32) -> Document {
 
 impl Native for Edits {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        match host.settings().get("private") {
+            Some(Data::Bool(true)) => {
+                self.private = Some(private::Studio::new(host.settings()));
+                return Ok(());
+            },
+            None | Some(Data::Bool(false)) => {},
+            _ => return Err("edit.private must be a boolean".into()),
+        }
         self.mailbox = match host.settings().get("folder").and_then(Data::as_str) {
             Some(dir) if !dir.is_empty() => file::expand(dir),
             _ => mailbox::own_dir(),
@@ -149,11 +162,20 @@ impl Native for Edits {
         Ok(())
     }
 
+    fn needs_tick(&self) -> bool {
+        self.private.is_none()
+    }
+
     fn tick(&mut self, host: &Handle) {
-        self.serve_agents(host);
+        if self.private.is_none() {
+            self.serve_agents(host);
+        }
     }
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
+        if let Some(studio) = &mut self.private {
+            return studio.receive(host, from, message);
+        }
         let json = moonframe_providers::to_json(&message);
         let asked = json
             .as_object()
@@ -519,6 +541,12 @@ impl Edits {
                 .fail("the edit provider takes apply, undo, redo, new, load, open and save");
         }
         if self.editor.revision != before {
+            self.changed();
+        }
+    }
+
+    fn changed(&mut self) {
+        if !self.selected.is_empty() {
             let clips: std::collections::HashSet<&str> = self
                 .editor
                 .document
@@ -527,10 +555,10 @@ impl Edits {
                 .flat_map(|t| t.clips.iter().map(|c| c.id.as_str()))
                 .collect();
             self.selected.retain(|id| clips.contains(id.as_str()));
-            self.dirty = true;
-            if self.path.is_some() {
-                self.save();
-            }
+        }
+        self.dirty = true;
+        if self.path.is_some() {
+            self.save();
         }
     }
 

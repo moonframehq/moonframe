@@ -23,6 +23,7 @@ icu_decimal.workspace     = true
 icu_locale_core.workspace = true
 intl-memoizer.workspace   = true
 mlua.workspace            = true
+moonkit-luau.workspace    = true
 roxmltree.workspace       = true
 serde.workspace           = true
 serde_json.workspace      = true
@@ -59,7 +60,15 @@ name    = "plugins_bench"
 
 [[bench]]
 harness = false
+name    = "simple_layouts_bench"
+
+[[bench]]
+harness = false
 name    = "simple_shell_bench"
+
+[[bench]]
+harness = false
+name    = "simple_voice_bench"
 
 [[bench]]
 harness = false

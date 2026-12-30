@@ -46,6 +46,7 @@ mod peaks;
 pub mod perf;
 mod persist;
 mod pick_report;
+pub mod plugin_tests;
 mod read;
 mod received;
 mod request;
@@ -83,17 +84,17 @@ pub use {
     pick_report::{PickReport, Sends},
     read::MAX_DOCUMENT,
     request::{
-        APP, AccessibilityRequest, AllowFiles, AllowHttp, AppIcon, Appearance, Awake, Capture,
-        Captured, ChatAsk, ChatAskKind, CornerAt, CornerRequest, DesktopCommand, DesktopComponent,
-        DesktopComponentSize, DesktopRequest, DesktopScope, DesktopStateSchema, Devtools,
-        DevtoolsPlace, Dock, Edit, EditChange, FrontApp, FrontSelection, Guard, Hotkey, ICON_TYPES,
-        MAX_BRIEF, MAX_DROPPED, MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED, MAX_SUGGESTED_LINES,
-        MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, PaneWindow, Paper, Pdf, PdfSource, Pick,
-        PickBlock, PickKind, PickedBlock, PrivacyPane, PrivacyRequest, Request, Room,
-        SETTINGS_CONNECTIONS, SOUND_TYPES, ScratchWindow, Selected, SelectionRequest, Share, Sound,
-        Splice, StatusEntry, StatusIcon, StatusItem, StatusLook, Suggestion, TextOf, TextRequest,
-        ToolAnswer, TryVariant, WindowRequest, WindowRestoreRequest, WindowStateRequest,
-        public_address,
+        APP, AccessibilityRequest, AllowFiles, AllowHttp, AppIcon, Appearance, Awake, Brief,
+        Capture, Captured, ChatAsk, ChatAskKind, CornerAt, CornerRequest, DesktopCommand,
+        DesktopComponent, DesktopComponentSize, DesktopRequest, DesktopScope, DesktopStateSchema,
+        Devtools, DevtoolsPlace, Dock, Edit, EditChange, FrontApp, FrontSelection, Guard, Hotkey,
+        ICON_TYPES, MAX_BRIEF, MAX_DROPPED, MAX_SELECTION, MAX_SOURCE, MAX_SUGGESTED,
+        MAX_SUGGESTED_LINES, MAX_ZOOM, MIN_ZOOM, Notification, NowPlaying, PageAct, PageKey,
+        PageRequest, PaneWindow, Paper, Pdf, PdfSource, Pick, PickBlock, PickKind, PickedBlock,
+        PrivacyPane, PrivacyRequest, Request, Room, SETTINGS_CONNECTIONS, SOUND_TYPES,
+        ScratchWindow, Selected, SelectionRequest, Share, Sound, Splice, StatusEntry, StatusIcon,
+        StatusItem, StatusLook, Suggestion, TextOf, TextRequest, ToolAnswer, TryVariant, Update,
+        WindowRequest, WindowRestoreRequest, WindowStateRequest, public_address,
     },
     roots::{AppLayer, Grants, Replaces, Roots, mod_name},
     schema::{
@@ -118,10 +119,10 @@ pub use {
     workspace::{
         AgentOffer, AgentTools, CaptureError, CaptureGrant, CapturePicker, CatalogueJob,
         ComponentCapture, ComponentReplay, DEMO, DEVTOOLS, DEVTOOLS_ACTIVITY, EditPreview,
-        EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView, PROVIDER, PreparedCatalogue, PreparedShell,
-        ReadAhead, ReplayJob, ReplayResult, ReplayedEdit, SHELL, ShellLoader, ShellReload, Slot,
-        TOPIC, TabsJob, ViewCause, ViewContext, ViewDiagnostics, ViewSample, ViewWork, WaitingTabs,
-        Workspace, agent_mod, causal, personal,
+        EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView, PROVIDER, PageAccess, PreparedCatalogue,
+        PreparedShell, ReadAhead, ReplayJob, ReplayResult, ReplayedEdit, SHELL, ShellLoader,
+        ShellReload, Slot, TOPIC, TabsJob, ViewCause, ViewContext, ViewDiagnostics, ViewSample,
+        ViewWork, WaitingTabs, Workspace, agent_mod, causal, personal,
     },
 };
 

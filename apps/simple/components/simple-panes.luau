@@ -16,6 +16,7 @@ type Props = {
 	panel: boolean,
 	sizes: { sidebar: number, panel: number },
 	panel_width: number?,
+	sidebar_width: number?,
 	kinds: { any }?,
 	plugins: { string }?,
 	chat: string?,
@@ -25,6 +26,7 @@ type Props = {
 	-- Where each of the chat's views shows (components/window-places).
 	views: { any }?,
 	agents: { n: number, job: string?, pick: (string | boolean)? }?,
+	front: { n: number, mod: string }?,
 }
 
 return component {
@@ -32,7 +34,7 @@ return component {
 	category = "Simple",
 	icon = "columns-3",
 	description = "A chat with a package's sidebar on its left and the panel of tabs on its right.",
-	when = "Simple's shell only: it hears `resized` as the panel is dragged wider.",
+	when = "Simple's shell only: it hears `resized` as the panel is dragged wider, `sidebar_resized` as the sidebar is.",
 	props = {
 		["progress"] = "the current chat’s progress and outstanding questions",
 		["bar"] = "what is over the chat, its window and the panel",
@@ -44,6 +46,7 @@ return component {
 		["panel"] = "the panel shows",
 		["sizes"] = "how wide each starts",
 		["panel_width"] = "how wide the user dragged the panel",
+		["sidebar_width"] = "how wide they dragged the sidebar",
 		["kinds"] = "the shell's `app.kinds`, for the plugins' titles",
 		["plugins"] = "the mods packages add to the region `right`",
 		["chat"] = "the `app.chat` chat shown, once started",
@@ -51,6 +54,7 @@ return component {
 		["mod"] = "the window whose agent may list tabs",
 		["listed"] = "the tabs it lists",
 		["agents"] = "its sub-agents have a tab: what of them was last asked for, { n, pick }",
+		["front"] = "the plugin whose tab was last asked for, { n, mod }",
 		["views"] = "where each of its views shows: { id, title, at }",
 	},
 	example = { main = ui.text "The chat", sidebar = false, panel = false, sizes = { sidebar = 240, panel = 320 } },
@@ -68,9 +72,10 @@ return component {
 		end
 		return ui.hsplit {
 			id = "sidebar",
+			resize = "sidebar_resized",
 			ui.pane {
 				class = "simple-sidebar",
-				size = sizes.sidebar,
+				size = props.sidebar_width or sizes.sidebar,
 				reset = sizes.sidebar,
 				min = 180,
 				max = 360,
@@ -99,7 +104,7 @@ return component {
 						visible = props.panel,
 						lazy = true,
 						gap = "none",
-						side_panel { id = "side", progress = props.progress, width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed, views = props.views, agents = props.agents },
+						side_panel { id = "side", progress = props.progress, width = width, plugins = plugins, titles = titles, chat = props.chat, blank = props.blank, mod = props.mod, listed = props.listed, views = props.views, agents = props.agents, wanted = props.front },
 					},
 				},
 			},

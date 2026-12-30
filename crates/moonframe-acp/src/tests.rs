@@ -1,5 +1,5 @@
 use {
-    super::*,
+    crate::*,
     moonframe_providers::{Event, from_json},
     std::{
         sync::Mutex,
@@ -32,6 +32,22 @@ reply '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","up
 reply '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 sleep 30
 "#;
+
+#[cfg(unix)]
+#[test]
+fn configured_agent_uses_the_search_path_before_the_run_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = dir.path().join("agent");
+    std::os::unix::fs::symlink("/bin/sh", &tool).unwrap();
+    let mut acp = Acp::default();
+    acp.path.push(dir.path());
+    acp.commands
+        .push(("claude".into(), vec!["./agent".into(), "--acp".into()]));
+    assert_eq!(
+        acp.locate(agents::find("claude").unwrap()),
+        agents::Found::Installed(tool, vec!["--acp".into()])
+    );
+}
 
 struct Rig {
     acp: Acp,
@@ -816,6 +832,8 @@ reply '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'
 #[cfg(unix)]
 mod app;
 mod bench;
+#[cfg(unix)]
+mod mode;
 #[cfg(unix)]
 mod quit;
 mod replies;

@@ -2,8 +2,8 @@
 
 use {
     crate::{
-        Chat, Chats, Phase, State, attach, bar::Bar, kept::Kept, lock, program, quick::Quick,
-        recording, remote, wake, warm,
+        Chat, Chats, Phase, State, attach, bar::Bar, interface::Interface, kept::Kept, lock,
+        program, quick::Quick, recording, remote, wake, warm,
     },
     herdr_chat_protocol::EndpointId,
     moonframe_providers::Handle,
@@ -23,6 +23,7 @@ impl Chats {
             .map(|chat| {
                 json!({
                     "id": chat.id, "owner": chat.owner, "agent": chat.agent, "cwd": chat.cwd,
+                    "folder": chat.folder.as_ref().and_then(|folder| folder.to_str()),
                     "created": chat.created, "pid": chat.pid,
                     "endpoint": chat.endpoint.as_ref().map(EndpointId::as_str),
                     "session": chat.session, "favorite": chat.favorite,
@@ -48,7 +49,9 @@ impl Chats {
             &partial,
             json!({
                 "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
+                "interface": state.interface.shared(),
                 "quick": state.quick.record(), "kept": state.kept.record(),
+                "mends": state.versions.mends.record(),
                 "shown": state.shown.record(|id| state.chats.iter().any(|chat| chat.id == id)),
             })
             .to_string(),
@@ -87,6 +90,7 @@ impl Chats {
         let leaving = leaving.into_iter().flatten();
         state.remote.leaving = leaving.filter_map(remote::Leaving::restore).collect();
         state.bar = saved.get("bar").map(Bar::restore).unwrap_or_default();
+        state.interface = Interface::restore(&saved["interface"]);
         state.quick = Quick::restore(&saved["quick"]);
         state.kept = Kept::restore(&saved["kept"]);
         for record in records {
@@ -123,6 +127,7 @@ impl Chats {
                 endpoint,
                 host: there,
                 session: text("session"),
+                folder: text("folder").map(Into::into),
                 phase: if running {
                     Phase::Reconnecting
                 } else if ended {

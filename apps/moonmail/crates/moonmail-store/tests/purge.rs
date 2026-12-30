@@ -59,7 +59,7 @@ impl Fixture {
 
 fn mail(id: &str, references: &str, word: &str) -> String {
     format!(
-        "From: {word} <{word}@example.org>\r\nTo: {ME}\r\nCc: cc-{word}@example.org\r\nSubject: About {word}\r\nMessage-ID: <{id}>\r\n{references}List-Id: <list-{word}.example.org>\r\n\r\nThe {word} is here.\r\n"
+        "From: {word} <{word}@example.org>\r\nTo: {ME}\r\nCc: cc-{word}@example.org\r\nSubject: About {word}\r\nMessage-ID: <{id}>\r\n{references}List-Id: <list-{word}.example.org>\r\nList-Unsubscribe: <https://{word}.example.org/leave>\r\n\r\nThe {word} is here.\r\n"
     )
 }
 
@@ -112,6 +112,27 @@ fn a_purged_message_leaves_no_word_and_its_number_is_not_used_again() -> Result 
     drop(f.archive);
     let archive = Archive::open(f.dir.path())?;
     assert_eq!(archive.live_total()?, 2);
+    Ok(())
+}
+
+#[test]
+fn who_waited_for_an_answer_goes_with_the_message() -> Result {
+    let mut f = Fixture::new()?;
+    let gone = f.add(
+        1,
+        &format!("From: pelican@example.org\r\nTo: {ME}\r\nSubject: Lunch?\r\n\r\nWell?\r\n"),
+    )?;
+    let waiting = |f: &Fixture| -> Result<i64> {
+        let db = rusqlite::Connection::open(f.dir.path().join("archive.sqlite3"))?;
+        let sql = "SELECT COUNT(*) FROM reply_threads WHERE counterparty LIKE 'pelican%'";
+        Ok(db.query_row(sql, [], |row| row.get(0))?)
+    };
+    assert_eq!(waiting(&f)?, 1);
+    f.left(&[])?;
+    f.archive.purge_messages(&[gone])?;
+    assert_eq!(waiting(&f)?, 0);
+    f.archive.reply_zero_sync_dirty()?;
+    assert_eq!(waiting(&f)?, 0);
     Ok(())
 }
 

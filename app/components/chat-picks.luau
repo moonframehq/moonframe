@@ -26,9 +26,35 @@ local function pick(picks: any, send: string?, setting: string, choice: any)
 	end
 end
 
+-- A number for what a new chat starts with: another agent or setting picked
+-- gives another, and an id takes few characters where a setting's may be any.
+local function stamp(settings: { [string]: any }?, ...: string): number
+	local parts = { ... }
+	for id, value in settings or {} do
+		table.insert(parts, `{id}={value}`)
+	end
+	table.sort(parts)
+	local hash = 7
+	for _, byte in { string.byte(table.concat(parts, "|"), 1, -1) } do
+		hash = (hash * 31 + byte) % 2147483647
+	end
+	return hash
+end
+
+-- What a new chat starts with, to show: the picks, else the app's `modes`.
+local function start(picks: any, mode: any): any
+	if mode and (picks == nil or picks.mode == nil) then
+		picks = if picks then table.clone(picks) else {}
+		picks.mode = mode
+	end
+	return picks
+end
+
 local all = {
+	start = start,
 	picked = picked,
 	pick = pick,
+	stamp = stamp,
 }
 
 return component {

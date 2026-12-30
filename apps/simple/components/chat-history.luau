@@ -15,16 +15,19 @@
 local confirm = use "confirm"
 local copy_row = use "copy-row"
 local example_gallery = use "example-gallery"
+local recipe_picker = use "recipe-picker"
 local history_lines = use "history-lines"
+local history_menu = use "history-menu"
 local history_picked = use "history-picked"
 local history_picks = use "history-picks"
 local history_rail = use "history-rail"
 local history_row = use "history-row"
 local history_watch = use "history-watch"
 local icon_button = use "icon-button"
-local learn_offer = use "learn-offer"
+local saved_uis = use "saved-uis"
 local picks: any = history_picks { data = true }
 local lines: any = history_lines { data = true }
+local menu_of: any = history_menu { data = true }
 local pack: (Row) -> string = lines.pack
 local unpack_row: (string) -> Row = lines.unpack_row
 local id_of: (Item) -> string? = lines.id_of
@@ -39,6 +42,7 @@ type Pages = { place: any, items: { Item }, at: { [string]: number }, count: num
 type State = {
 	-- The place shown; until the user picks one, what `start` says.
 	place: any,
+	recipes: boolean?,
 	query: string,
 	-- Numbers the searches, so an answer to an older one is dropped.
 	seq: number,
@@ -83,6 +87,10 @@ type Props = {
 	copies: { any }?,
 	shown: string?,
 	start: string?,
+	saved: { any }?,
+	opens: string?,
+	width: number?,
+	words: string?,
 	narrow: boolean?,
 	mac: boolean?,
 }
@@ -116,22 +124,7 @@ local function act(msg: any): any
 	return ask(msg, "history:act")
 end
 
-local function place_of(state: State, props: Props): any
-	if state.place ~= nil then
-		return state.place
-	elseif props.start then
-		return props.start
-	end
-	-- With no chat yet, there are the examples to see.
-	local none = props.history and props.history.total == 0 and #(props.copies or {}) == 0
-	local examples = props.examples
-	return if none and examples and not examples.hidden then "examples" else "recent"
-end
-
--- Whether the provider has the chats of a place.
-local function paged(place: any): boolean
-	return place ~= "examples" and place ~= "received"
-end
+local place_of, paged = lines.place_of, lines.paged
 
 local function fresh(place: any, want: number): Pages
 	return { place = place, items = {}, at = {}, count = 0, day = nil, next = nil, want = want }
@@ -432,6 +425,7 @@ end
 
 local function go(state: State, props: Props, place: any): { any }
 	state.place = place
+	state.recipes = nil
 	state.rail = false
 	state.at = nil
 	state.query = ""
@@ -660,8 +654,18 @@ local function step(state: State, msg: any, props: Props): { any }
 		return pick_all(state, items_of(state, props) or {})
 	elseif kind == "delete-picked" then
 		state.asks = if #picked.order > 0 then { picked = true, name = "" } :: any else nil
+	elseif kind == "recipes" then
+		state.recipes = not state.recipes
 	elseif kind == "find" then
+		if state.recipes then
+			return { { to = "recipe-picker#ideas", msg = "find" } }
+		end
+		if place_of(state, props) == "saved" then
+			return { { to = "saved-uis#saved", msg = "find" } }
+		end
 		state.focus = true
+	elseif kind == "show-chats" then
+		return if place_of(state, props) == "saved" then go(state, props, "recent") else {}
 	elseif kind == "left" then
 		state.focus = false
 	elseif kind == "settings" then
@@ -729,30 +733,15 @@ local function step(state: State, msg: any, props: Props): { any }
 		local sends = go(state, props, "recent")
 		table.insert(sends, act { hide_examples = true })
 		return sends
-	elseif msg.example or msg.copy or msg.delete_copy then
+	elseif msg.action == "delete_ui" then
+		if place_of(state, props) == "saved" then
+			return { { to = "saved-uis#saved", msg = msg } }
+		end
+		state.problem = if msg.ok then nil else msg.error
+	elseif msg.recipe or msg.example or msg.copy or msg.delete_copy or msg.open_ui or msg.seed or msg.start_with or msg.ask then
 		return { { to = "parent", msg = msg } }
 	end
 	return {}
-end
-
-local function menu_of(row: Row, folders: { any }): { any }
-	local places: { any } = {}
-	for _, folder in folders do
-		table.insert(places, { id = `to:{folder.id}`, label = folder.name, icon = "folder", checked = row.folder == folder.id })
-	end
-	if #places > 0 then
-		table.insert(places, { id = "no-folder", label = "No Folder", checked = not row.folder })
-		table.insert(places, "separator")
-	end
-	table.insert(places, { id = "new-folder", label = "New Folder…", icon = "folder-plus" })
-	return {
-		{ id = "read", label = if row.unread then "Mark as Read" else "Mark as Unread", icon = if row.unread then "check" else "circle-dot" },
-		{ id = "favorite", label = if row.favorite then "Remove from Favorites" else "Add to Favorites", icon = "star" },
-		{ id = "move", label = "Move to", icon = "folder", items = places },
-		"separator",
-		{ id = "select", label = "Select", icon = "list-checks" },
-		{ id = "delete", label = "Delete…", icon = "trash-2", danger = true },
-	}
 end
 
 local function count_of(count: number, more: boolean): string
@@ -774,14 +763,18 @@ return component<<Props>> {
 	title = "Chat History",
 	category = "Simple",
 	icon = "history",
-	description = "Earlier Chats: folders on the left, chats by date, unread ones marked, and a search in all that was said.",
-	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = <a line each: id, window> }`, `learn`, `learn-pause`, `learn-stop`, `settings` and `history` to close.",
+	description = "Earlier Chats: folders and saved UIs on the left, chats by date, unread ones marked, and a search in all that was said.",
+	when = "Simple's shell only. It asks the chat provider through the shell with `{ ask = <message> }`, and tells it `{ open = row }`, `{ example = id }`, `{ copy = id }`, `{ delete_copy = id }`, `{ forget = id, cwd }`, `{ forget_all = <a line each: id, window> }`, `learn`, `learn-pause`, `learn-stop`, `settings`, what `saved-uis` sends and `history` to close.",
 	props = {
 		["history"] = "`app.chat.history`: { revision, total, unread, folders, keep }",
 		["examples"] = "`app.chat.examples`",
 		["copies"] = "the chats someone sent, { id, title, from? }",
 		["shown"] = "the id of the chat or copy open behind it",
+		["saved"] = "`app.chat.saved`, the saved UIs",
+		["opens"] = "what Simple opens with, as `saved-uis` has it",
+		["width"] = "what it all has to fill",
 		["start"] = "the place to open on; Recent, or Examples while there is no chat",
+		["words"] = "what to open on a search for",
 		["narrow"] = "no room for the places beside the list: they fold away behind a button",
 		["mac"] = "name the search's shortcut as a Mac does",
 	},
@@ -800,13 +793,13 @@ return component<<Props>> {
 
 	subscribe = { "simple/learn" },
 
-	init = function(previous: any)
+	init = function(previous: any, props: Props)
 		-- Each time it opens it starts from the top.
 		local kept = previous or {}
 		picked, gone = picks.new(), {}
-		return {
+		local state = {
 			place = nil,
-			query = "",
+			query = props.words or "",
 			seq = kept.seq or 0,
 			asked = kept.asked or 0,
 			eager = false,
@@ -816,6 +809,7 @@ return component<<Props>> {
 			rail = false,
 			unoffered = kept.unoffered == true,
 		} :: State
+		return state, if state.query ~= "" then search(state) else nil
 	end,
 
 	update = function(state: State, msg: any, props: Props)
@@ -835,9 +829,11 @@ return component<<Props>> {
 		for _, kind in (app and app.kinds) or {} do
 			windows[kind.kind] = kind
 		end
+		local bundled = app and app.bundled_components
 		local rail = history_rail {
 			place = if found then nil else place,
 			unread = history.unread,
+			saved = #(props.saved or {}),
 			folders = folders,
 			received = #(props.copies or {}) > 0,
 			examples = props.examples,
@@ -874,9 +870,15 @@ return component<<Props>> {
 			}
 		end
 
+		-- They have a search of their own.
+		local shelf = not found and place == "saved"
 		local body: any = ui.column { grow = true }
-		if not found and place == "examples" then
+		if state.recipes then
+			body = recipe_picker { id = "ideas", narrow = props.narrow }
+		elseif not found and place == "examples" then
 			body = ui.column { grow = true, gap = "none", example_gallery { examples = (props.examples and props.examples.list) or {} } }
+		elseif shelf then
+			body = saved_uis { id = "saved", start = props.opens or "last", kinds = app and app.kinds, width = (props.width or 680) - (if props.narrow then 0 else RAIL), narrow = props.narrow, folded = not state.rail, mac = props.mac }
 		elseif items and #items == 0 and (found or not pages or pages.next == nil) then
 			body = ui.row { grow = true, justify = "center", style = { padding = { 40, 0 } }, ui.text { empty(state, place, found), tone = "muted" } }
 		elseif items then
@@ -920,7 +922,7 @@ return component<<Props>> {
 			ui.column {
 				grow = true,
 				gap = "none",
-				ui.row {
+				not shelf and not state.recipes and ui.row {
 					shrink = false,
 					align = "center",
 					gap = "small",
@@ -960,7 +962,13 @@ return component<<Props>> {
 					ui.spacer(),
 					ui.text { if state.picking then "↑↓ to move, ↩ to tick" else "↑↓ to move, ↩ to open", size = "small", tone = "muted" },
 				},
-				not found and place == "recent" and learn_offer { apps = app and app.past and app.past.apps, elsewhere = app and app.past and app.past.elsewhere, memories = app and app.memories, learning = state.learning, unoffered = state.unoffered },
+				not found and place == "recent" and bundled and bundled["learn-offer"] and (use "learn-offer") {
+					apps = app.past and app.past.apps,
+					elsewhere = app.past and app.past.elsewhere,
+					memories = app.memories,
+					learning = state.learning,
+					unoffered = state.unoffered,
+				},
 				body,
 				state.picking and history_picked { count = #picked.order, some = found and hits ~= nil and hits.more, busy = state.all },
 			},

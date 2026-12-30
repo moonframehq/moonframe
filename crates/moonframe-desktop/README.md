@@ -270,6 +270,8 @@ use std::sync::Arc;
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 # let dir = tempfile::tempdir()?;
+# #[cfg(unix)]
+# std::fs::set_permissions(dir.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
 # let path = dir.path().join("note.md");
 # std::fs::write(&path, "before")?;
 let mut object = ObjectRef::wav("app", "notes", "1")?;

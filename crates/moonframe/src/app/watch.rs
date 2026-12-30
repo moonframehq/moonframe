@@ -486,7 +486,7 @@ fn watch(
                 let Ok(before) = before else {
                     break;
                 };
-                plugins::packages_changed(folders.clone(), cx).await;
+                plugins::packages_changed(folders.clone(), false, cx).await;
                 // Laid over again, everything in it was loaded.
                 match this.read_with(cx, |this, _| this.workspace.roots() != &before) {
                     Ok(true) => continue,

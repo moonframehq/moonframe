@@ -7,6 +7,7 @@
 //! Each element's look is, lowest first: its default here, the stylesheet's
 //! rules (`Stylesheet::resolve`), and its own keys such as `padding`.
 
+// keep-sorted start
 mod anchor;
 mod browser;
 pub(crate) mod cached;
@@ -20,6 +21,7 @@ mod ends;
 mod extras;
 mod fit;
 mod floating;
+mod fly;
 mod focus_keys;
 mod gallery;
 pub(crate) mod images;
@@ -36,8 +38,6 @@ mod map;
 #[cfg_attr(not(feature = "markdown"), path = "render/markdown_left_out.rs")]
 mod markdown;
 mod named;
-#[cfg(feature = "markdown")]
-pub(crate) use markdown::picking as markdown_blocks;
 mod outside;
 mod place;
 mod plot;
@@ -46,6 +46,7 @@ mod popover;
 mod reach_end;
 mod reveal;
 mod revision_timeline;
+pub(crate) mod solid;
 mod split;
 #[cfg_attr(not(any(feature = "acp", feature = "chat")), allow(dead_code))]
 pub(crate) mod spots;
@@ -59,6 +60,10 @@ mod text_marks;
 mod video;
 mod view;
 mod viewer;
+// keep-sorted end
+
+#[cfg(feature = "markdown")]
+pub(crate) use markdown::picking as markdown_blocks;
 
 use {
     crate::{
@@ -193,6 +198,8 @@ struct Place<'w> {
     owner: &'w str,
     path: String,
     parent: Direction,
+    /// Its position among its siblings.
+    index: usize,
     crumb: Option<Rc<Crumb>>,
 }
 
@@ -203,6 +210,7 @@ impl<'w> Place<'w> {
             owner,
             path: owner.to_owned(),
             parent: Direction::Column,
+            index: 0,
             crumb: None,
         }
     }
@@ -212,6 +220,7 @@ impl<'w> Place<'w> {
         Self {
             path: format!("{}/{index}", self.path),
             parent,
+            index,
             ..self.clone()
         }
     }
@@ -272,6 +281,8 @@ impl Place<'_> {
 
 /// What a drawn frame leaves for the app to do.
 pub(crate) struct Finished {
+    /// A popover or an overlay takes the clicks beside it.
+    pub(crate) catches: bool,
     /// Something still moves: draw again next frame.
     pub(crate) animating: bool,
     /// The live views that move on by themselves, the rest of the window
@@ -305,6 +316,8 @@ pub(crate) struct Painter<'w, 'm> {
     /// The paint priority of the layer being drawn: 0 for the window, an
     /// overlay's while drawing its content.
     layer: usize,
+    /// Priority of the enclosing popover or its lifted anchor, if any.
+    popover_priority: usize,
     /// Open popovers and overlays, for the keys they take.
     key_layers: Vec<KeyLayer>,
     /// Rows and columns with keys, for those taken while focus is inside.
@@ -328,6 +341,8 @@ pub(crate) struct Painter<'w, 'm> {
     /// Drawing inside a `drag = true` stack: controls cover it, so a press
     /// on one is a click and not the start of a window move.
     in_drag: bool,
+    /// The innermost stack with `fly` it draws inside, by its key there.
+    flier: Option<Rc<str>>,
     /// Drawing inside a `fit` row, which may leave out what is drawn: a
     /// popover there keeps its layers with it.
     in_fit: bool,
@@ -376,6 +391,10 @@ pub(crate) struct Painter<'w, 'm> {
     resizing: bool,
     /// The elements agents go to, and what scrolls around the node drawn.
     spots: spots::Wanted,
+    /// Where what is drawn is noted, in a window on the desktop.
+    solid: Option<solid::Notes>,
+    /// Whether a popover or an overlay takes the clicks beside it.
+    catches: bool,
     scrollers: Vec<ScrollHandle>,
     /// The scrolling columns being drawn that keep their first keyed child
     /// in place, innermost last.
@@ -409,6 +428,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             backdrops: Vec::new(),
             overlays: Vec::new(),
             layer: 0,
+            popover_priority: 0,
             key_layers: Vec::new(),
             focus_keys: Vec::new(),
             sink,
@@ -419,6 +439,7 @@ impl<'w, 'm> Painter<'w, 'm> {
             inputs: inputs.clone(),
             preview: false,
             in_drag: false,
+            flier: None,
             in_fit: false,
             browsers: None,
             views: None,
@@ -435,6 +456,8 @@ impl<'w, 'm> Painter<'w, 'm> {
             reveal: Vec::new(),
             resizing: false,
             spots: Vec::new(),
+            solid: None,
+            catches: false,
             scrollers: Vec::new(),
             anchoring: Vec::new(),
         }
@@ -443,6 +466,7 @@ impl<'w, 'm> Painter<'w, 'm> {
     /// For the window `window`: what is kept per window stays apart.
     pub(crate) fn in_window(mut self, window: WindowId) -> Self {
         self.window = Some(window);
+        self.solid = solid::begin_frame(window);
         self.causal = self
             .workspace
             .causal_frame(moonframe_core::causal::Renderer::Gpui);
@@ -498,6 +522,7 @@ impl<'w, 'm> Painter<'w, 'm> {
     /// The frame is drawn: what it leaves for the app to do.
     pub(crate) fn finish(self) -> Finished {
         Finished {
+            catches: self.catches,
             animating: self.animating || self.tweening.get(),
             live_again: self.live_again,
             list_requests: self.list_requests,
@@ -523,6 +548,7 @@ impl<'w, 'm> Painter<'w, 'm> {
     /// popovers and the open overlays.
     fn root(&mut self, name: &'w str, cx: Cx) -> AnyElement {
         let shell = self.slot(name, None, cx);
+        self.catches |= !self.backdrops.is_empty();
         let backdrops: Vec<_> = std::mem::take(&mut self.backdrops)
             .into_iter()
             .enumerate()
@@ -793,7 +819,7 @@ impl<'w> Draw<'w> for Node {
             std::cmp::Ordering::Greater => return div().into_any_element(),
         }
         let Some(sink) = painter.sink.clone() else {
-            let child = painter.draw_lifted(self, place, cx);
+            let child = painter.draw_noted(self, place, cx);
             return spots::noted(painter, self, place, child);
         };
         let crumb = Crumb::node(
@@ -808,7 +834,7 @@ impl<'w> Draw<'w> for Node {
             ..place.clone()
         };
         let outer = painter.outer.replace(crumb.clone());
-        let child = painter.draw_lifted(self, &place, cx);
+        let child = painter.draw_noted(self, &place, cx);
         painter.outer = outer;
         let child = spots::noted(painter, self, &place, child);
         let styled = painter.radii.borrow_mut().remove(&place.path);

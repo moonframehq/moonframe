@@ -16,6 +16,8 @@
 //! `loading` messages it asked for.
 
 // keep-sorted start
+mod agents;
+mod apart;
 mod app_keys;
 mod blocking;
 mod document;
@@ -27,8 +29,11 @@ mod keys;
 pub(crate) mod native;
 mod popups;
 mod presenter;
+mod profile;
 mod room;
 pub(crate) mod sealed;
+#[cfg(all(feature = "browser", target_os = "macos"))]
+mod shared;
 mod web_document;
 mod windows;
 // keep-sorted end
@@ -41,8 +46,10 @@ use presenter::{press_hits_page, shows};
 pub(crate) use web_document::page_frame;
 pub use web_document::{WebDocumentPages, WebDocumentSlot, WebDocumentView};
 pub(crate) use {
+    agents::Told,
     popups::web_window,
     presenter::{cover, presenter, snap},
+    profile::{to_sign_out, uninstalled},
 };
 
 use {
@@ -75,6 +82,10 @@ pub(crate) enum Build {
         url: String,
         local: Arc<AtomicBool>,
         popups: popups::Popups,
+        store: profile::Store,
+        /// Where a store that is kept is written down.
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        kept: Option<profile::kept::Place>,
     },
     /// A `ui.document`'s sealed HTML.
     Sealed,
@@ -247,6 +258,8 @@ pub(crate) struct Page {
     folder: Option<AppFolder>,
     /// Where a web page's sign-in popups may go.
     popups: popups::Popups,
+    /// Where a web page keeps its cookies and storage.
+    profile: profile::Profile,
     /// What a web page blocks, and where that stands.
     blocking: blocking::Blocker,
     /// The window its view was built in, which a key it hands back reaches.
@@ -294,6 +307,9 @@ impl Page {
                 url: self.blocking.first(url),
                 local: self.local.clone(),
                 popups: self.popups.clone(),
+                store: self.profile.store,
+                #[cfg(all(feature = "browser", target_os = "macos"))]
+                kept: self.profile.kept.clone(),
             },
         };
         native::start(self.clone(), build, self.outbox.clone(), window, cx);
@@ -564,16 +580,6 @@ pub(crate) fn sign_ins_settled(cx: &App) -> futures::future::LocalBoxFuture<'sta
     }
 }
 
-/// Asks the user whether to sign pages out of the session sign-ins the app
-/// kept, and forget them: whichever mod asks, only the user decides
-/// (macOS; elsewhere none are kept).
-pub(crate) fn forget_sign_ins(window: &mut Window, cx: &mut App) {
-    #[cfg(all(feature = "browser", target_os = "macos"))]
-    kept_cookies::ask_to_forget(window, cx);
-    #[cfg(not(all(feature = "browser", target_os = "macos")))]
-    let _ = (window, cx);
-}
-
 /// Where folder apps' storage is kept, beside the app's state: one for
 /// each profile.
 pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
@@ -581,6 +587,12 @@ pub(crate) fn storage_folder(profile: Option<&str>) -> PathBuf {
         Some(profile) => format!("browser-storage-{profile}"),
         None => "browser-storage".to_owned(),
     })
+}
+
+/// The folders in [`storage_folder`] with what the pages of the mod `name`
+/// keep, its instances' too; it reads the disk.
+pub(crate) fn storage_of(profile: Option<&str>, name: &str) -> Vec<PathBuf> {
+    folder::storage::folders_of(&storage_folder(profile), name)
 }
 
 /// `msg` with `fields` added: into it when it is a table with string keys,
@@ -606,6 +618,8 @@ pub(crate) struct Browsers {
     /// Per-frame page accounting, idle eviction, retry tracking and creation
     /// rate limiting.
     room: room::Room,
+    agents: agents::Agents,
+    profiles: Option<Rc<apart::Window>>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Where folder apps' storage is kept, by mod and key; none keeps it
     /// while each page is open only.
@@ -630,6 +644,8 @@ impl Browsers {
             controls,
             next_generation: 0,
             room: room::Room::default(),
+            agents: agents::Agents::default(),
+            profiles: cfg!(windows).then(|| apart::Window::new(wake.clone())),
             wake,
             storage: None,
             keepers: HashMap::new(),
@@ -675,6 +691,17 @@ impl Browsers {
         self
     }
 
+    /// Asks the user whether to sign pages out of the session sign-ins the
+    /// app kept, and forget them, with all that pages' own profiles keep:
+    /// whichever mod asks, only the user decides (macOS; elsewhere none are
+    /// kept).
+    pub(crate) fn forget_sign_ins(&self, window: &mut Window, cx: &mut App) {
+        #[cfg(all(feature = "browser", target_os = "macos"))]
+        kept_cookies::ask_to_forget(self.storage.clone(), window, cx);
+        #[cfg(not(all(feature = "browser", target_os = "macos")))]
+        let _ = (window, cx);
+    }
+
     /// Saves every folder app's pending storage changes and waits for them
     /// (and any recently-closed folder pages) to reach disk.
     pub(crate) fn flush(&self) {
@@ -697,9 +724,12 @@ impl Browsers {
         let key = format!("{owner}/{}", element.id);
         if let Some(page) = self.pages.get(&key) {
             // A page made for web addresses, or for a folder app with
-            // another storage, is made again: its view was built for that.
+            // another storage, is made again: its view was built for that. So
+            // is one with another profile.
             let made_for = page.folder.as_ref().map(|app| &app.key);
-            if made_for == element.folder.as_ref().map(|_| &element.storage) {
+            if made_for == element.folder.as_ref().map(|_| &element.storage)
+                && page.profile.is(element)
+            {
                 // Rules first: an address that changes with them waits
                 // for them (see `Blocker::hold`).
                 if page.blocking.update(element) {
@@ -709,7 +739,13 @@ impl Browsers {
                 page.asked.set(self.room.asked());
                 return Ok(page.clone());
             }
-            self.room.can_create(owner)?;
+        }
+        // No eviction, including of another window's idle profile, before
+        // the rate limit has admitted this creation.
+        self.room.can_create(owner)?;
+        let replacing = self.pages.contains_key(&key);
+        let session = self.keep_apart(owner, element, &key)?;
+        if replacing {
             self.close(&key);
         } else {
             self.make_room(owner)?;
@@ -751,7 +787,11 @@ impl Browsers {
         let start = if folder.is_some() {
             Some(folder::start())
         } else {
-            element.url.clone()
+            element
+                .resume_url
+                .as_ref()
+                .or(element.url.as_ref())
+                .cloned()
         };
         let generation = self.next_generation();
         let page = Rc::new(Page {
@@ -774,6 +814,7 @@ impl Browsers {
             dark: Cell::new(None),
             folder,
             popups: popups::Popups::new(&element.popups),
+            profile: profile::Profile::new(element, owner, self.storage.as_deref(), session),
             blocking: blocking::Blocker::new(element),
             window: Cell::new(None),
             wanted: Cell::new(None),
@@ -865,7 +906,7 @@ impl MoonframeApp {
         for (page, keystroke) in keys {
             app_keys::dispatch(page, keystroke, cx);
         }
-        if failed {
+        if self.browsers.profile_retry() || failed {
             cx.notify();
         }
     }

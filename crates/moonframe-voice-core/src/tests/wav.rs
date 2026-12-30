@@ -1,5 +1,5 @@
 use crate::{
-    Error, Wav,
+    Wav,
     wav::{HEADER, header, is_wav},
 };
 
@@ -49,14 +49,26 @@ fn parsing_skips_other_chunks_and_reads_a_streamed_header() {
 
 #[test]
 fn what_is_not_mono_sixteen_bit_pcm_is_refused() {
-    assert!(matches!(Wav::parse(b"nope"), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(b"nope"),
+        Err(moonkit_voice::Error::MissingHeader)
+    ));
     let stereo = header(16_000, 2);
-    assert!(matches!(Wav::parse(&stereo), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(&stereo),
+        Err(moonkit_voice::Error::UnsupportedFormat { .. })
+    ));
     let no_data = &Wav::new(16_000, vec![]).to_bytes()[..36];
-    assert!(matches!(Wav::parse(no_data), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(no_data),
+        Err(moonkit_voice::Error::MissingData)
+    ));
     let mut data_first = b"RIFF\0\0\0\0WAVEdata\x02\0\0\0\x01\0".to_vec();
     data_first.extend_from_slice(&[0; 4]);
-    assert!(matches!(Wav::parse(&data_first), Err(Error::Wav(_))));
+    assert!(matches!(
+        Wav::parse(&data_first),
+        Err(moonkit_voice::Error::DataBeforeFormat)
+    ));
 }
 
 #[test]
@@ -72,4 +84,26 @@ fn a_stream_header_names_its_rate_and_channels() {
         u32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]),
         192_000
     );
+}
+
+#[test]
+fn a_long_one_is_cut_where_it_is_quiet() {
+    let rate = 1_000;
+    let mut samples = vec![900; 25_000];
+    // Two pauses, the later one in the last third of the first piece.
+    samples[3_000..3_400].fill(1);
+    samples[8_000..8_400].fill(1);
+    let whole = Wav::new(rate, samples);
+    let pieces = whole.clone().pieces(10);
+    assert!((8_000..8_400).contains(&pieces[0].samples.len()));
+    assert!(pieces.iter().all(|piece| piece.seconds() <= 10.0));
+    let joined: Vec<i16> = pieces.into_iter().flat_map(|piece| piece.samples).collect();
+    assert_eq!(joined, whole.samples);
+
+    let short = Wav::new(rate, vec![900; 10_000]);
+    assert_eq!(short.clone().pieces(10), [short]);
+    // What is left over is long enough to hear.
+    let over = Wav::new(rate, vec![900; 10_001]).pieces(10);
+    assert!(over.len() == 2 && over[1].seconds() >= 1.0);
+    assert_eq!(Wav::default().pieces(10).len(), 1);
 }

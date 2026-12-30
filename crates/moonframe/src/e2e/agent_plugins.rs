@@ -29,6 +29,21 @@ use {
 const ALLOWS: &str = r#"
 return mod { agents = { plugins = true }, view = function() return ui.region "right" end }
 "#;
+/// The same, the user in a field that writes down each key it hears.
+const TYPES: &str = r#"
+return mod {
+	agents = { plugins = true },
+	init = function(previous) return previous or { heard = "" } end,
+	update = function(state, msg) state.heard ..= `{msg.msg} ` end,
+	view = function(state)
+		return ui.column {
+			ui.text { "heard:" .. state.heard },
+			ui.input { id = "ask", focus = true, change = "type", submit = "send" },
+			ui.region "right",
+		}
+	end,
+}
+"#;
 const SILENT: &str = r#"return mod { view = function() return ui.region "right" end }"#;
 
 fn says(folder: &Path, main: &str) {
@@ -113,20 +128,51 @@ impl Session {
         while !call.is_finished() {
             assert!(Instant::now() < deadline, "no answer");
             cx.run_until_parked();
-            if cx.has_pending_prompt() {
+            if self.asks(cx) {
                 asked = true;
                 if let Some(meanwhile) = self.meanwhile.take() {
                     meanwhile();
                 }
-                cx.simulate_prompt_answer(press);
+                self.press(cx, press);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         (call.join().unwrap(), asked)
     }
 
+    /// Whether the app's own dialog is up, over what mods draw.
+    fn asks(&self, cx: &mut TestAppContext) -> bool {
+        assert!(!cx.has_pending_prompt(), "a system dialog");
+        let window = cx.windows()[0];
+        window
+            .update(cx, |_, window, _| window.has_active_prompt())
+            .unwrap()
+    }
+
+    /// Clicks the dialog's button that says `press`.
+    fn press(&self, cx: &mut TestAppContext, press: &str) {
+        let id = match press {
+            "Yes" => "agent-asks-yes",
+            _ => "agent-asks-no",
+        };
+        let mut cx = VisualTestContext::from_window(cx.windows()[0], cx);
+        cx.run_until_parked();
+        let at = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(at, gpui_kit::Modifiers::default());
+    }
+
     fn run(&self, cx: &mut TestAppContext, command: &str, press: &str) -> (Value, bool) {
-        let args = json!({ "mod": "app:plugins", "command": command, "value": "threads" });
+        self.run_on(cx, "threads", command, press)
+    }
+
+    fn run_on(
+        &self,
+        cx: &mut TestAppContext,
+        id: &str,
+        command: &str,
+        press: &str,
+    ) -> (Value, bool) {
+        let args = json!({ "mod": "app:plugins", "command": command, "value": id });
         loop {
             let line = json!({ "tool": "run", "args": args });
             let (told, asked) = self.call(cx, line, press);
@@ -140,10 +186,98 @@ impl Session {
         }
     }
 
+    /// What the field of [`TYPES`] heard.
+    fn heard(&self, cx: &mut TestAppContext) -> String {
+        cx.run_until_parked();
+        let view = self
+            .app
+            .read_with(cx, |app, _| format!("{:?}", app.workspace.shell().view()));
+        let (_, heard) = view.split_once("heard:").unwrap();
+        heard.split('"').next().unwrap().to_owned()
+    }
+
     fn runs(&self, cx: &mut TestAppContext) -> bool {
         self.app
             .read_with(cx, |app, _| app.workspace.slot("threads").is_some())
     }
+}
+
+#[gpui_kit::test]
+fn a_bundled_plugin_is_discovered_before_consent_and_installed_only_after_it(
+    cx: &mut TestAppContext,
+) {
+    let session = start(ALLOWS, cx);
+    let app = &session.folders.builtin;
+    let plugin = app.join("plugins/weather");
+    fs::create_dir_all(plugin.join("mods/forecast")).unwrap();
+    fs::write(app.join("plugins.toml"), "plugins = ['./plugins/weather']").unwrap();
+    let manifest = r#"[plugin]
+title = "Weather"
+description = "Daily forecasts"
+permissions = ["chats.suggest"]
+"#;
+    fs::write(plugin.join("moonframe.toml"), manifest).unwrap();
+    fs::write(
+        plugin.join("mods/forecast/main.luau"),
+        r#"return mod { region = "right", view = function() return ui.text "Sunny" end }"#,
+    )
+    .unwrap();
+    let look = |cx: &mut TestAppContext| {
+        let line = json!({ "tool": "look", "args": { "mod": "app:plugins" } });
+        let (result, asked) = session.call(cx, line, "No");
+        assert!(!asked, "{result}");
+        let text = result["text"].as_str().unwrap();
+        let mut plugins = text
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        plugins.find(|row| row["id"] == "bundled/weather").unwrap()
+    };
+    let offered = look(cx);
+    assert_eq!(offered["title"], "Weather");
+    assert_eq!(offered["description"], "Daily forecasts");
+    assert_eq!(offered["bundled"], true);
+    assert_eq!(offered["installed"], false);
+    assert_eq!(offered["status"], "off");
+    assert_eq!(offered["permissions"], json!(["Suggest messages"]));
+    assert_eq!(offered["mods"], json!(["forecast"]));
+    let id = offered["id"].as_str().unwrap();
+    let copy = session.folders.own().unwrap().join("packages").join(id);
+    assert!(!copy.exists());
+    let (denied, asked) = session.run_on(cx, id, "turn_on", "No");
+    assert!(asked && !copy.exists(), "{denied}");
+    assert_eq!(denied["error"], "the user said no");
+    assert_eq!(look(cx), offered);
+
+    let (enabled, asked) = session.run_on(cx, id, "turn_on", "Yes");
+    assert!(asked && copy.is_dir(), "{enabled}");
+    assert!(enabled["text"].as_str().unwrap().contains("Weather is on."));
+    let row = look(cx);
+    assert_eq!(row["bundled"], true);
+    assert_eq!(row["installed"], true);
+    assert_eq!(row["status"], "on");
+    assert!(
+        session
+            .app
+            .read_with(cx, |app, _| app.workspace.slot("forecast").is_some())
+    );
+}
+
+#[gpui_kit::test]
+fn a_missing_bundled_id_cannot_fall_back_to_a_plugins_title(cx: &mut TestAppContext) {
+    let session = start(ALLOWS, cx);
+    fs::write(
+        session._dirs[2].path().join("threads/moonframe.toml"),
+        "[plugin]\ntitle = 'bundled/absent'\n",
+    )
+    .unwrap();
+    session.run(cx, "turn_off", "Yes");
+    let (told, asked) = session.run_on(cx, "bundled/absent", "turn_on", "Yes");
+    assert!(!asked && !session.runs(cx), "{told}");
+    assert!(
+        told["error"].as_str().unwrap().contains("no plugin"),
+        "{told}"
+    );
 }
 
 #[gpui_kit::test]
@@ -156,6 +290,10 @@ fn an_agent_turns_a_plugin_off_and_on_and_changes_it(cx: &mut TestAppContext) {
     let folder = session._dirs[2].path().join("threads");
     let list = list["text"].as_str().unwrap();
     assert!(list.contains(folder.to_str().unwrap()), "{list}");
+    let row: Value = serde_json::from_str(list.lines().last().unwrap()).unwrap();
+    assert_eq!(row["id"], "local/threads");
+    assert_eq!(row["linked"], true);
+    assert_eq!(row["bundled"], false);
 
     // An open Plugins window follows what the agent does.
     let opened = Rc::new(RefCell::new(None));
@@ -230,11 +368,49 @@ fn an_agent_turns_a_plugin_off_and_on_and_changes_it(cx: &mut TestAppContext) {
     assert!(asked && !session.runs(cx));
 }
 
+/// The agent hears that the app went to the plugin, so it does not tell the
+/// user to.
+#[gpui_kit::test]
+fn an_agent_hears_that_the_app_shows_what_it_turned_on(cx: &mut TestAppContext) {
+    let shell = r#"
+return mod {
+	agents = { plugins = true },
+	subscribe = { "app/show" },
+	init = function() return {} end,
+	update = function(state) return state end,
+	view = function() return ui.region "right" end,
+}"#;
+    let session = start(shell, cx);
+    let main = session._dirs[2]
+        .path()
+        .join("threads/mods/threads/main.luau");
+    for (sends, shows) in [("{ { to = 'app:show', msg = {} } }", true), ("nil", false)] {
+        let greets = format!(
+            "return mod {{ region = 'right', subscribe = {{ 'app/turned-on' }}, \
+             update = function(state) return state, {sends} end, \
+             view = function() return ui.text 'hi' end }}"
+        );
+        fs::write(&main, greets).unwrap();
+        session.run(cx, "turn_off", "Yes");
+        let (told, _) = session.run(cx, "turn_on", "Yes");
+        let text = told["text"].as_str().unwrap();
+        assert!(text.contains("is on."), "{text}");
+        assert_eq!(
+            text.contains("The app went to where it shows"),
+            shows,
+            "{text}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn an_app_that_does_not_say_so_keeps_its_plugins_to_the_user(cx: &mut TestAppContext) {
     let session = start(SILENT, cx);
     let (all, _) = session.call(cx, json!({ "tool": "look", "args": {} }), "No");
     assert!(!all["text"].as_str().unwrap().contains("app:plugins"));
+    let line = json!({ "tool": "look", "args": { "mod": "app:plugins" } });
+    let (told, asked) = session.call(cx, line, "No");
+    assert!(!asked && told["error"].is_string(), "{told}");
     let (told, _) = session.run(cx, "turn_off", "Yes");
     assert!(told["error"].is_string(), "{told}");
     assert!(session.runs(cx));
@@ -407,6 +583,63 @@ async fn a_changed_plugin_that_reaches_out_asks_whichever_is_named(cx: &mut Test
         assert!(error.contains("providers/mine") && !asked, "{told}");
     }
     assert!(session.runs(cx));
+}
+
+/// The user may be typing as the question comes up: Enter alone agrees to
+/// nothing, and what is behind it hears no key.
+#[gpui_kit::test]
+fn typing_as_a_question_comes_up_never_says_yes(cx: &mut TestAppContext) {
+    let session = start(TYPES, cx);
+    let manifest = "[plugin]\npermissions = ['chats.start', 'chats.keep']\n";
+    fs::write(
+        session._dirs[2].path().join("threads/moonframe.toml"),
+        manifest,
+    )
+    .unwrap();
+    session.run(cx, "turn_off", "Yes");
+    // The field hears both keys while nothing is asked.
+    let window = cx.windows()[0];
+    cx.simulate_keystrokes(window, "x enter");
+    let before = session.heard(cx);
+    assert!(before.starts_with("type send "), "{before}");
+    for (keys, on) in [("enter enter x escape", false), ("tab tab enter", true)] {
+        let windows = session.windows.clone();
+        let args = json!({ "mod": "app:plugins", "command": "turn_on", "value": "threads" });
+        let line = json!({ "tool": "run", "args": args }).to_string();
+        let call = {
+            let line = line.clone();
+            move || answer_to(&windows, "plugins-test".to_owned(), &line)
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let told = 'asked: loop {
+            let call = std::thread::spawn(call.clone());
+            while !call.is_finished() {
+                assert!(Instant::now() < deadline, "no answer");
+                cx.run_until_parked();
+                if session.asks(cx) {
+                    let window = cx.windows()[0];
+                    // What a key says is drawn before the next is heard.
+                    for key in keys.split(' ') {
+                        assert!(session.asks(cx), "{key} came too late");
+                        cx.simulate_keystrokes(window, key);
+                        cx.run_until_parked();
+                    }
+                    while !call.is_finished() {
+                        assert!(Instant::now() < deadline, "{keys} gave no answer");
+                        cx.run_until_parked();
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    break 'asked call.join().unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // Another test has the one question, or was just told no.
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(told["text"].is_string(), on, "{keys}: {told}");
+        assert_eq!(session.runs(cx), on, "{keys}");
+        assert_eq!(session.heard(cx), before, "{keys} went past it");
+    }
 }
 
 /// Which plugins' tools go unasked is the user's to say, so an agent that

@@ -9,13 +9,14 @@
 //! [`SpeechEngine`](crate::SpeechEngine) with the take written to a file.
 
 mod listen;
-mod vad;
 
+#[cfg(feature = "talk")]
+pub(crate) use listen::passing;
 pub use {
     listen::{Heard, Listener},
-    vad::{
+    moonkit_voice::vad::{
         FRAME, MAX_FRAMES, MIN_SPEECH_FRAMES, PAUSE_FRAMES, PREROLL_FRAMES, RATE, Resampler,
-        TAIL_FRAMES, Vad, VadStep, WARMUP_FRAMES, loudness, rms,
+        TAIL_FRAMES, VadStep, WARMUP_FRAMES, loudness, rms,
     },
 };
 
@@ -23,6 +24,46 @@ use crate::{
     audio::Audio,
     mic::{Microphone, System, Take},
 };
+
+/// Adaptive voice detector. The default detector replays the first
+/// [`WARMUP_FRAMES`] frames after learning the room's noise floor.
+#[derive(Debug, Default)]
+pub struct Vad(moonkit_voice::vad::Vad);
+
+impl Vad {
+    /// End an utterance after `pause` quiet frames.
+    #[must_use]
+    pub fn with_pause(pause: usize) -> Self {
+        Self(moonkit_voice::vad::Vad::with_pause(pause))
+    }
+
+    /// Use the first frame as the noise floor without a warm-up.
+    #[must_use]
+    pub fn immediate() -> Self {
+        Self(moonkit_voice::vad::Vad::immediate())
+    }
+
+    /// Hear [`FRAME`] samples with the given [`rms`] level. Slices of any
+    /// other length are ignored without advancing the detector.
+    pub fn frame(&mut self, frame: &[f32], level: f32) -> Option<VadStep> {
+        self.0.frame(frame.try_into().ok()?, level)
+    }
+
+    /// Finish the current utterance without waiting for a pause.
+    pub fn end_now(&mut self) -> Option<Vec<f32>> {
+        self.0.end_now()
+    }
+
+    /// Whether the detector has confirmed speech.
+    pub fn speaking(&self) -> bool {
+        self.0.speaking()
+    }
+
+    /// The current noise floor, once known.
+    pub fn floor(&self) -> Option<f32> {
+        self.0.floor()
+    }
+}
 
 /// Why the microphone gave nothing.
 #[derive(Debug, thiserror::Error)]
