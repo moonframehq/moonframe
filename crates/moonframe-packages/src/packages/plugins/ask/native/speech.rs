@@ -26,7 +26,7 @@ const SPEECH_SERVICES: &[(&str, &str, &str)] = &[
 /// Summarizes `[settings.engines]` and `[settings.voices]` into dedicated rows
 /// for online services and local commands, preserving unrecognized entries and
 /// reflecting `prefer` defaults so remote or command defaults are never hidden.
-/// Answers whether one of those can run by default.
+/// Returns whether a service or program can run by default.
 pub(super) fn collect(
     provider_name: &str,
     table: &Map<String, Value>,
@@ -184,7 +184,8 @@ pub(super) fn collect(
         }
     }
 
-    let leaves = remote == When::Default || commands.values().any(|when| *when == When::Default);
+    let external_default =
+        remote == When::Default || commands.values().any(|when| *when == When::Default);
     let mut targets: Vec<String> = standard_services.into_iter().collect();
     targets.extend(custom_services);
     if !targets.is_empty() {
@@ -228,7 +229,7 @@ pub(super) fn collect(
             format!("{when}: runs {cmd} with your access."),
         ));
     }
-    leaves
+    external_default
 }
 
 /// When an engine's program runs, the least of it first.

@@ -3,7 +3,7 @@ use {
         ActionPermission, ActionScope, CaptureError, CaptureGrant, ComponentCapture, Data,
         ListWindow, Node, SHELL, Workspace,
     },
-    std::{fs, rc::Rc},
+    std::{fs, sync::Arc},
 };
 
 fn capture(ws: &Workspace, owner: &str, inputs: &[&str]) -> ComponentCapture {
@@ -178,7 +178,7 @@ fn invalid_code_errors_broken_children_and_runaway_views_fail_closed() {
         "return mod { view = function() return ui.column { {type='unknown'} } end }",
         "return mod { view = function() while true do end end }",
     ] {
-        cap.source = Some(Rc::from(source));
+        cap.source = Some(Arc::from(source));
         assert!(
             matches!(cap.replay(), Err(CaptureError::Replay)),
             "{source}"
@@ -189,7 +189,7 @@ fn invalid_code_errors_broken_children_and_runaway_views_fail_closed() {
 #[test]
 fn replay_sandboxes_top_level_and_view_and_skips_init() {
     let mut cap = shell("return mod { view = function() return ui.spacer() end }");
-    cap.source = Some(Rc::from(
+    cap.source = Some(Arc::from(
         r#"
         assert(print == nil and warn == nil and require == nil and loadstring == nil)
         log('replay top level')

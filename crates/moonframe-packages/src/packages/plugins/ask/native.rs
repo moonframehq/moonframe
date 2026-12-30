@@ -349,8 +349,9 @@ pub(super) fn asks(from: Option<&str>, name: &str, settings: &Value) -> Vec<Ask>
     if let Some(table) = settings.as_object() {
         let mut handled = BTreeSet::new();
         if matches!(name, "voice" | "speech" | "words") {
-            let leaves = speech::collect(name, table, &mut handled, &mut notes, &mut extra_rows);
-            if name == "voice" && leaves {
+            let external_default =
+                speech::collect(name, table, &mut handled, &mut notes, &mut extra_rows);
+            if name == "voice" && external_default {
                 base = "Listens to your microphone and reads answers aloud.".to_owned();
             }
         }
