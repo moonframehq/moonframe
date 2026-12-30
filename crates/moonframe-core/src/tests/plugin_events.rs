@@ -287,3 +287,41 @@ fn the_log_is_told_only_to_a_page_still_the_app_s_own() {
         assert_eq!(sent(&mut app.ws, "events"), [gone], "{by}");
     }
 }
+
+/// Its component may be replaced while it is open, and never says it left.
+#[test]
+fn a_page_replaced_while_it_is_open_is_told_nothing_more() {
+    let files = [
+        (
+            "app/mods/log/main.luau",
+            module("use 'log-page' { id = 'p' }"),
+        ),
+        ("app/components/log-page.luau", component()),
+    ];
+    let page = "log/log-page#p";
+    let shown = data(json!({ "app": true, "msg": { "log": 1 } }));
+    let told = |app: &App| {
+        let state = app.ws.slot(page).unwrap().state().unwrap().unwrap();
+        state.get("told").cloned()
+    };
+    let mut app = App::open(&[], &files);
+    app.ws.send("provider:events", page, shown.clone());
+    assert_eq!(told(&app), Some(data(json!({ "log": 1 }))));
+
+    write(
+        app.dir.path(),
+        "user/components/log-page.luau",
+        &component(),
+    );
+    app.ws.reload();
+    app.ws.take_outbox();
+    let before = told(&app);
+    app.ws.send(
+        "provider:events",
+        page,
+        data(json!({ "app": true, "msg": { "log": 2 } })),
+    );
+    assert_eq!(told(&app), before);
+    let gone = data(json!({ "gone": page, "app": true }));
+    assert_eq!(sent(&mut app.ws, "events"), [gone]);
+}
