@@ -31,10 +31,13 @@ pub(super) fn on_actions(cx: &mut App) {
         use crate::settings_window::Page;
         if let Some(app) = hub::front(cx) {
             app.update(cx, |app, cx| {
-                let first = (app.settings_pages().into_iter())
-                    .find(|page| !crate::settings_window::is_embedded(&page.name));
+                let pages = app.settings_pages();
+                let first = pages
+                    .iter()
+                    .find(|page| !crate::settings_window::is_embedded(&page.name))
+                    .or_else(|| pages.first());
                 let page = match first {
-                    Some(first) => Page::App(first.name),
+                    Some(first) => Page::App(first.name.clone()),
                     // Its key works in every app; one with nothing connected
                     // and no page of its own has none.
                     None if moonframe_connections::shared().is_empty() => return,

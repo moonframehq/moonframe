@@ -85,6 +85,8 @@ pub(crate) struct SettingsWindow {
     barred: bool,
     /// The app's pages as the navigation last had them.
     listed: Vec<AppPage>,
+    /// The sidebar entries, sorted alphanumerically once per `listed` change.
+    nav: Vec<(Page, SharedString, SharedString)>,
     /// The app's page that was told it shows.
     showing: Option<SharedString>,
     folders: Folders,
@@ -149,8 +151,12 @@ impl SettingsWindow {
             // it here, one of its pages or their names in the navigation.
             cx.observe(app, |this, app, cx| {
                 let listed = app.read(cx).settings_pages();
-                if matches!(this.page, Page::Add | Page::App(_)) || listed != this.listed {
+                let changed = listed != this.listed;
+                if changed {
+                    this.nav = build_nav(&listed);
                     this.listed = listed;
+                }
+                if matches!(this.page, Page::Add | Page::App(_)) || changed {
                     cx.notify();
                 }
             })
@@ -182,19 +188,22 @@ impl SettingsWindow {
             this.show(page, window, cx);
         })
         .detach();
-        // What they are can change where no service hears of it, as a server
-        // approved in Sheprd: coming back to the window reads them again.
+        // What they are can change where no service hears of it, as calendars
+        // allowed in System Settings: coming back to the window reads them again.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() && matches!(this.page, Page::Add | Page::Connections) {
                 this.connections.update(cx, ConnectionsPage::read);
             }
         })
         .detach();
+        let listed = listed.unwrap_or_default();
+        let nav = build_nav(&listed);
         let mut this = Self {
             page: page.clone(),
             app,
             barred,
-            listed: listed.unwrap_or_default(),
+            listed,
+            nav,
             showing: None,
             folders,
             list,
@@ -317,22 +326,6 @@ impl SettingsWindow {
 
     fn navigation(&self, barred: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let app = self.app.as_ref().map(|app| app.read(cx).settings_pages());
-        let app = app
-            .into_iter()
-            .flatten()
-            .filter(|page| !is_embedded(&page.name))
-            .map(|page| (Page::App(page.name), page.title, page.icon));
-        // A sealed app keeps the plugins it was built with.
-        let host = [Page::Connections, Page::Plugins]
-            .into_iter()
-            .filter(|page| *page != Page::Plugins || !cfg!(feature = "sealed"))
-            .map(|page| {
-                let (label, icon) = page.shown();
-                (page, SharedString::from(label), SharedString::from(icon))
-            });
-        let mut items: Vec<_> = app.chain(host).collect();
-        items.sort_by(|(_, a, _), (_, b, _)| cmp_alphanumeric(a, b));
         div()
             .flex_none()
             .w(px(180.))
@@ -349,10 +342,11 @@ impl SettingsWindow {
                 side.pt_0()
                     .child(div().mx(px(-12.)).child(WindowBar::over_sidebar()))
             })
-            .children(items.into_iter().map(|(page, label, icon)| {
+            .children(self.nav.iter().map(|(page, label, icon)| {
                 let shown =
-                    page == self.page || (page == Page::Connections && self.page == Page::Add);
+                    *page == self.page || (*page == Page::Connections && self.page == Page::Add);
                 let selector = format!("settings-{label}");
+                let page = page.clone();
                 div()
                     .id(label.clone())
                     .debug_selector(move || selector)
@@ -366,11 +360,11 @@ impl SettingsWindow {
                     .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
                     .child(
                         Icon::default()
-                            .path(icon)
+                            .path(icon.clone())
                             .size(px(15.))
                             .text_color(theme.muted_foreground),
                     )
-                    .child(label)
+                    .child(label.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show(page.clone(), window, cx);
                     }))
@@ -455,6 +449,32 @@ impl Render for SettingsWindow {
             )
             .child(crate::browser::presenter(pages))
     }
+}
+
+/// Builds the sidebar navigation entries sorted alphanumerically by label.
+/// Called only when `listed` changes, not on every frame.
+fn build_nav(listed: &[AppPage]) -> Vec<(Page, SharedString, SharedString)> {
+    let app = listed
+        .iter()
+        .filter(|page| !is_embedded(&page.name))
+        .map(|page| {
+            (
+                Page::App(page.name.clone()),
+                page.title.clone(),
+                page.icon.clone(),
+            )
+        });
+    // A sealed app keeps the plugins it was built with.
+    let host = [Page::Connections, Page::Plugins]
+        .into_iter()
+        .filter(|page| *page != Page::Plugins || !cfg!(feature = "sealed"))
+        .map(|page| {
+            let (label, icon) = page.shown();
+            (page, SharedString::from(label), SharedString::from(icon))
+        });
+    let mut items: Vec<_> = app.chain(host).collect();
+    items.sort_by(|(_, a, _), (_, b, _)| cmp_alphanumeric(a, b));
+    items
 }
 
 /// Compares labels alphanumerically (case-insensitive, with numeric runs

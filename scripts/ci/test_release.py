@@ -344,7 +344,19 @@ class Workflow(unittest.TestCase):
             text = (ROOT / f".github/workflows/{name}.yml").read_text()
             self.assertNotRegex(text, r"vars\.CI_|self-hosted|^\s+(macos|linux|linux_arm):.*outputs", name)
         call = self.job(self.PRODUCT, "package")
-        self.assertEqual(set(re.findall(r"(?m)^      (\w+): \$", call)), {"matrix", "ref", "number"})
+        self.assertEqual(set(re.findall(r"(?m)^      (\w+): \$", call)), {"matrix", "ref", "number", "signed"})
+
+    def test_only_a_build_that_is_signed_afterwards_may_use_the_keychain(self):
+        signed = "signed: ${{ needs.validate.outputs.macos_signed == 'true' }}\n"
+        for workflow in (self.RELEASE, self.PRODUCT):
+            self.assertIn(signed, self.job(workflow, "package"))
+        flag = "MOONFRAME_SIGNED_BUILD: ${{ inputs.signed && '1' || '' }}\n"
+        for name, job in (("package", "macos-build"), ("products", "product")):
+            self.assertIn(flag, self.job((ROOT / f".github/workflows/{name}.yml").read_text(), job))
+        # A pull request's are never signed.
+        self.assertNotIn("signed:", (ROOT / ".github/workflows/ci.yml").read_text())
+        source = (ROOT / "crates/moonframe-providers/src/signed.rs").read_text()
+        self.assertIn('option_env!("MOONFRAME_SIGNED_BUILD")', source)
 
     def test_every_release_is_a_beta_then_promoted(self):
         for workflow, latest in ((self.RELEASE, "--latest"), (self.PUBLISH_APPS, "--latest=false"), (self.PRODUCT, "--latest=false")):

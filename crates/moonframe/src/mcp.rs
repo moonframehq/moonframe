@@ -16,6 +16,7 @@
 //!   moonframe mcp plugin --mod NAME --socket PATH [--window NAME --pass-file FILE]
 //!   moonframe mcp ssh --socket PATH
 //!   moonframe mcp scheduler <serve|init|mcp|admin> DIR ...
+//!   moonframe mcp servers --dir FOLDER --app NAME --title TITLE --agent NAME
 
 #[cfg(any(feature = "diagram", feature = "tracks", feature = "fs"))]
 use std::path::PathBuf;
@@ -32,6 +33,32 @@ pub(crate) fn run_if_asked() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.strip_prefix(&["mcp".to_owned()])?;
     Some(run(rest))
+}
+
+/// The user's own servers, for one chat of the app that keeps the list.
+#[cfg(feature = "mcp-servers")]
+fn servers(words: &[&str]) -> ExitCode {
+    let [
+        "--dir",
+        dir,
+        "--app",
+        app,
+        "--title",
+        title,
+        "--agent",
+        agent,
+    ] = words
+    else {
+        eprintln!("moonframe mcp servers: needs --dir, --app, --title and --agent, in that order");
+        return ExitCode::from(2);
+    };
+    match moonframe_mcp_servers::serve(app, title, dir.into(), (*agent).to_owned()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("moonframe mcp servers: {error}");
+            ExitCode::FAILURE
+        },
+    }
 }
 
 fn run(words: &[String]) -> ExitCode {
@@ -129,6 +156,8 @@ fn run(words: &[String]) -> ExitCode {
         Some("ssh") => ssh(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "memories")]
         Some("memories") => memories(&words.map(String::as_str).collect::<Vec<_>>()),
+        #[cfg(feature = "mcp-servers")]
+        Some("servers") => servers(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]
         Some("plugin") => plugin(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "msgvault")]
@@ -438,6 +467,8 @@ pub(crate) fn offer() {
         // chats alone, as it answers no agent a mod runs unseen.
         #[cfg(feature = "env")]
         servers.extend(moonframe_env::server(&exe));
+        #[cfg(feature = "mcp-servers")]
+        servers.extend(moonframe_mcp_servers::server(&exe));
         servers
     });
     // Only for the chat that writes a window, which it speaks for.
