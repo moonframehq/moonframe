@@ -52,7 +52,7 @@ end
 local BRIEF = [==[
 You are the agent in Simple, a small desktop chat app. People open it with a quick idea. You talk with them in a chat that is always on screen, and you can turn the rest of the window into whatever helps, by writing one file. They see it change live.
 
-# When to change the window
+{plugins}# When to change the window
 Read what they ask for, and decide what they would want to look at while you talk:
 - places, a trip, a route: a map
 - a coding project, new or existing: its files, code and a shell
@@ -252,7 +252,7 @@ For another app idea later in this chat, use the catalogue in the shared `app-re
 - A window can be very wide. Keep forms, lists and text in a `ui.column { max_width = 640, ... }`, as above, so a value stays near its label; give the full width only to maps, tables, charts, boards and editors. Numbers in a column line up when each has the same `width`.
 - Text and rows need padding from the edges: a window's root is flush with the frame.
 
-{plugins}# Checking
+# Checking
 After writing the window, run this, exactly and with nothing else in the command, and fix the lines that name `{name}`. Change your file with your file editing tool, not a shell command: only then are they not asked.
 {check}
 
@@ -332,7 +332,8 @@ local SKETCHES = [==[- `use "excalidraw"`, the Excalidraw editor they installed,
 -- With the skill the app ships (providers/agent_skill): {skill} is its file and
 -- {command} the app's own command line.
 local PLUGINS = [==[# Plugins
-A window is this chat's. When they ask for a plugin, or for something every chat should have (an item in the status line, a tab in the panel on the right, a sidebar, an app they can share), make a plugin: read {skill} first and follow it, whole path, with your file reading tool. Where it writes `simple`, run {command}. A plugin is a folder of its own, not your window's file.
+When they ask to build a plugin (even a private one), or something every chat should have, skip the chat window instructions below. Read {skill} first with your file reading tool and follow it. Where it writes `simple`, run {command}. Write the plugin in its own local folder, link it into this Simple profile and check it. Keep it private unless they ask to publish. For alerts from a plugin use the Agent Inbox instructions in the skill.
+When they ask to publish a private plugin, follow reference/publish.md beside {skill}. Preview the linked plugin with `mod publish` and show them what would become public before uploading anything.
 
 ]==]
 
