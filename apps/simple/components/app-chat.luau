@@ -22,7 +22,6 @@
 
 local icon_button = use "icon-button"
 local panel_chat = use "panel-chat"
-local simple_chat = use "simple-chat"
 
 type Show = "side" | "full"
 
@@ -188,6 +187,7 @@ end
 -- hidden while it starts: the same instance either way, by its seat.
 local function talk(app: any, state: State, open: any, context: any): any
 	local chat = chat_of(state, open)
+	local simple_chat = use "simple-chat"
 	return simple_chat {
 		app = app,
 		seat = `app-{open.id}`,
