@@ -8,6 +8,9 @@ use {
     std::{collections::HashMap, sync::Arc},
 };
 
+/// The end of the year 9999, in seconds since 1970.
+const LATEST: i64 = 253_402_300_799;
+
 #[derive(Deserialize)]
 struct Written {
     /// Seconds since 1970, as all its times.
@@ -108,7 +111,10 @@ impl Flow {
             follows,
             mut events,
         } = written;
-        // As a mod may give any.
+        // A mod may give any text: no index past the streams, and no time that
+        // the drawing could not count with.
+        let at = at.clamp(0, LATEST);
+        let from = from.clamp(0, at);
         events.retain(|(stream, _, time)| *stream < streams.len() && (from..=at).contains(time));
         events.sort_by_key(|(stream, number, time)| (*time, *stream, *number));
         let mut flow = Self::default();
@@ -134,12 +140,14 @@ impl Flow {
         // And those that leave it.
         let mut leave = vec![Vec::new(); streams.len()];
         for follow in &follows {
-            let Some(stream) = flow.links.get(follow.stream).map(|link| link.to) else {
+            // Not by the links, as those that leave come after the streams' own.
+            let Some(leave) = leave.get_mut(follow.stream) else {
                 continue;
             };
+            let stream = flow.links[follow.stream].to;
             let to = node(&mut flow.nodes, Side::To, &follow.name, &follow.package);
             flow.nodes[to].aside = flow.nodes[to].aside.saturating_add(follow.aside);
-            leave[follow.stream].push(flow.links.len());
+            leave.push(flow.links.len());
             let carries = (follow.start, follow.seen);
             flow.links.push(Link::new(stream, to, carries));
         }
@@ -350,6 +358,34 @@ mod tests {
         assert_eq!(to(2), ["sky/reading", "log"]);
         assert_eq!(to(3), ["sky/reading"]);
         assert!(to(9).is_empty());
+    }
+
+    /// Any mod may draw one, with any text.
+    #[test]
+    fn a_text_that_makes_no_sense_draws_what_it_can() {
+        // Past the streams, but not past the links there are by then.
+        let text = SEEN.replace("\"stream\":7", "\"stream\":2");
+        assert_eq!(Flow::read(&text).unwrap(), seen());
+        let (least, most) = (i64::MIN, i64::MAX);
+        for (from, at) in [(least, most), (most, least), (least, least), (most, most)] {
+            let text = format!(
+                r#"{{"from":{from},"at":{at},"streams":[{{"name":"a/b","by":"a"}}],
+                "follows":[{{"stream":0,"name":"x","start":{least},"seen":{most},"aside":{most}}},
+                    {{"stream":0,"name":"x","start":{most},"seen":{least},"aside":{most}}},
+                    {{"stream":{},"name":"y","start":0,"seen":0}}],
+                "events":[[0,{least},{least}],[0,{most},{most}],[0,1,0],[1,1,0]]}}"#,
+                usize::MAX
+            );
+            let flow = Flow::read(&text).unwrap();
+            assert_eq!(names(&flow, 2), ["x"]);
+            assert!(flow.news(&flow).iter().all(|link| *link < flow.links.len()));
+            for node in 0..flow.nodes.len() {
+                flow.count(node, at);
+            }
+            for line in 0..=flow.talk.lines.len() {
+                assert!(flow.way(line).all(|link| link < flow.links.len()));
+            }
+        }
     }
 
     #[test]
