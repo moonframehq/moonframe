@@ -2,7 +2,12 @@
 //! laid over them.
 
 use {
-    super::{Workspace, incremental::with_deep_stack, load::catalogue_without_previews, scope},
+    super::{
+        Workspace,
+        incremental::with_deep_stack,
+        load::{catalogue_for_window, catalogue_without_previews},
+        scope,
+    },
     crate::{
         Component, Persist, Roots, SHELL, Stylesheet,
         component::{
@@ -10,7 +15,7 @@ use {
             later::{self, Later},
         },
         disk::{self, Answers},
-        vm::{self, PreviewCache},
+        vm::PreviewCache,
         words::Words,
     },
     std::{
@@ -68,11 +73,13 @@ impl Described {
         } else {
             (read.names().cloned().collect(), Later::NONE)
         };
-        for source in &modules {
-            vm::compile(source);
-        }
+        let entries = if lazily {
+            catalogue_for_window(&read, &stylesheet, &names, &modules)
+        } else {
+            catalogue_without_previews(&read, &stylesheet, &names)
+        };
         Some(Self {
-            entries: catalogue_without_previews(&read, &stylesheet, &names),
+            entries,
             later,
             compiled: read.preview_cache_with(&modules),
             library,

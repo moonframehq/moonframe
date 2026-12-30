@@ -2,11 +2,6 @@
 -- MCP servers it knows, those other apps here have, and any other by hand.
 -- What is added already is in the list Settings draws, not here.
 
-local account_row = use "account-row"
-local mcp_add = use "mcp-add"
-local search_field = use "search-field"
-local sign_in = use "sign-in"
-
 type Props = { accounts: any?, mcp: any? }
 
 type State = {
@@ -122,6 +117,8 @@ return component {
 	end,
 
 	build = function(props: Props, state: State): any
+		local account_row = use "account-row"
+		local search_field = use "search-field"
 		local accounts: any = props.accounts or {}
 		local mcp: any = props.mcp or {}
 		local found: { any } = {}
@@ -141,7 +138,7 @@ return component {
 					auth = service.auth,
 					open = open,
 					msg = { service = service.id },
-					open and sign_in {
+					open and (use "sign-in") {
 						id = service.id,
 						name = service.name,
 						icon = service.icon,
@@ -200,7 +197,7 @@ return component {
 				class = "catalogue-own",
 				ui.text { "Something else", size = "small", weight = "semibold" },
 				ui.text { "Any MCP server, by its address or a command. Every chat can use it, here and in Sheprd.", size = "small", tone = "muted", wrap = true },
-				mcp_add { id = "own", options = true },
+				(use "mcp-add") { id = "own", options = true },
 			},
 			mcp.error and ui.text { mcp.error, class = "catalogue-note", size = "small", tone = "danger", wrap = true },
 		}

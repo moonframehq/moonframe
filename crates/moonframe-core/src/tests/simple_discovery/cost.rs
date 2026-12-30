@@ -108,3 +108,40 @@ fn first_uses(root: &Path, measure: &mut impl FnMut(&'static str, Instant)) {
     }
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+/// Run alone in a new process for each sample. Idle allocator pages from
+/// catalogue workers count here even after their Luau states have gone.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "process memory, run simple_window_memory alone with --ignored --nocapture"]
+fn simple_window_memory() {
+    fn sample(stage: &str) {
+        let rollup = fs::read_to_string("/proc/self/smaps_rollup").unwrap();
+        let anon = rollup
+            .lines()
+            .find(|line| line.starts_with("Pss_Anon:"))
+            .unwrap();
+        eprintln!("{stage} {anon}");
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let user = tempfile::tempdir().unwrap();
+    let roots = profile(&root, user.path()).loading_on_mount(["saved-*".into(), "window-*".into()]);
+    sample("start");
+    let ahead = std::thread::spawn(move || ReadAhead::for_window(roots, Default::default()))
+        .join()
+        .unwrap();
+    sample("read ahead");
+    let mut ws = Workspace::open_for_window_read(
+        ahead,
+        false,
+        Some(Box::<Memory>::default()),
+        Default::default(),
+    );
+    connect(&mut ws);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    sample("idle");
+    let (entries, bytes) = vm::compiled_cache_stats();
+    eprintln!("compiled cache {entries} entries, {bytes} bytes");
+    assert!(send(&mut ws, "Build a Kanban task board").contains("tasks.luau"));
+}

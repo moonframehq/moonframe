@@ -5,10 +5,6 @@
 -- chat provider says how many would go, and nothing changes until the user
 -- confirms. What can only keep more is done at once.
 
-local dropdown = use "dropdown"
-local settings_row = use "settings-row"
-local switch = use "switch"
-
 type Keep = { days: number, favorites: boolean, filed: boolean }
 type State = {
 	-- The list of limits is open.
@@ -145,6 +141,10 @@ return component<<Props>> {
 	end,
 
 	build = function(props: Props, state: State)
+		-- Only the mounted page draws these. Its parent also loads this file.
+		local dropdown = use "dropdown"
+		local settings_row = use "settings-row"
+		local switch = use "switch"
 		local keep = state.wanted or keep_of(props)
 		local examples = props.examples
 		local warning: any = nil

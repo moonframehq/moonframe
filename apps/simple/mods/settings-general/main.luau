@@ -3,11 +3,6 @@
 -- takes them from it (`keepers`), so it is `guarded`. Under them, the skill for
 -- agents outside Simple (components/skill-setting).
 
-local settings_row = use "settings-row"
-local shortcut_field = use "shortcut-field"
-local skill_setting = use "skill-setting"
-local switch = use "switch"
-
 type State = { recording: boolean, problem: string? }
 
 local function ask(msg: any): { any }
@@ -79,7 +74,7 @@ return mod<<State>> {
 		local keys = chat and chat.new_chat_keys or nil
 		local on = chat ~= nil and chat.menu_bar == true
 		local taken = keys and app.hotkeys and app.hotkeys[keys] == "taken"
-		local skill = app.agent_skill and app.agent_skill.available and skill_setting { id = "skill", skill = app.agent_skill }
+		local skill = app.agent_skill and app.agent_skill.available and (use "skill-setting") { id = "skill", skill = app.agent_skill }
 		if app.window.platform ~= "macos" then
 			return ui.column {
 				class = "settings-body",
@@ -89,6 +84,9 @@ return mod<<State>> {
 				ui.text { "Opening a chat from other apps works on macOS only, for now.", tone = "muted", wrap = true },
 			}
 		end
+		local settings_row = use "settings-row"
+		local shortcut_field = use "shortcut-field"
+		local switch = use "switch"
 		return ui.column {
 			class = "settings-body",
 			grow = true,

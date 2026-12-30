@@ -195,7 +195,11 @@ jobs:
       - name: Build the optimized executable
         run: cargo build --locked --release -p moonframe-app --target "$TARGET"
       - name: Split off the symbols
-        run: scripts/release/split-symbols.sh "target/$TARGET/release/moonframe" "$TARGET" symbols
+        run: |
+          scripts/release/split-symbols.sh "target/$TARGET/release/moonframe" "$TARGET" symbols
+          scripts/release/split-symbols.sh "target/$TARGET/release/moonframe-mcp" "$TARGET" symbols
+      - name: Check the standalone MCP servers against the app
+        run: python3 scripts/bench-mcp.py "target/$TARGET/release/stripped/moonframe" "target/$TARGET/release/stripped/moonframe-mcp"
       # Kept for reading crash reports (docs/releasing.md), never shipped.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -204,6 +208,8 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Package the tarball
+        env:
+          MOONFRAME_MCP_BINARY: target/${{ matrix.target }}/release/stripped/moonframe-mcp
         run: scripts/release/package-archive.sh "$TARGET" "target/$TARGET/release/stripped/moonframe" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
