@@ -1,6 +1,6 @@
 use {
     super::*,
-    crate::files::{MAX_WAV_OPEN_BYTES, OPEN_FAILED, open_wav, prepare_save},
+    crate::files::OPEN_FAILED,
     moonframe_providers::{Event, Events, from_json},
     serde_json::json,
     std::{
@@ -9,6 +9,10 @@ use {
         sync::atomic::{AtomicBool, AtomicUsize},
     },
 };
+
+// What only the Unix tests of links and pinned folders call.
+#[cfg(unix)]
+use crate::files::{MAX_WAV_OPEN_BYTES, open_wav, prepare_save};
 
 struct MockCapture {
     rate: u32,
