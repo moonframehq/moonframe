@@ -99,6 +99,15 @@ where
         .collect()
 }
 
+/// Whether resuming a job would run nothing: its one time or its end is past.
+/// Resuming leaves the end as it was.
+fn spent<Z: TimeZone>(job: &V, now: &DateTime<Z>) -> bool {
+    [&job["plan"]["trigger"]["at"], &job["expires_at"]]
+        .into_iter()
+        .filter_map(parsed)
+        .any(|at| at <= *now)
+}
+
 /// The job a review would make, were it approved now.
 fn proposed<Z: TimeZone>(r: &V, now: &DateTime<Z>) -> V {
     let mut job = json!({"next_at":r["next_times"][0],"plan":r["plan"]});
@@ -130,9 +139,7 @@ impl Worker {
             job["next"] = local(&job["next_at"]);
             job["ends"] = local(&job["expires_at"]);
             job["week"] = json!(week(job, &now));
-            // Resuming it would run nothing.
-            let once = parsed(&job["plan"]["trigger"]["at"]);
-            job["spent"] = json!(once.is_some_and(|at| at <= now));
+            job["spent"] = json!(spent(job, &now));
         }
         for r in data["reviews"].as_array_mut().into_iter().flatten() {
             r["expires"] = local(&r["expires_at"]);
@@ -223,6 +230,21 @@ mod tests {
         review["plan"]["delivery"] = json!({"kind":"notify"});
         let runs = week(&proposed(&review, &now), &now);
         assert_eq!(runs.len() as u64, WEEK);
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_past_its_time_or_its_end_is_spent() -> Result<()> {
+        let now = pacific("2026-12-27T19:00:00-08:00")?;
+        let (past, ahead) = ("2026-12-28T02:00:00Z", "2026-12-28T04:00:00Z");
+        for (at, is) in [(past, true), (ahead, false)] {
+            let once = json!({"plan":{"trigger":{"kind":"at","at":at}}});
+            assert_eq!(spent(&once, &now), is, "once at {at}");
+            let wake = json!({"expires_at":at,"plan":{"trigger":{"kind":"every","seconds":600}}});
+            assert_eq!(spent(&wake, &now), is, "ends at {at}");
+        }
+        let endless = json!({"plan":{"trigger":{"kind":"manual"}}});
+        assert!(!spent(&endless, &now));
         Ok(())
     }
 

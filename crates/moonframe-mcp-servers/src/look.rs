@@ -1,4 +1,4 @@
-//! How the servers Sheprd knows show in the app, by their preset's id. One
+//! How the servers with a preset show in the app, by their preset's id. One
 //! without a look here shows as any other server does: by its address.
 
 pub(crate) struct Look {

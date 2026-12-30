@@ -6,6 +6,7 @@
 use {
     super::record::{self, Kept, Saved},
     herdr_credentials::{LIMIT, Store, file, keyring_read, keyring_save},
+    moonframe_providers::signed,
     secrecy::{ExposeSecret as _, SecretString},
     std::{
         ffi::CString,
@@ -65,7 +66,7 @@ impl Vault {
     /// The sign-ins kept in `folder`, or under its path in the keyring.
     pub(super) fn new(folder: PathBuf) -> Self {
         Self {
-            store: Store::for_policy(false),
+            store: Store::for_owner(false, signed::SIGNED),
             account: folder.to_string_lossy().into_owned(),
             folder,
         }
@@ -94,10 +95,30 @@ impl Vault {
         CString::new(FILE).unwrap_or_default()
     }
 
+    /// The keyring's record, moved there from the private file if a release
+    /// from before used that.
+    fn read_keyring(&self) -> Result<Option<SecretString>, herdr_credentials::Error> {
+        let kept = || keyring_read(SERVICE, &self.account);
+        if !signed::ADOPTS {
+            return kept();
+        }
+        signed::adopt(
+            (&self.folder, &Self::name()),
+            kept,
+            || file::read_checked(&self.folder, &Self::name(), validate),
+            |text| keyring_save(SERVICE, SERVICE, Some(text), &self.account),
+            || self.forget_file(),
+        )
+    }
+
+    fn forget_file(&self) -> Result<(), herdr_credentials::Error> {
+        file::store_checked(&self.folder, &Self::name(), None, true, validate)
+    }
+
     /// What is saved, with the sign-ins still kept. Blocks.
     pub(super) fn read(&self) -> Saved {
         let read = match self.store {
-            Store::Keyring => keyring_read(SERVICE, &self.account).map_err(|_| ()),
+            Store::Keyring => self.read_keyring().map_err(|_| ()),
             // None saved yet: the folder comes with the first save.
             Store::File if !self.folder.is_dir() => Ok(None),
             Store::File => {
@@ -121,7 +142,20 @@ impl Vault {
         let text = record::encode(kept, forgotten, now(), LIMIT).map(SecretString::from);
         let written = match self.store {
             Store::Keyring => {
-                keyring_save(SERVICE, SERVICE, text.as_ref(), &self.account).map_err(|_| ())
+                let save = || keyring_save(SERVICE, SERVICE, text.as_ref(), &self.account);
+                let saved = if signed::ADOPTS {
+                    signed::change(
+                        (&self.folder, &Self::name()),
+                        text.is_none(),
+                        || keyring_read(SERVICE, &self.account),
+                        || file::read_checked(&self.folder, &Self::name(), validate),
+                        save,
+                        || self.forget_file(),
+                    )
+                } else {
+                    save()
+                };
+                saved.map_err(|_| ())
             },
             Store::File => std::fs::create_dir_all(&self.folder)
                 .map_err(|_| ())

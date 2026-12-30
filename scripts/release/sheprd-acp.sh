@@ -14,9 +14,9 @@ set -euo pipefail
 
 REPOSITORY=sheprd-labs/sheprd
 # Live links require acknowledgment of SetShared before contacting a relay.
-RELEASE=20261228.524
-MACOS_SHA256=93125161461e42b83a4efce5c1f2dc46e3cfb5510601e4e2ad97c7cacd6bb7fa
-LINUX_SHA256=a7aa4316bc7a63f119e2575cb37d136ac191a98644a4d12d3f852df1f60c1852
+RELEASE=20261229.564
+MACOS_SHA256=a792c9473a034ef8c92c8133d9766e83578f7efe435f0935660f3a3b82c35af4
+LINUX_SHA256=c6cfb4d4006b1c480997645d16e1f70f1fc28bfa44b580c76ebee8c229fbe56c
 
 out=$1
 mkdir -p "$out"

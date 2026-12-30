@@ -609,7 +609,12 @@ fn a_program_that_ended_though_its_answer_was_lost_is_started_again() {
 
 #[test]
 fn remote_caller_uses_window_or_chat_id_for_non_window_chats() {
-    let host = || Some(crate::remote::Host::new("box".to_owned(), "Studio".to_owned()));
+    let host = || {
+        Some(crate::remote::Host::new(
+            "box".to_owned(),
+            "Studio".to_owned(),
+        ))
+    };
     let windowed = Chat {
         host: host(),
         ..Chat::starting(

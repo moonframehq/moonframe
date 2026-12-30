@@ -107,3 +107,62 @@ fn an_apps_page_opens_in_settings_and_hears_its_clicks(cx: &mut TestAppContext) 
     let left = (*settings).update(|cx| cx.windows());
     assert!(!left.contains(&opened), "{left:?}");
 }
+
+/// The window's own bar is over the pages, as in an app that draws its own.
+const BARRED: &str = r#"
+return mod {
+	window = { titlebar = "hidden" },
+	update = function(state, msg)
+		return state, { { to = "app:window", msg = { open = msg } } }
+	end,
+	view = function()
+		return ui.row { class = "list", msg = "settings/connections", ui.text "Connections" }
+	end,
+}
+"#;
+
+const CATALOGUE: &str = r#"
+local catalogue = use "connection-catalogue"
+return mod {
+	region = "settings",
+	tab = { title = "Connections", icon = "link" },
+	view = function()
+		local presets: { any } = {}
+		for n = 1, 20 do
+			table.insert(presets, { id = `p{n}`, name = `Preset {n}`, kind = "http", target = "https://example.com", added = false })
+		end
+		return ui.column { class = "settings-body", grow = true, scroll = true, ui.row { class = "top", shrink = false, ui.text "Top" },
+			catalogue { id = "page", accounts = { services = {} }, mcp = { available = true, presets = presets, imports = {} } } }
+	end,
+}
+"#;
+
+/// The wheel reaches what is below the window's end on Simple's Add page.
+#[gpui_kit::test]
+fn simples_catalogue_scrolls(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut window = simple_drag::open_simple_in(cx, BARRED, |dir| {
+        let page = dir.join("mods/settings-connections");
+        std::fs::create_dir_all(&page).unwrap();
+        std::fs::write(page.join("main.luau"), CATALOGUE).unwrap();
+    });
+    window.click("list");
+    window.settle();
+    let windows = window.cx.update(|_, cx| cx.windows());
+    let mut settings = VisualTestContext::from_window(windows[1], window.cx);
+    until(&mut settings, "the connections", |cx| {
+        cx.debug_bounds("add-connection").is_some()
+    });
+    let add = settings.debug_bounds("add-connection").unwrap();
+    settings.simulate_click(add.center(), Modifiers::default());
+    settings.run_until_parked();
+    let first = settings.debug_bounds("top").unwrap();
+    settings.simulate_event(ScrollEvent {
+        position: first.center() + point(px(0.), px(200.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+        ..Default::default()
+    });
+    settings.run_until_parked();
+    let after = settings.debug_bounds("top").unwrap();
+    assert!(after.origin.y < first.origin.y, "{first:?} → {after:?}");
+}

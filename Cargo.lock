@@ -9892,8 +9892,11 @@ version = "1.11.0"
 dependencies = [
  "moonframe-connections",
  "moonframe-core",
+ "moonframe-packages",
  "moonframe-providers",
+ "secrecy",
  "serde_json",
+ "sheprd-credentials",
  "sheprd-mcp",
  "tempfile",
  "tracing",

@@ -19,7 +19,8 @@ local function servers_of(mcp: any): any
 	local presets: { any } = {}
 	for _, preset in mcp.presets or {} do
 		if not preset.added then
-			table.insert(presets, { id = preset.id, name = preset.name })
+			-- One that takes the user's own app is theirs to add, in Settings.
+			table.insert(presets, { id = preset.id, name = preset.name, user_adds_in_settings = if preset.own_app then true else nil })
 		end
 	end
 	return { servers = servers, presets = presets }
