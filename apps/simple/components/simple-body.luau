@@ -150,6 +150,7 @@ return component {
 				link = "link",
 				tools = state.tools == n,
 				ideas = state.ideas,
+				launches = state.launches,
 				suggested = if suggested and suggested.seat == n then suggested else nil,
 				saved = service and service.saved,
 				folder = if chat then nil else state.folder,

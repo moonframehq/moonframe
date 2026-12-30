@@ -1232,10 +1232,13 @@ providers. See [building and bundling apps](https://github.com/moonframehq/moonf
 for profile bundles.
 
 Git packages installed with `moonframe app install` or `moonframe mod install`
-are **source-only**: they reject binary files, including `provider.wasm`.
-Ship source through those commands; prebuilt components belong in bundled
-releases or manually staged app folders. Do not include `target/` or
-compiled components in a source package.
+support this same layout. Use `kind = "wasm"` in `provider.toml`. The host
+checks the component and its interface before installing or updating it.
+Users need neither Cargo nor a Rust toolchain. To publish the source too,
+keep the crate under `providers/counter/source/` and exclude `target/`.
+Rebuild and replace `provider.wasm` whenever the source changes. For a
+source build on each user's machine, ship `Cargo.toml` beside the manifest
+instead of `provider.wasm`.
 
 As it installs, each command shows every capability a package's wasm
 providers list, except `system`, `storage` and `secrets` (which reach

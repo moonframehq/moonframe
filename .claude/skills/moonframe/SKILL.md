@@ -4247,16 +4247,15 @@ installs its plugins by name; `docs/plugins.md` has the format.
 Installs clone into `~/.config/moonframe/packages/<host>/<owner>/<repo>`
 and are listed in `~/.config/moonframe/packages.toml`; an open window
 picks up every change. Mods, components and styles are sandboxed Luau;
-providers that run as the user (process providers, Wasm, which is
-built from source, and native ones, which replace a built-in provider
+providers that run as the user (process providers, source builds of
+Wasm providers, and native ones, which replace a built-in provider
 with the package's settings) are shown and must be approved, or passed
 `--yes`.
-**Packages ship source only**: install, update and link refuse a package
-holding a `provider.wasm` or any other file that is not text (images
-aside), so the user, or an agent, can review everything it runs before
-installing. A Wasm provider in a package ships its crate (`Cargo.toml`,
-`src/`) and never a build; gitignore `target/`. When asked whether a
-package is safe, read its providers' source and commands, not just the
+**Prebuilt Wasm** runs without Rust. Ship `providers/<name>/provider.wasm`
+beside a `kind = "wasm"` manifest. Keep its crate in a `source/` subfolder
+if sharing both. A sibling `Cargo.toml` is for source-only builds.
+Exclude `target/`. When asked whether a package is safe, check the origin
+of any bytecode and review the providers' capabilities, source, commands and
 mods. A package's `kind = "native"` provider replaces the built-in one
 of that name with its own `[settings]`: a `providers/git` widening git's
 `writers` lets that package's mods commit and push, so read those too.

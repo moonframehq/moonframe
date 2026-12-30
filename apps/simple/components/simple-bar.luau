@@ -20,7 +20,7 @@ local update_button = use "update-button"
 local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
-local PINNED = { memories = true }
+local PINNED = { ["agent-inbox"] = true, memories = true }
 -- What the buttons take of the bar beside the open chats.
 local BUTTONS = 540
 

@@ -1252,10 +1252,13 @@ on the library, <code>cargo run --release -- bundle</code> also packages its WAS
 providers. See <a href="https://github.com/moonframehq/moonframe/blob/main/.claude/skills/moonframe-apps/SKILL.md">building and bundling apps</a>
 for profile bundles.</p>
 <p>Git packages installed with <code>moonframe app install</code> or <code>moonframe mod install</code>
-are <strong>source-only</strong>: they reject binary files, including <code>provider.wasm</code>.
-Ship source through those commands; prebuilt components belong in bundled
-releases or manually staged app folders. Do not include <code>target/</code> or
-compiled components in a source package.</p>
+support this same layout. Use <code>kind = "wasm"</code> in <code>provider.toml</code>. The host
+checks the component and its interface before installing or updating it.
+Users need neither Cargo nor a Rust toolchain. To publish the source too,
+keep the crate under <code>providers/counter/source/</code> and exclude <code>target/</code>.
+Rebuild and replace <code>provider.wasm</code> whenever the source changes. For a
+source build on each user's machine, ship <code>Cargo.toml</code> beside the manifest
+instead of <code>provider.wasm</code>.</p>
 <p>As it installs, each command shows every capability a package's wasm
 providers list, except <code>system</code>, <code>storage</code> and <code>secrets</code> (which reach
 nothing of yours), with what it lets them do, and asks whether to allow
