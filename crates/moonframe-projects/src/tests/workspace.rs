@@ -169,7 +169,9 @@ fn a_literal_file_only_and_an_index_only_commit_even_after_global_selection_chan
     assert_eq!(pane.git(&["log", "-1", "--format=%s"]).trim(), "-m literal");
     assert_eq!(pane.git(&["show", "HEAD:a.txt"]), "one\ntwo\n");
     assert!(pane.git(&["status", "--porcelain"]).contains("-note1.txt"));
-    assert_eq!(pane.projects.state.select.as_deref(), other.to_str());
+    // As paths: Windows may write one with either separator.
+    let select = pane.projects.state.select.as_deref();
+    assert_eq!(select.map(Path::new), Some(other.as_path()));
 }
 
 #[test]

@@ -12,6 +12,7 @@ pub(crate) const SETTINGS: &[&str] = &[
     "hide_examples",
     "interface",
     "keep_chats",
+    "mend_windows",
     "menu_bar",
     "new_chat_keys",
     // keep-sorted end
