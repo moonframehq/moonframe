@@ -173,4 +173,4 @@
 #live .mf-progress-fill { height:100%; border-radius:inherit; background:currentColor; transition:width 220ms cubic-bezier(.2,0,0,1) }
 #live .mf-progress.is-busy .mf-progress-fill { position:absolute; top:0; bottom:0; width:38%; background:linear-gradient(90deg, color-mix(in srgb, currentColor 42%, transparent), currentColor); animation:mf-progress-sweep 1.45s cubic-bezier(.4,0,.2,1) infinite }
 @keyframes mf-progress-sweep { 0% { left:-38% } 100% { left:100% } }
-@media (prefers-reduced-motion:reduce) { #live .app { transition:none } #live .answer span, #live .mf-progress.is-busy .mf-progress-fill { animation:none; left:30% } }
+@media (prefers-reduced-motion:reduce) { #live .app, #live .mf-progress-fill { transition:none } #live .answer span, #live .mf-progress.is-busy .mf-progress-fill { animation:none; left:30% } }
