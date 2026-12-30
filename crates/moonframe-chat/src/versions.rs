@@ -21,8 +21,9 @@
 //!   new UI, `{ update_ui = chat, state?, sketch? }` as the one it is saved as.
 //!   Answered with `saved`, its id;
 //! - `{ rename_ui = id, name }`, `{ delete_ui = id }`;
+//! - `{ send_ui = id, updated, to? }` writes a window-only copy, returning `path` and `left_out`;
 //! - `{ list_ui = true }` is answered with `list`, each saved UI as `{ id,
-//!   name, from?, ago, sketch? }`;
+//!   name, from?, updated, ago, sketch?, missing_board }`;
 //! - `{ start = .., seed = id, linked? }` starts a chat on a copy of a saved
 //!   UI, answered with its `state` too. `linked` ones update it.
 //!
@@ -34,9 +35,10 @@
 pub(crate) mod files;
 pub(crate) mod repair;
 mod saved;
+mod share;
 
 use {
-    crate::{Chat, Shared, State, lock, now_ms, place, send},
+    crate::{Chat, Shared, State, lock, now_ms, place, send_to},
     files::Files,
     herdr_chat_protocol::{EntryKind, Status},
     moonframe_providers::{Editable, Handle},
@@ -60,6 +62,7 @@ pub(crate) const ACTIONS: &[&str] = &[
     "list_ui",
     "rename_ui",
     "save_ui",
+    "send_ui",
     "update_ui",
     "use_saved",
     "use_version",
@@ -538,9 +541,7 @@ fn change<T>(
         .as_ref()
         .and_then(|id| lock(shared).versions.saved(id).ok().cloned());
     window.changed = match &saved {
-        Some(saved) => {
-            files::read(&job.folder())?.as_ref() != Some(&saved.files(&job.places.mods)?)
-        },
+        Some(saved) => saved.changed(&job.places.mods, &job.folder())?,
         None => {
             window.saved = None;
             false
@@ -587,7 +588,14 @@ pub(crate) fn handle(
     let version = text("version").unwrap_or_default().to_owned();
     let from_title = text("title").map(title).filter(|title| !title.is_empty());
     let work: Box<dyn FnOnce(&Shared) -> Result<Value, String> + Send> = match action {
-        "list_ui" => Box::new(|shared| Ok(list(&lock(shared).versions))),
+        "list_ui" => Box::new(|shared| Ok(saved::list(&lock(shared).versions.saved))),
+        "send_ui" => {
+            let updated = text("updated").and_then(|value| value.parse().ok());
+            let to = text("to")
+                .map(|to| crate::copies::picked(from, to.into()))
+                .transpose()?;
+            Box::new(move |shared| share::write(shared, &named, updated, to))
+        },
         "rename_ui" => Box::new(move |shared| rename(shared, &named, name)),
         "delete_ui" => Box::new(move |shared| delete(shared, &named)),
         _ => {
@@ -618,6 +626,7 @@ pub(crate) fn handle(
         },
     };
     let reply = message.get("id").cloned().unwrap_or_else(|| json!(action));
+    let origin = host.origin();
     let (shared, host, from) = (Arc::clone(shared), host.clone(), from.to_owned());
     thread::Builder::new()
         .name("chat-versions".to_owned())
@@ -633,7 +642,7 @@ pub(crate) fn handle(
             answer["reply"] = reply;
             // Listed before the shell hears it is there.
             host.wake();
-            send(&host, &from, &answer);
+            send_to(&host, origin, &from, &answer);
         })
         .map_err(|error| error.to_string())?;
     Ok(None)
@@ -641,20 +650,6 @@ pub(crate) fn handle(
 
 fn ago(at: u64) -> u64 {
     now_ms().saturating_sub(at) / 1000
-}
-
-fn list(versions: &Versions) -> Value {
-    let list: Vec<Value> = versions
-        .saved
-        .iter()
-        .map(|saved| {
-            json!({
-                "id": saved.id, "name": saved.name, "from": saved.from,
-                "ago": ago(saved.updated), "sketch": saved.sketch,
-            })
-        })
-        .collect();
-    json!({ "list": list })
 }
 
 fn versions_of(shared: &Shared, job: &Job) -> Result<Value, String> {
@@ -831,6 +826,7 @@ fn save(
             created: at,
             updated: at,
             from,
+            missing_board: share::missing_board(now.state.as_ref()),
             state: now.state.clone(),
             sketch: now.sketch.clone(),
         }
@@ -846,11 +842,11 @@ fn update(shared: &Shared, job: &Job, now: &Now) -> Result<Value, String> {
     let saved = change(shared, job, now, |job, window, files| {
         let id = window.saved.clone().ok_or("this window is not saved")?;
         let mut saved = lock(shared).versions.saved(&id)?.clone();
-        saved.updated = now_ms();
+        saved.advance();
         saved.state.clone_from(&now.state);
+        saved.missing_board = share::missing_board(saved.state.as_ref());
         saved.sketch.clone_from(&now.sketch);
-        files::write(&saved.folder(&job.places.mods), files)?;
-        saved.write(&job.places.mods)?;
+        saved.replace(&job.places.mods, files)?;
         window.save_as(&id);
         put(shared, &saved);
         Ok(saved)
@@ -900,6 +896,7 @@ fn rename(shared: &Shared, id: &str, name: String) -> Result<Value, String> {
     let _work = work.lock().unwrap_or_else(PoisonError::into_inner);
     let (mut saved, places) = one(shared, id)?;
     saved.name = name;
+    saved.advance();
     saved.write(&places.mods)?;
     put(shared, &saved);
     Ok(json!({ "saved": id }))

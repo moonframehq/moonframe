@@ -99,7 +99,9 @@ return component {
 			},
 			about and ui.text { if about.from then `It says it is from {about.from}. Anyone could have written that name.` else "It doesn't say who it is from.", wrap = true },
 			about and ui.text {
-				`{plural(about.messages, "message")}{if about.window then " and a window. The window can't see your chats or files, or open pages." else ", and no window."}`,
+				if about.window and about.messages == 0
+					then "A UI without a conversation. It can’t see your chats or files, or open pages."
+					else `{plural(about.messages, "message")}{if about.window then " and a window. The window can't see your chats or files, or open pages." else ", and no window."}`,
 				size = "small",
 				tone = "muted",
 				wrap = true,

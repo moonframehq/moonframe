@@ -221,6 +221,16 @@ whose agent is signed out offers the same sign-in over its message box.
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
   30 days, and you edit, keep or refuse each memory it proposes
   ([`learn-chats`](../../examples/plugins/memories/components/learn-chats.luau)).
+- To send just a UI, open **Saved UIs** (Shift-Cmd-Y), choose **… → Share…**
+  on the card and save a `.simple` file or use the macOS share menu. Check for
+  private information in the saved code, pictures and values first. The copy
+  leaves out the conversation and later unsaved changes. If a diagram only
+  links to a shared board, Simple warns before sharing and leaves its contents
+  out. This avoids sending later changes to that board. If an update was
+  interrupted, update the saved UI again before sharing. A rename or update
+  while the dialog is open requires reopening Saved UIs. **Copy Link** points
+  to your local bookmark. The recipient uses **File → Open a Copy…** and
+  finds the independent, confined copy under **Earlier Chats → Received**.
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is
