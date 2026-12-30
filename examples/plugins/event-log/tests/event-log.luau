@@ -79,13 +79,14 @@ return {
 		app.send(page, { open = { stream = "weather/reading", seq = 1 } }, page)
 		local whole = table.clone(one)
 		whole.text = '{\n  "city": "Paris"\n}'
+		whole.others = 3
 		whole.followers = {
 			{ name = "day-log (packages/day-log)", past = true, attempts = 0, of = 8, aside = 0 },
 			{ name = "dash", past = false, attempts = 3, of = 8, aside = 1 },
 		}
 		app.answer("events", told({ one }, { open = whole }), page)
 		local text = app.text(page)
-		for _, part in { "Dec 29, 2026, 09:30:05", "installed at packages/github.com/ada/sky", '"city": "Paris"', "day-log", "Nothing left to hear", "3 of 8 tries · 1 set aside" } do
+		for _, part in { "Dec 29, 2026, 09:30:05", "installed at packages/github.com/ada/sky", '"city": "Paris"', "day-log", "Nothing left to hear", "3 of 8 tries · 1 set aside", "And 3 more" } do
 			test.has(text, part)
 		end
 	end,

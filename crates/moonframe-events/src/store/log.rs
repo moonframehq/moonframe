@@ -261,6 +261,12 @@ fn opened(db: &Connection, stream: &str, seq: i64) -> rusqlite::Result<Value> {
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let all: i64 = db.query_row(
+        "SELECT count(*) FROM follows WHERE stream = ?1",
+        [stream],
+        |row| row.get(0),
+    )?;
+    event["others"] = json!((all - MOST_FOLLOWERS).max(0));
     event["followers"] = json!(followers);
     Ok(event)
 }

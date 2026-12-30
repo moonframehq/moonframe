@@ -229,7 +229,9 @@ fn the_most_there_can_be_is_told() {
     // The one with the newest event is among those to pick from.
     let streams = log["streams"].as_array().unwrap();
     assert!(streams.iter().any(|one| one["name"] == "weather/reading"));
-    assert!(!log["open"]["followers"].as_array().unwrap().is_empty());
+    // Those left out are counted.
+    let listed = log["open"]["followers"].as_array().unwrap().len();
+    assert_eq!(log["open"]["others"], 500 - listed);
 }
 
 #[test]

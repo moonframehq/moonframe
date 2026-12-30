@@ -133,6 +133,9 @@ local function detail(event: any, width: number?): Element
 		for _, one in event.followers do
 			table.insert(heard, follower(one))
 		end
+		if event.others and event.others > 0 then
+			table.insert(heard, note(`And {event.others} more that are not listed`))
+		end
 		body = {
 			field("Published", when(event, true)),
 			field("From", if mine then event.by else plugin(event.package), if mine then "This app's own, or one of yours" else `The mod {event.by}, installed at {event.package}`),
