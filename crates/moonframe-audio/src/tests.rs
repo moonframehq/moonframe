@@ -1,5 +1,3 @@
-#[cfg(unix)]
-use crate::files::{MAX_WAV_OPEN_BYTES, open_wav, prepare_save};
 use {
     super::*,
     crate::files::OPEN_FAILED,
@@ -644,6 +642,8 @@ fn stream_resampler_matches_continuous_resampling_across_uneven_chunks() {
 #[cfg(unix)]
 #[test]
 fn open_rejects_oversized_and_symlinked_wav_files() {
+    use crate::files::{MAX_WAV_OPEN_BYTES, open_wav};
+
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -682,6 +682,8 @@ fn open_rejects_oversized_and_symlinked_wav_files() {
 #[cfg(unix)]
 #[test]
 fn save_is_pinned_to_verified_directory_handle() {
+    use crate::files::prepare_save;
+
     let dir = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

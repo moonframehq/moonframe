@@ -1,7 +1,6 @@
 -- What fills Simple under its bar: Earlier Chats, or a chat with its window
 -- beside it, be it the user's own, a new one, one someone sent or an example.
 
-local chat_history = use "chat-history"
 local chat_lookup = use "chat-lookup"
 local chat_sheets = use "chat-sheets"
 local chat_stage = use "chat-stage"
@@ -96,6 +95,7 @@ return component {
 		local service = app.chat
 		local width = (app.window.width or props.roomy.width) - props.taken.width
 		if state.history then
+			local chat_history = use "chat-history"
 			return chat_history {
 				id = "list",
 				history = service and service.history,
