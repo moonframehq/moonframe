@@ -337,7 +337,7 @@ impl Contents {
                                     printable(name)
                                 )
                             })?;
-                        moonframe_providers::validate_wasm(&artifact).map_err(|error| {
+                        moonframe_providers::validate_wasm(artifact.as_ref()).map_err(|error| {
                             format!(
                                 "Invalid Wasm provider {}: {}",
                                 printable(name),

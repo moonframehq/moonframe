@@ -88,7 +88,8 @@ fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
     if context.stopped() {
         return Ok(());
     }
-    let (engine, component, linker) = load(&wasm)?;
+    let (engine, component, linker) = load(wasm.as_ref())?;
+    drop(wasm);
     let mut store = Store::new(&engine, State::new(context));
     store.limiter(|state| &mut state.limits);
 
@@ -224,11 +225,24 @@ fn serve(context: &Context, started: &mut bool) -> Result<(), String> {
     }
 }
 
+/// Cargo releases its own lock before we can read the output. Keep the
+/// provider cache locked until the installer or the runtime has loaded it.
+struct WasmArtifact {
+    path: PathBuf,
+    _lock: Option<fs::File>,
+}
+
+impl AsRef<Path> for WasmArtifact {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// The provider's component: built from its crate while developing (a
 /// `Cargo.toml` and Cargo at hand), else the `provider.wasm` it ships with.
 /// A failed build is the provider's problem, never a quiet fallback to an
 /// older `provider.wasm`, so an edit's compile error always shows.
-fn component(context: &Context) -> Result<PathBuf, String> {
+fn component(context: &Context) -> Result<WasmArtifact, String> {
     if let Some(policy) = &context.policy {
         crate::options::check_policy(&context.manifest, &context.dir, policy)
             .map_err(|e| e.to_string())?;
@@ -241,7 +255,10 @@ fn component(context: &Context) -> Result<PathBuf, String> {
     }
     if prebuilt.is_file() {
         tracing::info!(provider = %context.name, "loading {PREBUILT}");
-        return Ok(prebuilt);
+        return Ok(WasmArtifact {
+            path: prebuilt,
+            _lock: None,
+        });
     }
     Err(format!(
         "cannot build it: Cargo is not installed, and there is no {PREBUILT}"
@@ -291,8 +308,13 @@ pub fn check_wasm_source(dir: &Path) -> Result<(), String> {
 }
 
 /// Builds an approved, staged provider in the same cache as the running
-/// app. The caller must be off the UI thread. No component is started here.
-pub fn build_wasm(dir: &Path, installed_at: &Path, build_dir: &Path) -> Result<PathBuf, String> {
+/// app. Keep the returned guard alive while reading its path, then drop
+/// it to allow the next build. The caller must be off the UI thread.
+pub fn build_wasm(
+    dir: &Path,
+    installed_at: &Path,
+    build_dir: &Path,
+) -> Result<impl AsRef<Path> + use<>, String> {
     let cargo =
         cargo().ok_or("install Rust with Cargo and run `rustup target add wasm32-wasip2`")?;
     build(dir, build_dir, &cargo, Some(installed_at))
@@ -311,7 +333,7 @@ fn build(
     cache: &Path,
     cargo: &Path,
     installed_at: Option<&Path>,
-) -> Result<PathBuf, String> {
+) -> Result<WasmArtifact, String> {
     tracing::info!(provider = %dir.display(), "building");
     check_hooks(dir)?;
     let toolchain = toolchain(dir)?;
@@ -326,6 +348,14 @@ fn build(
     let build_dir = cache.join(format!("{:016x}", key.finish()));
     fs::create_dir_all(&build_dir)
         .map_err(|error| format!("cannot make {}: {error}", build_dir.display()))?;
+    let failed = |error: std::io::Error| format!("cannot lock {}: {error}", build_dir.display());
+    let lock = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(build_dir.join("provider.lock"))
+        .map_err(failed)?;
+    lock.lock().map_err(failed)?;
     let mut command = Command::new(cargo);
     command.args(["build", "--lib"]);
     if installed_at.is_some() && dir.join("Cargo.lock").is_file() {
@@ -377,7 +407,10 @@ fn build(
             .into_iter()
             .find(|path| path.extension().is_some_and(|ext| ext == "wasm") && path.is_file())
         {
-            return Ok(wasm);
+            return Ok(WasmArtifact {
+                path: wasm,
+                _lock: Some(lock),
+            });
         }
     }
     Err(
