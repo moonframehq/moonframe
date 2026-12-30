@@ -98,6 +98,18 @@ pub(super) fn collect(
                         &mut custom_services,
                     );
                 },
+                Some("sherpa") => {
+                    if let Some(cmd) = sherpa_line(obj) {
+                        let entry = commands.entry(cmd).or_insert(false);
+                        *entry |= is_preferred;
+                    } else {
+                        notes.push(format!(
+                            "{section}.{}: {}",
+                            token(entry_name),
+                            printable(&entry.to_string())
+                        ));
+                    }
+                },
                 Some("command") => {
                     let mut found = false;
                     for key in ["command", "words"] {
@@ -227,6 +239,32 @@ fn token_url(url: &str) -> String {
         safe
     } else {
         format!("{safe:?}")
+    }
+}
+
+/// Formats a `kind = "sherpa"` engine's command (`command`, defaulting to
+/// `sherpa-onnx-offline`) and model folder (`model`). Returns `None` if either
+/// field has an unexpected non-string type so the caller falls back to raw text.
+fn sherpa_line(obj: &Map<String, Value>) -> Option<String> {
+    let program = match obj.get("command") {
+        None => "sherpa-onnx-offline",
+        Some(value) => value.as_str()?.trim(),
+    };
+    let program = if program.is_empty() {
+        "sherpa-onnx-offline"
+    } else {
+        program
+    };
+    let model = match obj.get("model") {
+        None => None,
+        Some(value) => {
+            let text = value.as_str()?.trim();
+            (!text.is_empty()).then_some(text)
+        },
+    };
+    match model {
+        Some(model) => Some(format!("{} (model: {})", token(program), token(model))),
+        None => Some(token(program)),
     }
 }
 

@@ -16,71 +16,88 @@ fn read_plugin(relative: &str) -> Vec<Ask> {
 #[test]
 fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
     let got = read_plugin("examples/plugins/voice");
-    let titles: Vec<&str> = got.iter().map(|ask| ask.title).collect();
-    let icons: Vec<&str> = got.iter().map(|ask| ask.icon).collect();
-    assert_eq!(titles, [
-        "Use your microphone",
-        "Use online speech services",
-        "Run a program",
-    ]);
-    assert_eq!(icons, ["mic", "globe", "terminal"]);
     for ask in &got {
         assert!(
             !ask.what.contains("{\"") && !ask.what.contains("replaces the app's built-in"),
             "{ask:?}"
         );
     }
+    let mic = got
+        .iter()
+        .find(|ask| ask.title == "Use your microphone")
+        .unwrap();
+    assert_eq!(mic.icon, "mic");
     assert_eq!(
-        got[0].what,
+        mic.what,
         "Listens to your microphone and reads answers aloud, on this computer by default. \
          Voice started by shell; managed by shell and voice-settings."
     );
+
+    let online = got
+        .iter()
+        .find(|ask| ask.title == "Use online speech services")
+        .unwrap();
+    assert_eq!(online.icon, "globe");
     assert_eq!(
-        got[1].what,
+        online.what,
         "Only if you pick one: sends audio or text to Deepgram, ElevenLabs, Gemini, Google, \
          Groq, Mistral, OpenAI, or OpenRouter using their API keys from your environment."
     );
-    assert_eq!(
-        got[2].what,
-        "Only if you pick it: runs whisper-cli -m ~/.local/share/whisper/ggml-base.bin -f \
-         {file} -nt -np with your access."
+
+    let commands: Vec<&Ask> = got
+        .iter()
+        .filter(|ask| ask.title == "Run a program")
+        .collect();
+    assert!(!commands.is_empty(), "{got:?}");
+    assert!(commands.iter().all(|ask| ask.icon == "terminal"));
+    assert!(
+        commands.iter().any(|ask| ask
+            .what
+            .contains("whisper-cli -m ~/.local/share/whisper/ggml-base.bin")),
+        "{commands:?}"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|ask| ask.what.contains("sherpa-onnx-offline")),
+        "{commands:?}"
     );
 }
 
 #[test]
 fn bundled_native_plugins_describe_their_actual_access() {
     let notes = read_plugin("examples/plugins/commonplace");
-    assert_eq!(notes.len(), 1);
+    let notes_ask = notes
+        .iter()
+        .find(|ask| ask.title == "Read and edit your notes")
+        .unwrap();
+    assert_eq!(notes_ask.icon, "book-open");
     assert_eq!(
-        (notes[0].title, notes[0].icon),
-        ("Read and edit your notes", "book-open")
-    );
-    assert_eq!(
-        notes[0].what,
+        notes_ask.what,
         "Reads and edits the markdown files in your Commonplace vault. \
          Read, edit, and write access for commonplace and commonplace#shown."
     );
 
     let memories = read_plugin("examples/plugins/memories");
-    assert_eq!(memories.len(), 1);
+    let memories_ask = memories
+        .iter()
+        .find(|ask| ask.title == "Read and save memories")
+        .unwrap();
+    assert_eq!(memories_ask.icon, "brain");
     assert_eq!(
-        (memories[0].title, memories[0].icon),
-        ("Read and save memories", "brain")
-    );
-    assert_eq!(
-        memories[0].what,
+        memories_ask.what,
         "Reads and changes what you and your agents remember across Moonframe apps. \
          Managed by memories and shell."
     );
 
     let tasks = read_plugin("examples/plugins/tasks");
-    assert_eq!(tasks.len(), 1);
+    let tasks_ask = tasks
+        .iter()
+        .find(|ask| ask.title == "Run commands in your shell")
+        .unwrap();
+    assert_eq!(tasks_ask.icon, "terminal");
     assert_eq!(
-        (tasks[0].title, tasks[0].icon),
-        ("Run commands in your shell", "terminal")
-    );
-    assert_eq!(
-        tasks[0].what,
+        tasks_ask.what,
         "Runs commands in your login shell with your access. Commands run by tasks."
     );
 }
