@@ -3,19 +3,21 @@
 -- keeps what is picked; the mic itself is in each chat's message box.
 
 local dropdown = use "dropdown"
-local progress = use "progress"
+local picker = use "picker"
 local settings_row = use "settings-row"
 local slider = use "slider"
+local speech_models = use "speech-models"
 local switch = use "switch"
 
 type State = {
-	-- The menu that shows: listen, speak, voice or language.
+	-- The menu that shows: listen, hears, speak, voice or language.
 	menu: string,
+	-- What is typed to find a language, and the row the arrows are on.
+	query: string,
+	highlighted: string?,
 	-- A slider as it is dragged: kept only once let go.
 	speed: number?,
 	pause: number?,
-	-- Delete Models was pressed once.
-	sure: boolean,
 	-- A speech server being typed: its address, and its key's variable.
 	address: string,
 	key: string,
@@ -24,8 +26,6 @@ type State = {
 }
 
 local PROVIDER = "provider:voice"
-local PARAKEET = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
-local SUPERTONIC = "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE"
 
 local function tell(msg: any): any
 	return { to = PROVIDER, msg = msg }
@@ -40,12 +40,12 @@ local function find(list: { any }, name: string?): any
 	return nil
 end
 
--- A menu of `list`, the ones that need something greyed out but for `local`,
--- which this page downloads.
+-- A menu of `list`, the ones that need something greyed out but for those
+-- whose model this page downloads.
 local function pick(state: State, kind: string, list: { any }, selected: string?): any
 	local options = {}
 	for _, item in list do
-		local ready = item.ready ~= false or item.name == "local"
+		local ready = item.ready ~= false or item.model ~= nil
 		table.insert(options, {
 			id = item.id or item.name,
 			label = item.title or item.name,
@@ -68,48 +68,41 @@ local function pick(state: State, kind: string, list: { any }, selected: string?
 	}
 end
 
+-- The languages a recognizer is told, too many for a menu with no search.
+local function hears(state: State, hearer: any): any
+	local open = state.menu == "hears"
+	local options = {}
+	for _, language in if open then hearer.languages else {} do
+		table.insert(options, { id = language.id, label = language.name, detail = if language.ready then "Downloaded" else nil })
+	end
+	local found = find(hearer.languages, hearer.language)
+	local toggle = { menu = if open then "" else "hears" }
+	return picker {
+		id = "hears",
+		open = open,
+		options = options,
+		selected = hearer.language,
+		query = state.query,
+		search = { find = "hears" },
+		highlighted = state.highlighted,
+		toggle = toggle,
+		dismiss = { menu = "" },
+		event = "hears",
+		empty = "No language of that name",
+		width = 330,
+		align = "end",
+		trigger = dropdown { options = {}, value = if found then found.name else hearer.language, toggle = toggle, dismiss = { menu = "" } },
+	}
+end
+
 -- What the one picked needs, or where what it hears or reads goes.
 local function about(item: any, plain: string, away: string): string
 	if item == nil then
 		return plain
-	elseif item.reason and item.name ~= "local" then
+	elseif item.reason and not item.model then
 		return item.reason
 	end
 	return if item.remote then away else plain
-end
-
-local function models_row(voice: any, state: State): any
-	local models = voice.models or {}
-	local size = if (models.size or 0) > 0 then string.format("%.1f GB", models.size / 1e9) else "1.1 GB"
-	local control: any
-	if models.state == "downloading" then
-		control = progress { label = "Downloading", value = (models.percent or 0) / 100, width = 200 }
-	elseif models.state == "ready" then
-		control = ui.button { if state.sure then "Delete Them" else "Delete…", small = true, variant = if state.sure then "danger" else "outline", msg = "remove" }
-	else
-		control = ui.button { if models.error then "Try Again" else `Accept and Download {size}`, icon = "download", small = true, variant = "primary", msg = "download" }
-	end
-	return ui.column {
-		gap = "none",
-		settings_row {
-			title = "Models on this computer",
-			description = "Parakeet by NVIDIA hears 25 European languages; Supertonic by Supertone reads in 31. They are free, need no key, and run on the processor: about 1.2 GB of memory while you talk, given back ten minutes after.",
-			reason = models.error,
-			border = false,
-			control,
-		},
-		ui.column {
-			class = "voice-settings-licence",
-			gap = "small",
-			ui.text { "Parakeet: CC BY 4.0. Supertonic: OpenRAIL-M, which has rules on use, such as not imitating someone who did not agree to it.", size = "small", tone = "muted", wrap = true },
-			ui.row {
-				gap = "small",
-				ui.button { "Parakeet's Page", small = true, variant = "outline", to = "app:open", msg = PARAKEET },
-				ui.button { "Supertonic's Licence", small = true, variant = "outline", to = "app:open", msg = SUPERTONIC },
-				ui.spacer(),
-			},
-		},
-	}
 end
 
 -- The speech servers of the user's own, what each does, and adding one.
@@ -153,7 +146,7 @@ local function servers_part(voice: any, state: State): any
 	}
 end
 
-local PICKS = { "listen", "speak", "voice", "language" }
+local PICKS = { "listen", "hears", "speak", "voice", "language" }
 
 return mod<<State>> {
 	region = "settings",
@@ -162,24 +155,17 @@ return mod<<State>> {
 	styles = {
 		[".voice-settings"] = { padding = { 12, 24 }, gap = 0 },
 		[".voice-settings-servers"] = { padding = { 0, 0, 12, 0 } },
-		[".voice-settings-licence"] = { padding = { 0, 0, 10, 0 } },
 	},
 
 	init = function()
-		return { menu = "", speed = nil, pause = nil, sure = false, address = "", key = "" }, { tell { refresh = true } }
+		return { menu = "", query = "", highlighted = nil, speed = nil, pause = nil, address = "", key = "" }, { tell { refresh = true } }
 	end,
 
 	update = function(state, msg)
-		if msg == "download" then
-			return state, { tell { download = true } }
-		elseif msg == "sample" then
+		if msg == "sample" then
 			return state, { tell { sample = true } }
 		elseif msg == "find" then
 			return state, { tell { server = { find = true } } }
-		elseif msg == "remove" then
-			local sure = state.sure
-			state.sure = not sure
-			return state, if sure then { tell { remove = true } } else {}
 		elseif type(msg) ~= "table" then
 			return state
 		elseif msg.forget then
@@ -208,7 +194,13 @@ return mod<<State>> {
 			state.sent = state.address
 			return state, { tell { server = { add = state.address, key_env = if state.key ~= "" then state.key else nil } } }
 		elseif msg.menu then
-			state.menu = msg.menu
+			state.menu, state.query, state.highlighted = msg.menu, "", nil
+		elseif msg.find then
+			state.query, state.highlighted = msg.value, nil
+			return state
+		elseif msg.highlight then
+			state.highlighted = msg.highlight
+			return state
 		elseif msg.interrupt ~= nil then
 			return state, { tell { use = { interrupt = msg.interrupt } } }
 		elseif msg.speed then
@@ -237,6 +229,7 @@ return mod<<State>> {
 		if not voice then
 			return ui.column { class = "voice-settings", ui.text { "This build has no voice.", tone = "muted" } }
 		end
+		local hearer = find(voice.engines, voice.listen)
 		local reader = find(voice.voices, voice.speak)
 		local reads = (reader and reader.voices) or {}
 		local speed, pause = state.speed or voice.speed, state.pause or voice.pause
@@ -247,8 +240,13 @@ return mod<<State>> {
 			voice.error and ui.text { voice.error, size = "small", tone = "danger", wrap = true },
 			settings_row {
 				title = "Hears you",
-				description = about(find(voice.engines, voice.listen), "Your voice stays on this computer.", "Your voice goes to this service, with your key."),
+				description = about(hearer, "Your voice stays on this computer.", "Your voice goes to this service, with your key."),
 				pick(state, "listen", voice.engines, voice.listen),
+			},
+			hearer and hearer.languages and settings_row {
+				title = "You speak",
+				description = "This recognizer hears one language at a time. Another may need a download of its own.",
+				hears(state, hearer),
 			},
 			settings_row {
 				title = "Reads the answers",
@@ -262,7 +260,7 @@ return mod<<State>> {
 			},
 			settings_row {
 				title = "Language",
-				description = "What answers are written and read in. What you say is heard in any the recognizer knows.",
+				description = "What answers are written and read in.",
 				pick(state, "language", voice.languages, voice.language),
 			},
 			settings_row {
@@ -280,7 +278,7 @@ return mod<<State>> {
 				switch { on = voice.interrupt == true, msg = { interrupt = not voice.interrupt } },
 			},
 			servers_part(voice, state),
-			models_row(voice, state),
+			speech_models { id = "models", engines = voice.engines, voices = voice.voices, listen = voice.listen, speak = voice.speak, to = PROVIDER },
 			ui.text { "A service needs its key in Settings, Environment: GROQ_API_KEY, OPENAI_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, MISTRAL_API_KEY, GOOGLE_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY.", size = "small", tone = "muted", wrap = true },
 		}
 	end,

@@ -91,7 +91,7 @@ impl Mouth {
     }
 
     /// Whether all there is to read was made, and at most still plays.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "parakeet", feature = "tinyasr"))]
     pub(super) fn made(&self) -> bool {
         let state = crate::lock(&self.0.state);
         state.queue.is_empty() && state.making.is_none()

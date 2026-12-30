@@ -53,7 +53,7 @@ mod tests;
 pub use transcript::{Sentence, Transcript, Word, ends_sentence};
 use {
     crate::{
-        engine::{Cancel, Engine, Engines, FileRequest, Status},
+        engine::{Cancel, Engine, Engines, FileRequest, Place, Status},
         lock,
     },
     cache::{Cache, Stamp},
@@ -543,7 +543,7 @@ impl Native for Words {
             self.max_seconds = hours * 3600.0;
         }
         self.askers = Mods::from_settings(host.settings(), "askers");
-        self.engines = Engines::read_with(host.settings(), &[]);
+        self.engines = Engines::read_with(host.settings(), &[], &Place::shared());
         for problem in &self.engines.problems {
             tracing::warn!(target: "moonframe::words", "{problem}");
         }

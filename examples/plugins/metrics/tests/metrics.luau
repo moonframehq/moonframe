@@ -41,7 +41,7 @@ return {
 		test.equal(#app.sent "metrics", 0)
 		app.send("shell", { activity = "metrics" }, "shell")
 		test.equal(app.sent "metrics", { { look = true, range = "7d" } })
-		app.send("shell", { activity = "agents" }, "shell")
+		app.send("shell", { activity = false }, "shell")
 		test.equal(app.sent "metrics", { { look = false } })
 	end,
 

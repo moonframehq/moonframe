@@ -221,6 +221,16 @@ whose agent is signed out offers the same sign-in over its message box.
 - **Choose Myself**, in the same dialog, goes over up to 20 chats of the last
   30 days, and you edit, keep or refuse each memory it proposes
   ([`learn-chats`](../../examples/plugins/memories/components/learn-chats.luau)).
+- To send just a UI, open **Saved UIs** (Shift-Cmd-Y), choose **… → Share…**
+  on the card and save a `.simple` file or use the macOS share menu. Check for
+  private information in the saved code, pictures and values first. The copy
+  leaves out the conversation and later unsaved changes. If a diagram only
+  links to a shared board, Simple warns before sharing and leaves its contents
+  out. This avoids sending later changes to that board. If an update was
+  interrupted, update the saved UI again before sharing. A rename or update
+  while the dialog is open requires reopening Saved UIs. **Copy Link** points
+  to your local bookmark. The recipient uses **File → Open a Copy…** and
+  finds the independent, confined copy under **Earlier Chats → Received**.
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open
   a Copy… opens one someone sent, after saying who it says it is from. It is
@@ -674,9 +684,16 @@ its own with `region`:
 | `right` | a tab of the panel on the right, 320 wide |
 | `status`, `status-right` | a line under the chat, at its left or right end |
 | `home` | at the top of Home, unless a saved UI is your Home |
+| `stage` | beside a chat, as large as its own window and in its place, for the chats the mod names on `simple/stage` |
 | `chat` | right over the message box of the chat shown, once it has started. What another chat asks comes first |
 
 - Nothing of a place shows until a mod asks for it.
+- A mod of `stage` publishes `{ windows = { "window-3" } }` on `simple/stage`: the chats
+  it has something to show beside, each by the `window` `simple/chats` gives for the
+  one shown. Its view draws what is for that one. Only the shell can publish
+  `simple/chats`. Only a mod in `stage` can publish `simple/stage`. The host sets
+  `by` to its name, so an empty list clears only that mod’s windows. Worktree
+  chats use `chat-<id>` in place of a numbered window.
 - A plugin's tab is named by its own `tab = { title = "Notes" }`, else after
   its mod.
 - Drag a tab to put it elsewhere in the strip, and what is on the status line
@@ -794,7 +811,7 @@ moonframe --profile simple mod link examples/simple-threads
 
 To write another, declare a mod with `region = "sidebar"`. Read the chats from
 `app.chat.chats`, which needs no permission, and hear `simple/chats` for
-`{ current?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
+`{ current?, window?, titles, heard }`, and `shell/closed-chat` for the `id` of the chat
 deleted last, which only the shell can say. To show a chat, publish `{ n = heard + 1, chat = <id>, window = <number>, title? }`
 on `simple/open`, or `{ n = heard + 1, new = true }` for a new one. With
 `folder = <path>` the new chat is to work in that git worktree, one of those in
