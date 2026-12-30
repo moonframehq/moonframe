@@ -7032,6 +7032,7 @@ type UseClipControlsProps = {
 	read fps: number,
 	read frame: number,
 	read ready: boolean,
+	read active: boolean?,
 	read playing: boolean,
 	read tracks: boolean,
 	read plain: boolean,

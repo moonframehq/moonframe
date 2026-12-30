@@ -746,17 +746,20 @@ fn review_controls_step_frames_change_rate_loop_and_mute() {
             ("fps", 24.0.into()),
         ]),
     );
-    assert!(
-        sent.iter()
-            .any(|m| m.get("step") == Some(&Data::Integer(1)))
-    );
-    assert!(
-        sent.iter()
-            .any(|m| m.get("cut").and_then(|c| c.get("play")) == Some(&false.into()))
-    );
+    assert_eq!(sent, [map(&[("step", Data::Integer(1))])]);
 
     let sent = say(&mut ws, map(&[("set_rate", 1.5.into())]));
     assert_eq!(sent, [map(&[("rate", 1.5.into())])]);
+
+    let back = say(
+        &mut ws,
+        map(&[
+            ("step", (-1.0).into()),
+            ("at", 2.0.into()),
+            ("fps", 24.0.into()),
+        ]),
+    );
+    assert_eq!(back, [map(&[("step", Data::Integer(-1))])]);
 
     let sent = say(&mut ws, "toggle-mute".into());
     assert_eq!(sent, [map(&[("volume", Data::Integer(0))])]);
@@ -770,6 +773,37 @@ fn review_controls_step_frames_change_rate_loop_and_mute() {
     assert_eq!(loop_range.get("to").and_then(Data::as_f64), Some(6.0));
     let sent = say(&mut ws, "clear-loop".into());
     assert_eq!(sent, [map(&[("loop", false.into())])]);
+
+    // While another editor owns the player, global controls do not leak and step seeks without double-stepping.
+    assert!(
+        say(
+            &mut ws,
+            map(&[("set_rate", 2.0.into()), ("active", false.into())])
+        )
+        .is_empty()
+    );
+    assert!(
+        say(
+            &mut ws,
+            map(&[("toggle_mute", true.into()), ("active", false.into())])
+        )
+        .is_empty()
+    );
+    let inactive_step = say(
+        &mut ws,
+        map(&[
+            ("step", 1.0.into()),
+            ("at", 2.0.into()),
+            ("fps", 24.0.into()),
+            ("active", false.into()),
+        ]),
+    );
+    assert!(
+        inactive_step
+            .iter()
+            .any(|m| m.get("cut").and_then(|c| c.get("play")) == Some(&false.into()))
+    );
+    assert!(inactive_step.iter().all(|m| m.get("step").is_none()));
 }
 
 #[test]

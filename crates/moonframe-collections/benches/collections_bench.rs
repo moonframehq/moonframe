@@ -74,10 +74,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     for _ in 0..500 {
         let started = Instant::now();
-        let (items, _) = store
+        let page = store
             .list("studio", &query)
             .map_err(|e| format!("list: {e}"))?;
-        assert!(!items.is_empty());
+        assert!(!page.records.is_empty());
         reads.push(started.elapsed());
     }
     report("collections list filtered by kind (700 records)", reads);

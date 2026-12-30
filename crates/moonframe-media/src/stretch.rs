@@ -118,7 +118,7 @@ impl Stretch {
     }
 
     fn synthesize(&mut self, speed: f64) {
-        let speed = speed.clamp(MIN_AUDIO_RATE, MAX_AUDIO_RATE);
+        let speed = clamp_rate(speed).clamp(MIN_AUDIO_RATE, MAX_AUDIO_RATE);
         let ch = self.channels;
         loop {
             let have = self.input.len() / ch;
@@ -277,6 +277,20 @@ mod tests {
                 (hz - 440.0).abs() < 25.0,
                 "speed {speed}: expected ~440 Hz, got {hz:.1} Hz"
             );
+        }
+    }
+
+    #[test]
+    fn nan_and_invalid_speeds_never_hang() {
+        let rate = 48_000;
+        let channels = 2;
+        let input = sine(rate, 440.0, rate as usize / 2, usize::from(channels));
+        for speed in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -2.0] {
+            let mut stretch = Stretch::new(rate, channels);
+            stretch.push(&input, speed);
+            let out = stretch.take(1024);
+            assert_eq!(out.len(), 1024 * usize::from(channels));
+            assert!(out.iter().all(|s| s.is_finite()));
         }
     }
 }

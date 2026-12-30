@@ -841,6 +841,7 @@ end
 				end
 			else
 				state.error, state.waiting = msg.error or "The chat could not start", nil
+				if props.sending ~= nil then table.insert(sends, { to = "parent", msg = { sending_failed = props.sending } }) end
 			end
 		elseif type(msg) == "table" and msg.reply == "agent-chat" then
 			state.error = if msg.ok then nil else msg.error

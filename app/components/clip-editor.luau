@@ -348,6 +348,10 @@ clip_editor { id = "demo", title = "The calculator",
 		if type(msg) == "table" and type(msg.fps) == "number" and msg.fps > 0 then
 			state.fps = msg.fps
 		end
+		local active = if type(msg) == "table" and msg.active ~= nil
+			then msg.active == true
+			elseif props.media ~= nil then props.media.clip == state.me
+			else true
 		-- The button sends the name, Return a table with the name and the text.
 		if msg == "add" or (type(msg) == "table" and msg.msg == "add") then
 			local words = string.match(state.words, "^%s*(.-)%s*$") or ""
@@ -417,12 +421,12 @@ clip_editor { id = "demo", title = "The calculator",
 			return state, { ask(props, { save = false }) }
 		elseif msg == "show" then
 			return nil, { ask(props, "show") }
-		elseif msg == "toggle-mute" then
+		elseif msg == "toggle-mute" or (type(msg) == "table" and msg.toggle_mute) then
 			state.muted = not state.muted
-			return state, { ask(props, { volume = if state.muted then 0 else 1 }) }
-		elseif msg == "clear-loop" then
+			return state, if active then { ask(props, { volume = if state.muted then 0 else 1 }) } else nil
+		elseif msg == "clear-loop" or (type(msg) == "table" and msg.clear_loop) then
 			state.looping, state.loop_in, state.loop_out = nil, nil, nil
-			return state, { ask(props, { loop = false }) }
+			return state, if active then { ask(props, { loop = false }) } else nil
 		elseif msg == "close-menu" then
 			state.menu = nil
 			return state, nil
@@ -444,8 +448,10 @@ clip_editor { id = "demo", title = "The calculator",
 			local c_wants = state.compare_wants
 			if state.holding and state.held == nil and wants and got.path == wants.path and math.abs(got.at - wants.at) < 0.001 then
 				state.held = got
-			elseif state.comparing and c_wants and got.path == c_wants.path and math.abs(got.at - c_wants.at) < 0.001 then
-				state.compare_still = got
+			elseif c_wants and got.path == c_wants.path then
+				if state.comparing and math.abs(got.at - c_wants.at) < 0.001 then
+					state.compare_still = got
+				end
 			elseif first and got.path == first.path then
 				state.poster = got
 			end
@@ -489,16 +495,28 @@ clip_editor { id = "demo", title = "The calculator",
 			return state, nil
 		elseif msg.measured then
 			state.width, state.height = msg.width, msg.height
+			local sends: { any } = {}
+			if state.comparing and props.compare and type(props.compare.path) == "string" and props.compare.path ~= "" then
+				if not state.compare_wants or state.compare_wants.path ~= props.compare.path then
+					state.compare_still = nil
+					local req = compare_request(props, state, state.at)
+					if req then
+						table.insert(sends, req)
+					end
+				end
+			end
 			if msg.given == nil or msg.given == state.given then
-				return state, nil
+				return state, if #sends > 0 then sends else nil
 			end
 			-- The agent changed the cut: the user's can be undone back to.
 			local cut, given = read(props)
 			state.given, state.selected, state.trim = given, {}, nil
 			if not change(state, cut) then
-				return state, nil
+				return state, if #sends > 0 then sends else nil
 			end
-			local sends = learn(props, state)
+			for _, m in learn(props, state) do
+				table.insert(sends, m)
+			end
 			table.insert(sends, play(props, state, state.cut, { play = false }))
 			return state, sends
 		elseif msg.alive then
@@ -511,6 +529,9 @@ clip_editor { id = "demo", title = "The calculator",
 				local sends: { any } = { play(props, state, state.cut, { play = true }) }
 				if math.abs(state.rate - 1) > 0.01 then
 					table.insert(sends, ask(props, { rate = state.rate }))
+				end
+				if state.muted then
+					table.insert(sends, ask(props, { volume = 0 }))
 				end
 				if state.looping then
 					table.insert(sends, ask(props, { loop = state.looping }))
@@ -526,10 +547,12 @@ clip_editor { id = "demo", title = "The calculator",
 			local length = total(state, state.cut)
 			local fps = if state.fps > 0 then state.fps else 30
 			local base = if type(msg.at) == "number" then msg.at else state.at
-			local delta = math.floor(msg.step + (if msg.step >= 0 then 0.5 else -0.5))
+			local delta = if msg.step >= 0 then math.floor(msg.step + 0.5) else math.ceil(msg.step - 0.5)
 			local next_frame = math.max(0, frame_index(base, fps) + delta)
 			state.at = math.clamp(next_frame / fps, 0, length)
-			local sends: { any } = { play(props, state, state.cut, { play = false }), ask(props, { step = delta }) }
+			local sends: { any } = if active
+				then { ask(props, { step = delta }) }
+				else { play(props, state, state.cut, { play = false, at = state.at }) }
 			finish_moment(sends, state.at)
 			return state, sends
 		elseif type(msg.menu) == "string" then
@@ -538,11 +561,11 @@ clip_editor { id = "demo", title = "The calculator",
 		elseif type(msg.set_rate) == "number" then
 			state.menu = nil
 			state.rate = math.clamp(msg.set_rate, 0.25, 4)
-			return state, { ask(props, { rate = state.rate }) }
+			return state, if active then { ask(props, { rate = state.rate }) } else nil
 		elseif msg.toggle_loop then
 			if state.looping then
 				state.looping = nil
-				return state, { ask(props, { loop = false }) }
+				return state, if active then { ask(props, { loop = false }) } else nil
 			end
 			local marker = find_marker(props.markers, state.marker)
 			local length = if type(msg.length) == "number" and msg.length > 0 then msg.length else total(state, state.cut)
@@ -558,7 +581,7 @@ clip_editor { id = "demo", title = "The calculator",
 			end
 			if from_at and to_at and to_at > from_at then
 				state.looping = { from = from_at, to = to_at }
-				return state, { ask(props, { loop = state.looping }) }
+				return state, if active then { ask(props, { loop = state.looping }) } else nil
 			end
 			return state, nil
 		elseif type(msg.mark_in) == "number" then
@@ -567,7 +590,7 @@ clip_editor { id = "demo", title = "The calculator",
 			local cur_out = state.loop_out
 			if cur_out and cur_out > mark_in then
 				state.looping = { from = mark_in, to = cur_out }
-				return state, { ask(props, { loop = state.looping }) }
+				return state, if active then { ask(props, { loop = state.looping }) } else nil
 			end
 			return state, nil
 		elseif type(msg.mark_out) == "number" then
@@ -577,7 +600,7 @@ clip_editor { id = "demo", title = "The calculator",
 			if mark_out > from_at then
 				state.loop_in = from_at
 				state.looping = { from = from_at, to = mark_out }
-				return state, { ask(props, { loop = state.looping }) }
+				return state, if active then { ask(props, { loop = state.looping }) } else nil
 			end
 			return state, nil
 		elseif msg.pick_marker ~= nil or type(msg.step_marker) == "number" then
@@ -770,7 +793,7 @@ clip_editor { id = "demo", title = "The calculator",
 			local saving = state.saving == true and (running == nil or (export ~= nil and export.state == "running"))
 			table.insert(rows, clip_controls {
 				at = at, length = length, fps = fps, frame = frame,
-				ready = ready, playing = playing, tracks = tracks, plain = plain,
+				ready = ready, active = active, playing = playing, tracks = tracks, plain = plain,
 				undo = #state.undo, redo = #state.redo, selected = #state.selected,
 				saving = saving, busy = busy, export_state = export,
 				review = props.review, rate = rate, muted = state.muted, looping = state.looping,

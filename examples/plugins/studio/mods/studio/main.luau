@@ -39,6 +39,8 @@ type State = {
 	chat_open: boolean,
 	active_agent: string?,
 	pinned_label: string?,
+	shared_chats: { [string]: boolean },
+	error: string?,
 	ui_seq: number,
 	next_id: number,
 }
@@ -49,7 +51,7 @@ local AGENTS = {
 		name = "Director",
 		icon = "clapperboard",
 		about = "Visual storytelling and editorial judgment",
-		brief = "You are Director, an editorial and visual storytelling collaborator for this Studio workspace. Use the collections MCP tools to inspect or update projects, beats, and review comments when asked.",
+		brief = "You are Director, an editorial and visual storytelling collaborator for this Studio workspace. Review the pinned cut moments, beats, and notes the user shares. When the user shares Studio records with this chat, you can read and update them in the `studio` collection namespace.",
 		starters = {
 			"Work through the story arc",
 			"Keep the idea, sharpen the frame",
@@ -61,7 +63,7 @@ local AGENTS = {
 		name = "Editor",
 		icon = "scissors",
 		about = "Pacing, cuts, rhythm, and shot assembly",
-		brief = "You are Editor, focused on shot assembly, pacing, beat markers, and cut comparisons. Use the collections MCP tools to record beat timings and resolve review notes.",
+		brief = "You are Editor, focused on shot assembly, pacing, beat markers, and cut comparisons for this Studio workspace. When the user shares Studio records with this chat, you can read and update them in the `studio` collection namespace.",
 		starters = {
 			"Review the beat transitions",
 			"Compare this cut with the previous version",
@@ -79,8 +81,33 @@ local function base_name(path: string): string
 	return string.match(path, "([^/\\]+)$") or path
 end
 
+local function clamp_text(text: string, limit: number): string
+	local clean = (string.gsub(text, "[%c]", " "))
+	local len = utf8.len(clean)
+	if len and len > limit then
+		local stop = utf8.offset(clean, limit)
+		if stop then
+			return string.sub(clean, 1, stop - 1) .. "…"
+		end
+	end
+	return clean
+end
+
 local function sanitize_label(text: string): string
-	return (string.gsub(text, "[%c]", " "))
+	return clamp_text(text, 80)
+end
+
+local function sanitize_pin_text(text: string): string
+	return clamp_text(text, 500)
+end
+
+local function agent_name(id: string?): string
+	for _, agent in AGENTS do
+		if agent.id == id then
+			return agent.name
+		end
+	end
+	return "Director"
 end
 
 local function publish_ui(state: State, extra: { [string]: any }?): any
@@ -250,6 +277,7 @@ return mod<<State>> {
 			chat_open = false,
 			active_agent = nil,
 			pinned_label = nil,
+			shared_chats = {},
 			ui_seq = 0,
 			next_id = 1,
 		}
@@ -266,8 +294,14 @@ return mod<<State>> {
 
 		-- 1. Live collections push from `provider:collections`.
 		if type(event.collections) == "table" then
-			if type(event.collections.items) == "table" then
+			if type(event.collections.error) == "string" then
+				state.error = event.collections.error
+			elseif type(event.collections.granted) == "string" and type(event.collections.chat) == "string" then
+				state.shared_chats[event.collections.chat] = true
+				state.error = nil
+			elseif type(event.collections.items) == "table" then
 				state.records = event.collections.items
+				state.error = nil
 			end
 			return state
 		end
@@ -331,12 +365,10 @@ return mod<<State>> {
 		elseif what == "create_project" then
 			local title = string.match(state.project_draft, "^%s*(.-)%s*$") or ""
 			if title == "" then return state end
-			state.next_id += 1
-			local id = `proj-{state.next_id}-{string.lower((string.gsub(title, "[^%w]+", "-")))}`
 			state.adding_project = false
 			state.project_draft = ""
 			return state, {
-				{ to = "provider:collections", msg = { put = { kind = "project", id = id, title = title, status = "active", data = { icon = "film" } } } },
+				{ to = "provider:collections", msg = { put = { kind = "project", title = title, status = "active", data = { icon = "film" } } } },
 			}
 		end
 
@@ -413,8 +445,6 @@ return mod<<State>> {
 			local title = string.match(state.beat_title, "^%s*(.-)%s*$") or ""
 			if title == "" then return state end
 			local from = math.max(0, tonumber(state.beat_from) or 0)
-			state.next_id += 1
-			local id = `beat-{state.next_id}`
 			state.beat_title = ""
 			state.beat_from = ""
 			return state, {
@@ -423,7 +453,6 @@ return mod<<State>> {
 					msg = {
 						put = {
 							kind = "beat",
-							id = id,
 							parent = state.project or "film",
 							title = title,
 							data = { from = from },
@@ -440,7 +469,11 @@ return mod<<State>> {
 		elseif what == "moment" then
 			local tc = event.timecode or "0:00"
 			local frame = if type(event.frame) == "number" then ` · Frame {event.frame}` else ""
-			local marker = if type(event.marker) == "string" and event.marker ~= "" then ` · {event.marker}` else ""
+			local marker_raw = if type(event.marker) == "table" and type(event.marker.label) == "string"
+				then event.marker.label
+				elseif type(event.marker) == "string" then event.marker
+				else ""
+			local marker = if marker_raw ~= "" then ` · {marker_raw}` else ""
 			local label = sanitize_label(`Film · {tc}{marker}`)
 			state.pinned_label = label
 			local ask = app_chat_ask(state, props, {
@@ -448,7 +481,7 @@ return mod<<State>> {
 					id = "studio-moment",
 					icon = "film",
 					label = label,
-					text = `Reviewing Film at {tc}{frame}{marker}.`,
+					text = sanitize_pin_text(`Reviewing Film at {tc}{frame}{marker}.`),
 				},
 			})
 			if ask then table.insert(sends, ask) end
@@ -457,13 +490,11 @@ return mod<<State>> {
 			local note_text = if type(event.note) == "string" and event.note ~= "" then event.note else "Frame review note"
 			local tc = event.timecode or "0:00"
 			state.next_id += 1
-			local id = `comment-{state.next_id}`
 			table.insert(sends, {
 				to = "provider:collections",
 				msg = {
 					put = {
 						kind = "comment",
-						id = id,
 						parent = state.project or "film",
 						title = note_text,
 						status = "open",
@@ -480,7 +511,7 @@ return mod<<State>> {
 					id = `studio-comment-{state.next_id}`,
 					icon = "message-circle",
 					label = label,
-					text = `Review note at {tc}: {note_text}`,
+					text = sanitize_pin_text(`Review note at {tc}: {note_text}`),
 				},
 			})
 			if ask then table.insert(sends, ask) end
@@ -496,11 +527,16 @@ return mod<<State>> {
 					id = `studio-beat-{beat.id}`,
 					icon = "bookmark",
 					label = label,
-					text = `Focus on beat "{beat.title}" starting at {beat.from}s.`,
+					text = sanitize_pin_text(`Focus on beat "{beat.title}" starting at {beat.from}s.`),
 				},
 			})
 			if ask then table.insert(sends, ask) end
 			return state, sends
+		elseif type(event.share_records) == "string" and event.share_records ~= "" then
+			return state, { { to = "provider:collections", msg = { grant = { chat = event.share_records } } } }
+		elseif type(event.unshare_records) == "string" and event.unshare_records ~= "" then
+			state.shared_chats[event.unshare_records] = nil
+			return state, { { to = "provider:collections", msg = { revoke = event.unshare_records } } }
 		elseif event.pin_comment then
 			local note = event.pin_comment
 			local tc = note.timecode or "0:00"
@@ -513,7 +549,7 @@ return mod<<State>> {
 					id = `studio-note-{note.id}`,
 					icon = "message-circle",
 					label = label,
-					text = `Editorial review note at {tc}: {note.title}`,
+					text = sanitize_pin_text(`Editorial review note at {tc}: {note.title}`),
 				},
 			})
 			if ask then table.insert(sends, ask) end
@@ -555,12 +591,18 @@ return mod<<State>> {
 
 		local beats = {}
 		for _, rec in beats_raw do
+			if state.project and rec.parent ~= state.project then
+				continue
+			end
 			local from = (rec.data and tonumber(rec.data.from)) or 0
 			local to = rec.data and tonumber(rec.data.to)
 			table.insert(beats, { id = rec.id, title = rec.title, from = from, to = to })
 		end
 		local comments = {}
 		for _, rec in comments_raw do
+			if state.project and rec.parent ~= state.project then
+				continue
+			end
 			table.insert(comments, {
 				id = rec.id,
 				title = rec.title,
@@ -580,6 +622,7 @@ return mod<<State>> {
 			end
 		end
 		local cut_label = if state.video_path then base_name(state.video_path) else "No cut loaded"
+		local chat_window = if props and type(props.chat_window) == "string" then props.chat_window else nil
 		return studio_film {
 			film_title = film_title,
 			cut_label = cut_label,
@@ -594,6 +637,10 @@ return mod<<State>> {
 			media = app.media,
 			pinned_label = state.pinned_label,
 			chat_open = state.chat_open,
+			active_agent_name = agent_name(state.active_agent),
+			chat_window = chat_window,
+			records_shared = if chat_window then state.shared_chats[chat_window] == true else false,
+			error = state.error,
 		}
 	end,
 }

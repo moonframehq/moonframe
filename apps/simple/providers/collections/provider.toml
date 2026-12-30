@@ -11,9 +11,8 @@
 #
 # A native provider: Rust built into the app (crates/moonframe-collections,
 # the `collections` feature).
-interval = 60.0
-kind     = "native"
-start    = "always"
+kind  = "native"
+start = "always"
 
 [settings]
 # Mods that may inspect or drop any namespace (not the windows agents write).

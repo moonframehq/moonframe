@@ -89,8 +89,19 @@ local function new_key(): string
 	return string.format("%08x%08x", math.random(0, 0x7fffffff), math.random(0, 0x7fffffff))
 end
 
+local cached_raw_agents: any = nil
+local cached_valid_agents: { any } = {}
+
 local function personas_of(open: any): { any }
-	return if open and open.agents then app_chat_agents.valid_agents(open.agents) else {}
+	local raw = open and open.agents
+	if not raw then
+		return {}
+	end
+	if raw ~= cached_raw_agents then
+		cached_raw_agents = raw
+		cached_valid_agents = app_chat_agents.valid_agents(raw)
+	end
+	return cached_valid_agents
 end
 
 local function active_persona(state: State, open: any): (any?, { any })
@@ -463,10 +474,13 @@ return component {
 					state.chats[msg.app] = { window = number, chat = msg.chat }
 				end
 				-- What a window of that number was let use is not this one's.
-				for _, name in { "accounts", "msgvault" } do
+				for _, name in { "accounts", "collections", "msgvault" } do
 					table.insert(sends, { to = `provider:{name}`, msg = { revoke = `window-{number}` } })
 				end
 			end
+		elseif type(msg.sending_failed) == "table" and type(msg.sending_failed.sending) == "string" then
+			state.pending[msg.sending_failed.sending] = nil
+			return state, nil
 		elseif msg.msg == "link" then
 			return state, { { to = "parent", msg = msg } }
 		elseif type(msg.reply) == "string" and string.match(msg.reply, "^app%-chat%-past:") then
@@ -487,12 +501,15 @@ return component {
 		local open = props.open
 		local how = open and state.open[open.id]
 		local directory = props.directory
-		local shown = open and ui.mount { open.id, id = "shown", props = {
-			shown = true, alone = not how, chat_key = state.key,
-			apps = directory and directory.apps, saved_uis = directory and directory.saved_uis,
-		} }
 		local persona, personas = active_persona(state, open)
 		local current_chat = if how and open then chat_of(state, open) else nil
+		local chat_window = if current_chat and type(current_chat.window) == "number"
+			then `window-{current_chat.window}`
+			else nil
+		local shown = open and ui.mount { open.id, id = "shown", props = {
+			shown = true, alone = not how, chat_key = state.key, chat_window = chat_window,
+			apps = directory and directory.apps, saved_uis = directory and directory.saved_uis,
+		} }
 		local active_seat = if how and open then (seat_for(state, open, persona, current_chat)) else nil
 		-- The chats still starting that the panel doesn't show right now.
 		local starting: { any } = {}

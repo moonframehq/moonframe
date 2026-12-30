@@ -18,6 +18,15 @@ pub const MAX_SUMMARY_DATA_BYTES: usize = 4 * 1024;
 /// Total `data` byte budget across all items in one watch push so publishes
 /// stay comfortably below the 1 MiB provider payload limit.
 pub const MAX_WATCH_DATA_BUDGET: usize = 256 * 1024;
+/// Maximum JSON values allowed across a single watch/list publish payload,
+/// leaving headroom below `moonframe_providers`'s 10,000-value cap.
+pub const MAX_WATCH_VALUE_BUDGET: usize = 8_000;
+/// Maximum JSON values allowed inside a single record's `data` object.
+pub const MAX_DATA_VALUES: usize = 8_000;
+/// Maximum JSON nesting depth allowed inside a record's `data` object so the
+/// surrounding publish envelope (`collections -> items -> [i] -> data`) stays
+/// well within `moonframe_providers`'s 16-level nesting limit.
+pub const MAX_SUMMARY_DATA_DEPTH: usize = 10;
 
 const MAX_NAMESPACE: usize = 64;
 const MAX_KIND: usize = 40;
@@ -78,15 +87,22 @@ pub struct Put {
     pub data: Value,
 }
 
+fn deserialize_nullable<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<String>::deserialize(deserializer)?))
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Patch {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable")]
     pub parent: Option<Option<String>>,
     #[serde(default)]
     pub title: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_nullable")]
     pub status: Option<Option<String>>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
@@ -94,7 +110,7 @@ pub struct Patch {
     pub data: Option<Value>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Query {
     pub kinds: Vec<String>,
@@ -143,6 +159,17 @@ pub fn validate_namespace(namespace: &str) -> Result<(), String> {
         return Err("namespace may hold only a-z, 0-9, '-' and '_'".into());
     }
     Ok(())
+}
+
+/// Validates either a mod/shared namespace or a chat window's private
+/// `chat:window-<digits>` storage namespace.
+pub(crate) fn validate_storage_namespace(namespace: &str) -> Result<(), String> {
+    if let Some(window) = namespace.strip_prefix("chat:")
+        && crate::agents::is_window(window)
+    {
+        return Ok(());
+    }
+    validate_namespace(namespace)
 }
 
 pub fn validate_kind(kind: &str) -> Result<(), String> {
@@ -223,9 +250,39 @@ pub fn validate_tags(tags: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Counts JSON values in `value`, returning `None` if nesting exceeds
+/// `max_depth` or the cumulative value count exceeds `max_values`.
+fn measure_json(value: &Value, depth: usize, max_depth: usize, max_values: usize) -> Option<usize> {
+    if depth > max_depth || max_values == 0 {
+        return None;
+    }
+    let mut count = 1usize;
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                let sub = measure_json(item, depth + 1, max_depth, max_values - count)?;
+                count += sub;
+            }
+        },
+        Value::Object(map) => {
+            for child in map.values() {
+                let sub = measure_json(child, depth + 1, max_depth, max_values - count)?;
+                count += sub;
+            }
+        },
+        _ => {},
+    }
+    Some(count)
+}
+
 pub fn validate_data(data: &Value) -> Result<String, String> {
     if !data.is_object() {
         return Err("data must be a JSON object".into());
+    }
+    if measure_json(data, 0, MAX_SUMMARY_DATA_DEPTH, MAX_DATA_VALUES).is_none() {
+        return Err(format!(
+            "data exceeds the {MAX_DATA_VALUES}-value or {MAX_SUMMARY_DATA_DEPTH}-level nesting limit"
+        ));
     }
     let encoded = serde_json::to_string(data).map_err(|e| format!("invalid data: {e}"))?;
     if encoded.len() > MAX_DATA_BYTES {
@@ -238,22 +295,34 @@ pub fn validate_data(data: &Value) -> Result<String, String> {
 }
 
 /// Converts records into bounded summaries for a watch push, keeping total
-/// embedded `data` bytes within [`MAX_WATCH_DATA_BUDGET`].
+/// embedded `data` bytes within [`MAX_WATCH_DATA_BUDGET`] and total JSON
+/// values/nesting within [`MAX_WATCH_VALUE_BUDGET`] and
+/// [`MAX_SUMMARY_DATA_DEPTH`] so provider `from_json` conversion never fails.
 pub fn summarize(records: Vec<Record>) -> (Vec<Summary>, bool) {
-    let mut budget = MAX_WATCH_DATA_BUDGET;
+    let mut byte_budget = MAX_WATCH_DATA_BUDGET;
+    let base_values: usize = 16 + records.iter().map(|r| 10 + r.tags.len()).sum::<usize>();
+    let mut value_budget = MAX_WATCH_VALUE_BUDGET.saturating_sub(base_values);
     let mut truncated = false;
     let mut out = Vec::with_capacity(records.len());
     for record in records {
         let encoded_len = serde_json::to_string(&record.data)
             .map(|s| s.len())
             .unwrap_or(MAX_DATA_BYTES);
-        let (data, data_omitted) = if encoded_len <= MAX_SUMMARY_DATA_BYTES && encoded_len <= budget
-        {
-            budget -= encoded_len;
-            (Some(record.data), false)
+        let value_count = if encoded_len <= MAX_SUMMARY_DATA_BYTES && encoded_len <= byte_budget {
+            measure_json(&record.data, 0, MAX_SUMMARY_DATA_DEPTH, value_budget)
         } else {
-            truncated = true;
-            (None, true)
+            None
+        };
+        let (data, data_omitted) = match value_count {
+            Some(count) => {
+                byte_budget -= encoded_len;
+                value_budget -= count;
+                (Some(record.data), false)
+            },
+            None => {
+                truncated = true;
+                (None, true)
+            },
         };
         out.push(Summary {
             id: record.id,
@@ -268,4 +337,28 @@ pub fn summarize(records: Vec<Record>) -> (Vec<Summary>, bool) {
         });
     }
     (out, truncated)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::*, serde_json::json};
+
+    #[test]
+    fn patch_serde_distinguishes_omitted_null_and_value() {
+        let omitted: Patch = serde_json::from_value(json!({ "id": "r1" })).unwrap();
+        assert_eq!(omitted.parent, None);
+        assert_eq!(omitted.status, None);
+
+        let cleared: Patch =
+            serde_json::from_value(json!({ "id": "r1", "parent": null, "status": null })).unwrap();
+        assert_eq!(cleared.parent, Some(None));
+        assert_eq!(cleared.status, Some(None));
+
+        let set: Patch =
+            serde_json::from_value(json!({ "id": "r1", "parent": "p1", "status": "done" }))
+                .unwrap();
+        assert_eq!(set.parent, Some(Some("p1".to_owned())));
+        assert_eq!(set.status, Some(Some("done".to_owned())));
+    }
 }

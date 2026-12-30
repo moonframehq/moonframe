@@ -4,8 +4,9 @@
 
 use {
     crate::model::{
-        MAX_RECORDS_PER_NAMESPACE, Patch, Put, Query, Record, validate_data, validate_id,
-        validate_kind, validate_namespace, validate_status, validate_tags, validate_title,
+        MAX_PUBLISH_ITEMS, MAX_RECORDS_PER_NAMESPACE, Patch, Put, Query, Record, validate_data,
+        validate_id, validate_kind, validate_status, validate_storage_namespace, validate_tags,
+        validate_title,
     },
     rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params},
     serde_json::{Map, Value},
@@ -173,15 +174,27 @@ impl Writer {
     fn shutdown(&mut self) {
         let (done_tx, done_rx) = mpsc::channel();
         let _ = self.tx.send(Op::Shutdown(done_tx));
-        let _ = done_rx.recv_timeout(SHUTDOWN_TIMEOUT);
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+        if done_rx.recv_timeout(SHUTDOWN_TIMEOUT).is_ok() {
+            if let Some(handle) = self.thread.take() {
+                let _ = handle.join();
+            }
+        } else {
+            tracing::warn!("collections writer did not finish within {SHUTDOWN_TIMEOUT:?}");
+            let _ = self.thread.take();
         }
     }
 }
 
 static NEXT_MEM: AtomicU64 = AtomicU64::new(0);
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// One page of matching records from [`Store::list`].
+#[derive(Clone, Debug)]
+pub struct ListPage {
+    pub records: Vec<Record>,
+    pub revision: u64,
+    pub has_more: bool,
+}
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self, Error> {
@@ -267,7 +280,7 @@ impl Store {
     }
 
     pub fn put(&self, namespace: &str, put: Put) -> Result<(Record, u64), String> {
-        validate_namespace(namespace)?;
+        validate_storage_namespace(namespace)?;
         let writer = self
             .writer
             .as_ref()
@@ -287,7 +300,7 @@ impl Store {
     }
 
     pub fn patch(&self, namespace: &str, patch: Patch) -> Result<(Record, u64), String> {
-        validate_namespace(namespace)?;
+        validate_storage_namespace(namespace)?;
         let writer = self
             .writer
             .as_ref()
@@ -307,7 +320,7 @@ impl Store {
     }
 
     pub fn delete(&self, namespace: &str, id: &str) -> Result<(bool, u64), String> {
-        validate_namespace(namespace)?;
+        validate_storage_namespace(namespace)?;
         validate_id(id)?;
         let writer = self
             .writer
@@ -328,7 +341,7 @@ impl Store {
     }
 
     pub fn get(&self, namespace: &str, id: &str) -> Result<Option<Record>, String> {
-        validate_namespace(namespace)?;
+        validate_storage_namespace(namespace)?;
         validate_id(id)?;
         self.with_reader(|conn| {
             conn.query_row(
@@ -343,7 +356,7 @@ impl Store {
     }
 
     pub fn revision(&self, namespace: &str) -> Result<u64, String> {
-        validate_namespace(namespace)?;
+        validate_storage_namespace(namespace)?;
         self.with_reader(|conn| {
             let rev: Option<i64> = conn
                 .query_row(
@@ -357,8 +370,8 @@ impl Store {
         })
     }
 
-    pub fn list(&self, namespace: &str, query: &Query) -> Result<(Vec<Record>, u64), String> {
-        validate_namespace(namespace)?;
+    pub fn list(&self, namespace: &str, query: &Query) -> Result<ListPage, String> {
+        validate_storage_namespace(namespace)?;
         let kinds = query.effective_kinds();
         for kind in &kinds {
             validate_kind(kind)?;
@@ -371,7 +384,10 @@ impl Store {
             .map(str::to_lowercase);
         let limit = query.effective_limit();
         self.with_reader(|conn| {
-            let rev: Option<i64> = conn
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| format!("begin read: {e}"))?;
+            let rev: Option<i64> = tx
                 .query_row(
                     "SELECT revision FROM namespaces WHERE namespace = ?1",
                     params![namespace],
@@ -380,44 +396,67 @@ impl Store {
                 .optional()
                 .map_err(|e| format!("read revision: {e}"))?;
             let revision = rev.and_then(|v| u64::try_from(v).ok()).unwrap_or(0);
-            let mut stmt = conn
-                .prepare_cached(
-                    "SELECT namespace, id, kind, parent, title, status, tags, data, updated_at
-                     FROM records
-                     WHERE namespace = ?1
-                     ORDER BY updated_at DESC, id ASC",
-                )
+
+            let mut sql = String::from(
+                "SELECT namespace, id, kind, parent, title, status, tags, data, updated_at \
+                 FROM records WHERE namespace = ?",
+            );
+            let mut bound: Vec<rusqlite::types::Value> =
+                vec![rusqlite::types::Value::Text(namespace.to_owned())];
+            if !kinds.is_empty() {
+                sql.push_str(" AND kind IN (");
+                for (i, kind) in kinds.iter().enumerate() {
+                    if i > 0 {
+                        sql.push(',');
+                    }
+                    sql.push('?');
+                    bound.push(rusqlite::types::Value::Text(kind.clone()));
+                }
+                sql.push(')');
+            }
+            if let Some(parent) = &query.parent {
+                sql.push_str(" AND parent = ?");
+                bound.push(rusqlite::types::Value::Text(parent.clone()));
+            }
+            if let Some(status) = &query.status {
+                sql.push_str(" AND status = ?");
+                bound.push(rusqlite::types::Value::Text(status.clone()));
+            }
+            sql.push_str(" ORDER BY updated_at DESC, id ASC");
+            if needle.is_none() {
+                sql.push_str(" LIMIT ?");
+                bound.push(rusqlite::types::Value::Integer(
+                    i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX),
+                ));
+            }
+            let mut stmt = tx
+                .prepare_cached(&sql)
                 .map_err(|e| format!("prepare list: {e}"))?;
             let rows = stmt
-                .query_map(params![namespace], row_to_record)
+                .query_map(rusqlite::params_from_iter(bound), row_to_record)
                 .map_err(|e| format!("query list: {e}"))?;
-            let mut out = Vec::new();
+            let mut out = Vec::with_capacity(limit.min(MAX_PUBLISH_ITEMS));
+            let mut has_more = false;
             for row in rows {
                 let record = row.map_err(|e| format!("read row: {e}"))?;
-                if !kinds.is_empty() && !kinds.contains(&record.kind) {
-                    continue;
-                }
-                if let Some(parent) = &query.parent
-                    && record.parent.as_deref() != Some(parent.as_str())
-                {
-                    continue;
-                }
-                if let Some(status) = &query.status
-                    && record.status.as_deref() != Some(status.as_str())
-                {
-                    continue;
-                }
                 if let Some(needle) = &needle
                     && !matches_query(&record, needle)
                 {
                     continue;
                 }
-                out.push(record);
                 if out.len() >= limit {
+                    has_more = true;
                     break;
                 }
+                out.push(record);
             }
-            Ok((out, revision))
+            drop(stmt);
+            let _ = tx.commit();
+            Ok(ListPage {
+                records: out,
+                revision,
+                has_more,
+            })
         })
     }
 }
@@ -675,13 +714,20 @@ fn exec_delete(conn: &mut Connection, namespace: &str, id: &str) -> Result<(bool
 }
 
 fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Record> {
+    let id: String = row.get(1)?;
     let tags_str: String = row.get(6)?;
     let data_str: String = row.get(7)?;
-    let tags = serde_json::from_str(&tags_str).unwrap_or_default();
-    let data = serde_json::from_str(&data_str).unwrap_or_else(|_| Value::Object(Map::new()));
+    let tags = serde_json::from_str(&tags_str).unwrap_or_else(|error| {
+        tracing::warn!("collections: corrupt tags JSON for record `{id}`: {error}");
+        Vec::new()
+    });
+    let data = serde_json::from_str(&data_str).unwrap_or_else(|error| {
+        tracing::warn!("collections: corrupt data JSON for record `{id}`: {error}");
+        Value::Object(Map::new())
+    });
     Ok(Record {
         namespace: row.get(0)?,
-        id: row.get(1)?,
+        id,
         kind: row.get(2)?,
         parent: row.get(3)?,
         title: row.get(4)?,
@@ -821,18 +867,20 @@ mod tests {
         );
 
         // Filtered queries by parent, kind, and search text.
-        let (children, _) = store
+        let children = store
             .list("studio", &Query {
                 parent: Some("jd-film".into()),
                 ..Query::default()
             })
             .unwrap();
-        assert_eq!(children.len(), 1);
-        assert_eq!(children[0].id, "b02");
+        assert_eq!(children.records.len(), 1);
+        assert!(!children.has_more);
+        assert_eq!(children.records[0].id, "b02");
 
         // Namespace isolation: another namespace sees nothing.
-        let (other, _) = store.list("other", &Query::default()).unwrap();
-        assert!(other.is_empty());
+        let other = store.list("other", &Query::default()).unwrap();
+        assert!(other.records.is_empty());
+        assert!(!other.has_more);
 
         let (deleted, rev4) = store.delete("studio", "b02").unwrap();
         assert!(deleted && rev4 == 4);
@@ -916,8 +964,18 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        let (all, rev) = store.list("studio", &Query::default()).unwrap();
-        assert_eq!(all.len(), 100);
-        assert_eq!(rev, 100);
+        let all = store.list("studio", &Query::default()).unwrap();
+        assert_eq!(all.records.len(), 100);
+        assert_eq!(all.revision, 100);
+        assert!(!all.has_more);
+
+        let paged = store
+            .list("studio", &Query {
+                limit: Some(10),
+                ..Query::default()
+            })
+            .unwrap();
+        assert_eq!(paged.records.len(), 10);
+        assert!(paged.has_more);
     }
 }

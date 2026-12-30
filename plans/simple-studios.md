@@ -1,8 +1,10 @@
 # Simple: creative studios and multi-surface workspaces
 
-Status (2026-12-29): Phase 1 (1A live context chips, 1B multi-persona &
-multi-session `app-chat`, 1C `topbar = "own"` slot) is implemented; Phases 2
-and 3 are not built yet.
+Status (2026-12-30): All three phases (Phase 1: live context chips,
+multi-persona `app-chat`, `topbar = "own"` & activity `navigation = "own"`;
+Phase 2: safe plugin access to `clip-editor`, WSOLA playback rate/frame stepping,
+and editorial review controls; Phase 3: `moonframe-collections` SQLite provider +
+MCP tools and `examples/plugins/studio`) are implemented in PR #904.
 
 Make it easy to build rich, multi-surface knowledge-worker IDEs in Simple—the
 kind of app people build on `pi-roam` (custom left navigation, workspace tabs in

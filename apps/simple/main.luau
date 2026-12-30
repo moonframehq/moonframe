@@ -344,7 +344,7 @@ end
 
 -- Boards reset before launch. By the first prompt a warm chat already has its pass.
 local function revoke(sends: { any }, number: number?, closing: boolean): { any }
-	for name, ask in if number then { accounts = "revoke", boards = if closing then "revoke" else nil, mcp = if closing then "forget" else nil, msgvault = "revoke", shared = "forget" } else {} :: { [string]: string } do
+	for name, ask in if number then { accounts = "revoke", boards = if closing then "revoke" else nil, collections = "revoke", mcp = if closing then "forget" else nil, msgvault = "revoke", shared = "forget" } else {} :: { [string]: string } do
 		table.insert(sends, { to = `provider:{name}`, msg = { [ask] = `window-{number}` } })
 	end
 	return sends

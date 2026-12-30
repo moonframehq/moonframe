@@ -13,6 +13,7 @@ type Props = {
 	fps: number,
 	frame: number,
 	ready: boolean,
+	active: boolean?,
 	playing: boolean,
 	tracks: boolean,
 	plain: boolean,
@@ -89,14 +90,14 @@ local function save_control(props: Props): Element
 	return ui.button { "Save video", icon = "download", small = true, variant = "primary", msg = "save", disabled = not props.ready or props.busy, tooltip = if props.busy then "Another video is being saved" else nil }
 end
 
-local function speed_picker(rate: number, disabled: boolean, open: boolean): Element
+local function speed_picker(rate: number, disabled: boolean, open: boolean, active: boolean?): Element
 	local items: { any } = {}
 	for _, value in RATES do
 		local chosen = math.abs(value - rate) < 0.01
 		table.insert(items, ui.item {
 			rate_label(value),
 			selected = chosen,
-			msg = { set_rate = value },
+			msg = { set_rate = value, active = active },
 		})
 	end
 	return ui.popover {
@@ -150,9 +151,9 @@ local function marker_bar(props: Props, fps: number): Element?
 		icon_button { icon = "chevron-right", size = "small", tooltip = "Next marker", disabled = not props.ready, msg = { step_marker = 1, fps = fps } },
 		ui.spacer(),
 		loop_range and ui.text { `Loop {clock(loop_range.from)}–{clock(loop_range.to)}`, size = "small", tone = "accent" },
-		ui.button { "In", small = true, variant = if props.loop_in ~= nil then "outline" else "ghost", disabled = not props.ready, tooltip = "Set loop start here", msg = { mark_in = props.at, fps = fps } },
-		ui.button { "Out", small = true, variant = if props.loop_out ~= nil then "outline" else "ghost", disabled = not props.ready, tooltip = "Set loop end here", msg = { mark_out = props.at, fps = fps } },
-		(loop_range ~= nil or props.loop_in ~= nil or props.loop_out ~= nil) and icon_button { icon = "x", size = "small", tooltip = "Clear loop range", msg = "clear-loop" },
+		ui.button { "In", small = true, variant = if props.loop_in ~= nil then "outline" else "ghost", disabled = not props.ready, tooltip = "Set loop start here", msg = { mark_in = props.at, fps = fps, active = props.active } },
+		ui.button { "Out", small = true, variant = if props.loop_out ~= nil then "outline" else "ghost", disabled = not props.ready, tooltip = "Set loop end here", msg = { mark_out = props.at, fps = fps, active = props.active } },
+		(loop_range ~= nil or props.loop_in ~= nil or props.loop_out ~= nil) and icon_button { icon = "x", size = "small", tooltip = "Clear loop range", msg = { clear_loop = true, active = props.active } },
 	}
 end
 
@@ -217,14 +218,14 @@ return component {
 		local looping = props.looping ~= nil
 		local transport = ui.row {
 			shrink = false, align = "center", gap = "small",
-			tool("step-back", "Previous frame", { step = -1, at = at, fps = fps }),
+			tool("step-back", "Previous frame", { step = -1, at = at, fps = fps, active = props.active }),
 			icon_button { icon = if playing then "pause" else "play", tooltip = if playing then "Pause" else "Play", disabled = not ready, msg = { toggle = not playing, at = at, fps = fps } },
-			tool("step-forward", "Next frame", { step = 1, at = at, fps = fps }),
+			tool("step-forward", "Next frame", { step = 1, at = at, fps = fps, active = props.active }),
 			ui.text { `{smpte(at, fps)} / {smpte(length, fps)}`, size = "small", style = { font = "mono" }, tone = "muted" },
 			ui.spacer(),
-			speed_picker(rate, not ready, props.menu == "speed"),
-			tool("repeat", if looping then "Turn loop off" else "Loop playback", { toggle_loop = true, length = length }, false, looping),
-			tool(if muted then "volume-x" else "volume-2", if muted then "Unmute" else "Mute", "toggle-mute", false, muted),
+			speed_picker(rate, not ready, props.menu == "speed", props.active),
+			tool("repeat", if looping then "Turn loop off" else "Loop playback", { toggle_loop = true, length = length, active = props.active }, false, looping),
+			tool(if muted then "volume-x" else "volume-2", if muted then "Unmute" else "Mute", { toggle_mute = true, active = props.active }, false, muted),
 			(props.undo > 0 or props.redo > 0) and tool("undo-2", "Undo", "undo", props.undo == 0),
 			(props.undo > 0 or props.redo > 0) and tool("redo-2", "Redo", "redo", props.redo == 0),
 			tool("scissors", "Cut here", { split = at }),

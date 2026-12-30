@@ -43,10 +43,21 @@ impl Grants {
             .remove(window);
     }
 
-    pub(crate) fn allowed(&self, window: &str, namespace: &str) -> bool {
-        if window == namespace {
-            return true;
+    pub(crate) fn revoke_namespace(&self, window: &str, namespace: &str) {
+        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let empty = match guard.get_mut(window) {
+            Some(set) => {
+                set.remove(namespace);
+                set.is_empty()
+            },
+            None => false,
+        };
+        if empty {
+            guard.remove(window);
         }
+    }
+
+    pub(crate) fn allowed(&self, window: &str, namespace: &str) -> bool {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -60,7 +71,7 @@ pub(crate) struct Answering {
     secret: String,
 }
 
-fn is_window(window: &str) -> bool {
+pub(crate) fn is_window(window: &str) -> bool {
     window
         .strip_prefix("window-")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
@@ -153,43 +164,43 @@ pub(crate) fn run(
     tool: &str,
     args: &Value,
 ) -> Result<String, String> {
-    let namespace = args
+    let requested = args
         .get("namespace")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(window);
-    validate_namespace(namespace)?;
-    if !grants.allowed(window, namespace) {
-        return Err(format!(
-            "this chat does not have access to collection namespace `{namespace}`"
-        ));
-    }
+        .filter(|s| !s.is_empty());
+    let namespace = match requested {
+        Some(ns) => {
+            validate_namespace(ns)?;
+            if !grants.allowed(window, ns) {
+                return Err(format!(
+                    "this chat does not have access to collection namespace `{ns}`"
+                ));
+            }
+            ns.to_owned()
+        },
+        // Omitted namespace resolves to this chat's own private namespace,
+        // keyed with `chat:` so it can never collide with a mod named `window-N`.
+        None => format!("chat:{window}"),
+    };
+    let namespace = namespace.as_str();
     match tool {
         "collection_list" => {
-            let query = Query {
-                kind: args.get("kind").and_then(Value::as_str).map(str::to_owned),
-                kinds: Vec::new(),
-                parent: args
-                    .get("parent")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                status: args
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                query: args.get("query").and_then(Value::as_str).map(str::to_owned),
-                limit: args
-                    .get("limit")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| usize::try_from(n).ok()),
+            let mut value = args.clone();
+            if let Some(obj) = value.as_object_mut() {
+                obj.remove("namespace");
+            }
+            let query: Query = if value.is_null() {
+                Query::default()
+            } else {
+                serde_json::from_value(value).map_err(|e| format!("invalid list filter: {e}"))?
             };
-            let (records, revision) = store.list(namespace, &query)?;
-            let (items, truncated) = crate::model::summarize(records);
+            let page = store.list(namespace, &query)?;
+            let (items, data_truncated) = crate::model::summarize(page.records);
             Ok(json!({
                 "namespace": namespace,
-                "revision": revision,
+                "revision": page.revision,
                 "items": items,
-                "truncated": truncated,
+                "truncated": page.has_more || data_truncated,
             })
             .to_string())
         },

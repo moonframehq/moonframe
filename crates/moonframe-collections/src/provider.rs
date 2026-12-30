@@ -10,11 +10,14 @@ use {
     },
     moonframe_core::Data,
     moonframe_packages::paths,
-    moonframe_providers::{Handle, Mods, Native, from_json, native::Origin, owner, to_json},
+    moonframe_providers::{
+        Handle, Mods, Native, from_json, mcp::socket, native::Origin, owner, to_json,
+    },
     serde::Deserialize,
     serde_json::{Value, json},
     std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, HashMap},
+        hash::{DefaultHasher, Hash as _, Hasher as _},
         path::{Path, PathBuf},
         sync::{Arc, Mutex, PoisonError, mpsc},
         thread,
@@ -70,22 +73,32 @@ impl Watchers {
             .remove(&(origin, from.to_owned()));
     }
 
-    fn push_one(&self, store: &Store, origin: Origin, from: &str, watch: &Watch) {
+    fn build_payload(store: &Store, watch: &Watch) -> Option<Data> {
         let payload = match store.list(&watch.namespace, &watch.query) {
-            Ok((records, revision)) => {
-                let (items, truncated) = summarize(records);
+            Ok(page) => {
+                let (items, data_truncated) = summarize(page.records);
                 json!({
                     "collections": {
                         "namespace": watch.namespace,
-                        "revision": revision,
+                        "revision": page.revision,
                         "items": items,
-                        "truncated": truncated,
+                        "truncated": page.has_more || data_truncated,
                     }
                 })
             },
             Err(error) => json!({ "collections": { "error": error } }),
         };
-        if let Ok(msg) = from_json(&payload) {
+        match from_json(&payload) {
+            Ok(data) => Some(data),
+            Err(error) => {
+                tracing::warn!("collections: watch payload conversion failed: {error}");
+                from_json(&json!({ "collections": { "error": format!("watch payload too large: {error}") } })).ok()
+            },
+        }
+    }
+
+    fn push_one(&self, store: &Store, origin: Origin, from: &str, watch: &Watch) {
+        if let Some(msg) = Self::build_payload(store, watch) {
             self.host.send_to_origin(origin, from, msg);
         }
     }
@@ -99,8 +112,14 @@ impl Watchers {
             .filter(|(_, w)| w.namespace == namespace)
             .map(|((origin, from), w)| (*origin, from.clone(), w.clone()))
             .collect();
+        let mut cache: HashMap<Query, Option<Data>> = HashMap::new();
         for (origin, from, watch) in matched {
-            self.push_one(store, origin, &from, &watch);
+            let msg = cache
+                .entry(watch.query.clone())
+                .or_insert_with(|| Self::build_payload(store, &watch));
+            if let Some(msg) = msg {
+                self.host.send_to_origin(origin, &from, msg.clone());
+            }
         }
     }
 }
@@ -244,12 +263,23 @@ fn handle_task(
         return;
     }
     if let Some(window) = heard.revoke {
-        if managers.allows(&task.from) {
+        if managers.allows(&task.from) && heard.namespace.is_none() {
             grants.revoke(&window);
+        } else if let Ok(ns) = target_namespace(&task.from, heard.namespace.as_deref(), managers) {
+            grants.revoke_namespace(&window, &ns);
         }
         return;
     }
     if let Some(grant) = heard.grant {
+        if !agents::is_window(&grant.chat) {
+            send_reply(
+                host,
+                task.origin,
+                &task.from,
+                wrap(json!({ "error": format!("invalid chat window `{}`", grant.chat) })),
+            );
+            return;
+        }
         match target_namespace(&task.from, grant.namespace.as_deref(), managers) {
             Ok(ns) => {
                 grants.grant(&grant.chat, &ns);
@@ -282,6 +312,10 @@ fn handle_task(
         },
     };
     if let Some(watch_val) = heard.watch {
+        if watch_val == json!(false) {
+            watchers.remove(task.origin, &task.from);
+            return;
+        }
         let query: Query = if watch_val == json!(true) || watch_val.is_null() {
             Query::default()
         } else {
@@ -332,9 +366,15 @@ fn handle_task(
             }
         };
         let body = match store.list(&ns, &query) {
-            Ok((records, revision)) => {
-                let (items, truncated) = summarize(records);
-                json!({ "ok": true, "namespace": ns, "revision": revision, "items": items, "truncated": truncated })
+            Ok(page) => {
+                let (items, data_truncated) = summarize(page.records);
+                json!({
+                    "ok": true,
+                    "namespace": ns,
+                    "revision": page.revision,
+                    "items": items,
+                    "truncated": page.has_more || data_truncated,
+                })
             },
             Err(error) => json!({ "error": error }),
         };
@@ -378,14 +418,23 @@ fn handle_task(
 }
 
 fn send_reply(host: &Handle, origin: Origin, to: &str, payload: Value) {
-    if let Ok(msg) = from_json(&payload) {
-        host.send_to_origin(origin, to, msg);
+    match from_json(&payload) {
+        Ok(msg) => host.send_to_origin(origin, to, msg),
+        Err(error) => {
+            tracing::warn!("collections: reply conversion failed for {to}: {error}");
+            if let Ok(fallback) = from_json(
+                &json!({ "collections": { "error": format!("reply too large: {error}") } }),
+            ) {
+                host.send_to_origin(origin, to, fallback);
+            }
+        },
     }
 }
 
 fn socket_address(dir: &Path, key: &Path) -> PathBuf {
-    let name = format!("collections-{}.sock", std::process::id());
-    key.parent().unwrap_or(dir).join(name)
+    let mut hasher = DefaultHasher::new();
+    (dir, key).hash(&mut hasher);
+    socket::address(&format!("collections-{:016x}.sock", hasher.finish()))
 }
 
 impl Native for Collections {
@@ -445,6 +494,10 @@ impl Native for Collections {
 
         host.publish_json(&json!({ "available": true }));
         Ok(())
+    }
+
+    fn needs_tick(&self) -> bool {
+        false
     }
 
     fn tick(&mut self, _host: &Handle) {}
@@ -582,14 +635,15 @@ mod tests {
         assert_eq!(granted["collections"]["granted"], json!("studio"));
         assert_eq!(granted["collections"]["chat"], json!("window-21"));
 
-        let store = provider.store.as_ref().unwrap();
-        let watchers = provider.watchers.as_ref().unwrap();
+        let store = Arc::clone(provider.store.as_ref().unwrap());
+        let watchers = Arc::clone(provider.watchers.as_ref().unwrap());
+        let grants = Arc::clone(&provider.grants);
         // Ungranted chat `window-99` is refused.
         assert!(
             agents::run(
-                store,
-                &provider.grants,
-                watchers,
+                &store,
+                &grants,
+                &watchers,
                 "window-99",
                 "collection_list",
                 &json!({ "namespace": "studio" }),
@@ -598,9 +652,9 @@ mod tests {
         );
         // Granted chat `window-21` writes a beat and triggers a live watch update!
         agents::run(
-            store,
-            &provider.grants,
-            watchers,
+            &store,
+            &grants,
+            &watchers,
             "window-21",
             "collection_put",
             &json!({ "namespace": "studio", "kind": "beat", "id": "b02", "parent": "jd", "title": "The embrace" }),
@@ -608,5 +662,128 @@ mod tests {
         .unwrap();
         let live = next_sent("studio#shown");
         assert_eq!(live["collections"]["items"].as_array().unwrap().len(), 2);
+
+        // Owning mod `studio` can revoke its own namespace from `window-21`.
+        provider.receive(
+            &host,
+            "studio#shown",
+            from_json(&json!({ "revoke": "window-21" })).unwrap(),
+        );
+        // Sync with worker via a harmless get so the revoke has processed.
+        provider.receive(
+            &host,
+            "studio#shown",
+            from_json(&json!({ "get": "jd" })).unwrap(),
+        );
+        let _ = next_sent("studio#shown");
+        assert!(
+            agents::run(
+                &store,
+                &grants,
+                &watchers,
+                "window-21",
+                "collection_list",
+                &json!({ "namespace": "studio" }),
+            )
+            .is_err()
+        );
+
+        // Security: a plugin mod named `window-2` is completely isolated from
+        // chat `window-2`'s ungranted agent calls (and forged `chat:*` namespaces).
+        provider.receive(
+            &host,
+            "window-2#shown",
+            from_json(&json!({
+                "put": { "kind": "secret", "id": "s1", "title": "Plugin secret" }
+            }))
+            .unwrap(),
+        );
+        let _ = next_sent("window-2#shown");
+        assert!(
+            agents::run(
+                &store,
+                &grants,
+                &watchers,
+                "window-2",
+                "collection_get",
+                &json!({ "namespace": "window-2", "id": "s1" }),
+            )
+            .is_err()
+        );
+        assert!(
+            agents::run(
+                &store,
+                &grants,
+                &watchers,
+                "window-2",
+                "collection_list",
+                &json!({ "namespace": "chat:window-1" }),
+            )
+            .is_err()
+        );
+        // Omitting `namespace` writes to `chat:window-2` without touching mod `window-2`.
+        agents::run(
+            &store,
+            &grants,
+            &watchers,
+            "window-2",
+            "collection_put",
+            &json!({ "kind": "note", "id": "s1", "title": "Chat scratch" }),
+        )
+        .unwrap();
+        assert_eq!(
+            store.get("window-2", "s1").unwrap().unwrap().title,
+            "Plugin secret"
+        );
+        assert_eq!(
+            store.get("chat:window-2", "s1").unwrap().unwrap().title,
+            "Chat scratch"
+        );
+
+        // Value-count budget: 10 records with 1,100-number arrays stay within
+        // `from_json`'s 10,000-value cap by omitting trailing `data` instead of
+        // dropping the watch push.
+        let wide: Vec<usize> = (0..1_100).collect();
+        for i in 0..10 {
+            store
+                .put("wide", Put {
+                    kind: "item".into(),
+                    id: Some(format!("w-{i}")),
+                    parent: None,
+                    title: format!("Wide {i}"),
+                    status: None,
+                    tags: vec![],
+                    data: json!({ "samples": wide }),
+                })
+                .unwrap();
+        }
+        provider.receive(
+            &host,
+            "wide#shown",
+            from_json(&json!({ "watch": true })).unwrap(),
+        );
+        let wide_push = next_sent("wide#shown");
+        assert_eq!(
+            wide_push["collections"]["items"].as_array().unwrap().len(),
+            10
+        );
+        assert_eq!(wide_push["collections"]["truncated"], json!(true));
+        assert!(
+            wide_push["collections"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["data_omitted"] == json!(true))
+        );
+
+        // Partial list (limit smaller than matching count) sets `truncated = true`.
+        provider.receive(
+            &host,
+            "wide#shown",
+            from_json(&json!({ "list": { "limit": 3 } })).unwrap(),
+        );
+        let partial = next_sent("wide#shown");
+        assert_eq!(partial["collections"]["items"].as_array().unwrap().len(), 3);
+        assert_eq!(partial["collections"]["truncated"], json!(true));
     }
 }

@@ -23,6 +23,10 @@ type Props = {
 	media: any,
 	pinned_label: string?,
 	chat_open: boolean?,
+	active_agent_name: string?,
+	chat_window: string?,
+	records_shared: boolean?,
+	error: string?,
 }
 
 local function format_time(sec: number?): string
@@ -278,13 +282,28 @@ return component {
 					variant = "ghost",
 					msg = "pick_compare",
 				},
+				props.chat_window and ui.button {
+					if props.records_shared then "Shared" else "Share records",
+					icon = if props.records_shared then "check" else "database",
+					small = true,
+					variant = "outline",
+					msg = if props.records_shared
+						then { unshare_records = props.chat_window }
+						else { share_records = props.chat_window },
+				},
 				ui.button {
-					if props.chat_open then "Director open" else "Director",
+					if props.chat_open then `{props.active_agent_name or "Director"} open` else "Director",
 					icon = "sparkles",
 					small = true,
 					variant = if props.chat_open then "outline" else "primary",
 					msg = { open_agent = "director" },
 				},
+			},
+			props.error and ui.row {
+				padding = "small",
+				border = "bottom",
+				shrink = false,
+				ui.text { props.error, size = "small", tone = "danger", wrap = true },
 			},
 			body,
 		}
