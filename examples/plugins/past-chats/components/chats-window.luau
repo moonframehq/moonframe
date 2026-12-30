@@ -630,6 +630,11 @@ return component {
 				align = "center",
 				justify = "center",
 				watch,
+				ui.row {
+					class = "chats-window-head", align = "center", shrink = false,
+					field("words", "search", view.words, "Search what was said"),
+					field("project", "folder", view.project, "Any project", 150),
+				},
 				if view.problem then empty_state { icon = "messages-square", title = "No chats to show", message = view.problem, action = "Try Again", msg = "again" } else ui.text { "Looking for your chats…", tone = "muted" },
 			}
 		end

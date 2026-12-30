@@ -33,6 +33,7 @@
 //! with, `list` (`{ id, title }`, the newest first) for the one shown last.
 
 pub(crate) mod files;
+pub(crate) mod repair;
 mod saved;
 mod share;
 
@@ -78,6 +79,7 @@ const STATE: &str = "state.json";
 
 #[derive(Default)]
 pub(crate) struct Versions {
+    pub(crate) repair: bool,
     /// The user's own mods, where the windows and the saved UIs are, and
     /// where the versions are kept. Without them nothing is.
     places: Option<Places>,
@@ -476,9 +478,14 @@ pub(crate) fn watch(shared: &Shared, host: &Handle) {
         let spawned = thread::Builder::new()
             .name("chat-versions".to_owned())
             .spawn(move || {
-                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, _| Ok(()));
-                if let Err(error) = kept {
-                    tracing::debug!("chat: no version kept: {error}");
+                let validate = repair::ready(&keeping);
+                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, files| {
+                    Ok(validate.then(|| files.clone()))
+                });
+                match kept {
+                    Ok(Some(files)) => repair::check(&keeping, &job, &files),
+                    Ok(None) => {},
+                    Err(error) => tracing::debug!("chat: no version kept: {error}"),
                 }
             });
         if let Err(error) = spawned {
@@ -581,7 +588,7 @@ pub(crate) fn handle(
     let version = text("version").unwrap_or_default().to_owned();
     let from_title = text("title").map(title).filter(|title| !title.is_empty());
     let work: Box<dyn FnOnce(&Shared) -> Result<Value, String> + Send> = match action {
-        "list_ui" => Box::new(|shared| Ok(list(&lock(shared).versions))),
+        "list_ui" => Box::new(|shared| Ok(saved::list(&lock(shared).versions.saved))),
         "send_ui" => {
             let updated = text("updated").and_then(|value| value.parse().ok());
             let to = text("to")
@@ -643,21 +650,6 @@ pub(crate) fn handle(
 
 fn ago(at: u64) -> u64 {
     now_ms().saturating_sub(at) / 1000
-}
-
-fn list(versions: &Versions) -> Value {
-    let list: Vec<Value> = versions
-        .saved
-        .iter()
-        .map(|saved| {
-            json!({
-                "id": saved.id, "name": saved.name, "from": saved.from,
-                "missing_board": saved.missing_board,
-                "updated": saved.updated.to_string(), "ago": ago(saved.updated), "sketch": saved.sketch,
-            })
-        })
-        .collect();
-    json!({ "list": list })
 }
 
 fn versions_of(shared: &Shared, job: &Job) -> Result<Value, String> {

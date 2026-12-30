@@ -4,6 +4,8 @@
 //! The button that approves answers only once the dialog has been up for
 //! [`ARMS`]: a click meant for what was there before signs nothing.
 
+mod clipboard;
+
 use {
     futures::{
         StreamExt as _,
@@ -27,7 +29,12 @@ use {
 };
 
 static PROMPTS: OnceLock<UnboundedSender<SigningPrompt>> = OnceLock::new();
-static COPIES: OnceLock<UnboundedSender<String>> = OnceLock::new();
+static COPIES: OnceLock<UnboundedSender<CopyRequest>> = OnceLock::new();
+
+struct CopyRequest {
+    text: String,
+    link: Option<Box<dyn FnOnce(bool) + Send>>,
+}
 
 /// How long the dialog shows before its approving button answers.
 const ARMS: Duration = Duration::from_millis(600);
@@ -38,7 +45,21 @@ const CLEARS: Duration = Duration::from_secs(60);
 /// takes it off after [`CLEARS`] if it is still there.
 pub(crate) fn copy(text: String) {
     if let Some(sender) = COPIES.get() {
-        let _ = sender.unbounded_send(text);
+        let _ = sender.unbounded_send(CopyRequest { text, link: None });
+    }
+}
+
+#[cfg(feature = "chat")]
+pub(crate) fn copy_link(text: String, finish: Box<dyn FnOnce(bool) + Send>) {
+    let Some(sender) = COPIES.get() else {
+        return finish(false);
+    };
+    if let Err(error) = sender.unbounded_send(CopyRequest {
+        text,
+        link: Some(finish),
+    }) && let Some(finish) = error.into_inner().link
+    {
+        finish(false);
     }
 }
 
@@ -56,12 +77,22 @@ pub(crate) fn install(cx: &mut App) {
     if PROMPTS.set(sender).is_err() {
         return;
     }
-    let (sender, mut copies) = unbounded::<String>();
+    let (sender, mut copies) = unbounded::<CopyRequest>();
     let _ = COPIES.set(sender);
     cx.spawn(async move |cx| {
-        while let Some(text) = copies.next().await {
-            cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
-            cx.spawn(async move |cx| {
+        let mut cleanup = None;
+        while let Some(CopyRequest { text, link }) = copies.next().await {
+            if let Some(finish) = link {
+                let copied = cx.update(|cx| clipboard::write(cx, &text));
+                finish(copied);
+                if !copied {
+                    continue;
+                }
+            } else {
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
+            }
+            // Recopying the same text starts a new minute.
+            cleanup.replace(cx.spawn(async move |cx| {
                 cx.background_executor().timer(CLEARS).await;
                 cx.update(|cx| {
                     let there = cx.read_from_clipboard().and_then(|item| item.text());
@@ -69,8 +100,7 @@ pub(crate) fn install(cx: &mut App) {
                         cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
                     }
                 });
-            })
-            .detach();
+            }));
         }
     })
     .detach();

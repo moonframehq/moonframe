@@ -38,6 +38,20 @@ pub(super) struct Saved {
     pub(super) sketch: Option<Value>,
 }
 
+pub(super) fn list(bookmarks: &[Saved]) -> Value {
+    let list: Vec<Value> = bookmarks
+        .iter()
+        .map(|saved| {
+            json!({
+                "id": saved.id, "name": saved.name, "from": saved.from,
+                "missing_board": saved.missing_board,
+                "updated": saved.updated.to_string(), "ago": super::ago(saved.updated), "sketch": saved.sketch,
+            })
+        })
+        .collect();
+    json!({ "list": list })
+}
+
 impl Saved {
     /// Those in `mods`, the oldest first.
     pub(super) fn all(mods: &Path) -> Vec<Self> {
