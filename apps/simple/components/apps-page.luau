@@ -81,9 +81,11 @@ local function heading(title: string, more: any): Element
 	return ui.row { align = "center", shrink = false, height = 28, ui.text { title, weight = "semibold" }, ui.spacer(), more }
 end
 
+-- Where the user made something shows, the list is asked for again: a saved UI
+-- may have been renamed or updated meanwhile.
 local function go(state: State, place: string): (State, { any })
 	state.place, state.query = place, ""
-	return state, { { to = "parent", msg = { apps_place = place } } }
+	return state, { { to = "parent", msg = { apps_place = place } }, if place == "apps" or place == "improve" then LIST else nil }
 end
 
 return component {
@@ -120,7 +122,9 @@ return component {
 			if PLACES[place] then
 				return state, { { to = PLACES[place], msg = "find" } }
 			elseif place == "examples" then
-				state = go(state, "apps")
+				local at, sends = go(state, "apps")
+				at.focus = true
+				return at, sends
 			end
 			state.focus = true
 		elseif msg == "left" then

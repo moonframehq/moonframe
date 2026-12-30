@@ -162,6 +162,29 @@ fn a_new_chat_offers_both_only_with_room_for_them() {
     assert!(ws.slot(IMPROVE).is_some());
 }
 
+#[test]
+fn coming_back_to_the_apps_asks_for_their_names_again() {
+    let (_dir, mut ws) = opened();
+    for back in ["apps", "improve"] {
+        ws.send(SHELL, SHELL, "show-saved".into());
+        ws.take_outbox();
+        ws.send(PAGE, PAGE, map([("go", back.into())]));
+        fine(&ws);
+        let asked = |(_, _, msg): &(_, _, Data)| msg.get("list_ui").is_some();
+        assert!(ws.take_outbox().iter().any(asked), "{back}");
+    }
+}
+
+#[test]
+fn a_search_from_the_examples_is_on_the_apps_for_the_shell_too() {
+    let (_dir, mut ws) = opened();
+    ws.send(SHELL, SHELL, "examples".into());
+    assert_eq!(state(&ws, "place"), Some("examples".into()));
+    ws.send(SHELL, SHELL, "find".into());
+    fine(&ws);
+    assert_eq!(state(&ws, "place"), Some("apps".into()));
+}
+
 /// The shell is `guarded`, and what it draws with it: a plugin without
 /// `chats.suggest` can't pass its words off as an idea of the Apps page.
 #[test]

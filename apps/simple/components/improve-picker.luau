@@ -148,7 +148,8 @@ return component {
 				},
 				segmented { selected = "improve", event = "go", options = { { id = "new", label = "New app" }, { id = "improve", label = "Improve an app" } } },
 			},
-			#cards > 0 and ui.row { class = "improve-apps", wrap = true, shrink = false, table.unpack(cards) },
+			-- One line however many there are, so the ideas keep their room.
+			#cards > 0 and ui.row { class = "improve-apps", scroll = "x", shrink = false, table.unpack(cards) },
 			if #rows > 0
 				then ui.column { key = `ideas-{if app then app.id else ""}`, grow = true, scroll = true, gap = "small", table.unpack(rows) }
 				else ui.column {
