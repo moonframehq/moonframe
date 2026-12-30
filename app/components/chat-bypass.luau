@@ -8,6 +8,8 @@ type Props = {
 	mode: string?,
 }
 
+local chat_picks: any = use "chat-picks" {}
+
 -- Kept across launches, and heard by every chat: the user met a question, so
 -- no note shows any more.
 local TOPIC = "chat/bypass-known"
@@ -27,7 +29,7 @@ local function offer(view: any): any
 	end
 	for _, choice in mode.choices or {} do
 		if choice.free then
-			return { msg = { [`pick:{mode.send}:{mode.id}`] = choice.id }, name = choice.name }
+			return { msg = { [chat_picks.event(mode, true)] = choice.id }, name = choice.name }
 		end
 	end
 	return { msg = { auto_accept = true } }
@@ -65,11 +67,7 @@ local function hears(state: any, msg: any, sends: { any }): boolean
 		state.bypass_known = msg.value == true
 		return true
 	end
-	local met = (msg.answer ~= nil and not msg.guest) or msg.auto_accept ~= nil or msg.bypass_known == true
-	for key in msg do
-		-- The agent's modes, or a setting of its that is one.
-		met = met or (type(key) == "string" and string.match(key, "^pick:%a+:mode$") ~= nil)
-	end
+	local met = (msg.answer ~= nil and not msg.guest) or msg.auto_accept ~= nil or msg.bypass_known == true or chat_picks.picks_mode(msg)
 	if met and not state.bypass_known then
 		state.bypass_known = true
 		table.insert(sends, { to = `topic:{TOPIC}`, msg = true })

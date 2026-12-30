@@ -162,3 +162,60 @@ fn closing_the_note_closes_it_in_every_chat() {
     assert!(note(&ws, "shell/agent-chat#b").is_none());
     assert!(offered(&ws).is_some(), "it still asks");
 }
+
+/// The first row of an open menu that sends `key`.
+fn choice(node: &Node, key: &str) -> Option<Action> {
+    match node {
+        Node::Popover(popover) => popover
+            .anchor
+            .iter()
+            .find_map(|node| choice(node, key))
+            .or_else(|| choice(&popover.content, key)),
+        Node::Stack(stack) => stack
+            .action
+            .as_ref()
+            .filter(|action| matches!(action, Action::Send { msg, .. } if msg.get(key).is_some()))
+            .cloned()
+            .or_else(|| stack.children.iter().find_map(|node| choice(node, key))),
+        _ => None,
+    }
+}
+
+/// An agent whose mode is a setting, with an id of its own.
+const SETTING: &str = r#"{ mode = { id = "permission", name = "Permission", send = "setting", kind = "select", current = "default", current_name = "Ask first", choices = {
+    { id = "default", name = "Ask first" }, { id = "bypassPermissions", name = "Never ask", free = true } } } }"#;
+
+#[test]
+fn a_mode_that_is_a_setting_ends_the_note_too() {
+    let (_dir, mut ws) = asking(SETTING);
+    assert!(note(&ws, CHAT).is_some());
+    let action = offered(&ws).unwrap();
+    ws.take_outbox();
+    ws.dispatch(CHAT, &action);
+    assert_eq!(told(&mut ws, "setting"), ["permission".into()]);
+    assert!(note(&ws, CHAT).is_none());
+    assert!(note(&ws, "shell/agent-chat#b").is_none());
+}
+
+#[test]
+fn picking_the_mode_under_the_box_ends_the_note() {
+    for (view, key) in [
+        ("{}", "pick:mode:mode"),
+        (SETTING, "pick:modesetting:permission"),
+    ] {
+        let (_dir, mut ws) = asking(view);
+        ws.send(CHAT, CHAT, Data::map([("open", "mode".into())]));
+        assert!(note(&ws, CHAT).is_some(), "only opened");
+        let choice = choice(ws.slot(CHAT).unwrap().view().unwrap(), key).unwrap();
+        ws.dispatch(CHAT, &choice);
+        assert!(note(&ws, CHAT).is_none(), "{view}");
+    }
+}
+
+#[test]
+fn another_setting_keeps_the_note() {
+    let (_dir, mut ws) = asking("{}");
+    let model = Data::map([("pick:setting:model", "small".into())]);
+    ws.send(CHAT, CHAT, model);
+    assert!(note(&ws, CHAT).is_some());
+}

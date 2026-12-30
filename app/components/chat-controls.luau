@@ -20,6 +20,7 @@ type Props = {
 }
 
 local dropdown = use "dropdown"
+local chat_picks: any = use "chat-picks" {}
 
 local ICONS: { [string]: string } = {
 	mode = "compass",
@@ -74,7 +75,7 @@ local function control_element(name: string, control: any, props: Props): any
 			control.name,
 			small = true,
 			variant = if value == "true" then "outline" else "ghost",
-			msg = { toggle_setting = control.id, on = value ~= "true", picks_for = props.agent },
+			msg = { toggle_setting = control.id, on = value ~= "true", switches_mode = name == "mode" or nil, picks_for = props.agent },
 		}
 	end
 	if props.compact and value_name then
@@ -92,7 +93,7 @@ local function control_element(name: string, control: any, props: Props): any
 		dismiss = { open = "" },
 		-- The choice's message names how it is sent and the setting's id,
 		-- which a module's `update` (with no `app`) could not look up.
-		event = `pick:{control.send}:{control.id}`,
+		event = chat_picks.event(control, name == "mode"),
 		plain = props.compact,
 		strong = name == "mode" and props.strong,
 		side = "top",
