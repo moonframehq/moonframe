@@ -11,7 +11,9 @@
 //!
 //! An event comes back as `{ package, msg }`, and is told only to a mod that is
 //! still that package's. Else the provider hears `{ gone = <mod>, package }`,
-//! and keeps it for when that package's is back.
+//! and keeps it for when that package's is back. What a page of the app's own is
+//! shown comes as `{ app = true, msg }`, and is told only to one that still is:
+//! else the provider hears `{ gone = <page>, app = true }`.
 
 use super::*;
 
@@ -70,7 +72,16 @@ impl Workspace {
     /// What of `msg`, from the events, `to` is told: nothing of an event for
     /// the mod of another package that had its name.
     pub(super) fn told_of_event(&mut self, to: &str, msg: Data) -> Option<Data> {
-        let (Some(package), Some(told)) = (msg.get("package"), msg.get("msg")) else {
+        let told = msg.get("msg");
+        if let Some(told) = told.filter(|_| msg.get("app") == Some(&true.into())) {
+            if self.is_the_apps_own(to) {
+                return Some(told.clone());
+            }
+            let gone = Data::map([("gone", to.into()), ("app", true.into())]);
+            self.outbox.push((EVENTS.to_owned(), String::new(), gone));
+            return None;
+        }
+        let (Some(package), Some(told)) = (msg.get("package"), told) else {
             return Some(msg);
         };
         let is = self.package_it_came_with(top(to)).unwrap_or_default();

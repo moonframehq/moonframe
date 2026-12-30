@@ -66,9 +66,11 @@ impl Rig {
                 && at == to
             {
                 let msg = to_json(&msg);
-                // An event says whose it is, for the app alone.
-                let event = msg.get("package").and(msg.get("msg"));
-                return event.cloned().unwrap_or(msg);
+                // An event says whose it is, and the log that it is a page's,
+                // for the app alone.
+                let sealed = msg.get("package").or(msg.get("app"));
+                let inside = sealed.and(msg.get("msg"));
+                return inside.cloned().unwrap_or(msg);
             }
         }
     }
@@ -196,13 +198,18 @@ fn the_app_s_page_sees_every_event_and_what_comes_while_it_shows() {
             .is_some_and(Vec::is_empty)
     });
 
-    // The app no longer knows a page that went.
-    rig.say("log", json!({ "show": false }));
+    // Another mod took the page's name: the app says so.
+    rig.say("log", json!({ "follow": "weather/other" }));
+    let gone = from_json(&json!({ "gone": "log", "app": true })).unwrap();
+    rig.events.receive(&rig.host, "", gone);
     rig.say("weather", json!({ "publish": "reading", "id": 1 }));
     rig.hear("weather");
     thread::sleep(Duration::from_millis(600));
     let told = |said| matches!(said, Said::Sent { to, .. } if to == "log");
     assert!(!rig.heard.try_iter().any(told), "told after it left");
+    // What follows under that name goes on.
+    rig.say("weather", json!({ "publish": "other" }));
+    assert_eq!(rig.hear("log")["event"]["stream"], "weather/other");
 }
 
 #[test]

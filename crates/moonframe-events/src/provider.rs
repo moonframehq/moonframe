@@ -236,6 +236,10 @@ fn run(
                     if !follower && (page.is_some() || message["closed"] == true) {
                         look(&log, Look::Gone(origin, page));
                     }
+                    // And one the app says of a page is no follower's.
+                    if message["app"] == true {
+                        continue;
+                    }
                 }
                 if let Some(answer) =
                     engine.heard(&from, package.as_deref(), origin, &message, now())

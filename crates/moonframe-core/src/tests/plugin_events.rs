@@ -263,3 +263,27 @@ fn an_event_is_told_only_to_the_package_that_follows() {
         assert_eq!(sent(&mut app.ws, "events"), []);
     }
 }
+
+/// It has every event of every plugin.
+#[test]
+fn the_log_is_told_only_to_a_page_still_the_app_s_own() {
+    let page = ("app/mods/log/main.luau", module("ui.text 'log'"));
+    let takes = |by: &str| (format!("{by}/mods/log/main.luau"), module("ui.text 'mine'"));
+    let log = json!({ "log": { "events": [1] } });
+    let shown = data(json!({ "app": true, "msg": log }));
+    let told = |app: &App| app.ws.slot("log").unwrap().state().unwrap().unwrap();
+
+    let mut app = App::open(&["weather"], std::slice::from_ref(&page));
+    app.ws.send("provider:events", "log", shown.clone());
+    assert_eq!(told(&app).get("told"), Some(&data(log)));
+    assert_eq!(sent(&mut app.ws, "events"), []);
+
+    for by in ["weather", "user"] {
+        let (path, text) = takes(by);
+        let mut app = App::open(&["weather"], &[page.clone(), (&path, text)]);
+        app.ws.send("provider:events", "log", shown.clone());
+        assert_eq!(told(&app).get("told"), None, "{by}");
+        let gone = data(json!({ "gone": "log", "app": true }));
+        assert_eq!(sent(&mut app.ws, "events"), [gone], "{by}");
+    }
+}

@@ -92,12 +92,13 @@ fn run(host: &Handle, file: &std::path::Path, inbox: &mpsc::Receiver<Look>) {
         }
         for page in pages.iter_mut().filter(|page| page.due) {
             page.due = false;
-            let told = json!({ "log": read(&mut store, file, &page.query) });
+            let log = json!({ "log": read(&mut store, file, &page.query) });
+            let told = shown(log);
             match from_json(&told) {
                 Ok(told) => host.send_to_origin(page.origin, &page.to, told),
                 Err(problem) => {
                     tracing::warn!("cannot show the events: {problem}");
-                    let error = json!({ "log": { "error": problem.to_string() } });
+                    let error = shown(json!({ "log": { "error": problem.to_string() } }));
                     if let Ok(error) = from_json(&error) {
                         host.send_to_origin(page.origin, &page.to, error);
                     }
@@ -105,6 +106,12 @@ fn run(host: &Handle, file: &std::path::Path, inbox: &mpsc::Receiver<Look>) {
             }
         }
     }
+}
+
+/// `message` for the page alone: the app hands it on only while that is still
+/// one of its own, as another mod may take the name.
+fn shown(message: Value) -> Value {
+    json!({ "app": true, "msg": message })
 }
 
 fn heard(pages: &mut Vec<Page>, look: Look) {
