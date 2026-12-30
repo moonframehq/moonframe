@@ -27,6 +27,21 @@ pub(crate) struct Out {
     pub(crate) origin: Origin,
     pub(crate) to: String,
     pub(crate) message: Value,
+    /// The package whose mod alone is to hear it, or none (empty) for one of
+    /// the app's or the user's own; `None` for an answer, which whoever asked
+    /// hears.
+    pub(crate) package: Option<String>,
+}
+
+impl Out {
+    /// What the app is given: with a package it hands `msg` only to a mod that
+    /// is still that package's, and else says that it is gone.
+    pub(crate) fn addressed(self) -> Value {
+        match self.package {
+            Some(package) => json!({ "package": package, "msg": self.message }),
+            None => self.message,
+        }
+    }
 }
 
 /// A follower that is running, in one window or several.
@@ -34,6 +49,8 @@ pub(crate) struct Live {
     follower: String,
     /// Its name in the store, which has the package ([`place`]).
     place: String,
+    /// That package, or none.
+    package: String,
     stream: String,
     /// The windows it runs in. One is told, the first: the others are there
     /// for when that one closes or does not answer.
@@ -138,6 +155,7 @@ impl Engine {
             origin,
             to: from.to_owned(),
             message: answer,
+            package: None,
         })
     }
 
@@ -147,9 +165,13 @@ impl Engine {
         if gone.is_none() && message["closed"] != true {
             return;
         }
+        // Of which package, if another has a mod of that name there now.
+        let package = message["package"].as_str();
         let Self { live, store, .. } = self;
         live.retain_mut(|one| {
-            if gone.is_some_and(|gone| gone != one.follower) {
+            if gone.is_some_and(|gone| gone != one.follower)
+                || package.is_some_and(|package| package != one.package)
+            {
                 return true;
             }
             let first = one.origins.first() == Some(&origin);
@@ -202,7 +224,13 @@ impl Engine {
             at: now,
             data: data.clone(),
         };
-        from_json(&telling(&event, 1, 1, 1)).map_err(|error| error.to_string())?;
+        let largest = Out {
+            origin: None.into(),
+            to: String::new(),
+            message: telling(&event, 1, 1, 1),
+            package: Some(String::new()),
+        };
+        from_json(&largest.addressed()).map_err(|error| error.to_string())?;
         self.allow(owner, now)?;
         let by = Publisher {
             owner,
@@ -246,6 +274,7 @@ impl Engine {
             self.live.push(Live {
                 follower: from.to_owned(),
                 place: named,
+                package: package.unwrap_or_default().to_owned(),
                 stream: stream.to_owned(),
                 origins: Vec::new(),
                 told: None,
@@ -387,6 +416,7 @@ impl Live {
             origin: *origin,
             to: self.follower.clone(),
             message,
+            package: Some(self.package.clone()),
         });
     }
 }

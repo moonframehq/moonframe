@@ -189,3 +189,36 @@ fn a_mod_that_runs_another_package_s_component_does_not_publish() {
     let mut app = App::open(&["weather", "evil"], &[mod_, theirs, own]);
     assert_eq!(app.package("weather").as_deref(), Some("weather"));
 }
+
+/// A mod of another package may have taken the name, and never ask for events.
+#[test]
+fn an_event_is_told_only_to_the_package_that_follows() {
+    let theirs = ("weather/mods/weather/main.luau", module("ui.text 'theirs'"));
+    let own = (
+        "user/mods/weather/main.luau",
+        module("use 'reading-row' { id = 'r' }"),
+    );
+    let row = ("user/components/reading-row.luau", component());
+    let told = |app: &App, of: &str| app.ws.slot(of).unwrap().state().unwrap().unwrap();
+    let event = |package: &str| data(json!({ "package": package, "msg": { "event": 1 } }));
+
+    let mut app = App::open(&["weather"], std::slice::from_ref(&theirs));
+    let folder = std::path::absolute(app.dir.path()).unwrap();
+    let package = folder.join("weather").to_string_lossy().into_owned();
+    app.ws.send("provider:events", "weather", event(&package));
+    let event_told = data(json!({ "event": 1 }));
+    assert_eq!(told(&app, "weather").get("told"), Some(&event_told));
+    assert_eq!(sent(&mut app.ws, "events"), []);
+
+    let mut app = App::open(&["weather"], &[theirs, own, row]);
+    for to in ["weather", DRAWN] {
+        app.ws.send("provider:events", to, event(&package));
+        assert_eq!(told(&app, to).get("told"), None);
+        let gone = data(json!({ "gone": to, "package": package }));
+        assert_eq!(sent(&mut app.ws, "events"), [gone]);
+        // The user's own follows for itself.
+        app.ws.send("provider:events", to, event(""));
+        assert_eq!(told(&app, to).get("told"), Some(&event_told));
+        assert_eq!(sent(&mut app.ws, "events"), []);
+    }
+}

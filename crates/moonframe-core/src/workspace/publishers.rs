@@ -7,6 +7,10 @@
 //! What a mod draws publishes for it, but only its own components and the
 //! app's do: where two packages bring one name, a mod may be drawn with the
 //! other's.
+//!
+//! An event comes back as `{ package, msg }`, and is told only to a mod that is
+//! still that package's. Else the provider hears `{ gone = <mod>, package }`,
+//! and keeps it for when that package's is back.
 
 use super::*;
 
@@ -36,11 +40,32 @@ impl Workspace {
         }
         let top = top(from);
         let mut by = BTreeMap::from([("mod".to_owned(), Data::from(top))]);
-        let source = self.slot(top).and_then(Slot::source);
-        if let Some(package) = source.and_then(|source| self.roots.plugin_of(source)) {
+        if let Some(package) = self.package_it_came_with(top) {
             by.insert("package".to_owned(), package.into());
         }
         Ok(Data::map([("by", Data::Map(by)), ("msg", msg)]))
+    }
+
+    /// The package the mod `top` was loaded from; none for one of the app's or
+    /// the user's own.
+    fn package_it_came_with(&self, top: &str) -> Option<String> {
+        self.roots.plugin_of(self.slot(top)?.source()?)
+    }
+
+    /// What of `msg`, from the events, `to` is told: nothing of an event for
+    /// the mod of another package that had its name.
+    pub(super) fn told_of_event(&mut self, to: &str, msg: Data) -> Option<Data> {
+        let (Some(package), Some(told)) = (msg.get("package"), msg.get("msg")) else {
+            return Some(msg);
+        };
+        let is = self.package_it_came_with(top(to)).unwrap_or_default();
+        // With no mod there the app says so itself.
+        if self.slot(to).is_none() || package.as_str() == Some(&is) {
+            return Some(told.clone());
+        }
+        let gone = Data::map([("gone", to.into()), ("package", package.clone())]);
+        self.outbox.push((EVENTS.to_owned(), String::new(), gone));
+        None
     }
 
     /// Whether `from`, and all that draws it up to its mod, came with that mod

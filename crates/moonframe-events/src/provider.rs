@@ -131,6 +131,7 @@ impl Native for Events {
             origin: host.origin(),
             to: from.to_owned(),
             message: answer,
+            package: None,
         });
     }
 }
@@ -224,8 +225,9 @@ fn take(file: &Path) -> Vec<Live> {
 }
 
 fn tell(host: &Handle, out: Out) {
-    match from_json(&out.message) {
-        Ok(message) => host.send_to_origin(out.origin, &out.to, message),
+    let (origin, to) = (out.origin, out.to.clone());
+    match from_json(&out.addressed()) {
+        Ok(message) => host.send_to_origin(origin, &to, message),
         Err(problem) => host.fail(problem.to_string()),
     }
 }

@@ -48,7 +48,10 @@ impl Rig {
             if let Said::Sent { to: at, msg, .. } = self.heard.recv_timeout(left).unwrap()
                 && at == to
             {
-                return to_json(&msg);
+                let msg = to_json(&msg);
+                // An event says whose it is, for the app alone.
+                let event = msg.get("package").and(msg.get("msg"));
+                return event.cloned().unwrap_or(msg);
             }
         }
     }
