@@ -32,6 +32,14 @@ cargo build --release --locked -p moonframe-app
 umask 077
 tmp=$(mktemp -d)
 keychain=$tmp/signing.keychain-db
+# The keychain search list is one for all of the user's programs, saved here
+# and put back on exit: one signing run at a time, from any checkout. Held
+# until this script exits.
+exec 9>"$HOME/Library/Caches/moonframe-signed-app.lock"
+if ! /usr/bin/lockf -s -t 0 9; then
+    echo "waiting for another signed-app to finish" >&2
+    /usr/bin/lockf 9
+fi
 original_keychains=()
 while IFS= read -r line; do
     [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
