@@ -25,6 +25,8 @@ pub(crate) enum Done {
         id: Option<Value>,
         result: Value,
     },
+    /// A private reply to a guarded Git pane, never a published action.
+    Workspace(crate::workspace::Reply),
     /// What `gh` said of the open project.
     Forge(Value),
     /// A look through every project, and which one it was.

@@ -31,12 +31,12 @@ mod rows;
 mod tests;
 // keep-sorted end
 
-pub(crate) use journal::Journal;
 use {
     crate::{Provider, model::Torrent, now, qbit::Failure, vpn},
     serde_json::Value,
     std::net::IpAddr,
 };
+pub(crate) use {journal::Journal, rows::peers as peer_rows};
 
 /// An `ip:port` or `[ip]:port`.
 pub(crate) fn endpoint(text: &str) -> Option<(IpAddr, u16)> {

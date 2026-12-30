@@ -3,7 +3,11 @@
 //! replaces a Python process provider and keeps its file, its format and
 //! what it published.
 //!
-//! Publishes `app.planner`:
+//! With either `[settings] readers` or `writers`, only the named instances
+//! may watch (`{ watch = true }`) or make changes, respectively. The public
+//! value is then availability alone. Readers get `{ planner, unsaved }`.
+//!
+//! Without those settings Daybook publishes `app.planner`:
 //!
 //! - `today`, `selected`: dates as YYYY-MM-DD; `selected` is the day shown
 //! - `title`, `subtitle`: "Today" (or the weekday) and "2026. October 31."
@@ -35,6 +39,8 @@
 // keep-sorted start
 mod dates;
 mod messages;
+mod private;
+mod recurrence;
 mod store;
 mod values;
 mod view;
@@ -68,6 +74,7 @@ struct Provider {
     /// The file, when not the profile's own (tests).
     file: Option<PathBuf>,
     planner: Option<Planner>,
+    private: Option<private::Private>,
     /// What was published last.
     last: Option<String>,
     looked: Option<Instant>,
@@ -79,10 +86,21 @@ impl Provider {
             return;
         };
         self.looked = Some(Instant::now());
-        let value = planner.published(Local::now().naive_local());
+        if self.private.as_ref().is_some_and(private::Private::idle) {
+            return;
+        }
+        let now = Local::now();
+        let value = match &mut self.private {
+            Some(private) => private.snapshot(planner, now),
+            None => planner.published(now.naive_local()),
+        };
         let line = value.to_string();
         if self.last.as_ref() != Some(&line) {
-            host.publish_json(&value);
+            if let Some(private) = &self.private {
+                private.send(host, &value);
+            } else {
+                host.publish_json(&value);
+            }
             self.last = Some(line);
         }
     }
@@ -90,25 +108,63 @@ impl Provider {
 
 impl Native for Provider {
     fn start(&mut self, host: &Handle) -> Result<(), String> {
+        self.private = private::Private::configured(host);
+        self.last = None;
         let file = self.file.clone().unwrap_or_else(file);
         self.planner = Some(Planner::open(file, Local::now().date_naive()));
+        if self.private.is_some() {
+            host.publish(Data::map([("available", true.into())]));
+        }
         self.publish(host);
         Ok(())
     }
 
+    fn needs_tick(&self) -> bool {
+        !self.private.as_ref().is_some_and(private::Private::idle)
+    }
+
+    fn next_tick(&self) -> Option<Duration> {
+        self.private.as_ref()?.next_tick()
+    }
+
     fn tick(&mut self, host: &Handle) {
-        if self.looked.is_none_or(|looked| looked.elapsed() >= LOOK) {
+        if self.private.is_some() || self.looked.is_none_or(|looked| looked.elapsed() >= LOOK) {
             self.publish(host);
         }
     }
 
-    fn receive(&mut self, host: &Handle, _from: &str, message: Data) {
+    fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let Some(planner) = &mut self.planner else {
             return;
         };
-        if planner.receive(&to_json(&message), Local::now().date_naive()) {
-            // As before, a planner that cannot be written keeps running.
-            let _ = store::save(&planner.file, &planner.store);
+        if let Some(private) = &mut self.private {
+            if message.get("watch").is_some() {
+                if private.watch(host, from) {
+                    // A remounted activity needs the snapshot even when unchanged.
+                    self.last = None;
+                    self.publish(host);
+                }
+                return;
+            }
+            if !private.may_write(from) {
+                return;
+            }
+        }
+        let changed = planner.receive(&to_json(&message), Local::now().date_naive());
+        if changed
+            || self
+                .private
+                .as_ref()
+                .is_some_and(|p| p.unsaved && message.get("retry").is_some())
+        {
+            // Keep running in memory if writing failed. Private readers can retry.
+            let failed = store::save(&planner.file, &planner.store).is_err();
+            if let Some(private) = &mut self.private
+                && private.unsaved != failed
+            {
+                private.unsaved = failed;
+                self.last = None;
+            }
         }
         self.publish(host);
     }

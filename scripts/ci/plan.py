@@ -112,6 +112,7 @@ TOOLING_GLOBS = (
     "meridian/river/*",
     "mise.toml",
     "scripts/atlasbench/*",
+    "scripts/bench-prompt-to-app.py",
     "scripts/bundle_sealed.py",
     "scripts/check-invariants.py",
     "scripts/check-tla.sh",

@@ -41,7 +41,17 @@ local function stamp(settings: { [string]: any }?, ...: string): number
 	return hash
 end
 
+-- What a new chat starts with, to show: the picks, else the app's `modes`.
+local function start(picks: any, mode: any): any
+	if mode and (picks == nil or picks.mode == nil) then
+		picks = if picks then table.clone(picks) else {}
+		picks.mode = mode
+	end
+	return picks
+end
+
 local all = {
+	start = start,
 	picked = picked,
 	pick = pick,
 	stamp = stamp,

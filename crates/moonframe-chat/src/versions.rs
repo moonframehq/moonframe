@@ -32,6 +32,7 @@
 //! with, `list` (`{ id, title }`, the newest first) for the one shown last.
 
 pub(crate) mod files;
+pub(crate) mod repair;
 mod saved;
 
 use {
@@ -75,6 +76,7 @@ const STATE: &str = "state.json";
 
 #[derive(Default)]
 pub(crate) struct Versions {
+    pub(crate) repair: bool,
     /// The user's own mods, where the windows and the saved UIs are, and
     /// where the versions are kept. Without them nothing is.
     places: Option<Places>,
@@ -473,9 +475,14 @@ pub(crate) fn watch(shared: &Shared, host: &Handle) {
         let spawned = thread::Builder::new()
             .name("chat-versions".to_owned())
             .spawn(move || {
-                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, _| Ok(()));
-                if let Err(error) = kept {
-                    tracing::debug!("chat: no version kept: {error}");
+                let validate = repair::ready(&keeping);
+                let kept = change(&keeping.shared, &job, &Now::default(), |_, _, files| {
+                    Ok(validate.then(|| files.clone()))
+                });
+                match kept {
+                    Ok(Some(files)) => repair::check(&keeping, &job, &files),
+                    Ok(None) => {},
+                    Err(error) => tracing::debug!("chat: no version kept: {error}"),
                 }
             });
         if let Err(error) = spawned {

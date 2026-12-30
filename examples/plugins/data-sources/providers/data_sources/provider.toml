@@ -1,0 +1,7 @@
+kind  = "native"
+start = "on-demand"
+
+[settings]
+# Only the guarded activity can receive private pages. The provider also
+# requires the host's file grant and answers only in the requesting window.
+readers = ["data-sources", "data-sources#shown"]

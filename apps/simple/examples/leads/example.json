@@ -1,0 +1,24 @@
+{
+ "order": 9,
+ "title": "Track sales and expenses",
+ "kind": "Sales",
+ "icon": "briefcase",
+ "reply": "Open a deal to change its stage, then switch to Table to see the same change. Expenses has its own records.",
+ "next": {
+  "label": "Build my sales tracker",
+  "prompt": "Build me a local sales tracker with a deals board, an editable table of the same deals and a separate expenses tab. Start empty and ask me which stages I use.",
+  "placeholder": "Or describe what you sell"
+ },
+ "shown": 1,
+ "steps": [
+  {
+   "ask": "I run a print studio. Give me a sales pipeline I can edit as a board or a table, with another tab for expenses. Show me how it works with made-up data.",
+   "answer": "Open a deal to change its stage, then switch to **Table** to see the same change. **Expenses** has its own records. All the figures are examples."
+  }
+ ],
+ "picture": {
+  "width": 206,
+  "height": 104,
+  "marks": "0,0,206,104,secondary/60;12,9,36,5,accent;56,9,36,5,muted-foreground/40;12,28,56,64,border;13,29,54,62,card;75,28,56,64,border;76,29,54,62,card;138,28,56,64,border;139,29,54,62,card;18,35,24,4,warning;81,35,26,4,accent;144,35,18,4,success;18,47,43,15,secondary;81,47,43,15,secondary;81,68,43,15,secondary;144,47,43,15,secondary"
+ }
+}
