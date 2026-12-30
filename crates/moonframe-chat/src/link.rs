@@ -7,6 +7,7 @@ use {
         Chat, Phase, Shared,
         connection::{self, Line},
         earlier, history, lock, own, program, send,
+        versions::repair,
     },
     herdr_chat_protocol::{
         Change, ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION,
@@ -103,6 +104,7 @@ pub(crate) fn dropped(shared: &Shared, host: &Handle, id: &str, ended: Option<&s
         return false;
     };
     let writer = chat.writer.take();
+    repair::unsent(chat, None);
     let closing = chat.closing;
     if !closing {
         if let Some(why) = ended {
@@ -207,6 +209,8 @@ pub(crate) fn session(
                 chat.transcript = Some(*transcript);
                 chat.output_revisions.on_snapshot();
                 chat.reached();
+                let summary = crate::poke::Summary::of(chat.transcript.as_ref());
+                state.pokes.observe_snapshot(id, summary);
                 state.learn_commands(id, false);
                 #[cfg(unix)]
                 state.scheduler.disconnect(id);
@@ -220,10 +224,17 @@ pub(crate) fn session(
                     Some(Ok(())) => {
                         chat.cursor = Some(cursor);
                         chat.output_revisions.on_change(change);
+                        let summary = crate::poke::Summary::of(chat.transcript.as_ref());
+                        state.pokes.observe(id, summary);
                         // What is being typed in another client: no view
                         // here draws it.
                         if matches!(change, Change::Draft { .. }) {
                             continue;
+                        }
+                        if matches!(change, Change::Push { entry } if matches!(entry.kind, herdr_chat_protocol::EntryKind::User { .. }))
+                            || matches!(change, Change::Queue { queued } if !queued.is_empty())
+                        {
+                            state.sharing.observe_prompt(id);
                         }
                         if matches!(change, Change::Commands { .. }) {
                             state.learn_commands(id, true);
@@ -244,7 +255,15 @@ pub(crate) fn session(
             } => {
                 #[cfg(unix)]
                 state.scheduler.observe(id, &message);
+                if rejected.is_some() {
+                    state.pokes.rejected(id, command);
+                }
                 state.sharing.acknowledge(id, command, rejected.is_none());
+                if rejected.is_some()
+                    && let Some(chat) = state.chat_mut(id)
+                {
+                    repair::unsent(chat, Some(command));
+                }
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({

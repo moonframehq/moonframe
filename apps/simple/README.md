@@ -105,6 +105,17 @@ whose agent is signed out offers the same sign-in over its message box.
   by what you asked, with what was ticked in it then. Going back needs no
   confirmation, as the window it replaces is a version too, and **Undo** brings
   it back. The newest 30 are kept, and go with their chat.
+- A chat's window that breaks repairs itself, with no click from you. Simple sees
+  the error again on a copy, says in the window that it is being fixed (with
+  **Stop**), asks an agent for a fix in a chat no list shows
+  (`~/.config/moonframe/profiles/simple/mends`), and tries the fix on the copy. The
+  agent gets the window's code and the error, without what it quotes of what the
+  window holds, and can only answer. A fix that draws and
+  loses nothing you had there goes in as a version, and the window says so, with
+  **Undo**. One that breaks what worked before is taken back. An error is tried
+  once, and at most 8 repairs start in a day. Settings, under Chats, turns it
+  off (`components/window-mender.luau`). A new window's first turn is checked
+  before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
   bookmark has a dot: update the saved UI, save another, or go back to it.
 - **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
@@ -781,9 +792,11 @@ keep to look after one thing each, as faces that say who needs you.
 With `chats.suggest` it can put a message in your box, under its name. If you
 are writing, the message waits above the box until you add it. Only you send.
 With `chats.start` your click in it can start a new chat with its words, and with
-`chats.keep` it can keep a chat from being deleted for its age.
+`chats.keep` it can keep a chat from being deleted for its age. With `chats.poke`
+it can wake a chat's agent with a message, shown as a poke from the plugin and
+told to the agent as not yours: five in a row at most, until you write there.
 [Plugins](../../docs/plugins.md#your-chats) has how a plugin asks for these. No
-plugin can send a message in a chat you have, answer an agent's question or
+plugin can write in a chat as you, answer an agent's question or
 change a chat's mode.
 
 The windows the chats' agents write (`window-*`) see the list too, and never

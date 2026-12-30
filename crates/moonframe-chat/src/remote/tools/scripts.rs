@@ -3,6 +3,7 @@
 
 use {
     super::{super::scripts::Place, call},
+    moonframe_providers::mcp::elsewhere,
     serde_json::json,
     sheprd_client::shell_quote,
 };
@@ -14,8 +15,9 @@ const LINE: &str = include_str!("line.sh");
 
 /// Shell lines that put the server in the folder `$base` and set the arguments
 /// of the chat program, `$@`, so that its agent gets it; and what `gave` then
-/// is, for [`gave`]. `None` until the chat's folder is known.
-pub(in crate::remote) fn offer(place: &Place) -> Option<String> {
+/// is, for [`gave`]. `plugins` are the tools of plugins it gets too. `None`
+/// until the chat's folder is known.
+pub(in crate::remote) fn offer(place: &Place, plugins: Vec<elsewhere::Tool>) -> Option<String> {
     let base = place.base()?;
     let server = json!({
         "name": SERVER, "command": "/bin/sh", "args": [format!("{base}/tools/serve.sh")], "env": [],
@@ -29,7 +31,7 @@ case \"$(\"$program\" --help 2>/dev/null </dev/null)\" in
   *--mcp-server*) set -- --mcp-server {server}; gave=gave;;
 esac
 ",
-        tools = shell_quote(&call::tools().to_string()),
+        tools = shell_quote(&call::tools(plugins).to_string()),
         server = shell_quote(&server.to_string()),
     ))
 }

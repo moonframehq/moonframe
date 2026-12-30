@@ -7,9 +7,8 @@
 //! [`Vad`], and reports levels and finished utterances.
 
 use {
-    super::{
-        CaptureError,
-        vad::{FRAME, PAUSE_FRAMES, RATE, Resampler, Vad, VadStep, loudness, rms},
+    crate::capture::{
+        CaptureError, FRAME, PAUSE_FRAMES, RATE, Resampler, Vad, VadStep, loudness, rms,
     },
     cpal::{
         ErrorKind, FromSample, Sample, SampleFormat, SizedSample, StreamConfig,
@@ -317,7 +316,8 @@ fn run(
     close: impl FnOnce(),
 ) -> Result<(), CaptureError> {
     let mut close = Some(close);
-    let mut resampler = Resampler::new(rate, RATE);
+    let mut resampler =
+        Resampler::new(rate, RATE).map_err(|error| CaptureError::Device(error.to_string()))?;
     let mut vad = Vad::with_pause(control.pause);
     let mut pending: Vec<f32> = Vec::new();
     let mut frames = 0usize;
@@ -387,7 +387,7 @@ fn run(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{ErrorKind, Gate, SILENCE, Silence, passing},
+        crate::capture::listen::{ErrorKind, Gate, SILENCE, Silence, passing},
         std::{
             sync::{
                 Arc,
@@ -401,7 +401,9 @@ mod tests {
 
     #[test]
     fn finish_drains_a_short_recording_before_speaking_is_announced() {
-        use super::{Control, FRAME, Failure, Heard, Listener, PAUSE_FRAMES, RATE, run};
+        use crate::capture::listen::{
+            Control, FRAME, Failure, Heard, Listener, PAUSE_FRAMES, RATE, run,
+        };
         let listener = Listener {
             control: Arc::new(Control {
                 gate: Gate::default(),

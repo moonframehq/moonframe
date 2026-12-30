@@ -156,8 +156,12 @@ pub(super) fn page(msg: &Data) -> Result<PageRequest, Error> {
             _ => return Err(fail("`paused` is a boolean")),
         },
     };
+    let browser = text("browser", MAX_NAME)?;
+    if !crate::node::is_plain_id(&browser) {
+        return Err(fail("`browser` must be a plain ui.browser id"));
+    }
     Ok(PageRequest {
-        browser: text("browser", MAX_NAME)?,
+        browser,
         act,
         reply: (fields.get("reply"))
             .filter(|reply| **reply != Data::Nil)
@@ -186,6 +190,9 @@ mod tests {
     fn each_act_takes_its_own() {
         let act = |name: &str| ("act", Data::from(name));
         let element = ("element", Data::from("s1e2"));
+        for id in ["", "child#one/a", "a/b", &"x".repeat(65)] {
+            assert!(read(&[act("read"), ("browser", id.into())]).is_err());
+        }
         assert_eq!(read(&[act("read")]), Ok(PageAct::Read));
         assert_eq!(
             read(&[act("press"), element.clone(), ("key", "enter".into())]),

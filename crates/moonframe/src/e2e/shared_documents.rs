@@ -71,15 +71,25 @@ fn a_mod_keeps_rows_in_a_shared_document(cx: &mut TestAppContext) {
     .unwrap();
     let documents = tempfile::tempdir().unwrap();
     let kept = documents.path().to_path_buf();
+    let (started, invitations) = std::sync::mpsc::channel();
     let mut natives = Natives::new();
     natives.insert(
         "shared".to_owned(),
-        Arc::new(move || moonframe_sync::provider::native_in(kept.clone())),
+        Arc::new(move || {
+            let (native, host) = moonframe_sync::provider::native_with_editing(kept.clone());
+            started.send(host).unwrap();
+            native
+        }),
     );
     let mut window = open_with_natives(cx, dir, Registry::default(), natives);
 
     window.click("first");
     until(&mut window, "todo:Seville");
+    let wait = std::time::Duration::from_secs(5);
+    let host = invitations.recv_timeout(wait).unwrap();
+    let (grant, mut guest) = host.invite("shell", "plan").unwrap();
+    use moonframe_sync::provider::editing::Change;
+    assert_eq!(guest.receive(wait).unwrap(), Some(Change::Opened));
     window.click("add");
     until(&mut window, "todo:Lisbon");
     window.click("up");
@@ -102,4 +112,21 @@ fn a_mod_keeps_rows_in_a_shared_document(cx: &mut TestAppContext) {
     let view = window.view();
     let (lisbon, seville) = (view.find("Lisbon").unwrap(), view.find("Seville").unwrap());
     assert!(lisbon < seville, "moved: {view}");
+
+    // The guest sees the add, move and click, then ticks Lisbon in the
+    // owner's live window without sending a Luau message to its shell.
+    for _ in 0..3 {
+        assert_eq!(guest.receive(wait).unwrap(), Some(Change::Updated));
+    }
+    let plan = moonframe_providers::to_json(&guest.value().unwrap());
+    assert_eq!(plan["stops"][1]["done"], true);
+    let tick = moonframe_providers::from_json(&serde_json::json!({
+        "doc": "plan", "set": [plan["stops"][0]["_id"], "done"], "value": true
+    }))
+    .unwrap();
+    assert!(guest.edit(&tick).unwrap());
+    until(&mut window, "done:Lisbon");
+    assert_eq!(guest.receive(wait).unwrap(), Some(Change::Accepted));
+    drop(grant);
+    assert!(guest.edit(&tick).is_err());
 }

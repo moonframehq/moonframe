@@ -363,6 +363,20 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
     assert!(command_default[1].what.starts_with("Only if you pick it:"));
     assert!(command_default[2].what.starts_with("Can run by default:"));
 
+    // The engine reader still accepts string entries in a mixed list.
+    let voice_remote = asks(
+        None,
+        "voice",
+        &serde_json::json!({
+            "prefer": [false, "cloud"],
+            "engines": {
+                "cloud": { "kind": "remote", "provider": "openai", "key_env": "OPENAI_API_KEY" }
+            }
+        }),
+    );
+    assert!(!voice_remote[0].what.contains("on this computer by default"));
+    assert!(voice_remote[1].what.starts_with("Can run by default:"));
+
     // On `voice`, `voices.local` is chosen by default when the user has not
     // picked a voice yet, so a remote or command entry named `local` must not
     // claim "Only if you pick it".
@@ -405,6 +419,54 @@ fn voice_discloses_preferred_services_and_programs_even_under_local_model_names(
         got.iter()
             .any(|row| row.icon == "terminal" && row.what.starts_with("Can run by default"))
     );
+}
+
+#[test]
+fn voice_defaults_follow_the_engine_kind_even_under_a_local_model_name() {
+    let mut settings = serde_json::json!({
+        "prefer": ["parakeet"],
+        "engines": {
+            "parakeet": { "kind": "remote", "provider": "openai", "title": "On device" },
+            "tinyasr": { "kind": "command", "command": ["transcribe", "{file}"] }
+        }
+    });
+    let remote = asks(None, "voice", &settings);
+    assert!(!remote[0].what.contains("on this computer by default"));
+    assert!(remote[1].what.starts_with("Can run by default:"));
+    assert!(remote[1].what.contains("OpenAI"));
+    assert!(!remote[1].what.contains("On device"));
+
+    settings["prefer"] = serde_json::json!(["tinyasr"]);
+    let command = asks(None, "voice", &settings);
+    assert!(command[1].what.starts_with("Only if you pick it:"));
+    assert!(command[2].what.starts_with("Can run by default:"));
+    assert!(command[2].what.contains("transcribe"));
+    assert_ne!(remote, command);
+
+    // The engine still honors the valid names in a mixed list.
+    settings["prefer"] = serde_json::json!([false, "parakeet"]);
+    let mixed = asks(None, "voice", &settings);
+    assert!(mixed[0].what.contains("prefer = [false,"), "{mixed:?}");
+    assert!(mixed[1].what.starts_with("Can run by default:"));
+}
+
+#[test]
+fn switching_the_preferred_voice_service_needs_new_consent() {
+    let permissions = |preferred: &str| {
+        asks(
+            None,
+            "voice",
+            &serde_json::json!({
+                "prefer": [preferred],
+                "engines": {
+                    "one": { "kind": "remote", "provider": "openai" },
+                    "two": { "kind": "remote", "provider": "deepgram" }
+                }
+            }),
+        )
+    };
+    let allowed = permissions("one");
+    assert!(permissions("two").iter().any(|row| !allowed.contains(row)));
 }
 
 #[test]

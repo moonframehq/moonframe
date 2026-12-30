@@ -2,41 +2,53 @@
 
 use {
     super::files::{self, Folder, Target},
-    moonframe_providers::mcp,
+    moonframe_providers::mcp::{self, elsewhere},
     serde_json::{Value, json},
     std::time::Instant,
 };
 
 /// The most of a window one call answers, in bytes.
 const MAX_LOOK: usize = 32 * 1024;
+/// The most of what a plugin is handed that the user can be asked to approve,
+/// in bytes: never ask for a yes to arguments the user could not read whole.
+const MAX_WORDS: usize = 2000;
 
-/// The tools there are. None writes or runs anything.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The tools there are. None of the app's own writes or runs anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Tool {
-    // keep-sorted start
+    // keep-sorted start block=yes
     List,
     Look,
+    /// A plugin's that says it may go elsewhere, by the name it has there.
+    Plugin(String),
     Read,
     // keep-sorted end
 }
 
 impl Tool {
-    const ALL: &[Self] = &[Self::Look, Self::List, Self::Read];
+    /// The app's own.
+    const OWN: &[Self] = &[Self::Look, Self::List, Self::Read];
 
-    pub(super) fn name(self) -> &'static str {
+    pub(super) fn name(&self) -> &str {
         match self {
             Self::List => "list_folder",
             Self::Look => "look",
+            Self::Plugin(name) => name,
             Self::Read => "read_file",
         }
     }
 
+    /// The tool of that name; whether a plugin still has it is only known as
+    /// it is called.
     pub(super) fn named(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|tool| tool.name() == name)
+        let own = Self::OWN.iter().find(|tool| tool.name() == name).cloned();
+        own.or_else(|| elsewhere::parts(name).map(|_| Self::Plugin(name.to_owned())))
     }
 
-    fn about(self) -> &'static str {
+    fn about(&self) -> &'static str {
         match self {
+            // As its plugin lists it.
+            Self::Plugin(_) => "",
             Self::List => {
                 "What is in a folder of the person's own computer that they share with this chat. \
                  Without `path`: which folders those are. They may be asked first, so an answer \
@@ -54,11 +66,11 @@ impl Tool {
         }
     }
 
-    fn takes(self) -> Value {
+    fn takes(&self) -> Value {
         let path = json!({ "type": "string", "description": "As `list_folder` names them, starting with the shared folder: `Taxes/2025/notes.txt`" });
         match self {
             Self::List => json!({ "type": "object", "properties": { "path": path } }),
-            Self::Look => json!({ "type": "object", "properties": {} }),
+            Self::Look | Self::Plugin(_) => json!({ "type": "object", "properties": {} }),
             Self::Read => json!({
                 "type": "object",
                 "properties": {
@@ -71,24 +83,27 @@ impl Tool {
     }
 }
 
-/// As MCP's `tools/list` lists them.
-pub(super) fn tools() -> Value {
-    let tools = Tool::ALL.iter().map(|tool| {
+/// As MCP's `tools/list` lists them, with `plugins`' after the app's own.
+pub(super) fn tools(plugins: Vec<elsewhere::Tool>) -> Value {
+    let own = Tool::OWN.iter().map(|tool| {
         json!({
             "name": tool.name(), "description": tool.about(), "inputSchema": tool.takes(),
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         })
     });
-    Value::Array(tools.collect())
+    let plugins = plugins.into_iter().map(|tool| tool.listed);
+    Value::Array(own.chain(plugins).collect())
 }
 
 /// What a call asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Want {
-    // keep-sorted start
+    // keep-sorted start block=yes
     Folders,
     List(Target),
     Look,
+    /// A plugin's tool, and what it is given.
+    Plugin(String, Value),
     Read(Target, u64),
     // keep-sorted end
 }
@@ -102,6 +117,7 @@ impl Want {
         let path = args["path"].as_str().filter(|path| !path.is_empty());
         Ok(match (tool, path) {
             (Tool::Look, _) => Self::Look,
+            (Tool::Plugin(name), _) => Self::Plugin(name, args.clone()),
             (Tool::List, None) => Self::Folders,
             (Tool::List, Some(path)) => Self::List(files::find(folders, path)?),
             (Tool::Read, Some(path)) => {
@@ -116,6 +132,7 @@ impl Want {
         match self {
             Self::Folders | Self::List(_) => Tool::List,
             Self::Look => Tool::Look,
+            Self::Plugin(name, _) => Tool::Plugin(name.clone()),
             Self::Read(..) => Tool::Read,
         }
     }
@@ -124,13 +141,46 @@ impl Want {
     pub(super) fn path(&self) -> Option<String> {
         match self {
             Self::List(target) | Self::Read(target, _) => Some(target.path.display().to_string()),
-            Self::Folders | Self::Look => None,
+            Self::Folders | Self::Look | Self::Plugin(..) => None,
         }
     }
 
-    /// Does it. `shown` is the mod of the chat's window. It reads files and
-    /// waits on the app's window: never for the provider's own thread.
-    pub(super) fn answer(&self, folders: &[Folder], shown: Option<&str>) -> Result<String, String> {
+    /// What it hands a plugin, whole, for the user. Never truncated: calls
+    /// past [`MAX_WORDS`] are refused when approval is needed.
+    fn words(&self) -> Option<String> {
+        let Self::Plugin(_, args) = self else {
+            return None;
+        };
+        let words = match args {
+            Value::Null => String::new(),
+            Value::Object(map) => map
+                .iter()
+                .map(|(key, value)| {
+                    let value = value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_owned);
+                    format!("{key}: {value}")
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            other => other.to_string(),
+        };
+        (!words.is_empty()).then_some(words)
+    }
+
+    /// Whether what this passes a plugin is too long to show the user whole.
+    pub(super) fn too_long(&self) -> bool {
+        self.words().is_some_and(|words| words.len() > MAX_WORDS)
+    }
+
+    /// Does it, for the chat `from`. `shown` is the mod of its window. It reads
+    /// files and waits on the app's window: never for the provider's own thread.
+    pub(super) fn answer(
+        &self,
+        folders: &[Folder],
+        shown: Option<&str>,
+        from: &elsewhere::From,
+    ) -> Result<String, String> {
         match self {
             Self::Folders => Ok(files::names(folders)),
             Self::List(target) => files::list(folders, target),
@@ -143,6 +193,7 @@ impl Want {
                 }
                 Ok(text)
             },
+            Self::Plugin(name, args) => elsewhere::call(from, name, args),
             Self::Read(target, offset) => files::read(target, *offset),
         }
     }
@@ -180,7 +231,15 @@ pub(super) struct Call {
 impl Call {
     /// The call `name`, whose request is `line`. One that can't be answered is
     /// done already, and says why; `None` for what is no call at all.
-    pub(super) fn read(id: u64, name: &str, line: &str, folders: &[Folder]) -> Option<Self> {
+    ///
+    /// `plugins` tells which tools plugins have now; asked only for a call of
+    /// one, as it waits on the app's window.
+    pub(super) fn read(
+        (id, name): (u64, &str),
+        line: &str,
+        folders: &[Folder],
+        plugins: impl FnOnce() -> Vec<elsewhere::Tool>,
+    ) -> Option<Self> {
         let request: Value = serde_json::from_str(line).ok()?;
         let params = request["params"].clone();
         let (want, refused) = match Want::of(&params, folders) {
@@ -200,6 +259,13 @@ impl Call {
         if let Some(why) = refused {
             call.done(Err(why));
         }
+        // The user lets agents use this plugin's tools without asking.
+        if let Want::Plugin(name, _) = &call.want {
+            match plugins().iter().find(|tool| tool.name == *name) {
+                Some(tool) => call.once = tool.unasked,
+                None => call.done(Err("There is no such tool.".to_owned())),
+            }
+        }
         Some(call)
     }
 
@@ -215,6 +281,9 @@ impl Call {
 
     /// As `app.chat` shares it, while the user is asked.
     pub(super) fn shared(&self) -> Value {
-        json!({ "id": self.id, "tool": self.want.tool().name(), "path": self.want.path() })
+        json!({
+            "id": self.id, "tool": self.want.tool().name(), "path": self.want.path(),
+            "words": self.want.words(),
+        })
     }
 }

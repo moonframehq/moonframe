@@ -51,8 +51,8 @@ const PERMISSIONS: &[Permission] = &[
         name: "chats.tools",
         title: "Give agents tools",
         icon: "wrench",
-        what: "Give the agents in your chats tools. It gets what an agent passes them, and \
-               could send it to a website.",
+        what: "Give the agents in your chats tools. It gets what an agent passes them and \
+               which chat it is in, and could send both to a website.",
         grant: |grants| grants.tools = true,
     },
     Permission {
@@ -77,6 +77,14 @@ const PERMISSIONS: &[Permission] = &[
         icon: "archive",
         what: "Keep chats from being deleted for their age.",
         grant: |grants| grants.keep_chats = true,
+    },
+    Permission {
+        name: "chats.poke",
+        title: "Wake chats",
+        icon: "bell",
+        what: "Send a message to the agent of a chat you have, which goes to work on it by \
+               itself. The agent is told that you did not write it.",
+        grant: |grants| grants.poke_chats = true,
     },
     Permission {
         name: "pages.control",

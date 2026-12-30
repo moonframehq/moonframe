@@ -2973,6 +2973,7 @@ chat_picks { shows = true }
 | `files` | names of the files sent with it |
 | `guest` | who wrote it, when not the user |
 | `key` | the row's key, so it stays in place as others arrive |
+| `poke` | the plugin that woke the chat with it, for another agent |
 | `text` | the words |
 
 **Styles:** `.chat-prompt` `.chat-prompt-context` `.chat-prompt-file` `.chat-prompt-guest`
@@ -3113,7 +3114,7 @@ chat_suggested { id = "example", offer = { by = "review-queue", n = 1, text = "R
 
 #### `chat-tool-ask`
 
-**Chat Tool Ask.** A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder), with the real path and Allow, Always in this chat, or Don't allow; nothing while none waits.
+**Chat Tool Ask.** A call an agent on another computer made of this one's tools (look at the chat's window, list or read a shared folder, a plugin's), with the real path or what the plugin is handed, and Allow, Always in this chat, or Don't allow; nothing while none waits.
 
 **When:** `agent-chat` draws it over the composer; elsewhere, for a chat of `app.chat` whose `host.tools.asks` has some.
 

@@ -32,6 +32,7 @@ mod loaded;
 mod made;
 mod managed;
 mod on;
+mod removal;
 mod rivals;
 mod rules;
 mod updates;
@@ -46,6 +47,7 @@ pub use {
     made::{Kind, Made},
     managed::{Agreed, Managed, Parts, managed, package_asks, pick},
     on::{installed_with, set_enabled_with},
+    removal::Removal,
     rivals::{Meets, Rival, rivals},
     updates::{
         Newer, Updated, Versions, any_copied, go_back, set_automatic, update, update_address,

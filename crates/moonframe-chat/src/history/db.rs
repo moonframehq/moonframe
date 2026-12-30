@@ -127,6 +127,18 @@ CREATE TABLE IF NOT EXISTS pinned (
 );
 ";
 
+/// Which plugin sent a message (`app:poke-chat`). As the hosts, no part of
+/// [`VERSION`].
+const POKES: &str = "
+CREATE TABLE IF NOT EXISTS pokes (
+    chat INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    PRIMARY KEY (chat, at),
+    FOREIGN KEY (chat, at) REFERENCES messages (chat, at) ON DELETE CASCADE
+);
+";
+
 /// What is kept of a chat beside its words.
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
@@ -204,6 +216,7 @@ impl Db {
         sqlite.execute_batch(HOSTS)?;
         sqlite.execute_batch(PINNED)?;
         sqlite.execute_batch(UNBRIEFED)?;
+        sqlite.execute_batch(POKES)?;
         Ok(Self { sqlite })
     }
 
@@ -329,7 +342,11 @@ impl Db {
 
     pub(super) fn messages(&self, chat: i64) -> Result<Vec<Said>> {
         self.all(
-            "SELECT user, text, files, guest FROM messages WHERE chat = ? ORDER BY at",
+            "SELECT m.user, m.text, m.files, m.guest, p.by
+             FROM messages m
+             LEFT JOIN pokes p ON p.chat = m.chat AND p.at = m.at
+             WHERE m.chat = ?
+             ORDER BY m.at",
             [chat],
             |row| {
                 let guest: Option<String> = row.get(3)?;
@@ -338,6 +355,7 @@ impl Db {
                     text: row.get(1)?,
                     files: usize::try_from(row.get::<_, i64>(2)?).unwrap_or_default(),
                     guest: guest.and_then(|guest| serde_json::from_str(&guest).ok()),
+                    poke: row.get(4)?,
                 })
             },
         )
@@ -364,6 +382,15 @@ impl Db {
                     guest
                 ],
             )?;
+            if let Some(by) = &said.poke
+                && said.user
+                && said.guest.is_none()
+            {
+                self.run(
+                    "INSERT INTO pokes (chat, at, by) VALUES (?, ?, ?)",
+                    params![chat, count(at), by],
+                )?;
+            }
         }
         Ok(())
     }

@@ -13,6 +13,7 @@
 mod agent_tools;
 mod agents;
 mod ahead;
+mod breaks;
 mod capture;
 mod cause;
 mod commands;
@@ -44,7 +45,7 @@ mod windows;
 // keep-sorted end
 
 pub use {
-    agent_tools::AgentTools,
+    agent_tools::{AgentTools, PageAccess},
     agents::{AgentOffer, agent_mod},
     ahead::ReadAhead,
     capture::{
@@ -113,6 +114,7 @@ pub struct Workspace {
     view_diagnostics: Option<ViewDiagnostics>,
     /// What was told of each module's view problems.
     told: BTreeMap<String, diagnose::Told>,
+    breaks: breaks::Breaks,
     /// Set while reloading, which reports every entry at its end.
     reloading: bool,
     /// Whether views are read strictly, as a check reads them.
@@ -383,6 +385,8 @@ pub struct Slot {
     reads: Reads,
     /// The state saved from an earlier run, for its first load.
     restored: Option<Data>,
+    /// That state is not from an earlier run: it starts as if reloaded.
+    reloaded: bool,
     /// The state last saved, so an unchanged one is not saved again.
     saved: Option<Data>,
     /// What an instance is drawn with; nil for a mod in its own place.
@@ -465,6 +469,7 @@ impl Workspace {
             entry_statuses: None,
             view_diagnostics: None,
             told: BTreeMap::new(),
+            breaks: breaks::Breaks::default(),
             reloading: false,
             strict: false,
             shared: None,

@@ -2,6 +2,7 @@
 
 mod check;
 mod files;
+mod rehearse;
 mod scenarios;
 mod typecheck;
 mod views;
@@ -9,6 +10,7 @@ mod views;
 pub use {
     check::{Diagnostic, Severity, check, check_in},
     files::EntryFiles,
+    rehearse::{Rehearsal, Rehearsed, rehearse},
     scenarios::CheckOptions,
     typecheck::typecheck,
     views::ViewSnapshot,

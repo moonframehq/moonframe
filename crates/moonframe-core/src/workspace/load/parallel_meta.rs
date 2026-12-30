@@ -21,13 +21,13 @@ struct MetaJob<'a> {
     name: String,
     path: PathBuf,
     source: Option<&'a str>,
-    cached: Option<CachedChunk<'a>>,
+    cached: Option<CachedChunk>,
     result: Option<Component>,
 }
 
 // Style loading often compiled this already. The cache can only supply
 // in-process compiler output for exactly the embedded prelude text.
-fn worker_prelude() -> Option<CachedChunk<'static>> {
+fn worker_prelude() -> Option<CachedChunk> {
     #[cfg(test)]
     if crate::component::startup::baseline() {
         return None;

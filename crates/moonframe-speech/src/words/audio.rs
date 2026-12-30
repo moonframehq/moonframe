@@ -176,7 +176,7 @@ impl Wav {
         let mut riff = [0u8; 12];
         file.read_exact(&mut riff)
             .map_err(|error| broken(&error.to_string()))?;
-        if &riff[0..4] != b"RIFF" || &riff[8..12] != b"WAVE" {
+        if !moonkit_voice::wav::is_wav(&riff) {
             return Err(broken("no RIFF header"));
         }
         let mut rate = None;
@@ -310,8 +310,8 @@ impl Wav {
 
 /// A 16-bit mono WAV header for `data` bytes at `rate`.
 fn header(rate: u32, data: u32) -> Vec<u8> {
-    let mut out = crate::audio::wav(&[], rate);
-    out[4..8].copy_from_slice(&(36 + data).to_le_bytes());
+    let mut out = moonkit_voice::wav::header(rate, 1);
+    out[4..8].copy_from_slice(&data.saturating_add(36).to_le_bytes());
     out[40..44].copy_from_slice(&data.to_le_bytes());
     out
 }

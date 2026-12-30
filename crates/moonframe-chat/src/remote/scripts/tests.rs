@@ -69,6 +69,7 @@ fn a_computer_without_the_program_says_so() {
         settings: None,
         asks: true,
         tools: false,
+        plugins: Vec::new(),
     });
     // One may be installed for all users of the computer the test runs on.
     let installed = ["Sheprd", "Herdr"]
@@ -163,6 +164,7 @@ fn what_a_chat_starts_with_is_never_run_by_the_shell() {
         settings: Some(odd),
         asks: false,
         tools: false,
+        plugins: Vec::new(),
     });
     let quoted = shell_quote(odd);
     let named = script.matches("touch").count();

@@ -1,9 +1,11 @@
 //! Read-only links to a running Simple chat. A link owns its relay task.
 //! Dropping it stops setup or serving without waiting on the UI thread.
 
+mod privacy;
 mod text;
 
 use {
+    crate::privacy::Privacy,
     herdr_chat_protocol::{Cursor, EndpointId, Entry, EntryId, EntryKind, SessionInfo, Transcript},
     moonframe_chat_view::auto,
     secrecy::ExposeSecret,
@@ -68,6 +70,8 @@ pub enum Event<'a> {
 pub enum Error {
     #[error("The chat program did not confirm the sharing notice")]
     Unconfirmed,
+    #[error("A new prompt arrived while the link was starting. Try again")]
+    Interrupted,
     #[error("No sharing relay is available")]
     Unavailable,
     #[error("The chat is no longer connected")]
@@ -87,6 +91,7 @@ pub struct Source {
     cursor: Cursor,
     session: String,
     after: Option<EntryId>,
+    privacy: Privacy,
 }
 
 impl Source {
@@ -103,6 +108,7 @@ impl Source {
             cursor,
             session: session.to_owned(),
             after: chat.last_entry_id(),
+            privacy: Privacy::at_click(chat),
         })
     }
 
@@ -126,8 +132,15 @@ impl Source {
             .after
             .map_or(0, |id| chat.entries.partition_point(|entry| entry.id <= id));
         let mut lines = Vec::with_capacity(chat.entries.len() - start);
+        // If truncation lost the start of a turn, wait for a known boundary.
+        let mut privacy = if chat.truncated && start == 0 {
+            Privacy::Running
+        } else {
+            self.privacy
+        };
         for entry in &chat.entries[start..] {
             let line = match &entry.kind {
+                _ if !privacy.shows(&entry.kind) => continue,
                 // The v0 viewer labels every user entry as Owner.
                 EntryKind::User {
                     text,
@@ -218,7 +231,7 @@ impl Pending {
 }
 
 pub struct Live {
-    approval: Option<std::sync::mpsc::Sender<bool>>,
+    approval: Option<std::sync::mpsc::Sender<Result<(), Error>>>,
     updates: mpsc::Sender<()>,
     _stop: oneshot::Sender<()>,
 }
@@ -240,8 +253,9 @@ impl Live {
                 // Never start a relay session until the chat program has
                 // acknowledged the agent's sharing notice on this connection.
                 let result = match confirmed.recv_timeout(std::time::Duration::from_secs(10)) {
-                    Ok(true) => run(relays, read, &report, changed, stopped),
-                    _ => Err(Error::Unconfirmed),
+                    Ok(Ok(())) => run(relays, read, &report, changed, stopped),
+                    Ok(Err(error)) => Err(error),
+                    Err(_) => Err(Error::Unconfirmed),
                 };
                 report(Event::Ended(result));
             })?;
@@ -253,8 +267,17 @@ impl Live {
     }
 
     pub fn acknowledge(&mut self, accepted: bool) {
+        self.decide(accepted.then_some(()).ok_or(Error::Unconfirmed));
+    }
+
+    /// Ends setup that a new prompt overtook. Does nothing once confirmed.
+    pub fn interrupt(&mut self) {
+        self.decide(Err(Error::Interrupted));
+    }
+
+    fn decide(&mut self, decision: Result<(), Error>) {
         if let Some(approval) = self.approval.take() {
-            let _ = approval.send(accepted);
+            let _ = approval.send(decision);
         }
     }
 

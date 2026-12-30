@@ -71,6 +71,9 @@ pub struct AgentTool {
     pub reads: bool,
     /// The app asks the user first, each time.
     pub asks: bool,
+    /// The agent of a chat on another computer may be given it too, where the
+    /// user turned this computer's tools on for that chat.
+    pub elsewhere: bool,
 }
 
 impl AgentTool {
@@ -178,7 +181,14 @@ impl Read for AgentToolField {
 
 impl Read for AgentTool {
     fn read(value: &Value, cx: &Cx) -> Result<Self, Error> {
-        let fields = Fields::read(value, cx, &[&["name", "about", "takes", "reads", "asks"]])?;
+        let fields = Fields::read(value, cx, &[&[
+            "name",
+            "about",
+            "takes",
+            "reads",
+            "asks",
+            "elsewhere",
+        ]])?;
         let name: String = fields.need("name")?;
         named(&name, &cx.key("name"))?;
         let takes: BTreeMap<String, AgentToolField> = fields.get("takes")?.unwrap_or_default();
@@ -194,6 +204,7 @@ impl Read for AgentTool {
             takes,
             reads: fields.get("reads")?.unwrap_or(false),
             asks: fields.get("asks")?.unwrap_or(false),
+            elsewhere: fields.get("elsewhere")?.unwrap_or(false),
         })
     }
 }
