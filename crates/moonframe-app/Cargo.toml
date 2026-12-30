@@ -87,6 +87,7 @@ default = [
   "metrics",
   "msgvault",
   "notes",
+  "parakeet",
   "past",
   "pi",
   "planner",
@@ -107,6 +108,7 @@ default = [
   "tcp",
   "telegram",
   "terminals",
+  "tinyasr",
   "tokio",
   "torrent",
   "tracks",
@@ -203,6 +205,7 @@ metrics        = ["moonframe/metrics"]
 moondata       = ["moonframe-rune?/moondata", "moonframe/moondata"]
 msgvault       = ["moonframe/msgvault"]
 notes          = ["moonframe/notes"]
+parakeet       = ["moonframe/parakeet"]
 past           = ["moonframe/past"]
 pi             = ["moonframe/pi"]
 planner        = ["moonframe/planner"]
@@ -229,6 +232,7 @@ tcp            = ["moonframe/tcp"]
 telegram       = ["moonframe/telegram"]
 terminal       = ["moonframe/terminal"]
 terminals      = ["moonframe/terminals"]
+tinyasr        = ["moonframe/tinyasr"]
 tokio          = ["moonframe/tokio"]
 torrent        = ["moonframe/torrent"]
 torrent-native = ["moonframe/torrent-native"]

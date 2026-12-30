@@ -446,6 +446,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`memories`](#memories) | Agents | In the bar of an app with chats that has the `memories` provider (`app.memories`); the mod that draws it must be in the provider's `managers`. `agent-chat` shows what a chat recalled and saved by itself. |
 | [`memory-find`](#memory-find) | Agents | Inside a component that shows older memories, as `memory-lines` does; put `app.memories.revision` in its id to ask again as they change. |
 | [`memory-lines`](#memory-lines) | Agents | `tool-group` draws it for the `memory_*` calls in it, given `memories = app.memories`; for the whole list use `memories`. |
+| [`shared-page`](#shared-page) | Agents | An agent works a page the person can see and use too (`app:page`). For a page only the person uses, use `browser`. |
 | [`accordion`](#accordion) | Containers | A stack of foldable sections of the same kind: a merge request's checks, files and activity, or groups of settings. The mod decides whether opening one closes the others. For one foldable block use `collapsible`; for sidebar groups use `sidebar-section`; for switching between views use `tabs`. |
 | [`card`](#card) | Containers | A titled box around related content inside a panel or page; for a whole sidebar section use `ui.panel`, for a plain heading use `section`. |
 | [`channel-details`](#channel-details) | Containers | Inspecting a chat channel or direct message beside a conversation: topic, description, notification level, pinned messages, shared files, and member directory. For a generic sliding side drawer use `sheet`; for message search use `search-results`; for an activity inbox use `activity-feed`. |
@@ -630,6 +631,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`settings-row`](#settings-row) | Forms | Each line of a settings page or preferences card, holding a `switch`, `segmented`, `dropdown` or button. Group rows under `settings-page` sections; for read-only properties use `key-values`; for a labelled switch on its own use `switch` with `label`. |
 | [`shortcut-field`](#shortcut-field) | Forms | Letting the user rebind a shortcut, in a `settings-row` or a `shortcuts` page. For showing a shortcut use `kbd`; for a list of them use `shortcuts`. |
 | [`slider`](#slider) | Forms | A setting along a continuous range where the feel matters more than the exact number: contrast, saturation, an amount, a radius, a volume. For a number the user types or nudges use `number-field` or `stepper`; for a fraction shown read-only use `meter`; for a few named values use `segmented`. |
+| [`speech-models`](#speech-models) | Forms | A settings page or first-run panel for dictation or a voice, beside the pickers of what hears and reads. The mod must be in `managers` of the provider named in `to`. For the mic itself use `dictation`. |
 | [`stepper`](#stepper) | Forms | A small number nudged up or down: a font size, a column count, a delay. For a fraction shown as a bar use `meter`; for one of a few named sizes use `segmented`. |
 | [`swatches`](#swatches) | Forms | Pick a colour from a short palette: a workspace or tag colour, an accent. For themes (many colours each) use `choice-cards` with a swatch row as the preview; to show colours without picking, use `ui.row`s with a background. |
 | [`switch`](#switch) | Forms | A setting that takes effect at once, on or off ("High contrast"). For a choice that is confirmed later or part of a list of options use `checkbox`; for one of several values use `segmented` or `radio-group`. |
@@ -1096,6 +1098,40 @@ memory_find { ask = { get = { "1" } }, id = "example", to = "demo" }
 local memory_lines = use "memory-lines"
 
 memory_lines { calls = { { detail = "[memories 1]", id = "a", status = "done", title = "memory_search" }, { detail = "[memories 2]", id = "b", status = "done", title = "memory_add" } }, id = "example", memories = { list = { { every = false, id = "1", pinned = false, text = "Takes the train rather than a flight." }, { agent = "claude", every = false, id = "2", pinned = false, text = "Prefers small hotels near the station.", waiting = true } } }, to = "demo" }
+```
+
+#### `shared-page`
+
+**Shared Page.** A web page a person and an agent both use: an address bar, a button that pauses the agent, its pointer over the page, and a row of what it did with pictures.
+
+**When:** An agent works a page the person can see and use too (`app:page`). For a page only the person uses, use `browser`.
+
+| Prop | Meaning |
+| --- | --- |
+| `agent` | what the pointer is called (default "Agent") |
+| `at` | where the agent did its last thing, in the page: { x, y } |
+| `close` | sent by ×; nil for none |
+| `event` | key of the message a click on a step with a picture sends: { [event] = index } |
+| `id` | the page, which `app:page` names as `browser` |
+| `navigate` | sent as the page goes somewhere; keep it and pass it as `page` |
+| `page` | the last `navigate` message |
+| `pause` | sent, with `paused`, by the button that pauses it or lets it go on; nil for no button |
+| `paused` | the agent may not use the page now |
+| `profile` | the name its sign-ins are kept under, apart from other pages' |
+| `steps` | what the agent did, oldest first: { label, icon?, picture?, busy?, failed? } |
+| `url` | address to load first; nil shows the bar over an empty page |
+
+**Styles:** `.shared-page-address` `.shared-page-bar` `.shared-page-name` `.shared-page-now` `.shared-page-shot` `.shared-page-step` `.shared-page-steps`
+
+```lua
+local shared_page = use "shared-page"
+
+shared_page {
+	id = "agent", url = state.url, profile = "agent", page = state.page, navigate = { navigated = true },
+	paused = state.paused, pause = { pause = true }, steps = state.steps, at = state.at,
+}
+-- update: msg.navigated keeps msg as state.page; msg.pause sends `app:page`
+-- { browser = "agent", act = "pause", paused = msg.paused }.
 ```
 
 ### Containers
@@ -6649,6 +6685,34 @@ slider { default = 0, label = "Contrast", max = 50, min = -50, value = 12, width
 ```
 
 A whole mod using it, with state: `app/components/demos/slider.luau`.
+
+#### `speech-models`
+
+**Speech models.** The speech models that run on this computer: download each with its size and licence, see how far it is, delete it.
+
+**When:** A settings page or first-run panel for dictation or a voice, beside the pickers of what hears and reads. The mod must be in `managers` of the provider named in `to`. For the mic itself use `dictation`.
+
+| Prop | Meaning |
+| --- | --- |
+| `asked` | sent to the mod as a download is asked for, to pick what it is for |
+| `compact` | only the button or progress, and the licences, for a panel that explains the rest |
+| `engines` | `app.speech.engines` or `app.voice.engines`; those without a `model` are left out |
+| `id` | one per list in a mod; default "speech-models" |
+| `listen` | the engine picked: shown first, and even before it is downloaded |
+| `speak` | the voice picked, likewise |
+| `to` | what fetches them: the `speech` or `voice` provider, written as `provider:` and its name |
+| `together` | with `compact`, one button for all of them |
+| `voices` | `app.voice.voices`, for the ones that read |
+
+**Styles:** `.speech-models-error`
+
+```lua
+local speech_models = use "speech-models"
+
+speech_models { engines = { { kind = "parakeet", model = { percent = 100, size = 739508576, state = "ready" }, name = "parakeet", title = "Parakeet" }, { kind = "tinyasr", language = "fr", languages = { { id = "fr", name = "Français", pack = "fr-de", ready = false, size = 34211454 }, { id = "de", name = "Deutsch", pack = "fr-de", ready = false, size = 34211454 } }, model = { percent = 0, size = 34211454, state = "missing" }, name = "tinyasr", title = "TinyASR" } }, listen = "tinyasr", speak = "local", to = "preview", voices = { { kind = "local", model = { percent = 40, size = 401276744, state = "downloading" }, name = "local", title = "Supertonic" } } }
+```
+
+A whole mod using it, with state: `app/components/demos/speech-models.luau`.
 
 #### `stepper`
 

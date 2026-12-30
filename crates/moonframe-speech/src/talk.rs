@@ -5,7 +5,7 @@
 //!
 //! Nothing here sends to an agent or reads a chat, and what was said is
 //! never published: only that mod gets it. By default it all runs on this
-//! computer with no key (`local`), once the user had the models fetched.
+//! computer with no key, once the user had the models fetched (see [`Store`]).
 //!
 //! Messages, from the mods in `[settings] talkers`:
 //! - `{ start = true }` begins a conversation, ending any other. Answered
@@ -24,11 +24,14 @@
 //! - `{ say = key, text, done? }`: the answer `key` as it is so far.
 //!
 //! And from those in `managers`:
-//! - `{ use = { listen?, speak?, voice?, language?, speed?, pause?,
-//!   interrupt? } }` changes what the user picked.
+//! - `{ use = { listen?, hears?, speak?, voice?, language?, speed?, pause?,
+//!   interrupt? } }` changes what the user picked: `hears` is what they
+//!   speak, for an engine that hears one language at a time, and `language`
+//!   what they are answered in.
 //! - `{ sample = true }` reads a sentence with the voice picked.
-//! - `{ download = true }` fetches the local models, whose licence the user
-//!   accepted by asking; `{ remove = true }` deletes them.
+//! - `{ download = { listen?, speak?, language? } }` fetches the model of the
+//!   engine and of the voice named, whose licence the user accepted by
+//!   asking; `{ remove = { … } }` deletes them.
 //! - `{ refresh = true }` looks at the engines again.
 //! - `{ server = { add = address, key_env? } }` asks a speech server what it
 //!   has and adds it, answered with `{ reply = "voice", action = "server", add
@@ -40,8 +43,6 @@
 
 // keep-sorted start
 mod choices;
-mod local;
-mod models;
 mod mouth;
 mod player;
 mod servers;
@@ -49,7 +50,7 @@ mod session;
 mod voices;
 // keep-sorted end
 
-#[cfg(test)]
+#[cfg(all(test, feature = "parakeet", feature = "tinyasr"))]
 #[allow(clippy::unwrap_used)]
 mod tests;
 
@@ -57,11 +58,10 @@ use {
     crate::{
         HostEngine, Shared,
         capture::Listener,
-        engine::{Engine, Engines, Status},
+        engine::{Engine, Engines, Place, Status},
+        local::{Models, RESTING, Store},
     },
     choices::Choices,
-    local::{Local, Recognizer},
-    models::{Models, State},
     moonframe_core::Data,
     moonframe_providers::{Handle, Mods, Native, Origin, from_json, to_json},
     mouth::{Mouth, OpenOutput, Reader},
@@ -78,11 +78,10 @@ use {
     voices::{Manner, Voice},
 };
 
-/// The engine and the voice that run here, by name.
+/// The voice that runs here, by name. What heard was called so too, before
+/// there was more than one.
 const LOCAL: &str = "local";
 const SAMPLE: &str = "Hello! This is how I sound when I read an answer to you.";
-/// How often it looks whether the models may leave the memory.
-const RESTING: Duration = Duration::from_secs(60);
 
 pub(crate) fn native() -> Box<dyn Native> {
     let ear: OpenEar = Arc::new(|pause, hears| {
@@ -94,7 +93,7 @@ pub(crate) fn native() -> Box<dyn Native> {
     let name = profile.map_or("voice.json".to_owned(), |name| format!("voice-{name}.json"));
     Box::new(Talk::new(
         moonframe_packages::paths::state_dir().join(name),
-        moonframe_packages::paths::cache().join("voice"),
+        Store::shared(),
         ear,
         Arc::new(Player::open),
     ))
@@ -115,8 +114,10 @@ struct Talk {
     managers: Mods,
     choices: Choices,
     engines: Engines,
+    /// The names of those on the user's own servers.
+    served: Vec<String>,
     voices: Vec<Voice>,
-    local: Arc<Local>,
+    store: Arc<Store>,
     checked: Shared<Option<Checked>>,
     /// Looks under way: the last one to end counts.
     checking: Arc<std::sync::atomic::AtomicUsize>,
@@ -130,16 +131,18 @@ struct Talk {
     adding: Option<Adding>,
     session: Option<Session>,
     sample: Option<Mouth>,
-    /// The local models were there at the last look.
-    had_models: bool,
+    /// The model that reads it, if it runs here.
+    sampled: Option<Arc<Models>>,
+    /// The models fetched and deleted at the last look.
+    changes: u64,
     error: Option<String>,
     last: Option<Value>,
 }
 
 impl Talk {
-    fn new(file: PathBuf, models: PathBuf, ear: OpenEar, output: OpenOutput) -> Self {
+    fn new(file: PathBuf, store: Arc<Store>, ear: OpenEar, output: OpenOutput) -> Self {
         Self {
-            local: Local::new(Models::new(models)),
+            store,
             file,
             ear,
             output,
@@ -147,6 +150,7 @@ impl Talk {
             managers: Mods::default(),
             choices: Choices::default(),
             engines: Engines::default(),
+            served: Vec::new(),
             voices: Vec::new(),
             checked: Shared::default(),
             checking: Arc::default(),
@@ -157,7 +161,8 @@ impl Talk {
             adding: None,
             session: None,
             sample: None,
-            had_models: false,
+            sampled: None,
+            changes: 0,
             error: None,
             last: None,
         }
@@ -165,18 +170,98 @@ impl Talk {
 
     /// The engines and voices the settings name, and those of the servers.
     fn read_engines(&mut self, host: &Handle) {
-        let title = "On this computer (Parakeet)";
-        let local = HostEngine::new(LOCAL, title, Recognizer(Arc::clone(&self.local)));
         let servers = &self.choices.servers;
-        let mut hosts = vec![local];
-        hosts.extend(servers.iter().flat_map(Server::engines));
-        self.engines = Engines::read_with(host.settings(), &hosts);
-        let (mut voices, problems) = Voice::all(host.settings(), &self.local);
-        voices.extend(servers.iter().flat_map(Server::voices));
+        let hosts: Vec<HostEngine> = servers.iter().flat_map(Server::engines).collect();
+        self.served = hosts.iter().map(|host| host.name.clone()).collect();
+        let place = Place {
+            #[cfg(feature = "recognizers")]
+            store: Arc::clone(&self.store),
+        };
+        self.engines = Engines::read_with(host.settings(), &hosts, &place);
+        // Picked when it was always there, by settings that may be the
+        // user's own copy from then.
+        #[cfg(feature = "parakeet")]
+        if self.choices.listen.as_deref() == Some(LOCAL)
+            && self.engines.named(LOCAL).is_none()
+            && self.engines.here().is_none()
+        {
+            self.engines.add_parakeet(LOCAL, &place);
+        }
+        self.speak();
+        let (mut voices, problems) = Voice::all(host.settings(), &self.store);
+        voices.extend(self.choices.servers.iter().flat_map(Server::voices));
         self.voices = voices;
         for problem in self.engines.problems.iter().chain(&problems) {
             tracing::warn!(target: "moonframe::speech", "{problem}");
         }
+    }
+
+    /// Has the engines hear what the user speaks: what they picked, or the
+    /// language they are answered in.
+    fn speak(&mut self) {
+        #[cfg(feature = "recognizers")]
+        {
+            let picked = self.choices.hears.as_deref();
+            let languages: Vec<&str> = picked
+                .into_iter()
+                .chain([&*self.choices.language])
+                .collect();
+            self.engines.speak(&languages);
+        }
+    }
+
+    /// The name of what hears: the user's pick, or the app's until there is
+    /// one. A server the user added is only ever used once picked, and what
+    /// was picked to hear on this computer only gives way to what does.
+    fn listen(&self) -> &str {
+        let instead = match self.choices.listen.as_deref() {
+            Some(LOCAL) if self.engines.named(LOCAL).is_none() => self.engines.here(),
+            Some(name) => return name,
+            None => self.engines.first(&self.served),
+        };
+        instead.map_or("", |engine| &engine.name)
+    }
+
+    /// The language what hears was told, if it has to be.
+    fn told(&self) -> Option<&'static str> {
+        #[cfg(feature = "recognizers")]
+        return self.engines.named(self.listen())?.local()?.spoken();
+        #[cfg(not(feature = "recognizers"))]
+        None
+    }
+
+    /// Fetches or deletes the models a mod names: what hears in `listen`,
+    /// what reads in `speak`.
+    fn manage(&mut self, host: &Handle, asked: &Value, fetch: bool) {
+        #[cfg(feature = "recognizers")]
+        let hears = self.engines.model(asked);
+        #[cfg(not(feature = "recognizers"))]
+        let hears: Result<Option<Arc<Models>>, String> = Ok(None);
+        let mut problem = hears.as_ref().err().cloned();
+        let speak = asked.get("speak").and_then(Value::as_str);
+        let voice = self.voices.iter().find(|voice| Some(&*voice.name) == speak);
+        let reads = voice.and_then(|voice| voice.speaker.files());
+        for models in hears.ok().flatten().into_iter().chain(reads) {
+            if fetch {
+                self.store.download("voice", &models);
+                continue;
+            }
+            if let Err(error) = self.store.remove(&models) {
+                problem = Some(error);
+                continue;
+            }
+            if self.session.as_ref().is_some_and(|it| it.uses(&models)) {
+                self.end(host, None);
+            }
+            if self
+                .sampled
+                .as_ref()
+                .is_some_and(|it| Arc::ptr_eq(it, &models))
+            {
+                self.sample = None;
+            }
+        }
+        self.error = problem;
     }
 
     /// What the settings page asks about servers.
@@ -330,14 +415,18 @@ impl Talk {
     }
 
     fn engine(&self) -> Result<Engine, String> {
-        let name = self.choices.listen.as_deref().unwrap_or(LOCAL);
+        let name = self.listen();
+        if name.is_empty() {
+            return Err("Pick what hears you in the voice settings".into());
+        }
         let engine = self
             .engines
             .named(name)
             .ok_or_else(|| format!("No speech engine named `{name}`"))?;
         let checked = crate::lock(&self.checked);
-        let found = checked.as_ref().map(|checked| &checked.engines);
-        let status = found.and_then(|engines| engines.iter().find(|status| status.name == name));
+        let found = checked.as_ref().map(|checked| &checked.engines[..]);
+        let found = self.engines.current(found.unwrap_or_default());
+        let status = found.iter().find(|status| status.name == name);
         if let Some(reason) = status.and_then(|status| status.reason.clone()) {
             return Err(reason);
         }
@@ -389,24 +478,30 @@ impl Talk {
 
     /// Has the models it needs in memory before anybody has spoken.
     fn load(&self, session: &Session, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), String> {
-        let hears = session.engine.name == LOCAL;
-        // A held message needs no synthesis. On a quick tap Local::say
+        #[cfg(feature = "recognizers")]
+        let recognizer = session.engine.local().cloned();
+        #[cfg(feature = "recognizers")]
+        let hears = recognizer.is_some();
+        #[cfg(not(feature = "recognizers"))]
+        let hears = false;
+        // A held message needs no synthesis. On a quick tap Store::say
         // can load the voice on its worker when the first answer arrives.
         let reads = !session.held() && self.choices.speak.as_deref().unwrap_or(LOCAL) == LOCAL;
         if !hears && !reads {
             *crate::lock(&session.loaded) = Some(Ok(()));
             return Ok(());
         }
-        let (local, loaded) = (Arc::clone(&self.local), Arc::clone(&session.loaded));
+        let (store, loaded) = (Arc::clone(&self.store), Arc::clone(&session.loaded));
         thread::Builder::new()
             .name("voice-load".into())
             .spawn(move || {
                 let mut result = Ok(());
-                if hears {
-                    result = local.stt().map(drop);
+                #[cfg(feature = "recognizers")]
+                if let Some(recognizer) = recognizer {
+                    result = recognizer.load();
                 }
                 if reads && result.is_ok() {
-                    result = local.tts().map(drop);
+                    result = store.tts().map(drop);
                 }
                 *crate::lock(&loaded) = Some(result);
                 wake();
@@ -430,11 +525,14 @@ impl Talk {
             return;
         }
         let engines = next.listen != self.choices.listen || next.speak != self.choices.speak;
+        let told = self.told();
         let pause = next.pause != self.choices.pause;
         self.choices = next;
         self.error = self.choices.save(&self.file).err();
-        // Another engine is another conversation: this one ends, and says so.
-        if engines {
+        self.speak();
+        // Another engine, or language told to it, is another conversation:
+        // this one ends, and says so.
+        if engines || told != self.told() {
             self.end(host, None);
             return;
         }
@@ -460,6 +558,7 @@ impl Talk {
                 None => Mouth::new(Arc::clone(&self.output))?,
             };
             mouth.stop();
+            self.sampled = reader.speaker.files();
             mouth.say(vec![SAMPLE.to_owned()], &reader);
             Ok(mouth)
         });
@@ -469,25 +568,16 @@ impl Talk {
         }
     }
 
-    fn remove(&mut self, host: &Handle) {
-        self.end(host, None);
-        self.sample = None;
-        self.local.unload();
-        self.error = self.local.models.remove().err();
-        self.check(host);
-    }
-
     fn publish(&mut self, host: &Handle) {
         let checked = crate::lock(&self.checked);
         let statuses = checked.as_ref();
+        let found = statuses.map_or(&[][..], |checked| &checked.engines);
+        let current = self.engines.current(found);
         let engines: Vec<Value> = self
             .engines
             .all
             .iter()
-            .map(|engine| {
-                let list = statuses.map_or(&[][..], |checked| &checked.engines);
-                engine.publish(list.iter().find(|status| status.name == engine.name))
-            })
+            .map(|engine| engine.publish(current.iter().find(|status| status.name == engine.name)))
             .collect();
         let voices: Vec<Value> = self
             .voices
@@ -500,13 +590,6 @@ impl Talk {
             .collect();
         let looked = statuses.is_some();
         drop(checked);
-        let (done, total) = self.local.models.amount();
-        let (state, problem) = match self.local.models.state() {
-            State::Missing => ("missing", None),
-            State::Downloading => ("downloading", None),
-            State::Ready => ("ready", None),
-            State::Failed(problem) => ("failed", Some(problem)),
-        };
         let speak = self.choices.speak.as_deref().unwrap_or(LOCAL);
         let voice = self.voices.iter().find(|voice| voice.name == speak);
         let session = self.session.as_ref();
@@ -526,7 +609,7 @@ impl Talk {
             "sampling": self.sample.as_ref().is_some_and(Mouth::speaking),
             "engines": engines,
             "voices": voices,
-            "listen": self.choices.listen.as_deref().unwrap_or(LOCAL),
+            "listen": self.listen(),
             "speak": speak,
             "voice": voice.map(|voice| self.manner(voice).voice),
             "language": self.choices.language,
@@ -538,15 +621,7 @@ impl Talk {
             "interrupt": self.choices.interrupt,
             "servers": self.choices.servers.iter().map(Server::publish).collect::<Vec<_>>(),
             "finding": self.looking,
-            "models": {
-                "state": state,
-                "percent": (done * 100).checked_div(total).unwrap_or(0),
-                "size": total,
-            },
         });
-        if let Some(problem) = problem {
-            value["models"]["error"] = json!(problem);
-        }
         if let Some(problem) = &self.server_error {
             value["server_error"] = json!(problem);
         }
@@ -572,7 +647,11 @@ impl Native for Talk {
         self.managers = Mods::from_settings(host.settings(), "managers");
         self.choices = Choices::load(&self.file);
         self.read_engines(host);
-        self.had_models = self.local.models.ready();
+        let waker = host.clone();
+        self.store.watch("voice", move || {
+            waker.wake();
+        });
+        self.changes = self.store.changes();
         self.check(host);
         self.publish(host);
         Ok(())
@@ -581,22 +660,20 @@ impl Native for Talk {
     fn needs_tick(&self) -> bool {
         self.session.is_some()
             || self.sample.is_some()
-            || self.local.loaded()
-            || self.local.models.state() == State::Downloading
+            || self.store.loaded()
+            || self.store.downloading()
     }
 
     fn next_tick(&self) -> Option<Duration> {
-        let busy = self.session.is_some()
-            || self.sample.is_some()
-            || self.local.models.state() == State::Downloading;
+        let busy = self.session.is_some() || self.sample.is_some() || self.store.downloading();
         (!busy).then_some(RESTING)
     }
 
     fn tick(&mut self, host: &Handle) {
         self.take_servers(host);
-        let has_models = self.local.models.ready();
-        if has_models != self.had_models {
-            self.had_models = has_models;
+        let changes = self.store.changes();
+        if changes != self.changes {
+            self.changes = changes;
             self.check(host);
         }
         if let Some(session) = &mut self.session {
@@ -651,7 +728,9 @@ impl Native for Talk {
                 .or(self.error.take());
         }
         if self.session.is_none() && self.sample.is_none() {
-            self.local.rest();
+            self.store.rest();
+        } else {
+            self.store.touch();
         }
         self.publish(host);
     }
@@ -666,18 +745,15 @@ impl Native for Talk {
             } else if on("sample") {
                 self.error = None;
                 self.read_sample();
-            } else if on("download") {
-                let (waker, local) = (host.clone(), Arc::clone(&self.local));
-                self.error = None;
-                local.models.download(move || {
-                    waker.wake();
-                });
-            } else if on("remove") {
-                self.remove(host);
+            } else if let Some(asked) = message.get("download") {
+                self.manage(host, asked, true);
+            } else if let Some(asked) = message.get("remove") {
+                self.manage(host, asked, false);
             } else if let Some(asked) = message.get("server") {
                 self.servers(host, from, asked);
             } else if on("refresh") {
-                // A voice may have come to a folder of them.
+                // A voice may have come to a folder of them, or a model.
+                self.store.look();
                 self.read_engines(host);
                 self.check(host);
             }
@@ -725,7 +801,8 @@ impl Native for Talk {
 
 impl Drop for Talk {
     fn drop(&mut self) {
-        self.local.models.stop();
+        self.store.stop_downloads("voice");
+        self.store.unload();
     }
 }
 

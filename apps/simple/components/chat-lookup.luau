@@ -37,6 +37,14 @@ local function entry(list: { any }?, id: string?): any
 	return nil
 end
 
+local function window_of(app: any, number: number): any
+	return kind_of(app, `window-{number}`)
+end
+
+local function record(app: any, id: string): any
+	return entry(app.chat and app.chat.chats, id)
+end
+
 -- The chat provider's records by `id`, for what goes through every chat.
 local function records(app: any): { [string]: any }
 	local by_id = {}
@@ -151,9 +159,11 @@ return component {
 			first_line = first_line,
 			kind_of = kind_of,
 			named = named,
+			record = record,
 			records = records,
 			title_of = title_of,
 			window_number = window_number,
+			window_of = window_of,
 			window_tabs = window_tabs,
 		}
 	end,

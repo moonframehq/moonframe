@@ -10275,8 +10275,10 @@ dependencies = [
 name = "moonframe-speech"
 version = "1.11.0"
 dependencies = [
+ "anyhow",
  "block2 0.6.2",
  "cpal",
+ "flate2",
  "moonframe-core",
  "moonframe-packages",
  "moonframe-providers",
@@ -10291,6 +10293,7 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
+ "tinyasr",
  "toml 1.2.0+spec-1.1.0",
  "tracing",
  "ureq",
@@ -16530,6 +16533,11 @@ dependencies = [
  "bytemuck",
  "strict-num",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
+source = "git+https://github.com/moonframehq/tinyasr?rev=059a88d7b1a8f353b80b40826378a1e69f12a1ab#059a88d7b1a8f353b80b40826378a1e69f12a1ab"
 
 [[package]]
 name = "tinystr"
