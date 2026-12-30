@@ -8,6 +8,7 @@ use std::{
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// What the disk answered, by path.
@@ -17,7 +18,25 @@ pub(crate) struct Answers {
     files: HashMap<PathBuf, bool>,
     lists: HashMap<PathBuf, Answer<Vec<PathBuf>>>,
     sizes: HashMap<PathBuf, Option<u64>>,
-    texts: HashMap<PathBuf, Answer<Vec<u8>>>,
+    texts: HashMap<PathBuf, Answer<Contents>>,
+}
+
+/// Keep a component's allocation through recording, preview compilation and
+/// replay. Invalid UTF-8 must still be available byte for byte to the host
+/// when it checks what a plugin supplied.
+#[derive(Clone)]
+enum Contents {
+    Text(Arc<str>),
+    Binary(Arc<[u8]>),
+}
+
+impl Contents {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(text) => text.as_bytes(),
+            Self::Binary(bytes) => bytes,
+        }
+    }
 }
 
 /// An error is kept by its kind and words: `io::Error` cannot be cloned.
@@ -37,7 +56,7 @@ impl Answers {
     /// What each file read held; none where it could not be read.
     pub(crate) fn texts(&self) -> impl Iterator<Item = (&Path, Option<&[u8]>)> {
         let texts = self.texts.iter();
-        texts.map(|(path, text)| (path.as_path(), text.as_deref().ok()))
+        texts.map(|(path, text)| (path.as_path(), text.as_ref().ok().map(Contents::bytes)))
     }
 }
 
@@ -132,26 +151,83 @@ pub(crate) fn list(path: &Path) -> io::Result<Vec<PathBuf>> {
     .map_err(told)
 }
 
+fn contents(path: &Path) -> io::Result<Contents> {
+    ask(
+        path,
+        |answers| &mut answers.texts,
+        |path| {
+            let bytes = fs::read(path).map_err(kept_error)?;
+            Ok(match String::from_utf8(bytes) {
+                Ok(text) => Contents::Text(text.into()),
+                Err(error) => Contents::Binary(error.into_bytes().into()),
+            })
+        },
+    )
+    .map_err(told)
+}
+
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     if !on_this_thread() {
         return fs::read(path);
     }
-    ask(
-        path,
-        |answers| &mut answers.texts,
-        |path| fs::read(path).map_err(kept_error),
-    )
-    .map_err(told)
+    Ok(contents(path)?.bytes().to_vec())
 }
 
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     if !on_this_thread() {
         return fs::read_to_string(path);
     }
-    String::from_utf8(read(path)?).map_err(|_| {
-        io::Error::new(
+    Ok(read_source(path)?.to_string())
+}
+
+pub(crate) fn read_source(path: &Path) -> io::Result<Arc<str>> {
+    if !on_this_thread() {
+        return fs::read_to_string(path).map(Arc::from);
+    }
+    match contents(path)? {
+        Contents::Text(text) => Ok(text),
+        Contents::Binary(_) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "stream did not contain valid UTF-8",
-        )
-    })
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_shares_source_and_preserves_unreadable_inputs() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("part.luau");
+        let binary = dir.path().join("invalid.luau");
+        let missing = dir.path().join("missing.luau");
+        fs::write(&source, "return 1")?;
+        fs::write(&binary, [0xff])?;
+        let mut first = None;
+        let answers = record(|| {
+            first = read_source(&source).ok();
+            assert!(read_source(&binary).is_err());
+            assert!(read_source(&missing).is_err());
+        });
+        let first = first.ok_or_else(|| io::Error::other("source not recorded"))?;
+        let files: HashMap<_, _> = answers.texts().collect();
+        assert_eq!(files[source.as_path()], Some(first.as_bytes()));
+        assert_eq!(files[binary.as_path()], Some([0xff].as_slice()));
+        assert_eq!(files[missing.as_path()], None);
+
+        fs::write(&source, "return 2")?;
+        fs::write(&binary, "valid now")?;
+        fs::write(&missing, "exists now")?;
+        replay(answers, || -> io::Result<()> {
+            assert!(Arc::ptr_eq(&first, &read_source(&source)?));
+            assert_eq!(read(&binary)?, [0xff]);
+            assert!(read_to_string(&binary).is_err_and(|e| e.kind() == io::ErrorKind::InvalidData));
+            assert!(read_source(&missing).is_err_and(|e| e.kind() == io::ErrorKind::NotFound));
+            Ok(())
+        })?;
+        assert_eq!(&*read_source(&source)?, "return 2");
+        Ok(())
+    }
 }

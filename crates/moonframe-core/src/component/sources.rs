@@ -21,8 +21,7 @@ fn read_text(name: &str, path: &Path) -> Result<Arc<str>, Error> {
             path.display()
         )));
     }
-    crate::disk::read_to_string(path)
-        .map(Arc::from)
+    crate::disk::read_source(path)
         .map_err(|error| Error::new(format!("cannot read {}: {error}", path.display())))
 }
 
