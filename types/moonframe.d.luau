@@ -6781,6 +6781,7 @@ type UseChatBoxProps = {
 	read accepts: boolean?,
 	read usage: any,
 }
+type UseChatColorsProps = { read plain: string?, read shows: boolean? }
 type UseChatComposerReplyContext = any
 type UseChatComposerEditContext = any
 type UseChatComposerPerson = any
@@ -10223,6 +10224,7 @@ type UseProps = {
 	["channel-row"]: UseChannelRowProps,
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
+	["chat-colors"]: UseChatColorsProps,
 	["chat-composer"]: UseChatComposerProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-copy"]: UseChatCopyProps,
