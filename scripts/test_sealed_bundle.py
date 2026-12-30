@@ -376,6 +376,40 @@ enabled = false
             [a_kit.resolve(), z_kit.resolve()],
         )
 
+    def test_linked_profile_respects_disabled_cloned_and_escaping_requires(self):
+        user = self.root / "user"
+        folder = user / "profiles/test"
+        kit = self.app / "kit"
+        outside = self.root / "outside"
+        kit.mkdir()
+        outside.mkdir()
+        self.write(
+            self.app / "moonframe.toml",
+            '[app]\nname = "test"\nrequires = ["./kit", "../outside"]\n',
+        )
+        # Escaping ../outside is skipped; explicitly disabled ./kit stays off.
+        self.write(
+            folder / "packages.toml",
+            f'[package."local/test"]\nurl = {json.dumps(str(self.app))}\nlink = true\n'
+            f'[package."local/kit"]\nurl = {json.dumps(str(kit))}\nlink = true\nenabled = false\n',
+        )
+        self.assertEqual(profile_paths(user, "test")[1], [])
+
+        # Cloned (non-linked) apps never auto-load unlisted requires.
+        cloned_profile = user / "profiles/cloned"
+        cloned_app = cloned_profile / "packages/github.com/o/test"
+        (cloned_app / "kit").mkdir(parents=True)
+        self.write(
+            cloned_app / "moonframe.toml",
+            '[app]\nname = "test"\nrequires = ["./kit"]\n',
+        )
+        self.write(cloned_app / "main.luau", "return mod {}")
+        self.write(
+            cloned_profile / "packages.toml",
+            '[package."github.com/o/test"]\nurl = "https://github.com/o/test"\n',
+        )
+        self.assertEqual(profile_paths(user, "cloned")[1], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -113,10 +113,11 @@ pub(super) fn all_from_list(list: &List, user: &Path) -> Vec<PathBuf> {
     extra
 }
 
-/// Unlisted beside requirements of the enabled linked app in `list`, if any.
-/// Matches [`super::enabled_layers`]: only the first enabled app package counts,
-/// and cloned (non-linked) apps return none.
-pub(super) fn from_list(list: &List, user: &Path) -> Vec<PathBuf> {
+/// Unlisted beside requirements of the enabled linked app in `list`, with the
+/// `local/<name>` ids [`super::link_shipped`] would assign. Matches
+/// [`super::enabled_layers`]: only the first enabled app package counts, and
+/// cloned (non-linked) apps return none.
+pub(super) fn enabled_with_ids(list: &List, user: &Path) -> Vec<(String, PathBuf)> {
     for (id, entry) in list.package.iter().filter(|(_, entry)| entry.enabled) {
         let folder = entry.folder(user, id);
         if !folder.is_dir() {
@@ -126,7 +127,7 @@ pub(super) fn from_list(list: &List, user: &Path) -> Vec<PathBuf> {
             if !entry.link {
                 return Vec::new();
             }
-            return unlisted_beside(list, user, &folder, &manifest);
+            return unlisted_with_ids(list, user, &folder, &manifest);
         }
     }
     Vec::new()
@@ -350,11 +351,14 @@ mod tests {
             "[app]\nname = 'x'\nrequires = ['./kit', '../outside', 'owner/repo@v1', './missing']\n",
         );
         let kit_real = app.join("kit").canonicalize().unwrap();
-        assert_eq!(enabled_layers(&own, true).0, vec![kit_real]);
+        assert_eq!(enabled_layers(&own, true).0, vec![kit_real.clone()]);
 
         set_enabled(&own, "local/app", false).unwrap();
         assert!(enabled_layers(&own, true).0.is_empty());
         assert!(plugins::needed_folders(&own).is_empty());
+        // Still covered by package_folders so startup CapabilityChoices protects it
+        // if the linked app is enabled later in the session.
+        assert!(package_folders(&own).contains(&kit_real));
     }
 
     #[test]
@@ -466,8 +470,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("app");
         let a_kit = app.join("a-kit");
-        let z_kit = dir.path().join("z-kit");
-        write(&app, MANIFEST, "[app]\nname = 'x'\n");
+        let z_kit = app.join("z-kit");
+        write(
+            &app,
+            MANIFEST,
+            "[app]\nname = 'x'\nrequires = ['./z-kit']\n",
+        );
         write(&app, "main.luau", SHELL);
         write(
             &a_kit,
@@ -483,11 +491,11 @@ mod tests {
         let user = dir.path().join("user");
         let own = profile(&user, "x");
         link(&own, app.to_str().unwrap(), &yes).unwrap();
-        link(&own, z_kit.to_str().unwrap(), &yes).unwrap();
+        link_shipped(&own, z_kit.to_str().unwrap(), &yes).unwrap();
         write(
             &app,
             MANIFEST,
-            "[app]\nname = 'x'\nrequires = ['./a-kit']\n",
+            "[app]\nname = 'x'\nrequires = ['./a-kit', './z-kit']\n",
         );
 
         let folders = Folders {
@@ -503,14 +511,62 @@ mod tests {
             a_real.clone(),
             z_real.clone()
         ]);
+        assert_eq!(plugins::needed_folders(&own), vec![
+            a_real.clone(),
+            z_real.clone()
+        ]);
         let before = folders.roots().folders("providers", "provider.toml")["demo"].clone();
 
         link_shipped(&own, a_kit.to_str().unwrap(), &yes).unwrap();
-        assert_eq!(enabled_layers(&own, true).0, vec![a_real, z_real]);
+        assert_eq!(enabled_layers(&own, true).0, vec![
+            a_real.clone(),
+            z_real.clone()
+        ]);
+        assert_eq!(plugins::needed_folders(&own), vec![a_real, z_real]);
         let after = folders.roots().folders("providers", "provider.toml")["demo"].clone();
         assert_eq!(
             before, after,
             "explicit linking switched the active provider"
+        );
+    }
+
+    #[test]
+    fn loaded_read_holds_and_tracks_unlisted_sibling_requires() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let app = repo.join("apps/simple");
+        let voice_chat = repo.join("examples/plugins/voice/voice-chat");
+        write(&app, MANIFEST, "[app]\nname = 'simple'\n");
+        write(&app, "main.luau", SHELL);
+        write(&voice_chat, "components/voice-chat.luau", COMPONENT);
+        git_init(&repo);
+
+        let own = dir.path().join("own");
+        link(&own, app.to_str().unwrap(), &yes).unwrap();
+        write(
+            &app,
+            MANIFEST,
+            "[app]\nname = 'simple'\nrequires = ['../../examples/plugins/voice/voice-chat']\n",
+        );
+
+        let file = voice_chat.join("components/voice-chat.luau");
+        let before = plugins::Loaded::read(&own, &[]).unwrap();
+        assert!(before.holds(&file, Some(COMPONENT.as_bytes()), false));
+
+        // package_asks resolves the unlisted requirement by its synthetic id too.
+        assert!(plugins::package_asks(&own, &[], "local/voice-chat").is_ok());
+
+        // Edits inside the unlisted sibling folder are detected by Loaded::since.
+        let edited = "return component { view = function() return ui.text 'edited' end }";
+        write(&voice_chat, "components/voice-chat.luau", edited);
+        let after = plugins::Loaded::read(&own, &[]).unwrap();
+        assert!(after.holds(&file, Some(edited.as_bytes()), false));
+        assert!(
+            after
+                .since(&before)
+                .contains(&plugins::Source::Package("local/voice-chat".to_owned())),
+            "{:?}",
+            after.since(&before)
         );
     }
 }

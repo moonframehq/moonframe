@@ -250,7 +250,7 @@ pub fn package_folders(user: &Path) -> Vec<PathBuf> {
                 .iter()
                 .map(|(id, entry)| entry.folder(user, id))
                 .collect();
-            folders.extend(linked_requires::from_list(&list, user));
+            folders.extend(linked_requires::all_from_list(&list, user));
             folders
         })
         .unwrap_or_default()
