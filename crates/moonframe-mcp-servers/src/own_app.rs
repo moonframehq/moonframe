@@ -56,10 +56,15 @@ pub(crate) fn of(server: &Server) -> Option<&'static Service> {
         .find(|service| service.url.eq_ignore_ascii_case(url))
 }
 
+/// The service `server` is, when it signs in with an app of the user's, given
+/// or not.
+pub(crate) fn wants_app(server: &Server) -> Option<&'static Service> {
+    of(server).filter(|_| matches!(server.auth, Auth::Oauth | Auth::None))
+}
+
 /// The service `server` is, when it signs in with no app of the user's.
 pub(crate) fn lacks_client(server: &Server) -> Option<&'static Service> {
-    let asks = matches!(server.auth, Auth::Oauth | Auth::None) && server.client_id.is_none();
-    of(server).filter(|_| asks)
+    wants_app(server).filter(|_| server.client_id.is_none())
 }
 
 impl Service {

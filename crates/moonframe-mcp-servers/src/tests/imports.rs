@@ -29,13 +29,17 @@ fn a_server_the_user_could_not_sign_in_to_here_is_not_offered() {
     server.app.client_auth = ClientAuth::Post;
     assert!(!can_connect(&server), "its client secret has no form here");
 
-    // X has a form of its own, which asks for the client ID.
+    // X has a form of its own, which asks for the client ID and says that an
+    // app another program uses would sign that one out.
     let mut x = at("x", "https://api.x.com/mcp");
     assert!(!can_connect(&x));
     x.auth = Auth::None;
     assert!(!can_connect(&x));
     x.auth = Auth::Oauth;
     x.client_id = Some("app".to_owned());
+    assert!(!can_connect(&x));
+    // A key is no app, and signs nobody out.
+    x.auth = Auth::Bearer;
     assert!(can_connect(&x));
 }
 

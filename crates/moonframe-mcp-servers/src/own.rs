@@ -176,12 +176,14 @@ pub(crate) fn sheprds(settings: &Settings) -> impl Iterator<Item = Found> {
 
 /// Whether the user can sign in to it here: a command's secret variables, an
 /// app that signs in as itself and one with a client secret have no form, and
-/// a service that needs an app of the user's own has a form of its own.
+/// a service that needs an app of the user's own has a form of its own. That
+/// also says that signing in with an app another program uses, as an import
+/// would, signs that one out.
 pub(crate) fn can_connect(server: &Server) -> bool {
     server.secret_env.is_empty()
         && server.auth != Auth::ClientCredentials
         && (server.auth != Auth::Oauth || server.app.client_auth == ClientAuth::None)
-        && own_app::lacks_client(server).is_none()
+        && own_app::wants_app(server).is_none()
 }
 
 /// An error in this app's words: the crate's name Sheprd's own settings.
