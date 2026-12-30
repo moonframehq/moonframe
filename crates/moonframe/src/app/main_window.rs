@@ -150,8 +150,10 @@ impl Render for MainWindow {
         } else {
             view.into_any_element()
         };
-        div()
-            .id("moonframe-window")
+        let window = div().id("moonframe-window");
+        #[cfg(all(feature = "replay", target_os = "macos"))]
+        let window = window.children(crate::replay::listener());
+        window
             .key_context(match (crate::release(), crate::variants::live()) {
                 (true, false) => "MoonframeApp",
                 (false, false) => "MoonframeApp developer",

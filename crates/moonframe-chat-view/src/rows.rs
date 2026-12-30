@@ -581,16 +581,29 @@ fn gist(text: &str) -> String {
 /// What a list of chats says of `row`; `None` for one that says nothing.
 fn line(row: &Row) -> Option<String> {
     match row {
-        Row::Answer { text, .. } => text
-            .lines()
-            .rev()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(|line| text::head(line, 200)),
+        Row::Answer { text, .. } => said_line(false, text),
         Row::Tools(group) => Some(group.current.clone().unwrap_or_else(|| group.title.clone())),
-        Row::User { text, .. } => text::first_line(text, 200),
+        Row::User { text, .. } => said_line(true, text),
         _ => None,
     }
+}
+
+/// The line a list of chats shows of a message: the user's first, or the last
+/// of the agent's.
+pub fn said_line(user: bool, text: &str) -> Option<String> {
+    if user {
+        return text::first_line(text, 200);
+    }
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| text::head(line, 200))
+}
+
+/// The opening of an answer, as [`reply`] has it.
+pub fn said_opening(text: &str) -> Option<String> {
+    text::plain(text, 300)
 }
 
 /// The opening of the agent's last answer, as plain text for a list of
@@ -607,5 +620,5 @@ pub(crate) fn reply(transcript: &Transcript) -> Option<String> {
             },
             _ => None,
         })?;
-    text::plain(&text, 300)
+    said_opening(&text)
 }

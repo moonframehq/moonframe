@@ -502,6 +502,18 @@ impl Inputs {
         field.map(|field| field.editor.clone())
     }
 
+    /// Puts `text` in the field at `key`, as a replay does. False without one.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    pub(crate) fn replay(&self, key: &str, text: &str, window: &mut Window, cx: &mut App) -> bool {
+        let Some(editor) = self.editor(Some(key), window, cx) else {
+            return false;
+        };
+        if editor.value(cx).as_ref() != text {
+            editor.set_value(text, window, cx);
+        }
+        true
+    }
+
     /// Carries out `app:edit` from the mod `owner` on its field `edit.field`:
     /// replaces the spliced text as one undoable edit, selects what the
     /// edit leaves selected, and keeps the keyboard there. The field sends
@@ -711,6 +723,8 @@ impl MoonframeApp {
         let mut caret = None;
         let msg = match event {
             InputEvent::Change => {
+                #[cfg(all(feature = "replay", target_os = "macos"))]
+                crate::replay::field(key, &value);
                 caret = self
                     .inputs
                     .editor(Some(key), window, cx)

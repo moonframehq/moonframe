@@ -67,6 +67,9 @@ impl Workspace {
     }
 
     pub(super) fn settle(&mut self) {
+        if self.replayed.is_some() {
+            return self.replay_settle();
+        }
         let _span = crate::span!("settle").entered();
         // Each round can mount instances, which then hear their topics.
         for _ in 0..4 {
@@ -514,7 +517,7 @@ impl Workspace {
     }
 
     /// What every module sent from `init`, and as it left, not yet delivered.
-    fn take_pending(&mut self) -> Vec<(String, String, Data)> {
+    pub(super) fn take_pending(&mut self) -> Vec<(String, String, Data)> {
         let slots = std::iter::once((SHELL, &mut self.shell))
             .chain(
                 self.mods

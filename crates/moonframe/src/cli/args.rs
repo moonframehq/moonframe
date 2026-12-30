@@ -121,6 +121,9 @@ pub(super) enum Command {
     Packages(Vec<String>),
     /// `pane`, for the running window.
     Panes(Vec<String>),
+    /// `replay`, to draw a recorded window again.
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    Replay(Vec<String>),
     /// `variants`, to compare versions of the whole app.
     Variants(Vec<String>),
     // keep-sorted end
@@ -139,6 +142,8 @@ impl Command {
             | Self::Variants(_)
             | Self::Init(_) => true,
             Self::Bundle(_) | Self::Config(_) | Self::Panes(_) => false,
+            #[cfg(all(feature = "replay", target_os = "macos"))]
+            Self::Replay(_) => false,
         }
     }
 }
@@ -261,6 +266,20 @@ pub(super) fn parse_args(
                     return Err(format!("unexpected argument: {arg}"));
                 }
                 command = Some(Command::Variants(rest));
+            },
+            // Like `app`, a folder's name too: the command only before its words.
+            #[cfg(all(feature = "replay", target_os = "macos"))]
+            "replay" if builtin.is_none() => {
+                let rest: Vec<String> = args.by_ref().collect();
+                if rest
+                    .first()
+                    .is_some_and(|word| crate::replay::COMMANDS.contains(&word.as_str()))
+                {
+                    command = Some(Command::Replay(rest));
+                } else {
+                    builtin = Some(PathBuf::from(&arg));
+                    args = rest.into_iter();
+                }
             },
             "init" if builtin.is_none() => command = Some(Command::Init(args.by_ref().collect())),
             "bundle" if builtin.is_none() => {

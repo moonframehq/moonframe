@@ -85,6 +85,8 @@ mod problems;
 #[cfg(all(feature = "fs", target_os = "macos"))]
 mod promises;
 mod quick_inspect;
+#[cfg(all(feature = "replay", target_os = "macos"))]
+mod replaying;
 mod requests;
 mod scratch_windows;
 mod selecting;

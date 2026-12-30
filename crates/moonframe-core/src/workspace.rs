@@ -42,6 +42,7 @@ mod suggest;
 mod text;
 mod waiting;
 mod windows;
+mod witness;
 // keep-sorted end
 
 pub use {
@@ -60,6 +61,7 @@ pub use {
     incremental::{PreparedCatalogue, PreparedShell, ShellLoader, ShellReload},
     preview::InertView,
     waiting::{TabsJob, WaitingTabs},
+    witness::{Witness, Witnessed, WitnessedLook},
 };
 pub(crate) use {scope::read_style, sent_state::SentState};
 
@@ -192,6 +194,10 @@ pub struct Workspace {
     requests: Vec<(String, Request)>,
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
+    /// Who hears what the window is drawn from.
+    witness: Option<witness::Watching>,
+    /// It only shows what was recorded.
+    replayed: Option<witness::Replayed>,
     /// What instances start from next (`app:window-restore`), by key.
     returned: sent_state::Returned,
     /// The last value published on each topic (`to = "topic:<name>"`).
@@ -513,6 +519,8 @@ impl Workspace {
                 .map(|persist| crate::persist::saved_topics(&**persist))
                 .unwrap_or_default(),
             persist,
+            witness: None,
+            replayed: None,
             returned: sent_state::Returned::default(),
             app: Rc::new(AppData::new()),
             versions: Versions::default(),
@@ -542,9 +550,11 @@ impl Workspace {
 
     /// Saves every module's state that changed since it was last saved.
     fn save(&mut self) {
-        let Some(persist) = &self.persist else {
+        self.witness_look();
+        let (persist, watching) = (&self.persist, &self.witness);
+        if persist.is_none() && watching.is_none() {
             return;
-        };
+        }
         let slots = std::iter::once((SHELL, &mut self.shell))
             .chain(
                 self.mods
@@ -574,7 +584,12 @@ impl Workspace {
                 None => continue,
             };
             if slot.saved.as_ref() != Some(&state) {
-                persist.save_state(&state_key(name), &state);
+                if let Some(persist) = persist {
+                    persist.save_state(&state_key(name), &state);
+                }
+                if let Some(watching) = watching {
+                    watching.witness.state(name, &state);
+                }
                 slot.saved = Some(state);
             }
         }
@@ -703,6 +718,7 @@ impl Workspace {
     pub fn clear_host(&mut self, key: &str, problem: Option<Error>) {
         self.versions.sources.remove(key);
         self.host.remove(key);
+        self.witness_host(key);
         match problem {
             Some(problem) => self.host_problems.insert(key.to_owned(), problem),
             None => self.host_problems.remove(key),
@@ -717,6 +733,9 @@ impl Workspace {
     /// every provider's topic. A name ending in `*` stands for every
     /// provider it starts. A provider no one wants need not start.
     pub fn wanted_providers(&self) -> Option<BTreeSet<String>> {
+        if self.replayed.is_some() {
+            return Some(BTreeSet::new());
+        }
         let mut wanted = BTreeSet::new();
         let slots = std::iter::once(&self.shell)
             .chain(self.mods.values())

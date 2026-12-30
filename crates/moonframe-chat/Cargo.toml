@@ -13,6 +13,8 @@ workspace = true
 
 [features]
 chat-recording = []
+# Reads what was said for a replay of the window.
+replay = []
 
 [dependencies]
 base64.workspace                = true

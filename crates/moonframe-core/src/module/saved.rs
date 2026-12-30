@@ -23,6 +23,12 @@ impl Module {
         Some(state)
     }
 
+    /// Has `state` in place of its own, as a replay does.
+    pub(crate) fn put_state(&mut self, state: &Data) -> Result<(), Error> {
+        self.state = state.to_lua(&self.lua)?;
+        Ok(())
+    }
+
     pub(crate) fn is_saved(&self) -> bool {
         self.definition.saved
     }

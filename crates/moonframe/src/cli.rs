@@ -377,6 +377,10 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             .unwrap_or_default();
         return crate::variants::run(&roots, folders.own().as_deref(), release, &words);
     }
+    #[cfg(all(feature = "replay", target_os = "macos"))]
+    if let Some(Command::Replay(words)) = args.command {
+        return on_a_view_stack(move || crate::replay::run(&folders, &words));
+    }
     if args.check {
         let roots = launch.entries.apply(folders.roots());
         let own = folders.own();
@@ -560,6 +564,8 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
                         }
                         app
                     });
+                    #[cfg(all(feature = "replay", target_os = "macos"))]
+                    crate::replay::start(&view, folders.own(), window, cx);
                     let kept = placement.map(|(path, _)| path);
                     let view = cx.new(|cx| {
                         let mut main = crate::app::MainWindow::new(view, kept, window, cx);

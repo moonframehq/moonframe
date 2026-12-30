@@ -1,0 +1,125 @@
+use {
+    super::*,
+    crate::{Action, Node},
+    std::{cell::RefCell, fs},
+};
+
+const SHELL_SOURCE: &str = r#"
+    return mod {
+        init = function() return { n = 0 }, { { to = "provider:git", msg = "started" } } end,
+        update = function(state, msg)
+            if msg == "add" then
+                state.n += 1
+                return state, { { to = "provider:git", msg = "push" } }
+            end
+        end,
+        view = function(state, app)
+            return ui.column {
+                ui.text(tostring(state.n) .. " " .. (app.label or "none")),
+                ui.mount "part",
+            }
+        end,
+    }
+"#;
+
+const PART: &str = r#"
+    return mod {
+        init = function() return { word = "new" } end,
+        update = function(state, msg) state.word = msg end,
+        view = function(state) return ui.text(state.word) end,
+    }
+"#;
+
+#[derive(Clone, Default)]
+struct Kept(Rc<RefCell<BTreeMap<String, Data>>>);
+
+impl Witness for Kept {
+    fn host(&self, key: &str, value: Witnessed) {
+        self.0
+            .borrow_mut()
+            .insert(format!("host {key}"), (*value).clone());
+    }
+
+    fn host_gone(&self, key: &str) {
+        self.0.borrow_mut().remove(&format!("host {key}"));
+    }
+
+    fn state(&self, module: &str, state: &Data) {
+        self.0
+            .borrow_mut()
+            .insert(format!("state {module}"), state.clone());
+    }
+
+    fn look(&self, look: &WitnessedLook) {
+        self.0
+            .borrow_mut()
+            .insert("look".into(), Data::Bool(look.dark));
+    }
+}
+
+fn app() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("mods/part")).unwrap();
+    fs::write(dir.path().join("main.luau"), SHELL_SOURCE).unwrap();
+    fs::write(dir.path().join("mods/part/main.luau"), PART).unwrap();
+    let ws = Workspace::open(dir.path(), false);
+    (dir, ws)
+}
+
+fn drawn(ws: &Workspace) -> Vec<Option<Node>> {
+    ws.listeners()
+        .map(|(_, slot)| slot.view().cloned())
+        .collect()
+}
+
+#[test]
+fn a_replay_draws_what_was_witnessed() {
+    let (dir, mut live) = app();
+    let kept = Kept::default();
+    live.witness(Box::new(kept.clone()));
+    live.set_host("label", "seen".into());
+    live.set_host("gone", "x".into());
+    live.clear_host("gone", None);
+    live.send("test", SHELL, "add".into());
+    let part = live.instances.keys().next().cloned();
+    let part = part.unwrap_or_else(|| "part".to_owned());
+    live.send("test", &part, "changed".into());
+    assert!(!kept.0.borrow().contains_key("host gone"));
+
+    let mut shown = Workspace::open(dir.path(), false);
+    shown.start_replay();
+    for (key, value) in kept.0.borrow().iter() {
+        if let Some(key) = key.strip_prefix("host ") {
+            shown.replay_host(key, Some(value.clone()));
+        } else if let Some(module) = key.strip_prefix("state ") {
+            shown.replay_state(module, value.clone());
+        }
+    }
+    shown.replay_settle();
+    assert_eq!(drawn(&shown), drawn(&live));
+}
+
+#[test]
+fn nothing_in_a_replay_acts() {
+    let (_dir, mut ws) = app();
+    ws.start_replay();
+    ws.replay_settle();
+    let before = drawn(&ws);
+    ws.send("test", SHELL, "add".into());
+    let press = Action::Send {
+        to: None,
+        msg: "add".into(),
+    };
+    assert_eq!(ws.dispatch(SHELL, &press), None);
+    let quit = Action::Command(crate::Command::Quit);
+    assert_eq!(ws.dispatch(SHELL, &quit), None);
+    ws.set_host("label", "new".into());
+    assert!(!ws.has_outgoing());
+    assert_eq!(ws.wanted_providers(), Some(BTreeSet::new()));
+    // Only the host's value changed what it draws.
+    assert_ne!(drawn(&ws), before);
+    assert_eq!(
+        ws.shell.module.as_ref().unwrap().state().unwrap().get("n"),
+        Some(&Data::Integer(0))
+    );
+}

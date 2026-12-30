@@ -122,7 +122,8 @@ pub use {
         EditUndo, FEEDBACK, FEEDBACK_WINDOW, InertView, PROVIDER, PageAccess, PreparedCatalogue,
         PreparedShell, ReadAhead, ReplayJob, ReplayResult, ReplayedEdit, SHELL, ShellLoader,
         ShellReload, Slot, TOPIC, TabsJob, ViewCause, ViewContext, ViewDiagnostics, ViewSample,
-        ViewWork, WaitingTabs, Workspace, agent_mod, causal, personal,
+        ViewWork, WaitingTabs, Witness, Witnessed, WitnessedLook, Workspace, agent_mod, causal,
+        personal,
     },
 };
 

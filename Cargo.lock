@@ -9331,6 +9331,7 @@ dependencies = [
  "moonframe-procs",
  "moonframe-projects",
  "moonframe-providers",
+ "moonframe-replay",
  "moonframe-runs",
  "moonframe-scheduler",
  "moonframe-shared-page",
@@ -10134,6 +10135,16 @@ dependencies = [
  "sheprd-client",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "moonframe-replay"
+version = "1.11.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zstd 0.14.3",
 ]
 
 [[package]]
