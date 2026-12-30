@@ -412,9 +412,6 @@ impl Telegram {
         self.hub.ask(&self.channel(), Ask::Leave);
         self.hearing = None;
         self.paired = self.hub.fresh();
-        if let Some(voice) = self.voice.take() {
-            voice.cut();
-        }
         self.voice = Voice::start(self.call.clone());
     }
 

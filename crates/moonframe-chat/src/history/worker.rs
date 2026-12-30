@@ -582,7 +582,7 @@ impl Worker {
 
     /// Loads the chat `id` for a window that shows it. False where there is
     /// none.
-    fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
+    pub(super) fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
         self.load(id, |state| {
             state.show(id);
             if wake {

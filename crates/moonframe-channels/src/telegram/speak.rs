@@ -30,13 +30,20 @@ enum Say {
     Typing(SecretString, i64, bool),
 }
 
+/// Dropped, it ends: what is still to be said is not. Also one of a provider
+/// that starts again, as nothing could stop it any more.
 pub(super) struct Voice {
     says: Sender<Say>,
     cut: Arc<AtomicBool>,
 }
 
+impl Drop for Voice {
+    fn drop(&mut self) {
+        self.cut.store(true, Ordering::Release);
+    }
+}
+
 impl Voice {
-    /// It ends once dropped and all is said.
     pub(super) fn start(call: Call) -> Option<Self> {
         let (says, said) = channel();
         let cut = Arc::new(AtomicBool::new(false));
@@ -57,11 +64,6 @@ impl Voice {
 
     pub(super) fn typing(&self, token: &SecretString, to: i64, on: bool) {
         let _ = self.says.send(Say::Typing(token.clone(), to, on));
-    }
-
-    /// Ends it now: what is still to be said is not.
-    pub(super) fn cut(self) {
-        self.cut.store(true, Ordering::Release);
     }
 }
 
@@ -207,6 +209,28 @@ mod tests {
         assert_eq!(sent_once_cut(Ok(Value::Null)), 1);
         // Nor is what was refused tried again as plain text.
         assert_eq!(sent_once_cut(Err(Fault::Bad(String::new()))), 1);
+    }
+
+    #[test]
+    fn a_voice_that_is_dropped_says_no_more() {
+        let (began, begins) = channel();
+        let (goes, go) = channel::<()>();
+        let go = Mutex::new(go);
+        let call: Call = Arc::new(move |_, _, _| {
+            began.send(()).unwrap();
+            // Until the voice is gone, or for good if it says more.
+            let _ = go.lock().unwrap().recv();
+            Ok(Value::Null)
+        });
+        let voice = Voice::start(call).unwrap();
+        let token = SecretString::from("1:a".to_owned());
+        voice.say(&token, 1, &"A long line.\n".repeat(2000));
+        voice.say(&token, 1, "Another.");
+        begins.recv().unwrap();
+        drop(voice);
+        drop(goes);
+        // The thread ends, and with it the call that tells of each request.
+        assert!(begins.recv().is_err());
     }
 
     #[test]
