@@ -205,6 +205,8 @@ struct Dialog {
     question: Arc<Question>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    /// The same for the fields of a question about a key.
+    fields: ScrollHandle,
     more: bool,
     armed: bool,
     _arms: Task<()>,
@@ -225,6 +227,7 @@ impl Dialog {
             question,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
+            fields: ScrollHandle::new(),
             more: false,
             armed: false,
             _arms: cx.spawn(async move |this, cx| {
@@ -244,10 +247,16 @@ impl Dialog {
         if !self.armed {
             return;
         }
-        if !self.question.rows.is_empty()
-            && (self.scroll.0.borrow().base_handle.bounds().size.height < px(20.)
-                || self.scroll.is_scrolled_to_end() == Some(false))
-        {
+        // Nothing is approved before all of it could be seen.
+        let (shown, unread) = if self.question.rows.is_empty() {
+            let end = self.fields.max_offset().y;
+            (&self.fields, self.fields.offset().y > px(1.) - end)
+        } else {
+            let list = self.scroll.0.borrow().base_handle.clone();
+            let unread = self.scroll.is_scrolled_to_end() == Some(false);
+            (&list.clone(), unread)
+        };
+        if shown.bounds().size.height < px(20.) || unread {
             self.more = true;
             cx.notify();
             return;
@@ -283,10 +292,11 @@ impl Render for Dialog {
         .pb(px(16.))
         .size_full();
         let review = !self.question.rows.is_empty();
-        let fields = div()
+        let rows = div()
             .id("signing-fields")
-            .min_h_0()
+            .max_h_full()
             .overflow_y_scroll()
+            .track_scroll(&self.fields)
             .border_1()
             .border_color(theme.border)
             .rounded_lg()
@@ -309,6 +319,13 @@ impl Render for Dialog {
                             .child(div().text_sm().child(value.clone()))
                     }),
             );
+        let fields = div()
+            .relative()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(rows)
+            .child(Scrollbar::vertical(&self.fields));
         let body = div()
             .relative()
             .flex_1()
@@ -431,6 +448,44 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full()
         }
+    }
+
+    #[gpui_kit::test]
+    fn fields_out_of_sight_must_be_scrolled_to_before_they_are_approved(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(|_, _| Page);
+        cx.simulate_resize(size(px(820.), px(500.)));
+        let question = Arc::new(Question {
+            title: "Agent signing key",
+            note: "Check who gets it.",
+            action: "Save permissions",
+            rows: Vec::new(),
+            fields: vec![("Agents", "codex, ".repeat(600))],
+            commit: None,
+        });
+        let mut answer = cx
+            .update(|window, cx| {
+                let deadline = Instant::now() + Duration::from_secs(180);
+                put(question, deadline, window, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(super::ARMS);
+        cx.run_until_parked();
+        let at = cx.debug_bounds("confirm-signing").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        assert!(answer.try_recv().unwrap().is_none());
+        cx.simulate_event(ScrollEvent {
+            position: point(px(410.), px(250.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-30000.))),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        let at = cx.debug_bounds("confirm-signing").unwrap().center();
+        cx.simulate_click(at, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(answer.try_recv().unwrap(), Some(1));
     }
 
     #[gpui_kit::test]
