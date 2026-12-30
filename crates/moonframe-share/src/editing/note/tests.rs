@@ -20,6 +20,8 @@ use {
     tokio::{sync::mpsc, time::timeout},
 };
 
+const PROMPT: Duration = Duration::from_secs(4);
+
 fn edit(base: &str, text: &str) -> Input {
     Input::Edit {
         base: base.into(),
@@ -254,11 +256,15 @@ async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
         let unused = host.offer(&relay.config).await;
         let keys = [cam_key, dan_key, client::public(&unused.dial)];
         assert!(keys.iter().all(|key| relay.hub.names_dial_key(route, key)));
-        drop(host.commands);
-        assert!(matches!(host.task.await.unwrap(), Err(Error::Closed)));
-        assert!(keys.iter().all(|key| !relay.hub.names_dial_key(route, key)));
-        assert!(cam.task.await.unwrap().is_err());
-        assert!(dan.task.await.unwrap().is_err());
+        timeout(PROMPT, async {
+            drop(host.commands);
+            assert!(matches!(host.task.await.unwrap(), Err(Error::Closed)));
+            assert!(keys.iter().all(|key| !relay.hub.names_dial_key(route, key)));
+            assert!(cam.task.await.unwrap().is_err());
+            assert!(dan.task.await.unwrap().is_err());
+        })
+        .await
+        .expect("host shutdown must revoke every invitation and disconnect both guests promptly");
     })
     .await
     .expect("relay session stalled");
@@ -322,7 +328,6 @@ fn departures(
 ) {
     use std::{sync::mpsc, time::Instant};
     let wait = Duration::from_secs(15);
-    let prompt = Duration::from_secs(4);
     let (events, host) = mpsc::channel();
     let owner = start("Anna", None, events);
     assert!(matches!(host.recv_timeout(wait), Ok(Event::Frame(_))));
@@ -349,7 +354,7 @@ fn departures(
     assert_eq!(updated.people[1].caret, Some(6));
     let start = Instant::now();
     drop(ben);
-    let Event::Frame(left) = host.recv_timeout(prompt).unwrap() else {
+    let Event::Frame(left) = host.recv_timeout(PROMPT).unwrap() else {
         panic!("departure")
     };
     assert_eq!(left.people.len(), 1);
@@ -360,7 +365,7 @@ fn departures(
     assert_eq!(joined.text.as_deref(), Some("Friday"));
     let start = Instant::now();
     drop(owner);
-    assert!(matches!(guest.recv_timeout(prompt), Ok(Event::Ended)));
+    assert!(matches!(guest.recv_timeout(PROMPT), Ok(Event::Ended)));
     eprintln!("Host ended the note in {:?}", start.elapsed());
 }
 
@@ -496,4 +501,54 @@ async fn lost_relay_and_stalled_shutdown_do_not_report_confirmation() {
     let result = timeout(DEADLINE * 2, server.finish()).await.unwrap();
     assert_eq!(result, Err(RevocationError::TimedOut));
     assert!(start.elapsed() >= DEADLINE);
+}
+
+// The relay runs on this test's current thread. Once the invite is live,
+// park it so the host cannot receive an acknowledgement for the empty list.
+#[tokio::test]
+async fn unanswered_revocation_reports_timeout_before_session_ends() {
+    let relay = LocalRelay::new();
+    let addr = relay.addr;
+    let pin = relay.config.pin;
+    let endpoint = relay.config.endpoint.clone();
+    let (invited, mut invitations) = mpsc::channel(1);
+    let (send, events) = std::sync::mpsc::channel();
+    let session = Session::spawn(
+        "Anna".into(),
+        move |event| match event {
+            Event::Frame(_) => {},
+            Event::Invitation(link) => invited
+                .try_send((link, tokio::runtime::Handle::current()))
+                .unwrap(),
+            other => send.send(other).unwrap(),
+        },
+        async move {
+            let conn = client::connect(addr, pin).await?;
+            Server::start(endpoint, conn).await.map(Connection::Host)
+        },
+    )
+    .unwrap();
+    session.send(Command::Invite).unwrap();
+    let (link, host) = timeout(DEADLINE, invitations.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let trusted = std::slice::from_ref(&relay.config);
+    let (offer, _) = Offer::decode_for(link.expose_secret(), trusted, PREFIX).unwrap();
+    let key = client::public(&offer.dial);
+    assert!(relay.hub.names_dial_key(offer.route, &key));
+
+    // Advance only the panel's private runtime. A synchronous receive keeps
+    // the relay parked and bounds the test even if shutdown hangs.
+    host.spawn(async move {
+        tokio::time::pause();
+        drop(session);
+    });
+    let wait = Duration::from_secs(3);
+    assert!(matches!(
+        events.recv_timeout(wait),
+        Ok(Event::RevocationFailed(RevocationError::TimedOut))
+    ));
+    assert!(matches!(events.recv_timeout(wait), Ok(Event::Ended)));
+    assert!(relay.hub.names_dial_key(offer.route, &key));
 }
