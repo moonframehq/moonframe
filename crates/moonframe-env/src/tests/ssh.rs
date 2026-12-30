@@ -779,6 +779,8 @@ fn a_variable_keeps_its_id_as_another_profiles_changes_come_in() {
     assert_eq!(names, ["THEIRS"]);
 }
 
+// Elsewhere the provider refuses, and the page shows no such button.
+#[cfg(unix)]
 #[test]
 fn the_user_makes_the_ssh_key_before_any_agent_asks_and_only_one() {
     let mut own = Fixture::new("by-hand");
