@@ -1,0 +1,4 @@
+[plugin]
+description = "Buttons at the top left that take you back and forward through chats, apps and their screens"
+miniature   = '{"mark":[{"icon":{"name":"chevron-left","ink":"accent"}},{"icon":{"name":"chevron-right","ink":"muted-foreground"}}]}'
+title       = "Back and Forward"

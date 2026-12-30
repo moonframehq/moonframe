@@ -85,6 +85,7 @@ impl Workspace {
             catch_up.extend(self.rehomed());
             catch_up.extend(self.told_broken());
             catch_up.extend(self.take_pending());
+            catch_up.extend(self.take_returning());
             if catch_up.is_empty() {
                 break;
             }

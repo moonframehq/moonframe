@@ -40,6 +40,7 @@ mod show;
 mod slot;
 mod suggest;
 mod text;
+mod trail;
 mod waiting;
 mod windows;
 // keep-sorted end
@@ -190,6 +191,8 @@ pub struct Workspace {
     /// What modules asked of the app itself (`to = "app:<what>"`), with
     /// who asked, for the app to carry out.
     requests: Vec<(String, Request)>,
+    /// What a mod said of the screen the user goes back to, told once drawn.
+    returning: Option<(String, Option<Data>)>,
     /// Where state outlives the app; nothing is saved without it.
     persist: Option<Box<dyn Persist>>,
     /// What instances start from next (`app:window-restore`), by key.
@@ -507,6 +510,7 @@ impl Workspace {
             outbox: Vec::new(),
             left: Vec::new(),
             requests: Vec::new(),
+            returning: None,
             appearance: (Appearance::System, BTreeMap::new()),
             topics: persist
                 .as_ref()

@@ -153,7 +153,7 @@ fn on_its_own(node: &Node) -> Option<&'static str> {
                 ),
                 (
                     pointer.is_some_and(|p| !p.gestures.is_empty()),
-                    "rotate, smart_zoom, swipe or force",
+                    "rotate, smart_zoom, swipe, force or hold",
                 ),
             ]
             .into_iter()

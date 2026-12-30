@@ -59,7 +59,17 @@ local function paged(place: any): boolean
 	return place ~= "examples" and place ~= "received" and place ~= "saved"
 end
 
-local all = { place_of = place_of, paged = paged, MARK = MARK, pack = pack, unpack_row = unpack_row, id_of = id_of }
+-- `sends`, and which place shows for the shell, when that is another now.
+local function told(state: any, props: any, sends: { any }): { any }
+	local place, ideas = place_of(state, props), state.recipes == true
+	if state.told_place ~= place or state.told_ideas ~= ideas then
+		state.told_place, state.told_ideas = place, ideas
+		table.insert(sends, { to = "parent", msg = { listed = place, ideas = ideas } })
+	end
+	return sends
+end
+
+local all = { told = told, place_of = place_of, paged = paged, MARK = MARK, pack = pack, unpack_row = unpack_row, id_of = id_of }
 
 return component {
 	title = "History Lines",

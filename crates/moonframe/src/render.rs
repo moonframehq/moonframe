@@ -24,6 +24,7 @@ mod floating;
 mod fly;
 mod focus_keys;
 mod gallery;
+pub(crate) mod hold;
 pub(crate) mod images;
 mod input;
 mod input_drop;

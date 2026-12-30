@@ -274,6 +274,19 @@ impl Workspace {
                     }
                     continue;
                 }
+                if let Ok(Request::Trail(ask)) = request {
+                    let acted = actor.is_some_and(|actor| agent_mod(actor) == agent_mod(&from));
+                    match self.trail(&from, ask, acted) {
+                        Ok(sends) => {
+                            if let Some(c) = &mut causes {
+                                c.forward(queue.len(), sends.len());
+                            }
+                            queue.extend(sends);
+                        },
+                        Err(error) => self.refuse(&from, error),
+                    }
+                    continue;
+                }
                 match request {
                     Ok(mut request) => {
                         if let Request::Desktop(desktop) = &mut request {
