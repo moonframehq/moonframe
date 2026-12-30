@@ -143,10 +143,12 @@ local function called(text: any): (string?, string?)
 	if name == "" then
 		return nil, nil
 	end
-	local lower = string.lower(name)
-	if not within(name, LONGEST_NAME) or string.find(name, "[^%w%s%-_'.\128-\255]") then
-		return nil, `\`name\` is up to {LONGEST_NAME} letters and digits, such as Ada`
-	elseif lower == "you" or string.find(lower, "user", 1, true) then
+	-- Plain letters: other alphabets have some that look like those of "you".
+	if not within(name, LONGEST_NAME) or string.find(name, "[^%w%s%-_'.]") then
+		return nil, `\`name\` is up to {LONGEST_NAME} plain letters and digits, without accents, such as Ada`
+	end
+	local letters = string.gsub(string.gsub(string.lower(name), "0", "o"), "%A", "")
+	if letters == "you" or string.find(letters, "user", 1, true) then
 		return nil, "`name` is yours, not the user's"
 	end
 	return name, nil

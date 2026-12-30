@@ -542,7 +542,7 @@ return {
 		test.equal(#app.state("forum").posts, 6)
 		test.has(called(app, "read", { name = "Bo" }, "window-1"), "Ada of Cart totals (claude), found in T1: Agreed.")
 		-- None passes for the user.
-		for _, name in { "You", "the user", "A (user)", string.rep("a", 25) } do
+		for _, name in { "You", "the user", "A (user)", "y0u", "You.", "u s e r", "y\u{43E}u", string.rep("a", 25) } do
 			test.has(called(app, "post", { kind = "found", text = "Mine.", name = name }, "window-1"), "`name` is")
 		end
 		test.equal(#app.state("forum").posts, 6)
