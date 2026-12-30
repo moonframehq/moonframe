@@ -217,6 +217,15 @@ fn the_apps_own_components_are_read_without_asking() {
         let places: Vec<_> = paths.iter().map(|path| format!("{root}/{path}")).collect();
         rig.answers(read(&places))
     };
+    for layer in ["app", "toolbox", "user"] {
+        let folder = rig.dir.path().join(layer).join("templates");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("timer.luau"), "").unwrap();
+        assert_eq!(
+            reads(&[&format!("{layer}/templates/timer.luau")]),
+            layer == "app"
+        );
+    }
     assert!(reads(&["app/components/card.luau"]));
     assert!(reads(&["toolbox/components/card.luau:20"]));
     assert!(reads(&[
@@ -256,7 +265,9 @@ fn links_out_of_the_components_ask() {
     std::os::unix::fs::symlink(root.join("app/main.luau"), &link).unwrap();
     let away = root.join("app/components/away");
     std::os::unix::fs::symlink(root.join("user/components"), &away).unwrap();
-    for path in [link, away.join("card.luau")] {
+    let templates = root.join("app/templates");
+    std::os::unix::fs::symlink(root.join("user/components"), &templates).unwrap();
+    for path in [link, away.join("card.luau"), templates.join("card.luau")] {
         assert!(!rig.answers(read(&[path.display().to_string()])));
     }
 }

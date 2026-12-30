@@ -33,10 +33,8 @@ impl MoonframeApp {
     ) -> Result<(), String> {
         crate::presence::still_may_act(who)?;
         let mut msg = self.workspace.agent_call((name, tool), args, id, asked)?;
-        // The app's own shell shows whose words these are; a plugin is not
-        // told which chat calls it.
         if let Data::Map(fields) = &mut msg
-            && name == SHELL
+            && self.workspace.hears_who_calls(name)
         {
             fields.insert("by".to_owned(), who.into());
         }

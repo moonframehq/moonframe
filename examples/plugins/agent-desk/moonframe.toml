@@ -1,0 +1,5 @@
+[plugin]
+description = "Find Simple sessions by project or status, inspect running tools and continue a chat"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"folder","ink":"muted-foreground"}},{"bar":{"width":0.33,"ink":"foreground"}}],[{"icon":{"name":"circle-dot","ink":"warning"}},{"bar":{"width":0.55,"ink":"muted-foreground"}}],[{"icon":{"name":"circle-help","ink":"danger"}},{"bar":{"width":0.4,"ink":"muted-foreground"}}]]}]}'
+permissions = ["chats.read"]
+title       = "Agent Desk"
