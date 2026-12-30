@@ -258,11 +258,13 @@ whose agent is signed out offers the same sign-in over its message box.
   own when that is missing too), and nothing runs until you press Return. A
   checkout builds the player with the first video; a bundle has to carry it,
   see [docs/media.md](../../docs/media.md).
-- Say "open my downloads" and the window is that folder (`folder-window`), in
-  columns as in the Finder: walk through it with a click or the arrows, see the
-  file you pick, open it in its own app. It is live, and changes no file. What is
-  in your folders is for you alone: the agent and the windows it writes can't
-  see it (`providers/folders`), unless you let the agent look for itself.
+- Say "open my downloads" to browse that folder in columns, a list or a grid.
+  Open tabs, filter the listing, preview a file or open it in its own app.
+  On Linux and macOS you can create a folder, rename an item or undo the last
+  rename within the folder you opened. Review and confirm each change in the
+  browser. Other platforms are read-only. The browser keeps listings and
+  previews private from the chat and its window. The agent needs separate
+  access to read a file itself.
 - Ask "what's taking the most space on this computer?" and the window is a map
   of your disk (`disk-window`): a box for each folder and file, as large as the
   room it takes, in the color of the folder it is in, under a bar of the whole
@@ -402,6 +404,112 @@ whose agent is signed out offers the same sign-in over its message box.
   plugins are added from elsewhere or removed; an agent can turn one on or off and
   [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.
+
+## Build an app
+
+Try “Make a sales pipeline with a board and an editable table, plus an expenses
+tab.” Or open **Earlier Chats → Examples → App ideas** and search for a task
+or an app name. Pick a suggestion to put it in a new chat, edit it and send
+when ready. **Track sales and expenses** in Examples is a working version
+with sample records that you can try without starting an agent.
+
+On the first message of a new local chat, Simple looks up at most two related
+layouts in the built-in catalogue. The agent gets names of relevant
+components and [starter windows](templates) to read and adapt. These
+examples can share a layout and use sample data. A match neither opens a
+window nor gives it access to your files. Worktree
+chats, remote agents and edits to saved UIs keep their own instructions.
+A layout can describe an app whose service you don’t have. A bundled plugin
+can be turned on with your approval. You still sign in and approve access.
+
+- `app-workspace` arranges views in rows, columns and tabs. A window keeps
+  its own divider sizes and tab selections. Its theme applies to that
+  workspace. Use functions for tab contents to build only the visible tab.
+- `record-views` keeps a small collection in the window’s saved state. Edit
+  the same records as a table, list or board. A field with choices supplies
+  the board columns. Keep component ids and field keys stable across edits.
+  Initial rows are used once. Separate collections are independent, with
+  no shared database or sync. A copy of the window can include its records.
+
+The [sales tracker](examples/leads/window/main.luau) uses both components.
+In Examples, open **See where your time goes** to try a [timesheet](examples/hours/window/main.luau).
+Edit the hours on a job and save. The report uses its project to find
+the client and updates their total. Try these prompts in your own chat.
+
+| Ask Simple | What it can use |
+|---|---|
+| “Track clients and projects. Show how many jobs each client has.” | `record-database` links up to eight tables and computes totals in the window (500 rows overall). See the [database guide](database.md). |
+| “Chart sales by region and let me filter the orders underneath.” | `data-dashboard` filters charts and a detail table together from rows supplied to the window. |
+| “Put two terminal tabs next to my editor and show the changes.” | `project-workspace` combines the project editor and `terminal-workspace`. It can show `git-workspace` alongside. Choose a Git repository directly under ~/code, ~/dev, ~/src, ~/Projects or ~/work. |
+| “Browse my Downloads folder and preview a file.” | `folder-window` keeps the file listing private. |
+| “Give me two inboxes with a reading pane and drafts.” | [`mail-workspace`](mail.md) accepts supplied accounts and threads. Drafts stay local. For a connected Fastmail inbox, `account-mail` requests access separately. |
+| “Make a field journal that shows which notes link here.” | [`knowledge-base`](knowledge.md) saves notes, links, searches and tasks in the window. For a folder of Markdown files, open Commonplace. |
+| “Build a team chat with channels and threaded replies.” | [`messaging-workspace`](messaging.md) supports channels and direct messages. Conversations stay local unless you supply a connected service. |
+| “Plan a walking tour of Paris with two lists of places.” | [`map-explorer`](maps.md) searches supplied places, saves guides and organizes stops. You choose when to request online maps and directions. |
+| “Let me browse albums and queue songs.” | [`media-library`](media.md) browses tracks, films and episodes. Sample entries contain only metadata. Playback needs local files and the macOS media player with FFmpeg. |
+| “Compare exposure and clipping on two scans.” | `live-instruments` displays a preview and scopes. The starter computes them from two sample color strips. |
+| “Tile my cover proof, recordings and notes. Let me send a take to the cover.” | [`desktop-workspace`](desktop.md) keeps independent views in one window. The window decides which objects each view can use. |
+| “Drop notes on a shelf and send one to a reading list.” | [`desktop-shelf`](shelf.md) checks compatible actions and destinations. The starter sends items to local views. A file name alone grants no access to its contents. |
+| “Show me why the venue disappears on small screens.” | [`ui-inspector`](inspector.md) shows the layout tree, visibility rules and editable properties. Undo a change without resetting the booking form. |
+| “Build a keyboard launcher for my own shortcuts.” | The [local starter](templates/launcher.luau) ranks commands, remembers recent choices and calculates simple expressions. Use Launcher for applications installed on this computer. |
+| “Let me try different transfer speeds.” | The [transfer simulator](templates/torrents.luau) advances only when you click. Use Downloads for a connected qBittorrent client. |
+
+Ask for an optional tool in chat or turn it on yourself in **Plugins**.
+These tools start disabled. **Data Sources** browses a CSV or
+SQLite file you choose. **Planner** keeps a local agenda, tasks, notes and
+habits. **Documents** saves Markdown drafts in your local library. **Agent
+Desk** finds Simple chats by project and status and lets you resume one.
+Turning on a tool doesn't copy its private data into a generated window.
+For a sealed build, enable the plugins you need before packaging Simple.
+The build includes only the plugins selected at that point.
+
+- [Video Studio](../../examples/plugins/video-studio/README.md) arranges clips,
+  audio, titles and captions on a multitrack timeline. Save a project as JSON.
+  For preview and export, use `clip-editor` in a separate window with the
+  [macOS media player](../../docs/media.md).
+- [Audio Studio](../../examples/plugins/audio-studio/README.md) opens WAV files
+  and starts microphone capture only when you press Record.
+- [Live Instruments](../../examples/plugins/live-instruments/README.md) uses
+  a local Python 3.8+ process to generate a test signal when you press Start.
+  It doesn't access a camera or scanner.
+- [Window Manager](../../examples/plugins/window-manager/README.md) finds and
+  groups existing Simple apps, saved windows and related chats. Window
+  controls apply to Simple.
+- [Launcher](../../examples/plugins/launcher/README.md) searches installed
+  applications. Choose a result yourself to open it.
+- [Downloads](../../examples/plugins/downloads/README.md) connects to your
+  configured qBittorrent Web UI on request. Keep credentials out of prompts
+  and generated windows. For files already on disk, ask for a folder browser.
+
+The inspector starter edits the model you give it. To identify an element
+in the running app itself, use **Developer → Inspect Element** in builds
+with Developer Mode.
+
+The [catalogue](../../app/components/app-recipes.luau) connects prompts to
+layouts. Include components used by generated windows in `[bundle.dynamic]`
+so sealed builds can load them too.
+
+### Automatic window checks
+
+After the first turn of a new local window chat, Simple checks the saved
+window in a temporary profile without connected accounts, user state or
+running providers. It checks the initial view. A successful check does
+not verify interactions, later screens or live data.
+
+On a load or rendering error, the same agent can receive up to two
+**Automatic window repair** messages. These turns use agent tokens and
+the chat's existing permissions. A repeated diagnostic stops the loop.
+Sending a follow-up or cancelling takes precedence. Simple skips repairs
+while you have a draft, Auto is enabled, or approval is pending. It also
+skips remote chats, restored chats, saved UI copies and replies without a
+window. To disable these extra turns, set `repair_windows = false` in the
+chat provider settings.
+
+Run `python3 scripts/bench-prompt-to-app.py --live --jobs 3` to try each
+catalogue prompt in a fresh chat with signed-in Codex. This spends tokens.
+Use `--replay DIR` instead of `--live` to score saved windows offline.
+The report separates the first validation error, repair count, interaction
+and persistence. A restored filter or selection counts as persistence.
 
 ## Accounts
 

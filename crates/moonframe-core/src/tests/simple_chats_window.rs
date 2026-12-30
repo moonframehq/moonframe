@@ -691,3 +691,17 @@ return mod { tab = { title = "Chats" }, view = function() return chats_window { 
     assert!(title.contains("Orders"), "{title}");
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
+
+#[test]
+fn a_project_selected_while_history_loads_filters_the_first_results() {
+    let (_user, mut ws) = open(", days = 0");
+    let initial = shown(&ws);
+    assert!(
+        initial.contains("Search what was said") && initial.contains("Any project"),
+        "{initial}"
+    );
+    told(&mut ws, json!({"field":"project","value":"shop"}));
+    assert!(shown(&ws).contains("shop"));
+    answer(&mut ws, true);
+    assert_eq!(listed(&ws), ["The login redirect"]);
+}

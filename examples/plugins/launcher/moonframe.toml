@@ -1,0 +1,5 @@
+[plugin]
+access      = "Lists installed apps and opens the one you choose. Optional global shortcut while Launcher is open."
+description = "Find and open desktop apps by name or initials, pin shortcuts and calculate as you type"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"search","ink":"accent"}},{"bar":{"width":0.55,"ink":"foreground"}}]]},{"ink":"accent/12","lines":[[{"icon":{"name":"app-window","ink":"accent"}},{"bar":{"width":0.4,"ink":"foreground"}}]]},{"lines":[[{"icon":{"name":"calculator","ink":"muted-foreground"}},{"bar":{"width":0.53,"ink":"muted-foreground"}}]]}]}'
+title       = "Launcher"

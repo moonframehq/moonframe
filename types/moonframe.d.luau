@@ -6201,6 +6201,7 @@ type UseAgentChatProps = {
 	read cwd: string?,
 	read context: string?,
 	read brief: string?,
+	read recipes: boolean?,
 	read modes: { [string]: string }?,
 	read compact: boolean?,
 	read machines: boolean?,
@@ -6756,6 +6757,7 @@ type UseChatQuestionProps = {
 	read permission: any,
 }
 type UseChatQuestionState = any
+type UseChatRecipesProps = { read brief: string?, read prompt: string, read shows: boolean? }
 type UseChatShellProps = {
 	read key: string?,
 	read row: any,
@@ -10034,6 +10036,7 @@ type UseProps = {
 	["chat-prompt"]: UseChatPromptProps,
 	["chat-pulls"]: UseChatPullsProps,
 	["chat-question"]: UseChatQuestionProps,
+	["chat-recipes"]: UseChatRecipesProps,
 	["chat-shell"]: UseChatShellProps,
 	["chat-status"]: UseChatStatusProps,
 	["chat-suggested"]: UseChatSuggestedProps,

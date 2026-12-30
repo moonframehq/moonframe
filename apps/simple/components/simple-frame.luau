@@ -82,6 +82,26 @@ local function drawn(props: any): any
 	}
 end
 
+-- The manager lists destinations the shell can open. Keep saved state,
+-- chat records and bar preferences out of the activity's props.
+local function directory(props: Props): any
+	if not props.open or props.open.id ~= "window-manager" then return nil end
+	local apps, saved = {}, {}
+	for _, list in { props.apps.kept, props.apps.recent } do
+		for _, entry in list do
+			table.insert(apps, { id = entry.id, title = entry.title })
+		end
+	end
+	local loaded: { [string]: boolean } = {}
+	for _, id in props.mods or {} do loaded[id] = true end
+	for _, entry in props.saved or {} do
+		if loaded[entry.id] and string.match(entry.id, "^saved%-%d+$") then
+			table.insert(saved, { id = entry.id, name = entry.name })
+		end
+	end
+	return { apps = apps, saved_uis = saved }
+end
+
 return component {
 	title = "Simple Frame",
 	category = "Simple",
@@ -129,7 +149,7 @@ return component {
 						id = "activity",
 						ui.pane { class = "activity-pane", visible = open == nil, gap = "none", props.chats },
 						-- Not lazy: the shell rekeys app-chat as each app shows, before it draws one.
-						ui.pane { class = "activity-pane", visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open } },
+						ui.pane { class = "activity-pane", visible = open ~= nil, gap = "none", app_chat { id = "app-chat", open = open, directory = directory(props) } },
 					},
 				},
 			},

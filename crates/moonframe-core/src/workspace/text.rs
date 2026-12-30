@@ -7,7 +7,7 @@
 
 use {
     super::*,
-    crate::{Direction, TextOf},
+    crate::{Direction, TextOf, module::guard::Guard},
 };
 
 /// How deep mounts nest before the rest is left out.
@@ -21,20 +21,19 @@ const MOST: usize = 4 * 1024 * 1024;
 impl Workspace {
     /// The text `of` draws, line by line; `None` when there is no such mod.
     pub fn drawn_text(&self, of: &TextOf) -> Option<String> {
-        self.read_text(of, false)
+        self.read_text(of, None)
     }
 
-    /// The same for the module `asker`. One that may not read the user's
-    /// chats reads only what others that may not draw, as the rest may show
-    /// a chat.
+    /// Check each mount separately. Even a public view can contain a
+    /// guarded activity displaying private replies from its provider.
     pub fn drawn_text_for(&self, asker: &str, of: &TextOf) -> Option<String> {
-        self.read_text(of, self.list_only(asker))
+        self.read_text(of, Some(asker))
     }
 
-    fn read_text(&self, of: &TextOf, list_only: bool) -> Option<String> {
+    fn read_text(&self, of: &TextOf, asker: Option<&str>) -> Option<String> {
         let mut reader = Reader {
             workspace: self,
-            list_only,
+            asker,
             lines: Lines::default(),
             reading: Vec::new(),
             visits: 0,
@@ -52,15 +51,38 @@ impl Workspace {
     /// Whether the module `asker` may have text the user selected or picked
     /// in what `owner` draws, as [`Self::drawn_text_for`] decides.
     pub fn may_read_text(&self, asker: &str, owner: &str) -> bool {
-        !self.list_only(asker) || self.list_only(owner)
+        if self.list_only(asker) && !self.list_only(owner) {
+            return false;
+        }
+        let Some(package) = self.guarded_package(owner) else {
+            return true;
+        };
+        let Some(source) = self
+            .slot(asker.split('/').next().unwrap_or(asker))
+            .and_then(Slot::source)
+        else {
+            return false;
+        };
+        self.roots.package_of(source) == Some(package)
+    }
+
+    /// A component's text belongs to the activity that draws it, including
+    /// when the component itself comes from the shared library. A chat
+    /// permission grants no access to another package's private activity.
+    pub(super) fn guarded_package(&self, owner: &str) -> Option<&Path> {
+        let slot = self.slot(owner.split('/').next()?)?;
+        if slot.module.as_ref()?.guarded() == Guard::Open {
+            return None;
+        }
+        self.roots.package_of(slot.source()?)
     }
 }
 
 /// A walk through what mods draw.
 struct Reader<'w> {
     workspace: &'w Workspace,
-    /// It reads for a module that may not read the user's chats.
-    list_only: bool,
+    /// The host itself reads without a module's restrictions.
+    asker: Option<&'w str>,
     lines: Lines,
     /// The mods being read, outermost first: one mounted inside itself is
     /// read once.
@@ -73,7 +95,9 @@ impl<'w> Reader<'w> {
     fn slot(&mut self, name: &'w str, slot: &'w Slot) {
         if self.reading.len() >= MAX_DEPTH
             || self.reading.contains(&name)
-            || (self.list_only && !self.workspace.list_only(name))
+            || self
+                .asker
+                .is_some_and(|asker| !self.workspace.may_read_text(asker, name))
         {
             return;
         }

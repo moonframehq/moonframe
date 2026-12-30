@@ -162,7 +162,17 @@ impl Session {
     }
 
     fn run(&self, cx: &mut TestAppContext, command: &str, press: &str) -> (Value, bool) {
-        let args = json!({ "mod": "app:plugins", "command": command, "value": "threads" });
+        self.run_on(cx, "threads", command, press)
+    }
+
+    fn run_on(
+        &self,
+        cx: &mut TestAppContext,
+        id: &str,
+        command: &str,
+        press: &str,
+    ) -> (Value, bool) {
+        let args = json!({ "mod": "app:plugins", "command": command, "value": id });
         loop {
             let line = json!({ "tool": "run", "args": args });
             let (told, asked) = self.call(cx, line, press);
@@ -193,6 +203,84 @@ impl Session {
 }
 
 #[gpui_kit::test]
+fn a_bundled_plugin_is_discovered_before_consent_and_installed_only_after_it(
+    cx: &mut TestAppContext,
+) {
+    let session = start(ALLOWS, cx);
+    let app = &session.folders.builtin;
+    let plugin = app.join("plugins/weather");
+    fs::create_dir_all(plugin.join("mods/forecast")).unwrap();
+    fs::write(app.join("plugins.toml"), "plugins = ['./plugins/weather']").unwrap();
+    let manifest = r#"[plugin]
+title = "Weather"
+description = "Daily forecasts"
+permissions = ["chats.suggest"]
+"#;
+    fs::write(plugin.join("moonframe.toml"), manifest).unwrap();
+    fs::write(
+        plugin.join("mods/forecast/main.luau"),
+        r#"return mod { region = "right", view = function() return ui.text "Sunny" end }"#,
+    )
+    .unwrap();
+    let look = |cx: &mut TestAppContext| {
+        let line = json!({ "tool": "look", "args": { "mod": "app:plugins" } });
+        let (result, asked) = session.call(cx, line, "No");
+        assert!(!asked, "{result}");
+        let text = result["text"].as_str().unwrap();
+        let mut plugins = text
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        plugins.find(|row| row["id"] == "bundled/weather").unwrap()
+    };
+    let offered = look(cx);
+    assert_eq!(offered["title"], "Weather");
+    assert_eq!(offered["description"], "Daily forecasts");
+    assert_eq!(offered["bundled"], true);
+    assert_eq!(offered["installed"], false);
+    assert_eq!(offered["status"], "off");
+    assert_eq!(offered["permissions"], json!(["Suggest messages"]));
+    assert_eq!(offered["mods"], json!(["forecast"]));
+    let id = offered["id"].as_str().unwrap();
+    let copy = session.folders.own().unwrap().join("packages").join(id);
+    assert!(!copy.exists());
+    let (denied, asked) = session.run_on(cx, id, "turn_on", "No");
+    assert!(asked && !copy.exists(), "{denied}");
+    assert_eq!(denied["error"], "the user said no");
+    assert_eq!(look(cx), offered);
+
+    let (enabled, asked) = session.run_on(cx, id, "turn_on", "Yes");
+    assert!(asked && copy.is_dir(), "{enabled}");
+    assert!(enabled["text"].as_str().unwrap().contains("Weather is on."));
+    let row = look(cx);
+    assert_eq!(row["bundled"], true);
+    assert_eq!(row["installed"], true);
+    assert_eq!(row["status"], "on");
+    assert!(
+        session
+            .app
+            .read_with(cx, |app, _| app.workspace.slot("forecast").is_some())
+    );
+}
+
+#[gpui_kit::test]
+fn a_missing_bundled_id_cannot_fall_back_to_a_plugins_title(cx: &mut TestAppContext) {
+    let session = start(ALLOWS, cx);
+    fs::write(
+        session._dirs[2].path().join("threads/moonframe.toml"),
+        "[plugin]\ntitle = 'bundled/absent'\n",
+    )
+    .unwrap();
+    session.run(cx, "turn_off", "Yes");
+    let (told, asked) = session.run_on(cx, "bundled/absent", "turn_on", "Yes");
+    assert!(!asked && !session.runs(cx), "{told}");
+    assert!(
+        told["error"].as_str().unwrap().contains("no plugin"),
+        "{told}"
+    );
+}
+
+#[gpui_kit::test]
 fn an_agent_turns_a_plugin_off_and_on_and_changes_it(cx: &mut TestAppContext) {
     let session = start(ALLOWS, cx);
     let look = |name: Option<&str>| json!({ "tool": "look", "args": { "mod": name } });
@@ -202,6 +290,10 @@ fn an_agent_turns_a_plugin_off_and_on_and_changes_it(cx: &mut TestAppContext) {
     let folder = session._dirs[2].path().join("threads");
     let list = list["text"].as_str().unwrap();
     assert!(list.contains(folder.to_str().unwrap()), "{list}");
+    let row: Value = serde_json::from_str(list.lines().last().unwrap()).unwrap();
+    assert_eq!(row["id"], "local/threads");
+    assert_eq!(row["linked"], true);
+    assert_eq!(row["bundled"], false);
 
     // An open Plugins window follows what the agent does.
     let opened = Rc::new(RefCell::new(None));
@@ -316,6 +408,9 @@ fn an_app_that_does_not_say_so_keeps_its_plugins_to_the_user(cx: &mut TestAppCon
     let session = start(SILENT, cx);
     let (all, _) = session.call(cx, json!({ "tool": "look", "args": {} }), "No");
     assert!(!all["text"].as_str().unwrap().contains("app:plugins"));
+    let line = json!({ "tool": "look", "args": { "mod": "app:plugins" } });
+    let (told, asked) = session.call(cx, line, "No");
+    assert!(!asked && told["error"].is_string(), "{told}");
     let (told, _) = session.run(cx, "turn_off", "Yes");
     assert!(told["error"].is_string(), "{told}");
     assert!(session.runs(cx));

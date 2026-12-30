@@ -15,6 +15,7 @@
 local confirm = use "confirm"
 local copy_row = use "copy-row"
 local example_gallery = use "example-gallery"
+local recipe_picker = use "recipe-picker"
 local history_lines = use "history-lines"
 local history_menu = use "history-menu"
 local history_picked = use "history-picked"
@@ -42,6 +43,7 @@ type Pages = { place: any, items: { Item }, at: { [string]: number }, count: num
 type State = {
 	-- The place shown; until the user picks one, what `start` says.
 	place: any,
+	recipes: boolean?,
 	query: string,
 	-- Numbers the searches, so an answer to an older one is dropped.
 	seq: number,
@@ -439,6 +441,7 @@ end
 
 local function go(state: State, props: Props, place: any): { any }
 	state.place = place
+	state.recipes = nil
 	state.rail = false
 	state.at = nil
 	state.query = ""
@@ -667,7 +670,12 @@ local function step(state: State, msg: any, props: Props): { any }
 		return pick_all(state, items_of(state, props) or {})
 	elseif kind == "delete-picked" then
 		state.asks = if #picked.order > 0 then { picked = true, name = "" } :: any else nil
+	elseif kind == "recipes" then
+		state.recipes = not state.recipes
 	elseif kind == "find" then
+		if state.recipes then
+			return { { to = "recipe-picker#ideas", msg = "find" } }
+		end
 		if place_of(state, props) == "saved" then
 			return { { to = "saved-uis#saved", msg = "find" } }
 		end
@@ -746,7 +754,7 @@ local function step(state: State, msg: any, props: Props): { any }
 			return { { to = "saved-uis#saved", msg = msg } }
 		end
 		state.problem = if msg.ok then nil else msg.error
-	elseif msg.example or msg.copy or msg.delete_copy or msg.open_ui or msg.seed or msg.start_with or msg.ask then
+	elseif msg.recipe or msg.example or msg.copy or msg.delete_copy or msg.open_ui or msg.seed or msg.start_with or msg.ask then
 		return { { to = "parent", msg = msg } }
 	end
 	return {}
@@ -880,7 +888,9 @@ return component<<Props>> {
 		-- They have a search of their own.
 		local shelf = not found and place == "saved"
 		local body: any = ui.column { grow = true }
-		if not found and place == "examples" then
+		if state.recipes then
+			body = recipe_picker { id = "ideas", narrow = props.narrow }
+		elseif not found and place == "examples" then
 			body = ui.column { grow = true, gap = "none", example_gallery { examples = (props.examples and props.examples.list) or {} } }
 		elseif shelf then
 			body = saved_uis { id = "saved", start = props.opens or "last", kinds = app and app.kinds, width = (props.width or 680) - (if props.narrow then 0 else RAIL), narrow = props.narrow, folded = not state.rail, mac = props.mac }
@@ -927,7 +937,7 @@ return component<<Props>> {
 			ui.column {
 				grow = true,
 				gap = "none",
-				not shelf and ui.row {
+				not shelf and not state.recipes and ui.row {
 					shrink = false,
 					align = "center",
 					gap = "small",

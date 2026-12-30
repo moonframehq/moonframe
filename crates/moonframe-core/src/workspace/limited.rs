@@ -231,9 +231,10 @@ impl Workspace {
     /// `moonframe.view`: for an installed package's, in an app with any, all
     /// but its own and those that get only the list. The rest may show a
     /// chat, and a click there sends to it or answers what its agent asks,
-    /// which is the user's to do whatever they allowed the package.
+    /// which is the user's to do whatever they allowed the package. Another
+    /// package's guarded activity can show private data even without chats.
     pub fn kept_from_provider(&self, folder: &Path) -> BTreeSet<String> {
-        let Some(plugin) = self.roots.plugin(folder).filter(|_| self.withholds()) else {
+        let Some(plugin) = self.roots.plugin(folder) else {
             return BTreeSet::new();
         };
         let own = |key: &str| {
@@ -253,7 +254,12 @@ impl Workspace {
         std::iter::once(SHELL)
             .chain(self.mods.keys().map(String::as_str))
             .chain(self.instances.keys().map(String::as_str))
-            .filter(|key| !own(key) && !self.list_only(key))
+            .filter(|key| {
+                if let Some(package) = self.guarded_package(key) {
+                    return package != plugin.folder;
+                }
+                self.withholds() && !own(key) && !self.list_only(key)
+            })
             .map(str::to_owned)
             .collect()
     }

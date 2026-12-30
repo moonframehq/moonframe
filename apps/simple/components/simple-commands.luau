@@ -30,6 +30,7 @@ local COMMANDS: { AgentCommand } = {
 	{ name = "new_chat", about = "Show a new, empty chat. This one goes on in the list.", msg = "new" },
 	{ name = "show_chat", about = "Show another chat.", msg = "show-chat", value = "a chat's `id` in `chats`" },
 	{ name = "show_chats", about = "Show the list of earlier chats.", msg = "show-chats" },
+	{ name = "show_app", about = "Open an existing activity without starting a chat or changing its settings.", msg = "show-app", value = "an `id` in `apps`" },
 	{ name = "hide_window", about = "Show only the chat, without its window.", msg = "hide-window" },
 	{ name = "show_window", about = "Show the chat's window beside it again.", msg = "show-window" },
 	{ name = "open_in_window", about = "Move one of this chat's views out to a window of its own, as it is, or raise that window.", msg = "place-window", value = "a view's `id` in `views`" },

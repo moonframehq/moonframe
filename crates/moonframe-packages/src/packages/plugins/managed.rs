@@ -15,7 +15,10 @@ use {
         set_enabled, set_enabled_with,
     },
     moonframe_core::Miniature,
-    std::path::{Path, PathBuf},
+    std::{
+        collections::BTreeSet,
+        path::{Path, PathBuf},
+    },
 };
 
 /// A plugin that is installed, or that the app ships.
@@ -28,6 +31,8 @@ pub struct Managed {
     pub icon: Option<OwnIcon>,
     pub miniature: Option<Miniature>,
     pub on: bool,
+    /// The app ships this id. An installed copy can have local changes.
+    pub bundled: bool,
     /// A folder of the user's, used in place.
     pub link: bool,
     /// The app requires it: it stays on.
@@ -85,6 +90,7 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
                 icon,
                 miniature,
                 on: plugin.enabled,
+                bundled: plugin.shipped_on,
                 link: plugin.link,
                 needed: plugin.needed,
                 folder: (!plugin.needed && !plugin.shipped_on).then(|| plugin.folder.clone()),
@@ -102,7 +108,8 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
         let Some(folder) = listing.bundled.clone() else {
             continue;
         };
-        if found.iter().any(|plugin| plugin.id == id) {
+        if let Some(plugin) = found.iter_mut().find(|plugin| plugin.id == id) {
+            plugin.bundled = !plugin.link;
             continue;
         }
         found.push(Managed {
@@ -112,6 +119,7 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
             icon: listing.icon.clone(),
             miniature: listing.miniature.clone(),
             on: false,
+            bundled: true,
             link: false,
             needed: false,
             folder: None,
@@ -177,14 +185,19 @@ impl Managed {
 
     /// What it brings, as its files say now.
     pub fn parts(&self) -> Result<Parts, String> {
+        self.contents().map(Parts::of)
+    }
+
+    /// A read-only preview for agents. Read the files once for both the parts
+    /// and the host's permission titles, without disclosing command arguments
+    /// or settings. The caller computes `writers_over` once for the whole list.
+    pub fn preview(&self, writers: &[String]) -> Result<(Parts, BTreeSet<&'static str>), String> {
         let contents = self.contents()?;
-        Ok(Parts {
-            components: (contents.components())
-                .map(|name| format!("components/{name}"))
-                .collect(),
-            providers: contents.providers().map(str::to_owned).collect(),
-            mods: contents.mods,
-        })
+        let permissions = asks(&contents, writers)
+            .into_iter()
+            .map(|ask| ask.title)
+            .collect();
+        Ok((Parts::of(contents), permissions))
     }
 
     /// Keeps the user's yes to `agreed`, all an installed one asks now:
@@ -279,11 +292,28 @@ impl Managed {
     }
 }
 
+impl Parts {
+    fn of(contents: Contents) -> Self {
+        Self {
+            components: (contents.components())
+                .map(|name| format!("components/{name}"))
+                .collect(),
+            providers: contents.providers().map(str::to_owned).collect(),
+            mods: contents.mods,
+        }
+    }
+}
+
 /// The one of `plugins` that `asked` names, by its id, or by its title or
-/// the last part of its id where no other has that.
+/// the last part of its id where no other has that. A missing bundled id
+/// must never select a different plugin whose title happens to match.
 pub fn pick<'a>(plugins: &'a [Managed], asked: &str) -> Result<&'a Managed, String> {
     if let Some(plugin) = plugins.iter().find(|plugin| plugin.id == asked) {
         return Ok(plugin);
+    }
+    let missing = || format!("no plugin `{asked}` is installed or comes with the app");
+    if asked.starts_with("bundled/") {
+        return Err(missing());
     }
     let mut found = plugins.iter().filter(|plugin| {
         plugin.title.eq_ignore_ascii_case(asked)
@@ -292,9 +322,7 @@ pub fn pick<'a>(plugins: &'a [Managed], asked: &str) -> Result<&'a Managed, Stri
     match (found.next(), found.next()) {
         (Some(plugin), None) => Ok(plugin),
         (Some(_), Some(_)) => Err(format!("more than one plugin is `{asked}`: pass its id")),
-        (None, _) => Err(format!(
-            "no plugin `{asked}` is installed or comes with the app"
-        )),
+        (None, _) => Err(missing()),
     }
 }
 

@@ -42,6 +42,12 @@ impl Edits {
         if !self.files.allows(from) {
             return Err(format!("`{mod_name}` isn't in the edit provider's files"));
         }
+        let reply = self.issue_panel(kind)?;
+        host.send_to_origin(host.origin(), mod_name, reply);
+        Ok(())
+    }
+
+    pub(super) fn issue_panel(&mut self, kind: &str) -> Result<Data, String> {
         let token = token()?;
         let reply = Data::map([
             ("panel", Data::String(kind.to_owned())),
@@ -51,8 +57,7 @@ impl Edits {
             kind: kind.to_owned(),
             token,
         });
-        host.send_to_origin(host.origin(), mod_name, reply);
-        Ok(())
+        Ok(reply)
     }
 
     /// Whether `message`, naming a file to `kind` ("open" or "save"),

@@ -20,6 +20,7 @@ type Props = {
 	cwd: string?,
 	context: string?,
 	brief: string?,
+	recipes: boolean?,
 	modes: { [string]: string }?,
 	compact: boolean?,
 	machines: boolean?,
@@ -305,7 +306,8 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 			start[key] = value
 		end
 		start.start = new_agent(props, state)
-		start.context = if start.host then props.remote_brief or props.brief else props.brief
+		start.context = if start.host then props.remote_brief or props.brief
+			elseif props.recipes then (use "chat-recipes" { brief = props.brief, prompt = prompt } :: any) else props.brief
 		start.id = "agent-chat-start"
 		start.servers = state.servers
 		table.insert(sends, tell(props, start))
@@ -555,6 +557,7 @@ return component {
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
+		["recipes"] = "add layout ideas matching the first local prompt to the brief",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",

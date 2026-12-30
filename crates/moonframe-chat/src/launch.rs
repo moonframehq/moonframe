@@ -321,6 +321,7 @@ mod tests {
             phase: Phase::Starting,
             context: None,
             fresh: true,
+            validation: None,
             settings: None,
             given: Vec::new(),
             transcript: None,

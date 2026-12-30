@@ -385,6 +385,8 @@ local function run(state: State, command: string, value: string): (State, { any 
 		return state, { { to = "provider:chat", msg = if command == "keep-app" then { keep_app = value } else { drop_app = value } } }
 	elseif command == "set-navigation" then
 		return state, { { to = "provider:chat", msg = { interface = { navigation = value } } } }
+	elseif command == "show-app" then
+		return state, { { to = "app-go#go", msg = { app = value } } }
 	elseif command == "open-saved" then
 		return state, open_saved(state, value)
 	elseif command == "save-ui" or command == "use-version" then
@@ -653,6 +655,11 @@ local function step(state: State, msg: any): (State?, { any }?)
 		state.panel, state.roomy = true, true
 		table.insert(sends, { to = "app:grow", msg = { width = RAIL + (if state.sidebar then SIDEBAR else 0) + CHAT.width + PANEL, height = CHAT.height } })
 		return state, sends
+	elseif msg.recipe then
+		fresh(state)
+		local last = state.suggested
+		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.last + 1, text = msg.recipe, by = "App ideas" }
+		return state, close_history(state)
 	elseif msg.example then
 		return state, open_shared(state, "example", msg.example)
 	elseif msg.start_from then

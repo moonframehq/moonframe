@@ -57,6 +57,10 @@
 //! `~/.moonframe/worktrees/<repo>/<name>`. The mods named in `[settings]
 //! adders` may do that last one alone.
 //!
+//! With `[settings] git_workspace = true`, guarded `git-workspace`
+//! instances have a separate, private request/reply protocol (see
+//! `workspace`). No implicit selection, general writer grant or shared diffs.
+//!
 //! Saves, only from the mods named in `[settings] editors` and their
 //! instances: `save = "<path>", project = "<path>", text = "...", version =
 //! "<the version it was made from>", id?` writes a file already in that
@@ -71,6 +75,7 @@
 //! the work trees of it, can be opened or get a work tree: a mod cannot point
 //! the provider at another folder to read it.
 
+// keep-sorted start
 mod edit;
 mod git;
 mod jobs;
@@ -78,6 +83,8 @@ mod kept;
 mod open;
 mod scan;
 mod views;
+mod workspace;
+// keep-sorted end
 
 use {
     jobs::{Done, Finished},
@@ -352,6 +359,13 @@ impl Projects {
         for done in finished {
             match done {
                 Done::Write { name, id, result } => self.finish(&name, id, result),
+                Done::Workspace(reply) => {
+                    self.running = None;
+                    self.rescan = true;
+                    if let Some(host) = &self.host {
+                        reply.send(host);
+                    }
+                },
                 Done::Forge(result) => {
                     self.ask.busy = false;
                     self.forge = Some(result);
@@ -806,6 +820,10 @@ impl Native for Provider {
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         if let Some(projects) = &mut self.projects {
             let message = to_json(&message);
+            if message.get("git").is_some() {
+                projects.workspace(host, from, message);
+                return;
+            }
             let answer = projects
                 .save(from, &message)
                 .or_else(|| projects.view(host.origin(), from, &message));
