@@ -7,6 +7,8 @@ use {
     crate::{AppLayer, Request, Roots, SHELL, entries::Entries},
 };
 
+mod notes;
+
 const SHARE: &str = "shell/chat-share#share-1";
 const LIST: &str = "shell/chat-history#list";
 const OPEN: &str = "shell/open-copy#open";
