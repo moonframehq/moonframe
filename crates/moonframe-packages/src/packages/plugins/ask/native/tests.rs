@@ -29,8 +29,8 @@ fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
     assert_eq!(mic.icon, "mic");
     assert_eq!(
         mic.what,
-        "Listens to your microphone and reads answers aloud, on this computer by default. \
-         Voice started by shell; managed by shell and voice-settings."
+        "Listens to your microphone and reads answers aloud. Default engine order: parakeet; \
+         voice started by shell; managed by shell and voice-settings."
     );
 
     let online = got
@@ -376,6 +376,35 @@ fn speech_prefer_surfaces_default_remote_and_command_engines_and_reprompts_on_ch
         }),
     );
     assert!(voice_local_cmd[1].what.starts_with("Can run by default:"));
+}
+
+#[test]
+fn voice_defaults_follow_the_engine_kind_even_under_a_local_model_name() {
+    let mut settings = serde_json::json!({
+        "prefer": ["parakeet"],
+        "engines": {
+            "parakeet": { "kind": "remote", "provider": "openai", "title": "On device" },
+            "tinyasr": { "kind": "command", "command": ["transcribe", "{file}"] }
+        }
+    });
+    let remote = asks(None, "voice", &settings);
+    assert!(!remote[0].what.contains("on this computer by default"));
+    assert!(remote[1].what.starts_with("Can run by default:"));
+    assert!(remote[1].what.contains("OpenAI"));
+    assert!(!remote[1].what.contains("On device"));
+
+    settings["prefer"] = serde_json::json!(["tinyasr"]);
+    let command = asks(None, "voice", &settings);
+    assert!(command[1].what.starts_with("Only if you pick it:"));
+    assert!(command[2].what.starts_with("Can run by default:"));
+    assert!(command[2].what.contains("transcribe"));
+    assert_ne!(remote, command);
+
+    // The engine still honors the valid names in a mixed list.
+    settings["prefer"] = serde_json::json!([false, "parakeet"]);
+    let mixed = asks(None, "voice", &settings);
+    assert!(mixed[0].what.contains("prefer = [false,"), "{mixed:?}");
+    assert!(mixed[1].what.starts_with("Can run by default:"));
 }
 
 #[test]

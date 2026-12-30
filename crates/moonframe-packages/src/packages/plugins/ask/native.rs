@@ -291,7 +291,7 @@ const KNOWN: &[Native] = &[
         name: "voice",
         title: "Use your microphone",
         icon: "mic",
-        what: "Listens to your microphone and reads answers aloud, on this computer by default.",
+        what: "Listens to your microphone and reads answers aloud.",
     },
     Native {
         name: "words",

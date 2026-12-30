@@ -34,30 +34,26 @@ pub(super) fn collect(
     extra_rows: &mut Vec<Ask>,
 ) {
     let mut preferred = BTreeSet::new();
-    if matches!(provider_name, "speech" | "words") {
-        if let Some(list) = table.get("prefer").and_then(Value::as_array)
-            && list.iter().all(Value::is_string)
-        {
+    if let Some(list) = table.get("prefer").and_then(Value::as_array) {
+        // All three providers use Engines::read_with, which keeps the strings
+        // even in a mixed list. Leave malformed settings visible in other_notes.
+        preferred.extend(list.iter().filter_map(Value::as_str));
+        if list.iter().all(Value::is_string) {
             handled.insert("prefer".to_owned());
-            let ordered: Vec<String> = list
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|name| {
-                    preferred.insert(name.to_owned());
-                    token(name)
-                })
-                .collect();
+            let ordered: Vec<_> = list.iter().filter_map(Value::as_str).map(token).collect();
             if !ordered.is_empty() {
                 notes.push(format!("default engine order: {}", ordered.join(", ")));
             }
         }
-        if let Some(cache) = table.get("cache") {
-            handled.insert("cache".to_owned());
-            if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
-                notes.push(format!("caches transcripts in {}", token(path)));
-            } else if !cache.is_string() {
-                notes.push(format!("cache = {}", printable(&cache.to_string())));
-            }
+    }
+    if matches!(provider_name, "speech" | "words")
+        && let Some(cache) = table.get("cache")
+    {
+        handled.insert("cache".to_owned());
+        if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
+            notes.push(format!("caches transcripts in {}", token(path)));
+        } else if !cache.is_string() {
+            notes.push(format!("cache = {}", printable(&cache.to_string())));
         }
     }
 
@@ -85,10 +81,11 @@ pub(super) fn collect(
                 ));
                 continue;
             };
-            let is_preferred = (section == "engines" && preferred.contains(entry_name))
+            let is_preferred = (section == "engines" && preferred.contains(entry_name.as_str()))
                 || (provider_name == "voice" && entry_name == "local");
             match obj.get("kind").and_then(Value::as_str) {
                 Some("apple" | "local" | "system") => {},
+                Some("parakeet" | "tinyasr") if section == "engines" => {},
                 Some("remote") => {
                     remote_preferred |= is_preferred;
                     collect_remote(
