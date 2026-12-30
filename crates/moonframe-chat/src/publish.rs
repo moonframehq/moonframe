@@ -57,8 +57,8 @@ impl Chats {
             let eligible = state
                 .chats
                 .iter()
-                .filter(|chat| !state.detached && crate::share::available(chat))
-                .map(|chat| (chat.id.clone(), Value::Bool(true)))
+                .filter(|chat| state.is_shareable(chat))
+                .map(|chat| (chat.id.clone(), state.can_start_share(chat).into()))
                 .collect();
             published["live_links"] = Value::Object(eligible);
             published["sharing"] = state.sharing.status();

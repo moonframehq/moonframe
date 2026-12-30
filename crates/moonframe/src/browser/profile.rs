@@ -22,15 +22,17 @@ use {
 #[derive(Default)]
 pub(crate) struct Profile {
     name: Option<String>,
+    // The page holds the session through async creation and native teardown.
+    _session: Option<std::rc::Rc<super::apart::Session>>,
     // Only the native web views read it; Linux has none yet.
     #[cfg_attr(
         not(all(feature = "browser", any(target_os = "macos", windows))),
         allow(dead_code)
     )]
     pub(super) store: Store,
-    /// The folder a store that is kept is written down in.
+    /// Where a store that is kept is written down.
     #[cfg(all(feature = "browser", target_os = "macos"))]
-    pub(super) kept: Option<std::path::PathBuf>,
+    pub(super) kept: Option<kept::Place>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,7 +49,12 @@ pub(crate) enum Store {
 impl Profile {
     /// The profile `element` of the mod `owner` names. `kept` is the folder
     /// the app keeps pages' storage in, one for each profile of the app.
-    pub(super) fn new(element: &Browser, owner: &str, kept: Option<&Path>) -> Self {
+    pub(super) fn new(
+        element: &Browser,
+        owner: &str,
+        kept: Option<&Path>,
+        session: Option<std::rc::Rc<super::apart::Session>>,
+    ) -> Self {
         let store = match (&element.profile, kept) {
             (None, _) => Store::Shared,
             (Some(name), Some(kept)) => Store::Own(identifier(kept, owner, name)),
@@ -55,16 +62,51 @@ impl Profile {
         };
         Self {
             name: element.profile.clone(),
+            _session: session,
             store,
             #[cfg(all(feature = "browser", target_os = "macos"))]
-            kept: kept.map(Path::to_owned),
+            kept: kept.map(|folder| kept::Place::new(folder, owner)),
         }
+    }
+
+    /// The name its mod gave; none for the store the app's pages share.
+    pub(super) fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     /// Whether `element` asks for this one.
     pub(super) fn is(&self, element: &Browser) -> bool {
         self.name == element.profile
     }
+}
+
+/// Deletes what the profiles of `mods`, just uninstalled, keep in the app
+/// profile `profile` (macOS; elsewhere none are kept).
+pub(crate) fn uninstalled(
+    profile: Option<&str>,
+    mods: Vec<String>,
+    cx: &gpui_kit::App,
+) -> futures::future::LocalBoxFuture<'static, ()> {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    return kept::uninstalled(
+        super::storage_folder(profile),
+        mods,
+        cx.background_executor(),
+    );
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    {
+        let _ = (profile, mods, cx);
+        Box::pin(async {})
+    }
+}
+
+/// [`uninstalled`], from a command with no app to clear them: what they keep
+/// is deleted before any page is given it, or with `forget-sign-ins`.
+pub(crate) fn to_sign_out(profile: Option<&str>, mods: &[String]) {
+    #[cfg(all(feature = "browser", target_os = "macos"))]
+    kept::to_sign_out(&super::storage_folder(profile), mods);
+    #[cfg(not(all(feature = "browser", target_os = "macos")))]
+    let _ = (profile, mods);
 }
 
 /// The store of the profile `name`: another mod's of that name, or another

@@ -27,6 +27,12 @@ local ALLOWED: { [string]: string } = {
 	read_file = "Reads files in the shared folders without asking",
 }
 
+-- A plugin's tool is called `<plugin>__<tool>`.
+local function allowed_of(tool: string): string
+	local plugin, name = string.match(tool, "^(.-)__(.+)$")
+	return if plugin then `Uses {name} of the plugin {plugin} without asking` else tool
+end
+
 -- The number of the last call that waits.
 local function last_ask(props: Props): number
 	local last = 0
@@ -131,7 +137,7 @@ return component {
 				ui.button { if #tools.folders == 0 then "Share a folder…" else "Share another folder…", icon = "folder-plus", small = true, variant = "outline", msg = "pick" },
 			})
 			for _, tool in tools.allowed do
-				table.insert(rows, row("check", ALLOWED[tool] or tool, tool, "Ask again each time", { ask = { forget = tool } }))
+				table.insert(rows, row("check", ALLOWED[tool] or allowed_of(tool), tool, "Ask again each time", { ask = { forget = tool } }))
 			end
 		end
 		local waits = tools.busy or (props.working and not tools.on)
@@ -153,7 +159,7 @@ return component {
 				switch {
 					on = tools.on,
 					label = "Let it use this computer",
-					description = `The agent on {host.name} may ask to look at this chat's window and to read in folders you share. You are asked each time. It can't change or run anything here.`,
+					description = `The agent on {host.name} may ask to look at this chat's window, to read in folders you share, and to use plugins that allow it. You are asked each time, unless you let agents use a plugin without. It can't change your files or run programs here.`,
 					msg = { ask = { on = not tools.on } },
 					disabled = waits == true,
 				},

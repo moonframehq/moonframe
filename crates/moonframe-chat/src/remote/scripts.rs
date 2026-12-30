@@ -10,6 +10,7 @@
 use {
     super::shell::NO_PROGRAM,
     herdr_chat_protocol::{ENDPOINT_ENV, EndpointId, SETTINGS_ENV, mux},
+    moonframe_providers::mcp::elsewhere,
     sheprd_client::shell_quote,
 };
 
@@ -198,6 +199,8 @@ pub(crate) struct Start<'a> {
     /// The app keeps MCP servers of its own, so the ones set up in Sheprd
     /// there are left out.
     pub(crate) own_servers: bool,
+    /// And these of plugins, with them.
+    pub(crate) plugins: Vec<elsewhere::Tool>,
 }
 
 /// Leaves out the servers set up in Sheprd there, or notes in the chat's
@@ -231,7 +234,9 @@ pub(super) fn start(start: &Start<'_>) -> String {
         Some(settings) => format!("export {SETTINGS_ENV}={}\n", shell_quote(settings)),
         None => format!("unset {SETTINGS_ENV}\n"),
     };
-    let offer = start.tools.then(|| super::tools::offer(start.place));
+    let offer = start
+        .tools
+        .then(|| super::tools::offer(start.place, start.plugins.clone()));
     let offer = offer.flatten().unwrap_or_default();
     let apart = if start.own_servers {
         APART

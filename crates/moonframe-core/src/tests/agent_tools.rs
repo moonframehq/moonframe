@@ -32,6 +32,7 @@ const ALL: Grants = Grants {
     brief: true,
     start_chats: false,
     keep_chats: false,
+    poke_chats: false,
     pages: false,
 };
 
@@ -119,11 +120,9 @@ fn a_mod_works_its_pages_only_once_allowed() {
     let ws = Workspace::open(roots.clone().granting(&plugin, ALL), false);
     let refused = ws.may_work_pages("brain").unwrap_err();
     assert!(refused.contains("pages.control"), "{refused}");
-    assert!(ws.hears_who_calls(SHELL) && !ws.hears_who_calls("brain"));
     let pages = Grants { pages: true, ..ALL };
     let ws = Workspace::open(roots.granting(&plugin, pages), false);
     assert_eq!(ws.may_work_pages("brain").as_deref(), Ok("brain"));
-    assert!(ws.hears_who_calls("brain"));
     // An agent can write one in the user's folder.
     assert!(ws.may_work_pages("window-1").is_err());
 }

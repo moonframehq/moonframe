@@ -176,13 +176,6 @@ impl Workspace {
         Err("it is drawn too deep".to_owned())
     }
 
-    /// Whether the module `name` is told which chat calls its tools. The app's
-    /// own shell shows whose words these are, and a mod that works pages has
-    /// one beside each chat. No other is.
-    pub fn hears_who_calls(&self, name: &str) -> bool {
-        name == SHELL || self.may_work_pages(name).is_ok()
-    }
-
     fn may_brief(&self, name: &str) -> Result<(), String> {
         self.speaks(name, |grants| grants.brief, "chats.brief")
     }

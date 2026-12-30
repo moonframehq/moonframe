@@ -1,5 +1,6 @@
 use {
     super::*,
+    serde_json::json,
     std::{path::Path, process::Command},
 };
 
@@ -70,6 +71,7 @@ fn a_computer_without_the_program_says_so() {
         asks: true,
         tools: false,
         own_servers: false,
+        plugins: Vec::new(),
     });
     // One may be installed for all users of the computer the test runs on.
     let installed = ["Sheprd", "Herdr"]
@@ -165,6 +167,7 @@ fn what_a_chat_starts_with_is_never_run_by_the_shell() {
         asks: false,
         tools: false,
         own_servers: false,
+        plugins: Vec::new(),
     });
     let quoted = shell_quote(odd);
     let named = script.matches("touch").count();
@@ -200,8 +203,9 @@ fn a_file_that_is_a_link_is_not_the_windows() {
 }
 
 /// Starts a chat there with a program whose help says `help`, and answers with
-/// what the script said and what the program was started with.
-fn started(help: &str, own_servers: bool) -> (Vec<u8>, String) {
+/// what the script said and what the program was started with. The agent gets
+/// this computer's tools when there are `plugins`' to go with them.
+fn started(help: &str, own_servers: bool, plugins: Vec<elsewhere::Tool>) -> (Vec<u8>, String) {
     use std::os::unix::{fs::PermissionsExt as _, net::UnixListener};
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join(".herdr/bin");
@@ -220,15 +224,19 @@ exec sleep 3
     );
     std::fs::write(&program, fake).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Its folder is known, as tools are only given then.
+    let root = home.path().canonicalize().unwrap();
+    let cwd = place().cwd().replacen('~', root.to_str().unwrap(), 1);
     let script = start(&Start {
-        place: &place(),
+        place: &Place::of(&cwd).unwrap(),
         endpoint: &EndpointId::random(),
         agent: "claude",
         load: None,
         settings: None,
         asks: false,
-        tools: false,
+        tools: !plugins.is_empty(),
         own_servers,
+        plugins,
     });
     let (code, said) = run(home.path(), &script);
     assert_eq!(code, Some(0), "{said}");
@@ -240,13 +248,27 @@ exec sleep 3
 /// keeps none of its own, or it is said.
 #[test]
 fn an_app_with_its_own_servers_leaves_out_the_ones_of_sheprd_there() {
-    let (said, words) = started("  --no-gateway  Leave out", true);
+    let (said, words) = started("  --no-gateway  Leave out", true, Vec::new());
     assert!(words.starts_with("--headless --no-gateway "), "{words}");
     assert!(!has_sheprds(&said));
-    let (said, words) = started("  --name NAME", true);
+    let (said, words) = started("  --name NAME", true, Vec::new());
     assert!(!words.contains("--no-gateway"), "{words}");
     assert!(has_sheprds(&said));
-    let (said, words) = started("  --no-gateway  Leave out", false);
+    let (said, words) = started("  --no-gateway  Leave out", false, Vec::new());
     assert!(!words.contains("--no-gateway"), "{words}");
     assert!(!has_sheprds(&said));
+}
+
+#[test]
+fn leaving_out_the_servers_of_sheprd_there_keeps_the_tools_of_plugins() {
+    let tool = elsewhere::Tool {
+        name: "notes__find".to_owned(),
+        listed: json!({ "name": "notes__find", "inputSchema": { "type": "object" } }),
+        unasked: false,
+    };
+    let help = "  --mcp-server JSON  --no-gateway  Leave out";
+    let (said, words) = started(help, true, vec![tool]);
+    assert!(words.starts_with("--headless --mcp-server {"), "{words}");
+    assert!(words.contains(" --no-gateway --cwd "), "{words}");
+    assert!(super::super::tools::gave(&said) && !has_sheprds(&said));
 }

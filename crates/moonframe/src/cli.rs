@@ -313,13 +313,32 @@ pub(crate) fn main(mut launch: Moonframe) -> ExitCode {
             );
             return ExitCode::from(2);
         };
-        return packages::run(
+        let mut command = words
+            .iter()
+            .map(String::as_str)
+            .filter(|word| !matches!(*word, "--yes" | "-y"));
+        let removal = match (command.next(), command.next(), command.next()) {
+            (Some("remove" | "uninstall"), Some(name), None) => {
+                Some(packages::plugins::Removal::new(&own, name))
+            },
+            _ => None,
+        };
+        let done = packages::run(
             &own,
             folders.known_shipped().as_deref(),
             &folders.bundled_plugins(),
             &folders.plugins_on(),
             words,
         );
+        if done == ExitCode::SUCCESS
+            && let Some(removal) = removal
+        {
+            match removal.and_then(|removed| removed.gone(&own, &folders)) {
+                Ok(gone) => crate::browser::to_sign_out(folders.profile.as_deref(), &gone),
+                Err(error) => eprintln!("Browser profiles were left unchanged: {error}"),
+            }
+        }
+        return done;
     }
     if cfg!(feature = "studio")
         && let Some(Command::History(words)) = &args.command
