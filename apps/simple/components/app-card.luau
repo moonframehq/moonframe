@@ -23,7 +23,7 @@ end
 return component {
 	title = "App Card",
 	category = "Simple",
-	icon = "app-window",
+	icon = "panels-top-left",
 	description = "An app as a picture of its window over its name.",
 	when = "Simple's Apps page only.",
 	props = {

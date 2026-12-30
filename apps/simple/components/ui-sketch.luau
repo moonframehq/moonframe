@@ -80,8 +80,9 @@ return component {
 			height = props.height,
 			align = if empty then "center" else nil,
 			justify = if empty then "center" else nil,
+			-- Not `app-window`: `app-` names are an app's own icons, not Lucide's.
 			if empty
-				then ui.icon { name = (props.icon or "app-window") :: any, tone = "muted" }
+				then ui.icon { name = (props.icon or "panels-top-left") :: any, tone = "muted" }
 				else ui.paths { width = props.width, height = props.height, paths = drawn(sketch, scale) },
 			block and ui.row {
 				float = { left = block.x * scale - 8, top = block.y * scale - 8 },
