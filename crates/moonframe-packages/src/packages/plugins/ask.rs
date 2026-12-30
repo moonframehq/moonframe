@@ -1,6 +1,8 @@
 //! What a plugin asks to do beyond Luau in the app's window, as the user
 //! reads it: each with a short name, a picture and all it means.
 
+mod native;
+
 use {
     super::super::{Contents, DRAWN, contents::Provider, permissions, printable},
     std::fmt,
@@ -69,13 +71,14 @@ pub(in super::super) fn asks(contents: &Contents, writers: &[String]) -> Vec<Ask
             Ask::new(permissions::looks(name), what)
         })
     });
-    let (runs, replaces) = contents.privileged(writers);
-    // `runs` has a line for each of these, in this order.
-    let hows = (contents.parts()).flat_map(|(_, part)| part.trusted().map(|(_, how)| running(how)));
-    let runs = hows.zip(runs).map(|(looks, what)| Ask::new(looks, what));
+    let runs = contents.parts().flat_map(|(from, part)| {
+        part.trusted()
+            .flat_map(move |(provider, how)| running_asks(from, provider, how))
+    });
     let binaries = contents
         .prebuilt_notices()
         .map(|what| Ask::new(("Run precompiled WebAssembly", "code"), what));
+    let (_, replaces) = contents.privileged(writers);
     let replaces = replaces.into_iter().map(|name| {
         let looks = ("Replace a part of the app", "layers");
         Ask::new(looks, replacing(&name))
@@ -94,6 +97,18 @@ pub(in super::super) fn asks(contents: &Contents, writers: &[String]) -> Vec<Ask
         .chain(replaces)
         .chain(capabilities)
         .collect()
+}
+
+/// What a trusted provider asks to do, in one or more plain-English rows.
+fn running_asks(from: Option<&str>, provider: &str, how: &Provider) -> Vec<Ask> {
+    if let Provider::Native(settings) = how {
+        return native::asks(from, provider, settings);
+    }
+    let name = match from {
+        Some(from) => format!("{} (in {})", printable(provider), printable(from)),
+        None => printable(provider),
+    };
+    vec![Ask::new(running(how), format!("{name}: {how}"))]
 }
 
 /// What taking the place of `name`, one of [`Contents::privileged`]'s, means.
