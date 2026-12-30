@@ -4,7 +4,10 @@
 //! The button that approves answers only once the dialog has been up for
 //! [`ARMS`]: a click meant for what was there before signs nothing.
 
+#[cfg(not(target_os = "linux"))]
 mod clipboard;
+#[cfg(target_os = "linux")]
+mod linux;
 
 use {
     futures::{
@@ -29,7 +32,12 @@ use {
 };
 
 static PROMPTS: OnceLock<UnboundedSender<SigningPrompt>> = OnceLock::new();
-static COPIES: OnceLock<UnboundedSender<CopyRequest>> = OnceLock::new();
+static COPIES: OnceLock<CopySender> = OnceLock::new();
+
+#[cfg(target_os = "linux")]
+type CopySender = std::sync::mpsc::Sender<CopyRequest>;
+#[cfg(not(target_os = "linux"))]
+type CopySender = UnboundedSender<CopyRequest>;
 
 struct CopyRequest {
     text: String,
@@ -44,23 +52,87 @@ const CLEARS: Duration = Duration::from_secs(60);
 /// Puts `text`, which the user approved copying, on the clipboard, and
 /// takes it off after [`CLEARS`] if it is still there.
 pub(crate) fn copy(text: String) {
-    if let Some(sender) = COPIES.get() {
-        let _ = sender.unbounded_send(CopyRequest { text, link: None });
-    }
+    enqueue(CopyRequest { text, link: None });
 }
 
 #[cfg(feature = "chat")]
 pub(crate) fn copy_link(text: String, finish: Box<dyn FnOnce(bool) + Send>) {
-    let Some(sender) = COPIES.get() else {
-        return finish(false);
-    };
-    if let Err(error) = sender.unbounded_send(CopyRequest {
+    enqueue(CopyRequest {
         text,
         link: Some(finish),
-    }) && let Some(finish) = error.into_inner().link
-    {
+    });
+}
+
+fn enqueue(request: CopyRequest) {
+    let failed = if let Some(sender) = COPIES.get() {
+        #[cfg(target_os = "linux")]
+        let failed = sender.send(request).err().map(|e| e.0);
+        #[cfg(not(target_os = "linux"))]
+        let failed = sender.unbounded_send(request).err().map(|e| e.into_inner());
+        failed
+    } else {
+        Some(request)
+    };
+    if let Some(finish) = failed.and_then(|copy| copy.link) {
         finish(false);
     }
+}
+
+/// Takes `text` off GPUI's clipboard after [`CLEARS`] if it is still there.
+fn expire(cx: &mut App, text: String) -> Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(CLEARS).await;
+        cx.update(|cx| {
+            let there = cx.read_from_clipboard().and_then(|item| item.text());
+            if there.as_deref() == Some(text.as_str()) {
+                cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+            }
+        });
+    })
+}
+
+/// Links go only through the private worker. What it cannot write otherwise,
+/// say without data control or XWayland, comes back for GPUI to copy.
+#[cfg(target_os = "linux")]
+fn install_copies(cx: &mut App) {
+    let (fallback, mut unwritten) = unbounded::<String>();
+    let Ok(sender) = linux::start(CLEARS, fallback) else {
+        return;
+    };
+    let _ = COPIES.set(sender);
+    cx.spawn(async move |cx| {
+        let mut cleanup = None;
+        while let Some(text) = unwritten.next().await {
+            cleanup.replace(cx.update(|cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                expire(cx, text)
+            }));
+        }
+    })
+    .detach();
+}
+
+#[cfg(not(target_os = "linux"))]
+fn install_copies(cx: &mut App) {
+    let (sender, mut copies) = unbounded::<CopyRequest>();
+    let _ = COPIES.set(sender);
+    cx.spawn(async move |cx| {
+        let mut cleanup = None;
+        while let Some(CopyRequest { text, link }) = copies.next().await {
+            if let Some(finish) = link {
+                let copied = cx.update(|cx| clipboard::write(cx, &text));
+                finish(copied);
+                if !copied {
+                    continue;
+                }
+            } else {
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
+            }
+            // Recopying the same text starts a new minute.
+            cleanup.replace(cx.update(|cx| expire(cx, text)));
+        }
+    })
+    .detach();
 }
 
 pub(crate) fn show(prompt: SigningPrompt) {
@@ -77,33 +149,7 @@ pub(crate) fn install(cx: &mut App) {
     if PROMPTS.set(sender).is_err() {
         return;
     }
-    let (sender, mut copies) = unbounded::<CopyRequest>();
-    let _ = COPIES.set(sender);
-    cx.spawn(async move |cx| {
-        let mut cleanup = None;
-        while let Some(CopyRequest { text, link }) = copies.next().await {
-            if let Some(finish) = link {
-                let copied = cx.update(|cx| clipboard::write(cx, &text));
-                finish(copied);
-                if !copied {
-                    continue;
-                }
-            } else {
-                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
-            }
-            // Recopying the same text starts a new minute.
-            cleanup.replace(cx.spawn(async move |cx| {
-                cx.background_executor().timer(CLEARS).await;
-                cx.update(|cx| {
-                    let there = cx.read_from_clipboard().and_then(|item| item.text());
-                    if there.as_deref() == Some(text.as_str()) {
-                        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
-                    }
-                });
-            }));
-        }
-    })
-    .detach();
+    install_copies(cx);
     cx.spawn(async move |cx| {
         while let Some(SigningPrompt {
             question,

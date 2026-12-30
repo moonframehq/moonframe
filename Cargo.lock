@@ -9269,6 +9269,7 @@ version = "1.11.0"
 dependencies = [
  "anstream",
  "anstyle",
+ "arboard",
  "base64 0.23.1",
  "block2 0.6.2",
  "core-graphics-types 0.2.0",

@@ -26,6 +26,7 @@ pub mod auto;
 mod clock;
 mod controls;
 mod rows;
+pub mod scheduled;
 mod session;
 mod subagents;
 mod suggest;
