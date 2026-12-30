@@ -35,6 +35,12 @@ const HEIGHT: f32 = 560.;
 /// The app's page of what can be connected.
 const ADD: &str = "settings-connections";
 
+/// Whether the app's settings mod `name` is drawn inside a host page rather
+/// than as its own entry in the navigation.
+pub(crate) fn is_embedded(name: &str) -> bool {
+    matches!(name, ADD | crate::plugins_window::EXTRA)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     // keep-sorted start
@@ -79,6 +85,8 @@ pub(crate) struct SettingsWindow {
     barred: bool,
     /// The app's pages as the navigation last had them.
     listed: Vec<AppPage>,
+    /// The sidebar entries, sorted alphanumerically once per `listed` change.
+    nav: Vec<(Page, SharedString, SharedString)>,
     /// The app's page that was told it shows.
     showing: Option<SharedString>,
     folders: Folders,
@@ -143,8 +151,12 @@ impl SettingsWindow {
             // it here, one of its pages or their names in the navigation.
             cx.observe(app, |this, app, cx| {
                 let listed = app.read(cx).settings_pages();
-                if matches!(this.page, Page::Add | Page::App(_)) || listed != this.listed {
+                let changed = listed != this.listed;
+                if changed {
+                    this.nav = build_nav(&listed);
                     this.listed = listed;
+                }
+                if matches!(this.page, Page::Add | Page::App(_)) || changed {
                     cx.notify();
                 }
             })
@@ -176,19 +188,22 @@ impl SettingsWindow {
             this.show(page, window, cx);
         })
         .detach();
-        // What they are can change where no service hears of it, as a server
-        // approved in Sheprd: coming back to the window reads them again.
+        // What they are can change where no service hears of it, as calendars
+        // allowed in System Settings: coming back to the window reads them again.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() && matches!(this.page, Page::Add | Page::Connections) {
                 this.connections.update(cx, ConnectionsPage::read);
             }
         })
         .detach();
+        let listed = listed.unwrap_or_default();
+        let nav = build_nav(&listed);
         let mut this = Self {
             page: page.clone(),
             app,
             barred,
-            listed: listed.unwrap_or_default(),
+            listed,
+            nav,
             showing: None,
             folders,
             list,
@@ -208,6 +223,7 @@ impl SettingsWindow {
     pub(crate) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let page = match page {
             Page::App(name) if name == ADD => Page::Add,
+            Page::App(name) if name == crate::plugins_window::EXTRA => Page::Plugins,
             page => page,
         };
         // A plugin's settings are a page within Plugins.
@@ -265,7 +281,7 @@ impl SettingsWindow {
     /// Ends the plugin's settings another page takes the place of.
     fn hide_plugins(&self, cx: &mut Context<Self>) {
         if let Some(plugins) = &self.plugins {
-            plugins.update(cx, |plugins, cx| plugins.close_page(cx));
+            plugins.update(cx, |plugins, cx| plugins.hide(cx));
         }
     }
 
@@ -310,20 +326,6 @@ impl SettingsWindow {
 
     fn navigation(&self, barred: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let app = self.app.as_ref().map(|app| app.read(cx).settings_pages());
-        let app = app
-            .into_iter()
-            .flatten()
-            .filter(|page| page.name != ADD)
-            .map(|page| (Page::App(page.name), page.title, page.icon));
-        // A sealed app keeps the plugins it was built with.
-        let host = [Page::Connections, Page::Plugins]
-            .into_iter()
-            .filter(|page| *page != Page::Plugins || !cfg!(feature = "sealed"))
-            .map(|page| {
-                let (label, icon) = page.shown();
-                (page, SharedString::from(label), SharedString::from(icon))
-            });
         div()
             .flex_none()
             .w(px(180.))
@@ -340,10 +342,11 @@ impl SettingsWindow {
                 side.pt_0()
                     .child(div().mx(px(-12.)).child(WindowBar::over_sidebar()))
             })
-            .children(app.chain(host).map(|(page, label, icon)| {
+            .children(self.nav.iter().map(|(page, label, icon)| {
                 let shown =
-                    page == self.page || (page == Page::Connections && self.page == Page::Add);
+                    *page == self.page || (*page == Page::Connections && self.page == Page::Add);
                 let selector = format!("settings-{label}");
+                let page = page.clone();
                 div()
                     .id(label.clone())
                     .debug_selector(move || selector)
@@ -357,11 +360,11 @@ impl SettingsWindow {
                     .when(!shown, |row| row.hover(|row| row.bg(theme.list_hover)))
                     .child(
                         Icon::default()
-                            .path(icon)
+                            .path(icon.clone())
                             .size(px(15.))
                             .text_color(theme.muted_foreground),
                     )
-                    .child(label)
+                    .child(label.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show(page.clone(), window, cx);
                     }))
@@ -445,5 +448,105 @@ impl Render for SettingsWindow {
                     .child(div().flex_1().min_h_0().flex().flex_col().child(page)),
             )
             .child(crate::browser::presenter(pages))
+    }
+}
+
+/// Builds the sidebar navigation entries sorted alphanumerically by label.
+/// Called only when `listed` changes, not on every frame.
+fn build_nav(listed: &[AppPage]) -> Vec<(Page, SharedString, SharedString)> {
+    let app = listed
+        .iter()
+        .filter(|page| !is_embedded(&page.name))
+        .map(|page| {
+            (
+                Page::App(page.name.clone()),
+                page.title.clone(),
+                page.icon.clone(),
+            )
+        });
+    // A sealed app keeps the plugins it was built with.
+    let host = [Page::Connections, Page::Plugins]
+        .into_iter()
+        .filter(|page| *page != Page::Plugins || !cfg!(feature = "sealed"))
+        .map(|page| {
+            let (label, icon) = page.shown();
+            (page, SharedString::from(label), SharedString::from(icon))
+        });
+    let mut items: Vec<_> = app.chain(host).collect();
+    items.sort_by(|(_, a, _), (_, b, _)| cmp_alphanumeric(a, b));
+    items
+}
+
+/// Compares labels alphanumerically (case-insensitive, with numeric runs
+/// ordered by value so `"2"` comes before `"10"`).
+fn cmp_alphanumeric(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut left = a;
+    let mut right = b;
+    while let (Some(lc), Some(rc)) = (left.chars().next(), right.chars().next()) {
+        if lc.is_ascii_digit() && rc.is_ascii_digit() {
+            let (l_num, l_rest) = split_digits(left);
+            let (r_num, r_rest) = split_digits(right);
+            let l_trimmed = l_num.trim_start_matches('0');
+            let r_trimmed = r_num.trim_start_matches('0');
+            let order = l_trimmed
+                .len()
+                .cmp(&r_trimmed.len())
+                .then_with(|| l_trimmed.cmp(r_trimmed));
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+            left = l_rest;
+            right = r_rest;
+        } else {
+            let order = lc.to_lowercase().cmp(rc.to_lowercase());
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+            left = &left[lc.len_utf8()..];
+            right = &right[rc.len_utf8()..];
+        }
+    }
+    left.is_empty()
+        .cmp(&right.is_empty())
+        .reverse()
+        .then_with(|| a.cmp(b))
+}
+
+fn split_digits(text: &str) -> (&str, &str) {
+    let end = text
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(text.len());
+    text.split_at(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cmp_alphanumeric;
+
+    #[test]
+    fn navigation_labels_sort_alphanumerically() {
+        let mut labels = [
+            "General",
+            "Interface",
+            "Environment",
+            "Security",
+            "Chats",
+            "Connections",
+            "Plugins",
+        ];
+        labels.sort_by(|a, b| cmp_alphanumeric(a, b));
+        assert_eq!(labels, [
+            "Chats",
+            "Connections",
+            "Environment",
+            "General",
+            "Interface",
+            "Plugins",
+            "Security",
+        ]);
+
+        let mut numbered = ["Item 10", "item 2", "Item 1", "Item 02"];
+        numbered.sort_by(|a, b| cmp_alphanumeric(a, b));
+        assert_eq!(numbered, ["Item 1", "Item 02", "item 2", "Item 10"]);
     }
 }

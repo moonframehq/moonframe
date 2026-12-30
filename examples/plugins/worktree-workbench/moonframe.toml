@@ -1,0 +1,4 @@
+[plugin]
+description = "Changes, files and a terminal beside every worktree chat"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"git-branch","ink":"accent"}},{"bar":{"width":0.42,"ink":"muted-foreground/70"}}]]},{"ink":"muted-foreground/16","lines":[[{"icon":{"name":"file-diff","ink":"muted-foreground"}},{"bar":{"width":0.22,"ink":"muted-foreground/50"}},{"icon":{"name":"code","ink":"muted-foreground"}},{"bar":{"width":0.22,"ink":"muted-foreground/50"}}]]},{"lines":[[{"icon":{"name":"square-terminal","ink":"muted-foreground"}},{"bar":{"width":0.6,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Worktree Workbench"

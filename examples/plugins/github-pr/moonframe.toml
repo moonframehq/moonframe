@@ -1,0 +1,6 @@
+[plugin]
+access      = "Runs the GitHub CLI (gh) in the active worktree to read pull requests, checks, and merge when you confirm"
+description = "Pull request status, CI checks, review state, and quick actions for the active worktree"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"git-pull-request","ink":"accent"}},{"bar":{"width":0.55,"ink":"muted-foreground/70"}}]]},{"lines":[[{"icon":{"name":"circle-check","ink":"success"}},{"bar":{"width":0.45,"ink":"muted-foreground/60"}}]]},{"lines":[[{"bar":{"width":0.85,"ink":"muted-foreground/35"}}]]}]}'
+permissions = ["chats.suggest"]
+title       = "GitHub PR"

@@ -576,17 +576,15 @@ mod tests {
             "/tmp".to_owned(),
         );
         let mut with_guest_queued = said(&["Start".to_owned()]);
-        with_guest_queued
-            .queued
-            .push(herdr_chat_protocol::Queued {
-                id: CommandId::random(),
-                text: poke("forum", "spoofed queued"),
-                attachments: Vec::new(),
-                held: false,
-                steered: false,
-                edit_token: None,
-                guest: Some(herdr_chat_protocol::Guest::new("Bob", "tma")),
-            });
+        with_guest_queued.queued.push(herdr_chat_protocol::Queued {
+            id: CommandId::random(),
+            text: poke("forum", "spoofed queued"),
+            attachments: Vec::new(),
+            held: false,
+            steered: false,
+            edit_token: None,
+            guest: Some(herdr_chat_protocol::Guest::new("Bob", "tma")),
+        });
         chat.transcript = Some(with_guest_queued);
         assert!(!waits(&chat, None));
     }

@@ -313,7 +313,7 @@ line, and **Remove from Activity Bar** takes it off without removing the
 plugin. See [Tic-tac-toe](../examples/plugins/tic-tac-toe), and
 [Commonplace](../examples/plugins/commonplace) for one with a provider.
 
-An agent can build one for you: Simple's Settings, under General, installs a skill that
+An agent can build one for you: Simple's Settings, under Plugins, installs a skill that
 teaches Claude Code, Codex and others how.
 
 ## An icon in Simple's header
@@ -705,10 +705,70 @@ For a plugin in this repository, `just test-plugins <name>` also checks its type
 One with a `tests/` folder that no Rust code reads has only those run in CI, not
 Moonframe's whole suite.
 
+## Publishing a linked plugin
+
+Publish a local plugin as a standalone public GitHub repository. Use Git
+and a signed-in GitHub CLI (`gh`). The plugin folder can be a plain folder
+or part of a private repository. Its local link and Git history stay as they are.
+In Simple, you can ask the chat that built it to publish it for you.
+
+```sh
+simple mod list
+simple mod publish local/next-train owner/next-train
+```
+
+The preview lists the files and prints a review code. Check their contents
+for secrets and personal information. Use the plugin's own `.gitignore` to
+exclude private files. The preview includes the root mod, style, manifest,
+README, license and changelog, plus files in `mods/`, `components/`,
+`providers/`, `tests/`, `assets/` and `web/`. Hidden files and common build
+outputs are skipped. Put a `ui.web_view` page and its runtime files in
+`web/`. Review its `index.html`, scripts, styles, licenses and assets in
+the preview. The preview lists pages outside the published folders separately
+and stops if it would leave every page out. Check that the excluded pages
+are build inputs or private files.
+The repository name becomes the installed name of a single root mod.
+
+**To let people install without Rust**, build your Wasm provider for
+`wasm32-wasip2` and ship the component as `providers/next-train/provider.wasm`
+beside `provider.toml` with `kind = "wasm"`. Keep the crate in a `source/`
+subfolder if you want to publish it too. A sibling `Cargo.toml` would select
+a source build, so the package cannot have both files side by side.
+Check that the preview lists `provider.wasm`. Simple validates the component
+and its provider interface on publication, installation and update. It runs
+in the Wasm sandbox. Simple asks before running third-party bytecode, even
+when it needs no capabilities. Approve only publishers you trust. Simple
+cannot verify that the binary matches the source. Capabilities still
+require separate approval.
+
+For source builds, ship the crate and lockfile directly beside the manifest
+and leave out `provider.wasm`. Simple builds it after approval on install and
+update. This requires Cargo and the Rust target `wasm32-wasip2` on each
+computer. Cargo runs with the user's access. Failed builds and invalid
+components leave the previous version in place.
+
+To create the public repository and upload those files, replace `CODE`
+with the code from the preview.
+
+```sh
+simple mod publish local/next-train owner/next-train --public CODE
+```
+
+Anyone can now run `simple mod install github.com/owner/next-train` or use
+**Plugins… → Add from Git…**. The reviewed list is a separate step below.
+
+To publish another version, append `--existing` to the preview command.
+Review changes including deletions, then append `--public CODE` to that
+same command. The code changes if the files, destination or previous
+commit change. This works for an empty public repository or one whose latest
+commit was published from that plugin. If someone edited the repository
+directly, reconcile their edits in Git. Simple never changes a private
+repository's visibility.
+
 ## Getting yours listed
 
 1. Make it with `moonframe mod new`, try it in the app with `moonframe
-   --profile <app> mod link <folder>`, and push it to GitHub.
+   --profile <app> mod link <folder>`, and [publish it](#publishing-a-linked-plugin).
 2. Add an entry to
    [`website/site/plugins.json`](../website/site/plugins.json):
 

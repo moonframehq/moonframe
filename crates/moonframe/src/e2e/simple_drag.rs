@@ -27,6 +27,15 @@ fn open_simple(cx: &mut TestAppContext) -> Window<'_> {
 
 /// `shell`, with Simple's components and a few mods to draw.
 pub(super) fn open_simple_with<'a>(cx: &'a mut TestAppContext, shell: &str) -> Window<'a> {
+    open_simple_in(cx, shell, |_| ())
+}
+
+/// The same, with what `add` puts in the app's folder first.
+pub(super) fn open_simple_in<'a>(
+    cx: &'a mut TestAppContext,
+    shell: &str,
+    add: impl FnOnce(&Path),
+) -> Window<'a> {
     let dir = folder(shell);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let components = dir.path().join("components");
@@ -52,6 +61,7 @@ pub(super) fn open_simple_with<'a>(cx: &'a mut TestAppContext, shell: &str) -> W
         );
         std::fs::write(mods.join("main.luau"), source).unwrap();
     }
+    add(dir.path());
     open_in(cx, dir)
 }
 

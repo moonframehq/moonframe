@@ -27,6 +27,12 @@ on:
         required: false
         type: string
         default: ''
+      # The macOS app is signed afterwards, so it may keep sign-ins in the
+      # Keychain (moonframe-providers' `signed`). Never true for a pull request.
+      signed:
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions: {}
@@ -65,6 +71,8 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
       TARGET: ${{ matrix.target }}
+      # Read as the crates compile.
+      MOONFRAME_SIGNED_BUILD: ${{ inputs.signed && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

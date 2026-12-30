@@ -707,6 +707,15 @@ fn old_chats_go_only_once_the_user_confirmed() {
     app.ask(json!({ "viewing": false, "open": ids[4] }));
     let done = app.ask(json!({ "keep_chats": pick(90, true), "confirm": true }));
     assert_eq!(done["deleted"], 2);
+    let removed = replies(&app.seen)
+        .into_iter()
+        .filter_map(|msg| msg.get("deleted_chats").cloned())
+        .flat_map(|batch| serde_json::from_value::<Vec<String>>(batch).unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(removed, [ids[2].clone(), ids[3].clone()].into());
+    let missing = app.ask(json!({ "open_past": ids[2], "wake": false }));
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["gone"], true);
     let left = app.rows("recent");
     let left: Vec<&str> = left
         .iter()

@@ -33,6 +33,8 @@ use {
 
 pub mod editing;
 mod path;
+
+pub(crate) use path::{json_size, replaced_json_size};
 #[cfg(test)]
 mod tests;
 
@@ -286,6 +288,34 @@ impl Edit {
         };
         let path: usize = path.iter().map(path::weight).sum();
         path.saturating_add(value.map_or(0, path::weight))
+    }
+
+    /// Upper bound on the JSON bytes this edit can add to the projected view.
+    fn json_growth(&self) -> usize {
+        match &self.kind {
+            Kind::Set { path, value } => {
+                if matches!(value, Data::Nil) {
+                    return 0;
+                }
+                let key = match path.last() {
+                    Some(Data::String(key)) => path::json_str_len(key).saturating_add(2),
+                    _ => 0,
+                };
+                key.saturating_add(path::data_json_size(value))
+            },
+            Kind::Insert { value, .. } => path::data_json_size(value).saturating_add(1),
+            Kind::Move { .. } | Kind::Remove { .. } => 0,
+        }
+    }
+
+    /// The live map container and key replaced by a non-nil `Set`, if any.
+    fn replaced(&self, doc: &loro::LoroDoc) -> Option<(loro::ContainerID, String)> {
+        match &self.kind {
+            Kind::Set { path, value } if !matches!(value, Data::Nil) => {
+                path::replaced_target(doc, path)
+            },
+            _ => None,
+        }
     }
 
     /// Makes the change, only once all of it is known to be valid and to fit

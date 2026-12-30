@@ -337,7 +337,8 @@ moonframe mod install github.com/owner/repo   # or owner/repo, a git URL, a fold
 moonframe mod list | update | remove NAME | enable NAME | disable NAME
 ```
 
-Packages ship source only, so everything they run can be read first.
+Plugins can ship [prebuilt Wasm providers](docs/wasm-providers.md) so
+people can install and run them without Rust or Cargo.
 
 **Plugins…** in the app menu lists the reviewed ones made for the app you are
 in, and installs, removes and turns them on or off without a terminal; its

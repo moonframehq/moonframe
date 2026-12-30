@@ -1,6 +1,6 @@
 -- Adds an MCP server by hand: a URL, or a command and its words, and with
--- `options` how a URL signs in. The `mcp` provider writes it to Sheprd's list;
--- the key or token itself is typed in Sheprd, which keeps it.
+-- `options` how a URL signs in. The `mcp` provider writes it to Simple's list;
+-- the key or token itself is typed on the page once it is added.
 
 local segmented = use "segmented"
 
@@ -183,7 +183,7 @@ return component {
 			},
 			options and state.auth == "header" and field("header", state.header, "Header, such as X-API-Key"),
 			options and state.auth == "oauth" and field("client", state.client, "Your own client ID, if it needs one"),
-			options and (state.auth == "header" or state.auth == "bearer") and ui.text { "Sheprd asks for the key itself, and keeps it.", size = "small", tone = "muted" },
+			options and (state.auth == "header" or state.auth == "bearer") and ui.text { "Once it is added, you type the key itself.", size = "small", tone = "muted" },
 			state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
 		}
 	end,
