@@ -61,7 +61,55 @@ pub(super) fn unlisted_beside(
             Err(problem) => tracing::warn!("{problem}"),
         }
     }
-    extra.sort();
+    extra
+}
+
+/// Assigns each unlisted beside requirement the same `local/<name>` id that
+/// [`super::link_shipped`] would record in `packages.toml`, so layer priority
+/// does not shift when `app update` links it later.
+pub(super) fn unlisted_with_ids(
+    list: &List,
+    user: &Path,
+    app_folder: &Path,
+    manifest: &App,
+) -> Vec<(String, PathBuf)> {
+    let mut taken: BTreeSet<String> = list.package.keys().cloned().collect();
+    let mut pairs = Vec::new();
+    for path in unlisted_beside(list, user, app_folder, manifest) {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let mut id = format!("local/{name}");
+        let mut n = 1;
+        while taken.contains(&id) {
+            n += 1;
+            id = format!("local/{name}-{n}");
+        }
+        taken.insert(id.clone());
+        pairs.push((id, path));
+    }
+    pairs
+}
+
+/// Unlisted beside requirements of every linked app in `list`, enabled or not:
+/// for [`super::writers_over`], which scans disabled packages too since one
+/// can be enabled without asking.
+pub(super) fn all_from_list(list: &List, user: &Path) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut extra = Vec::new();
+    for (id, entry) in list.package.iter().filter(|(_, entry)| entry.link) {
+        let folder = entry.folder(user, id);
+        if !folder.is_dir() {
+            continue;
+        }
+        if let Ok(Some(manifest)) = App::read(&folder) {
+            for path in unlisted_beside(list, user, &folder, &manifest) {
+                if seen.insert(path.clone()) {
+                    extra.push(path);
+                }
+            }
+        }
+    }
     extra
 }
 
@@ -370,5 +418,99 @@ mod tests {
 
         assert_eq!(run(&["disable", "kit"]), std::process::ExitCode::SUCCESS);
         assert!(enabled_layers(&own, true).0.is_empty());
+    }
+
+    #[test]
+    fn writers_over_includes_provider_trusted_names_from_unlisted_requires() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let runs_kit = app.join("runs-kit");
+        let rival = dir.path().join("rival");
+        write(&app, MANIFEST, "[app]\nname = 'x'\n");
+        write(&app, "main.luau", SHELL);
+        write(
+            &runs_kit,
+            "providers/runs/provider.toml",
+            "kind = 'native'\n[settings]\nreaders = ['secret-reader']\n",
+        );
+        write(&rival, "mods/secret-reader/main.luau", SHELL);
+
+        let own = dir.path().join("own");
+        link(&own, app.to_str().unwrap(), &yes).unwrap();
+        write(
+            &app,
+            MANIFEST,
+            "[app]\nname = 'x'\nrequires = ['./runs-kit']\n",
+        );
+
+        let writers = super::super::writers_over(&own, &[]);
+        assert!(
+            writers.contains(&"secret-reader".to_owned()),
+            "missing provider-trusted mod in writers_over: {writers:?}"
+        );
+
+        // Installing a conflicting mod without --yes must prompt and fail closed
+        // when stdin has no answer.
+        let args: Vec<String> = ["link", rival.to_str().unwrap()]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(
+            super::super::run(&own, Some(&[]), &[], &[], &args),
+            std::process::ExitCode::FAILURE
+        );
+    }
+
+    #[test]
+    fn unlisted_requires_keep_same_layer_order_before_and_after_linking() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let a_kit = app.join("a-kit");
+        let z_kit = dir.path().join("z-kit");
+        write(&app, MANIFEST, "[app]\nname = 'x'\n");
+        write(&app, "main.luau", SHELL);
+        write(
+            &a_kit,
+            "providers/demo/provider.toml",
+            "kind = 'static'\n[data]\nfrom = 'a-kit'\n",
+        );
+        write(
+            &z_kit,
+            "providers/demo/provider.toml",
+            "kind = 'static'\n[data]\nfrom = 'z-kit'\n",
+        );
+
+        let user = dir.path().join("user");
+        let own = profile(&user, "x");
+        link(&own, app.to_str().unwrap(), &yes).unwrap();
+        link(&own, z_kit.to_str().unwrap(), &yes).unwrap();
+        write(
+            &app,
+            MANIFEST,
+            "[app]\nname = 'x'\nrequires = ['./a-kit']\n",
+        );
+
+        let folders = Folders {
+            builtin: dir.path().join("builtin"),
+            host: None,
+            user: Some(user),
+            profile: Some("x".into()),
+            bundled: None,
+        };
+        let a_real = a_kit.canonicalize().unwrap();
+        let z_real = z_kit.canonicalize().unwrap();
+        assert_eq!(enabled_layers(&own, true).0, vec![
+            a_real.clone(),
+            z_real.clone()
+        ]);
+        let before = folders.roots().folders("providers", "provider.toml")["demo"].clone();
+
+        link_shipped(&own, a_kit.to_str().unwrap(), &yes).unwrap();
+        assert_eq!(enabled_layers(&own, true).0, vec![a_real, z_real]);
+        let after = folders.roots().folders("providers", "provider.toml")["demo"].clone();
+        assert_eq!(
+            before, after,
+            "explicit linking switched the active provider"
+        );
     }
 }

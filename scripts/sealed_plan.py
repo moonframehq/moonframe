@@ -127,7 +127,7 @@ def profile_paths(user, profile):
     names([profile], "profile")
     folder = user / "profiles" / profile
     entries = manifest(folder / "packages.toml").get("package", {})
-    packages, apps, off = [], [], []
+    by_key, apps, off = {}, [], []
     known = set()
     linked_app = False
     for key, entry in sorted(entries.items()):
@@ -145,11 +145,20 @@ def profile_paths(user, profile):
             apps.append(path)
             linked_app = bool(entry.get("link"))
         else:
-            packages.append(path)
+            by_key[key] = path
     if len(apps) != 1:
         raise ValueError(f"profile {profile} must have exactly one enabled app package")
     if linked_app:
-        packages.extend(linked_app_requires(apps[0], known))
+        taken = set(entries.keys()) | set(by_key.keys())
+        for path in linked_app_requires(apps[0], known):
+            key = f"local/{path.name}"
+            n = 1
+            while key in taken:
+                n += 1
+                key = f"local/{path.name}-{n}"
+            taken.add(key)
+            by_key[key] = path
+    packages = [by_key[key] for key in sorted(by_key)]
     return apps[0], packages + shipped_on(apps[0], packages, off)
 
 
@@ -177,7 +186,6 @@ def linked_app_requires(app, known):
             continue
         seen.add(path)
         extra.append(path)
-    extra.sort()
     return extra
 
 

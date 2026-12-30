@@ -275,7 +275,7 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
             return (Vec::new(), None);
         },
     };
-    let mut folders = Vec::new();
+    let mut folders = BTreeMap::new();
     let mut app: Option<AppLayer> = None;
     let mut linked_app: Option<(PathBuf, App)> = None;
     for (id, entry) in list.package.iter().filter(|(_, entry)| entry.enabled) {
@@ -285,7 +285,9 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
             continue;
         }
         match App::read(&folder) {
-            Ok(None) => folders.push(folder),
+            Ok(None) => {
+                folders.insert(id.clone(), folder);
+            },
             Ok(Some(_)) if !apps => {
                 tracing::warn!("{id} is an app: it runs in a profile of its own");
             },
@@ -305,11 +307,11 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
         }
     }
     if let Some((folder, manifest)) = linked_app {
-        folders.extend(linked_requires::unlisted_beside(
-            &list, user, &folder, &manifest,
-        ));
+        for (id, path) in linked_requires::unlisted_with_ids(&list, user, &folder, &manifest) {
+            folders.insert(id, path);
+        }
     }
-    (folders, app)
+    (folders.into_values().collect(), app)
 }
 
 /// The id `source` installs as, as `moonframe mod list` shows it.
@@ -569,6 +571,7 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             }
             folders.push(folder);
         }
+        folders.extend(linked_requires::all_from_list(&list, user));
     }
     for folder in &folders {
         let Ok(entries) = fs::read_dir(folder.join("providers")) else {
