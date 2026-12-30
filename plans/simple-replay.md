@@ -111,8 +111,9 @@ Proposed, so that recordings nobody watches do not pile up:
 - A day still holds what the user typed in text fields, chats' titles and what
   mods keep in their own state (such as what a search of the chats found). A
   deleted chat must take those with it too.
-- A clip still being recorded, or filmed, when Simple quits leaves its recording
-  behind, with the chat text in it. Nothing deletes it yet.
+- A clip's recording holds the chat text, so it goes with its film, made or
+  not. Quitting while a clip is recorded drops the clip; quitting while its film
+  is made still gives the film. What a crash leaves is deleted at the next start.
 
 ## Privacy
 

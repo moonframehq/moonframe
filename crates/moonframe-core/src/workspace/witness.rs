@@ -114,10 +114,14 @@ impl Workspace {
         self.witness = None;
     }
 
-    /// Whether `module` is the shell, or a component the shell itself draws.
+    /// Whether `module` is the shell, or a component of the shell's own: none in
+    /// a mod it mounts, which may be anybody's.
     pub fn is_shells(&self, module: &str) -> bool {
         let mut at = module;
         while let Some(mounted) = self.instances.get(at) {
+            if matches!(mounted.of, InstanceOf::Mod(_)) {
+                return false;
+            }
             at = &mounted.owner;
         }
         at == SHELL

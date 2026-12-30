@@ -41,6 +41,9 @@ impl Writer {
     /// A new log at `path`, where there may be none yet.
     pub fn create(path: &Path) -> io::Result<Self> {
         let file = private_file(path)?;
+        // Until it is written out nobody takes it for one left behind. Not
+        // every disk has locks.
+        let _ = file.try_lock();
         Ok(Self {
             out: zstd::Encoder::new(BufWriter::new(file), LEVEL)?,
             plain: 0,

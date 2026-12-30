@@ -183,3 +183,27 @@ fn only_more_of_an_answer_is_told_from_anything_else() {
     other["chats"][0]["id"] = "d".into();
     assert!(!only_more(&one, &other));
 }
+
+#[test]
+fn what_nobody_knows_of_is_left_out() {
+    let secret = "hunter2";
+    let mut value = json!({
+        "auto": { "window-1": { "state": "stopped", "step": secret, "why": secret } },
+        "setup": { "sign_in": { "code": secret } },
+        "new field": [secret],
+        "cwd": "/home/me",
+        "chats": [{
+            "id": "c", "error": secret, "sign_in": { "code": secret }, "new field": secret,
+            "host": { "id": "h", "name": "Studio", "mod": "window-1", "tools": {
+                "error": secret, "asks": [{ "id": "1", "command": secret }],
+            } },
+            "view": { "status": "idle", "new field": { "text": secret }, "rows": [] },
+        }],
+    });
+    take_out(&mut value, CUTS);
+    assert!(!value.to_string().contains(secret), "{value:#}");
+    assert_eq!(value["auto"]["window-1"]["state"], "stopped");
+    assert_eq!(value["cwd"], "/home/me");
+    assert_eq!(value["chats"][0]["host"]["name"], "Studio");
+    assert_eq!(value["chats"][0]["view"]["status"], "idle");
+}

@@ -76,10 +76,13 @@ struct Asked {
     quiet: u64,
     /// Says how much of the film is made, for another process.
     progress: bool,
+    /// Deletes the recording then, whatever came of it: this app may have quit
+    /// by now, and a clip's holds what was said.
+    once: bool,
 }
 
 const USAGE: &str =
-    "usage: moonframe replay film FOLDER --out FILE.mp4 [--speed 10] [--rate 30] [--quiet SECONDS] [--progress]
+    "usage: moonframe replay film FOLDER --out FILE.mp4 [--speed 10] [--rate 30] [--quiet SECONDS] [--progress] [--once]
        moonframe replay check FOLDER --out FOLDER
        moonframe replay stats FOLDER";
 
@@ -94,11 +97,19 @@ impl Asked {
             rate: 30,
             quiet: u64::MAX,
             progress: false,
+            once: false,
         };
         while let Some(word) = words.next() {
-            if word == "--progress" {
-                asked.progress = true;
-                continue;
+            match word.as_str() {
+                "--progress" => {
+                    asked.progress = true;
+                    continue;
+                },
+                "--once" => {
+                    asked.once = true;
+                    continue;
+                },
+                _ => {},
             }
             let value = words.next().ok_or(USAGE)?;
             let number = || {

@@ -6,11 +6,15 @@
 //! One window is recorded at a time, the app's main one, and all of this but
 //! the writing happens on the main thread.
 
+mod leftover;
 mod session;
 mod writing;
 
-pub(super) use session::finish;
 pub(crate) use session::start;
+pub(super) use {
+    leftover::{forget, hold},
+    session::finish,
+};
 
 use {
     gpui_kit::{

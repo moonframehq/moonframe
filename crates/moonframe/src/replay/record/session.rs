@@ -3,7 +3,7 @@
 //! stands: the shell draws its mark from that, so nothing records unseen.
 
 use {
-    super::{RECORDER, RECORDING, Recorder, Stopping, Told, begin, lock, recorder},
+    super::{RECORDER, RECORDING, Recorder, Stopping, Told, begin, leftover, lock, recorder},
     crate::{app::MoonframeApp, replay::drive},
     futures::{StreamExt as _, channel::mpsc::UnboundedSender},
     gpui_kit::{App, AppContext as _, Context, Entity, Task, Window},
@@ -17,7 +17,7 @@ use {
         process::Stdio,
         rc::Rc,
         sync::atomic::Ordering,
-        time::{Duration, Instant},
+        time::{Duration, Instant, SystemTime},
     },
 };
 
@@ -27,7 +27,7 @@ const TICK: Duration = Duration::from_secs(1);
 /// this many seconds.
 const DAY_FILM: [&str; 6] = ["--speed", "10", "--quiet", "2", "--rate", "30"];
 /// A short one's: as it was, and smooth.
-const CLIP_FILM: [&str; 2] = ["--rate", "60"];
+const CLIP_FILM: [&str; 3] = ["--rate", "60", "--once"];
 
 thread_local! {
     static SESSION: RefCell<Session> = RefCell::default();
@@ -62,6 +62,18 @@ enum Now {
 }
 
 impl Session {
+    /// The clip being recorded.
+    fn clip(&mut self) -> Option<PathBuf> {
+        match &self.now {
+            Now::On {
+                take: Take::Clip,
+                folder,
+                ..
+            } => Some(folder.clone()),
+            _ => None,
+        }
+    }
+
     /// What `app.recording` says.
     fn data(&self) -> Data {
         let mut said = vec![(
@@ -105,7 +117,7 @@ impl Session {
 fn name(take: Take) -> &'static str {
     match take {
         Take::Day => "day",
-        Take::Clip => "clip",
+        Take::Clip => leftover::CLIP,
     }
 }
 
@@ -127,6 +139,13 @@ fn films() -> Result<PathBuf, String> {
     Ok(PathBuf::from(home).join("Movies").join(crate::title()))
 }
 
+/// Where this app's recordings go.
+fn recordings() -> PathBuf {
+    moonframe_packages::paths::state_dir()
+        .join("recordings")
+        .join(crate::app_id())
+}
+
 /// Says that the window can be recorded, and begins where the environment
 /// asks for it.
 pub(crate) fn start(
@@ -142,10 +161,16 @@ pub(crate) fn start(
         Some(_) => eprintln!("MOONFRAME_RECORD: not an absolute path"),
         None => app.tell_recording(cx),
     });
+    cx.background_spawn(async { leftover::sweep(&recordings(), SystemTime::now()) })
+        .detach();
     cx.on_app_quit(|cx| {
+        let clip = with(Session::clip);
         let ended = finish();
         cx.background_spawn(async move {
-            if let Some(Err(problem)) = ended.map(Stopping::wait) {
+            let ended = ended.map_or(Ok(()), Stopping::wait);
+            // Nobody is left to make a film of it.
+            let gone = clip.map_or(Ok(()), |folder| leftover::forget(&folder));
+            if let Err(problem) = ended.and(gone) {
                 tracing::warn!("{problem}");
             }
         })
@@ -210,10 +235,7 @@ impl MoonframeApp {
     }
 
     fn record(&mut self, take: Take, cx: &mut Context<Self>) {
-        let folder = moonframe_packages::paths::state_dir()
-            .join("recordings")
-            .join(crate::app_id())
-            .join(format!("{} {}", stamp(), name(take)));
+        let folder = recordings().join(format!("{} {}", stamp(), name(take)));
         self.record_to(take, folder, cx);
     }
 
@@ -262,10 +284,16 @@ impl MoonframeApp {
         if let Some(problem) = problem {
             self.workspace.end_witness();
             RECORDER.take();
-            with(|session| {
+            let clip = with(|session| {
+                let clip = session.clip();
                 session.problem = Some(problem);
                 session.now = Now::Off;
+                clip
             });
+            if let Some(folder) = clip {
+                cx.background_spawn(async move { leftover::forget(&folder) })
+                    .detach();
+            }
         }
         self.tell_recording(cx);
     }
@@ -299,8 +327,9 @@ impl MoonframeApp {
             (false, _) => self.after(
                 cx,
                 move |_| {
-                    stopping.wait()?;
-                    fs::remove_dir_all(&folder).map_err(|error| error.to_string())
+                    // Whatever was written goes.
+                    let ended = stopping.wait();
+                    leftover::forget(&folder).and(ended)
                 },
                 |_, ()| {},
             ),
@@ -308,7 +337,7 @@ impl MoonframeApp {
     }
 
     /// Makes a film of the recording in `folder`, once it is written out. The
-    /// recording of a clip, which holds what was said, goes once it has one.
+    /// recording of a clip, which holds what was said, goes with that.
     fn make_film(
         &mut self,
         stopping: Option<Stopping>,
@@ -319,12 +348,13 @@ impl MoonframeApp {
         self.after(
             cx,
             move |tell| {
-                stopping.map_or(Ok(()), Stopping::wait)?;
-                let film = film(&folder, take, tell)?;
+                let ended = stopping.map_or(Ok(()), Stopping::wait);
+                let film = ended.and_then(|()| film(&folder, take, tell));
                 if take == Take::Clip {
-                    fs::remove_dir_all(&folder).map_err(|error| error.to_string())?;
+                    // The film's process did, unless it never began.
+                    leftover::forget(&folder)?;
                 }
-                Ok(film)
+                film
             },
             |session, film| session.film = Some(film),
         );

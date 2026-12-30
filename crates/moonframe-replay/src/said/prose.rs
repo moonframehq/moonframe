@@ -32,17 +32,58 @@ const PLAIN: &[&str] = &[
     // keep-sorted end
 ];
 
-/// What of a view can hold what was said, thought or asked.
-const TALK: &[&str] = &[
+/// What of a chat's view is known to hold nothing said. What is not here is
+/// left out, as is what a later version adds.
+const VIEW: &[&str] = &[
     // keep-sorted start
-    "activities",
-    "message",
-    "opened",
-    "permissions",
-    "plan",
-    "queue",
-    "subagents",
-    "suggestions",
+    "accepts",
+    "agent",
+    "agents",
+    "commands",
+    "effort",
+    "last",
+    "mode",
+    "model",
+    "newest",
+    "pull_requests",
+    "reply",
+    "rows",
+    "session",
+    "settings",
+    "status",
+    "title",
+    "usage",
+    "working_for",
+    // keep-sorted end
+];
+
+/// The same of a chat beside its view.
+const CHAT: &[&str] = &[
+    // keep-sorted start
+    "agent", "asks", "cwd", "id", "owner", "session", "status",
+    // keep-sorted end
+];
+
+/// The same of the machine a chat runs on.
+const HOST: &[&str] = &["id", "mod", "name"];
+
+/// The same of the chats' data beside the chats: the app's own, and how it is
+/// set up.
+const APP: &[&str] = &[
+    // keep-sorted start
+    "agents",
+    "bar",
+    "busy",
+    "commands",
+    "controls",
+    "cwd",
+    "default",
+    "examples",
+    "interface",
+    "list_only_mods",
+    "new_chat_keys",
+    "program",
+    "reason",
     // keep-sorted end
 ];
 
@@ -75,25 +116,40 @@ const QUOTES: &[&str] = &[
 
 /// Leaves out all but the messages, which are marks by now.
 pub(super) fn hide(chats: &mut Value) {
-    for chat in super::each_chat(chats) {
-        if let Some(raw) = chat.get_mut("transcript") {
-            raw.take();
-        }
-        let Some(view) = chat.get_mut("view").and_then(Value::as_object_mut) else {
-            continue;
-        };
-        for (key, value) in view.iter_mut() {
-            match key.as_str() {
-                "rows" => value.as_array_mut().into_iter().flatten().for_each(row),
-                key if TALK.contains(&key) => all_but_plain(value),
-                _ => {},
-            }
+    for (key, value) in chats.as_object_mut().into_iter().flatten() {
+        match key.as_str() {
+            "chats" => value.as_array_mut().into_iter().flatten().for_each(chat),
+            key if ELSEWHERE.contains(&key) => quotes(value),
+            key if APP.contains(&key) => {},
+            _ => all_but_plain(value),
         }
     }
-    let elsewhere = chats.as_object_mut().into_iter().flatten();
-    for (_, value) in elsewhere.filter(|(key, _)| ELSEWHERE.contains(&key.as_str())) {
-        quotes(value);
+}
+
+fn chat(chat: &mut Value) {
+    for (key, value) in chat.as_object_mut().into_iter().flatten() {
+        match key.as_str() {
+            "transcript" => *value = Value::Null,
+            "view" => view(value),
+            "host" => all_but(HOST, value),
+            key if CHAT.contains(&key) => {},
+            _ => all_but_plain(value),
+        }
     }
+}
+
+fn view(view: &mut Value) {
+    let rows = view.get_mut("rows").and_then(Value::as_array_mut);
+    rows.into_iter().flatten().for_each(row);
+    all_but(VIEW, view);
+}
+
+/// Leaves out every text in the fields of `value` but those `known`.
+fn all_but(known: &[&str], value: &mut Value) {
+    let fields = value.as_object_mut().into_iter().flatten();
+    fields
+        .filter(|(key, _)| !known.contains(&key.as_str()))
+        .for_each(|(_, value)| all_but_plain(value));
 }
 
 fn hidden(text: &mut String) {

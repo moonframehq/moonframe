@@ -156,12 +156,48 @@ fn nobody_hears_once_it_ended() {
 }
 
 #[test]
-fn only_the_shell_and_what_it_draws_are_the_shells() {
+fn only_the_shell_and_its_components_are_the_shells() {
+    const DRAWS: &str = r#"
+        local inner = use "inner"
+        return component {
+            init = function() return {} end,
+            update = function(state) return state end,
+            build = function() return inner { id = "in" } end,
+        }
+    "#;
+    const INNER: &str = r#"
+        return component {
+            init = function() return {} end,
+            update = function(state) return state end,
+            build = function() return ui.text "in" end,
+        }
+    "#;
     let (dir, _) = app();
-    let shell = SHELL_SOURCE.replace("ui.mount \"part\"", "ui.mount { \"part\", id = \"one\" }");
+    fs::create_dir_all(dir.path().join("components")).unwrap();
+    fs::write(dir.path().join("components/draws.luau"), DRAWS).unwrap();
+    fs::write(dir.path().join("components/inner.luau"), INNER).unwrap();
+    let part = format!("local draws = use \"draws\"\n{PART}").replace(
+        "return ui.text(state.word)",
+        "return draws { id = \"theirs\" }",
+    );
+    fs::write(dir.path().join("mods/part/main.luau"), part).unwrap();
+    let shell = format!("local draws = use \"draws\"\n{SHELL_SOURCE}").replace(
+        "ui.mount \"part\"",
+        "ui.mount { \"part\", id = \"one\" }, draws { id = \"own\" }",
+    );
     fs::write(dir.path().join("main.luau"), shell).unwrap();
     let ws = Workspace::open(dir.path(), false);
-    let part = ws.instances.keys().next().cloned().unwrap();
-    assert!(ws.is_shells(SHELL) && ws.is_shells(&part));
+    let shells = |of: &str| {
+        let keys: Vec<&String> = ws
+            .instances
+            .keys()
+            .filter(|key| key.ends_with(of))
+            .collect();
+        assert!(!keys.is_empty(), "{of}: {:?}", ws.instances.keys());
+        keys.iter().all(|key| ws.is_shells(key))
+    };
+    assert!(ws.is_shells(SHELL) && shells("#own"));
+    // A mod it mounts is not, nor is what that draws, nor one that is not there.
+    assert!(!shells("#one") && !shells("#theirs"));
     assert!(!ws.is_shells("part") && !ws.is_shells("nobody"));
 }

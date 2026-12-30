@@ -4,7 +4,7 @@ use {
     super::{
         Asked, LOG, PROGRESS,
         player::{Day, Player},
-        pointer,
+        pointer, record,
         texts::{Texts, history},
     },
     crate::movie::Movie,
@@ -14,6 +14,7 @@ use {
     std::{
         collections::{BTreeMap, BTreeSet},
         fs,
+        io::{self, Write as _},
         path::{Path, PathBuf},
         sync::mpsc,
         time::{Duration, Instant},
@@ -74,10 +75,15 @@ pub(super) fn film(folders: &Folders, asked: &Asked) -> Result<String, String> {
     if out.exists() {
         return Err(format!("{} is already there", out.display()));
     }
+    let held = record::hold(&asked.folder);
     let made = draw(folders, asked, out);
+    drop(held);
     if made.is_err() {
         // Nothing can play the part of it there is.
         let _ = fs::remove_file(out);
+    }
+    if asked.once {
+        record::forget(&asked.folder)?;
     }
     made
 }
@@ -128,7 +134,8 @@ impl Progress {
         let percent = done * 100 / self.all.max(1);
         if self.asked && self.said != Some(percent) {
             self.said = Some(percent);
-            println!("{PROGRESS}{percent}");
+            // Who asked may have quit: the film is made all the same.
+            let _ = writeln!(io::stdout(), "{PROGRESS}{percent}");
         }
     }
 }
@@ -310,7 +317,7 @@ fn compare(was: &RgbaImage, shown: &RgbaImage) -> (f64, RgbaImage) {
 /// What a log holds, by kind and key.
 pub(super) fn stats(asked: &Asked) -> Result<String, String> {
     let path = asked.folder.join(LOG);
-    let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+    let failed = |error: io::Error| format!("{}: {error}", path.display());
     let mut reader = Reader::open(&path).map_err(failed)?;
     let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let (mut end, mut plain) = (0, 0);
