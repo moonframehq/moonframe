@@ -493,6 +493,7 @@ impl Workspace {
             let started = history.as_ref().map(|_| Instant::now());
             let span = crate::span!("update", module = to.as_str()).entered();
             let updated = module.update(&msg);
+            let failed = updated.is_err();
             drop(span);
             match updated {
                 Ok(sends) if sends.len() > MAX_SENDS_PER_UPDATE => {
@@ -522,6 +523,9 @@ impl Workspace {
                         .chain
                         .update(causes.as_ref().and_then(|c| c.current), false);
                 }
+            }
+            if failed {
+                self.breaks.failed(&to, msg);
             }
         }
         showed

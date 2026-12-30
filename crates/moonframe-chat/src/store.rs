@@ -51,6 +51,7 @@ impl Chats {
                 "chats": records, "warm": warm, "bar": state.bar.shared(), "leaving": leaving,
                 "interface": state.interface.shared(),
                 "quick": state.quick.record(), "kept": state.kept.record(),
+                "mends": state.versions.mends.record(),
                 "shown": state.shown.record(|id| state.chats.iter().any(|chat| chat.id == id)),
             })
             .to_string(),
