@@ -24,6 +24,21 @@ pub struct ToolAnswer {
     pub picture: Option<String>,
 }
 
+impl ToolAnswer {
+    /// Keep complete lines of a page snapshot, including its data warning.
+    /// A partial element could give an agent a misleading name or value.
+    pub fn page_text(mut text: String) -> String {
+        const OMITTED: &str = "\n[Page truncated: more elements or text omitted.]";
+        if text.len() <= MAX_ANSWER {
+            return text;
+        }
+        let end = text.floor_char_boundary(MAX_ANSWER - OMITTED.len());
+        text.truncate(text[..end].rfind('\n').unwrap_or(end));
+        text.push_str(OMITTED);
+        text
+    }
+}
+
 /// `{ call = msg.call, text = "<answer>", picture = "<path>" }`, or `error`
 /// alone.
 pub(super) fn answer(msg: &Data) -> Result<ToolAnswer, Error> {
@@ -118,6 +133,17 @@ fn only(msg: &Data, keys: &[&str]) -> Option<BTreeMap<String, Data>> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dense_page_fits_in_a_tool_answer() {
+        let exact = "x".repeat(MAX_ANSWER);
+        assert_eq!(ToolAnswer::page_text(exact.clone()), exact);
+        let text = ToolAnswer::page_text(format!("Page data\n{}", "[s1e2] 表示\n".repeat(5000)));
+        assert!(text.starts_with("Page data\n"));
+        assert!(text.ends_with("表示\n[Page truncated: more elements or text omitted.]"));
+        let msg = Data::map([("call", "c1".into()), ("text", text.clone().into())]);
+        assert_eq!(answer(&msg).unwrap().told, Ok(text));
+    }
 
     #[test]
     fn an_answer_is_text_or_an_error() {

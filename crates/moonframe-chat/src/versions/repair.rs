@@ -1,7 +1,7 @@
 //! First creation only. Run on the version worker with a detached copy of
 //! the window, no other user mods, persistent state or provider dispatch.
 use {
-    super::{Files, Job, Keeping, files},
+    super::{Files, Job, files, keeping::Keeping},
     crate::{Chat, Phase, State, commands, link, lock},
     herdr_chat_protocol::{CommandId, EntryKind, Status, TurnEnd},
     moonframe_core::{AppLayer, Roots, Workspace},
@@ -16,6 +16,29 @@ const NOTICE: &str = "Simple automatically checked this window. This is a diagno
 pub(crate) struct Run {
     pub(crate) sent: usize,
     pub(crate) checks: Vec<Option<String>>,
+    /// The latest sent, and the chat's last entry as it was.
+    after: Option<(CommandId, u64)>,
+}
+
+/// Whether a repair was sent to `chat` that its agent has not begun on yet.
+pub(super) fn asked(chat: &Chat) -> bool {
+    let after = chat.validation.as_ref().and_then(|run| run.after);
+    after.is_some_and(|(_, entry)| last(chat) == Some(entry))
+}
+
+/// The agent of `chat` takes up no repair sent before: the program refused
+/// `command`, or the connection is gone, with none.
+pub(crate) fn unsent(chat: &mut Chat, command: Option<CommandId>) {
+    if let Some(run) = &mut chat.validation
+        && command.is_none_or(|command| run.after.is_some_and(|(sent, _)| sent == command))
+    {
+        run.after = None;
+    }
+}
+
+fn last(chat: &Chat) -> Option<u64> {
+    let entries = &chat.transcript.as_ref()?.entries;
+    entries.last().map(|last| last.id.0)
 }
 
 fn eligible(state: &State, id: &str, entry: u64) -> bool {
@@ -109,6 +132,8 @@ pub(super) fn check(keeping: &Keeping, job: &Job, files: &Files) {
 }
 
 fn respond(chat: &mut Chat, problem: Option<String>) {
+    let entry = last(chat);
+    let command = CommandId::random();
     let Some(run) = &mut chat.validation else {
         return;
     };
@@ -129,13 +154,9 @@ fn respond(chat: &mut Chat, problem: Option<String>) {
         serde_json::Value::String(problem)
     );
     let text = moonframe_chat_view::frame(&context, "Simple · Automatic window repair");
-    if link::command(
-        writer,
-        CommandId::random(),
-        commands::typed(text, vec![]),
-        false,
-    ) {
+    if link::command(writer, command, commands::typed(text, vec![]), false) {
         run.sent += 1;
+        run.after = entry.map(|entry| (command, entry));
     }
 }
 

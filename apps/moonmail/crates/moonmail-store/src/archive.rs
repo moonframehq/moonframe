@@ -1,5 +1,6 @@
 use {
     crate::{Error, IngestError, Result},
+    moonkit_sqlite::{CheckpointMode, Retry, WalRequest},
     moonmail_core::{
         BlobStore, MessageId, MimeParser, ParsedMessage, ReplyAddresses, SearchDocument,
     },
@@ -10,16 +11,7 @@ use {
 /// Current `archive.sqlite3` schema version (`PRAGMA user_version`).
 pub const SCHEMA_VERSION: i64 = 40;
 
-/// Result of a SQLite `PRAGMA wal_checkpoint(...)` call.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct WalCheckpoint {
-    /// Non-zero when a reader prevented all frames from being checkpointed.
-    pub busy: i64,
-    /// Total frames currently in the WAL file.
-    pub log_frames: i64,
-    /// Frames successfully moved from the WAL back into the database file.
-    pub checkpointed_frames: i64,
-}
+pub use moonkit_sqlite::WalCheckpoint;
 
 pub struct Archive {
     pub(crate) connection: Connection,
@@ -110,33 +102,11 @@ pub(crate) fn read_transaction(
     rusqlite::Transaction::new_unchecked(connection, TransactionBehavior::Deferred)
 }
 
-fn is_busy(error: &rusqlite::Error) -> bool {
-    matches!(
-        error.sqlite_error_code(),
-        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
-    )
-}
-
-/// Enable WAL mode without failing on simultaneous first-open races, where
-/// SQLite returns `SQLITE_BUSY` immediately instead of waiting `busy_timeout`.
-fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        match connection.pragma_query_value::<String, _>(None, "journal_mode", |row| row.get(0)) {
-            Ok(mode) if mode.eq_ignore_ascii_case("wal") => return Ok(()),
-            Ok(_) => {},
-            Err(error) if is_busy(&error) && std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            },
-            Err(error) => return Err(error),
-        }
-        match connection.pragma_update(None, "journal_mode", "WAL") {
-            Ok(()) => return Ok(()),
-            Err(error) if is_busy(&error) && std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(10));
-            },
-            Err(error) => return Err(error),
+impl From<moonkit_sqlite::Error> for Error {
+    fn from(error: moonkit_sqlite::Error) -> Self {
+        match error {
+            moonkit_sqlite::Error::Sqlite(source) => Error::Sqlite(source),
+            other => Error::Wal(other),
         }
     }
 }
@@ -149,7 +119,8 @@ impl Archive {
         // reading preconditions, avoiding un-retryable WAL snapshot upgrades.
         connection.set_transaction_behavior(TransactionBehavior::Immediate);
         connection.busy_timeout(Duration::from_secs(10))?;
-        enable_wal(&connection)?;
+        let retry = Retry::fixed(Duration::from_secs(10), Duration::from_millis(10))?;
+        moonkit_sqlite::enable_wal(&connection, WalRequest::Probe, retry)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         let transaction = connection.transaction()?;
@@ -515,12 +486,18 @@ impl Archive {
 
     /// Run a non-blocking `PRAGMA wal_checkpoint(PASSIVE)` on this connection.
     pub fn wal_checkpoint_passive(&self) -> Result<WalCheckpoint> {
-        self.wal_checkpoint("PASSIVE")
+        Ok(moonkit_sqlite::checkpoint(
+            &self.connection,
+            CheckpointMode::Passive,
+        )?)
     }
 
     /// Run `PRAGMA wal_checkpoint(TRUNCATE)` on this connection (clean shutdown).
     pub fn wal_checkpoint_truncate(&self) -> Result<WalCheckpoint> {
-        self.wal_checkpoint("TRUNCATE")
+        Ok(moonkit_sqlite::checkpoint(
+            &self.connection,
+            CheckpointMode::Truncate,
+        )?)
     }
 
     /// Run `PRAGMA wal_checkpoint(TRUNCATE)` without waiting on `busy_timeout`.
@@ -529,25 +506,9 @@ impl Archive {
     /// falls back to a non-blocking `PASSIVE` checkpoint so shutdown never
     /// stalls for `busy_timeout`.
     pub fn wal_checkpoint_truncate_nowait(&self) -> Result<WalCheckpoint> {
-        let _ = self.connection.busy_timeout(Duration::ZERO);
-        let result = self.wal_checkpoint("TRUNCATE");
-        let _ = self.connection.busy_timeout(Duration::from_secs(10));
-        match result {
-            Ok(cp) if cp.busy == 0 => Ok(cp),
-            Ok(_) | Err(_) => self.wal_checkpoint_passive(),
-        }
-    }
-
-    fn wal_checkpoint(&self, mode: &str) -> Result<WalCheckpoint> {
-        let sql = format!("PRAGMA wal_checkpoint({mode})");
-        let checkpoint = self.connection.query_row(&sql, [], |row| {
-            Ok(WalCheckpoint {
-                busy: row.get(0)?,
-                log_frames: row.get(1)?,
-                checkpointed_frames: row.get(2)?,
-            })
-        })?;
-        Ok(checkpoint)
+        Ok(moonkit_sqlite::checkpoint_truncate_nowait(
+            &self.connection,
+        )?)
     }
 
     pub fn mailbox(&self, account: &str, name: &str) -> Result<i64> {

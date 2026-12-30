@@ -77,6 +77,8 @@ pub enum Error {
     },
     #[error("cannot start the activity writer: {0}")]
     Thread(std::io::Error),
+    #[error(transparent)]
+    Wal(moonkit_sqlite::Error),
     // keep-sorted end
 }
 
