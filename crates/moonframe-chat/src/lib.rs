@@ -71,6 +71,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
+//! - `{ live_link = chat }` shares new messages with a read-only guest. Only the
+//!   shell may start or stop a link (`{ stop_sharing = chat }`). See `share`.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
@@ -159,6 +161,7 @@ mod room;
 #[cfg(unix)]
 mod scheduler;
 mod setup;
+mod share;
 mod shown;
 mod start;
 mod store;
@@ -170,6 +173,7 @@ mod words;
 // keep-sorted end
 
 pub use copies::{Fill, set_copy_fill};
+use program::end_chat;
 
 use {
     herdr_chat_protocol::{Command, CommandId, Cursor, EndpointId, Transcript},
@@ -223,6 +227,7 @@ pub(crate) struct Chat {
     /// Nothing was sent yet: its first prompt also brings the words the app
     /// has for every new chat (`mcp::offer_words`).
     pub(crate) fresh: bool,
+    pub(crate) validation: Option<versions::repair::Run>,
     /// The settings `start` picked, encoded, for a session not opened yet.
     pub(crate) settings: Option<String>,
     /// The names of the MCP servers its program was started with: an agent may
@@ -264,6 +269,7 @@ impl Chat {
             phase: Phase::Starting,
             context: None,
             fresh: false,
+            validation: None,
             settings: None,
             given: Vec::new(),
             transcript: None,
@@ -293,6 +299,7 @@ pub(crate) struct Pending {
 #[derive(Default)]
 pub(crate) struct State {
     teams: helpers::Teams,
+    sharing: share::Sharing,
     #[cfg(unix)]
     scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
@@ -354,6 +361,7 @@ impl State {
 
     /// Chat `id` changed, so what is shared did, unless no mod sees it yet.
     pub(crate) fn touch(&mut self, id: &str) {
+        self.sharing.changed(id);
         self.dirty |= !self.is_warm(id);
     }
 
@@ -367,6 +375,7 @@ impl State {
         why: &str,
         include_held: bool,
     ) {
+        self.stop_sharing(chat);
         let held_ids: Vec<CommandId> = if include_held {
             Vec::new()
         } else {
@@ -435,6 +444,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
@@ -594,6 +604,7 @@ impl Native for Chats {
             });
             state.versions =
                 versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
+            state.versions.repair = state.builds && on("repair_windows");
         }
         #[cfg(unix)]
         if scheduler_enabled && let Some(store) = &self.store {
@@ -666,7 +677,7 @@ impl Native for Chats {
             }
             send(host, from, &answer);
             // What it answers with is no part of `app.chat`.
-            if matches!(action, "earlier" | "tool_output") {
+            if matches!(action, "earlier" | "tool_output" | "share_name") {
                 return;
             }
         }
@@ -681,6 +692,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.stop_active_share();
         state.teams.stop();
         state.hang_up();
         let recordings: Vec<Chat> = state
@@ -807,6 +819,9 @@ impl Chats {
                 return None;
             },
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
+            "share_name" | "live_link" | "copy_live_link" | "stop_sharing" => {
+                self.share(host, from, action, message)
+            },
             "export" => export::start(
                 &self.state,
                 host,
@@ -925,6 +940,8 @@ fn send_command(
         &command,
         Command::Prompt { text, .. } if !bang::is_slash_command(text)
     );
+    let supersedes = matches!(command, Command::Cancel | Command::SendNow { .. })
+        || matches!(command, Command::Prompt { .. }) && (!chat.fresh || !prompts);
     let uploads = chat.uploads(&command);
     match chat.writer.as_mut() {
         Some(writer) if !uploads && !waits && chat.held.is_empty() => {
@@ -946,6 +963,9 @@ fn send_command(
             }
         },
     }
+    if supersedes {
+        chat.validation = None;
+    }
     // The start's context belongs to the first prompt sent, even one that
     // brought its own instead.
     if prompts {
@@ -961,19 +981,6 @@ fn send_command(
     });
     // Answered when the program acknowledges it.
     Ok(None)
-}
-
-/// Ends a chat's program, when it is still the one the chat started. It waits
-/// on other programs: `chat` is out of the state, and that unlocked.
-fn end_chat(chat: &mut Chat) {
-    if let Some(writer) = chat.writer.take() {
-        writer.close();
-    }
-    let here = chat.endpoint.as_ref().filter(|_| chat.host.is_none());
-    let alive = here.is_some_and(program::alive);
-    if alive && let Some(pid) = chat.pid {
-        program::end(pid);
-    }
 }
 
 fn now_ms() -> u64 {

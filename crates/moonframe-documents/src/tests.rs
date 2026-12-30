@@ -8,6 +8,8 @@ use {
     tempfile::{TempDir, tempdir},
 };
 
+mod provider;
+
 struct Fixture {
     _temp: TempDir,
     folder: PathBuf,

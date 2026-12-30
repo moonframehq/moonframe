@@ -13,7 +13,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// The most a mod keeps, the newest: more than a chat's steps show.
+/// The newest pictures across every page of one mod.
 const MOST: usize = 50;
 /// How long one is kept at most, once another is taken.
 const AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -30,7 +30,7 @@ fn folder(images: &Path, owner: &str) -> PathBuf {
 }
 
 /// Keeps `png` for the mod `owner`, and lets go of its oldest.
-pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<PathBuf> {
+pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<(PathBuf, Vec<PathBuf>)> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now();
     let since = now
@@ -44,8 +44,16 @@ pub(crate) fn keep(images: &Path, owner: &str, png: &[u8]) -> io::Result<PathBuf
         since.as_millis(),
         std::process::id()
     );
-    dir::write(images, owner, &name, png, |names| gone(names, since))?;
-    Ok(folder(images, owner).join(name))
+    let root = folder(images, owner);
+    let mut expired = Vec::new();
+    dir::write(images, owner, &name, png, |names| {
+        let remove = gone(names, since);
+        // At most MOST previous captures could still be in use. Bound the
+        // reply even if another program filled the folder.
+        expired.extend(remove.iter().rev().take(MOST).map(|old| root.join(old)));
+        remove
+    })?;
+    Ok((root.join(name), expired))
 }
 
 /// Which of the files `names` go as another is kept at `now`: only pictures,
@@ -209,7 +217,7 @@ mod tests {
         use std::os::unix::fs::symlink;
         let images = tempfile::tempdir().unwrap();
         let images = images.path();
-        let own = keep(images, "browser", PNG).unwrap();
+        let (own, _) = keep(images, "browser", PNG).unwrap();
         let read = |owner: &str, path: &Path| read(images, owner, path.to_str().unwrap());
         assert_eq!(read("browser", &own).unwrap(), PNG);
         assert!(read("other", &own).is_err());
@@ -282,12 +290,14 @@ mod tests {
     #[test]
     fn the_oldest_go() {
         let images = tempfile::tempdir().unwrap();
-        let first = keep(images.path(), "browser", b"1").unwrap();
-        for _ in 0..MOST {
-            keep(images.path(), "browser", b"2").unwrap();
+        let (first, _) = keep(images.path(), "browser", b"1").unwrap();
+        for _ in 1..MOST {
+            assert!(keep(images.path(), "browser", b"2").unwrap().1.is_empty());
         }
+        let (_, expired) = keep(images.path(), "browser", b"3").unwrap();
         let kept = fs::read_dir(first.parent().unwrap()).unwrap().count();
         assert_eq!(kept, MOST);
         assert!(!first.exists());
+        assert_eq!(expired, [first]);
     }
 }

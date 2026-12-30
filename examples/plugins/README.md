@@ -11,6 +11,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Agent Talk](agent-talk) | Simple | What your agents and their sub-agents say to each other, with the last 24 hours to play again, as an app in the activity bar. |
 | [Agents](agents) | Simple | A live map of every coding-agent session over the last week, with timeline playback and search. On from the start. |
 | [Beside](beside) | Simple | The chats you have open next to each other, as many as fit. |
+| [Browser](browser) | Simple | A web page beside the chat that you and its agent both use, with a picture of each thing it did (macOS so far). |
 | [Caffeine](caffeine) | Simple | A cup that keeps your computer awake, until you say or until your chats finish. |
 | [Calendars](calendars) | Simple | Your Mac's calendars, read-only, for chat windows and the `calendar_events` tool. On from the start. |
 | [Chat List](chat-list) | Simple | Your apps and chats by name on the left, in place of the activity bar. |
@@ -26,6 +27,7 @@ package of its own: one mod, and a provider where it needs one.
 | [Mail Archive](msgvault) | Simple | Search your local msgvault mail archive from a chat and view results in a window. On from the start. |
 | [Memories](memories) | Simple | Review and edit memories, or learn from past chats. On from the start. |
 | [Memory Usage](memory-usage) | Simple | How much memory Simple and each chat's agent use, in the line under the chat. On from the start. |
+| [Metrics](metrics) | Simple | Simple's own numbers over time: tokens, turns, memory and the actions you use most, as an app in the activity bar. |
 | [Past Chats](past-chats) | Simple | Search, filter and continue every chat you had with an agent across Simple and other apps. On from the start. |
 | [Project Editor](project-editor) | Simple | Project files, a code editor that saves on leave, and a live shell, ready for any chat's window. On from the start. |
 | [Review Queue](review-queue) | Starter | The pull requests that wait for you, with how their checks stand. |

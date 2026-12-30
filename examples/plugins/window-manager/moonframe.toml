@@ -1,0 +1,4 @@
+[plugin]
+description = "Find and organize saved windows, apps and their chats, and control the Simple window"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"search","ink":"muted-foreground"}},{"bar":{"width":0.55,"ink":"muted-foreground/50"}}]]},{"ink":"accent/12","lines":[[{"icon":{"name":"app-window","ink":"accent"}},{"bar":{"width":0.45,"ink":"foreground"}},{"icon":{"name":"pin","ink":"accent"}}]]},{"lines":[[{"icon":{"name":"layout-grid","ink":"muted-foreground"}},{"bar":{"width":0.36,"ink":"foreground"}}],[{"icon":{"name":"message-square","ink":"muted-foreground"}},{"bar":{"width":0.5,"ink":"foreground"}}]]}]}'
+title       = "Window Manager"

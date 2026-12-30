@@ -154,6 +154,8 @@ enum Scene {
 
 #[path = "../tests/support/simple.rs"]
 mod simple;
+#[path = "../tests/support/simple_manifest.rs"]
+mod simple_manifest;
 
 fn bench(label: &str, chats: usize, signed_in: Option<usize>, scene: Scene) -> BenchResult {
     if let Some(filter) = std::env::args().skip(1).find(|arg| !arg.starts_with('-'))

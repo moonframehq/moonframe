@@ -79,6 +79,7 @@ type Props = {
 	id: string?,
 	-- The app shown, one of `simple-apps`.
 	open: any,
+	directory: { apps: { any }, saved_uis: { any } }?,
 }
 
 -- How wide the panel beside an app starts, and the least of each.
@@ -337,6 +338,7 @@ return component {
 	when = "Simple's shell only: the shell hands it what apps ask on `simple/app-chat`.",
 	props = {
 		["open"] = "the app shown, one of `simple-apps`",
+		["directory"] = "window titles and IDs while Window Manager is shown",
 	},
 	styles = {
 		[".app-chat"] = { background = "secondary/50", border = "left", border_color = "border" },
@@ -484,7 +486,11 @@ return component {
 	build = function(props: Props, state: State, app: any)
 		local open = props.open
 		local how = open and state.open[open.id]
-		local shown = open and ui.mount { open.id, id = "shown", props = { shown = true, alone = not how, chat_key = state.key } }
+		local directory = props.directory
+		local shown = open and ui.mount { open.id, id = "shown", props = {
+			shown = true, alone = not how, chat_key = state.key,
+			apps = directory and directory.apps, saved_uis = directory and directory.saved_uis,
+		} }
 		local persona, personas = active_persona(state, open)
 		local current_chat = if how and open then chat_of(state, open) else nil
 		local active_seat = if how and open then (seat_for(state, open, persona, current_chat)) else nil

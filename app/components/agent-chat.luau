@@ -20,6 +20,7 @@ type Props = {
 	cwd: string?,
 	context: string?,
 	brief: string?,
+	recipes: boolean?,
 	modes: { [string]: string }?,
 	compact: boolean?,
 	machines: boolean?,
@@ -219,17 +220,6 @@ local function picks_of(props: Props, state: State): any
 	return all[agent]
 end
 
--- What a new chat starts with, to show: the picks, else the app's `modes`.
-local function start_picks(props: Props, state: State, agent: string): any
-	local picks = (state.picks or {})[new_agent(props, state)]
-	local mode = (props.modes or {})[agent]
-	if mode and (picks == nil or picks.mode == nil) then
-		picks = if picks then table.clone(picks) else {}
-		picks.mode = mode
-	end
-	return picks
-end
-
 -- How a new chat starts, whichever agent it is.
 local function start_of(props: Props, state: State): any
 	local agent = new_agent(props, state)
@@ -301,7 +291,8 @@ local function send_prompt(props: Props, state: State, text: string, typed: bool
 			start[key] = value
 		end
 		start.start = new_agent(props, state)
-		local start_brief = if start.host then props.remote_brief or props.brief else props.brief
+		local start_brief = if start.host then props.remote_brief or props.brief
+			elseif props.recipes then (use "chat-recipes" { brief = props.brief, prompt = prompt } :: any) else props.brief
 		local first_ctx, prompt_ctx, has_ctx = chat_context.first_turn(start_brief, props.context, active_pin)
 		start.context, start.id, start.servers = first_ctx, "agent-chat-start", state.servers
 		state.waiting = { prompt = prompt, files = files, typed = typed, context = prompt_ctx, has_context = has_ctx }
@@ -485,7 +476,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 	}
 	local settings = chat_controls {
 		controls = controls,
-		picks = if view then nil else start_picks(props, state, agent),
+		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], (props.modes or {})[agent]),
 		agent = if view then nil else agent,
 		open = state.open,
 		compact = compact,
@@ -543,6 +534,7 @@ return component {
 		["cwd"] = "the folder a new chat starts in (default the provider's)",
 		["context"] = "text put before every prompt for the agent (what the user is looking at); never shown in the user's bubble",
 		["brief"] = "text for the agent before the first prompt of a chat it starts, once: what the app is and what it may do; needs no `context`, which goes with every prompt instead",
+		["recipes"] = "add layout ideas matching the first local prompt to the brief",
 		["modes"] = "by agent, the mode a new chat starts in unless the user picks another (ids from `app.chat.controls`)",
 		["continued"] = "show a resumed session's conversation from before right away, not behind a button",
 		["room"] = "sent when more shows than the empty field on its line (a menu, files, a longer prompt, the chat starting), for a window that opens only as high as that",

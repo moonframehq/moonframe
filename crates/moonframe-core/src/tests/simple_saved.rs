@@ -2,6 +2,8 @@
 //! shell hands the chat provider what the window keeps, gives it back as an
 //! earlier version returns, and starts new chats on a saved one.
 
+mod received;
+
 use {
     super::*,
     crate::{AppLayer, Request, Roots, SHELL},
@@ -23,7 +25,10 @@ fn map<const N: usize>(fields: [(&'static str, Data); N]) -> Data {
 }
 
 fn roots(user: &Path) -> Roots {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    roots_at(user, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+fn roots_at(user: &Path, root: &Path) -> Roots {
     let app = AppLayer {
         path: root.join("apps/simple"),
         keep: Vec::new(),
@@ -834,4 +839,126 @@ fn a_saved_ui_reads_nothing_said_in_the_chats() {
     ws.send(SHELL, SHELL, map([("open_ui", "saved-1".into())]));
     let view = format!("{:?}", ws.slot("saved-1#shown").unwrap().view());
     assert!(view.contains("Runs rows false saved false"), "{view}");
+}
+
+#[test]
+fn share_from_a_saved_card_never_asks_for_a_live_window_or_chat() {
+    const SHARE: &str = "shell/chat-history#list/saved-uis#saved/share-ui#saved-1";
+    let user = folder();
+    let mut ws = launch(user.path(), &Memory::default());
+    ws.send(SHELL, SHELL, "show-saved".into());
+    settle(&mut ws);
+    let card = map([
+        ("id", "saved-1".into()),
+        ("name", "My/day".into()),
+        ("updated", "123".into()),
+        ("missing_board", true.into()),
+    ]);
+    ws.send(
+        SAVED,
+        SAVED,
+        map([
+            ("action", "list_ui".into()),
+            ("list", Data::List(vec![card])),
+        ]),
+    );
+    ws.send(SAVED, SAVED, map([("menu", "saved-1".into())]));
+    ws.send(SAVED, SAVED, map([("act", "share".into())]));
+    assert!(text(&ws, SHARE).contains("Your chat stays private"));
+    assert!(text(&ws, SHARE).contains("leave out shared diagram contents"));
+    let picked = map([("picked", true.into()), ("path", "/out/day.simple".into())]);
+    ws.send(SHARE, SHARE, picked.clone());
+    assert!(settle(&mut ws).is_empty());
+    ws.send(SHARE, SHARE, "save".into());
+    let requests = ws.take_requests();
+    let [(_, Request::Pick(pick))] = &requests[..] else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(pick.name.as_deref(), Some("My day.simple"));
+    ws.send(SHARE, SHARE, map([("picked", true.into())]));
+    assert!(settle(&mut ws).is_empty());
+    ws.send(SHARE, SHARE, "save".into());
+    ws.take_requests();
+    ws.send(SHARE, SHARE, picked);
+    assert!(ws.take_requests().is_empty());
+    let messages = settle(&mut ws);
+    let send = find(&messages, "send_ui");
+    assert_eq!(send.get("send_ui"), Some(&"saved-1".into()));
+    assert_eq!(send.get("updated"), Some(&"123".into()));
+    assert_eq!(send.get("to"), Some(&"/out/day.simple".into()));
+    assert!(send.get("state").is_none() && send.get("send_copy").is_none());
+    ws.send(
+        SHARE,
+        SHARE,
+        map([
+            ("action", "send_ui".into()),
+            ("reply", "save".into()),
+            ("ok", false.into()),
+            ("error", "No space".into()),
+        ]),
+    );
+    assert!(text(&ws, SHARE).contains("No space"));
+    ws.send(SHARE, SHARE, "share".into());
+    let messages = settle(&mut ws);
+    assert!(find(&messages, "send_ui").get("to").is_none());
+    let reply = map([
+        ("action", "send_ui".into()),
+        ("reply", "share".into()),
+        ("ok", true.into()),
+        ("path", "/cache/day.simple".into()),
+    ]);
+    ws.send(SHARE, SHARE, reply.clone());
+    assert!(matches!(&ws.take_requests()[..], [(_, Request::Share(_))]));
+    ws.send(SHARE, SHARE, reply);
+    assert!(ws.take_requests().is_empty());
+    ws.send(SHARE, SHARE, "dismiss".into());
+    assert!(ws.slot(SHARE).is_none());
+}
+
+#[test]
+fn a_received_ui_has_no_chat_pane_and_stays_confined() {
+    let user = folder();
+    let copy = tempfile::tempdir().unwrap();
+    write(
+        copy.path(),
+        "window/main.luau",
+        r#"return mod {
+        init = function(previous) return previous or { count = 0 } end,
+        view = function(state, app, props)
+            return ui.text(`alone {tostring(props and props.alone)} chat {tostring(app.chat)} count {state.count}`)
+        end,
+    }"#,
+    );
+    write(
+        copy.path(),
+        "state.json",
+        r##"{ "#shown": { "count": 7 } }"##,
+    );
+    let entries = crate::entries::Entries::default();
+    entries
+        .add_received("snapshot", copy.path().join("window"))
+        .unwrap();
+    let mut ws = Workspace::open(entries.apply(roots(user.path())), false);
+    let item = map([
+        ("id", "snapshot".into()),
+        ("title", "Calendar".into()),
+        ("window", true.into()),
+        ("messages", Data::List(vec![])),
+    ]);
+    ws.set_host("chat", map([("copies", Data::List(vec![item]))]));
+    // "Show Only the Chat" can already be set or invoked while the copy is open.
+    ws.send(SHELL, SHELL, "alone".into());
+    ws.send(SHELL, SHELL, map([("copy", "snapshot".into())]));
+    let check = |ws: &Workspace| {
+        let visible = ws.drawn_text(&crate::TextOf::Mod(SHELL.into())).unwrap();
+        assert!(visible.contains("alone true chat nil count 7"), "{visible}");
+        assert!(!visible.contains("A copy someone sent"));
+        assert!(!text(ws, SHELL).contains("Show the window again"));
+    };
+    check(&ws);
+    for command in ["alone", "alone", "show-window", "hide-window"] {
+        ws.send(SHELL, SHELL, command.into());
+        check(&ws);
+    }
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }
