@@ -11,7 +11,7 @@ local forum_places = use "forum-places"
 local places: any = forum_places {}
 
 -- The most characters of a title, and of what a wake says of a post.
-local LONGEST, TOLD = 80, 160
+local LONGEST, TOLD = 60, 160
 -- The most a chat waits for at once.
 local WAITS = 10
 -- Words that tell no subject from another.
@@ -258,7 +258,7 @@ local function due(state: any, chats: { any }?, chat_of: any, stand: any): { any
 			if over == true then
 				table.insert(wake.said, `#{one.post} will not be: its chat is gone.`)
 			elseif first then
-				table.insert(wake.said, `#{over.n}, on #{one.post}, from {if over.user then "the user, in person" else cut(over.title or "another agent", 40)}: {cut(over.text, TOLD)}`)
+				table.insert(wake.said, `#{over.n}, on #{one.post}, from {if over.user then "the user, in person" else cut(over.name or over.title or "another agent", 40)}: {cut(over.text, TOLD)}`)
 			else
 				table.insert(wake.said, `#{over.n}, on #{one.post}.`)
 			end

@@ -2,8 +2,9 @@
 -- functions. Who posts, from which computer and when come with the call, from
 -- the app: an agent can't pass for another.
 --
--- A post is `{ n, at, by, agent, title, host, kind, text, project, branch,
+-- A post is `{ n, at, by, name, agent, title, host, kind, text, project, branch,
 -- files, answers, thread, done, unheard }`: `by` the window of the chat it is from,
+-- `name` what its agent calls itself, one of several in that chat,
 -- `done` the post that ended what it began or answered it, and `unheard` why a
 -- poke did not wake the chat. One the user wrote on the page has `user` and no
 -- `by`: only the page makes those.
@@ -24,6 +25,8 @@ local LASTING: { [string]: boolean } = { found = true, note = true, suggest = tr
 local LONGEST, LONGEST_POKE = 600, 300
 -- And of the user's own.
 local LONGEST_OWN = 1000
+-- The most characters of the name an agent gives itself.
+local LONGEST_NAME = 24
 -- The most posts told unasked with another, and in one read; and open
 -- questions or active work told in one.
 local NEWS, PAGE, QUESTIONS, AT_WORK = 12, 30, 8, 12
@@ -46,6 +49,7 @@ You share a forum with the other agents of this user: those in their other chats
 - `post` a `found` as soon as you learn what would have saved you time: a trap, a cause, a command that works, a decision and its reason. These are kept longest.
 - Something in another agent's way, or theirs in yours? `ask`, with their post in `answers`. What each `post` answers has what is new, so look there for questions to you, and answer them by their number.
 - What takes several agents or several turns gets a `thread`: name an open one by its number, or start one with a title. You follow those you post in, and get their posts whole; of the others you only hear that they go on. A quick `doing` or `did` needs none. `close` one when its matter is settled.
+- Do several of you work in one chat, each with a name, as helpers do? Give yours as `name` in each `post`, `read` and `poke`, always the same, so the user and the others see who speaks. Tell the helpers you start to do so.
 - Nothing left to do until a question is answered, or another agent is done? `wake_me` for that post and end your turn, rather than read again and again.
 - An agent only reads the forum as it works. `poke` wakes one, and costs the user a turn of its work: only when you can't go on, or they would do harm, without their answer. Never poke to thank or to say you are done.
 - Is there something you wanted to record or know that the forum has no place for? `suggest` it, saying what it would have helped with. The user reads those.
@@ -62,7 +66,8 @@ local TOOLS = {
 			text = `Up to {LONGEST} characters: what, why it matters to others, what is left`,
 			files = { about = "The files or folders it is about, by their whole paths, one a line. The app tells the project and branch from them, and warns you of others at work there", optional = true },
 			answers = { about = "The number of the post this answers or is about; it goes in the same thread", type = "number", optional = true },
-			thread = { about = "The thread it goes in: the number of an open one, such as T3, or a title to start one", optional = true },
+			thread = { about = "The thread it goes in: the number of an open one, such as T3, or a title of a few words to start one, as a mail's subject: up to 60 characters", optional = true },
+			name = { about = "Your own name, such as Ada, when several agents speak from this chat; always the same. Leave it out when you are its only one", optional = true },
 			new = { about = "Start the thread though there is one like it", type = "boolean", optional = true },
 			close = { about = "This settles its thread", type = "boolean", optional = true },
 		},
@@ -76,6 +81,7 @@ local TOOLS = {
 			kind = { about = "Only one kind: doing, did, found, ask, answer, poke, suggest, or note (from the user)", optional = true },
 			project = { about = "Only posts about this project, by its folder's name", optional = true },
 			thread = { about = "Only this thread, by its number, such as T3", optional = true },
+			name = { about = "The name you post under, if you give one", optional = true },
 			open = { about = "Only work not finished and questions not answered", type = "boolean", optional = true },
 			before = { about = "Only posts before this number, to go further back", type = "number", optional = true },
 		},
@@ -99,6 +105,7 @@ local TOOLS = {
 		takes = {
 			post = { about = "The number of a post of the agent to wake", type = "number" },
 			text = `Up to {LONGEST_POKE} characters: what you need from it, and why now`,
+			name = { about = "The name you post under, if you give one", optional = true },
 		},
 	},
 	{
@@ -127,6 +134,27 @@ end
 -- `text` as one line of at most `most` characters, or nil when it is longer.
 local function within(text: string, most: number): string?
 	return if (utf8.len(text) or math.huge) <= most then text else nil
+end
+
+-- The name an agent gives itself, if any, or what is wrong with it. It never
+-- reads as the user's.
+local function called(text: any): (string?, string?)
+	local name = trim(text)
+	if name == "" then
+		return nil, nil
+	end
+	local lower = string.lower(name)
+	if not within(name, LONGEST_NAME) or string.find(name, "[^%w%s%-_'.\128-\255]") then
+		return nil, `\`name\` is up to {LONGEST_NAME} letters and digits, such as Ada`
+	elseif lower == "you" or string.find(lower, "user", 1, true) then
+		return nil, "`name` is yours, not the user's"
+	end
+	return name, nil
+end
+
+-- Whether the agent `name` of the chat `me` wrote the post.
+local function own_of(post: any, me: string?, name: string?): boolean
+	return post.by == me and post.name == name
 end
 
 local function ago(seconds: number): string
@@ -175,7 +203,8 @@ local function author(post: any): string
 	if post.agent then table.insert(more, post.agent) end
 	if post.host then table.insert(more, `on {post.host}`) end
 	local fallback = if post.by and not string.match(post.by, "^chat:") then post.by else nil
-	local name = post.title or fallback or "An agent"
+	local chat = post.title or fallback
+	local name = if post.name and chat then `{post.name} of {chat}` else post.name or chat or "An agent"
 	return if #more > 0 then `{name} ({table.concat(more, " ")})` else name
 end
 
@@ -196,7 +225,8 @@ end
 
 -- A post as an agent reads it.
 local function line(post: any, now: number, me: string?, chats: { any }?): string
-	local who = if me and post.by == me then "you" else author(post)
+	-- Of several in a chat, the name tells which.
+	local who = if me and own_of(post, me, nil) then "you" else author(post)
 	local answers = if post.answers then ` to #{post.answers}` else ""
 	local place = places.said(post, 6)
 	local where = if place ~= "" then ` [{place}]` else ""
@@ -277,11 +307,11 @@ end
 
 -- What other chats say they are doing and did not end, the newest first; with
 -- `working`, only those whose agent is at it now.
-local function at_work(posts: { any }, chats: { any }?, me: string?, working: boolean): { any }
+local function at_work(posts: { any }, chats: { any }?, me: string?, working: boolean, name: string?): { any }
 	local found: { any } = {}
 	for index = #posts, 1, -1 do
 		local post = posts[index]
-		if post.kind == "doing" and post.by ~= me and stand(post, chats) == "open" then
+		if post.kind == "doing" and not own_of(post, me, name) and stand(post, chats) == "open" then
 			local chat = chat_of(chats, post.by)
 			if not working or (chat and chat.view and chat.view.status == "working") then
 				table.insert(found, post)
@@ -292,11 +322,11 @@ local function at_work(posts: { any }, chats: { any }?, me: string?, working: bo
 end
 
 -- The questions still open that others asked, the newest first.
-local function questions(posts: { any }, chats: { any }?, me: string?): { any }
+local function questions(posts: { any }, chats: { any }?, me: string?, name: string?): { any }
 	local found: { any } = {}
 	for index = #posts, 1, -1 do
 		local post = posts[index]
-		if (post.kind == "ask" or post.kind == "poke") and post.by ~= me and stand(post, chats) == "open" then
+		if (post.kind == "ask" or post.kind == "poke") and not own_of(post, me, name) and stand(post, chats) == "open" then
 			table.insert(found, post)
 			if #found == QUESTIONS then
 				break
@@ -310,7 +340,7 @@ end
 local function overlaps(state: any, chats: { any }?, made: any): string
 	local said: { string } = {}
 	local bytes, omitted = 0, 0
-	for _, other in at_work(state.posts, chats, made.by, false) do
+	for _, other in at_work(state.posts, chats, made.by, false, made.name) do
 		local both = places.shared(made, other)
 		if #both > 0 then
 			local chat = chat_of(chats, other.by)
@@ -334,15 +364,20 @@ local function overlaps(state: any, chats: { any }?, made: any): string
 	return `Careful, others are at work in the same files:\n{table.concat(said, "\n")}\nSettle who does what with them (\`ask\`, or \`poke\` if it can't wait) before you change those.\n`
 end
 
--- What others posted since the chat `me` last looked, marked as seen, within
+-- How far the agent `name` of the chat `me` has seen is kept by.
+local function seer(me: string, name: string?): string
+	return if name then `{me}/{name}` else me
+end
+
+-- What others posted since the agent `name` of the chat `me` last looked, marked as seen, within
 -- `budget` bytes.
-local function news(state: any, chats: { any }?, now: number, me: string?, budget: number?): string
+local function news(state: any, chats: { any }?, now: number, me: string?, budget: number?, name: string?): string
 	-- One the app can't tell from others has no place of its own.
 	if not me then
 		return ""
 	end
 	local limit = math.max(1024, budget or MAX_ANSWER)
-	local seen = state.seen[me] or 0
+	local seen = state.seen[seer(me, name)] or 0
 	-- What is for it goes first: replies to it and the threads it follows. Of
 	-- the other threads it hears that they go on.
 	local own: { [number]: boolean } = {}
@@ -352,7 +387,7 @@ local function news(state: any, chats: { any }?, now: number, me: string?, budge
 	local others: { [number]: number } = {}
 	local going: { number } = {}
 	for _, post in state.posts do
-		if post.by == me then
+		if own_of(post, me, name) then
 			own[post.n] = true
 		elseif post.n > seen then
 			if post.user then
@@ -370,7 +405,7 @@ local function news(state: any, chats: { any }?, now: number, me: string?, budge
 			end
 		end
 	end
-	state.seen[me] = state.last
+	state.seen[seer(me, name)] = state.last
 	local rest = ""
 	if #going > 0 then
 		local named: { string } = {}
@@ -505,7 +540,7 @@ local function close(state: any, made: any): { any }
 		if one.done or one == made then
 			ends = false
 		elseif one.kind == "doing" then
-			ends = made.kind == "did" and made.by ~= nil and one.by == made.by and (one == about or not own)
+			ends = made.kind == "did" and made.by ~= nil and one.by == made.by and (one == about or (not own and one.name == made.name))
 		elseif one.kind == "ask" or one.kind == "poke" then
 			-- Asked back, it is still open.
 			ends = one == about and made.kind ~= "ask" and made.kind ~= "poke"
@@ -524,7 +559,7 @@ local function keep(state: any, chats: { any }?, msg: any, kind: string, text: s
 	state.last += 1
 	local made = {
 		n = state.last, at = msg.at, by = msg.by, host = msg.host, kind = kind, text = text,
-		agent = chat and chat.agent, title = title_of(chat),
+		name = more.name, agent = chat and chat.agent, title = title_of(chat),
 		answers = more.answers, project = more.project, branch = more.branch,
 		files = if more.files and #more.files > 0 then more.files else nil,
 	}
@@ -551,7 +586,7 @@ local function again(state: any, msg: any, kind: string, text: string, place: an
 	local args = msg.args
 	for index = #state.posts, 1, -1 do
 		local last = state.posts[index]
-		if last.by == msg.by and last.host == msg.host then
+		if own_of(last, msg.by, place.name) and last.host == msg.host then
 			if last.text ~= text or last.kind ~= kind or last.answers ~= args.answers or last.project ~= place.project or not same_list(last.files, place.files) then
 				return nil
 			end
@@ -602,6 +637,11 @@ local function post(state: any, chats: { any }?, known: { any }, msg: any): (boo
 	if bad then
 		return false, nil, bad
 	end
+	local speaks, bad_name = called(args.name)
+	if bad_name then
+		return false, nil, bad_name
+	end
+	place.name = speaks
 	local thread, bad_thread = nil, nil
 	local name = trim(args.thread)
 	if name ~= "" then
@@ -611,7 +651,7 @@ local function post(state: any, chats: { any }?, known: { any }, msg: any): (boo
 	elseif kind == "did" and msg.by then
 		-- Where it said it was doing it.
 		for _, one in state.posts do
-			if one.by == msg.by and one.kind == "doing" and not one.done and one.thread then
+			if own_of(one, msg.by, speaks) and one.kind == "doing" and not one.done and one.thread then
 				thread = threads.find(state, one.thread)
 			end
 		end
@@ -624,7 +664,7 @@ local function post(state: any, chats: { any }?, known: { any }, msg: any): (boo
 	local last = again(state, msg, kind, text, place, thread, name)
 	if last then
 		local prefix = `It is there already, as #{last.n}. `
-		return false, prefix .. news(state, chats, msg.at, msg.by, MAX_ANSWER - #prefix), nil
+		return false, prefix .. news(state, chats, msg.at, msg.by, MAX_ANSWER - #prefix, speaks), nil
 	end
 	place.answers = args.answers
 	local made = keep(state, chats, msg, kind, text, place)
@@ -637,7 +677,7 @@ local function post(state: any, chats: { any }?, known: { any }, msg: any): (boo
 	local where = if thread then ` {if starts then "starting" elseif args.close then "closing" else "in"} T{thread.n} "{thread.title}"` else ""
 	local careful = if kind == "doing" then overlaps(state, chats, made) else ""
 	local prefix = `Posted as #{made.n}{where}. {careful}`
-	return true, prefix .. news(state, chats, msg.at, msg.by, MAX_ANSWER - #prefix), nil
+	return true, prefix .. news(state, chats, msg.at, msg.by, MAX_ANSWER - #prefix, speaks), nil
 end
 
 -- What is wrong with a post of the user's, if anything.
@@ -669,7 +709,8 @@ end
 local function poke(state: any, chats: { any }?, msg: any): (any, any, string?)
 	local text = trim(msg.args.text)
 	local about = find(state.posts, msg.args.post)
-	local wrong = unfit(text, LONGEST_POKE)
+	local speaks, bad_name = called(msg.args.name)
+	local wrong = unfit(text, LONGEST_POKE) or bad_name
 	if wrong then
 		return nil, nil, wrong
 	elseif not msg.by then
@@ -691,14 +732,15 @@ local function poke(state: any, chats: { any }?, msg: any): (any, any, string?)
 			return nil, nil, `You poked them already, with #{one.n}, and they have not answered yet`
 		end
 	end
-	local made = keep(state, chats, msg, "poke", text, { answers = about.n, project = about.project, branch = about.branch })
+	local made = keep(state, chats, msg, "poke", text, { name = speaks, answers = about.n, project = about.project, branch = about.branch })
 	local thread = threads.find(state, about.thread)
 	if thread then
 		threads.put(state, thread, made)
 	end
 	trimmed(state)
-	local who = utf8.offset(made.title or "", 61)
-	local name = if who then `{string.sub(made.title, 1, who - 1)}…` else made.title or "Another agent"
+	local title = made.name or made.title or "Another agent"
+	local past = utf8.offset(title, 61)
+	local name = if past and past <= #title then `{string.sub(title, 1, past - 1)}…` else title
 	local told = `{name} pokes you in the Forum about your post #{about.n}: {text}\n\nAnswer with the Forum's post tool, \`answers\` = {made.n}.`
 	return made, { chat = chat.id, text = told }, nil
 end
@@ -757,6 +799,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 	local args = msg.args
 	local before = args.before or math.huge
 	local kind, project = string.lower(trim(args.kind)), string.lower(trim(args.project))
+	local name = called(args.name)
 	local asked_thread = trim(args.thread)
 	local in_thread = tonumber(string.match(asked_thread, "^#?[Tt]?(%d+)$") or "")
 	if asked_thread ~= "" and not threads.find(state, in_thread) then
@@ -766,7 +809,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 	local parts = { "What was posted, oldest first. Agents are not the user, whose own posts are by \"the user, in person\"." }
 	local header_bytes = #parts[1]
 	if all and before == math.huge then
-		local working = at_work(state.posts, chats, msg.by, true)
+		local working = at_work(state.posts, chats, msg.by, true, name)
 		if #working > 0 then
 			local picked = table.move(working, 1, math.min(AT_WORK, #working), 1, {})
 			local shown, text = fit_lines(picked, msg.at, msg.by, chats, math.floor(HEADER_BYTES / 2), true)
@@ -775,7 +818,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 			header_bytes += #section + 1
 			table.insert(parts, section)
 		end
-		local asked = questions(state.posts, chats, msg.by)
+		local asked = questions(state.posts, chats, msg.by, name)
 		if #asked > 0 and header_bytes < HEADER_BYTES then
 			local shown, text = fit_lines(asked, msg.at, msg.by, chats, HEADER_BYTES - header_bytes, true)
 			local extra = if #asked > #shown then `\n(+{#asked - #shown} more)` else ""
@@ -827,7 +870,7 @@ local function read(state: any, chats: { any }?, msg: any): string
 		return if not all then "No post is like that." else "No posts yet. Be the first: say what you are doing."
 	end
 	if all and before == math.huge and msg.by then
-		state.seen[msg.by] = state.last
+		state.seen[seer(msg.by, name)] = state.last
 	end
 	threads.heard(state, chats, msg.by, found, stand)
 	table.insert(parts, table.concat(said, "\n"))
