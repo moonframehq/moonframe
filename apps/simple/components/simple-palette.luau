@@ -26,11 +26,13 @@ type State = {
 
 type Props = {
 	id: string?,
-	-- The shell's `app`, and what `simple-apps` returned.
+	-- What `palette-told` picked of the shell's `app`, and what `simple-apps`
+	-- returned.
 	app: any,
 	apps: any,
 	-- The chat shown, left out.
 	current: string?,
+	mute_popups: boolean?,
 	-- How often each entry was chosen, the later ones counting more.
 	used: { [string]: number }?,
 	-- Nothing but the field to write in shows behind it.
@@ -83,7 +85,7 @@ local function lines_of(props: Props, state: State): ({ Line }, boolean)
 		end
 	end
 	local chats = entries.chats(props.app, rows, props.current)
-	local rest = entries.rest(props.app, props.apps, props.current)
+	local rest = entries.rest(props.app, props.apps, props.current, props.mute_popups)
 	local words = trimmed(state.query)
 	if words ~= "" then
 		local all = table.move(rest, 1, #rest, #chats + 1, table.clone(chats))
@@ -213,9 +215,10 @@ return component<<Props>> {
 	description = "Simple's command palette: chats that wait for an answer, the last chats and every action, found by name.",
 	when = "Simple's shell only, while its `state.palette` is set. It tells the shell `{ palette = <what was picked>, id }`, or `{ palette = false }` as it closes, and hears the answer to `palette:chats`.",
 	props = {
-		["app"] = "the shell's `app`",
+		["app"] = "what `palette-told` picked of the shell's `app`, never the whole of it: every chat would be copied for each word an agent writes",
 		["apps"] = "what `simple-apps` returned",
 		["current"] = "the id of the chat shown, left out",
+		["mute_popups"] = "agent popups are muted in this window",
 		["used"] = "how often each entry was chosen, which the shell keeps",
 		["launcher"] = "Simple is only the field to write in: the palette takes its place",
 	},

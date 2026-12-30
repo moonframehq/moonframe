@@ -191,7 +191,12 @@ fn term(text: &str, colon: Option<usize>) -> Result<P, QueryError> {
                 "unread" => Ok(P::Unread),
                 "read" => Ok(P::Not(Box::new(P::Unread))),
                 "starred" => Ok(P::Starred),
-                _ => Err(QueryError("is: accepts unread, read or starred")),
+                "to-reply" => Ok(P::ToReply),
+                "awaiting-reply" => Ok(P::AwaitingReply),
+                "overdue" => Ok(P::Overdue),
+                _ => Err(QueryError(
+                    "is: accepts unread, read, starred, to-reply, awaiting-reply or overdue",
+                )),
             };
         },
         "after" => return Ok(P::After(date(value)?)),
@@ -270,6 +275,13 @@ mod tests {
             parse_query("(from:alice OR cc:bob) is:unread")?,
             P::All(_)
         ));
+        assert_eq!(parse_query("is:to-reply")?, P::ToReply);
+        assert_eq!(parse_query("is:awaiting-reply")?, P::AwaitingReply);
+        assert_eq!(parse_query("is:overdue")?, P::Overdue);
+        assert_eq!(
+            parse_query("is:to-reply is:overdue")?,
+            P::All(vec![P::ToReply, P::Overdue])
+        );
         Ok(())
     }
     #[test]

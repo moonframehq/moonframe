@@ -48,6 +48,7 @@ pub(crate) fn natives() -> Natives {
         ("mcp", mcp),
         ("media", media),
         ("memories", memories),
+        ("metrics", metrics),
         ("msgvault", msgvault),
         ("notes", notes),
         ("past", past),
@@ -144,6 +145,11 @@ fn calendars() -> Box<dyn Native> {
 
 #[cfg(feature = "chat")]
 fn chat() -> Box<dyn Native> {
+    #[cfg(feature = "env")]
+    return Box::new(moonframe_chat::Chats::with_link_copy(
+        crate::signing_dialog::copy_link,
+    ));
+    #[cfg(not(feature = "env"))]
     moonframe_chat::native()
 }
 
@@ -328,6 +334,21 @@ fn runs() -> Box<dyn Native> {
 
 #[cfg(not(feature = "runs"))]
 fn runs() -> Box<dyn Native> {
+    Box::new(LeftOut)
+}
+
+#[cfg(feature = "metrics")]
+fn metrics() -> Box<dyn Native> {
+    let profile = moonframe_providers::profile();
+    let activity = crate::paths::activity(profile);
+    moonframe_metrics::native(moonframe_metrics::Places {
+        store: activity.with_file_name(format!("metrics-{}.sqlite", profile.unwrap_or("default"))),
+        activity,
+    })
+}
+
+#[cfg(not(feature = "metrics"))]
+fn metrics() -> Box<dyn Native> {
     Box::new(LeftOut)
 }
 

@@ -14,6 +14,7 @@ pub mod cli;
 pub mod mcp;
 mod read;
 mod requests;
+mod runner;
 pub mod scope;
 pub(crate) mod tools;
 pub(crate) mod undo;

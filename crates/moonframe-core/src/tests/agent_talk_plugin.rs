@@ -29,7 +29,8 @@ fn the_logs_are_read_only_once_the_list_is_drawn() {
 
 #[test]
 fn only_the_app_the_shell_shows_is_answered() {
-    let settings = include_str!("../../../../apps/simple/providers/runs/provider.toml");
+    let settings =
+        include_str!("../../../../examples/plugins/agent-talk/providers/runs/provider.toml");
     let readers = settings.lines().find(|line| line.starts_with("readers"));
     let listed = format!("\"{PLUGIN}\"");
     assert!(readers.unwrap().contains(&listed));

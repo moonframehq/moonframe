@@ -1,0 +1,15 @@
+# When each agent session on this computer worked and which one started it, out
+# of the logs Claude Code, Codex and Pi keep, for the Agents app's map
+# (mods/agents), and what they said to each other, for the Agent Talk plugin
+# (examples/plugins/agent-talk). Nothing is read until one of them is on
+# screen, and nothing read is written or published. The sessions on the user's
+# other computers come from Sheprd, where it is installed (`sheprd traces
+# runs`): `app.runs` says only that there is a provider.
+# Native: Rust built into the app (crates/moonframe-runs, the `runs` feature).
+interval = 60.0
+kind     = "native"
+
+[settings]
+# Titles, folders and words say much about the user: only these two may ask,
+# never a window an agent wrote. They are named as the shell mounts them.
+readers = ["agents#shown", "agent-talk#shown"]

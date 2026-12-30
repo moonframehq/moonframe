@@ -9,7 +9,7 @@ import tomllib
 from sealed_luau import references
 
 NATIVES = {"accounts": "accounts", "acp": "acp", "agent_skill": "agent-skill", "audio": "audio", "boards": "boards", "calendars": "calendars", "chat": "chat", "connections": "connections", "diagrams": "diagram", "diskmap": "diskmap", "docs": "docs", "edit": "tracks", "env": "env", "feeds": "feeds", "folders": "fs", "git": "git",
-           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "mcp": "mcp-servers", "media": "media", "memories": "memories", "msgvault": "msgvault", "past": "past", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "runs": "runs", "shared": "shared", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "voice": "voice", "words": "words"}
+           "github": "forge", "gitlab": "forge", "history": "transcripts", "library": "documents", "location": "location", "mcp": "mcp-servers", "media": "media", "memories": "memories", "metrics": "metrics", "msgvault": "msgvault", "past": "past", "pi": "pi", "planner": "planner", "procs": "procs", "projects": "projects", "repo": "pi", "runs": "runs", "shared": "shared", "shell": "shell", "speech": "speech", "terminals": "terminals", "torrent": "torrent", "usage": "usage", "voice": "voice", "words": "words"}
 # Native providers every build has, behind no feature.
 ALWAYS = {"about", "clock"}
 FEATURES = set(NATIVES.values()) | {
@@ -231,9 +231,17 @@ class Plan:
                 self.scan(layer / "style.luau")
         for folder in self.entries["mods"].values():
             self.scan(folder / "main.luau")
+        # A component one of the app's plugins brings ships with that plugin,
+        # and is there only while it is on.
+        absent = self.plugin_components() - self.entries["components"].keys()
         # Components may import components and read providers in any branch.
         done = set()
-        while pending := self.chosen["components"] - done:
+        while True:
+            # A nested import can also name a disabled plugin's component.
+            self.chosen["components"].difference_update(absent)
+            pending = self.chosen["components"] - done
+            if not pending:
+                break
             for name in sorted(pending):
                 file = self.require("components", name)
                 self.scan(file)
@@ -278,6 +286,16 @@ class Plan:
             features.add("alacritty")
         if features & {"alacritty", "ghostty"}:
             features.add("terminal")
+
+    def plugin_components(self):
+        found = set()
+        for plugin in self.metadata.get("plugins", []):
+            if not isinstance(plugin, str):
+                raise ValueError("app.plugins lists folders")
+            folder = (self.app / plugin).resolve()
+            for path in (folder / "components").glob("*.luau"):
+                found.add(path.stem)
+        return found
 
     def plugin_providers(self):
         found = set()

@@ -116,6 +116,8 @@ fn a_launcher_shows_none_and_its_button_makes_room() {
     assert_eq!(shown(&ws), Vec::<String>::new());
     let view = format!("{:?}", ws.slot(SHELL).unwrap().view());
     assert!(view.contains("Show the panel"), "{view}");
+    // What it asked as it opened.
+    ws.take_requests();
     panel(&mut ws, true, 960);
     let asked = ws.take_requests();
     assert!(

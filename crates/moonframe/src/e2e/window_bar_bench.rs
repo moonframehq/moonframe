@@ -1,6 +1,6 @@
 //! What a frame of a mod's window costs: under the system's title bar, with
-//! the host's bar over it, and while Inspect Element picks there. Run in
-//! release:
+//! the host's bar over it, as a window on the desktop, and while Inspect
+//! Element picks there. Run in release:
 //!
 //!   cargo test --release -p moonframe --lib e2e::window_bar_bench -- --ignored --nocapture
 
@@ -48,6 +48,10 @@ fn frames_of_a_mods_window(cx: &mut TestAppContext) {
         let mut card = VisualTestContext::from_window(handle.into(), window.cx);
         card.run_until_parked();
         println!("main window {titlebar}: {}", frames(&mut card));
+        // As on the desktop, where each box drawn is noted.
+        crate::render::solid::note(handle.window_id());
+        println!("main window {titlebar}, noted: {}", frames(&mut card));
+        crate::render::solid::forget(handle.window_id());
         app.update(&mut *card, |app, cx| {
             app.toggle_inspect(cx);
             app.inspector.move_to(Some(handle.window_id()));

@@ -5,7 +5,7 @@ local history_watch = use "history-watch"
 local progress_question = use "progress-question"
 local start_picker = use "start-picker"
 
-type Props = { questions: any?, start: string, service: any, width: number?, chats: { any }?, extras: boolean? }
+type Props = { questions: any?, start: string, width: number?, chats: { any }?, extras: boolean? }
 type State = { choosing: boolean, recent: { any }?, problem: string? }
 
 local RECENT = 5
@@ -138,7 +138,6 @@ return component {
 	props = {
 		["questions"] = "waiting progress decisions",
 		["start"] = "the launch choice, as in start-picker",
-		["service"] = "the shell's app.chat, only when Home is visible",
 		["width"] = "space available for the dashboard",
 		["chats"] = "the shell's own list, for how each chat began",
 		["extras"] = "packages have mods in the region `home`, which show over the rest",
@@ -183,8 +182,9 @@ return component {
 		return state, { { to = "parent", msg = msg } }
 	end,
 
-	build = function(props: Props, state: State)
-		local service = props.service or {}
+	build = function(props: Props, state: State, app: any)
+		-- Not a prop: every chat would be copied for each word an agent writes.
+		local service = (app and app.chat) or {}
 		local revision = service.history and service.history.revision
 		local wide = (props.width or 960) >= 740
 		local options = ui.column {

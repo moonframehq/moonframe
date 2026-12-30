@@ -71,14 +71,17 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
+//! - `{ live_link = chat }` shares new messages with a read-only guest. Only the
+//!   shell may start or stop a link (`{ stop_sharing = chat }`). See `share`.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
 //! - `history`, `search`, `open_past`, `viewing`, `read`, `move`, the folders'
 //!   and `keep_chats`: every chat there was, for an app that keeps them (see
 //!   `history`).
-//! - `{ focus = chat, wake? }`: a chat a view shows. The last four shown, in any
-//!   window, are shared whole; the others share their last few entries. With
+//! - `{ focus = chat, wake?, beside? }`: a chat a view shows, `beside` the one
+//!   shown last. The last four, and any more open in a window (see `history`),
+//!   are shared whole; the others share their last few entries. With
 //!   `[settings] wakes = true`, `wake = true` resumes one whose program ended
 //!   while the app was closed (see `wake`): only for what the user asked.
 //! - What `setup` lists: installing an agent here, and signing in to one.
@@ -158,6 +161,7 @@ mod room;
 #[cfg(unix)]
 mod scheduler;
 mod setup;
+mod share;
 mod shown;
 mod start;
 mod store;
@@ -292,6 +296,7 @@ pub(crate) struct Pending {
 #[derive(Default)]
 pub(crate) struct State {
     teams: helpers::Teams,
+    sharing: share::Sharing,
     #[cfg(unix)]
     scheduler: scheduler::Runtime,
     pub(crate) chats: Vec<Chat>,
@@ -353,6 +358,7 @@ impl State {
 
     /// Chat `id` changed, so what is shared did, unless no mod sees it yet.
     pub(crate) fn touch(&mut self, id: &str) {
+        self.sharing.changed(id);
         self.dirty |= !self.is_warm(id);
     }
 
@@ -366,6 +372,7 @@ impl State {
         why: &str,
         include_held: bool,
     ) {
+        self.stop_sharing(chat);
         let held_ids: Vec<CommandId> = if include_held {
             Vec::new()
         } else {
@@ -434,6 +441,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
     scheduler: Option<scheduler::Bridge>,
@@ -665,7 +673,7 @@ impl Native for Chats {
             }
             send(host, from, &answer);
             // What it answers with is no part of `app.chat`.
-            if matches!(action, "earlier" | "tool_output") {
+            if matches!(action, "earlier" | "tool_output" | "share_name") {
                 return;
             }
         }
@@ -680,6 +688,7 @@ impl Drop for Chats {
     fn drop(&mut self) {
         let mut state = lock(&self.state);
         state.detached = true;
+        state.stop_active_share();
         state.teams.stop();
         state.hang_up();
         let recordings: Vec<Chat> = state
@@ -749,7 +758,11 @@ impl Chats {
         if let Some(chat) = text("focus") {
             {
                 let mut state = lock(&self.state);
-                state.show(chat);
+                if message.get("beside") == Some(&Value::Bool(true)) {
+                    state.show_beside(chat);
+                } else {
+                    state.show(chat);
+                }
                 state.fill(chat);
                 state.copies.unpin(host.origin().window());
             }
@@ -802,6 +815,9 @@ impl Chats {
                 return None;
             },
             "resume" => self.resume(host, owner, text("resume").unwrap_or_default()),
+            "share_name" | "live_link" | "copy_live_link" | "stop_sharing" => {
+                self.share(host, from, action, message)
+            },
             "export" => export::start(
                 &self.state,
                 host,

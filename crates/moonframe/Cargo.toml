@@ -127,6 +127,10 @@ agent-map = [
 # The `runs` native provider: when the agent sessions on this computer
 # worked and who started them, for `ui.agent_map` (apps/simple).
 runs = ["dep:moonframe-runs"]
+# The `metrics` native provider: the tokens, turns, memory and actions of an
+# app's chats over time, for Simple's Metrics plugin (examples/plugins/metrics).
+# Off by default; the starter turns it on.
+metrics = ["dep:moonframe-metrics"]
 # The `agent_skill` native provider: installs the skill an app ships for
 # coding agents where they look for skills (apps/simple). Off by default; the
 # starter turns it on.
@@ -397,6 +401,7 @@ words = ["dep:moonframe-speech"]
 [dependencies]
 anstream.workspace = true
 anstyle.workspace  = true
+base64.workspace   = true
 # Enable export on the same GPUI version as gpui-kit, without its test harness.
 futures.workspace             = true
 gpui-capture                  = { features = ["test-support"], optional = true, workspace = true }
@@ -439,6 +444,7 @@ moonframe-location            = { optional = true, workspace = true }
 moonframe-mcp-servers         = { optional = true, workspace = true }
 moonframe-media               = { optional = true, workspace = true }
 moonframe-memories            = { optional = true, workspace = true }
+moonframe-metrics             = { optional = true, workspace = true }
 moonframe-msgvault            = { optional = true, workspace = true }
 moonframe-mux                 = { optional = true, workspace = true }
 moonframe-notes               = { optional = true, workspace = true }
@@ -471,9 +477,10 @@ toml.workspace                = true
 tracing.workspace             = true
 tracing-subscriber.workspace  = true
 # Menu labels compared as they read: letters and digits, no marks.
-unicode-properties = { features = ["general-category"], workspace = true }
-ureq               = { optional = true, workspace = true }
-url.workspace      = true
+unicode-properties             = { features = ["general-category"], workspace = true }
+unicode-segmentation.workspace = true
+ureq                           = { optional = true, workspace = true }
+url.workspace                  = true
 
 [dev-dependencies]
 # Checking a content-blocking rule's filter as WebKit reads it.
@@ -511,10 +518,8 @@ objc2-user-notifications.workspace = true
 objc2-application-services.workspace = true
 objc2-core-foundation.workspace      = true
 objc2-core-graphics.workspace        = true
-# Its helper: the clipboard handed to the app before a copy, and which
-# program started it.
-base64.workspace = true
-libc.workspace   = true
+# Its helper: which program started it.
+libc.workspace = true
 # `ui.agent_map`'s film, as an .mp4 the system encodes (src/movie.rs).
 objc2-av-foundation = { features = ["AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "block2", "objc2-core-media", "objc2-core-video"], optional = true, workspace = true }
 objc2-core-media    = { features = ["CMTime"], optional = true, workspace = true }
@@ -542,7 +547,7 @@ x11rb                       = { features = ["randr"], workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle.workspace = true
-windows                     = { features = ["Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"], workspace = true }
+windows                     = { features = ["ApplicationModel_DataTransfer", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"], workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 # The signals that ask a window to leave (signals.rs).

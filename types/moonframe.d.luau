@@ -186,6 +186,9 @@ export type Range = {
 -- beyond while dragging outside); `dx` and `dy` pixels since then.
 export type PointerMsg = {
 	phase: "down" | "move" | "up" | "hover" | "leave",
+	-- With `pointer = { cancel_on_loss = true, ... }`, an interrupted
+	-- press gets an up with cancelled set. Discard the operation.
+	cancelled: boolean?,
 	x: number,
 	y: number,
 	dx: number,
@@ -2792,6 +2795,14 @@ export type RevisionTimelineProps = {
 	labels: ("all" | "active" | "hover" | "none")?,
 	dates: boolean?,
 	preview: boolean?,
+	-- Pixels above the first tick and below the last, for a card taller than the ticks.
+	inset: number?,
+	-- Width of the preview card, which may then reach past the timeline's box.
+	card_width: number?,
+	-- Lines of summary the preview card shows at most.
+	summary_lines: number?,
+	-- Which of the card's texts is drawn in the foreground color.
+	emphasis: ("label" | "summary")?,
 	class: Class?,
 	style: Style?,
 	state: string?,
@@ -4041,6 +4052,23 @@ export type AwakeState = {
 	problem: string?,
 }
 
+-- A newer release of the app, in `app.update`: offered by the check it makes
+-- by itself, or being installed.
+export type AppUpdate = {
+	step: "offered" | "downloading" | "installing",
+	version: string,
+	-- The version running.
+	current: string?,
+	-- The release's page.
+	page: string,
+	-- Whether taking it installs it; otherwise it opens the download.
+	installs: boolean,
+	-- What is new since the version running, a line each, newest first.
+	notes: { string },
+	-- How much is downloaded, once the server has said how large it is.
+	percent: number?,
+}
+
 -- The last run's panic, in `app.crash`.
 export type CrashReport = {
 	-- What it said.
@@ -4653,6 +4681,14 @@ export type Voice = {
 	chosen: boolean,
 	state: "off" | "starting" | "listening" | "hearing" | "transcribing" | "speaking" | "muted",
 	muted: boolean,
+	-- A press is collecting one text message, including while it finishes.
+	held: boolean,
+	-- The user is done, and what they said last is being written down.
+	finishing: boolean,
+	-- The microphone gave no sound at all: refused, or switched off.
+	silent: boolean,
+	-- What was said last had no words in it.
+	missed: boolean,
 	-- How loud whoever talks is, from 0 to 1, in eighths.
 	level: number,
 	-- The mod talking, while it is on.
@@ -4674,6 +4710,11 @@ export type Voice = {
 	pause: number,
 	-- Listens while it reads.
 	interrupt: boolean,
+	-- The speech servers the user added, with the models of each that hear and
+	-- read; whether one is being looked for, and why the last look failed.
+	servers: { { address: string, hears: { string }, reads: { string } } },
+	finding: boolean,
+	server_error: string?,
 	-- A voice is being tried.
 	sampling: boolean,
 	-- The models of `local`; `size` in bytes.
@@ -4805,6 +4846,9 @@ export type App = {
 	providers: { [string]: ProviderRun }?,
 	-- Nil until a mod first asks `app:awake`.
 	awake: AwakeState?,
+	-- Nil with nothing to offer. The shell answers it, or draws it in place
+	-- of the app's pill, with `app:update`.
+	update: AppUpdate?,
 	-- Whether the user lets the app post notifications (`app:notify`);
 	-- nil until the system says, read again as a window comes forward.
 	notifications: NotificationPermission?,
@@ -4817,6 +4861,8 @@ export type App = {
 	hotkeys: { [string]: "claimed" | "taken" | "unsupported" | "asked" }?,
 	-- Cargo feature names mapped to whether this host compiled them in.
 	capabilities: { [string]: boolean },
+	-- Components available to the shell from the app's trusted packages.
+	bundled_components: { [string]: boolean },
 	mods: { string },
 	regions: { [string]: { string } },
 	-- Nil until each provider first publishes.
@@ -5119,6 +5165,34 @@ export type PdfMsg = {
 	reply: Data?,
 }
 
+-- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
+-- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
+-- needs a `profile`, and a web address: not a file. `act` is
+-- "read": the page as `text` for an agent, with `title` and `url`. What can
+--   be used in it has a name such as `s1e2`, good until the page is read again
+--   or changes;
+-- "click", "fill" (`text`) and "press" (`key`), each on an `element` by that
+--   name: heard back with where it was, `at` `{ x, y, width, height }`;
+-- "scroll" by `x` and `y`: heard back with where the page is then;
+-- "picture": what shows, a PNG, as `picture`, a path `ui.image` shows and
+--   `app:answer` takes. A mod keeps its newest 50, for a day;
+-- "pause": while `paused` every other act is refused, and what was asked
+--   before is not heard. For the user's own button.
+-- With `reply`, the mod hears it back with those, or `error`. What a page
+-- says is its own: give it to an agent as data. Only of a plugin the user gave
+-- `pages.control`, or of a mod the app ships.
+export type PageMsg = {
+	browser: string,
+	act: "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	element: string?,
+	text: string?,
+	key: ("enter" | "escape" | "up" | "down" | "left" | "right")?,
+	x: number?,
+	y: number?,
+	paused: boolean?,
+	reply: Data?,
+}
+
 -- What `{ to = "app:text", msg = ... }` asks: the text `mod` (or the mods
 -- of `region`) draws, rows across and columns down, with what it mounts
 -- and without fields, hidden panes or closed popovers; and the text the
@@ -5180,20 +5254,24 @@ export type ShowMsg = {
 
 -- What `{ to = "app:answer", msg = ... }` tells the agent that called a tool
 -- of the mod's (`agents.tools`): `call` is the message's, with the answer in
--- `text` (up to 32 KB), or why there is none in `error`.
+-- `text` (up to 32 KB), or why there is none in `error`. Beside `text`,
+-- `picture` shows the agent one `app:page` took for this mod: its path.
 export type AnswerMsg = {
 	call: string,
 	text: string?,
+	picture: string?,
 	error: string?,
 }
 
 -- What `{ to = "app:brief", msg = ... }` tells the agent of every new chat
 -- before the user's first message, until it is sent again: up to 4000
--- characters; no `text` takes it back. The app forgets it as it closes, so
--- send it from `init`. Only of a plugin the user gave `chats.brief`, or of a
--- mod the app ships.
+-- characters; no `text` takes it back. With `window = true`, it is given only
+-- to chats that have a window beside them (not worktree or quiet chats). The
+-- app forgets it as it closes, so send it from `init`. Only of a plugin the
+-- user gave `chats.brief`, or of a mod the app ships.
 export type BriefMsg = {
 	text: string?,
+	window: boolean?,
 }
 
 -- What `{ to = "app:start-chat", msg = ... }` starts: a new chat whose first
@@ -5257,6 +5335,11 @@ export type EditMsg = {
 -- pointer and kept on its screen, over every Space and full-screen app,
 -- taking the keyboard without bringing the app forward, and closed once
 -- another window takes the keyboard (a capture card a shortcut brings up).
+-- `desktop = true`, or the corner it opens at ("bottom-right" when true),
+-- makes it part of the desktop: under every window, on every Space, with no
+-- title bar, shadow or background, so that only what it draws is seen, and
+-- clicks beside that reach the desktop (macOS). Only as it opens: a window
+-- already open elsewhere is raised where it is.
 -- `on_top = true` keeps it above every other app's windows, and
 -- `private = true` leaves it out of screen captures and sharing (macOS).
 --
@@ -5279,6 +5362,7 @@ export type WindowMsg =
 		send: Data?,
 		size: { width: number, height: number }?,
 		panel: boolean?,
+		desktop: (boolean | "top-left" | "top-right" | "bottom-left" | "bottom-right")?,
 		on_top: boolean?,
 		private: boolean?,
 		closed: Data?,
@@ -5329,7 +5413,7 @@ export type DevtoolsMsg =
 -- `"app:zoom"` (`msg` a `ZoomMsg`), `"app:grow"` (`msg` a `GrowMsg`), `"app:allow-http"` (`msg` an `AllowHttpMsg`), `"app:allow-files"` (`msg` an `AllowFilesMsg`),
 -- `"app:edit"` (`msg` an `EditMsg`), `"app:window"` (`msg` a `WindowMsg`),
 -- `"app:devtools"` (`msg` a `DevtoolsMsg`), `"app:capture"` (`msg` a `CaptureMsg`), `"app:share"` (`msg` a `ShareMsg`), `"app:selection"` (`msg` a `SelectionMsg`), `"app:accessibility"` (`msg` an `AccessibilityMsg`), `"app:status-item"` (`msg` a
--- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
+-- `StatusItemMsg`), `"app:hotkey"` (`msg` a `HotkeyMsg`), `"app:corner"` (`msg` a `CornerMsg`), `"app:page"` (`msg` a `PageMsg`), `"app:pdf"` (`msg` a `PdfMsg`), `"app:privacy"` (`msg` a `PrivacyMsg`), `"app:text"` (`msg` a `TextMsg`), `"app:show"` (`msg` a `ShowMsg`), `"app:suggest"` (`msg` a `SuggestMsg`), `"app:start-chat"` (`msg` a `StartChatMsg`), `"app:keep-chat"` (`msg` a `KeepChatMsg`), `"app:answer"` (`msg` an `AnswerMsg`), `"app:brief"` (`msg` a `BriefMsg`), `"app:variants"` (`msg` a `VariantsMsg`), `"app:web-window"` (`msg` a `WebWindowMsg`), `"app:window-restore"` (`msg` a `WindowRestoreMsg`), `"app:window-state"` (`msg` a `WindowStateMsg`) and `"app:open"` (`msg` a web address, opened in the system's browser, or one `mailto:` address without headers, opened in its mail app).
 export type Send = {
 	to: string,
 	msg: Data,
@@ -5832,6 +5916,7 @@ export type MenuItem = {
 	checked: (boolean | { [string]: Data })?,
 	once: boolean?,
 	hidden: boolean?,
+	mod: string?,
 }
 
 -- `items` holds `MenuItem`s and "-"; typed loosely so items with `msg` and
@@ -6224,6 +6309,7 @@ type UseAgentChatProps = {
 	read link: any,
 	read to: string?,
 	read view: any,
+	read focus: boolean?,
 }
 type UseAgentChatState = any
 type UseAgentRunTool = any

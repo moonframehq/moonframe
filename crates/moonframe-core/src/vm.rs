@@ -1,17 +1,19 @@
-//! The sandboxed Luau state each module runs in: only the safe standard
-//! libraries, a memory limit, an instruction budget per call, and globals
-//! frozen once `ui`, `mod`, `style`, `component`, `use`, and `log` are in
-//! place.
+//! The sandboxed Luau state each module runs in: `moonkit-luau`'s, with only
+//! the safe standard libraries, a memory limit, and an instruction budget per
+//! call, and globals frozen once `ui`, `mod`, `style`, `component`, `use`, and
+//! `log` are in place.
 
 use {
     crate::component::Library,
     mlua::{
-        Lua, LuaOptions, StdLib, Value, Variadic, VmState,
+        Lua, Value, Variadic,
         chunk::{Chunk, ChunkMode, Compiler},
     },
+    moonkit_luau::{Limits, Policy},
     std::{
         cell::{Cell, RefCell},
         collections::{HashMap, VecDeque},
+        num::NonZeroUsize,
         rc::Rc,
         sync::Arc,
         time::{Duration, Instant},
@@ -30,27 +32,10 @@ pub(crate) const MEMORY: usize = 64 * 1024 * 1024;
 /// they could take 16 GiB between them before any one ran out.
 pub(crate) const SMALL_MEMORY: usize = 8 * 1024 * 1024;
 
-/// Globals a module never gets: code loading, environments, and the
-/// collector. `print` is replaced by `log`.
-const REMOVED: &[&str] = &[
-    "collectgarbage",
-    "gcinfo",
-    "getfenv",
-    "loadstring",
-    "newproxy",
-    "print",
-    "require",
-    "setfenv",
-];
-
-#[derive(Debug, thiserror::Error)]
-#[error("ran out of instructions; is there an endless loop?")]
-struct OutOfInstructions;
-
 /// Counts interrupt checks; reset before each call so each gets the whole
 /// budget, [`INTERRUPTS`] unless made [`limited`](Self::limited).
 #[derive(Clone, Debug)]
-pub(crate) struct Meter(Rc<Cell<u64>>, u64);
+pub(crate) struct Meter(moonkit_luau::Meter, u64);
 
 impl Default for Meter {
     fn default() -> Self {
@@ -61,16 +46,16 @@ impl Default for Meter {
 impl Meter {
     /// A meter that stops a call after `limit` checks.
     pub(crate) fn limited(limit: u64) -> Self {
-        Self(Rc::default(), limit)
+        Self(moonkit_luau::Meter::default(), limit)
     }
 
     pub(crate) fn reset(&self) {
-        self.0.set(0);
+        self.0.reset();
     }
 
     /// The checks used since the last [`reset`](Self::reset).
     pub(crate) fn used(&self) -> u64 {
-        self.0.get()
+        self.0.used()
     }
 
     /// The checks one call may use.
@@ -98,30 +83,21 @@ pub(crate) fn open_with_log(
     memory: usize,
     log_name: Option<&str>,
 ) -> mlua::Result<Lua> {
-    let libs =
-        StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8 | StdLib::BIT | StdLib::BUFFER;
-    let lua = Lua::new_with(libs, LuaOptions::new())?;
+    let Some(limit) = NonZeroUsize::new(memory) else {
+        return Err(mlua::Error::runtime("a state needs a memory limit"));
+    };
+    let limits = Limits {
+        interrupts: meter.limit(),
+        memory: limit,
+    };
+    let lua = moonkit_luau::open(limits, Policy::Interactive, &meter.0)?;
     // Disable Luau fastcalls that handle userdata inline without bailing out
     // to our wrapped globals (`DataProxy` masquerades as a read-only table).
     lua.set_compiler(compiler());
     let globals = lua.globals();
-    for removed in REMOVED {
-        globals.raw_set(*removed, Value::Nil)?;
-    }
     if log_name.is_none() {
         globals.raw_set("warn", Value::Nil)?;
     }
-    lua.set_memory_limit(memory)?;
-    let (count, limit) = (meter.0.clone(), meter.1);
-    lua.set_interrupt(move |_| {
-        let used = count.get().saturating_add(1);
-        count.set(used);
-        if used > limit {
-            return Err(mlua::Error::external(OutOfInstructions));
-        }
-        Ok(VmState::Continue)
-    });
-
     // Give element constructors the native checks for ordinary tables.
     // Only the trusted prelude gets them. Mods see the proxy-aware library.
     let raw_type = globals.get::<mlua::Function>("type")?;
@@ -152,7 +128,7 @@ pub(crate) fn open_with_log(
     };
     globals.raw_set("log", log)?;
     meter.reset();
-    lua.sandbox(true)?;
+    moonkit_luau::seal(&lua)?;
     Ok(lua)
 }
 
@@ -537,15 +513,14 @@ pub(crate) fn text<'a>(lua: &Lua, source: &'a str, name: &str) -> Chunk<'a> {
 }
 
 pub(crate) fn text_with_source<'a>(lua: &Lua, source: &'a str, name: &str) -> (Chunk<'a>, Rc<str>) {
-    let (chunk, source) = match compiled(source) {
-        Some(compiled) => (
-            lua.load(compiled.bytecode.to_vec())
-                .set_mode(ChunkMode::Binary),
-            compiled.source,
-        ),
-        None => (lua.load(source).set_mode(ChunkMode::Text), source.into()),
+    let Some(compiled) = compiled(source) else {
+        return (moonkit_luau::text(lua, source, name), source.into());
     };
-    (chunk.set_name(format!("={name}")), source)
+    let chunk = lua
+        .load(compiled.bytecode.to_vec())
+        .set_mode(ChunkMode::Binary)
+        .set_name(format!("={name}"));
+    (chunk, compiled.source)
 }
 
 #[cfg(test)]

@@ -222,6 +222,8 @@ impl MoonframeApp {
     /// Releases close-guard and keep-awake holds whose owning mod or mounted
     /// instance has been unmounted or removed.
     pub(super) fn sweep_holds(&mut self, cx: &mut Context<Self>) {
+        #[cfg(feature = "updates")]
+        self.sweep_update_drawer(cx);
         if self
             .close_guard
             .as_ref()

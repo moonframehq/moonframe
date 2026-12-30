@@ -240,7 +240,7 @@ fn words_of(vars: &[Var], cwd: Option<&Path>, agent: &str, asks: bool) -> Option
     if !signs {
         return ssh;
     }
-    let git = "# Git commits\nWhen asked to commit, call `gpg_key` (moonframe-ssh) for each commit. Tell the user to review the pending commit in Settings, Environment while Git waits. If signing fails, stop and tell the user. Do not disable signing or use personal keys.";
+    let git = "# Git commits\nWhen asked to commit, call `gpg_key` (moonframe-ssh) for each commit. Tell the user to review the pending commit in Settings, Security while Git waits. If signing fails, stop and tell the user. Do not disable signing or use personal keys.";
     Some(ssh.map_or_else(|| git.to_owned(), |ssh| format!("{ssh}\n\n{git}")))
 }
 
