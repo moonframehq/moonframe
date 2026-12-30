@@ -744,6 +744,7 @@ access = "Web requests to Open-Meteo"
             "Linear",
             "Memories",
             "Memory Usage",
+            "Metrics",
             "Notes",
             "Report Issue",
             "Simple Threads",
@@ -755,6 +756,11 @@ access = "Web requests to Open-Meteo"
         ] {
             assert!(names.contains(&title), "{title}: {names:?}");
         }
+        // It measures the app all along, so only once the user turns it on.
+        let providers = simple.roots().folders("providers", "provider.toml");
+        assert!(providers.contains_key("footprint"));
+        assert!(!providers.contains_key("metrics"));
+
         for plugin in &simple_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert!(
