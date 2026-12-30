@@ -3,7 +3,7 @@
 
 use {
     crate::{
-        DocId, Document, Limits,
+        DocId, Document, Error, Limits,
         syncer::{Command, Syncer},
     },
     futures::task::AtomicWaker,
@@ -19,12 +19,15 @@ use {
 
 const MAX_EDITORS: usize = 16;
 const QUEUE: usize = 32;
-/// The largest change one guest edit may send.
-const EDIT_BYTES: usize = 64 << 10;
+/// The most one guest edit may write, weighed before it changes the copy.
+pub(crate) const EDIT_BYTES: usize = 64 << 10;
+/// The largest delta it may send: what it writes, and the encoding around it.
+const DELTA_BYTES: usize = 2 * EDIT_BYTES;
 /// Past this size a document takes no more guest edits. Below what
 /// [`Editors::join`] sends, so guests can't leave it too large to share.
 const DOC_BYTES: usize = 2 << 20;
 const CLOSED: &str = "this editing session has ended";
+const FULL: &str = "the document is full: it takes no more guest edits";
 
 /// Owner's permission for one editor on one document. Drop it to revoke,
 /// including work already waiting on the sync thread.
@@ -41,11 +44,21 @@ impl Grant {
 struct Lease {
     deadline: OnceLock<std::time::Instant>,
     active: AtomicBool,
+    /// Why it ended: the document had no room for this editor's change.
+    full: AtomicBool,
     tx: SyncSender<Frame>,
     wake: AtomicWaker,
 }
 
 impl Lease {
+    fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+            && self
+                .deadline
+                .get()
+                .is_none_or(|until| std::time::Instant::now() < *until)
+    }
+
     fn close(&self) {
         self.active.store(false, Ordering::Release);
         // Wake an idle editor. A full queue already wakes it.
@@ -56,6 +69,11 @@ impl Lease {
         let sent = self.tx.try_send(frame).is_ok();
         self.wake.wake();
         sent
+    }
+
+    fn close_full(&self) {
+        self.full.store(true, Ordering::Release);
+        self.close();
     }
 }
 
@@ -88,13 +106,7 @@ impl Drop for Subscriber {
 }
 
 fn active(weak: &Weak<Lease>) -> Option<Arc<Lease>> {
-    weak.upgrade().filter(|lease| {
-        lease.active.load(Ordering::Acquire)
-            && lease
-                .deadline
-                .get()
-                .is_none_or(|until| std::time::Instant::now() < *until)
-    })
+    weak.upgrade().filter(|lease| lease.is_active())
 }
 
 pub(crate) struct Port {
@@ -126,8 +138,9 @@ impl Invitations {
         let grant = Grant(Arc::new(Lease {
             deadline: OnceLock::new(),
             active: AtomicBool::new(true),
-            wake: AtomicWaker::new(),
+            full: AtomicBool::new(false),
             tx,
+            wake: AtomicWaker::new(),
         }));
         let lease = Arc::downgrade(&grant.0);
         commands
@@ -153,10 +166,24 @@ impl Port {
         }
     }
 
+    fn live(&self) -> Result<Arc<Lease>, String> {
+        let Some(lease) = self.lease.upgrade() else {
+            return Err(CLOSED.to_owned());
+        };
+        if lease.is_active() {
+            return Ok(lease);
+        }
+        let full = lease.full.load(Ordering::Acquire);
+        Err(if full {
+            FULL
+        } else {
+            CLOSED
+        }
+        .to_owned())
+    }
+
     pub(crate) fn check(&self) -> Result<(), String> {
-        active(&self.lease)
-            .map(drop)
-            .ok_or_else(|| CLOSED.to_owned())
+        self.live().map(drop)
     }
 
     // Register before reading so a frame or revocation cannot be lost
@@ -164,8 +191,9 @@ impl Port {
     pub(crate) async fn next(&mut self) -> Result<Frame, String> {
         use std::{sync::mpsc::TryRecvError, task::Poll};
         std::future::poll_fn(move |cx| {
-            let Some(lease) = active(&self.lease) else {
-                return Poll::Ready(Err(CLOSED.to_owned()));
+            let lease = match self.live() {
+                Ok(lease) => lease,
+                Err(error) => return Poll::Ready(Err(error)),
             };
             lease.wake.register(cx.waker());
             match self.incoming.try_recv() {
@@ -187,7 +215,7 @@ impl Port {
 
     pub(crate) fn submit(&mut self, bytes: Vec<u8>, weight: usize) -> Result<(), String> {
         self.check()?;
-        if bytes.len().max(weight) > EDIT_BYTES {
+        if bytes.len() > DELTA_BYTES || weight > EDIT_BYTES {
             return Err("edit too large".to_owned());
         }
         self.commands
@@ -218,9 +246,9 @@ pub(super) struct Submission {
 #[derive(Default)]
 pub(super) struct Editors {
     subscribers: Vec<Subscriber>,
-    /// The most each joined document may be: its last snapshot plus what every
-    /// change since may have added, so a guest edit doesn't export it to find
-    /// out.
+    /// The most each joined document may be: its last snapshot plus what each
+    /// guest edit since may have added, so one doesn't export it to find out.
+    /// Missing after an owner's edit.
     sizes: BTreeMap<DocId, usize>,
 }
 
@@ -232,7 +260,9 @@ impl Editors {
         let (Some(lease), Some(document)) = (active(&sub.lease), document) else {
             return;
         };
-        if self.subscribers.len() >= MAX_EDITORS {
+        // An owner's refused edit leaves an empty document in memory, which
+        // doesn't make it one to invite to.
+        if self.subscribers.len() >= MAX_EDITORS || document.len_ops() == 0 {
             return;
         }
         let Ok(snapshot) = document.snapshot() else {
@@ -254,13 +284,24 @@ impl Editors {
         let Some(lease) = active(&submission.lease) else {
             return false;
         };
-        let Some(doc) = doc.filter(|doc| self.fits(&submission, doc)) else {
+        let Some(doc) = doc else {
             lease.close();
             return false;
         };
-        let Ok(changed) = doc.apply(&submission.bytes) else {
-            lease.close();
+        if !self.fits(&submission, doc) {
+            lease.close_full();
             return false;
+        }
+        let changed = match doc.apply(&submission.bytes) {
+            Ok(changed) => changed,
+            Err(Error::TooManyOps { .. }) => {
+                lease.close_full();
+                return false;
+            },
+            Err(_) => {
+                lease.close();
+                return false;
+            },
         };
         if changed {
             self.broadcast(&submission.doc, &submission.bytes, Some(&submission));
@@ -297,11 +338,11 @@ impl Editors {
     }
 
     pub(super) fn broadcast(&mut self, id: &DocId, bytes: &[u8], source: Option<&Submission>) {
-        // A guest's change was already charged, with its weight, in `fits`.
-        if source.is_none()
-            && let Some(size) = self.sizes.get_mut(id)
-        {
-            *size = size.saturating_add(bytes.len());
+        // An owner's change may add far more than its bytes (see `weight`),
+        // and nothing says how much: measure at the next guest edit. A guest's
+        // was already charged in `fits`.
+        if source.is_none() {
+            self.sizes.remove(id);
         }
         let mut update = None;
         self.subscribers.retain(|s| {

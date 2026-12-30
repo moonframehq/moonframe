@@ -38,3 +38,7 @@ yrs.workspace = true
 [[bench]]
 harness = false
 name    = "sync_bench"
+
+[[bench]]
+harness = false
+name    = "syncer_bench"

@@ -1,6 +1,5 @@
 -- The same catalogue the agent searches on Send. Selecting a suggestion
 -- only fills the composer, so the person can change it before sending.
-local recipes: any = use "app-recipes"
 local search = use "search-field"
 local pagination = use "pagination"
 local icon_button = use "icon-button"
@@ -9,6 +8,13 @@ local icon_button = use "icon-button"
 local PAGE = 8
 type State = { query: string, focus: boolean, page: number }
 type Props = { id: string, narrow: boolean? }
+
+-- Only the picker instance needs an index. Its parent loads this file
+-- too, just to mount it. Each state caches the result of `use`.
+local function recipes(query: string): { any }
+	local catalogue: any = use "app-recipes"
+	return catalogue { query = query }
+end
 
 local function row(item: any): Element
 	return ui.row {
@@ -62,7 +68,7 @@ return component {
 		elseif type(msg) == "table" and msg.page then
 			state.page = msg.page
 		elseif type(msg) == "table" and msg.pick then
-			for _, item in recipes { query = state.query } do
+			for _, item in recipes(state.query) do
 				if item.id == msg.pick then
 					return state, { { to = "parent", msg = { recipe = item.prompt } } }
 				end
@@ -72,7 +78,7 @@ return component {
 	end,
 
 	build = function(props: Props, state: State)
-		local matches = recipes { query = state.query }
+		local matches = recipes(state.query)
 		local rows: { Element } = {}
 		local page = math.clamp(state.page, 1, math.max(1, math.ceil(#matches / PAGE)))
 		local first = (page - 1) * PAGE + 1
