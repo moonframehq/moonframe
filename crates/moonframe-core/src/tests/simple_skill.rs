@@ -7,8 +7,8 @@ use {
     crate::{Platform, SHELL, WindowState},
 };
 
-const PAGE: &str = "settings-general";
-const SETTING: &str = "settings-general/skill-setting#skill";
+const PAGE: &str = "settings-plugins";
+const SETTING: &str = "settings-plugins/skill-setting#skill";
 const TALK: &str = "shell/agent-chat#talk-1";
 
 fn skill(claude: &str, agents: &str, offer: bool) -> Data {
@@ -242,6 +242,32 @@ fn an_update_of_an_edited_copy_is_the_users_to_take() {
         ws.dispatch(card, &action);
         assert_eq!(asked(&mut ws).pop().unwrap().1, msg);
     }
+}
+
+#[test]
+fn wasm_guide_keeps_cargo_builds_outside_plain_plugin_folders() {
+    let guide = include_str!(
+        "../../../../apps/simple/providers/agent_skill/simple-plugins/reference/wasm.md"
+    );
+    let mut builds = 0;
+    for script in guide
+        .split("```sh\n")
+        .skip(1)
+        .filter_map(|block| block.split("```").next())
+    {
+        let mut external = false;
+        for line in script.lines() {
+            if line == "out=$(mktemp -d)" {
+                external = true;
+            }
+            if line.starts_with("cargo build ") || line.starts_with("cargo test ") {
+                assert!(external && line.contains("--target-dir \"$out\""), "{line}");
+                builds += 1;
+            }
+        }
+    }
+    assert!(builds > 0);
+    assert!(guide.contains("cp \"$out/wasm32-wasip2/release/next_train.wasm\" provider.wasm"));
 }
 
 /// Every Luau example of the skill is a mod that loads and draws.

@@ -31,6 +31,11 @@ Commands:
   enable <NAME>           lay a disabled package over the app again
   disable <NAME>          keep a package installed, but out of the window
   link <DIR>              use a folder in place as a package, to develop it
+  publish <NAME> <OWNER/REPO> [--existing] [--public REVIEW]
+                          preview a linked plugin for a new public GitHub
+                          repository. --existing checks an empty public repo
+                          or a previous publication. Only --public with the
+                          review code from the preview publishes anything
   new <DIR>               start a package to publish: a git repository with
                           one mod
   index [DIR] [--check]   write moonframe-plugins.json, which has a large
@@ -52,17 +57,17 @@ Packages are cloned into packages/ in the user's folder and listed in its
 packages.toml. Each is laid between the built-in app and the user's own
 folder, so a mod of yours replaces a package's of the same name. A package
 is one mod, with main.luau at its root, or laid out like the app folder:
-mods/, providers/, components/, style.luau. Packages ship source only,
-never provider.wasm or other binaries, so all they run can be reviewed
-first: a wasm provider ships its crate, which the app builds. Each
+mods/, providers/, components/, style.luau. Prebuilt Wasm providers ship
+providers/<name>/provider.wasm beside provider.toml without a Cargo.toml
+and run without Rust. Source providers ship Cargo.toml instead and build
+after approval on install and update with Cargo and wasm32-wasip2. Each
 capability a wasm provider lists (http, moonframe.view, ...) is asked about
 once, and so is each permission the package declares in its moonframe.toml
 (chats.read, chats.tools, ...); the answers are kept in capabilities.toml, where
 false turns one off.
 The window picks up every change as it happens.
 
-To publish a package, push its repository anywhere git can clone from and
-share `moonframe mod install <where>`.";
+Share a public plugin with `moonframe mod install github.com/owner/repo`.";
 
 /// Runs `args`, the words after `mod`, on the user's folder `user`, over the
 /// app in the `shipped` folders (see [`super::writers_over`]); `None` when
@@ -123,6 +128,7 @@ pub fn run(
             warn_of_rivals(user, on, &id);
         }),
         ["list"] => list(user, on),
+        ["publish", rest @ ..] => super::publish::run(user, rest),
         ["repositories", rest @ ..] => repositories::cli::run(user, rest),
         ["update"] => update(user, None, bundled, &approve_any),
         ["update", name] if shipped_on(name).is_some() => {
@@ -151,9 +157,7 @@ pub fn run(
                 })
             })
         },
-        ["remove" | "uninstall", name] => {
-            super::remove(user, name).map(|id| println!("Removed {id}"))
-        },
+        ["remove" | "uninstall", name] => remove_cli(user, name),
         ["enable", name] => super::set_enabled(user, name, true).map(|id| {
             println!("Enabled {id}");
             warn_of_rivals(user, on, &id);
@@ -168,8 +172,7 @@ pub fn run(
                 println!("Started the package {name} in {shown}: main.luau and a README.");
                 println!();
                 println!("  moonframe mod link {shown}   see it in the window as you edit");
-                println!("  cd {shown} && git add -A && git commit -m \"First version\"");
-                println!("  gh repo create {name} --public --source . --push");
+                println!("  moonframe mod publish {name} <owner>/{name}   preview before sharing");
                 println!();
                 println!("Then anyone can: moonframe mod install github.com/<you>/{name}");
             })
@@ -213,6 +216,17 @@ pub fn all_mods(contents: &Contents) -> Vec<String> {
             )
         })
         .collect()
+}
+
+fn remove_cli(user: &Path, name: &str) -> Result<(), String> {
+    let list = super::List::read(user)?;
+    let id = list.find(name)?;
+    if super::plugins::needed(user)?.contains(&id) {
+        return Err(format!(
+            "{id} is required by the app; `moonframe mod disable {name}` turns it off"
+        ));
+    }
+    super::remove(user, name).map(|id| println!("Removed {id}"))
 }
 
 fn list(user: &Path, on: &[PathBuf]) -> Result<(), String> {
@@ -352,8 +366,12 @@ fn agree(names: &[String], yes: bool) -> Result<bool, String> {
 
 fn trust(contents: &Contents, writers: &[String], yes: bool) -> Result<(), String> {
     let (trusted, writing) = contents.privileged(writers);
-    if (trusted.is_empty() && writing.is_empty()) || yes {
+    let mut binaries = contents.prebuilt_notices().peekable();
+    if yes || (trusted.is_empty() && writing.is_empty() && binaries.peek().is_none()) {
         return Ok(());
+    }
+    for notice in binaries {
+        println!("{notice}");
     }
     if !trusted.is_empty() {
         println!("This package has providers that run code as you:");
