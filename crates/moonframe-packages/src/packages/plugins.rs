@@ -17,7 +17,7 @@ use {
     moonframe_core::Miniature,
     serde::{Deserialize, Deserializer},
     std::{
-        collections::BTreeSet,
+        collections::{BTreeMap, BTreeSet},
         env, fs,
         path::{Path, PathBuf},
         sync::{Mutex, PoisonError},
@@ -408,7 +408,7 @@ pub fn installed(own: &Path) -> Result<Vec<Plugin>, String> {
 }
 
 /// The ids of the packages an app in `own` requires.
-fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
+pub(super) fn needed(own: &Path) -> Result<BTreeSet<String>, String> {
     let list = List::read(own)?;
     let mut needed = BTreeSet::new();
     for (id, entry) in &list.package {
@@ -436,11 +436,15 @@ pub(crate) fn needed_folders(own: &Path) -> Vec<PathBuf> {
     let (Ok(needed), Ok(list)) = (needed(own), List::read(own)) else {
         return Vec::new();
     };
-    (list.package.iter())
+    let mut folders: BTreeMap<String, PathBuf> = (list.package.iter())
         .filter(|(id, entry)| entry.enabled && needed.contains(*id))
-        .map(|(id, entry)| entry.folder(own, id))
-        .filter(|folder| folder.is_dir())
-        .collect()
+        .map(|(id, entry)| (id.clone(), entry.folder(own, id)))
+        .filter(|(_, folder)| folder.is_dir())
+        .collect();
+    for (id, folder) in super::linked_requires::enabled_with_ids(&list, own) {
+        folders.insert(id, folder);
+    }
+    folders.into_values().collect()
 }
 
 /// The folders whose packages are being changed: two installs in one folder

@@ -778,25 +778,68 @@ fn empty(title: &str, hint: &str, cx: &Context<PluginsWindow>) -> Div {
 
 impl Render for PluginsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_heard(cx);
         let page = self.page(window, cx);
         let paged = page.is_some();
         let query = self.search.read(cx).value().trim().to_lowercase();
         let mut rows = Vec::new();
+        let mut extra_pages = Vec::new();
+        let mut has_extra = false;
         if !paged {
             rows.extend(self.installed(&query, cx));
             rows.extend(self.repository_rows(&query, cx));
             rows.extend(self.available(&query, cx));
-        }
-        if rows.is_empty() && !paged {
-            let (title, hint) = if query.is_empty() {
-                ("No plugins here", "")
+            if rows.is_empty() {
+                let (title, hint) = if query.is_empty() {
+                    ("No plugins here", "")
+                } else {
+                    ("No matching plugins", "")
+                };
+                rows.push(empty(title, hint, cx).into_any_element());
+            }
+            if query.is_empty()
+                && let Some((extra, pages)) = self.extra(window, cx)
+            {
+                has_extra = true;
+                extra_pages = pages;
+                rows.insert(
+                    0,
+                    div()
+                        .debug_selector(|| "plugins-extra".to_owned())
+                        .px_3()
+                        .pb_2()
+                        .child(extra)
+                        .into_any_element(),
+                );
             } else {
-                ("No matching plugins", "")
-            };
-            rows.push(empty(title, hint, cx).into_any_element());
+                self.undraw(cx);
+            }
         }
         let barred = window_bar::shown(self.barred, window);
         let theme = cx.theme();
+        let list = (!paged).then(|| {
+            let body = div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.header(!barred, cx))
+                .child(
+                    div()
+                        .id("plugins-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_3()
+                        .pb_3()
+                        .children(rows),
+                );
+            if has_extra {
+                crate::render::confine(body.into_any_element()).into_any_element()
+            } else {
+                body.into_any_element()
+            }
+        });
         div()
             .key_context("Plugins")
             .track_focus(&self.focus)
@@ -812,7 +855,6 @@ impl Render for PluginsWindow {
             .when(barred && !self.within, |view| {
                 view.child(WindowBar::new("Plugins"))
             })
-            .when(!paged, |view| view.child(self.header(!barred, cx)))
             .when_some(self.problem.clone(), |view, problem| {
                 view.child(
                     div()
@@ -826,18 +868,8 @@ impl Render for PluginsWindow {
                 )
             })
             .children(page)
-            .when(!paged, |view| {
-                view.child(
-                    div()
-                        .id("plugins-rows")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px_3()
-                        .pb_3()
-                        .children(rows),
-                )
-            })
+            .children(list)
+            .child(crate::browser::presenter(extra_pages))
             .children(self.question(cx))
     }
 }

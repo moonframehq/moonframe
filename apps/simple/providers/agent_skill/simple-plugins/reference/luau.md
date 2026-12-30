@@ -63,6 +63,28 @@ draws only the panel, while it is open:
   marks the icon and says how it stands in the menu, in 24 characters. A new
   number as `close` closes the panel.
 
+## Inbox alerts
+
+Simple's Agent Inbox keeps alerts behind the inbox icon. From a plugin's
+`update`, send one message when something changes, with a stable event id
+prefixed by your plugin name. Repeated ids are ignored. For example,
+
+```lua
+return state, { {
+    to = "topic:simple/inbox",
+    msg = { id = `train:{trip.id}:{trip.departure}`, title = "Departure changed", body = trip.time },
+} }
+```
+
+Keep the id, title and body within 160, 80 and 500 characters respectively.
+Topics are shared with other mods and the last value is saved. Send only
+non-sensitive text. Delivery needs Agent Inbox turned on and room in it.
+An agent itself can use the inbox's `notify` tool with just `title` and `body`.
+
+For plan usage, subscribe to `provider/usage`. See [reset-watch](reset-watch/main.luau)
+for checking fresh reports at intervals while Simple runs. Compare
+`resets_at` (Unix seconds), since `resets_in` changes even for the same reset.
+
 ## Elements
 
 `ui.row` and `ui.column` (`gap`, `padding`: `"none"` `"small"` `"normal"`

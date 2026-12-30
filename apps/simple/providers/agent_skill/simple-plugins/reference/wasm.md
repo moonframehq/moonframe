@@ -131,11 +131,38 @@ Build it as the app does, and run its tests:
 
 ```sh
 rustup target add wasm32-wasip2
-cargo build --release --target wasm32-wasip2 --manifest-path providers/next-train/Cargo.toml
-cargo test --manifest-path providers/next-train/Cargo.toml
+out=$(mktemp -d)
+cargo build --release --target wasm32-wasip2 --manifest-path providers/next-train/Cargo.toml --target-dir "$out"
+cargo test --manifest-path providers/next-train/Cargo.toml --target-dir "$out"
 ```
 
-Then link the plugin: the app builds it from source and starts it, and again
-after each edit. Put `target/` in `.gitignore`: a package with a build in it is
-refused. All a provider may do is in
+Then link the plugin. The app builds it from source when needed and
+rebuilds it after edits. Put `target/` in `.gitignore` and keep the build
+output outside the plugin folder when developing without Git.
+
+## Publish without requiring Rust
+
+Keep `provider.toml` at the top of the provider folder. To share the
+source too, put `Cargo.toml`, `Cargo.lock` and `src/` together in a
+`source/` subfolder. Rebuild the component there before each release.
+
+```sh
+cd providers/next-train
+out=$(mktemp -d)
+cargo build --locked --release --target wasm32-wasip2 --manifest-path source/Cargo.toml --target-dir "$out"
+cp "$out/wasm32-wasip2/release/next_train.wasm" provider.wasm
+```
+
+Use the crate's library name for the build output. Keep `target/` outside
+the linked plugin if it has no Git repository. Test the prebuilt plugin in
+Simple, then check that the [publish preview](publish.md) lists
+`providers/next-train/provider.wasm`. Simple checks the interface and runs
+the component in the sandbox. Users approve the precompiled binary and its
+capabilities. Simple cannot verify that the binary matches published source.
+
+For a source-only release, leave the crate beside `provider.toml` and omit
+`provider.wasm`. Simple then builds it with Cargo after approval on each
+install and update.
+
+All a provider may do is in
 <https://github.com/moonframehq/moonframe/blob/main/docs/wasm-providers.md>.
