@@ -34,43 +34,22 @@ pub(super) fn collect(
     notes: &mut Vec<String>,
     extra_rows: &mut Vec<Ask>,
 ) -> bool {
-    // As the app reads it, which skips what is no name: a list with something
-    // else in it is shown as it is as well.
-    let ordered: Vec<&str> = table
-        .get("prefer")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let preferred: BTreeSet<&str> = ordered.iter().copied().collect();
-    if matches!(provider_name, "speech" | "voice" | "words") {
-        if let Some(list) = table.get("prefer").and_then(Value::as_array)
-            && list.iter().all(Value::is_string)
-        {
-            handled.insert("prefer".to_owned());
-            // What voice does says "on this computer by default", which is all
-            // there is to say while each it offers first is built in.
-            let said = provider_name == "voice"
-                && preferred.iter().all(|name| {
-                    let kind = table
-                        .get("engines")
-                        .and_then(|all| all.get(name)?.get("kind"));
-                    kind.and_then(Value::as_str)
-                        .is_some_and(|kind| built_in("engines", kind))
-                });
-            if !ordered.is_empty() && !said {
-                let ordered: Vec<String> = ordered.iter().copied().map(token).collect();
-                notes.push(format!("default engine order: {}", ordered.join(", ")));
-            }
-        }
-        if provider_name != "voice"
-            && let Some(cache) = table.get("cache")
-        {
-            handled.insert("cache".to_owned());
-            if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
-                notes.push(format!("caches transcripts in {}", token(path)));
-            } else if !cache.is_string() {
-                notes.push(format!("cache = {}", printable(&cache.to_string())));
-            }
+    // Match Engines::read even for mixed arrays, leaving malformed settings
+    // for other_notes to report in full.
+    let order = table.get("prefer").and_then(Value::as_array);
+    let preferred: BTreeSet<_> = order
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if matches!(provider_name, "speech" | "words")
+        && let Some(cache) = table.get("cache")
+    {
+        handled.insert("cache".to_owned());
+        if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
+            notes.push(format!("caches transcripts in {}", token(path)));
+        } else if !cache.is_string() {
+            notes.push(format!("cache = {}", printable(&cache.to_string())));
         }
     }
 
@@ -218,6 +197,15 @@ pub(super) fn collect(
         ));
     }
 
+    if let Some(list) = order.filter(|list| list.iter().all(Value::is_string)) {
+        handled.insert("prefer".to_owned());
+        // The microphone row covers local defaults. For external defaults
+        // keep the order, since changing it can leave the service list identical.
+        if !list.is_empty() && (provider_name != "voice" || external_default) {
+            let ordered: Vec<_> = list.iter().filter_map(Value::as_str).map(token).collect();
+            notes.insert(0, format!("default engine order: {}", ordered.join(", ")));
+        }
+    }
     for (cmd, when) in commands {
         let when = match when {
             When::Picked => "Only if you pick it",

@@ -6,11 +6,9 @@
 
 use {
     crate::Error,
-    rusqlite::{Connection, ErrorCode, TransactionBehavior},
-    std::{
-        thread,
-        time::{Duration, Instant},
-    },
+    moonkit_sqlite::{Retry, WalRequest},
+    rusqlite::{Connection, TransactionBehavior},
+    std::time::Duration,
 };
 
 /// SQLite busy timeout used for normal reads, writes, and migrations.
@@ -106,7 +104,8 @@ pub(crate) fn prepare(connection: &mut Connection, wal: bool) -> Result<bool, Er
         .busy_timeout(BUSY_TIMEOUT)
         .map_err(|source| Error::Migration { step: 0, source })?;
     if wal {
-        enable_wal(connection)?;
+        let retry = Retry::fixed(WAL_OPEN_TIMEOUT, WAL_RETRY_DELAY)?;
+        moonkit_sqlite::enable_wal(connection, WalRequest::Direct, retry)?;
     }
     let version = read_user_version(connection)?;
     if version > MIGRATIONS.len() {
@@ -134,19 +133,6 @@ pub(crate) fn prepare(connection: &mut Connection, wal: bool) -> Result<bool, Er
     Ok(false)
 }
 
-fn enable_wal(connection: &Connection) -> Result<(), Error> {
-    let deadline = Instant::now() + WAL_OPEN_TIMEOUT;
-    loop {
-        match connection.pragma_update(None, "journal_mode", "WAL") {
-            Ok(()) => return Ok(()),
-            Err(error) if is_busy(&error) && Instant::now() < deadline => {
-                thread::sleep(WAL_RETRY_DELAY);
-            },
-            Err(source) => return Err(Error::Migration { step: 0, source }),
-        }
-    }
-}
-
 fn read_user_version(connection: &Connection) -> Result<usize, Error> {
     let version: i64 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -154,9 +140,33 @@ fn read_user_version(connection: &Connection) -> Result<usize, Error> {
     Ok(usize::try_from(version).unwrap_or(0))
 }
 
-fn is_busy(error: &rusqlite::Error) -> bool {
-    matches!(
-        error.sqlite_error_code(),
-        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-    )
+impl From<moonkit_sqlite::Error> for Error {
+    fn from(error: moonkit_sqlite::Error) -> Self {
+        match error {
+            moonkit_sqlite::Error::Sqlite(source) => Error::Migration { step: 0, source },
+            other => Error::Wal(other),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use {
+        crate::{Error, schema::prepare},
+        rusqlite::{Connection, ErrorCode, OpenFlags},
+    };
+
+    #[test]
+    fn wal_failure_preserves_the_migration_step_and_sqlite_code()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("activity.sqlite");
+        Connection::open(&file)?.execute_batch("CREATE TABLE original (v INTEGER)")?;
+        let mut db = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let Err(Error::Migration { step: 0, source }) = prepare(&mut db, true) else {
+            panic!("expected WAL setup to fail on the read-only file");
+        };
+        assert_eq!(source.sqlite_error_code(), Some(ErrorCode::ReadOnly));
+        Ok(())
+    }
 }

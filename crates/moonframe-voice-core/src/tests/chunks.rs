@@ -51,7 +51,7 @@ fn numbers_and_versions_are_not_sentence_ends() {
 #[test]
 fn a_run_on_is_cut_at_a_space() {
     let mut chunks = SpeechChunks::default();
-    chunks.next("Hi. ");
+    assert_eq!(chunks.next("Hi. "), ["Hi."]);
     let pieces = chunks.next(&("Hi. ".to_owned() + &"word ".repeat(200)));
     assert!(!pieces.is_empty());
     assert!(
@@ -159,4 +159,166 @@ fn a_table_without_leading_pipes_is_still_left_out() {
         "{pieces:?}"
     );
     assert!(spoken.ends_with("All good."), "{pieces:?}");
+}
+
+#[test]
+fn a_stream_edit_can_put_the_next_words_inside_code() {
+    let mut chunks = SpeechChunks::default();
+    assert_eq!(chunks.next("Run\n\n"), ["Run"]);
+    assert_eq!(chunks.finish("```\n\ncargo check\n```\nIt passed."), [
+        "It passed."
+    ]);
+}
+
+#[test]
+fn every_update_matches_moonkit_including_edits_and_shortening() {
+    let mut actual = SpeechChunks::default().with_link_words("that link");
+    let mut reference = moonkit_voice::SpeechChunks::default().with_link_words("that link");
+    let long = format!("{}! Next. ", "x".repeat(LONGEST + 1));
+    let prose = format!("First. {}. Next. ", "😀".repeat(GATHER - 2));
+    let unicode = format!("{}\n\n{}! ", "😀".repeat(LONGEST), "界".repeat(GATHER));
+    for answer in [
+        prose.as_str(),
+        &unicode,
+        "Start. First paragraph.\n\nSecond.\n\nThird.",
+        "Start.\n\nA shorter edit. ",
+        "Go\n\n",
+        "```\n\nquiet\n\n```\n\nBack. ",
+        "😃\n\nαβγ. 反復\n\n::button[Open](https://example.com)\n\n",
+        "A\n\n\n\n\n| Head | Row |\n|----|----|\n| One | Two |\n\n",
+        "A\n\n[Read. More](https://example.org)\n\nDone.",
+        &long,
+        "Cut",
+        "Cut and append.\n\nHere is https://example.org",
+    ] {
+        for end in answer
+            .char_indices()
+            .map(|(at, _)| at)
+            .skip(1)
+            .chain([answer.len()])
+        {
+            let snapshot = &answer[..end];
+            assert_eq!(
+                actual.next(snapshot),
+                reference.next(snapshot),
+                "{snapshot:?}"
+            );
+        }
+    }
+    for snapshot in ["Edited.\n\nAgain", "Ed", "Ed and more."] {
+        assert_eq!(actual.finish(snapshot), reference.finish(snapshot));
+    }
+}
+
+#[test]
+fn a_rewrite_between_updates_matches_moonkit() {
+    let mut actual = SpeechChunks::default();
+    let mut reference = moonkit_voice::SpeechChunks::default();
+    let parts = [
+        "a",
+        "\n",
+        "\n\n",
+        "😀",
+        "End. ",
+        "```\n",
+        "|---|\n",
+        ":::modal\n",
+        "[",
+        "](",
+    ];
+    for i in 0..parts.len() {
+        for left in parts {
+            for right in parts {
+                let snapshot = format!("First.\n\n{left}{}{right}Final. ", "word ".repeat(i * 6));
+                assert_eq!(
+                    actual.next(&snapshot),
+                    reference.next(&snapshot),
+                    "{snapshot:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sentence_and_run_on_limits_match_moonkit_after_replacing_the_prefix() {
+    for limit in [GATHER, LONGEST] {
+        for size in [limit - 1, limit, limit + 1] {
+            let mut actual = SpeechChunks::default();
+            let mut reference = moonkit_voice::SpeechChunks::default();
+            let sentence = format!("Hi. {}. ", "字".repeat(size - 2));
+            let run_on = format!("Hi. Short. {}", "x".repeat(size - " Short. ".len()));
+            for snapshot in ["Hi. ", &sentence, "Hi.", &run_on, &sentence, "Hi. New.\n\n"] {
+                assert_eq!(
+                    actual.next(snapshot),
+                    reference.next(snapshot),
+                    "{snapshot:?}"
+                );
+            }
+            let end = "Hi. New.\n\nLast words";
+            assert_eq!(actual.finish(end), reference.finish(end));
+        }
+    }
+}
+
+#[test]
+fn oversized_link_labels_and_unclosed_brackets_fit_speech_requests() {
+    use crate::tts::{MAX_TEXT, SpeechAccount, SpeechProvider, request};
+
+    let account = SpeechAccount::new(SpeechProvider::OpenAI, "key");
+    let label = "read this aloud ".repeat(1200);
+    for (text, waits_for_finish) in [
+        (format!("[{label}](https://example.org).\n\nAfter."), false),
+        (format!("[{label}"), true),
+    ] {
+        let expected = moonkit_voice::SpeechChunks::default().finish(&text);
+        assert!(expected[0].len() > MAX_TEXT);
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(&text);
+        assert_eq!(pieces.is_empty(), waits_for_finish);
+        pieces.extend(chunks.finish(&text));
+        assert!(pieces.iter().all(|piece| request(&account, piece).is_ok()));
+        assert_eq!(pieces.join(" "), expected.join(" "));
+        assert!(!pieces.join(" ").contains("example.org"));
+    }
+}
+
+#[test]
+fn one_long_word_splits_only_at_utf8_boundaries() {
+    use crate::tts::MAX_TEXT;
+
+    for word in ["x".repeat(MAX_TEXT), "界".repeat(MAX_TEXT)] {
+        let text = format!("[{word}](https://example.org)");
+        let pieces = SpeechChunks::default().finish(&text);
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| !piece.is_empty() && piece.len() <= MAX_TEXT)
+        );
+        assert_eq!(pieces.concat(), word);
+        assert_eq!(pieces.len() == 1, word.len() == MAX_TEXT);
+    }
+}
+
+#[test]
+#[ignore = "run optimized with --ignored --nocapture"]
+fn measure_speech_chunks() {
+    use std::{hint::black_box, time::Instant};
+    let answer = "Done. See [the result](https://example.org). Next paragraph.\n\n".repeat(16);
+    let prose = "Here is one sentence. Another one follows. ".repeat(24);
+    for (label, answer, stride) in [
+        ("streamed reply", answer.as_str(), 32),
+        ("small updates", answer.as_str(), 4),
+        ("continuous prose", prose.as_str(), 32),
+    ] {
+        let start = Instant::now();
+        for _ in 0..1000 {
+            let mut chunks = SpeechChunks::default();
+            for end in (stride..answer.len()).step_by(stride) {
+                black_box(chunks.next(&answer[..end]));
+            }
+            black_box(chunks.finish(answer));
+        }
+        eprintln!("{label}: {:?}/answer", start.elapsed() / 1000);
+    }
 }

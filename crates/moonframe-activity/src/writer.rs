@@ -13,6 +13,7 @@ use {
         schema::BUSY_TIMEOUT,
         tailor::{AgentRunRecord, Suggestion},
     },
+    moonkit_sqlite::CheckpointMode,
     rusqlite::{Connection, TransactionBehavior, params},
     std::{
         path::PathBuf,
@@ -216,7 +217,7 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
             match writes.recv_timeout(IDLE_CHECKPOINT_DELAY) {
                 Ok(write) => write,
                 Err(RecvTimeoutError::Timeout) => {
-                    let _ = connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+                    let _ = moonkit_sqlite::checkpoint(&connection, CheckpointMode::Passive);
                     dirty_commits = 0;
                     continue;
                 },
@@ -250,7 +251,7 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
                     && dirty_commits.is_multiple_of(8)
                     && wal_len(path) >= WAL_CHECKPOINT_BYTES
                 {
-                    let _ = connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+                    let _ = moonkit_sqlite::checkpoint(&connection, CheckpointMode::Passive);
                     dirty_commits = 0;
                 }
             }
@@ -262,11 +263,9 @@ fn run_writer(mut connection: Connection, writes: &Receiver<Write>, shutdown: &S
     }
 
     if wal_path.is_some()
-        && connection
-            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-            .is_err()
+        && moonkit_sqlite::checkpoint(&connection, CheckpointMode::Truncate).is_err()
     {
-        let _ = connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+        let _ = moonkit_sqlite::checkpoint(&connection, CheckpointMode::Passive);
     }
 
     let mut finished = shutdown

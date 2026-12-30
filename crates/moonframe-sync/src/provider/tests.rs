@@ -9,6 +9,8 @@ use {
     },
 };
 
+mod editing;
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 struct Rig {

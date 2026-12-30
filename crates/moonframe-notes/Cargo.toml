@@ -55,6 +55,7 @@ moonframe-core                  = { optional = true, workspace = true }
 moonframe-html.workspace        = true
 moonframe-packages              = { optional = true, workspace = true }
 moonframe-providers             = { optional = true, workspace = true }
+moonkit-sqlite.workspace        = true
 notify                          = { optional = true, workspace = true }
 rusqlite.workspace              = true
 serde.workspace                 = true
