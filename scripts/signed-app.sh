@@ -76,11 +76,22 @@ listed=true
 security list-keychains -d user -s "$keychain" "${original_keychains[@]}"
 security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
-security import "$tmp/certificate.p12" -k "$keychain" -P "$passphrase" -T /usr/bin/codesign >/dev/null
+# `security` takes a passphrase only as an argument, which `ps` shows to anyone
+# on this Mac: give the certificate a throwaway one. Yours goes to openssl on
+# stdin, and the key stays encrypted on the way. The system's openssl writes
+# what `security` reads.
+THROWAWAY=$(/usr/bin/openssl rand -hex 32)
+export THROWAWAY
+printf '%s\n' "$passphrase" |
+    /usr/bin/openssl pkcs12 -in "$tmp/certificate.p12" -passin stdin -passout env:THROWAWAY -out "$tmp/certificate.pem"
+/usr/bin/openssl pkcs12 -export -in "$tmp/certificate.pem" -passin env:THROWAWAY -passout env:THROWAWAY -out "$tmp/throwaway.p12"
+export -n THROWAWAY
 unset passphrase
+security import "$tmp/throwaway.p12" -k "$keychain" -P "$THROWAWAY" -T /usr/bin/codesign >/dev/null
+unset THROWAWAY
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
 unset password
-rm "$tmp/certificate.p12"
+rm "$tmp/certificate.p12" "$tmp/certificate.pem" "$tmp/throwaway.p12"
 
 # By hash: the same certificate may also be in your login keychain, and its
 # name would then match twice.
