@@ -14,5 +14,5 @@ start = "always"
 [settings]
 skill = "simple-plugins"
 # Only the user's own clicks install or remove it: no window an agent wrote,
-# and Settings, General, gives agents no command for it.
-writers = ["settings-general", "shell"]
+# and Settings, Plugins, gives agents no command for it.
+writers = ["settings-plugins", "shell"]

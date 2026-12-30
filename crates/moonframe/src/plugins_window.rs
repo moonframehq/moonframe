@@ -44,6 +44,9 @@ mod updates;
 mod view;
 // keep-sorted end
 
+#[cfg(feature = "connections")]
+pub(crate) use page::EXTRA;
+
 /// The reviewed list, as far as it has arrived.
 enum Listed {
     Loading,
@@ -283,6 +286,7 @@ impl PluginsWindow {
         this.read_repositories(cx);
         this.load(cx);
         this.read_installed(cx);
+        this.hear_app(cx);
         this
     }
 

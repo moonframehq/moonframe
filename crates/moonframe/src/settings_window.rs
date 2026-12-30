@@ -35,6 +35,12 @@ const HEIGHT: f32 = 560.;
 /// The app's page of what can be connected.
 const ADD: &str = "settings-connections";
 
+/// Whether the app's settings mod `name` is drawn inside a host page rather
+/// than as its own entry in the navigation.
+pub(crate) fn is_embedded(name: &str) -> bool {
+    matches!(name, ADD | crate::plugins_window::EXTRA)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     // keep-sorted start
@@ -208,6 +214,7 @@ impl SettingsWindow {
     pub(crate) fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         let page = match page {
             Page::App(name) if name == ADD => Page::Add,
+            Page::App(name) if name == crate::plugins_window::EXTRA => Page::Plugins,
             page => page,
         };
         // A plugin's settings are a page within Plugins.
@@ -265,7 +272,7 @@ impl SettingsWindow {
     /// Ends the plugin's settings another page takes the place of.
     fn hide_plugins(&self, cx: &mut Context<Self>) {
         if let Some(plugins) = &self.plugins {
-            plugins.update(cx, |plugins, cx| plugins.close_page(cx));
+            plugins.update(cx, |plugins, cx| plugins.hide(cx));
         }
     }
 
@@ -314,7 +321,7 @@ impl SettingsWindow {
         let app = app
             .into_iter()
             .flatten()
-            .filter(|page| page.name != ADD)
+            .filter(|page| !is_embedded(&page.name))
             .map(|page| (Page::App(page.name), page.title, page.icon));
         // A sealed app keeps the plugins it was built with.
         let host = [Page::Connections, Page::Plugins]
@@ -324,6 +331,8 @@ impl SettingsWindow {
                 let (label, icon) = page.shown();
                 (page, SharedString::from(label), SharedString::from(icon))
             });
+        let mut items: Vec<_> = app.chain(host).collect();
+        items.sort_by(|(_, a, _), (_, b, _)| cmp_alphanumeric(a, b));
         div()
             .flex_none()
             .w(px(180.))
@@ -340,7 +349,7 @@ impl SettingsWindow {
                 side.pt_0()
                     .child(div().mx(px(-12.)).child(WindowBar::over_sidebar()))
             })
-            .children(app.chain(host).map(|(page, label, icon)| {
+            .children(items.into_iter().map(|(page, label, icon)| {
                 let shown =
                     page == self.page || (page == Page::Connections && self.page == Page::Add);
                 let selector = format!("settings-{label}");
@@ -445,5 +454,79 @@ impl Render for SettingsWindow {
                     .child(div().flex_1().min_h_0().flex().flex_col().child(page)),
             )
             .child(crate::browser::presenter(pages))
+    }
+}
+
+/// Compares labels alphanumerically (case-insensitive, with numeric runs
+/// ordered by value so `"2"` comes before `"10"`).
+fn cmp_alphanumeric(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut left = a;
+    let mut right = b;
+    while let (Some(lc), Some(rc)) = (left.chars().next(), right.chars().next()) {
+        if lc.is_ascii_digit() && rc.is_ascii_digit() {
+            let (l_num, l_rest) = split_digits(left);
+            let (r_num, r_rest) = split_digits(right);
+            let l_trimmed = l_num.trim_start_matches('0');
+            let r_trimmed = r_num.trim_start_matches('0');
+            let order = l_trimmed
+                .len()
+                .cmp(&r_trimmed.len())
+                .then_with(|| l_trimmed.cmp(r_trimmed));
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+            left = l_rest;
+            right = r_rest;
+        } else {
+            let order = lc.to_lowercase().cmp(rc.to_lowercase());
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+            left = &left[lc.len_utf8()..];
+            right = &right[rc.len_utf8()..];
+        }
+    }
+    left.is_empty()
+        .cmp(&right.is_empty())
+        .reverse()
+        .then_with(|| a.cmp(b))
+}
+
+fn split_digits(text: &str) -> (&str, &str) {
+    let end = text
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(text.len());
+    text.split_at(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cmp_alphanumeric;
+
+    #[test]
+    fn navigation_labels_sort_alphanumerically() {
+        let mut labels = [
+            "General",
+            "Interface",
+            "Environment",
+            "Security",
+            "Chats",
+            "Connections",
+            "Plugins",
+        ];
+        labels.sort_by(|a, b| cmp_alphanumeric(a, b));
+        assert_eq!(labels, [
+            "Chats",
+            "Connections",
+            "Environment",
+            "General",
+            "Interface",
+            "Plugins",
+            "Security",
+        ]);
+
+        let mut numbered = ["Item 10", "item 2", "Item 1", "Item 02"];
+        numbered.sort_by(|a, b| cmp_alphanumeric(a, b));
+        assert_eq!(numbered, ["Item 1", "Item 02", "item 2", "Item 10"]);
     }
 }

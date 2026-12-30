@@ -68,7 +68,7 @@ whose agent is signed out offers the same sign-in over its message box.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
-- On macOS, Settings, under General, opens a new chat from any app: from Simple's
+- On macOS, Settings, under Chats, opens a new chat from any app: from Simple's
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
@@ -425,14 +425,14 @@ whose agent is signed out offers the same sign-in over its message box.
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
   server by its address or command.
-  The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
-  `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
-  `mods/settings-connections`, with `region = "settings"`). Only you can change
+  The four app pages and what Connections' Add and Plugins show are Simple's own (`mods/settings-chats`, `mods/settings-interface`,
+  `mods/settings-environment`, `mods/settings-security`, `mods/settings-connections`,
+  `mods/settings-plugins`, with `region = "settings"`). Only you can change
   Environment and Security. An agent can change the other settings in these
   mods when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
-  changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
-  app's. Who may read what you do here is yours alone to change, and so is which
+  changes a server or who may use an account, and you sign in to accounts yourself. Connections and Plugins are the
+  app's, and the sidebar lists every page in alphanumeric order. Who may read what you do here is yours alone to change, and so is which
   plugins are added from elsewhere or removed; an agent can turn one on or off and
   [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.

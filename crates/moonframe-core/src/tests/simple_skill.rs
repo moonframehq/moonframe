@@ -7,8 +7,8 @@ use {
     crate::{Platform, SHELL, WindowState},
 };
 
-const PAGE: &str = "settings-general";
-const SETTING: &str = "settings-general/skill-setting#skill";
+const PAGE: &str = "settings-plugins";
+const SETTING: &str = "settings-plugins/skill-setting#skill";
 const TALK: &str = "shell/agent-chat#talk-1";
 
 fn skill(claude: &str, agents: &str, offer: bool) -> Data {

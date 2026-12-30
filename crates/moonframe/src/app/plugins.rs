@@ -31,7 +31,9 @@ pub(super) fn on_actions(cx: &mut App) {
         use crate::settings_window::Page;
         if let Some(app) = hub::front(cx) {
             app.update(cx, |app, cx| {
-                let page = match app.settings_pages().into_iter().next() {
+                let first = (app.settings_pages().into_iter())
+                    .find(|page| !crate::settings_window::is_embedded(&page.name));
+                let page = match first {
                     Some(first) => Page::App(first.name),
                     // Its key works in every app; one with nothing connected
                     // and no page of its own has none.
@@ -95,6 +97,11 @@ impl MoonframeApp {
     /// Whether the installed plugin in `folder` gives agents tools now.
     pub(crate) fn plugin_gives_tools(&self, folder: &Path) -> bool {
         self.workspace.gives_agents_tools(folder)
+    }
+
+    /// Whether the app itself ships a settings mod named `name`.
+    pub(crate) fn has_settings_page(&self, name: &str) -> bool {
+        self.workspace.region("settings").contains(&name) && self.workspace.shipped_module(name)
     }
 }
 
