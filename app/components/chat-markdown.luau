@@ -4,7 +4,7 @@
 -- `**`, `_` or backtick not closed yet in the last paragraph already styles
 -- what follows it, so an answer reads right as it grows, and a dot follows the
 -- last word. What an agent told of Sheprd's chat marks writes reads too:
--- `:big[214 of 214]` is drawn larger. A line that is only a link to a
+-- `:big[214 of 214]` is drawn larger, `:green[pass]` in color. A line that is only a link to a
 -- Sheprd virtual machine, `[vm-ubuntu](machine:default)`, shows its screen
 -- there, live while it is on screen (`machine-screen`), when the answer has
 -- an `id` of its own.
@@ -21,6 +21,12 @@ type Props = {
 -- Sizes a span may be set at, as `:big[214 of 214]`.
 local SIZES: { [string]: boolean } = { small = true, big = true, huge = true, giant = true }
 
+-- Colors a span may be drawn in, as `:green[pass]`: the theme's own, which
+-- the host keeps readable on its background.
+local COLORS: { [string]: boolean } = {
+	accent = true, blue = true, green = true, orange = true, purple = true, red = true, yellow = true,
+}
+
 -- Marks a chat may play as an effect: here a line of its own that is one is
 -- left out, and a block keeps its title and what it holds.
 local EFFECTS: { [string]: boolean } = {
@@ -33,24 +39,45 @@ local BLOCKS: { [string]: boolean } = {
 	spotlight = true, urgent = true,
 }
 
-type Span = { size: string, depth: number }
+type Span = { name: string, depth: number }
 
--- A span's text as one picture per word, which the host draws larger or
--- smaller in the line. A link, code or math in it keeps its own look.
-local function sized(text: string, size: string): string
-	if string.find(text, "[`$]") or string.find(text, "](", 1, true) then
-		return text
+-- What the open `spans` ask for together, the innermost of each kind: the
+-- size, the color, or both as `big.green`.
+local function look_of(spans: { Span }): (string, boolean)
+	local size: string?, color: string? = nil, nil
+	for _, span in spans do
+		if COLORS[span.name] then
+			color = span.name
+		else
+			size = span.name
+		end
 	end
+	if size and color then
+		return `{size}.{color}`, true
+	end
+	return size or color or "", color ~= nil
+end
+
+-- Words as one picture each, which the host draws in the line at the size
+-- and in the color of `look`. One in color stays bold where it was.
+local function words(text: string, look: string, colored: boolean): string
+	local bold = false
 	local function word(space: string, body: string, after: string): string
-		local plain = string.gsub(body, "%*+", "")
+		local plain, stars = string.gsub(body, "%*%*", "")
+		local strong = bold or stars > 0
+		if stars % 2 == 1 then
+			bold = not bold
+		end
+		plain = string.gsub(plain, "%*+", "")
 		plain = string.gsub(string.gsub(plain, "^_+", ""), "_+$", "")
 		plain = string.gsub(plain, "~~", "")
 		if plain == "" then
 			return space
 		end
-		plain = string.gsub(plain, "([%[%]])", "\\%1")
+		plain = string.gsub(plain, "([%[%]$])", "\\%1")
+		local weight = if colored and strong then ".bold" else ""
 		local more = if string.find(after, "%S") then "+" else ""
-		return `{space}![{plain}](size:{size}{more} "size")`
+		return `{space}![{plain}](size:{look}{weight}{more} "size")`
 	end
 	local out: { string } = {}
 	local at = 1
@@ -65,7 +92,18 @@ local function sized(text: string, size: string): string
 	return table.concat(out) .. string.sub(text, at)
 end
 
--- `line` with its sizes drawn; `spans` are those still open, as a span may
+-- A span's text drawn as the open `spans` ask. A link, code or math in it
+-- keeps its own look.
+local function styled(text: string, spans: { Span }): string
+	if string.find(text, "`", 1, true) or string.find(text, "](", 1, true)
+		or string.find(text, "%$[^$]*[^%s$]%$") then
+		return text
+	end
+	local look, colored = look_of(spans)
+	return words(text, look, colored)
+end
+
+-- `line` with its sizes and colors drawn; `spans` are those still open, as a span may
 -- run on to the next line of its paragraph.
 local function sizes(line: string, spans: { Span }): string
 	if #spans == 0 and not string.find(line, ":%l+%[") then
@@ -76,8 +114,7 @@ local function sizes(line: string, spans: { Span }): string
 	local function flush(to: number)
 		if to >= from then
 			local piece = string.sub(line, from, to)
-			local span = spans[#spans]
-			table.insert(out, if span then sized(piece, span.size) else piece)
+			table.insert(out, if #spans > 0 then styled(piece, spans) else piece)
 		end
 	end
 	while i <= length do
@@ -91,9 +128,9 @@ local function sizes(line: string, spans: { Span }): string
 			i = (close or i + #ticks - 1) + 1
 		elseif c == ":" and not string.match(string.sub(line, i - 1, i - 1), "[%w/]") then
 			local name = string.match(line, "^:(%l+)%[", i)
-			if name and SIZES[name] and #spans < 8 then
+			if name and (SIZES[name] or COLORS[name]) and #spans < 8 then
 				flush(i - 1)
-				table.insert(spans, { size = name, depth = 1 })
+				table.insert(spans, { name = name, depth = 1 })
 				i += #name + 2
 				from = i
 			else
@@ -165,7 +202,7 @@ local function indented_code(): (string) -> boolean
 end
 
 -- `text` with the marks an agent in a chat writes beside markdown drawn as
--- markdown: sizes, action buttons as links, and effects left out. Code, and
+-- markdown: sizes, colors, action buttons as links, and effects left out. Code, and
 -- a name that is none of them, stays as written.
 local function rewritten(text: string): string
 	local lines: { string } = {}
@@ -219,10 +256,13 @@ local function has_marks(text: string): boolean
 	if string.find(text, "::", 1, true) then
 		return true
 	end
-	for size in SIZES do
-		if string.find(text, `:{size}[`, 1, true) then
+	local at = string.find(text, "[", 1, true)
+	while at do
+		local name = string.match(string.sub(text, math.max(1, at - 8), at - 1), ":(%l+)$")
+		if name and (SIZES[name] or COLORS[name]) then
 			return true
 		end
+		at = string.find(text, "[", at + 1, true)
 	end
 	return false
 end
@@ -448,7 +488,7 @@ local function markdown_of(props: Props, text: string, last: boolean): any
 	}
 end
 
-local SAMPLE = [[A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).
+local SAMPLE = [[A reply with **bold**, _italic_ and `code` in the line, a :big[larger] word, one in :green[**color**], a [link](https://example.com) and a source chip [Loomwell +1](cite:loomwell).
 
 | Term | Emphasis |
 |---|---|
@@ -466,7 +506,7 @@ return component {
 	title = "Chat Markdown",
 	category = "Content",
 	icon = "file-text",
-	description = "Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, and words set larger with `:big[…]` (or `small`, `huge`, `giant`).",
+	description = "Markdown drawn as rich text: bold, italic, code and links in the line, headings, lists, tables, code blocks, quotes, source chips, words set larger with `:big[…]` (or `small`, `huge`, `giant`), and words in the theme's colors with `:green[…]` (or `red`, `orange`, `yellow`, `blue`, `purple`, `accent`).",
 	when = "A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`.",
 	props = {
 		["text"] = "the markdown; a `[label](cite:source)` link draws a source chip, and a line that is only `[label](machine:NAME)` that Sheprd virtual machine's screen, live",

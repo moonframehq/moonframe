@@ -262,6 +262,17 @@ fn the_marks_of_an_agent_in_a_chat_read_as_markdown() {
             "Tests :huge[**pass**]",
             r#"Tests ![pass](size:huge "size")"#,
         ),
+        // In color, bold where it was, alone or with a size.
+        (
+            "Tests :green[**all** pass], :red[2 fail]",
+            r#"Tests ![all](size:green.bold+ "size") ![pass](size:green "size"), ![2](size:red+ "size") ![fail](size:red "size")"#,
+        ),
+        (
+            ":green[**two words**] :big[:red[no]] :red[:big[no]]",
+            r#"![two](size:green.bold+ "size") ![words](size:green.bold "size") ![no](size:big.red "size") ![no](size:big.red "size")"#,
+        ),
+        ("| :orange[$12] |", r#"| ![\$12](size:orange "size") |"#),
+        (":blue[`just ci`]", "`just ci`"),
         // Still being written, or running on to the next line.
         ("About :big[26", r#"About ![26](size:big "size")"#),
         (
@@ -285,10 +296,26 @@ fn the_marks_of_an_agent_in_a_chat_read_as_markdown() {
 }
 
 #[test]
+fn an_answer_kept_as_a_file_loses_its_colors() {
+    let main = r#"local colors: any = use "chat-colors"
+return mod { view = function()
+    return ui.markdown { text = colors { plain = "A :green[**b** :big[:red[c]]] [[D]] `x[1]` :tiny[e]" } }
+end }"#;
+    let dir = folder(main);
+    let workspace = Workspace::open(dir.path(), false);
+    let slot = workspace.slot("shell").unwrap();
+    let Some(moonframe_core::Node::Markdown(doc)) = slot.view() else {
+        panic!("expected markdown: {:?}", slot.error());
+    };
+    assert_eq!(doc.text, "A **b** :big[c] [[D]] `x[1]` :tiny[e]");
+}
+
+#[test]
 fn other_text_with_colons_stays_as_written() {
     for text in [
         "`:big[260]` sets a word larger",
         "http://localhost:big[260]",
+        "`:green[pass]` and a list[1], a :beige[word]",
         "a :tiny[word] and std::collections::HashMap",
         ":::warning\nCareful.\n:::",
         "::unknown",

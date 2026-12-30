@@ -1,15 +1,23 @@
-//! A word drawn larger or smaller than the line it is in, as a chat's agent
-//! asks for with `:big[214 of 214]`: `chat-markdown` writes each word as a
-//! picture, `![214](size:big "size")`, so a long span still wraps between
-//! its words. The document names one of a few steps, never a size of its
-//! own, so one word cannot fill the window.
+//! A word drawn larger or smaller than the line it is in, or in a color, as
+//! a chat's agent asks for with `:big[214 of 214]` or `:green[pass]`:
+//! `chat-markdown` writes each word as a picture, `![214](size:big "size")`
+//! or `![pass](size:big.green.bold "size")`, so a long span still wraps
+//! between its words. The document names one of a few steps and hues, never
+//! a size or color of its own, so one word cannot fill the window or vanish
+//! into its background.
 
-use gpui_kit::{
-    component::text::{
-        InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin,
-        markdown_ast::Node,
+use {
+    super::hue::Hue,
+    gpui_kit::{
+        component::{
+            ActiveTheme as _,
+            text::{
+                InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext,
+                MarkdownPlugin, markdown_ast::Node,
+            },
+        },
+        *,
     },
-    *,
 };
 
 const SIZED: &str = "moonframe-sized";
@@ -50,10 +58,19 @@ const STEPS: &[Step] = &[
     },
 ];
 
+/// A word at the size of the text around it.
+const PLAIN: Step = Step {
+    name: "",
+    scale: 1.0,
+    line: 1.0,
+};
+
 #[derive(Clone)]
 struct Word {
     text: SharedString,
     step: Step,
+    hue: Option<Hue>,
+    bold: bool,
     /// Another word of the span follows: the space between them grows too.
     more: bool,
 }
@@ -71,15 +88,26 @@ fn word(node: &Node) -> Option<Word> {
         Some(name) => (name, true),
         None => (name, false),
     };
-    let step = *STEPS.iter().find(|step| step.name == name)?;
-    Some(Word {
+    let mut word = Word {
         text: image.alt.clone().into(),
-        step,
+        step: PLAIN,
+        hue: None,
+        bold: false,
         more,
-    })
+    };
+    for part in name.split('.') {
+        if part == "bold" {
+            word.bold = true;
+        } else if let Some(hue) = Hue::named(part) {
+            word.hue = Some(hue);
+        } else {
+            word.step = *STEPS.iter().find(|step| step.name == part)?;
+        }
+    }
+    Some(word)
 }
 
-/// Whether `node` is a word drawn at its own size.
+/// Whether `node` is a word drawn at its own size or in its own color.
 pub(super) fn is_sized(node: &Node) -> bool {
     word(node).is_some()
 }
@@ -107,16 +135,27 @@ impl MarkdownPlugin for Sized {
         node: &MarkdownNode,
         context: &InlineRenderContext,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> Option<InlineElement> {
         let word = node.data::<Word>()?;
         let style = context.text_style();
         let size = context.font_size() * word.step.scale;
-        let line = (size * word.step.line).round();
+        let line = if word.step == PLAIN {
+            context.line_height()
+        } else {
+            (size * word.step.line).round()
+        };
         let mut font = style.font();
         if word.step.scale > 1.0 {
             font.weight = FontWeight(font.weight.0.max(FontWeight::SEMIBOLD.0));
         }
+        if word.bold {
+            font.weight = FontWeight(font.weight.0.max(FontWeight::BOLD.0));
+        }
+        let color = match word.hue {
+            Some(hue) => hue.on(style.color, cx.theme()),
+            None => style.color,
+        };
         let text = window.text_system();
         let id = text.resolve_font(&font);
         // As text is painted: its height is centred in its line.
@@ -136,7 +175,7 @@ impl MarkdownPlugin for Sized {
                     .font(font)
                     .text_size(size)
                     .line_height(line)
-                    .text_color(style.color)
+                    .text_color(color)
                     .pr(space)
                     .child(word.text.clone()),
             )
@@ -149,7 +188,7 @@ impl MarkdownPlugin for Sized {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{STEPS, word},
+        super::{super::hue::Hue, PLAIN, STEPS, word},
         gpui_kit::component::text::markdown_ast::{Image, Node},
     };
 
@@ -170,7 +209,16 @@ mod tests {
             assert!(!sized.more);
         }
         assert!(word(&picture("size:big+", Some("size"))).unwrap().more);
+        let word_of = |url| word(&picture(url, Some("size"))).unwrap();
+        let green = word_of("size:green.bold+");
+        assert_eq!((green.step, green.hue), (PLAIN, Hue::named("green")));
+        assert!(green.bold && green.more);
+        let both = word_of("size:big.red");
+        assert_eq!((both.step.name, both.hue), ("big", Hue::named("red")));
+        assert!(!both.bold);
         for (url, title) in [
+            ("size:", Some("size")),
+            ("size:big.beige", Some("size")),
             ("size:900", Some("size")),
             ("size:big", None),
             ("photo.png", Some("size")),

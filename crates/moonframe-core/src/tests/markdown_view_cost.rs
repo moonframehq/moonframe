@@ -99,7 +99,11 @@ return mod {{
 #[test]
 #[ignore = "a timing, run by hand: cargo test --release -p moonframe-core chat_answer_view_cost -- --ignored --nocapture"]
 fn chat_answer_view_cost() {
-    for (name, text) in [("plain", "Done."), ("with a size", "Tests :big[pass].")] {
+    for (name, text) in [
+        ("plain", "Done."),
+        ("with a size", "Tests :big[pass]."),
+        ("with a color", "Tests :green[**pass**]."),
+    ] {
         println!("50 answers, {name}: {:.0} us/view", per_answer_view(text));
     }
 }
