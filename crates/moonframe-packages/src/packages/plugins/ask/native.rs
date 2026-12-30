@@ -168,6 +168,12 @@ const KNOWN: &[Native] = &[
         what: "Reads your saved chat transcripts.",
     },
     Native {
+        name: "launcher_apps",
+        title: "Find and open apps",
+        icon: "search",
+        what: "Lists installed apps and can open them.",
+    },
+    Native {
         name: "library",
         title: "Read your documents",
         icon: "book-open",
@@ -291,7 +297,7 @@ const KNOWN: &[Native] = &[
         name: "voice",
         title: "Use your microphone",
         icon: "mic",
-        what: "Listens to your microphone and reads answers aloud, on this computer by default.",
+        what: "Listens to your microphone and reads answers aloud.",
     },
     Native {
         name: "words",
@@ -324,6 +330,7 @@ const ACTION_ROLES: &[(&str, &str)] = &[
     ("recorders", "recorded by"),
     ("managers", "managed by"),
     ("keepers", "kept by"),
+    ("launchers", "apps launched by"),
     ("openers", "opened by"),
     ("owners", "owned by"),
     ("askers", "asked by"),
