@@ -113,10 +113,11 @@ so and offers XWayland, as Sheprd does.
 
 ## What the plugin needs from the host
 
-0. **Before the tools**: Moonkit's one-time actions, so a click that ran late is
-   never made twice, and two `profile`s open at once tried on Windows. Uninstalling
-   a plugin should offer to delete what its profiles keep, and a mod should have a
-   limit on how many it makes; `forget-sign-ins` clears them all today.
+0. **Actions and profiles.** Moonkit prevents a timed-out click from running
+   later. On Windows, a page with a different profile waits until the first
+   is off screen (`browser/apart.rs`). Concurrent profiles still need testing
+   on Windows. On macOS, each mod can keep up to eight profiles. Removing a
+   plugin signs out profiles belonging only to its mods.
 1. **Working a page** (written): `app:page` goes to an address and back, reads, clicks, fills, presses, scrolls,
    takes a picture and pauses, in a `ui.browser` with a `profile`, under a new
    permission, `pages.control`. Without it, any plugin could read a page you are
