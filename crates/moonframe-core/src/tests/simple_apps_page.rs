@@ -354,6 +354,9 @@ fn many_saved_uis_are_a_few_cards_at_a_time_and_all_in_reach() {
         reached.extend(line);
         ws.send(IMPROVE, IMPROVE, map([("turn", Data::Integer(1))]));
         fine(&ws);
+        // Its card may be on another line: what is changed is named still.
+        let view = format!("{:?}", ws.slot(IMPROVE).unwrap().view());
+        assert!(view.contains("Changing “"), "{view}");
     }
     reached.sort_unstable();
     reached.dedup();

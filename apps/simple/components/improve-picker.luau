@@ -162,7 +162,11 @@ return component {
 					grow = true,
 					gap = "small",
 					ui.text { "App ideas", size = "large", weight = "semibold" },
-					ui.text { "Pick an app, then a change to edit in its chat. You decide when to send it.", tone = "muted", size = "small", wrap = true },
+					-- Named here too: its card may be on another line.
+					ui.text {
+						if app then `Changing “{app.title}”. Pick a change to edit in its chat. You decide when to send it.` else "Changes to an app you made are edited in its chat. You decide when to send them.",
+						tone = "muted", size = "small", wrap = true,
+					},
 				},
 				segmented { selected = "improve", event = "go", options = { { id = "new", label = "New app" }, { id = "improve", label = "Improve an app" } } },
 			},
