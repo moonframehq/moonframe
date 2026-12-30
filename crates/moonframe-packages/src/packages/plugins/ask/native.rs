@@ -324,6 +324,7 @@ const ACTION_ROLES: &[(&str, &str)] = &[
     ("recorders", "recorded by"),
     ("managers", "managed by"),
     ("keepers", "kept by"),
+    ("launchers", "apps launched by"),
     ("openers", "opened by"),
     ("owners", "owned by"),
     ("askers", "asked by"),
