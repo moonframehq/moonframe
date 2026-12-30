@@ -186,7 +186,7 @@ pub(crate) struct History {
     day: i32,
     wakes: Vec<Wake>,
     /// Chats asked for with [`Self::load`], once looked for, and whether they
-    /// are loaded now.
+    /// are loaded now: they stay so while they are here.
     pub(crate) loaded: Vec<(String, bool)>,
     /// `[settings] keep`.
     keep: Option<usize>,

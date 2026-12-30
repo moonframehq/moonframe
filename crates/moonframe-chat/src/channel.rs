@@ -253,7 +253,9 @@ impl Chats {
     /// Goes on with the prompts whose chat the history has looked for: in it,
     /// or where it is gone in a new one.
     fn go_on_with_loaded(&mut self, host: &Handle) {
-        let loaded = std::mem::take(&mut lock(&self.state).history.loaded);
+        // On the list until its prompts are sent, which keeps it in memory.
+        let loaded = lock(&self.state).history.loaded.clone();
+        let done = loaded.len();
         for (id, found) in loaded {
             let held = self.channels.held.extract_if(.., |held| held.chat == id);
             for held in held.collect::<Vec<_>>() {
@@ -264,6 +266,9 @@ impl Chats {
                 let done = self.channel_prompt(host, &held.channel, place, held.text, false);
                 self.channel_done(&held.channel, done);
             }
+        }
+        if done > 0 {
+            lock(&self.state).history.loaded.drain(..done);
         }
     }
 

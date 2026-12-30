@@ -259,11 +259,14 @@ impl Worker {
                 let loaded = if self.deleted.contains(&chat) {
                     Err("no such chat".into())
                 } else {
-                    self.load(&chat, |_| ())
+                    // At once, or it could leave memory again as it comes.
+                    self.load(&chat, |state| {
+                        state.history.loaded.push((chat.clone(), true));
+                    })
                 };
-                let mut state = lock(&self.shared);
-                state.history.loaded.push((chat, loaded.is_ok()));
-                drop(state);
+                if loaded.is_err() {
+                    lock(&self.shared).history.loaded.push((chat, false));
+                }
                 self.log(loaded);
                 self.host.wake();
             },

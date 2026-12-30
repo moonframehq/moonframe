@@ -84,6 +84,9 @@ fn run(call: &Call, said: &Receiver<Say>, cut: &AtomicBool) {
                 for piece in format::pieces(&text) {
                     write(call, &token, to, &piece, &|wait| sleep(wait, cut));
                 }
+                if cut.load(Ordering::Acquire) {
+                    return;
+                }
             },
         }
         if let Some((token, to)) = &typing {
@@ -97,7 +100,7 @@ fn run(call: &Call, said: &Receiver<Say>, cut: &AtomicBool) {
     }
 }
 
-/// Waits, and says whether to go on.
+/// Waits, perhaps not at all, and says whether to go on.
 fn sleep(wait: Duration, cut: &AtomicBool) -> bool {
     let mut left = wait;
     while !left.is_zero() && !cut.load(Ordering::Acquire) {
@@ -116,6 +119,10 @@ fn write(
     sleep: &dyn Fn(Duration) -> bool,
 ) {
     let send = |args: &Value| {
+        // Cut since the last request, as between the pieces of a long answer.
+        if !sleep(Duration::ZERO) {
+            return Ok(());
+        }
         for attempt in 1..=TRIES {
             let wait = match call(token, "sendMessage", args) {
                 Err(Fault::Unreachable) if attempt < TRIES => Duration::from_secs(1 << attempt),
@@ -165,11 +172,41 @@ mod tests {
         let token = SecretString::from("1:a".to_owned());
         for piece in format::pieces("Hello") {
             write(&call, &token, 1, &piece, &|wait| {
-                waits.lock().unwrap().push(wait.as_secs());
+                if !wait.is_zero() {
+                    waits.lock().unwrap().push(wait.as_secs());
+                }
                 true
             });
         }
         assert_eq!(*waits.lock().unwrap(), [120, 4]);
+    }
+
+    /// What is sent of a long answer, where the first request is under way
+    /// as the voice is cut, and ends as `first`.
+    fn sent_once_cut(first: Result<Value, Fault>) -> usize {
+        let cut = Arc::new(AtomicBool::new(false));
+        let sent = Arc::new(Mutex::new(0));
+        let first = Mutex::new(Some(first));
+        let (cuts, counts) = (Arc::clone(&cut), Arc::clone(&sent));
+        let call: Call = Arc::new(move |_, _, _| {
+            *counts.lock().unwrap() += 1;
+            cuts.store(true, Ordering::Release);
+            first.lock().unwrap().take().unwrap_or(Ok(Value::Null))
+        });
+        let (says, said) = channel();
+        let token = SecretString::from("1:a".to_owned());
+        let text = "A long line.\n".repeat(2000);
+        assert!(format::pieces(&text).len() > 1);
+        says.send(Say::Text(token, 1, text)).unwrap();
+        run(&call, &said, &cut);
+        *sent.lock().unwrap()
+    }
+
+    #[test]
+    fn a_voice_that_is_cut_sends_no_more_of_a_long_answer() {
+        assert_eq!(sent_once_cut(Ok(Value::Null)), 1);
+        // Nor is what was refused tried again as plain text.
+        assert_eq!(sent_once_cut(Err(Fault::Bad(String::new()))), 1);
     }
 
     #[test]

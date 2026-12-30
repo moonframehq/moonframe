@@ -574,11 +574,17 @@ fn a_chat_that_left_memory_is_gone_on_with() {
     let mut rig = rig();
     rig.chats.store = Some(rig._dir.path().join("chats.json"));
     let host = rig.host.clone();
+    rig.chats.keep = Some(1);
     rig.chats.open_history(&host, &json!({})).unwrap();
     {
         let mut state = lock(&rig.chats.state);
         state.keep_records();
         state.chats.clear();
+        // Others that run take all the room there is.
+        for id in ["c2", "c3"] {
+            let [id, owner, agent, cwd] = [id, OWNER, "claude", "/w"].map(str::to_owned);
+            state.chats.push(Chat::starting(id, owner, agent, cwd));
+        }
     }
     let until_loaded = |rig: &mut Rig| {
         for _ in 0..500 {
