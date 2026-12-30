@@ -7,8 +7,9 @@ name: Release app
 #
 # Its types and a headless load are checked here, against that Moonframe, so it
 # does not wait for main's CI either. An app that needs a change to Moonframe
-# not released yet fails them, and goes out with Moonframe's next release,
-# which holds every app.
+# not released yet goes out with Moonframe's next release, which holds every
+# app: one that fails them, or was changed together with Moonframe in one merge
+# since (scripts/ci/release_plan.py).
 on:
   workflow_call:
     inputs:
@@ -80,8 +81,11 @@ jobs:
         if: steps.due.outputs.due == 'true'
         env:
           FRAMEWORK: ${{ steps.due.outputs.framework }}
+          WAITS: ${{ steps.due.outputs.waits }}
         run: |
-          if scripts/release/released-app.sh check "$APP"; then
+          if [[ -n "$WAITS" ]]; then
+            echo "::notice::$APP needs a change to Moonframe not released yet ($WAITS): it goes out with Moonframe's next release"
+          elif scripts/release/released-app.sh check "$APP"; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           elif [[ "$FRAMEWORK" == true ]]; then
             echo "::notice::$APP does not pass on the released Moonframe: it goes out with Moonframe's next release"

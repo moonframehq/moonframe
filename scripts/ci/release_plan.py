@@ -12,7 +12,9 @@ left to.
     release_plan.py apps    the newest Moonframe's tag, when it is of HEAD and
                             the apps bundled on it are still to release
     release_plan.py NAME    `due=true|false`, whether that app or product is
-                            still to release, and `framework=`
+                            still to release, `framework=`, and `waits=`, the
+                            merge for which an app can't go out before
+                            Moonframe's next release, if any
 
 A product also builds on the framework's crates, but does not follow their
 every change: five more macOS packages a merge are more than the hosted
@@ -87,6 +89,36 @@ def releases(tags, changed):
     return bool(plan(since, release=True)["package"]), apps, products
 
 
+def in_moonframe(path):
+    """Whether `path` is of what an app finds in Moonframe as it runs: the
+    code of its executable, or its components. Not its tests."""
+    if not path.startswith(("app/", "crates/")) or not path.endswith((".luau", ".rs", ".toml")):
+        return False
+    *folders, name = path.split("/")
+    return not ({"benches", "e2e", "tests"}.intersection(folders) or re.search(r"(^|_)(bench|tests?)\.rs$", name))
+
+
+def waits_for(folders, merges):
+    """The first of `merges`, each a name and the files it changed, that
+    changed both the app made of `folders` and the Moonframe under it. The two
+    were made for each other, and the app's checks can't tell: on the
+    Moonframe before, it loads, and what needs the other half does nothing."""
+    for name, files in merges:
+        if any(inside(path, folders) for path in files) and \
+                any(in_moonframe(path) and not inside(path, folders) for path in files):
+            return name
+    return None
+
+
+def merges_since(tag):
+    """What each merge to main since `tag` changed, the oldest first."""
+    commits = subprocess.check_output(
+        ["git", "rev-list", "--first-parent", "--reverse", f"{tag}..HEAD"], cwd=ROOT, text=True).split()
+    for commit in commits:
+        title = subprocess.check_output(["git", "log", "-1", "--format=%h %s", commit], cwd=ROOT, text=True).strip()
+        yield title, git_diff_files(f"{commit}^1", commit) or []
+
+
 def without_apps(tags):
     """The newest Moonframe of `tags`, when it was released from HEAD and its
     bundled apps are not out."""
@@ -106,6 +138,10 @@ if __name__ == "__main__":
     framework, apps, products = releases(tags, unreleased)
     if len(sys.argv) > 1:
         print(f"due={json.dumps(sys.argv[1] in apps + products)}")
+        folder = {app["name"]: app["folder"] for app in bundled.apps()}.get(sys.argv[1])
+        moonframe = last_release(["v"], tags)
+        waits = folder and moonframe and waits_for(bundled.parts(ROOT / folder), merges_since(moonframe))
+        print(f"waits={waits or ''}")
     else:
         print(f"apps={json.dumps(apps, separators=(',', ':'))}")
         print(f"products={json.dumps(products, separators=(',', ':'))}")
