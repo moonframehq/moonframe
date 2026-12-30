@@ -127,16 +127,18 @@ gpui-platform-capture = { default-features = false, package = "gpui_platform", v
 # Vector maps drawn on the GPU, for `map-vector`. A fork of 0.8.1
 # on the official GPUI; back to a version once a release is on it.
 gpui-maps = { default-features = false, git = "https://github.com/moonframehq/gpui-maps", rev = "982bcbe5f8d2b02c39859460d3f10beab09bcbec" }
-# What agents say to each other (moonframe-runs, moonframe-agent-map), a page
-# an agent works (moonframe-shared-page), the sandbox Luau runs in
-# (moonframe-core), when jobs run (moonframe-scheduler) and the tokens agents
-# used with their price (moonframe-metrics), shared with Moltis and Sheprd. To
-# work on them beside this app, patch them to a local checkout as below.
-moonkit-agent-talk = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
-moonkit-luau       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
-moonkit-page       = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
-moonkit-schedule   = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
-moonkit-tokens     = { git = "https://github.com/moonframehq/moonkit", rev = "f4441723238523beeeaeca853cffdfcc09ef00fe" }
+# The UI-free crates shared with Moltis and Sheprd. They follow moonkit's main
+# branch, and Cargo.lock holds the commit, one for all of them:
+# `cargo update -p moonkit-time` moves it. To work on them beside this app,
+# patch them to a local checkout as below.
+moonkit-agent-talk = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-host       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-luau       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-page       = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-schedule   = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-sqlite     = { branch = "main", features = ["connection"], git = "https://github.com/moonframehq/moonkit" }
+moonkit-tokens     = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
+moonkit-voice      = { branch = "main", git = "https://github.com/moonframehq/moonkit" }
 # The parser `gpui-kit` renders with, read here for headings and footnotes.
 latex-rust = { default-features = false, features = ["std"], version = "3.0" }
 markdown   = "1.0"

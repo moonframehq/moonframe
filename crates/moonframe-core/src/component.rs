@@ -339,7 +339,7 @@ impl Library {
             .map_err(|error| mlua::Error::runtime(error.to_string()))?;
         loaded.raw_set(name, false)?;
         note_ran(lua, &source.path);
-        let value = vm::text(lua, text, &format!("components/{name}"))
+        let value = vm::shared_text(lua, text, &format!("components/{name}"))
             .set_environment(vm::own_globals(lua)?)
             .eval::<Value>();
         let table = match value {

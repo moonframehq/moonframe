@@ -133,6 +133,13 @@ impl Native for Jobs {
             self.known = left.remove(store).unwrap_or_default();
             self.others = Some(Bell::new(store.with_extension("jobs-bell")));
         }
+        // The app does not say again who may have jobs. Another copy may have
+        // changed them while no provider listened, so it is looked at once.
+        if !self.known.windows.is_empty() && !self.known.allowed.is_empty() {
+            self.listen(host);
+            self.news.store(true, Ordering::Release);
+            host.wake();
+        }
         // Nothing of the jobs, as every mod reads `app`.
         host.publish_json(&json!({ "available": self.service.is_some() }));
         Ok(())

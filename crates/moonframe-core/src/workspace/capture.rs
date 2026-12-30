@@ -81,7 +81,7 @@ pub struct ComponentCapture {
     revision: String,
     picked_action: Option<SemanticAction>,
     lifetime: u64,
-    source: Option<Rc<str>>,
+    source: Option<Arc<str>>,
     component: Option<String>,
     library: Library,
     sheet: Rc<Stylesheet>,

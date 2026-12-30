@@ -2,7 +2,7 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 use {
-    super::{audio::cuts, *},
+    crate::words::{audio::cuts, *},
     moonframe_providers::Event,
     std::{
         path::Path,
@@ -156,7 +156,7 @@ fn tone(seconds: f64, quiet: f64) -> Vec<u8> {
             }
         })
         .collect();
-    crate::audio::wav(&samples, crate::audio::RATE)
+    moonkit_voice::Wav::from_f32(crate::audio::RATE, &samples).to_bytes()
 }
 
 #[test]

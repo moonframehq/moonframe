@@ -28,3 +28,17 @@ pub enum Error {
     #[error("The provider sent audio that cannot be decoded")]
     Base64(#[from] base64::DecodeError),
 }
+
+impl From<moonkit_voice::Error> for Error {
+    fn from(error: moonkit_voice::Error) -> Self {
+        use moonkit_voice::Error as AudioError;
+        Self::Wav(match error {
+            AudioError::MissingHeader => "no RIFF/WAVE header",
+            AudioError::ShortFormat => "short fmt chunk",
+            AudioError::DataBeforeFormat => "data before fmt",
+            AudioError::MissingData => "no data chunk",
+            AudioError::UnsupportedRate(_) => "unsupported sample rate",
+            _ => "not 16-bit mono PCM",
+        })
+    }
+}

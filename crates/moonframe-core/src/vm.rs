@@ -14,7 +14,6 @@ use {
         cell::{Cell, RefCell},
         collections::{HashMap, VecDeque},
         num::NonZeroUsize,
-        rc::Rc,
         sync::Arc,
         time::{Duration, Instant},
     },
@@ -268,7 +267,7 @@ pub(crate) const MAX_COMPILED: usize = 2048;
 const MAX_COMPILED_BYTES: usize = 32 * 1024 * 1024;
 
 struct CachedBytecode {
-    key: Rc<str>,
+    key: Arc<str>,
     bytecode: Arc<[u8]>,
     bytes: usize,
     stamp: u64,
@@ -278,8 +277,8 @@ struct CachedBytecode {
 /// Evicts least-recently-used entries individually when either the entry count
 /// or byte budget is exceeded, rather than clearing the whole cache at once.
 struct CompiledCache {
-    entries: HashMap<Rc<str>, CachedBytecode>,
-    order: VecDeque<(Rc<str>, u64)>,
+    entries: HashMap<Arc<str>, CachedBytecode>,
+    order: VecDeque<(Arc<str>, u64)>,
     bytes: usize,
     tick: u64,
     max_entries: usize,
@@ -298,22 +297,23 @@ impl CompiledCache {
         }
     }
 
-    fn peek(&self, source: &str) -> Option<Arc<[u8]>> {
-        self.entries.get(source).map(|entry| entry.bytecode.clone())
+    fn peek(&self, source: &str) -> Option<(Arc<str>, Arc<[u8]>)> {
+        let entry = self.entries.get(source)?;
+        Some((entry.key.clone(), entry.bytecode.clone()))
     }
 
     fn contains(&self, source: &str) -> bool {
         self.entries.contains_key(source)
     }
 
-    fn get(&mut self, source: &str) -> Option<(Rc<str>, Arc<[u8]>)> {
+    fn get(&mut self, source: &str) -> Option<(Arc<str>, Arc<[u8]>)> {
         let entry = self.entries.get_mut(source)?;
         let key = entry.key.clone();
         let bytecode = entry.bytecode.clone();
         let already_newest = self
             .order
             .back()
-            .is_some_and(|(last, stamp)| Rc::ptr_eq(last, &entry.key) && *stamp == entry.stamp);
+            .is_some_and(|(last, stamp)| Arc::ptr_eq(last, &entry.key) && *stamp == entry.stamp);
         if !already_newest {
             self.tick = self.tick.wrapping_add(1);
             let stamp = self.tick;
@@ -324,7 +324,7 @@ impl CompiledCache {
         Some((key, bytecode))
     }
 
-    fn insert(&mut self, source: Rc<str>, bytecode: Arc<[u8]>) {
+    fn insert(&mut self, source: Arc<str>, bytecode: Arc<[u8]>) {
         let entry_bytes = source.len().saturating_add(bytecode.len());
         if self.max_entries == 0 || entry_bytes > self.max_bytes {
             return;
@@ -397,25 +397,21 @@ pub(crate) fn compile_time() -> Duration {
 
 /// Only this module can pair compiler output with its exact source.
 /// Catalogue workers move bytecode between caches, never a Lua state.
-pub(crate) struct CachedChunk<'a> {
-    source: &'a str,
+pub(crate) struct CachedChunk {
+    source: Arc<str>,
     bytecode: Arc<[u8]>,
 }
 
-impl<'a> CachedChunk<'a> {
-    pub(crate) fn get(source: &'a str) -> Option<Self> {
-        COMPILED.with_borrow(|cache| {
-            Some(Self {
-                source,
-                bytecode: cache.peek(source)?,
-            })
-        })
+impl CachedChunk {
+    pub(crate) fn get(source: &str) -> Option<Self> {
+        let (source, bytecode) = COMPILED.with_borrow(|cache| cache.peek(source))?;
+        Some(Self { source, bytecode })
     }
 
     pub(crate) fn install(self) {
         COMPILED.with_borrow_mut(|cache| {
-            if !cache.contains(self.source) {
-                cache.insert(self.source.into(), self.bytecode);
+            if !cache.contains(&self.source) {
+                cache.insert(self.source, self.bytecode);
             }
         });
     }
@@ -424,13 +420,18 @@ impl<'a> CachedChunk<'a> {
 /// Live instances and captures retain the same source allocation as the
 /// cache key, even when a later load evicts the entry.
 struct Compiled {
-    source: Rc<str>,
+    source: Arc<str>,
     bytecode: Arc<[u8]>,
 }
 
 /// `source`'s bytecode, compiled once; `None` when it does not compile, so
 /// the error comes from loading the text as before.
 fn compiled(source: &str) -> Option<Compiled> {
+    compiled_as(source, || source.into())
+}
+
+/// [`compiled`], with the allocation a new cache entry keeps `source` in.
+fn compiled_as(source: &str, key: impl FnOnce() -> Arc<str>) -> Option<Compiled> {
     if let Some((source, bytecode)) = COMPILED.with_borrow_mut(|cache| cache.get(source)) {
         return Some(Compiled { source, bytecode });
     }
@@ -438,7 +439,7 @@ fn compiled(source: &str) -> Option<Compiled> {
     let result = compiler().compile(source);
     COMPILE_TIME.set(compile_time() + started.elapsed());
     let bytecode: Arc<[u8]> = result.ok()?.into();
-    let source: Rc<str> = source.into();
+    let source = key();
     COMPILED.with_borrow_mut(|cache| cache.insert(source.clone(), bytecode.clone()));
     Some(Compiled { source, bytecode })
 }
@@ -476,20 +477,22 @@ impl PreviewCache {
     pub(crate) fn capture<'a>(sources: impl Iterator<Item = &'a Arc<str>>) -> Self {
         COMPILED.with_borrow(|cache| {
             let entries = sources
-                .filter_map(|source| Some((source.clone(), cache.peek(source.as_ref())?)))
+                .filter_map(|source| Some((source.clone(), cache.peek(source)?.1)))
                 .collect();
             Self(Arc::new(entries))
         })
     }
 
     pub(crate) fn install(&self) {
-        for (source, bytecode) in self.0.iter() {
-            CachedChunk {
-                source,
-                bytecode: bytecode.clone(),
+        // The window's library already owns the source. Share it with the
+        // cache instead of allocating a second copy for every compiled key.
+        COMPILED.with_borrow_mut(|cache| {
+            for (source, bytecode) in self.0.iter() {
+                if !cache.contains(source) {
+                    cache.insert(source.clone(), bytecode.clone());
+                }
             }
-            .install();
-        }
+        });
     }
 }
 
@@ -512,15 +515,30 @@ pub(crate) fn text<'a>(lua: &Lua, source: &'a str, name: &str) -> Chunk<'a> {
     text_with_source(lua, source, name).0
 }
 
-pub(crate) fn text_with_source<'a>(lua: &Lua, source: &'a str, name: &str) -> (Chunk<'a>, Rc<str>) {
+/// [`text`] for a source its owner keeps, which the cache then shares
+/// instead of holding a copy.
+pub(crate) fn shared_text<'a>(lua: &Lua, source: &'a Arc<str>, name: &str) -> Chunk<'a> {
+    match compiled_as(source, || source.clone()) {
+        Some(compiled) => binary(lua, &compiled, name),
+        None => moonkit_luau::text(lua, source, name),
+    }
+}
+
+pub(crate) fn text_with_source<'a>(
+    lua: &Lua,
+    source: &'a str,
+    name: &str,
+) -> (Chunk<'a>, Arc<str>) {
     let Some(compiled) = compiled(source) else {
         return (moonkit_luau::text(lua, source, name), source.into());
     };
-    let chunk = lua
-        .load(compiled.bytecode.to_vec())
+    (binary(lua, &compiled, name), compiled.source)
+}
+
+fn binary(lua: &Lua, compiled: &Compiled, name: &str) -> Chunk<'static> {
+    lua.load(compiled.bytecode.to_vec())
         .set_mode(ChunkMode::Binary)
-        .set_name(format!("={name}"));
-    (chunk, compiled.source)
+        .set_name(format!("={name}"))
 }
 
 #[cfg(test)]
@@ -535,7 +553,7 @@ mod tests {
             vm::{self, Meter},
         },
         mlua::Lua,
-        std::{rc::Rc, sync::Arc},
+        std::sync::Arc,
     };
 
     #[test]
@@ -636,6 +654,41 @@ assert(not pcall(ui.action, "doc.save", 42, shared))
     }
 
     #[test]
+    fn installing_previews_shares_the_library_source_with_the_cache() {
+        let source: Arc<str> = "return 123 -- preview".into();
+        let code = compiled(&source).unwrap().bytecode;
+        let previews = vm::PreviewCache::capture(std::iter::once(&source));
+        vm::clear_compiled_cache();
+        previews.install();
+        let installed = compiled(&source).unwrap();
+        assert!(Arc::ptr_eq(&source, &installed.source));
+        assert!(Arc::ptr_eq(&code, &installed.bytecode));
+        assert!(!Arc::ptr_eq(
+            &code,
+            &compiled("return 456").unwrap().bytecode
+        ));
+    }
+
+    #[test]
+    fn components_and_catalogue_workers_share_the_library_source_with_the_cache() {
+        let source: Arc<str> = "return 124 -- component".into();
+        vm::clear_compiled_cache();
+        let worker = source.clone();
+        // As a catalogue worker does: compile there, install here.
+        let chunk = std::thread::spawn(move || {
+            let value: i64 = vm::shared_text(&Lua::new(), &worker, "part")
+                .eval()
+                .unwrap();
+            assert_eq!(value, 124);
+            vm::CachedChunk::get(&worker).unwrap()
+        })
+        .join()
+        .unwrap();
+        chunk.install();
+        assert!(Arc::ptr_eq(&source, &compiled(&source).unwrap().source));
+    }
+
+    #[test]
     fn lru_evicts_coldest_entry_and_preserves_hot_entries() {
         let mut cache = CompiledCache::new(3, 1024);
         let a = bytes(b"aa");
@@ -643,14 +696,14 @@ assert(not pcall(ui.action, "doc.save", 42, shared))
         let c = bytes(b"cc");
         let d = bytes(b"dd");
 
-        cache.insert(Rc::from("a"), a.clone());
-        cache.insert(Rc::from("b"), b.clone());
-        cache.insert(Rc::from("c"), c.clone());
+        cache.insert(Arc::from("a"), a.clone());
+        cache.insert(Arc::from("b"), b.clone());
+        cache.insert(Arc::from("c"), c.clone());
         // Touch `a` so `b` becomes the least-recently-used entry.
         let (_, hit) = cache.get("a").unwrap();
         assert!(Arc::ptr_eq(&hit, &a));
 
-        cache.insert(Rc::from("d"), d.clone());
+        cache.insert(Arc::from("d"), d.clone());
         assert_eq!(cache.entries.len(), 3);
         assert!(cache.get("b").is_none(), "coldest entry must be evicted");
         assert!(Arc::ptr_eq(&cache.get("a").unwrap().1, &a));
@@ -662,13 +715,13 @@ assert(not pcall(ui.action, "doc.save", 42, shared))
     fn byte_budget_evicts_lru_and_skips_oversized_entries() {
         // Each entry is 1 byte key + 4 bytes value = 5 bytes; budget fits two.
         let mut cache = CompiledCache::new(16, 10);
-        cache.insert(Rc::from("a"), bytes(b"1111"));
-        cache.insert(Rc::from("b"), bytes(b"2222"));
+        cache.insert(Arc::from("a"), bytes(b"1111"));
+        cache.insert(Arc::from("b"), bytes(b"2222"));
         assert_eq!(cache.bytes, 10);
 
         // Touch `a` so `b` is evicted when `c` arrives.
         assert!(cache.get("a").is_some());
-        cache.insert(Rc::from("c"), bytes(b"3333"));
+        cache.insert(Arc::from("c"), bytes(b"3333"));
         assert_eq!(cache.entries.len(), 2);
         assert_eq!(cache.bytes, 10);
         assert!(cache.get("b").is_none());
@@ -676,7 +729,7 @@ assert(not pcall(ui.action, "doc.save", 42, shared))
         assert!(cache.get("c").is_some());
 
         // An oversized entry must not evict existing cached entries.
-        cache.insert(Rc::from("huge"), bytes(&[0u8; 32]));
+        cache.insert(Arc::from("huge"), bytes(&[0u8; 32]));
         assert_eq!(cache.entries.len(), 2);
         assert_eq!(cache.bytes, 10);
         assert!(cache.get("huge").is_none());
@@ -684,24 +737,24 @@ assert(not pcall(ui.action, "doc.save", 42, shared))
         assert!(cache.get("c").is_some());
 
         // Replacing an existing key updates tracked bytes without leaking.
-        cache.insert(Rc::from("a"), bytes(b"99"));
+        cache.insert(Arc::from("a"), bytes(b"99"));
         assert_eq!(cache.bytes, 8);
     }
 
     #[test]
     fn repeated_hits_compact_order_queue() {
         let mut cache = CompiledCache::new(4, 1024);
-        cache.insert(Rc::from("a"), bytes(b"1"));
-        cache.insert(Rc::from("b"), bytes(b"2"));
-        cache.insert(Rc::from("c"), bytes(b"3"));
+        cache.insert(Arc::from("a"), bytes(b"1"));
+        cache.insert(Arc::from("b"), bytes(b"2"));
+        cache.insert(Arc::from("c"), bytes(b"3"));
         for _ in 0..1000 {
             assert!(cache.get("a").is_some());
             assert!(cache.get("b").is_some());
         }
         assert!(cache.order.len() <= 256, "order len {}", cache.order.len());
         // `c` was never touched, so inserting two more evicts `c` first.
-        cache.insert(Rc::from("d"), bytes(b"4"));
-        cache.insert(Rc::from("e"), bytes(b"5"));
+        cache.insert(Arc::from("d"), bytes(b"4"));
+        cache.insert(Arc::from("e"), bytes(b"5"));
         assert!(cache.get("c").is_none());
         assert!(cache.get("a").is_some());
         assert!(cache.get("b").is_some());

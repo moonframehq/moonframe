@@ -1,4 +1,6 @@
 //! From a local prompt or the example gallery to the context sent to a new agent.
+mod cost;
+
 use {
     super::*,
     crate::{
@@ -10,6 +12,8 @@ use {
 const TALK: &str = "shell/agent-chat#talk-1";
 const HISTORY: &str = "shell/chat-history#list";
 const IDEAS: &str = "shell/chat-history#list/recipe-picker#ideas";
+const PANEL: &str = "shell/app-chat#app-chat";
+const PANEL_TALK: &str = "shell/app-chat#app-chat/agent-chat#talk-app-in-activity";
 const GUIDE: &str = "# Related app layouts";
 
 fn simple() -> (tempfile::TempDir, Workspace) {
@@ -18,22 +22,61 @@ fn simple() -> (tempfile::TempDir, Workspace) {
 
 fn simple_at(root: &Path) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
-    let roots = Roots::profile(
+    let mut ws = Workspace::open_for_window(
+        profile(root, user.path()),
+        false,
+        Some(Box::<Memory>::default()),
+        Default::default(),
+    );
+    connect(&mut ws);
+    (user, ws)
+}
+
+/// An app of the activity bar that is no chat's window, so its panel
+/// starts a chat of its own.
+fn write_activity(user: &Path) {
+    let source = "return mod { region = 'activity', view = function() return ui.text 'here' end }";
+    write(user, "mods/in-activity/main.luau", source);
+}
+
+fn simple_with_activity() -> (tempfile::TempDir, Workspace) {
+    let (user, mut ws) = simple();
+    write_activity(user.path());
+    ws.reload();
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    (user, ws)
+}
+
+fn show_activity(ws: &mut Workspace) {
+    let show = Data::map([("activity", "in-activity".into())]);
+    ws.send(SHELL, SHELL, show);
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+fn open_panel(ws: &mut Workspace) {
+    ws.send(SHELL, PANEL, "side".into());
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+fn profile(root: &Path, user: &Path) -> Roots {
+    let packages = simple_manifest::packages(root, None).unwrap();
+    let mut roots = Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        packages.iter().cloned(),
         Some(AppLayer {
             path: root.join("apps/simple"),
             keep: vec![],
         }),
         None,
-        user.path().to_owned(),
+        user.to_owned(),
     );
-    let mut ws = Workspace::open_for_window(
-        roots,
-        false,
-        Some(Box::<Memory>::default()),
-        Default::default(),
-    );
+    for path in packages {
+        roots = roots.trusting(&path);
+    }
+    roots
+}
+
+fn connect(ws: &mut Workspace) {
     let layers = ["app", "toolbox"]
         .map(|role| Data::map([("role", role.into()), ("path", format!("/{role}").into())]));
     ws.set_host(
@@ -61,7 +104,6 @@ fn simple_at(root: &Path) -> (tempfile::TempDir, Workspace) {
         ]),
     );
     ws.take_outbox();
-    (user, ws)
 }
 
 fn send(ws: &mut Workspace, prompt: &str) -> String {
@@ -202,6 +244,34 @@ fn press(ws: &mut Workspace, name: &str, label: &str) {
     };
     ws.dispatch(&owner, &action);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn views_load_what_they_defer_only_once_shown() {
+    let (_user, mut ws) = simple_with_activity();
+    let loaded = |ws: &Workspace, owner: &str, component: &str| {
+        ws.slot(owner)
+            .unwrap()
+            .loaded_components()
+            .unwrap()
+            .iter()
+            .any(|name| name == component)
+    };
+    assert!(!loaded(&ws, SHELL, "chat-history"));
+    assert!(!loaded(&ws, PANEL, "simple-chat"));
+    assert!(!loaded(&ws, TALK, "app-recipes"));
+    ws.send(SHELL, SHELL, "examples".into());
+    assert!(loaded(&ws, SHELL, "chat-history"));
+    assert!(!loaded(&ws, HISTORY, "app-recipes"));
+    press(&mut ws, HISTORY, "App ideas");
+    assert!(loaded(&ws, IDEAS, "app-recipes"));
+    assert!(!loaded(&ws, HISTORY, "app-recipes"));
+    assert!(!loaded(&ws, SHELL, "app-recipes"));
+
+    show_activity(&mut ws);
+    assert!(!loaded(&ws, PANEL, "simple-chat"));
+    open_panel(&mut ws);
+    assert!(loaded(&ws, PANEL, "simple-chat"));
 }
 
 #[test]

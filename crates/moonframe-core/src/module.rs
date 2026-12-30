@@ -36,6 +36,7 @@ use {
         cell::RefCell,
         collections::{BTreeMap, BTreeSet},
         rc::Rc,
+        sync::Arc,
     },
 };
 
@@ -386,7 +387,7 @@ enum Start<'a> {
 
 pub(crate) struct Module {
     /// Exact loaded text for mods. Stateful component code lives in the library.
-    pub(crate) capture_source: Option<Rc<str>>,
+    pub(crate) capture_source: Option<Arc<str>>,
     lua: Lua,
     meter: Meter,
     peaks: Option<Peaks>,

@@ -67,6 +67,8 @@ struct Side {
     paused: Option<std::time::Instant>,
     /// How often it was paused: an answer asked for before does not count.
     pauses: Rc<Cell<u64>>,
+    // A late answer must never unlock a retry on the old snapshot.
+    needs_read: Rc<Cell<bool>>,
     #[cfg(all(feature = "browser", target_os = "macos"))]
     reader: moonkit_page::Reader,
 }
@@ -78,7 +80,12 @@ impl Browsers {
         let key = format!("{owner}/{id}");
         let refuse = |why: &str| -> Answer { Box::pin(std::future::ready(Err(why.to_owned()))) };
         // Only pages there are: what a mod names is its own to make up.
-        let Some(page) = self.pages.get(&key).cloned() else {
+        let Some(page) = self
+            .pages
+            .get(&key)
+            .filter(|page| page.owner == owner)
+            .cloned()
+        else {
             return refuse("the page is not open");
         };
         (self.agents).trim(|key| self.pages.contains_key(key));
@@ -86,6 +93,7 @@ impl Browsers {
         if let PageAct::Pause(paused) = act {
             if paused && side.paused.is_none() {
                 side.pauses.set(side.pauses.get() + 1);
+                side.needs_read.set(true);
             }
             side.paused = paused.then(|| side.paused.unwrap_or_else(std::time::Instant::now));
             let heard = BTreeMap::from([("paused".to_owned(), paused.into())]);
@@ -93,6 +101,9 @@ impl Browsers {
         }
         if side.paused.is_some() {
             return refuse(PAUSED);
+        }
+        if side.needs_read.get() && changes_page(&act) {
+            return refuse("read the page again after resuming before acting on it");
         }
         #[cfg(all(feature = "browser", target_os = "macos"))]
         return working::work(&page, &mut side.reader, act);
@@ -108,26 +119,54 @@ impl Browsers {
         let side = self.agents.0.get(&format!("{owner}/{id}"));
         let pauses = side.map(|side| side.pauses.clone()).unwrap_or_default();
         Asked {
+            needs_read: side.map(|side| side.needs_read.clone()).unwrap_or_default(),
             at: pauses.get(),
             pauses,
         }
     }
 }
 
+fn changes_page(act: &PageAct) -> bool {
+    matches!(
+        act,
+        PageAct::Go(_)
+            | PageAct::Back
+            | PageAct::Click(_)
+            | PageAct::Fill { .. }
+            | PageAct::Press { .. }
+            | PageAct::Scroll { .. }
+    )
+}
+
 /// What was asked of a page, and how often it was paused before.
 pub(crate) struct Asked {
     pauses: Rc<Cell<u64>>,
+    needs_read: Rc<Cell<bool>>,
     at: u64,
 }
 
 impl Asked {
-    /// An error when the person paused the page since.
-    pub(crate) fn still(&self) -> Result<(), String> {
-        if self.pauses.get() == self.at {
-            Ok(())
-        } else {
-            Err(PAUSED.to_owned())
+    pub(crate) fn current(&self) -> bool {
+        self.pauses.get() == self.at
+    }
+
+    /// WebKit cannot retract a script already sent. Report an unknown
+    /// outcome even if the user has since resumed, and require a fresh read.
+    pub(crate) fn finish(
+        &self,
+        act: &PageAct,
+        result: Result<Heard, String>,
+    ) -> Result<Heard, String> {
+        if !self.current() {
+            if changes_page(act) {
+                return Err("the user paused the agent; the action may have happened. After resuming, read the page and check before retrying".to_owned());
+            }
+            return Err(PAUSED.to_owned());
         }
+        if matches!(act, PageAct::Read) && result.is_ok() {
+            self.needs_read.set(false);
+        }
+        result
     }
 }
 
@@ -161,7 +200,10 @@ mod working {
             },
             PageAct::Read => told(page, reader.read(), |read| {
                 Ok(Heard::from([
-                    ("text".to_owned(), read.to_string().into()),
+                    (
+                        "text".to_owned(),
+                        moonframe_core::ToolAnswer::page_text(read.to_string()).into(),
+                    ),
                     ("title".to_owned(), read.title.as_str().into()),
                     ("url".to_owned(), read.url.as_str().into()),
                 ]))
@@ -253,6 +295,53 @@ mod tests {
     }
 
     #[test]
+    fn a_parent_cannot_pause_a_components_browser() {
+        let mut browsers = Browsers::new(Arc::new(|| {}));
+        browsers
+            .open("docs/view#one", &element("a", Some("https://a.test/")))
+            .unwrap();
+        assert!(now(browsers.work("docs", "view#one/a", PageAct::Pause(true))).is_err());
+        assert!(browsers.agents.0.is_empty());
+    }
+
+    #[test]
+    fn a_pause_leaves_dispatched_actions_uncertain_until_a_fresh_read() {
+        let mut browsers = Browsers::new(Arc::new(|| {}));
+        browsers
+            .open("docs", &element("a", Some("https://a.test/")))
+            .unwrap();
+        now(browsers.work("docs", "a", PageAct::Pause(false))).unwrap();
+        let old = browsers.asked("docs", "a");
+        now(browsers.work("docs", "a", PageAct::Pause(true))).unwrap();
+        now(browsers.work("docs", "a", PageAct::Pause(false))).unwrap();
+        let click = PageAct::Click("s1e2".into());
+        assert!(
+            old.finish(&click, Ok(Heard::new()))
+                .unwrap_err()
+                .contains("may have happened")
+        );
+        assert!(old.finish(&PageAct::Read, Ok(Heard::new())).is_err());
+        let fresh = browsers.asked("docs", "a");
+        assert!(fresh.finish(&PageAct::Read, Err("busy".into())).is_err());
+        assert!(
+            now(browsers.work("docs", "a", click))
+                .err()
+                .unwrap()
+                .contains("read the page")
+        );
+        for act in [PageAct::Go("https://a.test/".into()), PageAct::Back] {
+            assert!(
+                now(browsers.work("docs", "a", act))
+                    .err()
+                    .unwrap()
+                    .contains("read the page")
+            );
+        }
+        fresh.finish(&PageAct::Read, Ok(Heard::new())).unwrap();
+        assert!(!fresh.needs_read.get());
+    }
+
+    #[test]
     fn a_paused_page_is_not_worked() {
         let mut browsers = Browsers::new(Arc::new(|| {}));
         assert!(now(browsers.work("docs", "a", PageAct::Read)).is_err());
@@ -263,15 +352,15 @@ mod tests {
         let asked = browsers.asked("docs", "a");
         assert!(now(browsers.work("docs", "a", PageAct::Pause(true))).is_ok());
         // What was asked before is not passed on, nor once it goes on.
-        assert!(asked.still().is_err());
+        assert!(!asked.current());
         let refused = now(browsers.work("docs", "a", PageAct::Read))
             .err()
             .unwrap();
         assert!(refused.contains("paused"), "{refused}");
         assert!(now(browsers.work("docs", "a", PageAct::Pause(false))).is_ok());
-        assert!(asked.still().is_err());
+        assert!(!asked.current());
         let asked = browsers.asked("docs", "a");
-        assert!(asked.still().is_ok());
+        assert!(asked.current());
     }
 
     #[test]
@@ -300,7 +389,7 @@ mod tests {
         // Open again, it is the same one that pauses.
         let side = browsers.agents.0.entry("docs/a".to_owned()).or_default();
         side.pauses.set(2);
-        assert!(asked.still().is_err());
+        assert!(!asked.current());
         drop(asked);
         browsers.agents.trim(|_| false);
         assert!(browsers.agents.0.is_empty());

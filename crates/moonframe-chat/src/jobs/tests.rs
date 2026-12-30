@@ -110,6 +110,8 @@ impl App {
         self.jobs.store = Some(self.folder.path().join("a.json"));
         self.jobs.service = Some(Box::new(Fake(Arc::clone(&self.script))));
         self.jobs.start(&self.host).unwrap();
+        // It wakes itself, to look at what changed meanwhile.
+        self.jobs.tick(&self.host);
         self.told();
     }
 
@@ -266,6 +268,12 @@ fn a_provider_started_anew_goes_on_where_the_last_one_was() {
     app.asked();
     app.again();
     assert!(app.jobs.needs_tick(), "the next run is forgotten");
+    let asked = std::mem::take(&mut app.script.lock().unwrap().asked);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        (&asked[0].0[..], &asked[0].1["reopen"]),
+        ("jobs_roster", &json!(false))
+    );
     // Neither the page nor a plugin has it withhold the jobs, or do what is
     // being done again.
     let page = json!({ "app": true, "msg": { "show": true } });
@@ -322,6 +330,16 @@ fn what_another_copy_of_the_app_changed_is_heard() {
     app.script.lock().unwrap().wake = json!(super::worker::now() + 900);
     rings(&mut app, "another");
     assert!(app.jobs.needs_tick());
+
+    // Nor is it missed as the provider is started anew, or after that.
+    app.script.lock().unwrap().wake = Value::Null;
+    rings(&mut app, "another");
+    assert!(!app.jobs.needs_tick());
+    app.script.lock().unwrap().wake = json!(super::worker::now() + 900);
+    app.again();
+    assert!(app.jobs.needs_tick());
+    app.asked();
+    rings(&mut app, "one-more");
     assert!(app.jobs.next_tick().unwrap() > Duration::from_secs(60));
 }
 
