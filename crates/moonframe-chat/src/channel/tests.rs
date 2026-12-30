@@ -644,6 +644,47 @@ fn a_chat_that_left_memory_is_gone_on_with() {
         matches!(&rig.told()[..], [Told::Problem { why, .. }] if why.contains("not installed"))
     );
 
+    // It is found, but who asked left meanwhile, or stopped it.
+    let until_found = |rig: &Rig| {
+        for _ in 0..500 {
+            if !lock(&rig.chats.state).history.loaded.is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it was not looked for");
+    };
+    for ask in [Ask::Leave, Ask::Stop { place: c1() }] {
+        lock(&rig.chats.state).chats.retain(|chat| chat.id != "c1");
+        rig.ask("Delete the branch");
+        until_found(&rig);
+        let stops = matches!(ask, Ask::Stop { .. });
+        assert!(rig.hub.ask("test", ask));
+        rig.tick();
+        let why = "Stopped.".to_owned();
+        let told = stops.then_some(Told::Problem { why, more: false });
+        assert_eq!(rig.told(), told.into_iter().collect::<Vec<_>>());
+        assert!(rig.chats.channels.held.is_empty() && rig.chats.channels.talks.is_empty());
+        // Nor was it started again for that.
+        let state = lock(&rig.chats.state);
+        let chat = state.chats.iter().find(|chat| chat.id == "c1").unwrap();
+        assert!(matches!(chat.phase, Phase::Ended(_)));
+    }
+    // What is written as it is found comes after what waited for it.
+    lock(&rig.chats.state).chats.retain(|chat| chat.id != "c1");
+    rig.ask("First");
+    until_found(&rig);
+    let second = "Second".to_owned();
+    (rig.chats)
+        .channel_prompt(&host, "test", c1(), second, true)
+        .unwrap();
+    let held = &rig.chats.channels.held;
+    let waits: Vec<&str> = held.iter().map(|held| &*held.text).collect();
+    assert_eq!(waits, ["First", "Second"]);
+    rig.tick();
+    assert!(rig.chats.channels.held.is_empty());
+    assert_eq!(rig.told().len(), 2);
+
     // One that is nowhere is not waited for, and `/stop` drops what waits.
     let gone = || Place {
         thread: 1,

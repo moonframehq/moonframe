@@ -210,7 +210,7 @@ impl Chats {
         for one in refused {
             self.channels.refused(one);
         }
-        self.go_on_with_loaded(host);
+        let found = lock(&self.state).history.loaded.len();
         // Until it is known which agents there are, a new chat could start with
         // one that is not installed, or in a mode in which it does not ask.
         let asks = if lock(&self.state).setup.first_look() {
@@ -233,6 +233,8 @@ impl Chats {
             };
             self.channel_done(&channel, done);
         }
+        // Only now: for one who left, or stopped it, no chat is to start.
+        self.go_on_with_loaded(host, found);
         let mut talks = std::mem::take(&mut self.channels.talks);
         for at in 0..talks.len() {
             let others = self.channels.holds(&talks[at].channel)
@@ -253,21 +255,20 @@ impl Chats {
         }
     }
 
-    /// Goes on with the prompts whose chat the history has looked for: in it,
-    /// or where it is gone in a new one. Not where it could not be read, as a
-    /// new one knows nothing of what they are about.
-    fn go_on_with_loaded(&mut self, host: &Handle) {
+    /// Goes on with the prompts of the first `found` chats the history has
+    /// looked for: in each, or where it is gone in a new one. Not where it
+    /// could not be read, as a new one knows nothing of what they are about.
+    fn go_on_with_loaded(&mut self, host: &Handle, found: usize) {
         // On the list until its prompts are sent, which keeps it in memory.
-        let loaded = lock(&self.state).history.loaded.clone();
-        let done = loaded.len();
-        for (id, found) in loaded {
+        let loaded = lock(&self.state).history.loaded[..found].to_vec();
+        for (id, came) in loaded {
             let held = self.channels.held.extract_if(.., |held| held.chat == id);
             for held in held.collect::<Vec<_>>() {
                 let place = Place {
                     thread: held.thread,
-                    chat: (found == Loaded::Here).then(|| id.clone()),
+                    chat: (came == Loaded::Here).then(|| id.clone()),
                 };
-                let done = if found == Loaded::Failed {
+                let done = if came == Loaded::Failed {
                     Err(UNREAD.to_owned())
                 } else {
                     self.channel_prompt(host, &held.channel, place, held.text, false)
@@ -275,9 +276,7 @@ impl Chats {
                 self.channel_done(&held.channel, done);
             }
         }
-        if done > 0 {
-            lock(&self.state).history.loaded.drain(..done);
-        }
+        lock(&self.state).history.loaded.drain(..found);
     }
 
     /// Whether a chat that never started with `agent` is better left for a new
@@ -305,7 +304,10 @@ impl Chats {
         let mut ended = {
             let state = lock(&self.state);
             let known = chat.as_deref().and_then(|id| state.chat(id));
-            if let Some(id) = chat.as_deref().filter(|_| known.is_none() && may_load)
+            // Also behind one that waits, though the chat is there by now.
+            let waits = |id: &str| self.channels.held.iter().any(|held| held.chat == id);
+            let away = |id: &&str| may_load && (known.is_none() || waits(id));
+            if let Some(id) = chat.as_deref().filter(away)
                 && state.history.on()
             {
                 let held = &mut self.channels.held;
