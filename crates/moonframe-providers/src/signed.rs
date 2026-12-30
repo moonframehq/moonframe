@@ -153,8 +153,11 @@ pub fn change<E: Display>(
     if others && note_done(folder, file) {
         return save();
     }
-    save()?;
+    // The file goes first: with the Keychain empty, the next read would sign in
+    // with it. When it can't go, nothing is signed out, and trying again can
+    // still tell whose file it is.
     drop()?;
+    save()?;
     note_done(folder, file);
     Ok(())
 }
@@ -392,5 +395,42 @@ mod tests {
         )
         .unwrap();
         assert!(sign_out(folder.path(), Some("mine"), "theirs").0);
+    }
+
+    /// It says so, and the next try does all of it.
+    #[test]
+    fn a_sign_out_whose_file_cannot_be_removed_changes_nothing() {
+        let folder = folder();
+        let answer = change(
+            (folder.path(), FILE),
+            true,
+            || Ok(Some("mine".into())),
+            || Ok(Some("mine".into())),
+            || panic!("the Keychain is emptied"),
+            || Err("stuck"),
+        );
+        assert_eq!(answer.unwrap_err(), "stuck");
+        assert_eq!(sign_out(folder.path(), Some("mine"), "mine"), (true, None));
+    }
+
+    /// It is stopped between the two at worst, and the file is gone by then.
+    #[test]
+    fn a_sign_out_removes_the_file_before_it_empties_the_keychain() {
+        let folder = folder();
+        let steps = RefCell::new(Vec::new());
+        let step = |name| {
+            steps.borrow_mut().push(name);
+            Ok::<_, &str>(())
+        };
+        change(
+            (folder.path(), FILE),
+            true,
+            || Ok(Some("mine".into())),
+            || Ok(Some("mine".into())),
+            || step("keychain"),
+            || step("file"),
+        )
+        .unwrap();
+        assert_eq!(steps.into_inner(), ["file", "keychain"]);
     }
 }
