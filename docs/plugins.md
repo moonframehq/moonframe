@@ -200,7 +200,15 @@ A mod says where it goes with `region`. An app offers the places it has:
 | `left`, `bottom`, `main` | the left sidebar, the bottom panel, the middle | |
 | `sidebar` | | a sidebar on the left |
 | `home` | | the top of Home |
+| `stage` | | beside a chat, as large as its own window: for the chats that mod names on `simple/stage` |
 | `chat` | | right over the message box of the chat shown: `shell/panel-chat` if it has one, else `current` of `simple/chats` |
+
+Only the shell publishes `simple/chats`. A mod in `stage` can publish
+`{ windows = { "window-3" } }` on `simple/stage`. The host sets `by` to the
+publishing mod’s name. Send an empty list to clear just your own windows.
+Other regions cannot publish on this topic. Use the exact `window` key from
+`simple/chats`. For a worktree chat without its own window, this is `chat-<id>`
+and identifies a manual page only.
 
 One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
@@ -412,6 +420,11 @@ user may turn one off:
 - With any of these permissions, set `guarded = true` on your mod, so no other mod
   can ask it for what it read or have it act. In a plugin of several mods that
   message each other, set `guarded = "package"` on each: then only they can.
+  Both settings also keep the plugin's displayed text, including text drawn
+  by child components, out of other packages' `app:text` requests, selections
+  and picks. A provider in another plugin cannot inspect that activity through
+  `moonframe.view`. These protections apply even when the activity appears
+  inside another view.
 
 To suggest a message, send this from `update`:
 
@@ -512,6 +525,9 @@ return mod {
 - Answer within a minute, with `text` (up to 32 KB) or `error`. `picture` beside
   `text` shows the agent one `app:page` took for your mod. The answer may
   come later than the call, once your provider has one.
+- With `pages.control`, `msg.by` is the window of the chat whose agent calls, such as
+  `window-3`: the `window` of `simple/chats` while that chat shows, and empty for an
+  agent that is no chat's. No other plugin is told which chat calls it.
 - The mod itself is asked, never a copy of it a panel mounts. A chat has the
   tools there were as it started.
 - The brief is up to 4000 characters, and every new chat pays for them. Send it
@@ -579,11 +595,13 @@ return state, { { to = "app:page", msg = {
 } } }
 ```
 
+- `go` takes a web address as `url`, and `back` goes to the page before. The first page
+  is the element's own `url`.
 - `read` gives the page's text and what can be used in it, each with a name such as
   `s1e2`. `click`, `fill` and `press` take that name as `element`. One that is gone,
   hidden, disabled or covered is refused, and the error says so.
 - `picture` takes one of what shows: a path for `ui.image`, and for `app:answer`'s
-  `picture`.
+  `picture`. If the capture evicted older pictures, `expired` lists their paths.
 - `pause` stops the agent for the user. While a page is paused, every other act is
   refused, and what was asked before is not heard.
 - What a page says is its own. Give it to the agent as data, as `read` words it.
@@ -591,7 +609,8 @@ return state, { { to = "app:page", msg = {
   that draw it may. An agent's call comes to the mod itself, so put a page it works
   where the app draws the mod.
 
-`PageMsg` in the types lists all of it.
+`PageMsg` in the types lists all of it. [Browser](../examples/plugins/browser) does all
+of this with the component `shared-page`.
 
 ## Its version
 

@@ -687,6 +687,7 @@ feed_reader { id = "news", compact = true }
 			state.error = msg.error
 		elseif msg.msg == "address" then
 			state.address = msg.value
+			state.adding, state.page = true, "feeds"
 		elseif msg.msg == "add" then
 			-- Enter in the field.
 			if not state.busy and msg.value:match "%S" then
@@ -732,7 +733,16 @@ feed_reader { id = "news", compact = true }
 		if props.feeds == nil and built.feeds == false then
 			body = empty_state { icon = "rss", title = "No feeds in this app", message = "It was built without the `feeds` feature." }
 		elseif feeds == nil then
-			body = loading { block = true, text = "Opening your feeds…" }
+			-- Keep a draft while the first snapshot is in flight. Subscribing
+			-- still takes an explicit Follow after the service is ready.
+			body = ui.column {
+				grow = true, align = "center", justify = "center", padding = "large",
+				ui.column { max_width = 420,
+					ui.text { "Feed reader", size = "title", weight = "semibold" },
+					ui.text { "Enter a blog address while waiting for feeds to connect.", tone = "muted", wrap = true },
+					ui.input { id = "address", value = state.address, placeholder = "Website or feed address", change = "address" },
+				},
+			}
 		elseif not feeds.available then
 			body = error_state { block = true, title = "Your feeds can't be opened", message = feeds.error }
 		else

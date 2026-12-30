@@ -11,11 +11,19 @@ const ANSWERS: &str = "shell/agent-chat#talk-1/voice-mode#voice-1/voice-answers#
 
 fn voice() -> Data {
     let json = r#"{ "looked": true, "chosen": true, "state": "off", "muted": false, "level": 0,
-        "engines": [], "voices": [], "listen": "local", "speak": "local", "language": "fr",
+        "engines": [
+            { "name": "parakeet", "title": "Parakeet", "kind": "parakeet", "remote": false, "ready": false,
+              "model": { "state": "missing", "percent": 0, "size": 740000000 } },
+            { "name": "tinyasr", "title": "TinyASR", "kind": "tinyasr", "remote": false, "ready": false,
+              "model": { "state": "missing", "percent": 0, "size": 34200000 }, "language": "fr", "languages": [
+                { "id": "en", "name": "English", "pack": "en-ru-uk", "ready": true, "size": 35300000 },
+                { "id": "fr", "name": "Français", "pack": "fr-de", "ready": false, "size": 34200000 }] }],
+        "voices": [{ "name": "local", "title": "Supertonic", "kind": "local", "remote": false, "ready": false,
+            "voices": [], "model": { "state": "missing", "percent": 0, "size": 360000000 } }],
+        "listen": "parakeet", "speak": "local", "language": "fr",
         "languages": [{ "id": "en", "name": "English" }, { "id": "fr", "name": "French" }],
         "speed": 1, "pause": 0.9, "interrupt": false, "sampling": false,
-        "servers": [], "finding": false,
-        "models": { "state": "missing", "percent": 0, "size": 1100000000 } }"#;
+        "servers": [], "finding": false }"#;
     data(&serde_json::from_str(json).unwrap())
 }
 
@@ -157,15 +165,103 @@ fn the_first_tap_asks_before_anything_is_downloaded_or_heard() {
             .iter()
             .all(|(_, msg)| msg.get("start").is_none())
     );
-    let shown = format!("{:?}", ws.slot(MIC).unwrap().view().unwrap());
-    assert!(shown.contains("Accept and Download 1.1 GB"), "{shown}");
-    ws.send(MIC, MIC, "download".into());
-    let asked = sent(&mut ws);
-    let local = serde_json::json!({ "use": { "listen": "local", "speak": "local" } });
-    assert_eq!(asked, [
-        ("voice".into(), local),
-        ("voice".into(), serde_json::json!({ "download": true })),
+    let shown =
+        |ws: &Workspace, slot: &str| format!("{:?}", ws.slot(slot).unwrap().view().unwrap());
+    let both = format!("{MIC}/speech-models#both");
+    assert!(shown(&ws, &both).contains("Accept and Download 1.1 GB"));
+    let ask = serde_json::json!({ "listen": "parakeet", "speak": "local" });
+    ws.send(&both, &both, data(&serde_json::json!({ "fetch": ask })));
+    assert_eq!(sent(&mut ws), [
+        ("voice".into(), serde_json::json!({ "download": ask })),
+        ("voice".into(), serde_json::json!({ "use": ask })),
     ]);
+
+    // What is there already is not downloaded again.
+    let mut half = json(&voice());
+    half["chosen"] = false.into();
+    half["voices"][0]["model"]["state"] = "ready".into();
+    ws.set_host("voice", data(&half));
+    assert!(shown(&ws, &both).contains("Accept and Download 740 MB"));
+
+    // Dictation needs no voice, and only the pack of what the user speaks.
+    let light = format!("{MIC}/speech-models#light");
+    assert!(shown(&ws, &light).contains("Accept and Download 35 MB"));
+    assert!(shown(&ws, MIC).contains("Hears Français"));
+    let ask = serde_json::json!({ "listen": "tinyasr", "language": "fr" });
+    ws.send(&light, &light, data(&serde_json::json!({ "fetch": ask })));
+    let picked = serde_json::json!({ "listen": "tinyasr", "speak": "local" });
+    assert_eq!(sent(&mut ws), [
+        ("voice".into(), serde_json::json!({ "download": ask })),
+        ("voice".into(), serde_json::json!({ "use": picked })),
+    ]);
+}
+
+#[test]
+fn the_settings_page_picks_a_language_and_deletes_a_model_only_when_sure() {
+    const PAGE: &str = "voice-settings";
+    const MODELS: &str = "voice-settings/speech-models#models";
+    let (_dir, mut ws) = talking();
+    let page = |ws: &Workspace| format!("{:?}", ws.slot(PAGE).unwrap().view().unwrap());
+    let models = |ws: &Workspace| format!("{:?}", ws.slot(MODELS).unwrap().view().unwrap());
+    // Parakeet finds the language itself.
+    assert!(!page(&ws).contains("You speak"));
+    assert!(models(&ws).contains("Parakeet") && models(&ws).contains("Supertonic"));
+
+    let mut now = json(&voice());
+    now["listen"] = "tinyasr".into();
+    ws.set_host("voice", data(&now));
+    fine(&ws);
+    ws.take_outbox();
+    assert!(page(&ws).contains("You speak"));
+    ws.send(PAGE, PAGE, Data::map([("menu", "hears".into())]));
+    let open = page(&ws);
+    assert!(
+        open.contains("Search…") && open.contains("\"fr\""),
+        "{open}"
+    );
+    for (typed, none) in [("engl", false), ("klingon", true)] {
+        let find = Data::map([("find", "hears".into()), ("value", typed.into())]);
+        ws.send(PAGE, PAGE, find);
+        let found = page(&ws);
+        assert_eq!(found.contains("No language of that name"), none, "{typed}");
+    }
+    ws.send(PAGE, PAGE, Data::map([("hears", "en".into())]));
+    let hears = serde_json::json!({ "use": { "hears": "en" } });
+    assert_eq!(sent(&mut ws), [("voice".into(), hears)]);
+
+    // What takes up room is listed though another language is picked.
+    let shown = models(&ws);
+    assert!(
+        shown.contains("TinyASR: Français") && shown.contains("TinyASR: English"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Parakeet"), "{shown}");
+    // One under way goes on in sight once another language is picked.
+    let english = now["engines"][1]["languages"][0].clone();
+    now["engines"][1]["languages"][0]["ready"] = false.into();
+    now["engines"][1]["languages"][0]["model"] =
+        serde_json::json!({ "state": "downloading", "percent": 40, "size": 35300000 });
+    ws.set_host("voice", data(&now));
+    let shown = models(&ws);
+    assert!(
+        shown.contains("TinyASR: English") && shown.contains("Downloading"),
+        "{shown}"
+    );
+    now["engines"][1]["languages"][0] = english;
+    // A download that failed says why.
+    now["engines"][1]["model"]["error"] = "No room on the disk.".into();
+    ws.set_host("voice", data(&now));
+    assert!(models(&ws).contains("No room on the disk."));
+    let ask = serde_json::json!({ "listen": "tinyasr", "language": "en" });
+    let press = data(&serde_json::json!({ "delete": "tinyasr en-ru-uk", "ask": ask }));
+    ws.send(MODELS, MODELS, press.clone());
+    assert!(sent(&mut ws).is_empty());
+    assert!(models(&ws).contains("Delete It"));
+    ws.send(MODELS, MODELS, press);
+    assert_eq!(sent(&mut ws), [(
+        "voice".into(),
+        serde_json::json!({ "remove": ask })
+    )]);
 }
 
 #[test]

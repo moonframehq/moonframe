@@ -1,0 +1,8 @@
+# Only the full activity requests data. The activity bar icon never opens the file.
+interval = 30
+kind     = "native"
+start    = "on-demand"
+
+[settings]
+readers = ["planner#shown"]
+writers = ["planner#shown"]

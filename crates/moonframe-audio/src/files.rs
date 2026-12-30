@@ -54,6 +54,41 @@ fn within_allowed(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| path.starts_with(root))
 }
 
+// A pick belongs to the exact requester. Never add its parent to the provider's
+// roots. The regular open path rechecks the canonical target and pins each hop.
+pub(super) fn open_picked(raw: &str, from: &str) -> Result<(PathBuf, Vec<u8>), String> {
+    let path = Path::new(raw);
+    if !path.is_absolute() || raw != raw.trim() || !has_wav_extension(path) {
+        return Err(OPEN_FAILED.into());
+    }
+    let real = path.canonicalize().map_err(|_| OPEN_FAILED.to_owned())?;
+    if !moonframe_providers::given::given(&real, |to| to == from) {
+        return Err(OPEN_FAILED.into());
+    }
+    open_wav(raw, &[real], MAX_WAV_OPEN_BYTES)
+}
+
+pub(super) fn save_picked(raw: &str, from: &str) -> Result<SaveTarget, String> {
+    let path = Path::new(raw);
+    // Never append an extension or rewrite the name the user confirmed.
+    if !path.is_absolute()
+        || raw != raw.trim()
+        || !has_wav_extension(path)
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+        || !moonframe_providers::take_save(from, path)
+    {
+        return Err(SAVE_FAILED.into());
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(SAVE_FAILED)?;
+    let dir = path.parent().ok_or(SAVE_FAILED)?;
+    bind_save_target(dir, name.to_owned(), &[dir.to_owned()])
+}
+
 /// Validates `raw` against `roots`, opens the canonical target component-by-component
 /// without following symlinks, verifies it is a regular file within `limit`, and reads it.
 pub(crate) fn open_wav(

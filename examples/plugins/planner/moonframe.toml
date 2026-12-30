@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads and changes local tasks, events, notes and habits in your Simple planner"
+description = "Plan your day, schedule inbox tasks, keep notes and track daily habits"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"calendar-days","ink":"foreground"}},{"word":{"text":"Today","ink":"foreground"}}]]},{"lines":[[{"icon":{"name":"circle-check","ink":"success"}},{"bar":{"width":0.38,"ink":"muted-foreground/50"}}]]},{"lines":[[{"icon":{"name":"circle","ink":"muted-foreground"}},{"bar":{"width":0.61,"ink":"foreground/70"}}]]},{"lines":[[{"icon":{"name":"clock","ink":"muted-foreground"}},{"word":{"text":"14:00","ink":"muted-foreground"}},{"bar":{"width":0.32,"ink":"accent"}}]]}]}'
+title       = "Planner"

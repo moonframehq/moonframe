@@ -9,7 +9,7 @@
 -- The `voice` provider listens and reads (examples/plugins/voice). No plugin
 -- may send in a chat, so this button is the shell's own.
 
-local progress = use "progress"
+local speech_models = use "speech-models"
 local voice_answers = use "voice-answers"
 
 type Props = {
@@ -33,9 +33,7 @@ type State = {
 
 local PROVIDER = "provider:voice"
 -- What the app's window grows to, at least, for the panel to fit.
-local ROOM = { width = 680, height = 520 }
-local PARAKEET = "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"
-local SUPERTONIC = "https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE"
+local ROOM = { width = 680, height = 600 }
 
 -- Said alone, they end the answer rather than go to the agent.
 local STOPS = { ["stop"] = true, ["stop it"] = true, ["be quiet"] = true, ["quiet"] = true, ["never mind"] = true, ["nevermind"] = true, ["cancel"] = true }
@@ -99,39 +97,70 @@ local function choice(icon: any, title: string, about: string, ...: any): any
 	}
 end
 
+-- The first of `list` that `fits`, `name` before the others.
+local function first(list: { any }?, name: string?, fits: (any) -> boolean): any
+	local found = nil
+	for _, item in list or {} do
+		if fits(item) and (found == nil or item.name == name) then
+			found = item
+		end
+	end
+	return found
+end
+
+local function ready(...: any): boolean
+	for _, item in { ... } do
+		if item.model.state ~= "ready" then
+			return false
+		end
+	end
+	return true
+end
+
 -- What a user who has picked nothing yet, or whose pick is not ready, sees.
 local function panel(voice: any, state: State, mac: boolean): any
-	local models = voice.models or {}
-	local size = if (models.size or 0) > 0 then string.format("%.1f GB", models.size / 1e9) else "1.1 GB"
-	local here: any
-	if models.state == "downloading" then
-		here = progress { label = "Downloading the voice models", value = (models.percent or 0) / 100, width = 300 }
-	elseif models.state == "ready" then
-		here = ui.row { ui.button { "Start Talking", icon = "mic", variant = "primary", small = true, msg = "use-local" }, ui.spacer() }
-	else
-		here = ui.column {
-			gap = "small",
-			models.error and ui.text { models.error, size = "small", tone = "danger", wrap = true },
-			note "Downloading accepts the models' licences: CC BY 4.0, and OpenRAIL-M, which rules out imitating someone who did not agree to it.",
-			ui.row {
-				gap = "small",
-				ui.button { if models.error then "Try Again" else `Accept and Download {size}`, icon = "download", variant = "primary", small = true, msg = "download" },
-				ui.button { "Licences", small = true, variant = "ghost", msg = "licences" },
-				ui.spacer(),
-			},
-		}
+	local runs_here = function(item: any): boolean
+		return item.model ~= nil
 	end
+	local reader = first(voice.voices, voice.speak, runs_here)
+	-- One that finds the language itself, for a whole conversation, and one
+	-- that is told, small enough to have for dictation alone.
+	local hearer = first(voice.engines, voice.listen, function(item)
+		return item.model ~= nil and item.languages == nil
+	end)
+	local light = first(voice.engines, voice.listen, function(item)
+		return item.model ~= nil and item.languages ~= nil
+	end)
+	hearer = hearer or light
+	local language = light and first(light.languages, nil, function(item)
+		return item.id == light.language
+	end)
 	return ui.column {
 		class = "voice-panel",
 		gap = "normal",
 		ui.text { "Talk with this chat", weight = "semibold" },
 		state.problem and ui.text { state.problem, size = "small", tone = "danger", wrap = true },
-		choice("cpu", "On this computer", "Free, with no key or account: Parakeet hears you in 25 languages and Supertonic answers. Your voice stays on this computer, and only its words go to the chat.", here),
+		hearer and reader and choice(
+			"cpu",
+			"On this computer",
+			"Free, with no key or account. Your voice stays here, and only its words go to the chat.",
+			if ready(hearer, reader)
+				then ui.row { ui.button { "Start Talking", icon = "mic", variant = "primary", small = true, msg = { take = { listen = hearer.name, speak = reader.name }, start = true } }, ui.spacer() }
+				else speech_models { id = "both", compact = true, together = true, engines = { hearer }, voices = { reader }, listen = hearer.name, speak = reader.name, asked = { take = { listen = hearer.name, speak = reader.name }, stay = true }, to = PROVIDER }
+		),
+		light and choice(
+			"mic",
+			"Dictation only",
+			`Hold the mic, speak and release to send text. Hears {if language then language.name else "one language"}; pick another in Voices and services.`,
+			if ready(light)
+				then ui.row { ui.button { "Use It", variant = "outline", small = true, msg = { take = { listen = light.name, speak = voice.speak } } }, ui.spacer() }
+				else speech_models { id = "light", compact = true, engines = { light }, listen = light.name, asked = { take = { listen = light.name, speak = voice.speak }, stay = true }, to = PROVIDER }
+		),
 		mac and choice(
 			"laptop",
 			"The Mac's own",
 			"Nothing to download. Its voice is plainer, and Dictation must be on in System Settings, Keyboard.",
-			ui.row { ui.button { "Start with It", icon = "mic", variant = "outline", small = true, msg = "use-mac" }, ui.spacer() }
+			ui.row { ui.button { "Start with It", icon = "mic", variant = "outline", small = true, msg = { take = { listen = "apple", speak = "system" }, start = true } }, ui.spacer() }
 		),
 		ui.divider(),
 		ui.row { ui.button { "Voices and services…", icon = "settings", small = true, variant = "ghost", msg = "manage" }, ui.spacer() },
@@ -218,7 +247,7 @@ return component {
 	},
 	example = {
 		id = "example",
-		voice = { state = "hearing", owner = "voice-mode#example", level = 0.5, chosen = true, models = { state = "ready" } },
+		voice = { state = "hearing", owner = "voice-mode#example", level = 0.5, chosen = true },
 	},
 
 	init = function(previous: State?, _props: any, restored: boolean): State
@@ -260,14 +289,6 @@ return component {
 			return state, { closed(state) }
 		elseif msg == "manage" then
 			return state, { closed(state), { to = "app:window", msg = { open = "voice-settings" } } }
-		elseif msg == "licences" then
-			return state, { { to = "app:open", msg = PARAKEET }, { to = "app:open", msg = SUPERTONIC } }
-		elseif msg == "download" then
-			return state, { tell { use = { listen = "local", speak = "local" } }, tell { download = true } }
-		elseif msg == "use-local" then
-			return state, { tell { use = { listen = "local", speak = "local" } }, begin(state) }
-		elseif msg == "use-mac" then
-			return state, { tell { use = { listen = "apple", speak = "system" } }, begin(state) }
 		elseif msg == "finish" then
 			return state, { tell { finish = true } }
 		elseif msg == "end" then
@@ -276,6 +297,16 @@ return component {
 			return state, { tell { hush = true } }
 		elseif type(msg) ~= "table" then
 			return nil, nil
+		elseif msg.take then
+			-- What a panel's choice hears and reads with; its download goes on
+			-- with the panel open.
+			local sends = { tell { use = msg.take } }
+			if msg.start then
+				table.insert(sends, begin(state))
+			elseif not msg.stay then
+				table.insert(sends, closed(state))
+			end
+			return state, sends
 		elseif msg.say then
 			return state, { tell { say = msg.say, text = msg.text, done = msg.done } }
 		elseif msg.reply ~= "voice" then

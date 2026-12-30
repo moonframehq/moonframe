@@ -88,6 +88,9 @@ pub(crate) fn row(
             div()
                 .flex_1()
                 .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
                 .text_sm()
                 .child(div().font_weight(FontWeight::MEDIUM).child(title.into()))
                 .child(div().text_color(theme.muted_foreground).child(what.into())),
