@@ -78,8 +78,11 @@ fn it_tells_followers_and_who_watches_and_shares_no_payload() {
     let event = rig.hear("dash");
     assert_eq!(event["event"]["data"], json!([1, 2]));
     // Other tests publish too.
-    let told = watched.iter().find(|event| event.stream == "weather/told");
-    assert_eq!(told.unwrap().by, "weather");
+    let told = watched.iter().find_map(|news| match news {
+        crate::News::Published(event) if event.stream == "weather/told" => Some(event.by),
+        _ => None,
+    });
+    assert_eq!(told.unwrap(), "weather");
 }
 
 /// Two copies of the app may run on one profile.

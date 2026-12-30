@@ -1,8 +1,8 @@
 //! Hands streams to the service: as the app starts or something changes there,
-//! and as an event is published. All on the scheduler's own threads.
+//! and as an event is published or a plugin is turned on or off. All on the scheduler's own threads.
 use {
     super::*,
-    moonframe_events::Event as Published,
+    moonframe_events::{Event as Published, News},
     std::{
         collections::{BTreeMap, BTreeSet},
         sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
@@ -64,11 +64,7 @@ impl Streams {
     }
 
     /// Listens from here on. What was published before comes with `sync`.
-    pub(super) fn with(
-        source: Box<dyn Source>,
-        tell: Tell,
-        published: mpsc::Receiver<Published>,
-    ) -> Self {
+    pub(super) fn with(source: Box<dyn Source>, tell: Tell, news: mpsc::Receiver<News>) -> Self {
         let shared = Arc::new(Shared {
             source,
             tell,
@@ -77,7 +73,7 @@ impl Streams {
         let weak = Arc::downgrade(&shared);
         if let Err(e) = thread::Builder::new()
             .name("schedule-streams".into())
-            .spawn(move || listen(&weak, &published))
+            .spawn(move || listen(&weak, &news))
         {
             tracing::warn!("scheduler: cannot listen to events: {e}")
         }
@@ -95,26 +91,34 @@ pub(super) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn listen(shared: &Weak<Shared>, published: &mpsc::Receiver<Published>) {
-    while let Ok(event) = published.recv() {
-        let mut streams = BTreeSet::from([event.stream]);
-        streams.extend(published.try_iter().map(|event| event.stream));
+fn listen(shared: &Weak<Shared>, news: &mpsc::Receiver<News>) {
+    while let Ok(first) = news.recv() {
+        let (mut streams, mut packages) = (BTreeSet::new(), false);
+        for one in std::iter::once(first).chain(news.try_iter()) {
+            match one {
+                News::Published(event) => _ = streams.insert(event.stream),
+                News::Packages => packages = true,
+            }
+        }
         let Some(shared) = shared.upgrade() else {
             return;
         };
-        if let Err(e) = shared.hear(&streams) {
+        if let Err(e) = shared.hear(&streams, packages) {
             tracing::warn!("scheduler: events not handed over: {e}")
         }
     }
 }
 
 impl Shared {
-    fn hear(&self, streams: &BTreeSet<String>) -> Result<()> {
+    /// What was published, and whether the plugins changed: the events of one
+    /// turned off are withdrawn before a check may read them.
+    fn hear(&self, streams: &BTreeSet<String>, packages: bool) -> Result<()> {
         let mut known = held(&self.known);
         let Some(now) = known.as_ref() else {
             return Ok(());
         };
-        if !streams.iter().all(|stream| now.all.contains_key(stream))
+        if packages
+            || !streams.iter().all(|stream| now.all.contains_key(stream))
             || !self.publish(now, streams.intersection(&now.watched))?
         {
             return self.sync(&mut known);
@@ -137,9 +141,10 @@ impl Shared {
     }
 
     /// Hands over the newest event of each. One that fails leaves the others.
-    /// `false`, with nothing handed over, when the streams or the packages they
-    /// come from are no longer those the service knows: what was read may be
-    /// another plugin's.
+    /// `false` when the streams or the packages they come from are no longer
+    /// those the service was told: what was read may be another plugin's. The
+    /// service refuses such an event too, as another copy of the app may have
+    /// told it of other packages meanwhile.
     fn publish<'a>(
         &self,
         known: &Known,
@@ -163,12 +168,15 @@ impl Shared {
             return Ok(false);
         }
         for (stream, event) in newest {
-            let told = match event {
+            let mut told = match event {
                 Some(event) => snapshot(&event),
                 None => json!({"stream":stream,"seq":0,"at":0,"result":{}}),
             };
-            if let Err(e) = (self.tell)("stream", told) {
-                outcome = Err(e.context(format!("Events {stream}")));
+            told["package"] = json!(known.all.get(stream));
+            match (self.tell)("stream", told) {
+                Ok(reply) if reply["refused"] == true => outcome = outcome.map(|_| false),
+                Ok(_) => {},
+                Err(e) => outcome = Err(e.context(format!("Events {stream}"))),
             }
         }
         outcome

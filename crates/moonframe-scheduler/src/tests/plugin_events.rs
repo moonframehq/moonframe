@@ -4,10 +4,13 @@ fn list(s: &Store<'_>, streams: &[&str]) -> Result<V> {
     s.admin("streams", &json!({"streams":streams}))
 }
 
+/// As the host tells of one, of the package it listed.
 fn event(s: &Store<'_>, seq: i64, at: i64) -> Result<V> {
+    let package = s.package("event:weather/reading")?;
     s.admin(
         "stream",
-        &json!({"stream":"weather/reading","seq":seq,"at":at,"result":{"event":{"seq":seq}}}),
+        &json!({"stream":"weather/reading","package":package,"seq":seq,"at":at,
+            "result":{"event":{"seq":seq}}}),
     )
 }
 
@@ -233,5 +236,36 @@ fn one_plugin_s_streams_do_not_push_out_the_others() -> Result<()> {
     }
     assert_eq!(tell(&packages)?["watched"], json!(["weather/reading"]));
     assert!(s.has_stream("weather/reading")?);
+    Ok(())
+}
+
+/// Two copies of the app share the service, and each may have another package
+/// of one name: what one read is not to pass for what the other listed.
+#[test]
+fn an_event_of_another_package_than_the_listed_one_is_refused() -> Result<()> {
+    let db = store::open(Path::new(":memory:"))?;
+    let s = at(&db, NOW);
+    let lists = |package: &str| {
+        let streams = json!({"streams":["weather/reading"],"packages":{"weather/reading":package}});
+        s.admin("streams", &streams)
+    };
+    let tells = |package: V, seq: i64| {
+        let told = json!({"stream":"weather/reading","package":package,"seq":seq,"at":NOW,
+            "result":{"event":{"seq":seq}}});
+        s.admin("stream", &told)
+    };
+    lists("a")?;
+    assert_eq!(tells(json!("a"), 1)?["version"], 2);
+    // The other copy says its own, as this one is about to tell of an event.
+    lists("b")?;
+    for package in [json!("a"), json!(""), V::Null] {
+        assert_eq!(tells(package, 2)?, json!({"refused":true}));
+    }
+    assert!(s.find("source", "event:weather/reading")?.is_none());
+    assert!(tells(json!("b"), 3)?["refused"].is_null());
+    // Nor does one of a package pass for the app's own.
+    list(&s, &["weather/reading"])?;
+    assert_eq!(tells(json!("b"), 4)?, json!({"refused":true}));
+    assert!(tells(json!(""), 4)?["refused"].is_null());
     Ok(())
 }

@@ -950,6 +950,8 @@ impl MoonframeApp {
         cx: &mut Context<Self>,
     ) {
         tracing::info!("packages changed: {roots}");
+        #[cfg(feature = "events")]
+        moonframe_events::packages_changed();
         crate::render::images::forget();
         self.cancel_source_files();
         load(&mut self.workspace, roots.clone());

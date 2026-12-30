@@ -59,11 +59,21 @@ pub struct Event {
     pub data: serde_json::Value,
 }
 
-static WATCHERS: Mutex<Vec<mpsc::Sender<Event>>> = Mutex::new(Vec::new());
+/// What [`watch`] tells of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum News {
+    /// This run of the app published it, and it is on disk.
+    Published(Event),
+    /// Plugins came, went, or were turned on or off: [`streams`] may give
+    /// others.
+    Packages,
+}
 
-/// Tells of every event this run of the app publishes once it is on disk, from
-/// now on. Never blocks a publisher; drop the receiver to stop.
-pub fn watch() -> mpsc::Receiver<Event> {
+static WATCHERS: Mutex<Vec<mpsc::Sender<News>>> = Mutex::new(Vec::new());
+
+/// Tells of what happens from now on. Never blocks a publisher; drop the
+/// receiver to stop.
+pub fn watch() -> mpsc::Receiver<News> {
     let (sender, receiver) = mpsc::channel();
     WATCHERS
         .lock()
@@ -72,11 +82,20 @@ pub fn watch() -> mpsc::Receiver<Event> {
     receiver
 }
 
+/// The app is laid over other packages now. It only says so, and reads nothing.
+pub fn packages_changed() {
+    tell(&News::Packages);
+}
+
 fn announce(event: &Event) {
+    tell(&News::Published(event.clone()));
+}
+
+fn tell(news: &News) {
     WATCHERS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .retain(|watcher| watcher.send(event.clone()).is_ok());
+        .retain(|watcher| watcher.send(news.clone()).is_ok());
 }
 
 /// The newest event of a stream, with the package that published it, as

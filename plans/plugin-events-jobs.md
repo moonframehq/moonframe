@@ -58,8 +58,9 @@ Rust side, for part 3, in the crate root:
 
 ```rust
 pub struct Event { pub stream: String, pub seq: i64, pub by: String, pub at: i64, pub data: serde_json::Value }
-/// Tells of every event once it is on disk, from now on. Never blocks a publisher.
-pub fn watch() -> std::sync::mpsc::Receiver<Event>;
+pub enum News { Published(Event), Packages }
+/// Tells of every event once it is on disk, and as plugins change. Never blocks a publisher.
+pub fn watch() -> std::sync::mpsc::Receiver<News>;
 /// The newest event of a stream, with its package; opens the store read-only.
 pub fn latest(stream: &str) -> Result<Option<(Event, String)>, String>;
 /// The streams there are, each with the package its newest event came from.

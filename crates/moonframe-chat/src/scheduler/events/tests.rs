@@ -4,7 +4,7 @@ use {
         streams::{Source, Streams, held},
         *,
     },
-    moonframe_events::Event as Published,
+    moonframe_events::{Event as Published, News},
     std::{
         collections::BTreeMap,
         sync::{Arc, Mutex},
@@ -42,17 +42,33 @@ impl Source for Store {
 struct Rig {
     store: Store,
     told: mpsc::Receiver<(String, V)>,
-    publish: Sender<Published>,
+    publish: Sender<News>,
     streams: Streams,
+    /// The packages another copy of the app tells the service of next.
+    elsewhere: Arc<Mutex<Option<V>>>,
 }
 
 fn rig(watched: &'static [&'static str]) -> Rig {
     let store = Store::default();
+    let elsewhere: Arc<Mutex<Option<V>>> = Arc::default();
+    let says = Arc::clone(&elsewhere);
     let (tell, told) = mpsc::channel();
     let (publish, published) = mpsc::channel();
+    let listed = Mutex::new(V::Null);
     let service = move |op: &str, args: V| {
+        // As the service: only an event of the package listed last.
+        let mut listed = held(&listed);
+        if op == "streams" {
+            *listed = args["packages"].clone();
+        }
+        let stream = args["stream"].as_str().unwrap_or_default();
+        let refused = op == "stream" && args["package"] != listed[stream];
         tell.send((op.to_owned(), args))?;
-        Ok(json!({"watched":watched}))
+        // Another copy of the app says whose it is by then.
+        if let Some(other) = held(&says).take() {
+            *listed = other;
+        }
+        Ok(json!({"watched":watched,"refused":refused}))
     };
     let streams = Streams::with(Box::new(store.clone()), Box::new(service), published);
     Rig {
@@ -60,6 +76,7 @@ fn rig(watched: &'static [&'static str]) -> Rig {
         told,
         publish,
         streams,
+        elsewhere,
     }
 }
 
@@ -77,7 +94,7 @@ impl Rig {
     fn event(&self, stream: &str, seq: i64) {
         let event = event(stream, seq);
         held(&self.store.0).push(event.clone());
-        self.publish.send(event).unwrap();
+        self.publish.send(News::Published(event)).unwrap();
     }
 
     fn next(&self) -> (String, V) {
@@ -187,4 +204,29 @@ fn an_event_goes_only_with_the_package_it_was_read_with() {
         ("streams", &json!("a"))
     );
     assert_eq!(rig.next().1["seq"], 2);
+}
+
+#[test]
+fn what_the_service_refuses_is_told_again_once_the_packages_are() {
+    let rig = rig(&["weather/reading"]);
+    *held(&rig.store.1) = "a".into();
+    rig.event("weather/reading", 1);
+    *held(&rig.elsewhere) = Some(json!({"weather/reading":"b"}));
+    rig.streams.sync().unwrap();
+    let told: Vec<_> = (0..4).map(|_| rig.next().0).collect();
+    assert_eq!(told, ["streams", "stream", "streams", "stream"]);
+}
+
+/// Turned off, a plugin's last event must not wake a chat at the next check.
+#[test]
+fn a_plugin_turned_off_is_said_at_once() {
+    let rig = rig(&["weather/reading"]);
+    rig.event("weather/reading", 1);
+    rig.streams.sync().unwrap();
+    rig.next();
+    rig.next();
+    held(&rig.store.0).clear();
+    rig.publish.send(News::Packages).unwrap();
+    let (op, said) = rig.next();
+    assert_eq!((op.as_str(), &said["streams"]), ("streams", &json!([])));
 }

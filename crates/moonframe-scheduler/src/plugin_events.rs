@@ -178,7 +178,9 @@ impl Store<'_> {
 
     /// Takes the newest event of a stream: its `seq`, when it was published
     /// (`at`) and the `result` a check reads. A `seq` of 0 is a stream with
-    /// none. One already here, or older, changes nothing.
+    /// none. One already here, or older, changes nothing. One of another
+    /// `package` than the stream's is `refused`: two copies of the app may each
+    /// have one of that name, and a schedule is approved for the listed one.
     pub fn publish_event(&self, a: &V) -> Result<V> {
         let name = text(a, "stream");
         ensure!(self.has_stream(name)?, "not_found");
@@ -189,6 +191,9 @@ impl Store<'_> {
         let (seq, at) = (number(a, "seq"), number(a, "at"));
         ensure!(seq >= 0, "invalid");
         let key = format!("{PREFIX}{name}");
+        if self.package(&key)?.as_str().unwrap_or_default() != text(a, "package") {
+            return Ok(json!({"refused":true}));
+        }
         let current = self.find("source", &key)?;
         let kept = current.is_some();
         let old = current.or(self.find("withdrawn", &key)?);
