@@ -409,11 +409,23 @@ fn a_schedule_every_few_hours_or_just_once() {
         sent
     };
     tell(&mut ws, "{ draft_runs = 'every' }");
+    // Typing updates the interval live (without Enter) and validates bad text.
+    tell(&mut ws, "{ set = 'every', value = '' }");
+    says(&ws, &["Choose from every minute to every 30 days."]);
+    tell(&mut ws, "{ set = 'every', value = 'abc' }");
+    says(&ws, &["Enter a whole number."]);
     tell(&mut ws, "{ set = 'every', value = '3' }");
     says(&ws, &["Every 3 hours, reminds you."]);
     assert_eq!(
         trigger(&mut ws),
         data("{ kind = 'every', seconds = 10800 }")
+    );
+    // The + / - buttons nudge with numeric values and keep the input in sync.
+    tell(&mut ws, "{ set = 'every', value = 4 }");
+    says(&ws, &["Every 4 hours, reminds you."]);
+    assert_eq!(
+        state(&ws).get("draft").unwrap().get("every_text"),
+        Some(&data("'4'"))
     );
 
     // It offers tomorrow. The month turns with the year.

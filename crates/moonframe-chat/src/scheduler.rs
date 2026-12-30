@@ -186,19 +186,7 @@ impl Worker {
                 },
                 Event::Ui(m) => m,
             };
-            let data = self.update(&message).unwrap_or_else(|error| {
-                let mut data = previous.clone();
-                let op = message["scheduler"].as_str().unwrap_or_default();
-                data["error"] = json!(clicks::plainly(op, &error));
-                data["refused"] = json!(false);
-                data["saved"] = if op == "save" {
-                    json!({"token":message["token"],"ok":false})
-                } else {
-                    V::Null
-                };
-                data["connected"] = json!(self.listener.is_some());
-                data
-            });
+            let data = self.run_message(&message, &previous);
             retry = if self.listener.is_none() && self.home.dir.join("enabled").is_file() {
                 Some(retry.map_or(Duration::from_secs(1), |delay| {
                     (delay * 2).min(Duration::from_secs(30))
@@ -298,17 +286,64 @@ impl Worker {
         Ok(())
     }
 
+    /// Runs one UI or refresh message, falling back to `previous` on error.
+    /// Keeps the outcome of `"save"` even if reading the updated page fails
+    /// afterwards, so a completed save closes the form instead of inviting a
+    /// duplicate.
+    fn run_message(&mut self, m: &V, previous: &V) -> V {
+        let op = m["scheduler"].as_str().unwrap_or("refresh");
+        let mut saved = if op == "save" {
+            json!({"token":m["token"],"ok":false})
+        } else {
+            V::Null
+        };
+        let done = self.perform(m, op, &mut saved).and_then(|rpc| match rpc {
+            Some(mut rpc) => self.snapshot(&mut rpc, op, saved.clone()),
+            None => Ok(json!({"enabled":false})),
+        });
+        done.unwrap_or_else(|error| self.fallback(previous, op, saved, &error))
+    }
+
+    fn fallback(&self, previous: &V, op: &str, saved: V, error: &anyhow::Error) -> V {
+        let mut data = previous.clone();
+        let fresh_refused = self
+            .refused
+            .as_deref()
+            .filter(|_| !matches!(op, "refresh" | "feeds"));
+        let phase = if saved["ok"] == true {
+            "refresh"
+        } else {
+            op
+        };
+        data["error"] = json!(
+            fresh_refused
+                .map(str::to_owned)
+                .unwrap_or_else(|| clicks::plainly(phase, error))
+        );
+        data["refused"] = json!(fresh_refused.is_some());
+        data["saved"] = saved;
+        data["connected"] = json!(self.listener.is_some());
+        data
+    }
+
+    #[cfg(test)]
     fn update(&mut self, m: &V) -> Result<V> {
         let op = m["scheduler"].as_str().unwrap_or("refresh");
-        if !self.connect(op == "enable")? {
-            return Ok(json!({"enabled":false}));
+        let mut saved = V::Null;
+        match self.perform(m, op, &mut saved)? {
+            Some(mut rpc) => self.snapshot(&mut rpc, op, saved),
+            None => Ok(json!({"enabled":false})),
         }
-        let mut rpc = self.home.rpc(McpRole::Agent)?;
+    }
+
+    fn perform(&mut self, m: &V, op: &str, saved: &mut V) -> Result<Option<Rpc>> {
         if !matches!(op, "refresh" | "feeds") {
             self.refused = None;
         }
-        // Which form was saved, so that no earlier answer closes it.
-        let mut saved = V::Null;
+        if !self.connect(op == "enable")? {
+            return Ok(None);
+        }
+        let mut rpc = self.home.rpc(McpRole::Agent)?;
         match op {
             // `dismiss` is a refresh that also forgets why a click was refused.
             "refresh" | "enable" | "read" | "dismiss" => {},
@@ -342,7 +377,7 @@ impl Worker {
             "approve" | "decline" => self.decide(m, op)?,
             "save" => {
                 let done = self.save_form(&mut rpc, m);
-                saved = json!({"token":m["token"],"ok":done.is_ok()});
+                *saved = json!({"token":m["token"],"ok":done.is_ok()});
                 self.refused = match done {
                     Ok(notice) => notice.map(str::to_owned),
                     Err(e) => Some(clicks::plainly(op, &e)),
@@ -356,6 +391,10 @@ impl Worker {
             },
             _ => bail!("Unknown scheduler operation"),
         }
+        Ok(Some(rpc))
+    }
+
+    fn snapshot(&mut self, rpc: &mut Rpc, op: &str, saved: V) -> Result<V> {
         let problem = self.pump().err();
         // Replayed completion receipts can retire a recovered guard.
         if !lock(&self.shared).scheduler.recovered.is_empty() {
@@ -413,7 +452,7 @@ impl Worker {
             item["text"] = json!(message.chars().take(4096).collect::<String>());
         }
         data["inbox"] = inbox;
-        self.agenda(&mut rpc, &mut data)?;
+        self.agenda(rpc, &mut data)?;
         data["saved"] = saved;
         data["refused"] = json!(self.refused.is_some());
         if let Some(problem) = self.refused.clone().or(problem.map(|e| e.to_string())) {

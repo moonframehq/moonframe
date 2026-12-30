@@ -257,3 +257,31 @@ fn a_form_the_scheduler_refuses_leaves_nothing_behind() {
     assert_eq!(data["reviews"], json!([]));
     assert_eq!(data["jobs"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_refresh_error_after_saving_keeps_saved_ok_true() {
+    let mut page = Page::new();
+    let previous = page.ask(json!({"scheduler":"refresh"}));
+    let mut form = wake("Look again.");
+    form["token"] = json!(9);
+    let mut saved = json!({"token":9,"ok":false});
+    let mut rpc = page
+        .worker
+        .perform(&form, "save", &mut saved)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved, json!({"token":9,"ok":true}));
+
+    // The daemon dies before the follow-up refresh reads the updated page.
+    let _ = page.service.kill();
+    let _ = page.service.wait();
+    let err = page
+        .worker
+        .snapshot(&mut rpc, "save", saved.clone())
+        .unwrap_err();
+    let data = page.worker.fallback(&previous, "save", saved, &err);
+    assert_eq!(data["saved"], json!({"token":9,"ok":true}));
+    assert_eq!(data["refused"], false);
+    assert!(data["error"].is_string(), "{data}");
+    assert!(!data["error"].as_str().unwrap().contains("Check when"));
+}

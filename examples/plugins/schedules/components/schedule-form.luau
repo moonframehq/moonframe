@@ -4,7 +4,6 @@
 local chips = use "chips"
 local date_picker = use "date-picker"
 local dropdown = use "dropdown"
-local number_field = use "number-field"
 local schedule_draft = use "schedule-draft"
 local schedule_parts = use "schedule-parts"
 local segmented = use "segmented"
@@ -86,10 +85,30 @@ local function when(parts: any, drafts: any, props: Props): Element
 	elseif draft.runs == "every" then
 		local units = { { id = "minutes", label = "minutes" }, { id = "hours", label = "hours" }, { id = "days", label = "days" } }
 		if draft.unit == "seconds" then table.insert(units, { id = "seconds", label = "seconds" }) end
+		local current = drafts.every_number(draft) or draft.every
+		local function nudge(icon: string, next_value: number)
+			local live = not saving and next_value >= 1 and next_value ~= current
+			return ui.row {
+				class = "schedule-every-button", align = "center",
+				msg = if live then { set = "every", value = next_value } else nil,
+				ui.icon { name = icon :: any, size = "small" },
+			}
+		end
+		local classes = { "schedule-every" }
+		if saving then table.insert(classes, "schedule-every-disabled") end
 		body = {
 			ui.row {
 				shrink = false, align = "center", style = { gap = 8 },
-				number_field { id = "every", value = draft.every, min = 1, change = { set = "every" }, buttons = true, disabled = saving },
+				ui.row {
+					class = classes, align = "center", hug = true,
+					nudge("minus", current - 1),
+					ui.input {
+						class = "schedule-every-input", id = "every",
+						value = draft.every_text or tostring(draft.every),
+						change = { set = "every" }, disabled = saving, mono = true, width = 64,
+					},
+					nudge("plus", current + 1),
+				},
 				pick(draft, "unit", { options = units, selected = draft.unit, width = 140 }, saving),
 			},
 		}
@@ -151,6 +170,10 @@ local function preview(parts: any, drafts: any, props: Props): string
 		rule = `Once, on {drafts.label(draft.date)} at {parts.clock(draft.time)}`
 	elseif trigger.kind == "calendar" and #draft.days == 0 then
 		return "Choose at least one day."
+	elseif trigger.kind == "every" and (trigger.seconds < 60 or trigger.seconds > 2592000) then
+		return if draft.every_text and string.match(draft.every_text, "%S") and not drafts.every_number(draft)
+			then "Enter a whole number."
+			else "Choose from every minute to every 30 days."
 	else
 		rule = parts.rule({ trigger = trigger }, props.zone)
 	end
@@ -180,6 +203,11 @@ return component {
 	styles = {
 		[".schedule-form"] = { background = "card", border = "all", border_color = "border", radius = 14, padding = 20, gap = 18 },
 		[".schedule-preview"] = { background = "secondary/60", radius = 9, padding = { 9, 12 }, gap = 10 },
+		[".schedule-every"] = { gap = 0, radius = 6, border = "all", border_color = "border", background = "background" },
+		[".schedule-every-button"] = { padding = { 4, 6 }, color = "muted-foreground", radius = 5 },
+		[".schedule-every-button:hover"] = { background = "list-hover", color = "foreground" },
+		[".schedule-every-input"] = { background = "#00000000", border = "none", shadow = "none", padding = { 4, 6 } },
+		[".schedule-every-disabled"] = { opacity = 0.45 },
 	},
 	example = {
 		days = { { id = "2026-12-27" }, { id = "2026-12-28" } },

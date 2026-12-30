@@ -124,11 +124,19 @@ local function of(job: any, data: any, chat: string?): any
 	return out
 end
 
+local function every_number(draft: any): number?
+	local text = draft.every_text
+	if text == nil then return draft.every end
+	local digits = string.match(text, "^%s*(%d+)%s*$")
+	return if digits then tonumber(digits) else nil
+end
+
 local function seconds(draft: any): number
+	local n = every_number(draft) or 0
 	for _, unit in UNITS do
-		if unit.id == draft.unit then return draft.every * unit.seconds end
+		if unit.id == draft.unit then return n * unit.seconds end
 	end
-	return draft.every
+	return n
 end
 
 -- What a control sent, put in the draft. False for a message that is not one.
@@ -136,9 +144,16 @@ local function heard(draft: any, msg: any): boolean
 	if type(msg) ~= "table" then return false end
 	if msg.set then
 		if msg.set == "every" then
-			-- Words, or nothing at all, change nothing.
-			local n = tonumber(msg.value)
-			if n and n == n then draft.every = math.clamp(n, 1, LONGEST) // 1 end
+			if type(msg.value) == "number" then
+				if msg.value == msg.value then
+					local n = math.clamp(msg.value, 1, LONGEST) // 1
+					draft.every, draft.every_text = n, tostring(n)
+				end
+			else
+				draft.every_text = tostring(msg.value or "")
+				local n = every_number(draft)
+				if n and n >= 1 then draft.every = math.min(n, LONGEST) // 1 end
+			end
 		else
 			draft[msg.set] = msg.value or ""
 		end
@@ -192,6 +207,9 @@ local function missing(draft: any, titles: { [string]: string }, today: string?)
 	if draft.runs == "days" and #draft.days == 0 then return "Choose at least one day." end
 	if draft.runs == "once" and today and draft.date < today then return "That day is past. Choose a later one." end
 	if draft.runs == "every" then
+		local text = draft.every_text
+		if text ~= nil and blank(text) then return "" end
+		if not every_number(draft) then return "Enter a whole number." end
 		local every = seconds(draft)
 		if every < SHORTEST or every > LONGEST then return "Choose from every minute to every 30 days." end
 	end
@@ -223,8 +241,8 @@ local function message(draft: any, token: number): any
 end
 
 local all = {
-	days = DAYS, fresh = fresh, heard = heard, label = label, message = message, missing = missing,
-	month_title = month_title, of = of, short = SHORT, trigger = trigger, weeks = weeks,
+	days = DAYS, every_number = every_number, fresh = fresh, heard = heard, label = label, message = message,
+	missing = missing, month_title = month_title, of = of, short = SHORT, trigger = trigger, weeks = weeks,
 }
 
 return component {
