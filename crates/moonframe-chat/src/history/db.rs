@@ -119,6 +119,16 @@ CREATE TABLE IF NOT EXISTS pinned (
 );
 ";
 
+/// What the user calls a chat, over the title its agent gave it, which `was`
+/// keeps for when they no longer do. As the hosts, no part of [`VERSION`].
+const NAMES: &str = "
+CREATE TABLE IF NOT EXISTS names (
+    chat INTEGER PRIMARY KEY REFERENCES chats (n) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    was TEXT NOT NULL
+);
+";
+
 /// Which plugin sent a message (`app:poke-chat`). As the hosts, no part of
 /// [`VERSION`].
 const POKES: &str = "
@@ -205,6 +215,7 @@ impl Db {
         }
         sqlite.execute_batch(HOSTS)?;
         sqlite.execute_batch(PINNED)?;
+        sqlite.execute_batch(NAMES)?;
         sqlite.execute_batch(POKES)?;
         Ok(Self { sqlite })
     }

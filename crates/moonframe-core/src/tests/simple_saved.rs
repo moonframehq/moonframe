@@ -3,6 +3,7 @@
 //! earlier version returns, and starts new chats on a saved one.
 
 mod received;
+mod title;
 
 use {
     super::*,
@@ -691,6 +692,7 @@ fn pictures_cost() {
     let mut ws = launch(user.path(), &Memory::default());
     show(&mut ws);
     ws.send(BOOKMARK, BOOKMARK, "toggle".into());
+    ws.send(BOOKMARK, BOOKMARK, "all".into());
     settle(&mut ws);
     let time = |what: &str, done: &mut dyn FnMut()| {
         let mut runs: Vec<_> = (0..9)

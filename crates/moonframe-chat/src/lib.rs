@@ -76,7 +76,8 @@
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
-//! - `history`, `search`, `open_past`, `viewing`, `read`, `move`, the folders'
+//! - `history`, `search`, `open_past`, `viewing`, `read`, `move`,
+//!   `about_chat`, `rename_chat`, the folders'
 //!   and `keep_chats`: every chat there was, for an app that keeps them (see
 //!   `history`).
 //! - `{ focus = chat, wake?, beside? }`: a chat a view shows, `beside` the one

@@ -2,6 +2,7 @@
 
 // keep-sorted start
 mod kept;
+mod named;
 mod said;
 // keep-sorted end
 

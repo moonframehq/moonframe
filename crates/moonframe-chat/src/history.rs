@@ -14,6 +14,7 @@
 //!   `open` the chat, or list of chats, it has open, also behind another window
 //!   or a list, where they are not read, and `tabs` those it has open and does
 //!   not draw: none of them is deleted for being old;
+//! - `about_chat` and `rename_chat`, as `names` has them;
 //! - `read`, `move`, `new_folder`, `rename_folder`, `delete_folder` and
 //!   `keep_chats`, as `folders` and `retention` have them.
 //!
@@ -35,6 +36,7 @@ mod claude;
 mod day;
 mod db;
 mod folders;
+mod names;
 mod pages;
 mod past;
 mod retention;
@@ -58,7 +60,7 @@ use {
     save::{When, Words},
     serde_json::{Value, json},
     std::{
-        collections::HashSet,
+        collections::{HashMap, HashSet},
         path::{Path, PathBuf},
         sync::{
             Arc,
@@ -76,6 +78,7 @@ const LAST: Duration = Duration::from_millis(1500);
 /// The messages the database's thread answers.
 const ASKED: &[&str] = &[
     // keep-sorted start
+    "about_chat",
     "delete_folder",
     "history",
     "keep_chats",
@@ -84,6 +87,7 @@ const ASKED: &[&str] = &[
     "open_past",
     "read",
     "read_chat",
+    "rename_chat",
     "rename_folder",
     "search",
     // keep-sorted end
@@ -195,6 +199,8 @@ pub(crate) struct History {
     /// What was said in the chats shown at the last launch, until they are
     /// back.
     ahead: Vec<(String, Vec<Said>)>,
+    /// The names the user gave chats, until those of the last launch are back.
+    names: HashMap<String, String>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -468,6 +474,10 @@ impl Chats {
                 return None;
             },
         };
+        match db.names() {
+            Ok(names) => state.history.names = names,
+            Err(error) => tracing::warn!("chat: the names of chats are not read: {error}"),
+        }
         // The app opens on these: read before anything is shared, so that its
         // first frame has them, whatever their agents take to start.
         for id in state.shown.ids().to_vec() {
@@ -517,7 +527,8 @@ impl Chats {
 
     /// The chats of the last launch are back.
     pub(crate) fn launched(&self) {
-        let state = lock(&self.state);
+        let mut state = lock(&self.state);
+        state.history.names = HashMap::new();
         state.keep_records();
         for chat in &state.chats {
             if state.history.is_errand(&chat.cwd) {
@@ -627,6 +638,7 @@ impl State {
     /// Shows in `chat`, back from the last launch, what was read of it as the
     /// history opened.
     pub(crate) fn recall_ahead(&mut self, chat: &mut Chat) {
+        chat.past.name = self.history.names.remove(&chat.id);
         let ahead = &mut self.history.ahead;
         if let Some(at) = ahead.iter().position(|(id, _)| *id == chat.id) {
             chat.recall(ahead.swap_remove(at).1);

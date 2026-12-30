@@ -198,7 +198,7 @@ return component {
 			ui.column {
 				class = "home-build",
 				ui.row { align = "center", ui.icon { name = "sparkles", size = "small", tone = "accent" }, ui.text { "Build your home", weight = "semibold" } },
-				ui.text { "Describe what you want here. In the new chat, bookmark the result as your home.", size = "small", tone = "muted", wrap = true },
+				ui.text { "Describe what you want here. In the new chat, click its title to save the result as your home.", size = "small", tone = "muted", wrap = true },
 				example_field { id = "build", placeholder = "My tasks and calendar…" },
 			},
 			ui.column {

@@ -88,7 +88,7 @@ whose agent is signed out offers the same sign-in over its message box.
   (the gear in Earlier Chats leads there), which
   says how many that deletes before it does. Favorites and chats in folders
   stay either way, unless you turn that off there.
-- The star over a chat makes it a favorite: a click away over each new chat.
+- A favorite chat is a click away over each new chat.
 - The examples (`examples/`) show what a chat can build. Their windows work, and
   no agent runs until you start a chat of your own from one. Four are about
   agents: a factory to follow their work, a mission control, an office, and a
@@ -100,7 +100,11 @@ whose agent is signed out offers the same sign-in over its message box.
   shows (`~/.config/moonframe/profiles/simple/ideas`), using the date, your
   recent chats and what it already knows of you; it uses no tools, and the
   chat ends once it answered (`components/simple-ideas.luau`).
-- The bookmark over a chat's window saves that UI under a name, and goes back
+- Click a chat's title to name it, put it in a folder or make it a favorite.
+  A name you type stays, whatever its agent calls the chat later; empty it to
+  have the agent's title again. Enter or a click outside keeps the name, and
+  Escape doesn't (`components/ui-bookmark.luau`, `chat-form.luau`).
+- The same panel saves the chat's window as a UI, under a name, and goes back
   to how the window was: each turn that changed it is kept as a version, named
   by what you asked, with what was ticked in it then. Going back needs no
   confirmation, as the window it replaces is a version too, and **Undo** brings
@@ -117,7 +121,7 @@ whose agent is signed out offers the same sign-in over its message box.
   off (`components/window-mender.luau`). A new window's first turn is checked
   before that, by its own agent: see [Automatic window checks](#automatic-window-checks).
 - A saved UI stays as you saved it. When the window changes after that, the
-  bookmark has a dot: update the saved UI, save another, or go back to it.
+  title has a dot: update the saved UI, save another, or go back to it.
 - **Saved UIs**, under Favorites in Earlier Chats (Shift-Cmd-Y), shows them all.
   A click opens one beside a new chat, where changes can be saved back to it;
   **Use in a New Chat**, or its button over a new chat's box, starts from a copy.
@@ -130,7 +134,7 @@ whose agent is signed out offers the same sign-in over its message box.
   a new chat or show a saved UI across the whole window.
 - Under **Build your home**, describe what you want, such as “My weekly
   training plan with a checklist for race day.” Send it to start a chat.
-  When the window looks right, click the bookmark, name it and check
+  When the window looks right, click the chat's title, then **Save This UI…**, name it and check
   **Make this my home when Simple opens**. Use **Edit in chat** to change
   it later, then **Update Saved UI** to keep those changes. To switch homes,
   use **When Simple opens** in **Saved UIs**. If the saved UI is gone,
@@ -240,7 +244,7 @@ whose agent is signed out offers the same sign-in over its message box.
   out. This avoids sending later changes to that board. If an update was
   interrupted, update the saved UI again before sharing. A rename or update
   while the dialog is open requires reopening Saved UIs. **Copy Link** points
-  to your local bookmark. The recipient uses **File → Open a Copy…** and
+  to your saved UI. The recipient uses **File → Open a Copy…** and
   finds the independent, confined copy under **Earlier Chats → Received**.
 - The share button beside a chat's name makes a copy to send: a `.simple`
   file with the conversation, the window and what is ticked in it. File ▸ Open

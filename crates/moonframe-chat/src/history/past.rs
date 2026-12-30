@@ -13,6 +13,8 @@ pub(crate) struct Past {
     /// The chat is from before the app kept a history.
     pub(crate) old: bool,
     pub(super) stands: Stands,
+    /// What the user calls it, over whatever its agent does.
+    pub(crate) name: Option<String>,
     /// The title last kept.
     pub(super) title: Option<String>,
     /// What was said before what the agent tells, shown over it: all that is

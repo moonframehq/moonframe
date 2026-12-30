@@ -248,7 +248,7 @@ return component {
 					gap = "small",
 					style = { padding = { 60, 40 } },
 					ui.text { if query == "" then "No saved UIs yet" else "No saved UI matches", tone = "muted" },
-					query == "" and ui.text { "The bookmark over a chat's window saves it here.", size = "small", tone = "muted" },
+					query == "" and ui.text { "Click a chat's title, then Save This UI, to keep its window here.", size = "small", tone = "muted" },
 				}
 				else ui.list { id = "saved-uis", grow = true, count = math.ceil(#found / across), row_height = CARD.height + CARD.gap, row = row },
 			sharing and share_ui { id = sharing.id, saved = sharing.id, name = sharing.name, updated = sharing.updated, missing_board = sharing.missing_board, mac = props.mac },

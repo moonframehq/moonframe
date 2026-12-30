@@ -92,6 +92,9 @@ pub(crate) fn shown(
     if matches!(chat.phase, Phase::Ended(_) | Phase::Failed(_)) {
         stop_subagents(&mut view);
     }
+    if let Some(name) = &chat.past.name {
+        view.title = Some(name.clone());
+    }
     clock(&mut view, now_ms);
     if limits.subagents > 0 {
         view.opened = chat.opened.steps(whole);

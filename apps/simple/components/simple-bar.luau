@@ -5,7 +5,6 @@ local account_asks = use "account-asks"
 local app_pin = use "app-pin"
 local chat_export = use "chat-export"
 local chat_share = use "chat-share"
-local chat_star = use "chat-star"
 local favorite_pills = use "favorite-pills"
 local header_plugins = use "header-plugins"
 local history_button = use "history-button"
@@ -19,7 +18,7 @@ local window_places = use "window-places"
 
 -- The plugins that come with Simple and have an icon from the start.
 local PINNED = { memories = true }
--- What the buttons take of the bar beside the open chats.
+-- What the buttons take of the bar beside the open chats, or the title.
 local BUTTONS = 460
 
 type Props = {
@@ -125,7 +124,7 @@ return component {
 	title = "Simple Bar",
 	category = "Simple",
 	icon = "panel-top",
-	description = "The title of what shows, and the buttons for its window, its versions, sharing, tools, Earlier Chats, a new chat and the panel.",
+	description = "The title of what shows, and the buttons for its window, sharing, tools, Earlier Chats, a new chat and the panel.",
 	when = "Simple's shell only: it hears `alone`, `history`, `learn-myself`, `new`, `{ favorite = id, on }`, `{ panel = true, width }`, `{ panel = false }` and what the buttons' own panels send.",
 	props = {
 		["app"] = "the shell's `app`",
@@ -140,7 +139,7 @@ return component {
 		["places"] = "what `window-places` draws: where the chat's views show",
 		["star"] = "the chat to mark as a favorite, and whether it is one",
 		["chat"] = "the chat shown, to send a copy of or export, and whether its window is kept in the activity bar",
-		["versions"] = "the chat's window is kept in versions: what its bookmark shows",
+		["versions"] = "the chat's window is kept in versions: what its title offers to go back to",
 		["listed"] = "Earlier Chats shows, and names itself in place of the title",
 		["muted"] = "the window of the chat shown, once the user muted its popups",
 		["topics"] = "the user's chats, for new ideas, as who asks for an account",
@@ -193,17 +192,29 @@ return component {
 			open and open_chats(open, (app.window and app.window.width) or 0),
 			ui.spacer(),
 			props.listed and ui.text { "Earlier Chats", size = "small", tone = "muted" },
-			props.title and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
+			chat and not props.custom and ui_bookmark {
+				id = `versions-{chat.n}`,
+				hidden = props.listed,
+				compact = open ~= nil,
+				width = math.max(90, ((app.window and app.window.width) or 0) - BUTTONS),
+				chat = chat.id,
+				title = chat.title,
+				mod = chat.mod,
+				version = versions and versions.version,
+				busy = versions and versions.busy,
+				icon = versions and versions.icon,
+				favorite = if star and (star.on or kept) then star.on else nil,
+				folders = history and history.folders,
+			},
+			props.title and (not chat or props.custom) and not props.listed and not open and ui.text { props.title, size = "small", tone = "muted", truncate = true },
 			ui.spacer(),
 			popping("update", app.update ~= nil, update_button { id = "update", update = app.update }),
 			props.custom and ui.button { "Edit in chat", small = true, icon = "pencil", variant = "ghost", msg = { open_ui = props.custom } },
 			props.custom and icon_button { icon = "settings-2", size = "small", tooltip = "Change home", msg = "show-saved" },
 			props.hidden and icon_button { icon = "eye", size = "small", tooltip = "Show the window again (⌘\\)", msg = "alone" },
 			props.places and window_places(props.places),
-			chat and versions and ui_bookmark { id = `versions-{chat.n}`, hidden = props.listed, chat = chat.id, title = chat.title, mod = chat.mod, version = versions.version, busy = versions.busy, icon = versions.icon },
 			props.muted and icon_button { icon = "bell-off", size = "small", tooltip = "Let this chat show popups again", msg = { unmute = props.muted } },
 			chat and popping(`pin-{chat.n}`, pinnable, pinnable and app_pin { mod = chat.mod :: string, on = chat.kept }),
-			star and popping(`star-{if chat then chat.n else 0}`, star.on or kept, (star.on or kept) and chat_star { chat = star.id, on = star.on }),
 			simple_ideas { id = "ideas", found = "ideas", topics = props.topics or {} },
 			-- Drawn in Earlier Chats too, to hear an agent open them from there.
 			-- One place for both: the export's panel has no button of its own.
