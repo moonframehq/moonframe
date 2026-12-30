@@ -12,9 +12,13 @@ use {
         client::{self, Incoming, Listener},
         wire::Key,
     },
-    std::{collections::BTreeMap, time::Duration},
+    std::{
+        collections::BTreeMap,
+        sync::{Arc, Mutex, Weak},
+        time::Duration,
+    },
     tokio::{
-        sync::{mpsc, oneshot},
+        sync::{Mutex as AsyncMutex, mpsc, oneshot},
         task::JoinSet,
         time::timeout,
     },
@@ -28,12 +32,16 @@ struct Registration {
     ready: oneshot::Sender<()>,
 }
 
+type DocLock = Arc<AsyncMutex<()>>;
+type DocLocks = Mutex<BTreeMap<(String, String), Weak<AsyncMutex<()>>>>;
+
 /// An owner can invite multiple editors without consuming a relay listener
 /// for each one. Each [`Host`] keeps the listener alive until its session ends.
 pub struct Server {
     pub(super) endpoint: Endpoint,
     pub(super) route: RouteId,
     register: mpsc::Sender<Registration>,
+    locks: DocLocks,
 }
 
 impl Server {
@@ -67,6 +75,7 @@ impl Server {
             endpoint,
             route,
             register,
+            locks: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -79,7 +88,22 @@ impl Server {
         lifetime: Duration,
     ) -> Result<Host, Error> {
         let (grant, editor) = crate::editing::open(invitations, owner, doc, lifetime).await?;
-        Host::listen(grant, editor, doc, self, lifetime).await
+        Host::listen(grant, editor, owner, doc, self, lifetime).await
+    }
+
+    pub(super) fn doc_lock(&self, owner: &str, doc: &str) -> DocLock {
+        let mut locks = self
+            .locks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let key = (owner.to_owned(), doc.to_owned());
+        if let Some(lock) = locks.get(&key).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(AsyncMutex::new(()));
+        locks.insert(key, Arc::downgrade(&lock));
+        lock
     }
 
     pub(super) async fn register(&self, key: Key) -> Result<Mailbox, Error> {

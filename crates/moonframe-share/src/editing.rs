@@ -109,6 +109,7 @@ impl Host {
     async fn listen(
         grant: Grant,
         editor: Editor,
+        owner: &str,
         doc: &str,
         server: &Server,
         lifetime: Duration,
@@ -126,6 +127,7 @@ impl Host {
         let expected = offer.guest.identity().x25519();
         let mut mailbox = server.register(dial).await?;
         let name = doc.to_owned();
+        let doc_lock = server.doc_lock(owner, doc);
         let deadline = tokio::time::Instant::now() + lifetime;
         grant.expire_at(deadline.into_std());
         let task = tokio::spawn(async move {
@@ -133,7 +135,7 @@ impl Host {
                 let mut editor = editor;
                 let mut tunnel = admit(&mut mailbox, route, &keys, expected, &mut editor).await?;
                 // A second dial with this invitation cannot take over.
-                let serving = wire::serve(&mut tunnel.io, editor, name);
+                let serving = wire::serve(&mut tunnel.io, editor, name, doc_lock);
                 tokio::pin!(serving);
                 loop {
                     tokio::select! {

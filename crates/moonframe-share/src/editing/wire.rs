@@ -4,13 +4,14 @@
 use {
     crate::editing::Error,
     moonframe_providers::{from_json, to_json},
-    moonframe_sync::provider::editing::{Change, Editor},
+    moonframe_sync::provider::editing::{Change, Editor, MAX_VIEW_BYTES},
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
     sheprd_share::gateway::io,
-    std::time::Duration,
+    std::{sync::Arc, time::Duration},
     tokio::{
         io::{AsyncRead, AsyncWrite},
+        sync::Mutex,
         time::{Instant, timeout},
     },
 };
@@ -188,27 +189,15 @@ impl std::io::Write for Counter {
     }
 }
 
-#[derive(Serialize)]
-struct ViewRef<'a> {
-    revision: u64,
-    outcome: Outcome,
-    value: &'a Value,
-}
-
-fn view_len(value: &Value) -> Result<usize, Error> {
+fn value_len(value: &Value) -> Result<usize, Error> {
     let mut counter = Counter(0);
-    serde_json::to_writer(&mut counter, &ViewRef {
-        revision: u64::MAX,
-        outcome: Outcome::Updated,
-        value,
-    })
-    .map_err(|_| Error::Protocol)?;
+    serde_json::to_writer(&mut counter, value).map_err(|_| Error::Protocol)?;
     Ok(counter.0)
 }
 
 // Check the serialized JSON view before submitting to the owner so an edit
-// whose JSON escapes or `_id` fields exceed RESPONSE is refused as Invalid
-// instead of saving and disconnecting guests.
+// whose JSON escapes or `_id` fields exceed MAX_VIEW_BYTES is refused as
+// Invalid instead of saving and disconnecting guests.
 fn fits_response(
     current: &mut Value,
     edit: &Edit,
@@ -282,7 +271,7 @@ fn fits_response(
         },
         Edit::Move { .. } => {},
     }
-    Ok(view_len(current)? <= RESPONSE)
+    Ok(value_len(current)? <= MAX_VIEW_BYTES)
 }
 
 async fn send(
@@ -310,6 +299,7 @@ pub(super) async fn serve(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     mut editor: Editor,
     name: String,
+    doc_lock: Arc<Mutex<()>>,
 ) -> Result<(), Error> {
     let (mut reader, mut writer) = tokio::io::split(stream);
     let mut revision = 1;
@@ -345,35 +335,50 @@ pub(super) async fn serve(
             // In particular, never retarget a positional edit after a move.
             Outcome::Stale
         } else {
-            let mut current = to_json(&editor.value().map_err(|_| Error::Closed)?);
-            let message = request.edit.message(&name, &current)?;
-            let data = from_json(&message).map_err(|_| Error::Protocol)?;
-            let replacement = to_json(&data)
-                .as_object_mut()
-                .and_then(|fields| fields.remove("value"));
-            if !fits_response(&mut current, &request.edit, replacement)? {
-                Outcome::Invalid
+            // Serialize per-document guest submissions so two concurrent guests
+            // near MAX_VIEW_BYTES see each other's accepted changes rather than
+            // both passing fits_response against a stale view. Never hold this
+            // across network reads or writes.
+            let _guard = doc_lock.lock().await;
+            while let Some(change) = editor.receive(Duration::ZERO).map_err(|_| Error::Closed)? {
+                if change != Change::Updated {
+                    return Err(Error::Closed);
+                }
+                revision += 1;
+            }
+            if request.revision != revision {
+                Outcome::Stale
             } else {
-                match editor.edit(&data) {
-                    Err(_) => Outcome::Invalid,
-                    Ok(false) => Outcome::Applied,
-                    Ok(true) => {
-                        // Wait for the owner's merge before acknowledging. Other
-                        // participants' concurrent changes go into this same view.
-                        timeout(DEADLINE, async {
-                            loop {
-                                match editor.next_change().await {
-                                    Ok(Change::Accepted) => return Ok(()),
-                                    Ok(Change::Updated) => {},
-                                    _ => return Err(Error::Closed),
+                let mut current = to_json(&editor.value().map_err(|_| Error::Closed)?);
+                let message = request.edit.message(&name, &current)?;
+                let data = from_json(&message).map_err(|_| Error::Protocol)?;
+                let replacement = to_json(&data)
+                    .as_object_mut()
+                    .and_then(|fields| fields.remove("value"));
+                if !fits_response(&mut current, &request.edit, replacement)? {
+                    Outcome::Invalid
+                } else {
+                    match editor.edit(&data) {
+                        Err(_) => Outcome::Invalid,
+                        Ok(false) => Outcome::Applied,
+                        Ok(true) => {
+                            // Wait for the owner's merge before acknowledging. Other
+                            // participants' concurrent changes go into this same view.
+                            timeout(DEADLINE, async {
+                                loop {
+                                    match editor.next_change().await {
+                                        Ok(Change::Accepted) => return Ok(()),
+                                        Ok(Change::Updated) => {},
+                                        _ => return Err(Error::Closed),
+                                    }
                                 }
-                            }
-                        })
-                        .await
-                        .map_err(|_| Error::Timeout)??;
-                        revision += 1;
-                        Outcome::Applied
-                    },
+                            })
+                            .await
+                            .map_err(|_| Error::Timeout)??;
+                            revision += 1;
+                            Outcome::Applied
+                        },
+                    }
                 }
             }
         };

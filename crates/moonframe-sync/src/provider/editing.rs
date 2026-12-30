@@ -18,7 +18,7 @@ use {
     },
 };
 
-pub use crate::syncer::editing::{Grant, Invitations};
+pub use crate::syncer::editing::{Grant, Invitations, MAX_VIEW_BYTES};
 
 impl Invitations {
     /// Authorize one native editor. The caller chooses the exact owner and
@@ -153,7 +153,7 @@ impl Editor {
         let result = doc
             .updates_since(&before)
             .map_err(|e| e.to_string())
-            .and_then(|bytes| self.port.submit(bytes, edit.weight()));
+            .and_then(|bytes| self.port.submit(bytes, edit.weight(), edit.json_growth()));
         if let Err(error) = result {
             // A later edit may depend on this change. Never let it follow a
             // delta the owner missed.

@@ -277,6 +277,7 @@ async fn cancelled_waits_do_not_break_the_next_edit_and_expiry_closes_idle_peers
     let host = Host::listen(
         grant,
         editor,
+        "window-7",
         "plan",
         &Server::start(room.relay.endpoint.clone(), conn)
             .await
@@ -521,4 +522,46 @@ async fn an_edit_whose_json_view_exceeds_the_reply_limit_is_refused_without_disc
     assert_eq!(plan["small"], "ok");
     assert!(plan.get("overflow").is_none());
     assert!(plan.get("rows").is_none());
+}
+
+#[tokio::test]
+async fn concurrent_guests_near_the_reply_limit_stay_connected_and_keep_the_view_sendable() {
+    let mut room = Room::new();
+    // 2,070,000 bytes in JSON (~27 KiB headroom below MAX_VIEW_BYTES).
+    room.tell(json!({"doc":"plan","set":["pad"],"value":"\u{0001}".repeat(345_000)}));
+    let first = room.invite().await;
+    let second = room.invite().await;
+    let mut a = room.dial(room.offer(&first)).await.unwrap();
+    let mut b = room.dial(room.offer(&second)).await.unwrap();
+    // Each edit adds ~18 KiB in JSON: either fits alone, both together exceed RESPONSE.
+    let (rev_a, rev_b) = (a.revision(), b.revision());
+    let (res_a, res_b) = tokio::join!(
+        a.edit(rev_a, set("a", json!("\u{0001}".repeat(3_000)))),
+        b.edit(rev_b, set("b", json!("\u{0001}".repeat(3_000)))),
+    );
+    let (out_a, out_b) = (res_a.unwrap(), res_b.unwrap());
+    assert!(
+        matches!(
+            (out_a, out_b),
+            (Outcome::Applied, Outcome::Stale) | (Outcome::Stale, Outcome::Applied)
+        ),
+        "unexpected concurrent outcomes: {out_a:?}, {out_b:?}"
+    );
+    // Retrying the stale edit against the fresh view is refused as Invalid without disconnecting.
+    let (loser, key) = if out_a == Outcome::Stale {
+        (&mut a, "a")
+    } else {
+        (&mut b, "b")
+    };
+    assert_eq!(
+        loser
+            .edit(loser.revision(), set(key, json!("\u{0001}".repeat(3_000))))
+            .await
+            .unwrap(),
+        Outcome::Invalid
+    );
+    // A brand-new guest can still join and receive the full view.
+    let third = room.invite().await;
+    let c = room.dial(room.offer(&third)).await.unwrap();
+    assert!(c.value().get("a").is_some() ^ c.value().get("b").is_some());
 }

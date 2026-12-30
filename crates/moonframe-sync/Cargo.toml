@@ -18,6 +18,7 @@ provider = [
   "dep:moonframe-core",
   "dep:moonframe-packages",
   "dep:moonframe-providers",
+  "dep:serde_json",
 ]
 
 [dependencies]
@@ -26,6 +27,7 @@ loro.workspace      = true
 moonframe-core      = { optional = true, workspace = true }
 moonframe-packages  = { optional = true, workspace = true }
 moonframe-providers = { optional = true, workspace = true }
+serde_json          = { optional = true, workspace = true }
 thiserror.workspace = true
 tracing.workspace   = true
 

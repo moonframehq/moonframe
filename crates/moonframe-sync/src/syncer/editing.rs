@@ -4,7 +4,8 @@
 use {
     crate::{
         DocId, Document, Error, Limits,
-        syncer::{Command, Syncer},
+        provider::json_size,
+        syncer::{Command, Syncer, fresh_peer},
     },
     futures::task::AtomicWaker,
     std::{
@@ -26,6 +27,9 @@ const DELTA_BYTES: usize = 2 * EDIT_BYTES;
 /// Past this size a document takes no more guest edits. Below what
 /// [`Editors::join`] sends, so guests can't leave it too large to share.
 const DOC_BYTES: usize = 2 << 20;
+/// Past this projected JSON size a document takes no more guest edits, leaving
+/// room for the relay `View` envelope inside a 2 MiB frame.
+pub const MAX_VIEW_BYTES: usize = DOC_BYTES - 128;
 const CLOSED: &str = "this editing session has ended";
 const FULL: &str = "the document is full: it takes no more guest edits";
 
@@ -213,7 +217,12 @@ impl Port {
         Ok(())
     }
 
-    pub(crate) fn submit(&mut self, bytes: Vec<u8>, weight: usize) -> Result<(), String> {
+    pub(crate) fn submit(
+        &mut self,
+        bytes: Vec<u8>,
+        weight: usize,
+        json_growth: usize,
+    ) -> Result<(), String> {
         self.check()?;
         if bytes.len() > DELTA_BYTES || weight > EDIT_BYTES {
             return Err("edit too large".to_owned());
@@ -224,6 +233,7 @@ impl Port {
                 lease: self.lease.clone(),
                 bytes,
                 weight,
+                json_growth,
             }))
             .map_err(|_| CLOSED.to_owned())?;
         self.pending += 1;
@@ -241,15 +251,23 @@ pub(super) struct Submission {
     bytes: Vec<u8>,
     /// What the edit may add once saved, beyond its bytes.
     weight: usize,
+    /// Upper bound on JSON bytes this edit may add to the projected view.
+    json_growth: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Size {
+    snapshot: usize,
+    json: usize,
 }
 
 #[derive(Default)]
 pub(super) struct Editors {
     subscribers: Vec<Subscriber>,
-    /// The most each joined document may be: its last snapshot plus what each
-    /// guest edit since may have added, so one doesn't export it to find out.
+    /// Upper bounds on each joined document's saved snapshot and projected JSON
+    /// view, so normal guest edits don't export or walk the document.
     /// Missing after an owner's edit.
-    sizes: BTreeMap<DocId, usize>,
+    sizes: BTreeMap<DocId, Size>,
 }
 
 impl Editors {
@@ -270,7 +288,10 @@ impl Editors {
         };
         let size = snapshot.len();
         if size <= Limits::default().update_bytes && lease.send(Frame::Snapshot(snapshot)) {
-            self.sizes.insert(sub.doc.clone(), size);
+            self.sizes.insert(sub.doc.clone(), Size {
+                snapshot: size,
+                json: json_size(document.loro()),
+            });
             self.subscribers.push(sub);
         }
     }
@@ -312,29 +333,62 @@ impl Editors {
         changed
     }
 
-    /// Whether the document has room for a guest's change.
+    /// Whether the document has room for a guest's change in both its saved
+    /// snapshot and its projected JSON view.
     fn fits(&mut self, submission: &Submission, doc: &Document) -> bool {
-        let more = submission.bytes.len().saturating_add(submission.weight);
-        let fits = |size: usize| size.saturating_add(more) <= DOC_BYTES;
+        let more_snapshot = submission.bytes.len().saturating_add(submission.weight);
+        let more_json = submission.json_growth;
+        let fits = |size: Size| {
+            size.snapshot.saturating_add(more_snapshot) <= DOC_BYTES
+                && size.json.saturating_add(more_json) <= MAX_VIEW_BYTES
+        };
         if let Some(size) = self.sizes.get_mut(&submission.doc)
             && fits(*size)
         {
-            *size += more;
+            size.snapshot += more_snapshot;
+            size.json += more_json;
             return true;
         }
         // The estimate only grows, so measure again before refusing.
         let Ok(snapshot) = doc.snapshot() else {
             return false;
         };
-        let fits = fits(snapshot.len());
-        let size = snapshot.len()
-            + if fits {
-                more
-            } else {
-                0
-            };
-        self.sizes.insert(submission.doc.clone(), size);
-        fits
+        let current = Size {
+            snapshot: snapshot.len(),
+            json: json_size(doc.loro()),
+        };
+        if current.snapshot.saturating_add(more_snapshot) > DOC_BYTES {
+            self.sizes.insert(submission.doc.clone(), current);
+            return false;
+        }
+        if current.json.saturating_add(more_json) <= MAX_VIEW_BYTES {
+            self.sizes.insert(submission.doc.clone(), Size {
+                snapshot: current.snapshot + more_snapshot,
+                json: current.json + more_json,
+            });
+            return true;
+        }
+        // Near the JSON ceiling (for example, replacing a large field with a
+        // smaller one, or merging alongside a concurrent edit), measure the
+        // exact merged view on a temporary copy before touching the owner's doc.
+        let Ok(copy) = Document::new(fresh_peer(), Limits::default()) else {
+            return false;
+        };
+        if copy.apply(&snapshot).is_err() || copy.apply(&submission.bytes).is_err() {
+            return false;
+        }
+        let after_json = json_size(copy.loro());
+        let ok = after_json <= MAX_VIEW_BYTES;
+        let next = if ok {
+            Size {
+                snapshot: current.snapshot + more_snapshot,
+                json: after_json,
+            }
+        } else {
+            current
+        };
+        self.sizes.insert(submission.doc.clone(), next);
+        ok
     }
 
     pub(super) fn broadcast(&mut self, id: &DocId, bytes: &[u8], source: Option<&Submission>) {
