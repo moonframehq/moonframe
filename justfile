@@ -212,6 +212,16 @@ bundle out="target/bundle":
 bundle-app profile out="target/bundle":
     scripts/bundle-app.sh {{out}} {{profile}}
 
+# Run as `eval "$(just signing-env)"`, once before `just signed-app`.
+# Put the signing certificate from `pass` in your shell.
+signing-env:
+    @scripts/signing-env.sh
+
+# In target/signed, its certificate from `pass` (scripts/signed-app.sh).
+# A profile's app signed with your Developer ID, so it can use the Keychain.
+signed-app profile="simple":
+    scripts/signed-app.sh {{quote(profile)}}
+
 # App-specific native features and only the Luau/provider dependency closure.
 bundle-app-sealed profile out="target/bundle":
     scripts/bundle-app.sh "{{out}}" "{{profile}}" --sealed

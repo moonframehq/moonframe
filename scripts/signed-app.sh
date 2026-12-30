@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Builds a profile's app (default: simple) that can use the macOS Keychain,
+# and signs it with your Developer ID:
+#
+#   scripts/signed-app.sh [PROFILE]
+#
+# The Keychain needs both halves. The build has to be told it is a signed one
+# (HERDR_RELEASE_VERSION, read at compile time), or it keeps secrets in files;
+# and macOS needs a signature that stays the same across rebuilds, or it asks
+# again about each item.
+#
+# The certificate comes from `pass` and lives in a throwaway keychain, so
+# nothing is added to yours and codesign never prompts. With
+# MACOS_CERTIFICATE_P12_BASE64 and MACOS_CERTIFICATE_PASSWORD set, as after
+# `eval "$(just signing-env)"`, `pass` is not asked. It is not notarized: for
+# this Mac only.
+set +x
+set -euo pipefail
+
+[[ $(uname -s) == Darwin ]] || { echo "macOS required" >&2; exit 1; }
+profile=${1:-simple}
+
+# Out of the environment before the build: it runs other people's code.
+certificate=${MACOS_CERTIFICATE_P12_BASE64:-}
+passphrase=${MACOS_CERTIFICATE_PASSWORD:-}
+unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
+
+# Build first: the keychain should not sit unlocked through a compile.
+HERDR_RELEASE_VERSION=$(scripts/release/version.sh)
+export HERDR_RELEASE_VERSION
+cargo build --release --locked -p moonframe-app
+
+umask 077
+tmp=$(mktemp -d)
+keychain=$tmp/signing.keychain-db
+original_keychains=()
+while IFS= read -r line; do
+    [[ $line =~ \"(.*)\" ]] && original_keychains+=("${BASH_REMATCH[1]}")
+done < <(security list-keychains -d user)
+listed=false
+cleanup() {
+    local status=$?
+    trap - EXIT
+    [[ $listed == false ]] || security list-keychains -d user -s "${original_keychains[@]}" || status=1
+    [[ ! -e $keychain ]] || security delete-keychain "$keychain" || status=1
+    rm -rf -- "$tmp"
+    exit "$status"
+}
+trap cleanup EXIT
+
+# As the release does, the app is found through a user folder of its own.
+folder=$(python3 -B scripts/profiles.py find "$profile")
+target/release/moonframe --user "$tmp/user" app link "$folder" --yes >/dev/null
+# The umask is for the secrets, not for the app's files.
+app=$(umask 022 && MOONFRAME_BINARY=target/release/moonframe MOONFRAME_USER=$tmp/user \
+    scripts/bundle-app.sh target/signed "$profile" | tail -1)
+# The program too goes by the app's name, not `moonframe`: it is what macOS
+# shows for the process, and in a Terminal.
+title=$(basename "$app" .app)
+mv "$app/Contents/MacOS/moonframe" "$app/Contents/MacOS/$title"
+plutil -replace CFBundleExecutable -string "$title" "$app/Contents/Info.plist"
+
+if [[ -z $certificate || -z $passphrase ]]; then
+    exports=$(scripts/signing-env.sh)
+    eval "$exports"
+    certificate=$MACOS_CERTIFICATE_P12_BASE64
+    passphrase=$MACOS_CERTIFICATE_PASSWORD
+    unset exports MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD
+fi
+printf '%s' "$certificate" | base64 -D > "$tmp/certificate.p12"
+unset certificate
+password=$(openssl rand -hex 32)
+security create-keychain -p "$password" "$keychain"
+# codesign looks identities up in the user search list.
+listed=true
+security list-keychains -d user -s "$keychain" "${original_keychains[@]}"
+security set-keychain-settings -lut 3600 "$keychain"
+security unlock-keychain -p "$password" "$keychain"
+security import "$tmp/certificate.p12" -k "$keychain" -P "$passphrase" -T /usr/bin/codesign >/dev/null
+unset passphrase
+security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+unset password
+rm "$tmp/certificate.p12"
+
+# By hash: the same certificate may also be in your login keychain, and its
+# name would then match twice.
+identity=$(security find-identity -v -p codesigning "$keychain" |
+    awk '/"Developer ID Application: / && !found { print $2; found = 1 }')
+[[ -n $identity ]] || { echo "no Developer ID Application identity in that certificate" >&2; exit 1; }
+scripts/sign-app.sh "$app" "$identity" >/dev/null
+echo "$app"
+echo "start it with: open '$app'" >&2

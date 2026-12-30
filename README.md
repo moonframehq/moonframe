@@ -763,6 +763,8 @@ window on screen to show. CI packages it beside the GPUI build, as
 | `just providers` | builds and lints the Wasm providers |
 | `just bundle` | builds `target/bundle/Moonframe.app` |
 | `just bundle-app NAME` | builds the profile NAME's app as a standalone release |
+| `just signed-app [NAME]` | on macOS, builds that app (default `simple`) able to use the Keychain, signed with your Developer ID from `pass` |
+| `eval "$(just signing-env)"` | reads that certificate from `pass` once, so later `just signed-app` runs do not |
 | `just check-examples` | loads and type-checks the Luau apps in `apps/` and `examples/` |
 | `just demo` | opens the gallery of every example app, to open and compare them |
 | `just app` | lists the example apps; `just app NAME` opens one, and `just pilot` opens Pilot |
