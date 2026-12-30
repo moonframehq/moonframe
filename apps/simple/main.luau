@@ -134,7 +134,7 @@ type State = {
 	heard: number,
 	opening: { id: string, chat: string, window: number, source: { [string]: any } }?,
 	-- The window reopens as it was. Not set by a version that didn't.
-	reopens: boolean,
+	reopens: boolean, launches: number?, -- and how often it did
 	-- Why the chat provider would not mark one more favorite, until the user
 	-- does something else.
 	refused: string?,
@@ -167,7 +167,7 @@ local RAIL = 48 -- how wide components/app-rail is
 -- It opens as a launcher, only as high as the field to write in, and grows
 -- to a chat once there is more to show. Over the field, a row of ideas.
 local LAUNCHER = { width = 680, height = 184 }
-local CHAT = { width = 680, height = 480 }
+local CHAT, WELCOME = { width = 680, height = 480 }, { width = 760, height = 516 }
 
 -- Earlier Chats has its folders beside the list.
 local LIST = { width = 860, height = 560 }
@@ -471,9 +471,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		local prompt = state.begin
 		state.begin = nil
 		return state, if prompt then { { to = `agent-chat#talk-{state.last + 1}`, msg = { suggest = prompt } } } else nil
-	elseif msg == "room" then
+	elseif msg == "room" or msg == "welcome" then
 		state.roomy = true
-		return state, { { to = "app:grow", msg = CHAT } }
+		return state, { { to = "app:grow", msg = if msg == "room" then CHAT else WELCOME } }
 	elseif msg == "usual-navigation" then
 		simple_navigation { state = state, toggle = true }
 	elseif msg == "mute-popups" then
@@ -787,7 +787,7 @@ return mod<<State>> {
 			state.history = false
 			state.home = state.start ~= "new"
 		end
-		if restored then state.note = nil end
+		if restored then state.note, state.launches = nil, (state.launches or 0) + 1 end
 		state.place, state.palette = nil, nil
 		state.placed = state.placed or {}
 		state.seen = state.seen or {}
