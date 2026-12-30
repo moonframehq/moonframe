@@ -164,6 +164,10 @@ location = ["dep:moonframe-location"]
 # what the user and their agents asked to remember, for `use "memories"`.
 # Off by default; the starter turns it on.
 memories = ["dep:moonframe-memories"]
+# Speech engines of kind `parakeet`, for `speech` and `voice`: 25 European
+# languages, recognized on this computer once the user fetched the model
+# (740 MB). Off by default; the starter turns it on.
+parakeet = ["dep:moonframe-speech", "moonframe-speech/parakeet"]
 # The `past` native provider: the chats the user had with coding agents in
 # other apps, for an app that offers to carry one on (apps/simple).
 past = ["dep:moonframe-past"]
@@ -371,6 +375,10 @@ system = ["moonframe-providers/system"]
 # The `tcp` capability: wasm providers open TLS or plaintext TCP connections to
 # hosts listed in `[tcp]`. Off by default.
 tcp = ["moonframe-providers/tcp"]
+# Speech engines of kind `tinyasr`, for `speech` and `voice`: over 70
+# languages in packs of about 35 MB, recognized on this computer. Off by
+# default; the starter turns it on.
+tinyasr = ["dep:moonframe-speech", "moonframe-speech/tinyasr"]
 # Terminal rendering and local/tmux sessions. Engines enable this too.
 terminal = ["dep:moonframe-mux", "dep:moonframe-terminal", "moonframe-mux/terminal"]
 # Native providers written with `async fn` (`.native_async`), and a tokio
@@ -382,8 +390,9 @@ updates = ["moonframe-packages/updates"]
 # signed in here (Claude, Codex, Copilot, ...), read by herdr-usage.
 usage = ["dep:moonframe-usage"]
 # The `voice` native provider (`app.voice`): a spoken conversation with a
-# chat, through open models on this computer or a service. Off by default; the
-# starter turns it on for Simple's Voice plugin.
+# chat, through open models on this computer or a service. It hears with the
+# engines its provider.toml names; `parakeet` and `tinyasr` add those that run
+# here. Off by default; the starter turns it on for Simple's Voice plugin.
 voice = ["dep:moonframe-speech", "moonframe-speech/talk"]
 # Wasm providers (`kind = "wasm"`), sandboxed on wasmtime: the starter's
 # `system` and providers users install. An app with none leaves it out to

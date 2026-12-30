@@ -630,6 +630,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`settings-row`](#settings-row) | Forms | Each line of a settings page or preferences card, holding a `switch`, `segmented`, `dropdown` or button. Group rows under `settings-page` sections; for read-only properties use `key-values`; for a labelled switch on its own use `switch` with `label`. |
 | [`shortcut-field`](#shortcut-field) | Forms | Letting the user rebind a shortcut, in a `settings-row` or a `shortcuts` page. For showing a shortcut use `kbd`; for a list of them use `shortcuts`. |
 | [`slider`](#slider) | Forms | A setting along a continuous range where the feel matters more than the exact number: contrast, saturation, an amount, a radius, a volume. For a number the user types or nudges use `number-field` or `stepper`; for a fraction shown read-only use `meter`; for a few named values use `segmented`. |
+| [`speech-models`](#speech-models) | Forms | A settings page or first-run panel for dictation or a voice, beside the pickers of what hears and reads. The mod must be in `managers` of the provider named in `to`. For the mic itself use `dictation`. |
 | [`stepper`](#stepper) | Forms | A small number nudged up or down: a font size, a column count, a delay. For a fraction shown as a bar use `meter`; for one of a few named sizes use `segmented`. |
 | [`swatches`](#swatches) | Forms | Pick a colour from a short palette: a workspace or tag colour, an accent. For themes (many colours each) use `choice-cards` with a swatch row as the preview; to show colours without picking, use `ui.row`s with a background. |
 | [`switch`](#switch) | Forms | A setting that takes effect at once, on or off ("High contrast"). For a choice that is confirmed later or part of a list of options use `checkbox`; for one of several values use `segmented` or `radio-group`. |
@@ -6648,6 +6649,34 @@ slider { default = 0, label = "Contrast", max = 50, min = -50, value = 12, width
 ```
 
 A whole mod using it, with state: `app/components/demos/slider.luau`.
+
+#### `speech-models`
+
+**Speech models.** The speech models that run on this computer: download each with its size and licence, see how far it is, delete it.
+
+**When:** A settings page or first-run panel for dictation or a voice, beside the pickers of what hears and reads. The mod must be in `managers` of the provider named in `to`. For the mic itself use `dictation`.
+
+| Prop | Meaning |
+| --- | --- |
+| `asked` | sent to the mod as a download is asked for, to pick what it is for |
+| `compact` | only the button or progress, and the licences, for a panel that explains the rest |
+| `engines` | `app.speech.engines` or `app.voice.engines`; those without a `model` are left out |
+| `id` | one per list in a mod; default "speech-models" |
+| `listen` | the engine picked: shown first, and even before it is downloaded |
+| `speak` | the voice picked, likewise |
+| `to` | what fetches them: the `speech` or `voice` provider, written as `provider:` and its name |
+| `together` | with `compact`, one button for all of them |
+| `voices` | `app.voice.voices`, for the ones that read |
+
+**Styles:** `.speech-models-error`
+
+```lua
+local speech_models = use "speech-models"
+
+speech_models { engines = { { kind = "parakeet", model = { percent = 100, size = 739508576, state = "ready" }, name = "parakeet", title = "Parakeet" }, { kind = "tinyasr", language = "fr", languages = { { id = "fr", name = "Français", pack = "fr-de", ready = false, size = 34211454 }, { id = "de", name = "Deutsch", pack = "fr-de", ready = false, size = 34211454 } }, model = { percent = 0, size = 34211454, state = "missing" }, name = "tinyasr", title = "TinyASR" } }, listen = "tinyasr", speak = "local", to = "preview", voices = { { kind = "local", model = { percent = 40, size = 401276744, state = "downloading" }, name = "local", title = "Supertonic" } } }
+```
+
+A whole mod using it, with state: `app/components/demos/speech-models.luau`.
 
 #### `stepper`
 

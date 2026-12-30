@@ -15,9 +15,12 @@ kind     = "native"
 managers = ["shell", "voice-settings"]
 talkers  = ["shell"]
 
-# What hears you. `local` is always there too: Parakeet, on this computer.
-# Nothing is picked until you do, so your voice leaves this computer only
-# once you pick a service. To add your own, copy this folder to the app's
+# The engine offered first, until you pick.
+prefer = ["parakeet"]
+
+# What hears you: only what is listed here is offered. Nothing is used until
+# you pick, so your voice leaves this computer only once you pick a service.
+# To add your own, or offer fewer, copy this folder to the app's
 # `providers/voice` and edit the copy; providers/speech in the starter says
 # what each kind takes.
 [settings.engines.apple]
@@ -60,6 +63,13 @@ kind     = "remote"
 provider = "openai"
 title    = "OpenAI"
 
+# Models that run on this computer once you download them from Settings, with
+# no key. Parakeet makes the fewest mistakes, and finds the language itself:
+# 25 European ones.
+[settings.engines.parakeet]
+kind  = "parakeet"
+title = "Parakeet (on this computer, most accurate)"
+
 # sherpa-onnx (`sherpa-onnx-offline`, github.com/k2-fsa/sherpa-onnx): unpack
 # any of its models for whole recordings here, Whisper, Zipformer, Parakeet or
 # SenseVoice, so its files are in this folder.
@@ -67,6 +77,12 @@ title    = "OpenAI"
 kind  = "sherpa"
 model = "~/.local/share/sherpa-onnx"
 title = "sherpa-onnx (local)"
+
+# TinyASR hears one language at a time, of over 70, in packs of about 35 MB.
+# `languages` are the codes to offer, such as ["en", "fr"]; all without it.
+[settings.engines.tinyasr]
+kind  = "tinyasr"
+title = "TinyASR (on this computer, light)"
 
 # whisper.cpp (`brew install whisper-cpp`, and a model from
 # huggingface.co/ggerganov/whisper.cpp): {file} is a 16 kHz mono WAV.
