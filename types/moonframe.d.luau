@@ -6781,7 +6781,7 @@ type UseChatBoxProps = {
 	read accepts: boolean?,
 	read usage: any,
 }
-type UseChatColorsProps = { read plain: string?, read shows: boolean? }
+type UseChatColorsProps = { read names: boolean?, read shows: boolean? }
 type UseChatComposerReplyContext = any
 type UseChatComposerEditContext = any
 type UseChatComposerPerson = any
@@ -6886,6 +6886,7 @@ type UseChatMachineProps = {
 type UseChatMarkProps = { read row: any }
 type UseChatMarkdownProps = {
 	read text: string?,
+	read plain: string?,
 	read cursor: boolean?,
 	read link: any,
 	read to: string?,
@@ -6893,6 +6894,7 @@ type UseChatMarkdownProps = {
 	read id: string?,
 }
 type UseChatMarkdownSpan = any
+type UseChatMarkdownOpen = any
 type UseChatMarkdownPart = any
 type UseChatMessageProps = {
 	read from: string?,

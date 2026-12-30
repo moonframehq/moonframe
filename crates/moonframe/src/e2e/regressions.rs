@@ -273,6 +273,15 @@ fn the_marks_of_an_agent_in_a_chat_read_as_markdown() {
         ),
         ("| :orange[$12] |", r#"| ![\$12](size:orange "size") |"#),
         (":blue[`just ci`]", "`just ci`"),
+        // Bold across lines and nested marks, and none left over after.
+        (
+            ":green[**one\ntwo\nthree**] :red[no]",
+            "![one](size:green.bold \"size\")\n![two](size:green.bold \"size\")\n![three](size:green.bold \"size\") ![no](size:red \"size\")",
+        ),
+        (
+            ":green[**one :big[two] three**]",
+            r#"![one](size:green.bold "size") ![two](size:big.green.bold "size") ![three](size:green.bold "size")"#,
+        ),
         // Still being written, or running on to the next line.
         ("About :big[26", r#"About ![26](size:big "size")"#),
         (
@@ -296,18 +305,21 @@ fn the_marks_of_an_agent_in_a_chat_read_as_markdown() {
 }
 
 #[test]
-fn an_answer_kept_as_a_file_loses_its_colors() {
-    let main = r#"local colors: any = use "chat-colors"
-return mod { view = function()
-    return ui.markdown { text = colors { plain = "A :green[**b** :big[:red[c]]] [[D]] `x[1]` :tiny[e]" } }
-end }"#;
-    let dir = folder(main);
+fn an_answer_kept_as_a_file_loses_its_marks_but_not_in_code() {
+    let code = "```lua\nlocal label = ':green[pass]'\n```\n\nSet `:red[x]` or \\:red[x].\n\n    :blue[code]";
+    let text = format!("A :green[**b**\n:big[:red[c]]] [[D]] :tiny[e]\n\n{code}");
+    let main = format!(
+        r#"local markdown: any = use "chat-markdown"
+return mod {{ view = function() return ui.markdown {{ text = markdown {{ plain = {} }} }} end }}"#,
+        serde_json::to_string(&text).unwrap(),
+    );
+    let dir = folder(&main);
     let workspace = Workspace::open(dir.path(), false);
     let slot = workspace.slot("shell").unwrap();
     let Some(moonframe_core::Node::Markdown(doc)) = slot.view() else {
         panic!("expected markdown: {:?}", slot.error());
     };
-    assert_eq!(doc.text, "A **b** :big[c] [[D]] `x[1]` :tiny[e]");
+    assert_eq!(doc.text, format!("A **b**\nc [[D]] :tiny[e]\n\n{code}"));
 }
 
 #[test]

@@ -9,8 +9,11 @@
 -- there, live while it is on screen (`machine-screen`), when the answer has
 -- an `id` of its own.
 
+local chat_colors: any = use "chat-colors"
+
 type Props = {
 	text: string?,
+	plain: string?,
 	cursor: boolean?,
 	link: any,
 	to: string?,
@@ -23,9 +26,10 @@ local SIZES: { [string]: boolean } = { small = true, big = true, huge = true, gi
 
 -- Colors a span may be drawn in, as `:green[pass]`: the theme's own, which
 -- the host keeps readable on its background.
-local COLORS: { [string]: boolean } = {
-	accent = true, blue = true, green = true, orange = true, purple = true, red = true, yellow = true,
-}
+local COLORS: { [string]: boolean } = {}
+for _, name in chat_colors { names = true } do
+	COLORS[name] = true
+end
 
 -- Marks a chat may play as an effect: here a line of its own that is one is
 -- left out, and a block keeps its title and what it holds.
@@ -40,6 +44,11 @@ local BLOCKS: { [string]: boolean } = {
 }
 
 type Span = { name: string, depth: number }
+
+-- The spans still open, outermost first, and whether a `**` in them is, as
+-- it may close in another one or on another line. With `plain` their words
+-- stay as written, without the marks.
+type Open = { spans: { Span }, bold: boolean, plain: boolean }
 
 -- What the open `spans` ask for together, the innermost of each kind: the
 -- size, the color, or both as `big.green`.
@@ -60,13 +69,13 @@ end
 
 -- Words as one picture each, which the host draws in the line at the size
 -- and in the color of `look`. One in color stays bold where it was.
-local function words(text: string, look: string, colored: boolean): string
-	local bold = false
+local function words(text: string, open: Open): string
+	local look, colored = look_of(open.spans)
 	local function word(space: string, body: string, after: string): string
 		local plain, stars = string.gsub(body, "%*%*", "")
-		local strong = bold or stars > 0
+		local strong = open.bold or stars > 0
 		if stars % 2 == 1 then
-			bold = not bold
+			open.bold = not open.bold
 		end
 		plain = string.gsub(plain, "%*+", "")
 		plain = string.gsub(string.gsub(plain, "^_+", ""), "_+$", "")
@@ -94,18 +103,18 @@ end
 
 -- A span's text drawn as the open `spans` ask. A link, code or math in it
 -- keeps its own look.
-local function styled(text: string, spans: { Span }): string
-	if string.find(text, "`", 1, true) or string.find(text, "](", 1, true)
+local function styled(text: string, open: Open): string
+	if open.plain or string.find(text, "`", 1, true) or string.find(text, "](", 1, true)
 		or string.find(text, "%$[^$]*[^%s$]%$") then
 		return text
 	end
-	local look, colored = look_of(spans)
-	return words(text, look, colored)
+	return words(text, open)
 end
 
--- `line` with its sizes and colors drawn; `spans` are those still open, as a span may
--- run on to the next line of its paragraph.
-local function sizes(line: string, spans: { Span }): string
+-- `line` with its sizes and colors drawn; a span may be `open` from the line
+-- before, and run on to the next one of its paragraph.
+local function sizes(line: string, open: Open): string
+	local spans = open.spans
 	if #spans == 0 and not string.find(line, ":%l+%[") then
 		return line
 	end
@@ -114,7 +123,7 @@ local function sizes(line: string, spans: { Span }): string
 	local function flush(to: number)
 		if to >= from then
 			local piece = string.sub(line, from, to)
-			table.insert(out, if #spans > 0 then styled(piece, spans) else piece)
+			table.insert(out, if #spans > 0 then styled(piece, open) else piece)
 		end
 	end
 	while i <= length do
@@ -130,6 +139,9 @@ local function sizes(line: string, spans: { Span }): string
 			local name = string.match(line, "^:(%l+)%[", i)
 			if name and (SIZES[name] or COLORS[name]) and #spans < 8 then
 				flush(i - 1)
+				if #spans == 0 then
+					open.bold = false
+				end
 				table.insert(spans, { name = name, depth = 1 })
 				i += #name + 2
 				from = i
@@ -204,9 +216,9 @@ end
 -- `text` with the marks an agent in a chat writes beside markdown drawn as
 -- markdown: sizes, colors, action buttons as links, and effects left out. Code, and
 -- a name that is none of them, stays as written.
-local function rewritten(text: string): string
+local function rewritten(text: string, plain: boolean): string
 	local lines: { string } = {}
-	local spans: { Span } = {}
+	local open: Open = { spans = {}, bold = false, plain = plain }
 	local fence: string? = nil
 	local blocks = 0
 	local is_code = indented_code()
@@ -224,12 +236,12 @@ local function rewritten(text: string): string
 			continue
 		elseif mark then
 			fence = mark
-			table.clear(spans)
+			table.clear(open.spans)
 			table.insert(lines, line)
 			continue
 		end
 		if not string.find(line, "%S") then
-			table.clear(spans)
+			table.clear(open.spans)
 		end
 		local name, title = string.match(line, "^%s*:::(%l+)%s*(.-)%s*$")
 		local effect = string.match(line, "^%s*::(%l+)%f[%s\0]")
@@ -245,7 +257,7 @@ local function rewritten(text: string): string
 		elseif effect and EFFECTS[effect] then
 			line = ""
 		end
-		table.insert(lines, sizes(line, spans))
+		table.insert(lines, sizes(line, open))
 	end
 	return table.concat(lines, "\n")
 end
@@ -283,7 +295,7 @@ local function marked(text: string): string
 			table.clear(kept)
 			count = 0
 		end
-		found = rewritten(text)
+		found = rewritten(text, false)
 		kept[text] = found
 		count += 1
 	end
@@ -510,6 +522,7 @@ return component {
 	when = "A chat answer in markdown, including one still streaming in (pass `cursor` while it grows) or citing its sources with `[label](cite:source)` chips. For a whole document, a note or a README use `markdown` (drawn by the host, with links the mod handles); for a file to edit use `markdown-editor`; for plain text use `ui.text`; for a file's source use `code-view`; for ordered steps alone use `numbered-list`.",
 	props = {
 		["text"] = "the markdown; a `[label](cite:source)` link draws a source chip, and a line that is only `[label](machine:NAME)` that Sheprd virtual machine's screen, live",
+		["plain"] = "an answer to give back as a string instead, without the marks only this component draws, code untouched: for one saved as a file",
 		["cursor"] = "the text is still being written: new words fade in, open marks style what follows them, and a dot follows the last word",
 		["link"] = "message a link click sends, with `url` added, as `markdown` sends it",
 		["to"] = "mod to send `link` to, if not the drawing one",
@@ -522,7 +535,10 @@ return component {
 	},
 	example = { text = SAMPLE },
 
-	build = function(props: Props)
+	build = function(props: Props): any
+		if props.plain then
+			return if has_marks(props.plain) then rewritten(props.plain, true) else props.plain
+		end
 		local text = props.text or ""
 		-- Screens only for an answer with an id of its own: two answers
 		-- sharing one would share a screen and who drives it.

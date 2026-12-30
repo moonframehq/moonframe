@@ -9,52 +9,45 @@ const READABLE: f32 = 4.5;
 /// How many steps lead from a hue to the text's color.
 const STEPS: u8 = 10;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Hue {
+/// A color's name, as `chat-colors` lists them for agents, and where the
+/// theme has it.
+#[derive(Clone, Copy)]
+pub(super) struct Hue(&'static str, fn(&Theme) -> Rgba);
+
+const HUES: &[Hue] = &[
     // keep-sorted start
-    Accent,
-    Blue,
-    Green,
-    Orange,
-    Purple,
-    Red,
-    Yellow,
+    Hue("accent", |theme| theme.primary.into()),
+    Hue("blue", |theme| theme.blue.into()),
+    Hue("green", |theme| theme.success.into()),
+    Hue("orange", |theme| {
+        mix(theme.danger.into(), theme.warning.into(), 0.5)
+    }),
+    Hue("purple", |theme| theme.magenta.into()),
+    Hue("red", |theme| theme.danger.into()),
+    Hue("yellow", |theme| theme.warning.into()),
     // keep-sorted end
+];
+
+impl PartialEq for Hue {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl std::fmt::Debug for Hue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
 }
 
 impl Hue {
     pub(super) fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            // keep-sorted start
-            "accent" => Self::Accent,
-            "blue" => Self::Blue,
-            "green" => Self::Green,
-            "orange" => Self::Orange,
-            "purple" => Self::Purple,
-            "red" => Self::Red,
-            "yellow" => Self::Yellow,
-            // keep-sorted end
-            _ => return None,
-        })
-    }
-
-    fn themed(self, theme: &Theme) -> Rgba {
-        match self {
-            // keep-sorted start
-            Self::Accent => theme.primary.into(),
-            Self::Blue => theme.blue.into(),
-            Self::Green => theme.success.into(),
-            Self::Orange => mix(theme.danger.into(), theme.warning.into(), 0.5),
-            Self::Purple => theme.magenta.into(),
-            Self::Red => theme.danger.into(),
-            Self::Yellow => theme.warning.into(),
-            // keep-sorted end
-        }
+        HUES.iter().find(|hue| hue.0 == name).copied()
     }
 
     /// The hue as a word among text colored `body` takes it.
     pub(super) fn on(self, body: Hsla, theme: &Theme) -> Hsla {
-        let hue = self.themed(theme);
+        let hue = (self.1)(theme);
         let body = Rgba::from(body);
         let background = Rgba::from(theme.background);
         (0..STEPS)
@@ -93,10 +86,12 @@ fn luminance(color: Rgba) -> f32 {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use {
-        super::{Hue, READABLE, contrast},
+        super::{HUES, READABLE, contrast},
         gpui_kit::{Hsla, Rgba, component::Theme, rgb},
+        std::collections::BTreeSet,
     };
 
     #[test]
@@ -109,7 +104,7 @@ mod tests {
             theme.success = rgb(0x23d18b).into();
             theme.blue = rgb(0x000080).into();
             let body: Hsla = rgb(body).into();
-            for hue in [Hue::Yellow, Hue::Green, Hue::Blue, Hue::Orange] {
+            for hue in HUES {
                 let drawn = Rgba::from(hue.on(body, &theme));
                 let ratio = contrast(drawn, rgb(background));
                 // A hair under, for the way through HSL and back.
@@ -117,5 +112,29 @@ mod tests {
                 assert_ne!(Hsla::from(drawn), body, "{hue:?} lost its color");
             }
         }
+    }
+
+    #[test]
+    fn agents_are_told_of_the_hues_there_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = r#"local colors: any = use "chat-colors"
+return mod { view = function()
+    return ui.markdown { text = table.concat(colors { names = true }, " ") }
+end }"#;
+        std::fs::create_dir(dir.path().join("components")).unwrap();
+        std::fs::write(
+            dir.path().join("components/chat-colors.luau"),
+            include_str!("../../../../../app/components/chat-colors.luau"),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("main.luau"), main).unwrap();
+        let workspace = moonframe_core::Workspace::open(dir.path(), false);
+        let slot = workspace.slot("shell").unwrap();
+        let Some(moonframe_core::Node::Markdown(doc)) = slot.view() else {
+            panic!("expected markdown: {:?}", slot.error());
+        };
+        let told: BTreeSet<&str> = doc.text.split(' ').collect();
+        let drawn: BTreeSet<&str> = HUES.iter().map(|hue| hue.0).collect();
+        assert_eq!(told, drawn);
     }
 }

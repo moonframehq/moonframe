@@ -245,7 +245,7 @@ return mod {
 			state.ran[msg.widget_run] = msg.hash
 		elseif msg.widget_save and type(msg.answer) == "string" then
 			state.saved[msg.widget_save] = "saving"
-			return state, { { to = "wiki", msg = { save_widget = { id = msg.widget_save, question = msg.question or "Widget", answer = chat_colors { plain = msg.answer }, hash = state.ran[msg.widget_save] } } } }
+			return state, { { to = "wiki", msg = { save_widget = { id = msg.widget_save, question = msg.question or "Widget", answer = (chat_markdown { plain = msg.answer } :: any), hash = state.ran[msg.widget_save] } } } }
 		elseif type(msg.widget_saved) == "string" then
 			-- The wiki mod's word on a save: done, or why not (to try again).
 			state.saved[msg.widget_saved] = if msg.ok then "saved" else (msg.error or "Could not save it.")
