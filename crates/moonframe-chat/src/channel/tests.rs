@@ -1,7 +1,7 @@
 use {
     super::*,
     crate::auto::tests::windowed,
-    herdr_chat_protocol::{ClientMessage, Entry, Permission, TurnSummary, read_frame},
+    herdr_chat_protocol::{ClientMessage, CommandId, Entry, Permission, TurnSummary, read_frame},
     moonframe_channels::Hearing,
     std::sync::Arc,
 };
@@ -338,6 +338,45 @@ fn the_brief_comes_with_the_first_prompt_from_a_view() {
         .command("shell/agent-chat#talk-1", "c1", view, json!("p"), "prompt")
         .unwrap();
     assert!(!lock(&rig.chats.state).chats[0].unbriefed);
+}
+
+#[test]
+fn a_prompt_taken_back_or_refused_leaves_its_brief_to_the_next() {
+    let mut rig = rig();
+    let from = "shell/agent-chat#talk-1";
+    let mut send = |rig: &mut Rig, command| {
+        let known: Vec<CommandId> = lock(&rig.chats.state).pending.keys().copied().collect();
+        (rig.chats)
+            .command(from, "c1", command, json!("p"), "prompt")
+            .unwrap();
+        let _ = rig.command();
+        let state = lock(&rig.chats.state);
+        let mut new = state.pending.keys().filter(|id| !known.contains(id));
+        *new.next().unwrap()
+    };
+    let words = || crate::commands::typed("Now a map".to_owned(), Vec::new());
+    let answered = |rig: &Rig, id, done| {
+        let mut state = lock(&rig.chats.state);
+        state.briefing_answered("c1", id, done);
+        state.chats[0].unbriefed
+    };
+    lock(&rig.chats.state).chats[0].unbriefed = true;
+    let first = send(&mut rig, words());
+    assert!(!answered(&rig, first, true));
+    // Another has no brief to give back, and one the agent has stays.
+    let second = send(&mut rig, words());
+    let back = send(&mut rig, Command::Unqueue { id: second });
+    assert!(!answered(&rig, back, true));
+    let back = send(&mut rig, Command::Unqueue { id: first });
+    assert!(!answered(&rig, back, false));
+    let back = send(&mut rig, Command::Unqueue { id: first });
+    assert!(answered(&rig, back, true));
+
+    let next = send(&mut rig, words());
+    assert!(!lock(&rig.chats.state).chats[0].unbriefed);
+    let host = rig.host.clone();
+    lock(&rig.chats.state).refuse(&host, next, "no");
+    assert!(lock(&rig.chats.state).chats[0].unbriefed);
 }
 
 #[test]

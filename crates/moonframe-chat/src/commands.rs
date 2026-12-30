@@ -1,7 +1,7 @@
 //! The herdr command each message a mod sends asks for.
 
 use {
-    crate::{Chat, Pending, Phase, State, auto, bang, channel, hold, link, owner, poke},
+    crate::{Chat, Pending, Phase, State, auto, bang, briefing, channel, hold, link, owner, poke},
     herdr_chat_protocol::{
         Agent, Attachment, Command, CommandId, Device, OptionValue, Origin, PermissionId, Via,
     },
@@ -248,6 +248,7 @@ pub(crate) fn send(
     let supersedes = matches!(command, Command::Cancel | Command::SendNow { .. })
         || matches!(command, Command::Prompt { .. }) && (!chat.fresh || !prompts);
     let poke_note = poke::classify(&command);
+    let taken_back = briefing::taken_back(&command);
     let uploads = chat.uploads(&command);
     match chat.writer.as_mut() {
         Some(writer) if !uploads && !waits && chat.held.is_empty() => {
@@ -278,8 +279,13 @@ pub(crate) fn send(
         chat.context = None;
         chat.fresh = false;
         // One from a view brings the app's brief, if the chat still lacks it.
-        let briefed = !channel::is_from(from) && std::mem::take(&mut chat.unbriefed);
-        state.unsaved |= briefed;
+        if !channel::is_from(from) && std::mem::take(&mut chat.unbriefed) {
+            state.briefings.sent(id, command_id);
+            state.unsaved = true;
+        }
+    }
+    if let Some(prompt) = taken_back {
+        state.briefings.takes_back(id, prompt, command_id);
     }
     state.autos.answered(id, answered);
     let summary = poke::Summary::of(state.chat(id).and_then(|chat| chat.transcript.as_ref()));

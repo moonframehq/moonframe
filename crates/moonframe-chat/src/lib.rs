@@ -130,6 +130,7 @@ mod asks;
 mod auto;
 mod bang;
 mod bar;
+mod briefing;
 mod caller;
 mod channel;
 mod commands;
@@ -313,6 +314,7 @@ pub(crate) struct State {
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
     pub(crate) pokes: poke::Pokes,
+    pub(crate) briefings: briefing::Briefings,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
     /// The styles the user picked for the parts of the window.
@@ -373,6 +375,7 @@ impl State {
             return;
         };
         self.pokes.rejected(&pending.chat, id);
+        self.briefing_answered(&pending.chat, id, false);
         let answer = json!({
             "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
         });
