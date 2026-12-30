@@ -28,7 +28,11 @@ use {
     },
     serde::{Deserialize, Serialize},
     serde_json::{Map, Value},
-    std::{collections::BTreeSet, fs, path::Path},
+    std::{
+        collections::{BTreeMap, BTreeSet},
+        fs,
+        path::Path,
+    },
 };
 
 pub const FILE: &str = "moonframe-plugins.json";
@@ -72,6 +76,14 @@ pub(in super::super) struct Entry {
     pub(in super::super) icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in super::super) miniature: Option<Value>,
+    /// What it needs of the app, which one too old for it shows in place of
+    /// offering it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in super::super) moonframe: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in super::super) permissions: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in super::super) needs: BTreeMap<String, String>,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -242,10 +254,13 @@ impl Entry {
         folder: &Path,
         draw: &dyn Fn(&Path) -> Option<Value>,
     ) -> Result<(), String> {
-        let says = manifest::plugin(folder)?.unwrap_or_default();
+        let says = manifest::listed(folder)?.unwrap_or_default();
         self.title = (says.title.or(self.title.take())).or_else(|| Some(title_case(self.name())));
         self.description = says.description.or(self.description.take());
         self.access = says.access.or(self.access.take());
+        // Only ever what it says now, as the app goes by them.
+        (self.moonframe, self.permissions, self.needs) =
+            (says.moonframe, says.permissions, says.needs);
         let own = OwnIcon::read(folder).map_err(|problem| format!("{}: {problem}", self.folder))?;
         if let Some(icon) = own {
             (self.icon, self.miniature) = (Some(icon.written()), None);

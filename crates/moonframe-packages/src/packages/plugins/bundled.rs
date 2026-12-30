@@ -46,7 +46,7 @@ pub(super) fn read_listing(folder: &Path) -> Option<Listing> {
         );
         return None;
     }
-    let meta = match manifest::plugin(folder) {
+    let meta = match manifest::listed(folder) {
         Ok(meta) => meta.unwrap_or_default(),
         Err(problem) => {
             tracing::warn!("skipping shipped plugin {}: {problem}", folder.display());
@@ -80,6 +80,8 @@ pub(super) fn read_listing(folder: &Path) -> Option<Listing> {
         version: meta.version,
         news: meta.news.filter(|text| fits(text, NEWS)),
         moonframe: meta.moonframe,
+        permissions: meta.permissions,
+        needs: meta.needs,
         ..Listing::from_bundled(
             name.to_owned(),
             folder.to_owned(),
@@ -695,6 +697,43 @@ access = "Web requests to Open-Meteo"
         assert_eq!(listing.access, None);
     }
 
+    /// The files of an app can be newer than the program that runs.
+    #[test]
+    fn one_for_a_later_moonframe_is_listed_but_never_installed() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("own");
+        let later = dir.path().join("later");
+        write(
+            &later,
+            "mods/later/main.luau",
+            b"return mod { view = function() return ui.text 'x' end }",
+        );
+        let ship = |permission: &str| {
+            let manifest = format!("[plugin]\npermissions = ['chats.read', '{permission}']\n");
+            write(&later, "moonframe.toml", manifest.as_bytes());
+            bundled(std::slice::from_ref(&later)).pop().unwrap()
+        };
+        let listing = ship("chats.hum");
+        assert_eq!(listing.needs().as_deref(), Some("a newer Moonframe"));
+        let asked = |asks| panic!("asked {asks:?}");
+        let problem = plugins::install(&own, &[], &listing, &asked).unwrap_err();
+        assert_eq!(Some(problem), listing.too_new());
+        assert!(!own.exists());
+        // Agents hear of it, and are told why it can't be turned on.
+        let found = plugins::managed(&own, std::slice::from_ref(&later), &[]).unwrap();
+        assert_eq!(found[0].problem, listing.too_new());
+
+        // One listed before its files changed says so without a path.
+        let known = ship("chats.poke");
+        assert_eq!(known.needs(), None);
+        ship("chats.hum");
+        let problem = plugins::install(&own, &[], &known, &asked).unwrap_err();
+        assert!(
+            problem.starts_with("it needs a newer Moonframe"),
+            "{problem}"
+        );
+    }
+
     #[test]
     fn bundled_install_refuses_unexpected_binaries() {
         let dir = tempfile::tempdir().unwrap();
@@ -762,6 +801,7 @@ access = "Web requests to Open-Meteo"
 
         for plugin in &simple_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
+            assert_eq!(plugin.needs(), None, "{}", plugin.title);
             assert!(
                 plugin.miniature.is_some(),
                 "{} has no miniature",
@@ -781,6 +821,7 @@ access = "Web requests to Open-Meteo"
         assert!(starter_plugins.iter().any(|plugin| plugin.title == "Tasks"));
         for plugin in &starter_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
+            assert_eq!(plugin.needs(), None, "{}", plugin.title);
             assert!(
                 plugin.miniature.is_some(),
                 "{} has no miniature",

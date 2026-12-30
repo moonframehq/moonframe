@@ -123,7 +123,7 @@ pub fn managed(own: &Path, shipped: &[PathBuf], on: &[PathBuf]) -> Result<Vec<Ma
             link: false,
             needed: false,
             folder: None,
-            problem: None,
+            problem: listing.too_new(),
             from: From::Shipped(Box::new(listing), folder),
         });
     }

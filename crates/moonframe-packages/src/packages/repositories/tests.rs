@@ -592,3 +592,25 @@ fn a_plugin_of_a_repository_is_not_fetched_again_as_one_of_its_own() {
     let folder = place.own.join(super::super::DIR).join(&id);
     assert!(!folder.join("tally").exists());
 }
+
+#[test]
+fn a_plugin_for_a_later_moonframe_is_listed_as_such_and_not_fetched() {
+    let place = Place::new();
+    run_git(&place.repo, &["rm", "--quiet", INDEX]);
+    let manifest = "[plugin]\npermissions = ['chats.hum']\n";
+    place.change("plugins/clock/moonframe.toml", manifest);
+    let needs = |found: &Repository| {
+        let clock = found.plugins.iter().find(|one| one.title == "Clock");
+        clock.unwrap().needs()
+    };
+    let found = place.add();
+    assert_eq!(needs(&found).as_deref(), Some("a newer Moonframe"));
+    assert!(place.install(&found.plugins[0], true).is_err());
+    assert!(!place.own.join("packages").exists());
+
+    // The list it writes says so as well.
+    let list = make_index(&place.repo, &|_| None).unwrap();
+    place.change(INDEX, &list);
+    let listed = refresh(&place.own, &place.cache, &found.id, Some("simple")).unwrap();
+    assert_eq!(needs(&listed).as_deref(), Some("a newer Moonframe"));
+}

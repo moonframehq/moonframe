@@ -20,6 +20,7 @@ REQUIRED = {"repository", "commit", "apps", "title", "description"}
 LONGEST = {"title": 40, "description": 160, "access": 160, "news": 300}
 # As its moonframe.toml has them.
 VERSIONS = ("version", "news", "moonframe")
+AS_SAID = (*VERSIONS, "permissions", "needs")
 VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,2}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_-][A-Za-z0-9._-]*")
 # What `moonframe mod icon` prints: the icon a plugin brings, or its view.
@@ -34,7 +35,7 @@ def problems(entry):
         return
     for field in sorted(REQUIRED - entry.keys()):
         yield f"has no `{field}`"
-    for field in sorted(entry.keys() - REQUIRED - {"access", *VERSIONS} - ICONS):
+    for field in sorted(entry.keys() - REQUIRED - {"access", *AS_SAID} - ICONS):
         yield f"has a field `{field}` no app reads"
     if not REPOSITORY.fullmatch(str(entry.get("repository", "a/b"))):
         yield "`repository` is not a GitHub owner/repo"
@@ -50,6 +51,12 @@ def problems(entry):
     for field in ("version", "moonframe"):
         if not (isinstance(entry.get(field, "1"), str) and VERSION.fullmatch(entry.get(field, "1"))):
             yield f"`{field}` is not a version such as 1.2.0"
+    permissions = entry.get("permissions", [])
+    if not (isinstance(permissions, list) and all(isinstance(name, str) for name in permissions)):
+        yield "`permissions` is not a list of names"
+    needs = entry.get("needs", {})
+    if not (isinstance(needs, dict) and all(VERSION.fullmatch(str(version)) for version in needs.values())):
+        yield "`needs` is not the oldest version of each app"
     if ICONS <= entry.keys():
         yield "has both `icon` and `miniature`"
     if not re.match(r"data:image/png;base64,|\s*<", str(entry.get("icon", "<"))):
@@ -69,7 +76,7 @@ def told(entry, manifest):
     if "app" in manifest:
         yield "is a whole app ([app] in moonframe.toml), not a plugin"
     plugin = manifest.get("plugin", {})
-    for field in VERSIONS:
+    for field in AS_SAID:
         if entry.get(field) != plugin.get(field):
             yield f"`{field}` is not what its moonframe.toml has"
 

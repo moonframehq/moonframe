@@ -189,7 +189,7 @@ fn a_manifest_asks_for_what_is_known_and_is_of_one_kind() {
     };
     let unknown = refused("[plugin]\npermissions = ['chats.send']\n");
     assert!(
-        unknown.contains("`chats.send`") && unknown.contains("chats.suggest"),
+        unknown.contains("`chats.send`") && unknown.contains("newer Moonframe"),
         "{unknown}"
     );
     refused("[plugin]\npermission = ['chats.read']\n");

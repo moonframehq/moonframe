@@ -26,6 +26,7 @@ mod create;
 mod git;
 mod install;
 mod manifest;
+pub mod needs;
 pub(crate) mod permissions;
 pub mod plugins;
 mod replaced;

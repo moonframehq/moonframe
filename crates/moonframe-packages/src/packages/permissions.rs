@@ -13,7 +13,7 @@
 //! declare, or that was never answered, is off.
 
 use {
-    super::{Contents, List, manifest, plugins},
+    super::{Contents, List, manifest, needs, plugins},
     moonframe_core::{Grants, Roots},
     moonframe_providers::{Choices, place},
     std::path::{Path, PathBuf},
@@ -101,14 +101,8 @@ const PERMISSIONS: &[Permission] = &[
 /// know is an error: it could not ask about it.
 pub(super) fn declared(folder: &Path) -> Result<Vec<(String, String)>, String> {
     let names = manifest::permissions(folder)?;
-    if let Some(unknown) = (names.iter()).find(|name| known(name).is_none()) {
-        let known: Vec<&str> = PERMISSIONS.iter().map(|one| one.name).collect();
-        return Err(format!(
-            "{}: `{}` is not a permission this version knows; it knows {}",
-            folder.join(super::MANIFEST).display(),
-            super::printable(unknown),
-            known.join(", ")
-        ));
+    if let Some(unknown) = unknown(&names) {
+        return Err(needs::unknown(unknown));
     }
     // In one order, each once, however they are written.
     Ok(PERMISSIONS
@@ -116,6 +110,11 @@ pub(super) fn declared(folder: &Path) -> Result<Vec<(String, String)>, String> {
         .filter(|one| names.iter().any(|name| name == one.name))
         .map(|one| (one.name.to_owned(), one.what.to_owned()))
         .collect())
+}
+
+/// The first of `names` that no permission has here: a later Moonframe's.
+pub(super) fn unknown(names: &[String]) -> Option<&str> {
+    (names.iter().map(String::as_str)).find(|name| known(name).is_none())
 }
 
 /// The title and icon of the permission `name`.
