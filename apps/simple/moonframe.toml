@@ -32,6 +32,7 @@ plugins = [
   "../../examples/plugins/feeds",
   "../../examples/plugins/focus-timer",
   "../../examples/plugins/folder-browser",
+  "../../examples/plugins/forum",
   "../../examples/plugins/launcher",
   "../../examples/plugins/linear",
   "../../examples/plugins/live-instruments",

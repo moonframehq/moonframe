@@ -658,3 +658,110 @@ fn a_refused_close_leaves_a_chat_kept() {
     assert_eq!(app.ask(json!({ "close": id }))["ok"], true);
     assert!(!lock(&app.chats.state).kept.has(&id));
 }
+
+#[test]
+fn saved_pokes_keep_their_sender_without_polluting_search() {
+    use {
+        crate::history::said,
+        herdr_chat_protocol::{Entry, EntryId, EntryKind, Guest, Transcript},
+        moonframe_chat_view::{Limits, Row, poke, prepare},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = db(dir.path());
+    let transcript = Transcript {
+        entries: vec![
+            Entry {
+                id: EntryId(1),
+                kind: EntryKind::User {
+                    text: poke::poke("forum", "Done with cart.ts?"),
+                    files: 0,
+                    note: None,
+                    guest: None,
+                },
+            },
+            Entry {
+                id: EntryId(2),
+                kind: EntryKind::Agent {
+                    text: "Yes, all tests pass.".to_owned(),
+                },
+            },
+        ],
+        ..Transcript::default()
+    };
+
+    let mut words = said_by("poked", NOW, &[]);
+    words.said = said::of(&transcript);
+    assert_eq!(words.said[0].poke.as_deref(), Some("forum"));
+    assert_eq!(words.said[0].text, "Done with cart.ts?");
+
+    db.save(&words, NOW).unwrap();
+    // Title and search see only the visible body, never the `<app-poke>` wrapper rules.
+    assert!(find(&db, "cart").iter().any(|(id, _)| id == "poked"));
+    assert!(find(&db, "app-poke").is_empty());
+
+    // Restoring from SQLite keeps the poke sender in the rendered view.
+    let loaded = db.said("poked").unwrap();
+    assert_eq!(loaded, words.said);
+    let restored = Transcript {
+        entries: said::entries(loaded),
+        ..Transcript::default()
+    };
+    let view = prepare(&restored, &Limits::FULL);
+    match &view.rows[0] {
+        Row::User { text, poke, .. } => {
+            assert_eq!(text, "Done with cart.ts?");
+            assert_eq!(poke.as_deref(), Some("forum"));
+        },
+        other => panic!("expected poked user row, got {other:?}"),
+    }
+
+    // A guest message containing `<app-poke>` is never saved or restored as a poke.
+    let spoofed_poke = poke::poke("forum", "Not a poke");
+    let guest_transcript = Transcript {
+        entries: vec![Entry {
+            id: EntryId(1),
+            kind: EntryKind::User {
+                text: spoofed_poke.clone(),
+                files: 0,
+                note: None,
+                guest: Some(Guest {
+                    name: "Bob".to_owned(),
+                    tool: "tma".to_owned(),
+                }),
+            },
+        }],
+        ..Transcript::default()
+    };
+    let mut guest_words = said_by("guest", NOW, &[]);
+    guest_words.said = said::of(&guest_transcript);
+    assert_eq!(guest_words.said[0].poke, None);
+    assert_eq!(guest_words.said[0].text, spoofed_poke);
+    db.save(&guest_words, NOW).unwrap();
+    let guest_restored = Transcript {
+        entries: said::entries(db.said("guest").unwrap()),
+        ..Transcript::default()
+    };
+    match &prepare(&guest_restored, &Limits::FULL).rows[0] {
+        Row::User {
+            text, guest, poke, ..
+        } => {
+            assert_eq!(text, &spoofed_poke);
+            assert_eq!(guest.as_deref(), Some("Bob via tma"));
+            assert_eq!(*poke, None);
+        },
+        other => panic!("expected guest user row, got {other:?}"),
+    }
+
+    // Claude's JSONL reader also preserves the poke sender.
+    let path = dir.path().join("poked.jsonl");
+    let line = json!({
+        "type": "user",
+        "message": { "content": poke::poke("forum", "Ready for 2.4?") }
+    });
+    std::fs::write(&path, format!("{line}\n")).unwrap();
+    let (from_claude, _) = claude::read(&path, || false).unwrap();
+    assert_eq!(from_claude.len(), 1);
+    assert_eq!(from_claude[0].poke.as_deref(), Some("forum"));
+    assert_eq!(from_claude[0].text, "Ready for 2.4?");
+}

@@ -151,6 +151,7 @@ mod offers;
 mod output;
 mod own;
 mod place;
+mod poke;
 mod program;
 mod project;
 mod publish;
@@ -343,6 +344,7 @@ pub(crate) struct State {
     pub(crate) remote: remote::Remote,
     /// Auto, by chat.
     pub(crate) autos: auto::Autos,
+    pub(crate) pokes: poke::Pokes,
     /// The apps kept in the activity bar, and those taken off it.
     pub(crate) bar: bar::Bar,
     /// The styles the user picked for the parts of the window.
@@ -402,6 +404,7 @@ impl State {
         let Some(pending) = self.pending.remove(&id) else {
             return;
         };
+        self.pokes.rejected(&pending.chat, id);
         let answer = json!({
             "reply": pending.reply, "action": pending.action, "ok": false, "error": why,
         });
@@ -842,6 +845,7 @@ impl Chats {
             "favorite" => keep::favorite(&self.state, owner, message),
             "interface" => interface::handle(&self.state, message),
             "keep_app" | "drop_app" => bar::handle(&self.state, action, message),
+            "poke" => self.poke(host, from, message),
             "keep_chat" | "keep_only" => {
                 kept::handle(&self.state, host, (from, owner), action, message)
             },
@@ -918,69 +922,7 @@ impl Chats {
     }
 }
 
-/// Sends `command` as [`Chats::command`] does.
-fn send_command(
-    state: &mut State,
-    from: &str,
-    id: &str,
-    command: Command,
-    (reply, action): (Value, &'static str),
-) -> Result<Option<Value>, String> {
-    let (command, answered) = auto::mark(state, id, command);
-    let suggests = state.suggests;
-    let waits = hold::waits(state, id, &command);
-    let restarts = state.chat(id).is_some_and(Chat::restarts);
-    let chat = state
-        .chat_mut(id)
-        .filter(|chat| chat.owner == owner(from))
-        .ok_or_else(|| "no such chat".to_owned())?;
-    let command_id = CommandId::random();
-    let prompts = matches!(
-        &command,
-        Command::Prompt { text, .. } if !bang::is_slash_command(text)
-    );
-    let supersedes = matches!(command, Command::Cancel | Command::SendNow { .. })
-        || matches!(command, Command::Prompt { .. }) && (!chat.fresh || !prompts);
-    let uploads = chat.uploads(&command);
-    match chat.writer.as_mut() {
-        Some(writer) if !uploads && !waits && chat.held.is_empty() => {
-            if !link::command(writer, command_id, command, suggests) {
-                return Err("the chat's program did not take it".to_owned());
-            }
-        },
-        None if !restarts && !matches!(chat.phase, Phase::Starting | Phase::Reconnecting) => {
-            return Err("the chat is not running".to_owned());
-        },
-        _ => {
-            let kept = if uploads {
-                chat.upload(command_id, command)
-            } else {
-                chat.hold(command_id, command)
-            };
-            if !kept {
-                return Err("the chat is not ready yet".to_owned());
-            }
-        },
-    }
-    if supersedes {
-        chat.validation = None;
-    }
-    // The start's context belongs to the first prompt sent, even one that
-    // brought its own instead.
-    if prompts {
-        chat.context = None;
-        chat.fresh = false;
-    }
-    state.autos.answered(id, answered);
-    state.pending.insert(command_id, Pending {
-        chat: id.to_owned(),
-        to: from.to_owned(),
-        reply,
-        action,
-    });
-    // Answered when the program acknowledges it.
-    Ok(None)
-}
+use commands::send as send_command;
 
 fn now_ms() -> u64 {
     SystemTime::now()

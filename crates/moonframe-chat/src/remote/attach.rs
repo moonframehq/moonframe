@@ -103,6 +103,12 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
         let tools = chat.host.as_ref().is_some_and(|on| on.tools.is_on());
         (goal, chat.agent.clone(), settings, tools)
     };
+    // Not under the lock: it waits on the app's window.
+    let plugins = if tools {
+        moonframe_providers::mcp::elsewhere::tools()
+    } else {
+        Vec::new()
+    };
     let started = goal.hosts.machine(&goal.host).and_then(|machine| {
         machine.try_anew();
         let script = scripts::start(&Start {
@@ -113,6 +119,7 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             settings: settings.as_deref(),
             asks,
             tools,
+            plugins,
         });
         let said = machine.run(&script, SAID)?;
         let cwd = at(&goal.place, &said).ok_or_else(|| {
