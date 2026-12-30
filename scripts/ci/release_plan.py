@@ -90,11 +90,15 @@ def releases(tags, changed):
 
 
 def in_moonframe(path):
-    """Whether `path` is of what an app finds in Moonframe as it runs: the
-    code of its executable, or its components. Not its tests."""
-    if not path.startswith(("app/", "crates/")) or not path.endswith((".luau", ".rs", ".toml")):
+    """Whether `path` is of what an app finds in Moonframe as it runs: its
+    components, or what its executable is made of. That embeds files of any
+    kind (scripts, icons, SQL, guides), so all count but tests and what only
+    describes a crate."""
+    if not path.startswith(("app/", "crates/")):
         return False
     *folders, name = path.split("/")
+    if name.startswith(("LICENSE", "README", "UPSTREAM")) or name.endswith(".snap"):
+        return False
     return not ({"benches", "e2e", "tests"}.intersection(folders) or re.search(r"(^|_)(bench|tests?)\.rs$", name))
 
 

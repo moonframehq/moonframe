@@ -122,7 +122,11 @@ class ReleasePlan(unittest.TestCase):
             # And a plugin with a permission it did not know.
             (["examples/plugins/forum/moonframe.toml", "crates/moonframe-core/src/workspace/suggest.rs"], True),
             (["apps/simple/main.luau", "app/components/progress.luau"], True),
+            # Built into the executable, whatever their kind.
+            (["apps/simple/main.luau", "crates/moonframe/src/web_view/host.js"], True),
+            (["apps/simple/main.luau", "crates/moonframe-acp/src/guide.md"], True),
             (["apps/simple/main.luau"], False),
+            (["apps/simple/main.luau", "crates/moonframe-html/README.md"], False),
             ([host], False),
             (["apps/folio/main.luau", host], False),
             (["apps/simple/main.luau", "crates/moonframe-core/src/tests/simple_update.rs", "docs/plugins.md",
