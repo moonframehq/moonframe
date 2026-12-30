@@ -8,11 +8,11 @@
 
 use {
     super::{Chosen, MAX_QUESTION, WAIT, Which, Windows, asker, confirmed, unasked},
-    crate::{page_pictures, presence},
+    crate::{app::agents::Caller, page_pictures, presence},
     base64::{Engine as _, engine::general_purpose::STANDARD as BASE64},
     moonframe_core::{AgentTool, AgentTools, ToolAnswer},
     moonframe_providers::mcp::{
-        socket,
+        elsewhere, socket,
         stdio::{Server, Told},
     },
     serde::Deserialize,
@@ -89,6 +89,58 @@ pub(crate) fn servers(exe: &Path, window: Option<&str>) -> Vec<Value> {
         .collect()
 }
 
+/// The tools a chat on another computer may be given (`elsewhere`). One that
+/// asks each time is not: the app's dialog would say nothing of where from.
+/// Waits on the app's window: never for its thread.
+pub(crate) fn elsewhere() -> Vec<elsewhere::Tool> {
+    let Some(windows) = WINDOWS.get().map(|windows| locked(windows).clone()) else {
+        return Vec::new();
+    };
+    match windows.on(Which::Front, WAIT, |app, _, _| Ok(app.agent_tools())) {
+        Ok((given, _)) => sent_elsewhere(&given),
+        Err(error) => {
+            tracing::warn!("a chat elsewhere gets no plugin's tools: {error}");
+            Vec::new()
+        },
+    }
+}
+
+fn sent_elsewhere(given: &[AgentTools]) -> Vec<elsewhere::Tool> {
+    let mut sent = Vec::new();
+    for one in given {
+        for tool in one.tools.iter().filter(|tool| tool.elsewhere && !tool.asks) {
+            let Some(name) = elsewhere::name(&one.name, &tool.name) else {
+                tracing::warn!("{}: `{}` is no name for elsewhere", one.name, tool.name);
+                continue;
+            };
+            let mut listed = listed(tool);
+            listed["name"] = json!(name);
+            sent.push(elsewhere::Tool {
+                name,
+                listed,
+                unasked: one.unasked,
+            });
+        }
+    }
+    sent
+}
+
+/// Calls the tool `tool` of the mod `name` for an agent elsewhere, which the
+/// user let do so, and waits for what it says.
+pub(crate) fn call_elsewhere(
+    from: &elsewhere::From,
+    (name, tool): (&str, &str),
+    args: &Value,
+) -> Result<String, String> {
+    let windows = WINDOWS.get().map(|windows| locked(windows).clone());
+    let windows = windows.ok_or("the app has no window")?;
+    let who = Caller {
+        window: from.window.clone(),
+        host: Some(from.host.clone()),
+    };
+    call(&windows, who, (name.to_owned(), tool.to_owned()), args).map(|told| told.text)
+}
+
 /// What a plugin's server asks the app.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "plugin", rename_all = "snake_case")]
@@ -117,8 +169,14 @@ pub(super) fn answer(
     Some(asker(line, key).and_then(|who| {
         let asked = serde_json::from_value(line_).map_err(|error| error.to_string())?;
         match asked {
-            Asked::Call { name, tool, args } => call(windows, &who, (name, tool), &args)
-                .map(|told| json!({ "text": told.text, "png": told.png })),
+            Asked::Call { name, tool, args } => {
+                let who = Caller {
+                    window: who,
+                    host: None,
+                };
+                call(windows, who, (name, tool), &args)
+                    .map(|told| json!({ "text": told.text, "png": told.png }))
+            },
             Asked::Tools { name } => {
                 let find =
                     move |tools: Vec<AgentTools>| tools.into_iter().find(|one| one.name == name);
@@ -156,24 +214,27 @@ fn listed(tool: &AgentTool) -> Value {
     })
 }
 
-/// Calls a tool of a mod's, for the agent of the chat `who`, and waits for
-/// what it says.
+/// Calls a tool of a mod's, for the agent `who`, and waits for what it says.
 fn call(
     windows: &Windows,
-    who: &str,
+    who: Caller,
     (name, tool): (String, String),
     args: &Value,
 ) -> Result<Told, String> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    presence::may_act(who)?;
+    presence::may_act(&who.window)?;
     let given = moonframe_providers::from_json(args).map_err(|error| error.to_string())?;
     let of = name.clone();
     let (found, window) = windows.on(Which::Front, WAIT, move |app, _, _| {
         app.agent_tool(&of, &tool)
     })?;
+    let remote = who.host.is_some();
+    if remote && (!found.elsewhere || found.asks) {
+        return Err("There is no such tool.".to_owned());
+    }
     if found.asks {
         asked(windows, window, &name, &found, args)?;
-        presence::may_act(who)?;
+        presence::may_act(&who.window)?;
     } else {
         unasked()?;
     }
@@ -184,15 +245,19 @@ fn call(
         of: name.clone(),
         tell,
     });
-    let (of, who) = (name.clone(), who.to_owned());
+    let of = name.clone();
     windows.on(Which::At(window), WAIT, move |app, _, cx| {
-        app.call_for_agent(&who, (&of, &found), (given, &id), found.asks, cx)
+        app.call_for_agent(who, (&of, &found), (given, &id), found.asks, cx)
     })?;
     let told = told
         .recv_timeout(ANSWERS)
         .map_err(|_| format!("`{name}` did not answer in time"));
     drop(waiting);
-    let (answer, capture) = told?;
+    let (mut answer, capture) = told?;
+    if remote {
+        // Remote calls only return text.
+        answer.picture = None;
+    }
     tool_result(&crate::paths::images(), &name, answer, capture)
 }
 
@@ -389,6 +454,7 @@ mod tests {
             ]),
             reads: true,
             asks: false,
+            elsewhere: false,
         });
         let schema = &tool["inputSchema"];
         assert_eq!(schema["required"], json!(["query"]));
@@ -454,6 +520,7 @@ mod tests {
                 takes: BTreeMap::new(),
                 reads: false,
                 asks: false,
+                elsewhere: false,
             }],
             unasked,
         };
@@ -467,6 +534,34 @@ mod tests {
             gives("a", "_b", true),
         ];
         assert_eq!(trusted(&given), ["mcp__plugin-brain__recall"]);
+    }
+
+    #[test]
+    fn only_tools_that_say_so_and_never_ask_go_elsewhere() {
+        let tool = |name: &str, elsewhere, asks| AgentTool {
+            name: name.to_owned(),
+            about: "What.".to_owned(),
+            takes: BTreeMap::new(),
+            reads: false,
+            asks,
+            elsewhere,
+        };
+        let sent = sent_elsewhere(&[AgentTools {
+            name: "forum".to_owned(),
+            tools: vec![
+                tool("post", true, false),
+                tool("wipe", true, true),
+                tool("here", false, false),
+                tool("a__b", true, false),
+            ],
+            unasked: true,
+        }]);
+        let [post] = &sent[..] else {
+            panic!("{sent:?}");
+        };
+        assert_eq!((post.name.as_str(), post.unasked), ("forum__post", true));
+        assert_eq!(post.listed["name"], "forum__post");
+        assert_eq!(post.listed["inputSchema"]["type"], "object");
     }
 
     #[test]

@@ -22,6 +22,7 @@ local palette_asks = use "palette-asks"
 local app_bar = use "app-bar"
 local popup_desk = use "popup-desk"
 local new_worktree = use "new-worktree"
+local plugin_chats = use "plugin-chats"
 local plugin_show = use "plugin-show"
 local plugin_stage = use "plugin-stage"
 local simple_apps = use "simple-apps"
@@ -44,6 +45,7 @@ local work: any = work_chats { data = true }
 local many: any = forget_chats { data = true }
 local popups: any = popup_desk { data = true }
 local shows: any = plugin_show { data = true }
+local chat_asks: any = plugin_chats { data = true }
 local stages: any = plugin_stage { data = true }
 local palette: any = palette_asks { data = true }
 local layouts: any = layout_asks { data = true }
@@ -126,6 +128,7 @@ type State = {
 	-- A chat's Tools panel is open (components/mcp-servers), so closing Earlier
 	-- Chats keeps the room it needs: the `n` of the chat an agent opened it for.
 	tools: boolean | number,
+	poked: number?, -- components/plugin-chats
 	-- The `n` of the last `simple/open` acted on: a topic keeps its last
 	-- value, so a reload or the next launch hears it again.
 	heard: number,
@@ -616,12 +619,6 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "app-go#go", msg = msg.go or msg.value }, msg.value and { to = "topic:simple/go", msg = false } or nil }
 	elseif msg.topic == "work/ask" then
 		return state, work.hear(state, msg.value, { open = open, fresh = fresh, size = CHAT })
-	elseif msg.topic == "app/suggested" then
-		local last = state.suggested
-		-- Its box shows: a copy, an example or an app of the bar may be over it.
-		state.copy, state.example, state.home, state.app = nil, nil, nil, nil
-		state.suggested = { n = (if last then last.n else 0) + 1, seat = state.current or state.last + 1, text = msg.value.text, by = msg.value.by } :: any
-		return state, close_history(state)
 	elseif msg.topic == "app/start-chat" then
 		-- As Home does: never with what is drafted for a new chat.
 		state.home = true
@@ -630,8 +627,8 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, shows.show(state, msg.value, SHELL)
 	elseif msg.shown_note then
 		return state, shows.heard(state, msg.shown_note, SHELL)
-	elseif msg.topic == "app/keep-chat" or msg.topic == "app/keepers" then
-		return state, { { to = "provider:chat", msg = if msg.topic == "app/keepers" then { keep_only = msg.value } else { keep_chat = msg.value.chat, on = msg.value.on, by = msg.value.by } } }
+	elseif msg.topic == "app/suggested" or msg.topic == "app/keep-chat" or msg.topic == "app/keepers" or msg.topic == "app/poke-chat" or msg.action == "poke" then
+		return state, chat_asks.step(state, msg, close_history)
 	elseif msg.sidebar ~= nil then
 		state.sidebar = msg.sidebar == true
 		if state.sidebar then
@@ -821,7 +818,7 @@ return mod<<State>> {
 		return state, sends
 	end,
 
-	subscribe = { "app/window", "simple/arranged", "simple/open", "simple/go", "simple/stage", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "app/broken", "work/ask" },
+	subscribe = { "app/window", "simple/arranged", "simple/open", "simple/go", "simple/stage", "app/suggested", "app/show", "app/start-chat", "app/keep-chat", "app/keepers", "app/poke-chat", "app/broken", "work/ask" },
 
 	-- While no text field has the keyboard: a chat's window may have a ⌘F of
 	-- its own.

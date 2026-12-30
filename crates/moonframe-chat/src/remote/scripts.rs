@@ -10,6 +10,7 @@
 use {
     super::shell::NO_PROGRAM,
     herdr_chat_protocol::{ENDPOINT_ENV, EndpointId, SETTINGS_ENV, mux},
+    moonframe_providers::mcp::elsewhere,
     sheprd_client::shell_quote,
 };
 
@@ -195,6 +196,8 @@ pub(crate) struct Start<'a> {
     pub(crate) asks: bool,
     /// Its agent gets this computer's tools (see `tools`).
     pub(crate) tools: bool,
+    /// And these of plugins, with them.
+    pub(crate) plugins: Vec<elsewhere::Tool>,
 }
 
 /// Starts the chat, unless it already runs, and answers its folder once it
@@ -213,7 +216,9 @@ pub(super) fn start(start: &Start<'_>) -> String {
         Some(settings) => format!("export {SETTINGS_ENV}={}\n", shell_quote(settings)),
         None => format!("unset {SETTINGS_ENV}\n"),
     };
-    let offer = start.tools.then(|| super::tools::offer(start.place));
+    let offer = start
+        .tools
+        .then(|| super::tools::offer(start.place, start.plugins.clone()));
     let offer = offer.flatten().unwrap_or_default();
     format!(
         "umask 077
