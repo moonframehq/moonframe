@@ -44,6 +44,7 @@ fn activity(id: &str, state: ActivityState, finished_ms: Option<u64>) -> Activit
         call_id: id.to_owned(),
         detail: Some("Read a.rs".to_owned()),
         finished_ms,
+        hidden_steps: vec![],
         kind: ActivityKind::Subagent,
         label: format!("Look into {id}"),
         started_ms: 1_000,
