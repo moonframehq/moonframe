@@ -686,7 +686,7 @@ fn the_windows_the_brief_shows_draw_with_no_problem() {
 #[test]
 fn a_chat_from_telegram_gets_the_brief_with_the_first_prompt_typed_here() {
     let (_user, mut ws) = simple(&[]);
-    let known = |unbriefed: bool| {
+    let known = |unbriefed: bool, status: &str, at: &str| {
         let mut service = service(&[("a", "/mods/window-4")]);
         let Data::Map(fields) = &mut service else {
             panic!("a map");
@@ -697,11 +697,13 @@ fn a_chat_from_telegram_gets_the_brief_with_the_first_prompt_typed_here() {
             ("cwd", "/mods/window-4".into()),
             ("status", "live".into()),
             ("unbriefed", unbriefed.into()),
+            ("view", Data::map([("status", status.into())])),
         ]);
         fields.insert("chats".into(), Data::List(vec![chat]));
+        fields.insert("cwd".into(), at.into());
         service
     };
-    ws.set_host("chat", known(true));
+    ws.set_host("chat", known(true, "working", "/old"));
     let (to, msg) = ws
         .agent_command(SHELL, "show_chat", Some("4:a"), false)
         .unwrap();
@@ -714,11 +716,20 @@ fn a_chat_from_telegram_gets_the_brief_with_the_first_prompt_typed_here() {
         let mut sent = sent.filter(|msg| msg.get("prompt").is_some());
         sent.next().unwrap().get("context").cloned()
     };
-    let Some(Data::String(brief)) = prompt(&mut ws) else {
-        panic!("no brief");
-    };
-    assert!(brief.contains("/mods/window-4/main.luau"));
-    ws.set_host("chat", known(false));
+    // Written once for an answer under way, and anew after it.
+    for (status, at, told) in [
+        ("working", "/old", "/old"),
+        ("working", "/mods", "/old"),
+        ("idle", "/mods", "/mods"),
+    ] {
+        ws.set_host("chat", known(true, status, at));
+        let Some(Data::String(brief)) = prompt(&mut ws) else {
+            panic!("no brief");
+        };
+        let file = format!("{told}/window-4/main.luau");
+        assert!(brief.contains(&file), "{status} {at}");
+    }
+    ws.set_host("chat", known(false, "idle", "/mods"));
     assert_eq!(prompt(&mut ws), None);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
 }

@@ -1,7 +1,8 @@
 //! Times what a word of an answer costs Simple with several chats open at
 //! once: the publication, and every view that ran after it. All of them answer
 //! at the same time, each with 40 messages. Then a click from one to the next,
-//! and a step of the window being resized:
+//! and a step of the window being resized. `telegram` is one chat, started from
+//! there and not told yet what it can build:
 //!
 //!   cargo bench --locked -p moonframe-core --bench simple_layouts_bench
 //!   cargo bench --locked -p moonframe-core --bench simple_layouts_bench -- beside-2-word
@@ -24,6 +25,8 @@ const ITERATIONS: usize = 150;
 const WARMUP: usize = 20;
 /// The chats the list has: those not open share their title alone.
 const CHATS: usize = 30;
+/// The case of a chat from Telegram, which has the layout of any one chat.
+const TELEGRAM: &str = "telegram";
 
 fn repo() -> PathBuf {
     std::env::var_os("MOONFRAME_SIMPLE_REPO").map_or_else(
@@ -37,7 +40,7 @@ fn list(items: impl IntoIterator<Item = Data>) -> Data {
 }
 
 /// Chat `n`, whose last message grows by a word each `round` while it answers.
-fn chat(n: usize, round: usize, answers: bool) -> Data {
+fn chat(n: usize, round: usize, answers: bool, unbriefed: bool) -> Data {
     let words =
         "Some words of an answer, as an agent writes them, with `code` and **weight**. ".repeat(6);
     let rows = (0..if answers {
@@ -76,6 +79,7 @@ fn chat(n: usize, round: usize, answers: bool) -> Data {
         ("owner", "shell".into()),
         ("cwd", format!("/mods/window-{n}").into()),
         ("status", "live".into()),
+        ("unbriefed", unbriefed.into()),
         (
             "view",
             Data::map([
@@ -88,6 +92,12 @@ fn chat(n: usize, round: usize, answers: bool) -> Data {
 }
 
 fn service(layout: &str, open: usize, round: usize) -> Data {
+    let unbriefed = layout == TELEGRAM;
+    let layout = if unbriefed {
+        "single"
+    } else {
+        layout
+    };
     Data::map([
         ("available", true.into()),
         ("default", "claude".into()),
@@ -95,7 +105,7 @@ fn service(layout: &str, open: usize, round: usize) -> Data {
         ("interface", Data::map([("layout", layout.into())])),
         (
             "chats",
-            list((1..=CHATS).map(|n| chat(n, round, n <= open))),
+            list((1..=CHATS).map(|n| chat(n, round, n <= open, unbriefed))),
         ),
     ])
 }
@@ -206,6 +216,7 @@ fn wanted(case: &str) -> bool {
 fn main() -> BenchResult {
     for (layout, open) in [
         ("single", 1),
+        (TELEGRAM, 1),
         ("beside", 1),
         ("beside", 2),
         ("beside", 3),

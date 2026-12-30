@@ -629,4 +629,17 @@ fn a_chat_that_left_memory_is_gone_on_with() {
     until_loaded(&mut rig);
     assert!(rig.chats.channels.held.is_empty());
     assert!(matches!(&rig.told()[..], [Told::Problem { .. }]));
+
+    // One that can't be read is not gone: no new chat takes its place.
+    lock(&rig.chats.state).chats.retain(|chat| chat.id != "c1");
+    let db = rusqlite::Connection::open(rig._dir.path().join("chats.sqlite")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute_batch("ALTER TABLE pinned RENAME TO away")
+        .unwrap();
+    rig.ask("And now?");
+    until_loaded(&mut rig);
+    let why = UNREAD.to_owned();
+    assert_eq!(rig.told(), [Told::Problem { why, more: false }]);
+    assert!(rig.chats.channels.held.is_empty());
+    assert_eq!(lock(&rig.chats.state).chats.len(), 2);
 }

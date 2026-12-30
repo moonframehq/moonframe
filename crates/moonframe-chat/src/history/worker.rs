@@ -3,7 +3,7 @@
 
 use {
     super::{
-        Ask, Job, Wake, claude,
+        Ask, Job, Loaded, Wake, claude,
         db::{Db, Fault, Record, Result, time},
         pages::{self, Now, Place},
         past::Stands,
@@ -257,17 +257,22 @@ impl Worker {
             },
             Job::Load(chat) => {
                 let loaded = if self.deleted.contains(&chat) {
-                    Err("no such chat".into())
+                    Ok(false)
                 } else {
                     // At once, or it could leave memory again as it comes.
                     self.load(&chat, |state| {
-                        state.history.loaded.push((chat.clone(), true));
+                        state.history.loaded.push((chat.clone(), Loaded::Here));
                     })
                 };
-                if loaded.is_err() {
-                    lock(&self.shared).history.loaded.push((chat, false));
+                let missed = match &loaded {
+                    Ok(true) => None,
+                    Ok(false) => Some(Loaded::Gone),
+                    Err(_) => Some(Loaded::Failed),
+                };
+                if let Some(missed) = missed {
+                    lock(&self.shared).history.loaded.push((chat, missed));
                 }
-                self.log(loaded);
+                self.log(loaded.map(drop));
                 self.host.wake();
             },
             Job::Launch => {
@@ -567,7 +572,7 @@ impl Worker {
 
     /// Loads the chat `id` for a window that shows it.
     pub(super) fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
-        self.load(id, |state| {
+        let found = self.load(id, |state| {
             state.show(id);
             if wake {
                 state.history.wakes.push(Wake {
@@ -575,12 +580,16 @@ impl Worker {
                     chat: id.to_owned(),
                 });
             }
-        })
+        })?;
+        if !found {
+            return Err("no such chat".into());
+        }
+        Ok(())
     }
 
     /// Loads the chat `id` among the others, with what was said in it, and does
-    /// `then` before any may leave memory for it.
-    fn load(&self, id: &str, then: impl FnOnce(&mut crate::State)) -> Result<()> {
+    /// `then` before any may leave memory for it. False where there is none.
+    fn load(&self, id: &str, then: impl FnOnce(&mut crate::State)) -> Result<bool> {
         let found = self.db.one(
             "SELECT n, owner, agent, cwd, created, session, favorite, asleep, title,
                 hosts.id, hosts.name, pinned.folder, unbriefed.chat IS NOT NULL
@@ -610,7 +619,9 @@ impl Worker {
                 Ok((row.get(0)?, chat))
             },
         )?;
-        let (n, mut chat): (i64, Chat) = found.ok_or("no such chat")?;
+        let Some((n, mut chat)): Option<(i64, Chat)> = found else {
+            return Ok(false);
+        };
         chat.recall(self.db.messages(n)?);
         if chat.host.is_some() {
             chat.show_kept_window();
@@ -627,7 +638,7 @@ impl Worker {
         state.dirty = true;
         drop(state);
         self.host.wake();
-        Ok(())
+        Ok(true)
     }
 }
 

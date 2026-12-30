@@ -156,6 +156,16 @@ impl Ask {
     }
 }
 
+/// What came of loading a chat no window asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Loaded {
+    /// It may be there: the history could not be read.
+    Failed,
+    /// There is none, as of one deleted.
+    Gone,
+    Here,
+}
+
 /// A chat to start again now that it is loaded.
 struct Wake {
     owner: String,
@@ -185,9 +195,9 @@ pub(crate) struct History {
     /// The day the pages' headings are for.
     day: i32,
     wakes: Vec<Wake>,
-    /// Chats asked for with [`Self::load`], once looked for, and whether they
-    /// are loaded now: they stay so while they are here.
-    pub(crate) loaded: Vec<(String, bool)>,
+    /// Chats asked for with [`Self::load`], once looked for: those loaded stay
+    /// so while they are here.
+    pub(crate) loaded: Vec<(String, Loaded)>,
     /// `[settings] keep`.
     keep: Option<usize>,
     /// The user's folder over the app, and in it the one its chats work in,

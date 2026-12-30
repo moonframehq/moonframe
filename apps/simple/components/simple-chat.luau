@@ -626,15 +626,23 @@ local function elsewhere(service: any, id: string?): boolean
 	return false
 end
 
--- Whether the chat `id` was started from Telegram and has not been told yet
--- what it can build here: its next prompt typed here says so.
-local function unbriefed(service: any, id: string?): boolean
-	for _, chat in if id and service then service.chats or {} else {} do
-		if chat.id == id then
-			return chat.unbriefed == true
+-- By chat, the brief of one that answers, as `untold` last wrote it.
+local kept: { [string]: string } = {}
+
+-- The brief the chat `id` still lacks, as one started from Telegram does: its
+-- next prompt typed here brings it. It is long, and this runs with each word
+-- of an answer, so it is written once for all of them.
+local function untold(app: any, id: string?, name: string): string?
+	for _, chat in if id and app.chat then app.chat.chats or {} else {} do
+		if chat.id ~= id then
+			continue
 		end
+		local works = chat.unbriefed and chat.view and chat.view.status == "working"
+		local told = if not chat.unbriefed then nil else (works and kept[chat.id]) or brief(app, name, nil)
+		kept[chat.id] = if works then told else nil
+		return told
 	end
-	return false
+	return nil
 end
 
 -- What shows in place of a new chat while this computer has no agent, or one
@@ -708,13 +716,10 @@ return component {
 			local voice_chat: any = use "voice-chat"
 			voice = voice_chat { id = `voice-{props.seat}`, chat = props.chat, voice = app.voice, window = app.window }
 		end
-		-- Long, and this runs with each word of an answer: only made where it is sent.
-		local function about(): string
-			return if tree then tree.brief else brief(app, window, props.seed)
-		end
 		local notes: { string } = {}
-		if unbriefed(service, props.chat) then
-			table.insert(notes, about())
+		local lacks = untold(app, props.chat, window)
+		if lacks then
+			table.insert(notes, lacks)
 		end
 		local blank = props.blank and not windowless and not elsewhere(service, props.chat)
 		if blank then
@@ -754,8 +759,9 @@ return component {
 			focus = not props.beside,
 			-- A first prompt's `context` takes the brief's place, so a new chat in an
 			-- app's panel has its note in the brief, and later prompts in `context`.
-			-- One started has had it, or is told with its next prompt (`unbriefed`).
-			brief = if props.chat then nil else about() .. if #notes > 0 and not blank then `\n\n{together(notes)}` else "",
+			-- One started has had it, or lacks it (`untold`): it is long, and this runs
+			-- with each word of an answer.
+			brief = if props.chat then nil else (if tree then tree.brief else brief(app, window, props.seed)) .. if #notes > 0 and not blank then `\n\n{together(notes)}` else "",
 			-- A saved UI, or a tab here to fill, is changed where it is kept.
 			machines = props.seed == nil and not props.blank and tree == nil,
 			remote_brief = REMOTE,

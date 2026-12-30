@@ -15,7 +15,9 @@
 //! its `context`.
 
 use {
-    crate::{Chat, Chats, Phase, State, bang, lock, missing, offers, send_command},
+    crate::{
+        Chat, Chats, Phase, State, bang, history::Loaded, lock, missing, offers, send_command,
+    },
     herdr_chat_protocol::{
         Command, Device, Entry, EntryId, EntryKind, Origin, PermissionId, Status, Transcript,
         TurnEnd, Via,
@@ -43,6 +45,7 @@ const SHOWS: Duration = Duration::from_secs(60);
 const MAX_WHAT: usize = 300;
 /// Prompts of one channel that wait for its chat.
 const MAX_WAITING: usize = 8;
+const UNREAD: &str = "The chat could not be read, so this was not sent. Send it again, or send /new for another chat.";
 const TOO_MUCH: &str = "Too much waits already. Try again after the next answer.";
 
 /// What the agent is told with each prompt from there.
@@ -251,7 +254,8 @@ impl Chats {
     }
 
     /// Goes on with the prompts whose chat the history has looked for: in it,
-    /// or where it is gone in a new one.
+    /// or where it is gone in a new one. Not where it could not be read, as a
+    /// new one knows nothing of what they are about.
     fn go_on_with_loaded(&mut self, host: &Handle) {
         // On the list until its prompts are sent, which keeps it in memory.
         let loaded = lock(&self.state).history.loaded.clone();
@@ -261,9 +265,13 @@ impl Chats {
             for held in held.collect::<Vec<_>>() {
                 let place = Place {
                     thread: held.thread,
-                    chat: found.then(|| id.clone()),
+                    chat: (found == Loaded::Here).then(|| id.clone()),
                 };
-                let done = self.channel_prompt(host, &held.channel, place, held.text, false);
+                let done = if found == Loaded::Failed {
+                    Err(UNREAD.to_owned())
+                } else {
+                    self.channel_prompt(host, &held.channel, place, held.text, false)
+                };
                 self.channel_done(&held.channel, done);
             }
         }
