@@ -1,5 +1,6 @@
 //! Hands streams to the service: as the app starts or something changes there,
-//! and as an event is published or a plugin is turned on or off. All on the scheduler's own threads.
+//! and as an event is published, here or by another copy of the app, or a plugin
+//! is turned on or off. All on the scheduler's own threads.
 use {
     super::*,
     moonframe_events::{Event as Published, News},
@@ -20,6 +21,9 @@ pub(super) trait Source: Send + Sync {
     fn streams(&self) -> Result<BTreeMap<String, String>, String>;
     /// Its newest event with the package that one is from, read together.
     fn latest(&self, stream: &str) -> Result<Option<(Published, String)>, String>;
+    /// Has the news tell of other copies of the app too. Asked again, it does
+    /// nothing.
+    fn listen_elsewhere(&self);
 }
 
 struct Stored;
@@ -31,6 +35,10 @@ impl Source for Stored {
 
     fn latest(&self, stream: &str) -> Result<Option<(Published, String)>, String> {
         moonframe_events::latest(stream)
+    }
+
+    fn listen_elsewhere(&self) {
+        moonframe_events::listen_elsewhere();
     }
 }
 
@@ -93,17 +101,18 @@ pub(super) fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn listen(shared: &Weak<Shared>, news: &mpsc::Receiver<News>) {
     while let Ok(first) = news.recv() {
-        let (mut streams, mut packages) = (BTreeSet::new(), false);
+        let (mut streams, mut packages, mut elsewhere) = (BTreeSet::new(), false, false);
         for one in std::iter::once(first).chain(news.try_iter()) {
             match one {
                 News::Published(event) => _ = streams.insert(event.stream),
                 News::Packages => packages = true,
+                News::Elsewhere => elsewhere = true,
             }
         }
         let Some(shared) = shared.upgrade() else {
             return;
         };
-        if let Err(e) = shared.hear(&streams, packages) {
+        if let Err(e) = shared.hear(&streams, packages, elsewhere) {
             tracing::warn!("scheduler: events not handed over: {e}")
         }
     }
@@ -111,15 +120,22 @@ fn listen(shared: &Weak<Shared>, news: &mpsc::Receiver<News>) {
 
 impl Shared {
     /// What was published, and whether the plugins changed: the events of one
-    /// turned off are withdrawn before a check may read them.
-    fn hear(&self, streams: &BTreeSet<String>, packages: bool) -> Result<()> {
+    /// turned off are withdrawn before a check may read them. Another copy of
+    /// the app does not say what it published: all that is watched is read.
+    fn hear(&self, streams: &BTreeSet<String>, packages: bool, elsewhere: bool) -> Result<()> {
         let mut known = held(&self.known);
         let Some(now) = known.as_ref() else {
             return Ok(());
         };
+        let heard = if elsewhere {
+            &now.watched
+        } else {
+            streams
+        };
         if packages
+            || (elsewhere && self.source.streams().map_err(anyhow::Error::msg)? != now.all)
             || !streams.iter().all(|stream| now.all.contains_key(stream))
-            || !self.publish(now, streams.intersection(&now.watched))?
+            || !self.publish(now, heard.intersection(&now.watched))?
         {
             return self.sync(&mut known);
         }
@@ -132,6 +148,8 @@ impl Shared {
             let names: Vec<_> = all.keys().collect();
             let reply = (self.tell)("streams", json!({"streams":names,"packages":all}))?;
             let watched: BTreeSet<String> = serde_json::from_value(reply["watched"].clone())?;
+            // Only once there is a service to tell.
+            self.source.listen_elsewhere();
             let now = known.insert(Known { all, watched });
             if self.publish(now, now.watched.iter())? {
                 return Ok(());

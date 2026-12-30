@@ -751,7 +751,8 @@ end,
   attempt it is given up. One that was open as the app quit comes again at the
   next launch. So the same run can come twice: make that harmless.
 - Ask from `init`: asked for again unchanged, a job keeps its times. A new
-  time starts it over. New `data` alone does not.
+  time starts it over. New `data` alone does not. A one-time job
+  that ran does not run again for it.
 - Jobs run while the app is open. Those that came due while it was closed come
   as one run at the next launch, or as none with `missed = "skip"`.
 - With several windows open, or two copies of the app, one of them gets the run:

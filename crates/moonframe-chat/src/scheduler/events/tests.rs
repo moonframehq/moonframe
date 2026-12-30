@@ -36,6 +36,8 @@ impl Source for Store {
         let newest = all.iter().rev().find(|e| e.stream == stream);
         Ok(newest.map(|event| (event.clone(), package)))
     }
+
+    fn listen_elsewhere(&self) {}
 }
 
 /// A store, the service's side of what it was told, and the way to publish.
@@ -229,4 +231,24 @@ fn a_plugin_turned_off_is_said_at_once() {
     rig.publish.send(News::Packages).unwrap();
     let (op, said) = rig.next();
     assert_eq!((op.as_str(), &said["streams"]), ("streams", &json!([])));
+}
+
+#[test]
+fn what_another_copy_of_the_app_published_is_handed_over_at_once() {
+    let rig = rig(&["weather/reading"]);
+    held(&rig.store.0).push(event("weather/reading", 1));
+    rig.streams.sync().unwrap();
+    rig.next();
+    rig.next();
+    // It says that it did, not what.
+    held(&rig.store.0).push(event("weather/reading", 2));
+    rig.publish.send(News::Elsewhere).unwrap();
+    let (op, told) = rig.next();
+    assert_eq!((op.as_str(), &told["seq"]), ("stream", &json!(2)));
+    // A stream that is new is named.
+    held(&rig.store.0).push(event("other/news", 1));
+    rig.publish.send(News::Elsewhere).unwrap();
+    let (op, said) = rig.next();
+    assert_eq!(op, "streams");
+    assert!(said["streams"].to_string().contains("other/news"));
 }

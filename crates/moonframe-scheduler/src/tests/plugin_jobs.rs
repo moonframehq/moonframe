@@ -292,6 +292,22 @@ fn a_job_for_one_time_runs_once_however_often_it_is_asked_for() -> Result<()> {
         (&json!(false), &json!("done"))
     );
     assert!(taken(&db, NOW + 300)?.is_empty());
+    // Nor with other data, right after its time or long after.
+    for (now, city) in [(NOW + 101, "Rome"), (NOW + 9000, "Oslo")] {
+        job["data"] = json!({"city":city});
+        let other = ask(&db, now, "jobs_schedule", &job)?;
+        assert_eq!(
+            (&other["changed"], &other["state"]),
+            (&json!(true), &json!("done"))
+        );
+        assert!(taken(&db, now)?.is_empty());
+    }
+    // A new time is a new job.
+    job["trigger"]["at"] = json!(timestamp(NOW + 9100));
+    ask(&db, NOW + 9000, "jobs_schedule", &job)?;
+    assert_eq!(taken(&db, NOW + 9100)?[0]["data"]["city"], "Oslo");
+
+    job["trigger"]["at"] = json!(timestamp(NOW + 100));
     job["name"] = json!("too-late");
     assert_eq!(code(ask(&db, NOW + 300, "jobs_schedule", &job)), "expired");
     Ok(())

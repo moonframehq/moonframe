@@ -57,17 +57,35 @@ impl Bell {
     /// maybe more than once for a ring. What changed before this returns is
     /// not told: look for it after. Asked again, it does nothing.
     pub fn listen(&mut self, heard: impl Fn() + Send + 'static) {
+        let own = self.name.clone();
+        self.listen_to(move |name| name != own, heard);
+    }
+
+    /// As [`Bell::listen`], but hears no bell of this process: for one that
+    /// learns what happens here in another way.
+    pub fn listen_outside(&mut self, heard: impl Fn() + Send + 'static) {
+        let here = format!("{}-", std::process::id());
+        self.listen_to(
+            move |name| !name.to_string_lossy().starts_with(&here),
+            heard,
+        );
+    }
+
+    fn listen_to(
+        &mut self,
+        other: impl Fn(&OsStr) -> bool + Send + 'static,
+        heard: impl Fn() + Send + 'static,
+    ) {
         if self.watcher.is_some() {
             return;
         }
-        let own = self.name.clone();
         let watcher = fs::create_dir_all(&self.folder)
             .map_err(notify::Error::io)
             .and_then(|()| {
                 let mut watcher =
                     notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                         // An error may be events that were lost.
-                        if event.map_or(true, |event| from_another(&event, &own)) {
+                        if event.map_or(true, |event| from_another(&event, &other)) {
                             heard();
                         }
                     })?;
@@ -105,10 +123,14 @@ impl Drop for Bell {
 
 /// Whether `event` is another copy's file, or the folder itself: the system
 /// may only say that something in it changed.
-fn from_another(event: &notify::Event, own: &OsStr) -> bool {
+fn from_another(event: &notify::Event, other: &impl Fn(&OsStr) -> bool) -> bool {
     // Reading is an event too on some systems.
     !matches!(event.kind, EventKind::Access(_))
-        && (event.need_rescan() || event.paths.iter().any(|path| path.file_name() != Some(own)))
+        && (event.need_rescan()
+            || event
+                .paths
+                .iter()
+                .any(|path| path.file_name().is_none_or(other)))
 }
 
 #[cfg(test)]
@@ -148,6 +170,25 @@ mod tests {
 
         drop((one, two));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn one_that_listens_outside_hears_only_other_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut here, mut bell) = (
+            Bell::new(dir.path().to_owned()),
+            Bell::new(dir.path().to_owned()),
+        );
+        let (tell, told) = mpsc::channel();
+        bell.listen_outside(move || {
+            let _ = tell.send(());
+        });
+        while told.recv_timeout(QUIET).is_ok() {}
+        here.ring();
+        assert!(told.recv_timeout(QUIET).is_err(), "it heard its process");
+        // No process has this number.
+        fs::write(dir.path().join("0-0"), "1").unwrap();
+        told.recv_timeout(LONG).unwrap();
     }
 
     #[test]

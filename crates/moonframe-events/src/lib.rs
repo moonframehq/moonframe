@@ -36,6 +36,8 @@ use std::{
     sync::{Mutex, PoisonError, mpsc},
 };
 
+use moonframe_bell::Bell;
+
 // keep-sorted start
 mod engine;
 mod packages;
@@ -62,6 +64,8 @@ pub struct Event {
 /// What [`watch`] tells of.
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {
+    /// Another copy of the app published something, or may have: look for it.
+    Elsewhere,
     /// This run of the app published it, and it is on disk.
     Published(Event),
     /// Plugins came, went, or were turned on or off: [`streams`] may give
@@ -71,7 +75,11 @@ pub enum News {
 
 static WATCHERS: Mutex<Vec<mpsc::Sender<News>>> = Mutex::new(Vec::new());
 
-/// Tells of what happens from now on. Never blocks a publisher; drop the
+/// Hears the other copies of the app, once asked to.
+static OTHERS: Mutex<Option<Bell>> = Mutex::new(None);
+
+/// Tells of what happens from now on, in other copies of the app only after
+/// [`listen_elsewhere`]. Never blocks a publisher; drop the
 /// receiver to stop.
 pub fn watch() -> mpsc::Receiver<News> {
     let (sender, receiver) = mpsc::channel();
@@ -80,6 +88,23 @@ pub fn watch() -> mpsc::Receiver<News> {
         .unwrap_or_else(PoisonError::into_inner)
         .push(sender);
     receiver
+}
+
+/// From now on [`watch`] tells of [`News::Elsewhere`] too, first of what may
+/// have come before. Touches the disk the first time: not for the main thread.
+pub fn listen_elsewhere() {
+    listen_on(&OTHERS, || file().with_extension("bell"));
+}
+
+fn listen_on(others: &Mutex<Option<Bell>>, folder: impl FnOnce() -> PathBuf) {
+    let mut others = others.lock().unwrap_or_else(PoisonError::into_inner);
+    if others.is_some() {
+        return;
+    }
+    // What this process publishes is told as it is.
+    let bell = others.insert(Bell::new(folder()));
+    bell.listen_outside(|| tell(&News::Elsewhere));
+    tell(&News::Elsewhere);
 }
 
 /// The app is laid over other packages now. It only says so, and reads nothing.
@@ -134,4 +159,26 @@ fn file() -> PathBuf {
         Some(profile) => format!("events-{profile}.sqlite"),
         None => "events.sqlite".to_owned(),
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use {super::*, std::time::Duration};
+
+    #[test]
+    fn a_watcher_hears_what_another_copy_of_the_app_published() {
+        let dir = tempfile::tempdir().unwrap();
+        let (news, others) = (watch(), Mutex::new(None));
+        // Other tests publish meanwhile.
+        let elsewhere = |wait| {
+            std::iter::from_fn(|| news.recv_timeout(wait).ok()).any(|one| one == News::Elsewhere)
+        };
+        listen_on(&others, || dir.path().to_owned());
+        assert!(elsewhere(Duration::from_secs(20)), "what came before");
+        while elsewhere(Duration::from_millis(700)) {}
+        // No process has this number.
+        std::fs::write(dir.path().join("0-0"), "1").unwrap();
+        assert!(elsewhere(Duration::from_secs(20)));
+    }
 }

@@ -265,10 +265,11 @@ impl Store<'_> {
             // Until the user allows it again, whatever it is now.
             Some(old) if old.state == PluginJobState::Deleted => bail!("denied"),
             Some(old) if old.plan == plan && old.state != PluginJobState::Canceled => (old, false),
-            // Only what it carries changed: the times stay.
+            // Only what it carries changed: the times stay, and one whose only
+            // time is over does not run again.
             Some(old)
                 if old.plan["trigger"] == plan["trigger"]
-                    && old.state == PluginJobState::Active =>
+                    && matches!(old.state, PluginJobState::Active | PluginJobState::Done) =>
             {
                 (old, true)
             },
