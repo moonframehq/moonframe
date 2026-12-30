@@ -34,7 +34,7 @@ pub(super) fn collect(
     extra_rows: &mut Vec<Ask>,
 ) {
     let mut preferred = BTreeSet::new();
-    if matches!(provider_name, "speech" | "words") {
+    if matches!(provider_name, "speech" | "voice" | "words") {
         if let Some(list) = table.get("prefer").and_then(Value::as_array)
             && list.iter().all(Value::is_string)
         {
@@ -51,7 +51,9 @@ pub(super) fn collect(
                 notes.push(format!("default engine order: {}", ordered.join(", ")));
             }
         }
-        if let Some(cache) = table.get("cache") {
+        if matches!(provider_name, "speech" | "words")
+            && let Some(cache) = table.get("cache")
+        {
             handled.insert("cache".to_owned());
             if let Some(path) = cache.as_str().filter(|path| !path.is_empty()) {
                 notes.push(format!("caches transcripts in {}", token(path)));
@@ -88,7 +90,7 @@ pub(super) fn collect(
             let is_preferred = (section == "engines" && preferred.contains(entry_name))
                 || (provider_name == "voice" && entry_name == "local");
             match obj.get("kind").and_then(Value::as_str) {
-                Some("apple" | "local" | "system") => {},
+                Some("apple" | "local" | "parakeet" | "system" | "tinyasr") => {},
                 Some("remote") => {
                     remote_preferred |= is_preferred;
                     collect_remote(

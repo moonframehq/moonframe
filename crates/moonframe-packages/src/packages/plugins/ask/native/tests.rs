@@ -30,7 +30,7 @@ fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
     assert_eq!(
         mic.what,
         "Listens to your microphone and reads answers aloud, on this computer by default. \
-         Voice started by shell; managed by shell and voice-settings."
+         Default engine order: parakeet; voice started by shell; managed by shell and voice-settings."
     );
 
     let online = got
