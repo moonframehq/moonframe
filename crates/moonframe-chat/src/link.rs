@@ -7,6 +7,7 @@ use {
         Chat, Phase, Shared,
         connection::{self, Line},
         earlier, history, lock, own, program, send,
+        versions::repair,
     },
     herdr_chat_protocol::{
         Change, ClientKind, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION,
@@ -103,6 +104,7 @@ pub(crate) fn dropped(shared: &Shared, host: &Handle, id: &str, ended: Option<&s
         return false;
     };
     let writer = chat.writer.take();
+    repair::unsent(chat, None);
     let closing = chat.closing;
     if !closing {
         if let Some(why) = ended {
@@ -252,6 +254,11 @@ pub(crate) fn session(
                     state.pokes.rejected(id, command);
                 }
                 state.sharing.acknowledge(id, command, rejected.is_none());
+                if rejected.is_some()
+                    && let Some(chat) = state.chat_mut(id)
+                {
+                    repair::unsent(chat, Some(command));
+                }
                 if let Some(pending) = state.pending.remove(&command) {
                     let answer = match rejected {
                         Some(why) => json!({

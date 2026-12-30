@@ -11,7 +11,7 @@
 //! Messages (only from mods in provider.toml's `[settings] starters`, or
 //! component instances they drew; a chat obeys only the mod that started
 //! it; those in `keepers` may send only `interface`, `keep_chats`, `hide_examples`,
-//! `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
+//! `mend_windows`, `menu_bar` and `new_chat_keys`, see `quick`, and the `components` only
 //! `history`, `read_chat` and `search`).
 //! Each may carry an `id`, which its answer `{ reply = id, action, ok,
 //! error? }` carries back to the sender:
@@ -605,8 +605,7 @@ impl Native for Chats {
                 cwds.extend(state.chats.iter().map(|chat| chat.cwd.clone()));
                 cwds
             });
-            state.versions =
-                versions::Versions::restore(kept, moonframe_providers::editable(), cwds.as_deref());
+            state.versions = versions::mends::restored(&saved["mends"], kept, cwds.as_deref());
             state.versions.repair = state.builds && on("repair_windows");
         }
         #[cfg(unix)]

@@ -5,14 +5,14 @@ use {
     std::time::{Duration, Instant},
 };
 
-struct App {
-    dir: tempfile::TempDir,
-    shared: Shared,
+pub(super) struct App {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) shared: Shared,
     host: Handle,
     seen: shared_tests::Seen,
 }
 
-fn transcript(status: &str, prompts: &[&str]) -> Transcript {
+pub(super) fn transcript(status: &str, prompts: &[&str]) -> Transcript {
     let mut whole = serde_json::to_value(Transcript::new("Claude")).unwrap();
     whole["status"] = json!({ "state": status });
     whole["entries"] = prompts
@@ -26,7 +26,7 @@ fn transcript(status: &str, prompts: &[&str]) -> Transcript {
 }
 
 impl App {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("user/mods/window-1")).unwrap();
         let (host, seen) = shared_tests::host("{}", dir.path());
@@ -55,7 +55,7 @@ impl App {
         Versions::restore(kept, Some(&editable), Some(&cwds))
     }
 
-    fn chat(&self, id: &str, window: &str) {
+    pub(super) fn chat(&self, id: &str, window: &str) {
         let cwd = self.mods().join(window);
         fs::create_dir_all(&cwd).unwrap();
         let cwd = cwd.display().to_string();
@@ -65,20 +65,20 @@ impl App {
         lock(&self.shared).shown.show(id, |_| false);
     }
 
-    fn mods(&self) -> PathBuf {
+    pub(super) fn mods(&self) -> PathBuf {
         self.dir.path().join("user/mods")
     }
 
-    fn file(&self, path: &str, text: &str) {
+    pub(super) fn file(&self, path: &str, text: &str) {
         files::put(&self.mods().join(path), text.as_bytes()).unwrap();
     }
 
-    fn text(&self, path: &str) -> String {
+    pub(super) fn text(&self, path: &str) -> String {
         fs::read_to_string(self.mods().join(path)).unwrap_or_default()
     }
 
     /// A turn that ends after `prompts`, looked at as the provider does.
-    fn turn(&self, prompts: &[&str], versions: usize) {
+    pub(super) fn turn(&self, prompts: &[&str], versions: usize) {
         lock(&self.shared).chats[0].transcript = Some(transcript("idle", prompts));
         watch(&self.shared, &self.host);
         let until = Instant::now() + Duration::from_secs(20);
@@ -96,7 +96,11 @@ impl App {
         }
     }
 
-    fn tell(&self, action: &'static str, message: &Value) -> Result<Option<Value>, String> {
+    pub(super) fn tell(
+        &self,
+        action: &'static str,
+        message: &Value,
+    ) -> Result<Option<Value>, String> {
         handle(
             &self.shared,
             &self.host,
@@ -106,7 +110,7 @@ impl App {
         )
     }
 
-    fn ask(&self, action: &'static str, message: Value) -> Value {
+    pub(super) fn ask(&self, action: &'static str, message: Value) -> Value {
         self.tell(action, &message).unwrap();
         let until = Instant::now() + Duration::from_secs(20);
         loop {
@@ -122,18 +126,18 @@ impl App {
         }
     }
 
-    fn versions(&self) -> Vec<Value> {
+    pub(super) fn versions(&self) -> Vec<Value> {
         let answer = self.ask("versions_of", json!({ "versions_of": "a" }));
         answer["list"].as_array().unwrap().clone()
     }
 
-    fn titles(&self) -> Vec<String> {
+    pub(super) fn titles(&self) -> Vec<String> {
         let title = |version: &Value| version["title"].as_str().unwrap().to_owned();
         self.versions().iter().map(title).collect()
     }
 }
 
-fn state(ticked: u32) -> Value {
+pub(super) fn state(ticked: u32) -> Value {
     json!({ "#shown": { "ticked": ticked } })
 }
 

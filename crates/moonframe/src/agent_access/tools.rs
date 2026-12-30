@@ -41,7 +41,7 @@ static WINDOWS: OnceLock<Mutex<Windows>> = OnceLock::new();
 /// A call a mod has not answered yet.
 struct Call {
     of: String,
-    tell: mpsc::Sender<ToolAnswer>,
+    tell: mpsc::Sender<(ToolAnswer, Option<page_pictures::Capture>)>,
 }
 
 static CALLS: Mutex<BTreeMap<String, Call>> = Mutex::new(BTreeMap::new());
@@ -253,16 +253,30 @@ fn call(
         .recv_timeout(ANSWERS)
         .map_err(|_| format!("`{name}` did not answer in time"));
     drop(waiting);
-    let ToolAnswer { told, picture, .. } = told?;
-    // On the thread that waited, which is this call's own. Remote calls only return text.
-    let png = if remote {
-        None
-    } else {
-        (picture.map(|path| page_pictures::read(&crate::paths::images(), &name, &path)))
-            .transpose()?
-            .map(|png| BASE64.encode(png))
+    let (mut answer, capture) = told?;
+    if remote {
+        // Remote calls only return text.
+        answer.picture = None;
+    }
+    tool_result(&crate::paths::images(), &name, answer, capture)
+}
+
+/// On the thread that waited, which is this call's own.
+fn tool_result(
+    images: &Path,
+    name: &str,
+    answer: ToolAnswer,
+    capture: Option<page_pictures::Capture>,
+) -> Result<Told, String> {
+    let text = answer.told?;
+    let png = match answer.picture {
+        None => None,
+        Some(_) => {
+            let capture = capture.ok_or("`picture` is not a current capture for this mod")?;
+            Some(BASE64.encode(capture.read(images, name)?))
+        },
     };
-    Ok(Told { text: told?, png })
+    Ok(Told { text, png })
 }
 
 /// Forgets a call, answered or not, as its agent stops waiting.
@@ -297,13 +311,13 @@ fn asked(
 
 /// Passes on what the mod `from` answers: only to a call of its own, still
 /// waited for.
-pub(crate) fn answered(from: &str, answer: ToolAnswer) {
+pub(crate) fn answered(from: &str, answer: ToolAnswer, picture: Option<page_pictures::Capture>) {
     let calls = locked(&CALLS);
     let Some(call) = calls.get(&answer.call).filter(|call| call.of == from) else {
         tracing::debug!("{from}: nobody waits for its answer to {}", answer.call);
         return;
     };
-    let _ = call.tell.send(answer);
+    let _ = call.tell.send((answer, picture));
 }
 
 /// Notes the tools mods give now: none taken by a chat that was offered
@@ -449,6 +463,24 @@ mod tests {
         assert!(moonframe_providers::mcp::bare_lists(&tool).is_empty());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_picture_answer_requires_the_hosts_capture() {
+        let dir = tempfile::tempdir().unwrap();
+        let images = dir.path();
+        let bytes = b"\x89PNG\r\n\x1a\n";
+        let (shot, _) = page_pictures::capture(images, "docs", bytes).unwrap();
+        let answer = ToolAnswer {
+            call: "look".into(),
+            told: Ok("Here".into()),
+            picture: Some(shot.path.to_str().unwrap().into()),
+        };
+        assert!(tool_result(images, "docs", answer.clone(), None).is_err());
+        let told = tool_result(images, "docs", answer, Some(shot)).unwrap();
+        assert_eq!(told.text, "Here");
+        assert_eq!(told.png, Some(BASE64.encode(bytes)));
+    }
+
     #[test]
     fn only_the_mod_that_was_called_answers() {
         let (tell, told) = mpsc::channel();
@@ -459,15 +491,19 @@ mod tests {
             tell,
         });
         let say = |from: &str, text: &str| {
-            answered(from, ToolAnswer {
-                call: id.clone(),
-                told: Ok(text.to_owned()),
-                picture: None,
-            });
+            answered(
+                from,
+                ToolAnswer {
+                    call: id.clone(),
+                    told: Ok(text.to_owned()),
+                    picture: None,
+                },
+                None,
+            );
         };
         say("other", "Coffee.");
         say("brain", "Tea.");
-        let heard: Vec<_> = told.try_iter().map(|answer| answer.told).collect();
+        let heard: Vec<_> = told.try_iter().map(|(answer, _)| answer.told).collect();
         assert_eq!(heard, [Ok("Tea.".to_owned())]);
         drop(waiting);
         say("brain", "Late.");
