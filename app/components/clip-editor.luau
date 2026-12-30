@@ -526,16 +526,12 @@ clip_editor { id = "demo", title = "The calculator",
 		elseif msg.toggle ~= nil then
 			state.holding, state.mark = false, nil
 			if msg.toggle then
-				local sends: { any } = { play(props, state, state.cut, { play = true }) }
-				if math.abs(state.rate - 1) > 0.01 then
-					table.insert(sends, ask(props, { rate = state.rate }))
-				end
-				if state.muted then
-					table.insert(sends, ask(props, { volume = 0 }))
-				end
-				if state.looping then
-					table.insert(sends, ask(props, { loop = state.looping }))
-				end
+				local sends: { any } = {
+					play(props, state, state.cut, { play = true }),
+					ask(props, { rate = state.rate }),
+					ask(props, { volume = if state.muted then 0 else 1 }),
+					ask(props, { loop = state.looping or false }),
+				}
 				return state, sends
 			end
 			state.at = msg.at or state.at

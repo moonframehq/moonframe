@@ -789,6 +789,22 @@ fn review_controls_step_frames_change_rate_loop_and_mute() {
         )
         .is_empty()
     );
+    // Starting playback after unmuting while inactive restores full volume, rate, and loop.
+    assert!(
+        say(
+            &mut ws,
+            map(&[("toggle_mute", true.into()), ("active", false.into())])
+        )
+        .is_empty()
+    );
+    let resumed = say(&mut ws, map(&[("toggle", true.into())]));
+    assert!(resumed.contains(&map(&[("volume", Data::Integer(1))])));
+    assert!(
+        resumed
+            .iter()
+            .any(|m| m.get("rate").and_then(Data::as_f64) == Some(2.0))
+    );
+    assert!(resumed.contains(&map(&[("loop", false.into())])));
     let inactive_step = say(
         &mut ws,
         map(&[

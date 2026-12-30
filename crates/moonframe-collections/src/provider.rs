@@ -431,6 +431,9 @@ fn send_reply(host: &Handle, origin: Origin, to: &str, payload: Value) {
     }
 }
 
+/// Deterministic per provider folder and profile key (matching `boards`,
+/// `accounts`, `msgvault`, `calendars`, and `memories`): chats and their MCP
+/// tool args outlive app restarts, so the address stays stable across launches.
 fn socket_address(dir: &Path, key: &Path) -> PathBuf {
     let mut hasher = DefaultHasher::new();
     (dir, key).hash(&mut hasher);
