@@ -31,9 +31,11 @@ const CONTROL_INTERVAL: Duration = Duration::from_secs(1);
 /// Keep these diagnostics independent of keys, endpoints and invitation data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevocationError {
+    // keep-sorted start
     DispatcherStopped,
     RelayUnavailable,
     TimedOut,
+    // keep-sorted end
 }
 
 type Dials = mpsc::Sender<Incoming>;

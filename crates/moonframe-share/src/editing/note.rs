@@ -45,21 +45,27 @@ const PREFIX: &str = "simple://note/v1/share/#";
 const MAX_FRAME: usize = 12 * LIMIT + 4096;
 
 pub enum Command {
-    Invite,
+    // keep-sorted start
     Input(Input),
+    Invite,
+    // keep-sorted end
 }
 
 pub enum Event {
+    // keep-sorted start
+    Ended,
     Frame(Frame),
     Invitation(SecretString),
     InviteFailed,
     RevocationFailed(RevocationError),
-    Ended,
+    // keep-sorted end
 }
 
 enum Connection {
-    Host(Server),
+    // keep-sorted start
     Guest(stream::Tunnel),
+    Host(Server),
+    // keep-sorted end
 }
 
 pub struct Session {
@@ -268,8 +274,10 @@ async fn guest(
 }
 
 enum Incoming {
-    Join(u32, String, mpsc::Sender<Frame>),
+    // keep-sorted start
     Input(u32, Input),
+    Join(u32, String, mpsc::Sender<Frame>),
+    // keep-sorted end
 }
 
 async fn invite(
