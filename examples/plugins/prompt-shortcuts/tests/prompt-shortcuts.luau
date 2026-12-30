@@ -6,7 +6,7 @@ return {
 		test.equal(app.text(MOD), "Shortcuts")
 		app.send(MOD, "toggle")
 		local shown = app.text(MOD)
-		for _, title in { "Prompt Shortcuts", "Commit & PR", "Fix CI", "Merge main", "Screenshots", "Review" } do
+		for _, title in { "Prompt Shortcuts", "Commit", "Fix CI", "Merge main", "Screenshots", "Code review", "Security review", "Proceed", "PR & CI status", "Test in VM" } do
 			test.has(shown, title)
 		end
 		test.has(shown, "No chat open")
@@ -51,7 +51,7 @@ return {
 		test.has(app.text(MOD), "No chat open")
 		app.send(MOD, { pick = 1 })
 		test.equal(app.state(MOD).open, false)
-		test.has(app.state("shell").suggested.text, "Review git status")
+		test.has(app.state("shell").suggested.text, "Commit, push, and create a PR")
 	end,
 
 	["inline form validates, adds, edits, and deletes shortcuts"] = function(test: PluginTest)
@@ -101,7 +101,13 @@ return {
 	["deleting all shortcuts shows empty state and restore defaults brings them back"] = function(test: PluginTest)
 		local app = test.open "simple"
 		app.send(MOD, "toggle")
-		for id = 1, 5 do
+		local initial = #app.state(MOD).shortcuts
+		test.equal(initial > 0, true)
+		local ids = {}
+		for _, item in app.state(MOD).shortcuts do
+			table.insert(ids, item.id)
+		end
+		for _, id in ids do
 			app.send(MOD, { delete = id })
 		end
 		test.equal(#app.state(MOD).shortcuts, 0)
@@ -110,9 +116,9 @@ return {
 		test.has(empty, "No shortcuts yet.")
 		test.has(empty, "Restore defaults")
 		app.send(MOD, "restore_defaults")
-		test.equal(#app.state(MOD).shortcuts, 5)
-		test.has(app.text(MOD), "Commit & PR")
-		test.has(app.text(MOD), "Review")
+		test.equal(#app.state(MOD).shortcuts, initial)
+		test.has(app.text(MOD), "Commit")
+		test.has(app.text(MOD), "Security review")
 	end,
 
 	["refusal when chats.suggest is off shows a clear note and never crashes"] = function(test: PluginTest)
@@ -141,8 +147,9 @@ return {
 	["guarded mod blocks messages from other mods"] = function(test: PluginTest)
 		local app = test.open "simple"
 		app.send(MOD, "toggle")
+		local count = #app.state(MOD).shortcuts
 		app.send(MOD, { delete = 1 }, "other-mod")
-		test.equal(#app.state(MOD).shortcuts, 5)
+		test.equal(#app.state(MOD).shortcuts, count)
 	end,
 
 	["cancelling forms and multiline prompts work cleanly"] = function(test: PluginTest)
@@ -153,7 +160,7 @@ return {
 		app.send(MOD, { field = "title", value = "Discarded" })
 		app.send(MOD, "cancel_form")
 		test.equal(app.state(MOD).mode, "list")
-		test.has(app.text(MOD), "Commit & PR")
+		test.has(app.text(MOD), "Commit")
 		test.lacks(app.text(MOD), "Discarded")
 		-- Add a multiline prompt with CRLF; normalized newlines are preserved when suggested.
 		app.send(MOD, "start_add")

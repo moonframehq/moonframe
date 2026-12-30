@@ -40,24 +40,52 @@ local MAX_BODY_LINES = 8
 
 local DEFAULTS: { { title: string, body: string } } = {
 	{
-		title = "Commit & PR",
-		body = "Review git status and git diff, commit the changes cleanly following repo conventions, push the branch, and open or update the PR.",
+		title = "Commit",
+		body = "Commit, push, and create a PR if one does not exist. If signing is unavailable, commit unsigned and push over HTTPS.",
 	},
 	{
 		title = "Fix CI",
-		body = "Check failing CI checks on the current PR, inspect the failure logs, fix the root causes, verify locally, and push the fix.",
+		body = "Check failing CI checks on the current PR, fix the root causes, commit, push, and verify until CI is green.",
 	},
 	{
 		title = "Merge main",
-		body = "Fetch origin/main and merge it into this branch, resolving any conflicts carefully and verifying the build and tests still pass.",
+		body = "Fetch origin/main, merge main into this branch, resolve any conflicts carefully, verify tests pass, commit, and push.",
 	},
 	{
 		title = "Screenshots",
-		body = "Capture light and dark screenshots of the changed UI and check both variants for layout, contrast, and alignment issues.",
+		body = "Capture light and dark screenshots of the changed UI and attach them to the PR.",
 	},
 	{
-		title = "Review",
-		body = "Review the current diff for bugs, edge cases, performance regressions, file size limits, and missing tests.",
+		title = "Code review",
+		body = "Review the code produced so far in this worktree for bugs, edge cases, performance regressions, and missing tests. List each finding clearly so I can pick what to fix.",
+	},
+	{
+		title = "Security review",
+		body = "Review the code produced so far in this worktree for security issues: injection, path traversal, privilege escalation, untrusted input, and leaked data.",
+	},
+	{
+		title = "Proceed",
+		body = "Proceed with anything that is left to do.",
+	},
+	{
+		title = "PR & CI status",
+		body = "Check this branch's pull request, CI checks, and review comments, and summarize what needs attention.",
+	},
+	{
+		title = "Interactive explainer",
+		body = "Build a small interactive window beside this chat so I can step through how this works, toggle cases, and see what changed.",
+	},
+	{
+		title = "Save to memory",
+		body = "Save the key decisions, gotchas, and useful commands from this session to memory so future chats can reuse them.",
+	},
+	{
+		title = "Anything uncommitted?",
+		body = "Check if anything is still uncommitted in this worktree that should be committed and pushed to a follow-up PR.",
+	},
+	{
+		title = "Test in VM",
+		body = "Test our build and changes inside a clean virtual machine and report the results.",
 	},
 }
 
