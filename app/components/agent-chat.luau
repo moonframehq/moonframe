@@ -34,7 +34,8 @@ type Props = {
 	chip: { icon: string?, label: string, msg: any }?,
 	suggested: any,
 	card: { key: string, element: any }?,
-	setup: { card: any, waits: string? }?,
+	setup: { card: any, waits: string?, later: boolean? }?,
+	empty: any,
 	above: { any }?,
 	tools: any,
 	voice: any,
@@ -563,7 +564,8 @@ return component {
 		["chip"] = "what a new chat starts from, over the field like a file: { icon?, label, msg }, `msg` sent to the mod by its ×",
 		["suggested"] = "what the app's shell heard on `app/suggested`, { n, text, by }: an installed package's words for the box, which the user sends",
 		["card"] = "more under one row of the conversation, { key, element }: `key` is the row's in `app.chat`, such as a card for what a tool found",
-		["setup"] = "{ card, waits? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays",
+		["setup"] = "{ card, waits?, later? }: an element in place of the empty chat, such as installing the agent it needs; with `waits`, why, nothing is sent meanwhile and the draft stays; with `later`, the card waits until a prompt was held back so",
+		["empty"] = "an element in place of the empty chat's title and suggestions, such as a welcome",
 		["above"] = "elements right over the message box, in a list, such as what another chat asks",
 		["tools"] = "with `compact`, an element at the end of what the chat runs with, such as which tools it has; not while another computer is picked for a new one. What it sends its parent as `{ picked_servers }` goes with the `start` of a new chat; its `starting` prop is true from then until the chat is there",
 		["voice"] = "with `compact`, an element beside Send, such as a mic; `{ spoken = text }` it sends its parent is sent as a prompt, and what is typed stays",
@@ -863,7 +865,8 @@ end
 		local bottom: { any } = {}
 		if chat == nil and state.waiting == nil then
 			-- A suggestion may need all the room there is to show whole.
-			body = if setup_of(props, state) then setup_of(props, state).card elseif state.from or state.offer then ui.column { grow = true } else empty_state(props, service)
+			local setup = setup_of(props, state)
+			body = if setup and (state.unsent or not setup.later) then setup.card elseif state.from or state.offer then ui.column { grow = true } else props.empty or empty_state(props, service)
 		else
 			-- What stands in the conversation, in order: an element, or a
 			-- row to build once it is near the screen.

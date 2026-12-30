@@ -13,7 +13,13 @@ inside it; a linked one uses the one Sheprd installed. It needs an agent,
 such as Claude Code, signed in. New chats start with Claude, or while that is
 not installed, with the first agent that is.
 
-On a computer with none, a new chat lists every agent Simple can use
+Until you have a chat of your own, a new one says what Simple does and shows
+three examples to open: the agent factory, and two that turn to others, one
+every five seconds (`components/simple-welcome`). They hold still under the
+pointer and behind another window. They need no agent. The first window an
+agent builds for you says once that you can ask to change it.
+
+On a computer with no agent, sending your first message lists every agent Simple can use
 (`components/agent-setup`). **Install** gets one in a click, in your user folder
 and never as an administrator, then offers its sign-in, in the browser or with
 an API key. Where one can't be installed in a click, **Copy command** gives its
@@ -60,7 +66,8 @@ whose agent is signed out offers the same sign-in over its message box.
   The logs here are read where they are, only once the map is on screen, and
   nothing of them is copied ([Agents plugin](../../examples/plugins/agents), on by default). Right-click it
   in the activity bar to keep it there.
-- The first time it opens as a launcher, on a new chat, and grows as you send,
+- The first time it opens on the welcome. With the examples hidden, or a chat
+  of your own, a new window is a launcher, which grows as you send,
   open a menu or write more than a line. Earlier chats are under Cmd-Y.
 - It reopens as you left it: the same chat with its window, or the prompt you
   were writing, where and as large as it was. An agent that ended meanwhile, as
