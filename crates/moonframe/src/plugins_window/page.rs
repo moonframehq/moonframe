@@ -154,7 +154,14 @@ impl PluginsWindow {
         cx.notify();
     }
 
-    #[cfg(all(test, feature = "connections", not(feature = "sealed")))]
+    /// For the window's tests (`e2e`), so where those are built.
+    #[cfg(all(
+        test,
+        unix,
+        feature = "connections",
+        feature = "markdown",
+        not(feature = "sealed")
+    ))]
     pub(crate) fn hears_app(&self) -> bool {
         self.page.heard.is_some()
     }
