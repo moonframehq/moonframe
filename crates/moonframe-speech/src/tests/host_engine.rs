@@ -85,7 +85,7 @@ fn a_settings_engine_cannot_take_an_app_engines_name() {
         "acme": { "kind": "command", "command": ["stt", "{file}"] },
     } }))
     .expect("settings");
-    let engines = Engines::read_with(&settings, &[acme(true)]);
+    let engines = Engines::read_with(&settings, &[acme(true)], &Place::shared());
     assert_eq!(engines.all.len(), 1);
     assert_eq!(engines.all[0].publish(None)["kind"], "host");
     assert_eq!(engines.problems.len(), 1);

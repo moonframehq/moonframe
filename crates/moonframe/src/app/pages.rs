@@ -38,9 +38,18 @@ impl MoonframeApp {
                 Ok(Told::Picture(png)) => {
                     cx.background_spawn(async move {
                         page_pictures::keep(&paths::images(), &owner, &png)
-                            .map(|path| {
+                            .map(|(path, expired)| {
                                 let path = path.to_string_lossy().into_owned();
-                                BTreeMap::from([("picture".to_owned(), path.into())])
+                                let mut fields =
+                                    BTreeMap::from([("picture".to_owned(), path.into())]);
+                                if !expired.is_empty() {
+                                    let paths = expired
+                                        .into_iter()
+                                        .map(|p| p.to_string_lossy().into_owned().into())
+                                        .collect();
+                                    fields.insert("expired".to_owned(), Data::List(paths));
+                                }
+                                fields
                             })
                             .map_err(|error| format!("the picture was not kept: {error}"))
                     })

@@ -2987,6 +2987,9 @@ export type BrowserProps = {
 	state: string?,
 	id: string?,
 	url: string?,
+	-- Last http(s) address to restore when the host creates a view. Changing
+	-- it leaves a live browser alone. Requires an http(s) url.
+	resume_url: string?,
 	-- A folder app, in place of `url`: an absolute folder whose
 	-- `index.html` shows in an opaque origin with no network, its scripts
 	-- and stylesheets from the folder only.
@@ -4634,16 +4637,35 @@ export type Acp = {
 	runs: { AcpRun },
 }
 
+-- A model an engine or a voice runs on this computer; `size` in bytes.
+export type SpeechModel = {
+	state: "missing" | "downloading" | "ready" | "failed",
+	percent: number,
+	size: number,
+	error: string?,
+}
+
+-- A language of an engine that hears one at a time. Those with one `pack`
+-- share a model: `ready` once it is there, `size` in bytes, and `model` while
+-- it downloads or once that failed.
+export type SpeechLanguage = { id: string, name: string, pack: string, ready: boolean, size: number, model: SpeechModel? }
+
 -- `app.speech`, from providers/speech: dictation, for `use "dictation"`.
 export type SpeechEngine = {
 	name: string,
 	title: string,
-	kind: "apple" | "command" | "remote" | "host",
+	kind: "apple" | "command" | "host" | "parakeet" | "remote" | "sherpa" | "tinyasr",
 	-- Whether the user's voice leaves this machine.
 	remote: boolean,
 	ready: boolean,
 	-- What the user can do about it, when it is not ready.
 	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
 }
 
 export type Speech = {
@@ -4659,6 +4681,8 @@ export type Speech = {
 	-- How loud it is, from 0 to 1, and how long it has listened.
 	level: number,
 	seconds: number,
+	-- Why the last `download` or `remove` of a model could not be done.
+	problem: string?,
 }
 
 -- `app.voice`, from the Voice plugin's providers/voice: a spoken conversation
@@ -4672,6 +4696,12 @@ export type VoiceChoice = {
 	ready: boolean,
 	-- What the user can do about it, when it is not ready.
 	reason: string?,
+	-- The model it runs here, which `download` fetches and `remove` deletes.
+	model: SpeechModel?,
+	-- For an engine that hears one language at a time: the one it hears, and
+	-- those it could.
+	language: string?,
+	languages: { SpeechLanguage }?,
 }
 
 export type Voice = {
@@ -4699,7 +4729,8 @@ export type Voice = {
 	-- What can hear and what can read, each with its voices.
 	engines: { VoiceChoice },
 	voices: { VoiceChoice & { voices: { { id: string, name: string } } } },
-	-- Those picked, by name; `voice` is one of the reader's.
+	-- Those picked, by name; `voice` is one of the reader's, and `language`
+	-- what answers are written and read in.
 	listen: string,
 	speak: string,
 	voice: string?,
@@ -4717,8 +4748,6 @@ export type Voice = {
 	server_error: string?,
 	-- A voice is being tried.
 	sampling: boolean,
-	-- The models of `local`; `size` in bytes.
-	models: { state: "missing" | "downloading" | "ready" | "failed", percent: number, size: number, error: string? },
 }
 
 -- A native provider's answer to an action a mod asked for, arriving in that
@@ -5168,6 +5197,8 @@ export type PdfMsg = {
 -- What `{ to = "app:page", msg = ... }` does in the page of the mod's own
 -- `ui.browser` `browser` (its `id`), for an agent (macOS so far). The browser
 -- needs a `profile`, and a web address: not a file. `act` is
+-- "go": to `url`, an http or https address, even the one it shows; "back": to
+--   the page before. `navigate` says when it loaded;
 -- "read": the page as `text` for an agent, with `title` and `url`. What can
 --   be used in it has a name such as `s1e2`, good until the page is read again
 --   or changes;
@@ -5183,7 +5214,8 @@ export type PdfMsg = {
 -- `pages.control`, or of a mod the app ships.
 export type PageMsg = {
 	browser: string,
-	act: "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	act: "go" | "back" | "read" | "click" | "fill" | "press" | "scroll" | "picture" | "pause",
+	url: string?,
 	element: string?,
 	text: string?,
 	key: ("enter" | "escape" | "up" | "down" | "left" | "right")?,
@@ -9189,6 +9221,22 @@ type UseShareBarProps = {
 	read width: number?,
 	read height: number?,
 }
+type UseSharedPageStep = any
+type UseSharedPagePage = any
+type UseSharedPageProps = {
+	read id: string?,
+	read url: string?,
+	read profile: string?,
+	read page: UseSharedPagePage?,
+	read navigate: any,
+	read agent: string?,
+	read at: { read x: number, read y: number }?,
+	read paused: boolean?,
+	read pause: any,
+	read close: any,
+	read steps: { UseSharedPageStep }?,
+	read event: string?,
+}
 type UseSheetProps = {
 	read open: boolean?,
 	read dismiss: any,
@@ -9319,6 +9367,19 @@ type UseSparklineProps = {
 	read height: number?,
 	read hot: number?,
 }
+type UseSpeechModelsProps = {
+	read id: string?,
+	read engines: { any }?,
+	read voices: { any }?,
+	read listen: string?,
+	read speak: string?,
+	read to: string,
+	read asked: any,
+	read compact: boolean?,
+	read together: boolean?,
+}
+type UseSpeechModelsState = any
+type UseSpeechModelsRow = any
 type UseSplitTreeTreeNode = any
 type UseSplitTreeProps = {
 	read root: UseSplitTreeTreeNode,
@@ -10336,6 +10397,7 @@ type UseProps = {
 	["settings-page"]: UseSettingsPageProps,
 	["settings-row"]: UseSettingsRowProps,
 	["share-bar"]: UseShareBarProps,
+	["shared-page"]: UseSharedPageProps,
 	["sheet"]: UseSheetProps,
 	["shortcut-field"]: UseShortcutFieldProps,
 	["shortcuts"]: UseShortcutsProps,
@@ -10346,6 +10408,7 @@ type UseProps = {
 	["sign-in"]: UseSignInProps,
 	["slider"]: UseSliderProps,
 	["sparkline"]: UseSparklineProps,
+	["speech-models"]: UseSpeechModelsProps,
 	["split-tree"]: UseSplitTreeProps,
 	["split-view"]: UseSplitViewProps,
 	["spotlight-bars"]: UseSpotlightBarsProps,

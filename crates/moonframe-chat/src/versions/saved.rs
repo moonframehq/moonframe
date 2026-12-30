@@ -3,7 +3,7 @@
 
 use {
     super::files::{self, Files, RECORD},
-    crate::place,
+    crate::{now_ms, place},
     serde::{Deserialize, Serialize},
     serde_json::{Value, json},
     std::{
@@ -12,6 +12,8 @@ use {
     },
 };
 
+// Hidden from both file collectors. Survives an interrupted update and restart.
+const UPDATING: &str = ".updating";
 const STEM: &str = "saved-";
 /// The most kept: each is a mod the app loads.
 const MOST: usize = 100;
@@ -20,6 +22,9 @@ const MOST: usize = 100;
 pub(super) struct Saved {
     #[serde(skip)]
     pub(super) id: String,
+    /// Derived off the UI thread when the bookmark is made, updated or read.
+    #[serde(skip)]
+    pub(super) missing_board: bool,
     pub(super) name: String,
     pub(super) created: u64,
     pub(super) updated: u64,
@@ -31,6 +36,20 @@ pub(super) struct Saved {
     pub(super) state: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sketch: Option<Value>,
+}
+
+pub(super) fn list(bookmarks: &[Saved]) -> Value {
+    let list: Vec<Value> = bookmarks
+        .iter()
+        .map(|saved| {
+            json!({
+                "id": saved.id, "name": saved.name, "from": saved.from,
+                "missing_board": saved.missing_board,
+                "updated": saved.updated.to_string(), "ago": super::ago(saved.updated), "sketch": saved.sketch,
+            })
+        })
+        .collect();
+    json!({ "list": list })
 }
 
 impl Saved {
@@ -46,6 +65,7 @@ impl Saved {
                 let record = fs::read(entry.path().join(RECORD)).ok()?;
                 let mut saved: Self = serde_json::from_slice(&record).ok()?;
                 saved.id = id;
+                saved.missing_board = super::share::missing_board(saved.state.as_ref());
                 Some(saved)
             })
             .collect();
@@ -72,6 +92,34 @@ impl Saved {
             return Err(error);
         }
         Ok(self)
+    }
+
+    /// Even two changes in the same millisecond invalidate an open share dialog.
+    pub(super) fn advance(&mut self) {
+        self.updated = now_ms().max(self.updated.saturating_add(1));
+    }
+
+    /// An interrupted update may have replaced any subset of the files. Keep
+    /// offering Update and refuse to share until a whole replacement succeeds.
+    pub(super) fn incomplete(&self, mods: &Path) -> bool {
+        !matches!(self.folder(mods).join(UPDATING).symlink_metadata(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    }
+
+    pub(super) fn changed(&self, mods: &Path, live: &Path) -> Result<bool, String> {
+        Ok(self.incomplete(mods) || files::read(live)?.as_ref() != Some(&self.files(mods)?))
+    }
+
+    pub(super) fn replace(&self, mods: &Path, files: &Files) -> Result<(), String> {
+        let folder = self.folder(mods);
+        if !folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            return Err("The saved UI’s folder is missing or linked.".to_owned());
+        }
+        let marker = folder.join(UPDATING);
+        files::put(&marker, b"").map_err(|error| error.to_string())?;
+        files::write(&folder, files)?;
+        self.write(mods)?;
+        fs::remove_file(marker).map_err(|error| error.to_string())
     }
 
     pub(super) fn write(&self, mods: &Path) -> Result<(), String> {

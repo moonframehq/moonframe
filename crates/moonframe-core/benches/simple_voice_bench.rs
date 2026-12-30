@@ -33,6 +33,8 @@ enum Mic {
     Reading,
     /// The answer stays, and what is heard gets louder.
     Louder,
+    /// So does what an engine with every language TinyASR has hears.
+    Languages,
 }
 
 fn row(kind: &str, key: String, text: &str, streaming: bool) -> Data {
@@ -82,6 +84,23 @@ fn chat(words: usize) -> Data {
     ])
 }
 
+/// An engine with as many languages to pick from as TinyASR.
+fn many_languages() -> Data {
+    let languages = (0..78).map(|index| {
+        Data::map([
+            ("id", format!("l{index}").as_str().into()),
+            ("name", "A language".into()),
+            ("pack", "a-few-of-them".into()),
+            ("ready", false.into()),
+            ("size", 34_000_000.into()),
+        ])
+    });
+    Data::map([
+        ("name", "tinyasr".into()),
+        ("languages", Data::List(languages.collect())),
+    ])
+}
+
 /// `app.voice`, held by `owner` when one talks.
 fn voice(owner: Option<&str>, state: &str, level: f64) -> Data {
     let language = Data::map([("id", "en".into()), ("name", "English".into())]);
@@ -97,7 +116,6 @@ fn voice(owner: Option<&str>, state: &str, level: f64) -> Data {
         ("voices", Data::List(vec![])),
         ("speed", 1.into()),
         ("pause", 1.into()),
-        ("models", Data::map([("state", "ready".into())])),
     ];
     if let Some(owner) = owner {
         fields.push(("owner", owner.into()));
@@ -164,7 +182,7 @@ impl Scene {
             Mic::None => return Ok(scene),
             Mic::Off => voice(None, "off", 0.0),
             Mic::Reading => voice(Some(&scene.owner), "speaking", 0.5),
-            Mic::Louder => voice(Some(&scene.owner), "listening", 0.0),
+            Mic::Louder | Mic::Languages => voice(Some(&scene.owner), "listening", 0.0),
         };
         scene.workspace.set_host("voice", state);
         if scene.workspace.slot(&scene.owner).is_none() {
@@ -176,9 +194,13 @@ impl Scene {
     }
 
     fn step(&mut self, step: usize) {
-        let (key, value) = if self.mic == Mic::Louder {
+        let (key, value) = if matches!(self.mic, Mic::Louder | Mic::Languages) {
             let level = (step % 8 + 1) as f64 / 8.0;
-            ("voice", voice(Some(&self.owner), "listening", level))
+            let mut voice = voice(Some(&self.owner), "listening", level);
+            if let (Mic::Languages, Data::Map(fields)) = (self.mic, &mut voice) {
+                fields.insert("engines".into(), Data::List(vec![many_languages()]));
+            }
+            ("voice", voice)
         } else {
             ("chat", chat(step % WORDS + 1))
         };
@@ -243,6 +265,7 @@ fn main() -> BenchResult {
         ("an answer streams, mic off", Mic::Off),
         ("an answer streams, read aloud", Mic::Reading),
         ("listening, the level changes", Mic::Louder),
+        ("the same, with 78 languages", Mic::Languages),
     ] {
         scenes.push(Scene::new(label, &here, mic)?);
     }
