@@ -66,6 +66,13 @@ fn voice_plugin_asks_are_plain_english_with_no_raw_json() {
 
 #[test]
 fn bundled_native_plugins_describe_their_actual_access() {
+    let launcher = read_plugin("examples/plugins/launcher");
+    assert!(
+        launcher.iter().any(|ask| ask.title == "Find and open apps"
+            && ask.what.contains("Apps launched by launcher#shown.")),
+        "{launcher:?}"
+    );
+
     let notes = read_plugin("examples/plugins/commonplace");
     let notes_ask = notes
         .iter()
@@ -302,6 +309,29 @@ fn distinct_gate_keys_and_mod_list_boundaries_never_collide() {
             .contains("Write access for notes and evil."),
         "{separate:?}"
     );
+}
+
+#[test]
+fn voice_warns_about_preferred_remote_engines_and_fallback_commands() {
+    for prefer in [
+        serde_json::json!(["cloud"]),
+        serde_json::json!([false, "cloud"]),
+    ] {
+        let got = asks(
+            None,
+            "voice",
+            &serde_json::json!({
+                "prefer": prefer,
+                "engines": {
+                    "cloud": { "kind": "remote", "provider": "openai" },
+                    "fallback": { "kind": "command", "command": ["whisper-cli", "{file}"] }
+                }
+            }),
+        );
+        assert!(!got[0].what.contains("on this computer by default"));
+        assert!(got[1].what.starts_with("Can run by default"), "{got:?}");
+        assert!(got[2].what.starts_with("Can run by default"), "{got:?}");
+    }
 }
 
 #[test]

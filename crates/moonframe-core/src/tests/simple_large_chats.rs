@@ -216,7 +216,7 @@ fn no_other_mod_can_have_ideas_start_an_agent() {
     let mut ws = simple(user.path());
     let plan = Data::map([("agent", "claude".into()), ("mode", "bypass".into())]);
     let forged = Data::map([("ask", Data::Integer(1)), ("plan", plan)]);
-    ws.send("settings-general", IDEAS, forged.clone());
+    ws.send("settings-chats", IDEAS, forged.clone());
     assert_eq!(told(&mut ws), []);
     // The shell's own would be heard.
     ws.send(SHELL, IDEAS, forged);

@@ -1,0 +1,56 @@
+{
+  "available": true,
+  "path": "/Users/me/code/moonframe",
+  "loading": false,
+  "pr": {
+    "number": 412,
+    "title": "Add GitHub PR status plugin for Simple",
+    "url": "https://github.com/moonframehq/moonframe/pull/412",
+    "state": "open",
+    "draft": false,
+    "base_ref": "main",
+    "head_ref": "feat/github-pr-plugin",
+    "head_oid": "0123456789abcdef0123456789abcdef01234567",
+    "mergeable": "mergeable",
+    "merge_state": "clean",
+    "review_decision": "approved",
+    "additions": 240,
+    "deletions": 12,
+    "checks": [
+      {
+        "name": "ci / test",
+        "state": "passed",
+        "url": "https://github.com/moonframehq/moonframe/actions/runs/1001"
+      }
+    ],
+    "checks_summary": {
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "pending": 0,
+      "skipped": 0,
+      "cancelled": 0
+    },
+    "can_merge": true
+  },
+  "other_prs": [
+    {
+      "number": 408,
+      "title": "Tighten sidebar spacing",
+      "url": "https://github.com/moonframehq/moonframe/pull/408",
+      "draft": false,
+      "head_ref": "fix/sidebar-spacing",
+      "base_ref": "main",
+      "merge_state": "clean",
+      "review_decision": "review_required",
+      "checks_summary": {
+        "total": 2,
+        "passed": 2,
+        "failed": 0,
+        "pending": 0,
+        "skipped": 0,
+        "cancelled": 0
+      }
+    }
+  ]
+}

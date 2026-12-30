@@ -18,7 +18,7 @@ sealed  = []
 updates = ["dep:flate2", "dep:ureq"]
 # A bundle prebuilds its Wasm providers only when the app it bundles can
 # run them: set by `moonframe/wasm`.
-wasm = []
+wasm = ["moonframe-providers/wasm"]
 
 [dependencies]
 base64.workspace              = true

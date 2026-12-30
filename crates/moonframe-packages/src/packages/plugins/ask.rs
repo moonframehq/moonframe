@@ -39,7 +39,7 @@ fn running(how: &Provider) -> (&'static str, &'static str) {
         Provider::Socket(_) => ("Talk to another program", "link"),
         Provider::Source => ("Build and run its own code", "code"),
         Provider::Native(_) => ("Change a part of the app", "layers"),
-        Provider::Prebuilt | Provider::Static(_) | Provider::Broken(_) => {
+        Provider::Prebuilt { .. } | Provider::Static(_) | Provider::Broken(_) => {
             ("Run a part of its own", "code")
         },
     }
@@ -75,6 +75,9 @@ pub(in super::super) fn asks(contents: &Contents, writers: &[String]) -> Vec<Ask
         part.trusted()
             .flat_map(move |(provider, how)| running_asks(from, provider, how))
     });
+    let binaries = contents
+        .prebuilt_notices()
+        .map(|what| Ask::new(("Run precompiled WebAssembly", "code"), what));
     let (_, replaces) = contents.privileged(writers);
     let replaces = replaces.into_iter().map(|name| {
         let looks = ("Replace a part of the app", "layers");
@@ -90,6 +93,7 @@ pub(in super::super) fn asks(contents: &Contents, writers: &[String]) -> Vec<Ask
     });
     permissions
         .chain(runs)
+        .chain(binaries)
         .chain(replaces)
         .chain(capabilities)
         .collect()

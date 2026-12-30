@@ -462,6 +462,7 @@ pub(crate) fn send_to(
 
 #[derive(Default)]
 pub struct Chats {
+    note: Option<share::note::Active>,
     copy_link: Option<share::CopyLink>,
     bridge: helpers::Bridge,
     #[cfg(unix)]
@@ -661,6 +662,9 @@ impl Native for Chats {
 
     fn receive(&mut self, host: &Handle, from: &str, message: Data) {
         let message = to_json(&message);
+        if self.heard_note(host, from, &message) {
+            return;
+        }
         if let Some(control) = message.get("helper") {
             if self.starters.allows(from) && owner(from) == "shell" {
                 self.control_helper(host, control);

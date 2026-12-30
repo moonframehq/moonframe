@@ -370,6 +370,12 @@ impl Worker {
         })?;
         if !gone.is_empty() {
             self.deletions += 1;
+            // A sweep has no requesting window. Tell every shell only
+            // after the deletion commits, including when a retry succeeds.
+            for batch in gone.chunks(128) {
+                let ids: Vec<_> = batch.iter().map(|(id, _)| id).collect();
+                crate::send(&self.host, "shell", &json!({ "deleted_chats": ids }));
+            }
         }
         versions::closed(&self.shared, &gone);
         self.deleted.extend(gone.into_iter().map(|(id, _)| id));
@@ -486,7 +492,11 @@ impl Worker {
                 hits
             },
             "open_past" => {
-                self.open(named()?, &ask.owner, on("wake") == Some(true))?;
+                if !self.open(named()?, &ask.owner, on("wake") == Some(true))? {
+                    return Ok(Some(
+                        json!({ "ok": false, "error": "no such chat", "chat": value, "gone": true }),
+                    ));
+                }
                 json!({ "chat": value })
             },
             "favorite" => {
@@ -570,9 +580,10 @@ impl Worker {
         Ok(Some(answer))
     }
 
-    /// Loads the chat `id` for a window that shows it.
-    pub(super) fn open(&self, id: &str, owner: &str, wake: bool) -> Result<()> {
-        let found = self.load(id, |state| {
+    /// Loads the chat `id` for a window that shows it. False where there is
+    /// none.
+    fn open(&self, id: &str, owner: &str, wake: bool) -> Result<bool> {
+        self.load(id, |state| {
             state.show(id);
             if wake {
                 state.history.wakes.push(Wake {
@@ -580,11 +591,7 @@ impl Worker {
                     chat: id.to_owned(),
                 });
             }
-        })?;
-        if !found {
-            return Err("no such chat".into());
-        }
-        Ok(())
+        })
     }
 
     /// Loads the chat `id` among the others, with what was said in it, and does

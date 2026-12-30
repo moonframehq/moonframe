@@ -72,6 +72,7 @@ impl MoonframeApp {
         crate::presence::still_may_act(&who.window)?;
         let mut msg = self.workspace.agent_call((name, tool), args, id, asked)?;
         who.sign(&mut msg);
+        self.workspace.link_agent_call(name, &mut msg);
         self.deliver(name, msg, cx);
         Ok(())
     }
