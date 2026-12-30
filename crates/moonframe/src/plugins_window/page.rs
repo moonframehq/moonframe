@@ -11,11 +11,11 @@ pub(crate) const EXTRA: &str = "settings-plugins";
 #[derive(Default)]
 pub(super) struct Page {
     /// The plugin, by its id.
-    plugin: Option<String>,
+    pub(super) plugin: Option<String>,
     /// A mod whose page was asked for before the installed ones were read.
     asked: Option<String>,
     /// The mod that was told it shows (a plugin's settings, or [`EXTRA`]).
-    showing: Option<String>,
+    pub(super) showing: Option<String>,
     /// The zoom it was told of: at another the window's size reads otherwise.
     zoomed: f32,
     /// The window a mod's view was last drawn in, until it is not.
@@ -128,14 +128,35 @@ impl PluginsWindow {
         app.read(cx).has_settings_page(EXTRA)
     }
 
+    /// Keeps `page.heard` subscribed to `app` only while a mod of `app`'s
+    /// actually shows here (never while hidden, filtered out by search, or
+    /// behind a host question). Does not notify.
+    pub(super) fn sync_heard(&mut self, cx: &mut Context<Self>) {
+        let extra_shown = self.has_extra(cx) && self.search.read(cx).value().trim().is_empty();
+        let needed = !self.page.hidden
+            && self.question.is_none()
+            && (self.page.plugin.is_some() || extra_shown);
+        if !needed {
+            self.page.heard = None;
+        } else if self.page.heard.is_none() {
+            self.page.heard = self
+                .app
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .map(|app| cx.observe(&app, |_, _, cx| cx.notify()));
+        }
+    }
+
     /// The app changes as a chat streams: draw for it only while a page of
     /// its mods shows.
     pub(super) fn hear_app(&mut self, cx: &mut Context<Self>) {
-        let app = self.app.as_ref().and_then(WeakEntity::upgrade);
-        let needed = !self.page.hidden && (self.page.plugin.is_some() || self.has_extra(cx));
-        self.page.heard =
-            (app.filter(|_| needed)).map(|app| cx.observe(&app, |_, _, cx| cx.notify()));
+        self.sync_heard(cx);
         cx.notify();
+    }
+
+    #[cfg(all(test, feature = "connections", not(feature = "sealed")))]
+    pub(crate) fn hears_app(&self) -> bool {
+        self.page.heard.is_some()
     }
 
     /// Back to the list.

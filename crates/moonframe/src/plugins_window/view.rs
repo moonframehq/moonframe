@@ -771,6 +771,7 @@ fn empty(title: &str, hint: &str, cx: &Context<PluginsWindow>) -> Div {
 
 impl Render for PluginsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_heard(cx);
         let page = self.page(window, cx);
         let paged = page.is_some();
         let query = self.search.read(cx).value().trim().to_lowercase();

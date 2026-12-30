@@ -304,3 +304,88 @@ return mod {
         cx.debug_bounds("add-only").is_some()
     });
 }
+
+#[cfg(not(feature = "sealed"))]
+#[gpui_kit::test]
+fn plugins_search_drops_app_subscription_while_embedded_mod_is_hidden(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = folder(SHELL_ASKS);
+    let extra = dir.path().join("mods/settings-plugins");
+    std::fs::create_dir_all(&extra).unwrap();
+    std::fs::write(
+        extra.join("main.luau"),
+        r#"
+return mod {
+	region = "settings",
+	tab = { title = "Plugins", icon = "sparkles" },
+	view = function()
+		return ui.row { class = "extra", ui.text "Skill" }
+	end,
+}
+"#,
+    )
+    .unwrap();
+    let list = dir.path().join("plugins.json");
+    std::fs::write(&list, r#"{ "plugins": [] }"#).unwrap();
+    let folders = Folders {
+        builtin: dir.path().to_owned(),
+        host: None,
+        user: Some(dir.path().to_owned()),
+        profile: None,
+        bundled: None,
+    };
+    let window = open_in(cx, dir);
+    let app = window.app.clone();
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let opened_slot = opened.clone();
+    let plugins_view = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = plugins_view.clone();
+    window.cx.update(|_, cx| {
+        crate::opening::window(
+            gpui_kit::WindowOptions::default(),
+            move |window, cx| {
+                let view = cx.new(|cx| {
+                    crate::plugins_window::PluginsWindow::new(
+                        Some(app.clone()),
+                        folders.clone(),
+                        Some(list.clone()),
+                        window,
+                        cx,
+                    )
+                });
+                *slot.borrow_mut() = Some(view.clone());
+                cx.new(|cx| Root::new(view, window, cx))
+            },
+            move |handle, _| {
+                *opened_slot.borrow_mut() = handle.ok();
+            },
+            cx,
+        );
+    });
+    window.cx.run_until_parked();
+    let handle = opened.borrow().unwrap();
+    let plugins = plugins_view.borrow().clone().unwrap();
+    let mut plugins_cx = VisualTestContext::from_window(handle.into(), window.cx);
+    until(&mut plugins_cx, "the embedded plugins mod", |cx| {
+        cx.debug_bounds("extra").is_some()
+    });
+    assert!(plugins.read_with(&plugins_cx, |p, _| p.hears_app()));
+
+    // Typing in search hides the embedded mod and drops the app observer.
+    plugins_cx.simulate_keystrokes("x");
+    until(&mut plugins_cx, "hidden while searching", |cx| {
+        cx.debug_bounds("extra").is_none()
+    });
+    assert!(!plugins.read_with(&plugins_cx, |p, _| p.hears_app()));
+
+    // Clearing search brings the embedded mod and observer back.
+    plugins_cx.simulate_keystrokes("backspace");
+    until(&mut plugins_cx, "restored when search clears", |cx| {
+        cx.debug_bounds("extra").is_some()
+    });
+    assert!(plugins.read_with(&plugins_cx, |p, _| p.hears_app()));
+
+    // Hiding the Plugins page drops the observer again.
+    plugins.update(&mut plugins_cx, |p, cx| p.hide(cx));
+    assert!(!plugins.read_with(&plugins_cx, |p, _| p.hears_app()));
+}
