@@ -3542,6 +3542,9 @@ export type InputProps = {
 	-- `change` and `select` count `caret`; or `{ start, end }`, a range of
 	-- bytes it selects.
 	caret: ("start" | "end" | number | { number })?,
+	-- Up to 32 other writers' carets, in bytes. Painted in GPUI without
+	-- moving the local selection. Unavailable in a secret field.
+	remote_carets: { number }?,
 	-- Tab and shift-Tab select the next and previous `[…]` span in the text
 	-- (Tab moves on as usual past the last), and a new `value` without a
 	-- `caret` selects its first: a prompt's placeholders.

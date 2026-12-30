@@ -4,6 +4,7 @@
 
 // keep-sorted start
 mod link;
+pub mod note;
 mod server;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -141,7 +142,15 @@ impl Host {
         let task = tokio::spawn(async move {
             let session = async {
                 let mut editor = editor;
-                let mut tunnel = admit(&mut mailbox, route, keys, expected, &mut editor).await?;
+                let mut tunnel = admit(
+                    &mut mailbox,
+                    route,
+                    keys,
+                    expected,
+                    HELLO,
+                    Some(&mut editor),
+                )
+                .await?;
                 // A second dial with this invitation cannot take over.
                 let serving = wire::serve(&mut tunnel.io, editor, name, doc_lock);
                 tokio::pin!(serving);
@@ -193,12 +202,18 @@ async fn admit(
     route: RouteId,
     keys: Arc<Keys>,
     expected: [u8; 32],
-    editor: &mut Editor,
+    hello: &'static [u8],
+    mut editor: Option<&mut Editor>,
 ) -> Result<Tunnel, Error> {
     let mut pending = JoinSet::new();
     loop {
         tokio::select! {
-            change = editor.next_change() => {
+            change = async {
+                match editor.as_deref_mut() {
+                    Some(editor) => editor.next_change().await,
+                    None => std::future::pending().await,
+                }
+            } => {
                 if change != Ok(Change::Updated) {
                     return Err(Error::Closed);
                 }
@@ -220,7 +235,7 @@ async fn admit(
                             })
                             .await?,
                         );
-                        if io::read(&mut tunnel.io, HELLO.len()).await? != HELLO {
+                        if io::read(&mut tunnel.io, hello.len()).await? != hello {
                             return Err(Error::Protocol);
                         }
                         Ok::<_, Error>(tunnel)

@@ -35,6 +35,10 @@ pub(super) struct Offer {
 
 impl Offer {
     pub fn encode(&self, endpoint: &Endpoint) -> Result<SecretString, Error> {
+        self.encode_for(endpoint, PREFIX)
+    }
+
+    pub fn encode_for(&self, endpoint: &Endpoint, prefix: &str) -> Result<SecretString, Error> {
         let (x, seed) = self.guest.secrets();
         let dial = Zeroizing::new(self.dial.to_bytes());
         let mut credentials = Vec::with_capacity(128);
@@ -43,7 +47,7 @@ impl Offer {
         credentials.extend_from_slice(&*seed);
         let credentials = SecretSlice::from(credentials);
         let mut link = format!(
-            "{PREFIX}{}.{}.{}.",
+            "{prefix}{}.{}.{}.",
             B64.encode(endpoint.to_string()),
             self.route,
             B64.encode(self.host.to_bytes())
@@ -57,11 +61,19 @@ impl Offer {
     }
 
     pub fn decode<'a>(text: &str, trusted: &'a [Relay]) -> Result<(Self, &'a Relay), Error> {
+        Self::decode_for(text, trusted, PREFIX)
+    }
+
+    pub fn decode_for<'a>(
+        text: &str,
+        trusted: &'a [Relay],
+        prefix: &str,
+    ) -> Result<(Self, &'a Relay), Error> {
         if text.len() > MAX_LINK {
             return Err(Error::Invitation);
         }
         let mut fields = text
-            .strip_prefix(PREFIX)
+            .strip_prefix(prefix)
             .ok_or(Error::Invitation)?
             .split('.');
         let endpoint = fields.next().ok_or(Error::Invitation)?;

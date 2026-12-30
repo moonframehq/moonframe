@@ -392,8 +392,30 @@ each editor's Loro replica in process. Its snapshot includes deleted
 history and never leaves the owner. The wire accepts set, insert, move
 and remove, bounded to 64 KiB and 32 requests per second. The owner
 acknowledges changes after merging and sends full views up to 2 MiB.
-This first version requires a round trip and an online owner. Browser
-support, local optimistic rendering and the Simple controls remain open.
+Structured document edits still wait for a round trip and require an
+online owner. Their browser and Simple editing controls remain open.
+
+**Shared note in Simple.** Open Shared note in the title bar, check your
+display name and choose Start blank note. Copy one-use invite for each
+guest. They paste it in the same panel in Simple and press Enter. Anyone
+with an unused invitation can read and edit that note. Names are
+self-reported. Keep the invitation private. A Live Link stays read-only.
+
+One note holds up to 8 KiB of plain text and eight people including the
+host. Each guest uses a separate encrypted tunnel on the same listener.
+The note starts blank and shares no chat or agent state. Closing the panel
+hides your cursor and keeps you connected. Leave or close the originating
+window to disconnect. End for all or closing the host window ends the
+session, which also expires after 12 hours. Copy text you want to keep.
+
+Typing updates the local draft immediately. While an edit is in flight,
+later keystrokes stay local until its reply. The host merges separate
+changes and orders simultaneous insertions. If replacements overlap, the
+writer can copy their draft and switch to the live text. This conservative
+merge treats distant changes in one batch as a single replacement.
+Presence and cursors live only for the connection. Cursor movement sends
+byte offsets without note text. The panel shows named previews and GPUI
+paints inline carets when its draft matches the confirmed text.
 
 Run `cargo test -p moonframe-share --features editing --lib` for the loopback
 relay. The ignored tests `public_owner_and_guest_round_trip` and

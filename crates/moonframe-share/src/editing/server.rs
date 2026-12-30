@@ -111,6 +111,10 @@ impl Server {
         lock
     }
 
+    pub(super) async fn closed(&self) {
+        self.register.closed().await;
+    }
+
     pub(super) async fn register(&self, key: Key) -> Result<(Mailbox, Slot), Error> {
         let (incoming, dials) = mpsc::channel(4);
         let (slot_tx, slot) = watch::channel(());

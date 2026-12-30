@@ -113,7 +113,7 @@ impl Edit {
     }
 }
 
-struct Bucket {
+pub(super) struct Bucket {
     tokens: u64,
     capacity: u64,
     per_sec: u64,
@@ -121,7 +121,7 @@ struct Bucket {
 }
 
 impl Bucket {
-    fn new(capacity: u64, per_sec: u64) -> Self {
+    pub(super) fn new(capacity: u64, per_sec: u64) -> Self {
         Self {
             tokens: capacity,
             capacity,
@@ -130,7 +130,7 @@ impl Bucket {
         }
     }
 
-    fn take(&mut self, cost: u64) -> bool {
+    pub(super) fn take(&mut self, cost: u64) -> bool {
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.updated);
         let added = ((u128::from(self.per_sec) * elapsed.as_nanos()) / 1_000_000_000)

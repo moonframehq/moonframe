@@ -14,6 +14,16 @@ fn read(keys: &str) -> Result<crate::Input, String> {
 }
 
 #[test]
+fn remote_carets_do_not_move_the_local_selection() {
+    let input = read("remote_carets = { 0, 8 }").unwrap();
+    assert_eq!(input.remote_carets, [0, 8]);
+    assert!(input.caret.is_none());
+    assert!(read("remote_carets = { -1 }").is_err());
+    assert!(read("remote_carets = table.create(33, 1)").is_err());
+    assert!(view_of("return mod { view = function() return ui.input { secret = true, remote_carets = { 1 } } end }").is_err());
+}
+
+#[test]
 fn a_field_takes_marks_as_a_text_does() {
     let input = read("marks = { { 4, 7 } }").unwrap();
     assert_eq!(input.marks, [vec![4, 7]]);
