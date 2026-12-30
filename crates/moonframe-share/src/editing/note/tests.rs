@@ -6,7 +6,7 @@ use {
             Error, Server,
             link::{Offer, signing_key},
             note::{
-                Command, Connection, Event, Frame, Input, OPEN_TIMEOUT, PREFIX, Reply,
+                Command, Connection, Event, Frame, Input, Invitation, OPEN_TIMEOUT, PREFIX, Reply,
                 RevocationError, Session, dial, guest,
                 model::{LIMIT, MAX_PEOPLE, Room},
                 owner, read, run_session, write,
@@ -124,6 +124,20 @@ impl LocalRelay {
         }
     }
 
+    async fn wait_for_revocation(
+        &self,
+        route: sheprd_relay::RouteId,
+        key: &sheprd_relay::wire::Key,
+    ) {
+        timeout(DEADLINE / 2, async {
+            while self.hub.names_dial_key(route, key) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("invitation key still registered");
+    }
+
     async fn server(&self) -> Server {
         let connection = client::connect(self.addr, self.config.pin).await.unwrap();
         Server::start(self.config.endpoint.clone(), connection)
@@ -174,7 +188,7 @@ impl Panel {
         self.commands.send(Command::Input(input)).await.unwrap();
     }
 
-    async fn offer(&mut self, relay: &Relay) -> Offer {
+    async fn pending_offer(&mut self, relay: &Relay) -> (Invitation, Offer) {
         self.commands.send(Command::Invite).await.unwrap();
         let Event::Invitation(invitation) = self.events.recv().await.unwrap() else {
             panic!("invite")
@@ -183,6 +197,11 @@ impl Panel {
         let trusted = std::slice::from_ref(relay);
         assert!(Offer::decode(link.expose_secret(), trusted).is_err());
         let (offer, _) = Offer::decode_for(link.expose_secret(), trusted, PREFIX).unwrap();
+        (invitation, offer)
+    }
+
+    async fn offer(&mut self, relay: &Relay) -> Offer {
+        let (invitation, offer) = self.pending_offer(relay).await;
         assert!(invitation.finish(true));
         offer
     }
@@ -252,22 +271,11 @@ async fn failed_copies_release_every_guest_slot_and_revoke_the_key() {
         let mut host = Panel::host(server);
         host.frame().await;
         for _ in 1..MAX_PEOPLE {
-            host.commands.send(Command::Invite).await.unwrap();
-            let Event::Invitation(invitation) = host.events.recv().await.unwrap() else {
-                panic!("failed copies exhausted guest capacity");
-            };
-            let (offer, _) = Offer::decode_for(
-                invitation.link.expose_secret(),
-                std::slice::from_ref(&relay.config),
-                PREFIX,
-            )
-            .unwrap();
+            let (invitation, offer) = host.pending_offer(&relay.config).await;
             let key = client::public(&offer.dial);
             assert!(relay.hub.names_dial_key(route, &key));
             assert!(!invitation.finish(false));
-            while relay.hub.names_dial_key(route, &key) {
-                tokio::task::yield_now().await;
-            }
+            relay.wait_for_revocation(route, &key).await;
         }
         let (mut guest, _) = host.invite(&relay, "Ben").await;
         assert_eq!(guest.frame().await.people.len(), 2);
@@ -278,6 +286,50 @@ async fn failed_copies_release_every_guest_slot_and_revoke_the_key() {
     })
     .await
     .expect("failed invitation remained registered");
+}
+
+#[tokio::test]
+async fn dropped_and_expired_copies_release_the_last_slot_and_reject_late_success() {
+    timeout(DEADLINE * 2, async {
+        let relay = LocalRelay::new();
+        let server = relay.server().await;
+        let route = server.route;
+        let mut host = Panel::host(server);
+        host.frame().await;
+        // Reserve all but one guest slot with confirmed, unused invitations.
+        for _ in 2..MAX_PEOPLE {
+            host.offer(&relay.config).await;
+        }
+
+        let (dropped, offer) = host.pending_offer(&relay.config).await;
+        let key = client::public(&offer.dial);
+        assert!(relay.hub.names_dial_key(route, &key));
+        drop(dropped);
+        relay.wait_for_revocation(route, &key).await;
+
+        let (mut expired, offer) = host.pending_offer(&relay.config).await;
+        let key = client::public(&offer.dial);
+        assert!(relay.hub.names_dial_key(route, &key));
+        // Wait for the actual gate to close under virtual time. Resume real
+        // time before waiting for the relay to process its network traffic.
+        tokio::time::pause();
+        timeout(DEADLINE + Duration::from_secs(1), expired.copied.closed())
+            .await
+            .expect("clipboard confirmation did not expire");
+        tokio::time::resume();
+        relay.wait_for_revocation(route, &key).await;
+        assert!(!expired.finish(true));
+
+        let (mut guest, _) = host.invite(&relay, "Ben").await;
+        assert_eq!(guest.frame().await.people.len(), 2);
+        host.frame().await;
+        assert!(!relay.hub.names_dial_key(route, &key));
+        drop(host.commands);
+        assert!(matches!(host.task.await.unwrap(), Err(Error::Closed)));
+        assert!(guest.task.await.unwrap().is_err());
+    })
+    .await
+    .expect("abandoned copy retained the last guest slot");
 }
 
 #[tokio::test]
