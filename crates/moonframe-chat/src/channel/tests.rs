@@ -344,7 +344,7 @@ fn the_brief_comes_with_the_first_prompt_from_a_view() {
 fn a_prompt_taken_back_or_refused_leaves_its_brief_to_the_next() {
     let mut rig = rig();
     let from = "shell/agent-chat#talk-1";
-    let mut send = |rig: &mut Rig, command| {
+    let send = |rig: &mut Rig, command| {
         let known: Vec<CommandId> = lock(&rig.chats.state).pending.keys().copied().collect();
         (rig.chats)
             .command(from, "c1", command, json!("p"), "prompt")

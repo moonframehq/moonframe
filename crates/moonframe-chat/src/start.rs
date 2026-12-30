@@ -31,43 +31,6 @@ pub(crate) struct Ask {
     servers: Picks,
 }
 
-impl Chat {
-    /// A new chat of `owner`'s with `agent`, working in `cwd`, whose program
-    /// is not started yet.
-    pub(crate) fn starting(id: String, owner: String, agent: String, cwd: String) -> Self {
-        Self {
-            id,
-            owner,
-            agent,
-            cwd,
-            folder: None,
-            host: None,
-            created: now_ms(),
-            pid: None,
-            signing_birth: None,
-            endpoint: None,
-            session: None,
-            phase: crate::Phase::Starting,
-            context: None,
-            fresh: false,
-            unbriefed: false,
-            validation: None,
-            settings: None,
-            given: Vec::new(),
-            transcript: None,
-            output_revisions: crate::output::Revisions::default(),
-            opened: crate::subagents::Opened::default(),
-            cursor: None,
-            writer: None,
-            held: Vec::new(),
-            closing: false,
-            favorite: false,
-            past: crate::history::Past::default(),
-            ran: crate::bang::Runs::default(),
-        }
-    }
-}
-
 impl Chats {
     /// Reads `message`, whose `action` names the agent.
     pub(crate) fn ask(&self, message: &Value, action: &str) -> Result<Ask, String> {

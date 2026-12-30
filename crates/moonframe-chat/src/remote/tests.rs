@@ -89,6 +89,36 @@ fn a_chat_keeps_its_computer_in_the_records() {
     assert_eq!(chat["ended"], false);
 }
 
+/// A version that didn't save whether an agent has Sheprd's servers never left
+/// them out, and a program outlives the app that started it.
+#[test]
+fn a_chat_left_running_by_an_older_version_has_the_servers_of_sheprd() {
+    for (said, ended, has) in [
+        (None, false, true),
+        // Its program is started anew, which says.
+        (None, true, false),
+        (Some(false), false, false),
+        (Some(true), false, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (chats, ..) = restored(dir.path(), ended);
+        chats.save(&lock(&chats.state));
+        drop(chats);
+        let mut record = saved(dir.path());
+        let chat = record["chats"][0].as_object_mut().unwrap();
+        chat.remove("sheprds");
+        chat.extend(said.map(|said| ("sheprds".to_owned(), json!(said))));
+        std::fs::write(dir.path().join("chats.json"), record.to_string()).unwrap();
+        // It is still known at the launch after.
+        for _ in 0..2 {
+            let (chats, ..) = restored(dir.path(), ended);
+            let state = lock(&chats.state);
+            assert_eq!(state.chats[0].sheprds, has, "{said:?}, ended: {ended}");
+            chats.save(&state);
+        }
+    }
+}
+
 #[test]
 fn a_chat_that_can_not_start_there_says_why() {
     use moonframe_providers::Native as _;

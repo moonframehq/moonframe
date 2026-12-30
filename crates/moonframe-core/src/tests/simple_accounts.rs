@@ -507,3 +507,106 @@ fn a_package_cannot_take_a_settings_page() {
     assert!(ws.slot("settings-mine").is_none());
     assert!(ws.shipped_module("settings-connections"));
 }
+
+/// The page adds it, then signs in to it by the name it got.
+#[test]
+fn a_service_with_an_app_of_the_users_own_is_added_then_signed_in_to() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let app = Data::map([
+        ("console", "https://console.x.com".into()),
+        ("kind", "Native App".into()),
+        ("callback", "http://127.0.0.1:17823/callback".into()),
+    ]);
+    let x = Data::map([
+        ("id", "x".into()),
+        ("name", "X".into()),
+        ("kind", "http".into()),
+        ("target", "https://api.x.com/mcp".into()),
+        ("added", false.into()),
+        ("own_app", app),
+    ]);
+    let mcp = Data::map([("available", true.into()), ("presets", Data::List(vec![x]))]);
+    ws.set_host("mcp", mcp);
+    assert!(!listed(&ws).contains("17823"));
+    ws.send(PAGE, PAGE, Data::map([("service", "x".into())]));
+    let view = listed(&ws);
+    assert!(view.contains("17823") && view.contains("Native App"));
+    let form = format!("{PAGE}/own-app#x");
+    ws.take_outbox();
+    ws.send(&form, &form, "connect".into());
+    assert!(ws.take_outbox().is_empty(), "there is no client ID yet");
+    let typed = Data::map([("msg", "client".into()), ("value", " my-app ".into())]);
+    ws.send(&form, &form, typed);
+    let add = Data::map([("service", "x".into()), ("client_id", "my-app".into())]);
+    // Enter in the field, then the button once that one failed.
+    let enter = Data::map([("msg", "connect".into()), ("value", " my-app ".into())]);
+    for press in [enter, "connect".into()] {
+        ws.send(&form, &form, press);
+        let out = ws.take_outbox();
+        assert_eq!(out.first().unwrap().2.get("add"), Some(&add));
+        let failed = Data::map([("reply", "connect".into()), ("ok", false.into())]);
+        ws.send("provider:mcp", PAGE, failed);
+    }
+    // Asked to only read, it says so, and asks for that.
+    let drawn = |ws: &Workspace| {
+        let tree = ws.view_tree(&form, &|_| true, &|_, _| None);
+        tree.unwrap().lines()
+    };
+    assert!(drawn(&ws).contains("posting and messages too"));
+    ws.send(&form, &form, "read-only".into());
+    assert!(drawn(&ws).contains("change nothing"));
+    ws.send(&form, &form, "connect".into());
+    let out = ws.take_outbox();
+    let add = out.first().unwrap().2.get("add").unwrap();
+    assert_eq!(add.get("read_only"), Some(&true.into()));
+    let added = Data::map([
+        ("reply", "connect".into()),
+        ("ok", true.into()),
+        ("name", "x-2".into()),
+    ]);
+    ws.send("provider:mcp", PAGE, added);
+    let out = ws.take_outbox();
+    assert_eq!(out.first().unwrap().2.get("sign_in"), Some(&"x-2".into()));
+    healthy(&ws);
+}
+
+/// A server that needs a key is given it on this page, and by its name alone.
+#[test]
+fn a_server_that_was_added_is_given_its_key() {
+    let (_user, mut ws) = simple("signed_out", &[]);
+    let keyed = Data::map([
+        ("name", "issues".into()),
+        ("kind", "http".into()),
+        ("target", "https://issues.test".into()),
+        ("enabled", true.into()),
+        ("state", "sign_in".into()),
+        ("auth", "bearer".into()),
+    ]);
+    let mcp = Data::map([
+        ("available", true.into()),
+        ("servers", Data::List(vec![keyed])),
+    ]);
+    ws.set_host("mcp", mcp);
+    assert!(listed(&ws).contains("Needs its key"), "{}", listed(&ws));
+    let form = format!("{PAGE}/sign-in#finish-issues");
+    // Open by itself, it can be closed and opened again.
+    let id = "finish:issues";
+    for (press, open) in [("close", false), ("service", true)] {
+        assert_eq!(listed(&ws).contains("Token"), !open);
+        ws.send(PAGE, PAGE, Data::map([(press, id.into())]));
+        assert_eq!(listed(&ws).contains("Token"), open);
+    }
+    ws.take_outbox();
+    let typed = Data::map([
+        ("field", "token".into()),
+        ("secret", true.into()),
+        ("value", "typed-here".into()),
+    ]);
+    ws.send(&form, &form, typed);
+    ws.send(&form, &form, Data::map([("send", true.into())]));
+    let sent: Vec<_> = ws.take_outbox();
+    let (to, _, msg) = sent.last().unwrap();
+    assert_eq!(to, "mcp");
+    let key = Data::map([("token", "typed-here".into()), ("account", "issues".into())]);
+    assert_eq!(*msg, key);
+}

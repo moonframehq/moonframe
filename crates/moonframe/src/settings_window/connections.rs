@@ -388,7 +388,7 @@ impl ConnectionsPage {
                     div()
                         .pt_5()
                         .child("Every chat can use it")
-                        .child(muted("Here and in Sheprd, without asking you", cx)),
+                        .child(muted("Without asking you", cx)),
                 )
             })
             .when(!connection.readers.is_empty(), |page| {
@@ -536,7 +536,7 @@ impl ConnectionsPage {
             return row
                 .child(div().flex_1().child(muted(
                     if connection.everyone {
-                        "It goes from every chat, here and in Sheprd."
+                        "It goes from every chat, with its sign-in."
                     } else {
                         "Nothing in this app will use it until you allow it again."
                     },

@@ -342,12 +342,12 @@ fn the_user_is_asked_about_a_command_by_the_names_they_know() {
         (
             "add_mcp_server",
             "linear",
-            "Add the MCP server Linear (its URL) for every chat, here and in Sheprd?",
+            "Add the MCP server Linear (its URL) for every chat?",
         ),
         (
             "add_mcp_server",
             "https://a.test",
-            "Add the MCP server https://a.test for every chat, here and in Sheprd?",
+            "Add the MCP server https://a.test for every chat?",
         ),
         ("use_version", "v1", "Go back to “A map”?"),
         ("keep_app", "gone", "Keep “gone” in the activity bar?"),

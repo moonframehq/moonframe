@@ -44,6 +44,9 @@ pub(crate) fn record(chat: &Chat) -> Value {
     if chat.unbriefed {
         record["unbriefed"] = json!(true);
     }
+    if chat.sheprds {
+        record["sheprds"] = true.into();
+    }
     if let Some(host) = chat.shared_host() {
         record["host"] = host;
     }
