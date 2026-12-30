@@ -84,6 +84,7 @@ type State = {
 	offer: any,
 	-- Long pastes still being saved, which what is sent waits for.
 	saving: number?,
+	bypass_known: boolean?, -- the user met an agent's question: `chat-bypass`
 }
 
 -- About how tall a row of the conversation is, until it is drawn.
@@ -96,6 +97,7 @@ local AGENTS = { "amp", "antigravity", "claude", "codex", "copilot", "cursor", "
 
 local chat_actions = use "chat-actions"
 local chat_box = use "chat-box"
+local chat_bypass: any = use "chat-bypass" {}
 local chat_commands: any = use "chat-commands" {}
 local chat_controls = use "chat-controls"
 local chat_copy = use "chat-copy"
@@ -488,18 +490,21 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 		toggle = { open = if state.open == "machine" then "" else "machine" },
 		plain = compact,
 	}
+	local note = chat_bypass.notes(view, state.bypass_known)
 	local settings = chat_controls {
 		controls = controls,
 		picks = if view then nil else chat_picks.start((state.picks or {})[new_agent(props, state)], (props.modes or {})[agent]),
 		agent = if view then nil else agent,
 		open = state.open,
 		compact = compact,
+		strong = note,
 	}
+	local asks = note and (use "chat-bypass" { note = true, mode = view.mode and view.mode.current_name } :: any)
 	local box = field
 	if compact then
 		box = chat_box {
 			field = field,
-			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil,
+			settings = { on or false, picker or false, if setup_of(props, state) and #choices == 0 then ui.text { "No agent yet", class = "chat-box-quiet" } else settings }, tools = not state.host and props.tools or nil, starting = state.waiting ~= nil, note = asks,
 			voice = props.voice,
 			typed = string.match(state.draft, "%S") ~= nil or #state.files > 0,
 			working = working,
@@ -526,6 +531,7 @@ local function composer(props: Props, state: State, view: any, chat: any, servic
 			on,
 			picker,
 			settings,
+			asks,
 			ui.spacer(),
 			chat_actions { usage = view and view.usage, working = working, accepts = accepts },
 		},
@@ -535,6 +541,7 @@ end
 return component {
 	-- What it sends counts as typed (`!` runs): no other mod may message it.
 	guarded = true,
+	subscribe = { "chat/bypass-known" },
 	title = "Agent Chat",
 	category = "Data",
 	icon = "messages-square",
@@ -651,6 +658,7 @@ end
 			end
 		end
 		local kind = if type(msg) == "table" then msg.msg else msg
+		local news = chat_bypass.hears(state, msg, sends)
 		-- What is picked for a new chat is for the agent shown then.
 		if type(msg) == "table" and msg.picks_for then
 			state.agent = msg.picks_for
@@ -666,7 +674,7 @@ end
 		elseif kind == "send" or kind == "send-draft" then
 			local text = if type(msg) == "table" then msg.value else nil
 			sends = send_prompt(props, state, text or state.draft, not (state.from or state.borrowed))
-		elseif kind == "next-shown" then -- Only for `hold`, below.
+		elseif news or kind == "next-shown" then -- Only for `hold`, below.
 		elseif type(msg) == "table" and msg.spoken then
 			-- Never as typed, which alone may run a command. Files stay with words typed beside them.
 			local draft, from, borrowed, kept = state.draft, state.from, state.borrowed, string.match(state.draft, "%S") and state.files

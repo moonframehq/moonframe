@@ -1,0 +1,164 @@
+//! How a chat stops asking: the button beside an agent's question, and the
+//! note that says where else to, the first time one asks.
+use super::*;
+
+const CHAT: &str = "shell/agent-chat#a";
+const LABEL: &str = "Bypass permissions in this chat";
+
+/// Two chats whose agents ask, each with `view` over the usual fields.
+fn asking(view: &str) -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"local chat = use "agent-chat"
+local function talk(id)
+    local view = {
+        status = "working", accepts = true, rows = {},
+        mode = { id = "mode", name = "Mode", send = "mode", kind = "select", current = "default", current_name = "Ask first", choices = {
+            { id = "default", name = "Ask first" }, { id = "bypassPermissions", name = "Never ask", free = true } } },
+        permissions = { { id = 7, title = "Write a.luau", options = {
+            { id = "y", name = "Yes", kind = "allow_once", allows = true },
+            { id = "n", name = "No", kind = "reject_once", allows = false } } } },
+    }
+    for key, value in (VIEW) :: any do view[key] = value or nil end
+    return chat { id = id, view = { id = id, status = "live", view = view } }
+end
+return mod { view = function() return ui.row { talk "a", talk "b" } end }"#;
+    write(dir.path(), "main.luau", &main.replace("VIEW", view));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let app = crate::AppLayer {
+        path: dir.path().into(),
+        keep: vec![],
+    };
+    let workspace = Workspace::open(crate::Roots::bundled(root, vec![], app), false);
+    assert!(
+        workspace.problems().is_empty(),
+        "{:?}",
+        workspace.problems()
+    );
+    (dir, workspace)
+}
+
+/// What a click on the button in `node` sends.
+fn button(node: &Node) -> Option<&Action> {
+    match node {
+        Node::Button(button) if button.label == LABEL => button.action.as_ref(),
+        Node::Stack(stack) => stack.children.iter().find_map(button),
+        _ => None,
+    }
+}
+
+fn offered(ws: &Workspace) -> Option<Action> {
+    button(ws.slot(CHAT).unwrap().view().unwrap()).cloned()
+}
+
+/// What the × of the note in `chat` sends, none while there is no note.
+fn note(ws: &Workspace, chat: &str) -> Option<Action> {
+    fn find(node: &Node) -> Option<Action> {
+        let Node::Stack(stack) = node else {
+            return None;
+        };
+        let class = &stack.look.class;
+        if class.iter().any(|class| class == "chat-bypass-close") {
+            return stack.action.clone();
+        }
+        stack.children.iter().find_map(find)
+    }
+    find(ws.slot(chat).unwrap().view().unwrap())
+}
+
+/// What was sent to the chat provider with `key`.
+fn told(ws: &mut Workspace, key: &str) -> Vec<Data> {
+    let sent = ws.take_outbox().into_iter();
+    sent.filter_map(|(_, _, msg)| msg.get(key).cloned())
+        .collect()
+}
+
+#[test]
+fn the_button_picks_the_mode_that_never_asks() {
+    let (_dir, mut ws) = asking("{}");
+    let action = offered(&ws).unwrap();
+    ws.take_outbox();
+    ws.dispatch(CHAT, &action);
+    assert_eq!(told(&mut ws, "mode"), ["bypassPermissions".into()]);
+}
+
+#[test]
+fn an_agent_without_such_a_mode_is_accepted_by_itself() {
+    let (_dir, mut ws) = asking("{ mode = false }");
+    let action = offered(&ws).unwrap();
+    assert!(note(&ws, CHAT).is_some());
+    ws.take_outbox();
+    ws.dispatch(CHAT, &action);
+    assert_eq!(told(&mut ws, "auto_accept"), [true.into()]);
+}
+
+#[test]
+fn only_an_agents_request_offers_it() {
+    let one = |more: &str| {
+        format!(
+            "{{ permissions = {{ {{ id = 7, title = \"Go\", options = {{ {{ id = \"y\", name = \"Yes\", kind = \"allow_once\", allows = true }} }}, {more} }} }} }}"
+        )
+    };
+    let long = format!("title = \"`{}`\"", "rm -rf build ".repeat(30));
+    for (what, view) in [
+        ("auto-accepting", "{ auto_accept = true }".to_owned()),
+        (
+            "a guest's prompt",
+            one("guest = \"Ada\", guest_text = \"Hi\""),
+        ),
+        (
+            "a question",
+            one("question = { text = \"Which?\", options = {} }"),
+        ),
+        (
+            "a plan's answers",
+            one(
+                "options = { { id = \"default\", name = \"Yes\", kind = \"allow_once\", allows = true } }",
+            ),
+        ),
+        ("a request not shown whole", one(&long)),
+    ] {
+        let (_dir, ws) = asking(&view);
+        assert!(offered(&ws).is_none(), "{what}");
+    }
+}
+
+#[test]
+fn the_note_shows_until_the_first_question_is_answered() {
+    let (_dir, mut ws) = asking("{}");
+    let other = "shell/agent-chat#b";
+    assert!(note(&ws, CHAT).is_some());
+    assert!(note(&ws, other).is_some());
+    // A guest's prompt is no agent's question.
+    let answer = |guest: bool| {
+        Data::map([
+            ("answer", Data::Integer(7)),
+            ("option", "y".into()),
+            ("guest", guest.into()),
+        ])
+    };
+    ws.send(CHAT, CHAT, answer(true));
+    assert!(note(&ws, CHAT).is_some());
+    ws.send(CHAT, CHAT, answer(false));
+    assert!(note(&ws, CHAT).is_none());
+    // The other chat heard, and so does one opened later.
+    assert!(note(&ws, other).is_none());
+    // The button stays.
+    assert!(offered(&ws).is_some());
+}
+
+#[test]
+fn no_note_shows_while_no_agent_asks() {
+    let (_dir, ws) = asking("{ permissions = {} }");
+    assert!(note(&ws, CHAT).is_none());
+    assert!(offered(&ws).is_none());
+}
+
+#[test]
+fn closing_the_note_closes_it_in_every_chat() {
+    let (_dir, mut ws) = asking("{}");
+    let close = note(&ws, CHAT).unwrap();
+    ws.dispatch(CHAT, &close);
+    assert!(note(&ws, CHAT).is_none());
+    assert!(note(&ws, "shell/agent-chat#b").is_none());
+    assert!(offered(&ws).is_some(), "it still asks");
+}

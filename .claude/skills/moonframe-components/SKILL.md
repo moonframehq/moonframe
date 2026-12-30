@@ -493,6 +493,7 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`board-threads`](#board-threads) | Data | Inside `diagram-board` only, or a view of your own of a board. |
 | [`chat-actions`](#chat-actions) | Data | `agent-chat` draws it; use it under the field of a chat of your own. In a small window `chat-box` has its own. |
 | [`chat-box`](#chat-box) | Data | `agent-chat { compact = true }` draws it; use it for a chat of your own in a small window. For a box with the agent's name and larger controls use `composer`. |
+| [`chat-bypass`](#chat-bypass) | Data | Inside `agent-chat` and `chat-waiting` only, or a chat of your own with a card for its agent's questions. |
 | [`chat-commands`](#chat-commands) | Data | Inside `agent-chat` only, or a message box of your own on the `chat` provider. |
 | [`chat-controls`](#chat-controls) | Data | Under the composer of an agent conversation from `app.chat`, or where a mod starts one with a model the user picks; `agent-chat` draws it already. For one choice of your own use `dropdown`; for a page of settings use `settings-row`. |
 | [`chat-copy`](#chat-copy) | Data | Around a message of a chat of your own, the user's or the agent's; `agent-chat` has it already. For a command, a link or a path to copy use `copy-field`; for reply, edit and reactions on a message use `message-actions`. |
@@ -1945,6 +1946,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 | `plain` | only small text that opens the menu, with no box, icon or chevron, for a line of settings under a field |
 | `selected` | id of the current option; it gets a check |
 | `side` | "bottom" (default) or "top" |
+| `strong` | with `plain`, darker than the text around it |
 | `submenu_highlighted` | keyboard-highlighted row of the open submenu (id or index) |
 | `to` | mod to send messages to, if not the drawing one |
 | `toggle` | message the button sends (open or close) |
@@ -1952,7 +1954,7 @@ A whole mod using it, with state: `app/components/demos/copy-field.luau`.
 | `value` | text on the button; defaults to the selected option's label |
 | `width` | menu width in pixels (default 220) |
 
-**Styles:** `.dropdown-chevron` `.dropdown-disabled` `.dropdown-icon` `.dropdown-label` `.dropdown-plain` `.dropdown-plain:hover` `.dropdown-plain:selected` `.dropdown-popover` `.dropdown-trigger` `.dropdown-trigger:hover` `.dropdown-trigger:selected`
+**Styles:** `.dropdown-chevron` `.dropdown-disabled` `.dropdown-icon` `.dropdown-label` `.dropdown-plain` `.dropdown-plain:hover` `.dropdown-plain:selected` `.dropdown-popover` `.dropdown-strong` `.dropdown-trigger` `.dropdown-trigger:hover` `.dropdown-trigger:selected`
 
 ```lua
 local dropdown = use "dropdown"
@@ -2690,6 +2692,7 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 | --- | --- |
 | `accepts` | false while nothing can be sent |
 | `field` | the `ui.input` to write in |
+| `note` | an element after those, said once about one of them |
 | `settings` | elements at the start of the lower line, such as `chat-controls { compact = true }` |
 | `starting` | the chat is asked for and not there yet: what it starts with is settled |
 | `tools` | a component's element after those, given `starting` |
@@ -2704,6 +2707,25 @@ chat_actions { usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" }, w
 local chat_box = use "chat-box"
 
 chat_box { typed = true, usage = { cost = "$0.10", percent = 7, text = "14.1k / 200k" } }
+```
+
+#### `chat-bypass`
+
+**Chat Bypass.** The functions that say how a chat stops asking before each thing its agent does, and the note beside its settings that says where, the first time an agent asks.
+
+**When:** Inside `agent-chat` and `chat-waiting` only, or a chat of your own with a card for its agent's questions.
+
+| Prop | Meaning |
+| --- | --- |
+| `mode` | the name of the mode that asks; unset where the agent has none |
+| `note` | draws the note rather than returning the functions; its × sends `{ bypass_known = true }` |
+
+**Styles:** `.chat-bypass-close` `.chat-bypass-close:hover` `.chat-bypass-note`
+
+```lua
+local chat_bypass = use "chat-bypass"
+
+chat_bypass { mode = "Default", note = true }
 ```
 
 #### `chat-commands`
@@ -2731,6 +2753,7 @@ chat_commands { shows = true }
 | `controls` | the chat's `view`, or `app.chat.controls[agent]` before it starts: { mode?, model?, effort?, settings, auto_accept? } |
 | `open` | the open dropdown: "mode", "model", "effort" or "setting-<id>" |
 | `picks` | before it starts, what was picked: { mode?, settings? = { [id] = value }, auto_accept? }, as `start` takes them |
+| `strong` | the mode stands out from the rest, as something beside it speaks of it |
 
 **Styles:** `.chat-controls-auto-accept` `.chat-controls-quiet` `.chat-controls-quiet-auto-accept` `.chat-controls-quiet-auto-accept:hover`
 

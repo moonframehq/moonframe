@@ -1,0 +1,118 @@
+-- How a chat stops asking before each thing its agent does: what `agent-chat`
+-- and `chat-waiting` share. `chat_bypass {}` gives the functions, and
+-- `chat_bypass { note = true, mode }` the note beside the chat's settings that
+-- says where that is, the first time an agent asks.
+
+type Props = {
+	note: boolean?,
+	mode: string?,
+}
+
+-- Kept across launches, and heard by every chat: the user met a question, so
+-- no note shows any more.
+local TOPIC = "chat/bypass-known"
+
+-- What turns the asking off in the chat that `view` shows, `{ msg, name? }`:
+-- its agent's mode that never asks, by name, else auto-accept. Either also
+-- answers what waits. Nil where it is off already.
+local function offer(view: any): any
+	if view == nil or view.read_only or view.auto_accept then
+		return nil
+	end
+	local mode = view.mode
+	if mode == nil then
+		return { msg = { auto_accept = true } }
+	elseif mode.free then
+		return nil
+	end
+	for _, choice in mode.choices or {} do
+		if choice.free then
+			return { msg = { [`pick:{mode.send}:{mode.id}`] = choice.id }, name = choice.name }
+		end
+	end
+	return { msg = { auto_accept = true } }
+end
+
+-- What to offer beside the answers to `permission`. Nothing for a guest's
+-- prompt or a question with choices, which only the user answers, nor where
+-- the answers pick a mode themselves, as those to a plan do.
+local function beside(view: any, permission: any): any
+	if permission == nil or permission.guest or permission.question then
+		return nil
+	end
+	for _, option in permission.options or {} do
+		for _, choice in (view.mode and view.mode.choices) or {} do
+			if option.id == choice.id then
+				return nil
+			end
+		end
+	end
+	return offer(view)
+end
+
+-- Whether the note shows: an agent asks, and the user never met that.
+local function notes(view: any, known: boolean?): boolean
+	return not known and view ~= nil and beside(view, (view.permissions or {})[1]) ~= nil
+end
+
+-- Notes in `state.bypass_known` that the user answered an agent, changed
+-- whether it asks or closed the note, and tells the other chats. True for
+-- their news and the note's ×.
+local function hears(state: any, msg: any, sends: { any }): boolean
+	if type(msg) ~= "table" then
+		return false
+	elseif msg.topic == TOPIC then
+		state.bypass_known = msg.value == true
+		return true
+	end
+	local met = (msg.answer ~= nil and not msg.guest) or msg.auto_accept ~= nil or msg.bypass_known == true
+	for key in msg do
+		-- The agent's modes, or a setting of its that is one.
+		met = met or (type(key) == "string" and string.match(key, "^pick:%a+:mode$") ~= nil)
+	end
+	if met and not state.bypass_known then
+		state.bypass_known = true
+		table.insert(sends, { to = `topic:{TOPIC}`, msg = true })
+	end
+	return msg.bypass_known == true
+end
+
+local all = { beside = beside, notes = notes, hears = hears }
+
+return component {
+	title = "Chat Bypass",
+	category = "Data",
+	icon = "zap",
+	description = "The functions that say how a chat stops asking before each thing its agent does, and the note beside its settings that says where, the first time an agent asks.",
+	when = "Inside `agent-chat` and `chat-waiting` only, or a chat of your own with a card for its agent's questions.",
+	props = {
+		["note"] = "draws the note rather than returning the functions; its × sends `{ bypass_known = true }`",
+		["mode"] = "the name of the mode that asks; unset where the agent has none",
+	},
+	styles = {
+		[".chat-bypass-note"] = { color = "accent", padding = { 2, 5 } },
+		[".chat-bypass-close"] = { color = "muted-foreground", radius = 6, padding = 3 },
+		[".chat-bypass-close:hover"] = { background = "list-hover", color = "foreground" },
+	},
+	example = { note = true, mode = "Default" },
+
+	build = function(props: Props): any
+		if not props.note then
+			return all
+		end
+		return ui.row {
+			class = "chat-bypass-note",
+			gap = "small",
+			align = "center",
+			ui.icon { name = "arrow-left", size = "small" },
+			ui.text { `{props.mode or "This chat"} asks first. You can change that here.`, size = "small", wrap = true },
+			ui.row {
+				class = "chat-bypass-close",
+				shrink = false,
+				msg = { bypass_known = true },
+				tooltip = "Don't show this again",
+				ui.icon { name = "close", size = "small" },
+			},
+		}
+	end,
+}
