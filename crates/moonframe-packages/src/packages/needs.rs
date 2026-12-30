@@ -36,23 +36,35 @@ static RUNNING: OnceLock<Running> = OnceLock::new();
 /// Notes that the app of `folders` is the one that runs. Until then, no
 /// plugin is told to need a newer one.
 pub fn runs(folders: &Folders) {
-    let version = folders.manifest().and_then(|app| app.version);
+    let identity = crate::identity();
+    // Only Moonframe's own version says that it is built from source: an
+    // app's `1.2.0`, or a host's, is a release as any other.
+    let version = match folders.manifest().and_then(|app| app.version) {
+        Some(version) => version,
+        None if identity.hosted => identity.version.clone(),
+        None => built(&identity.version),
+    };
     let _ = RUNNING.set(Running {
         name: folders.app_name(),
         title: folders.title(),
-        version: version.unwrap_or_else(|| crate::identity().version.clone()),
+        version,
     });
 }
 
-/// Whether `running` is older than `needs`. The last number is a release's
+/// Moonframe's `version`, as it is compared. The last number is a release's
 /// (`scripts/release/stamp-version.py`): 0 is a build from source, taken for
 /// the newest of its line.
+fn built(version: &str) -> String {
+    match version.strip_suffix(".0") {
+        Some(line) if line.contains('.') => format!("{line}.{}", u64::MAX),
+        _ => version.to_owned(),
+    }
+}
+
+/// Whether `running` is older than `needs`.
 fn older(running: &str, needs: &str) -> bool {
     // A pre-release runs what its release does.
-    let running = running.split('-').next().unwrap_or(running);
-    let line = running.strip_suffix(".0").filter(|line| line.contains('.'));
-    let newest = line.map(|line| format!("{line}.{}", u64::MAX));
-    manifest::newer(needs, newest.as_deref().unwrap_or(running))
+    manifest::newer(needs, running.split('-').next().unwrap_or(running))
 }
 
 /// What a plugin needs that this app is too old for, such as `Simple 1.12.0`.
@@ -61,8 +73,8 @@ pub(super) fn unmet(moonframe: Option<&str>, apps: &Apps) -> Option<String> {
 }
 
 fn unmet_by(app: Option<&Running>, moonframe: Option<&str>, apps: &Apps) -> Option<String> {
-    let here = env!("CARGO_PKG_VERSION");
-    if let Some(needs) = moonframe.filter(|needs| older(here, needs)) {
+    let here = built(env!("CARGO_PKG_VERSION"));
+    if let Some(needs) = moonframe.filter(|needs| older(&here, needs)) {
         return Some(format!("Moonframe {}", printable(needs)));
     }
     let app = app?;
@@ -99,8 +111,12 @@ mod tests {
 
     #[test]
     fn a_build_from_source_is_the_newest_of_its_line() {
+        let source = built("1.11.0");
+        assert!(!older(&source, "1.11.207") && older(&source, "1.12"));
+        assert_eq!(built("1.11.206"), "1.11.206");
         assert!(older("1.11.206", "1.11.207") && !older("1.11.206", "1.11.206"));
-        assert!(!older("1.11.0", "1.11.207") && older("1.11.0", "1.12"));
+        // An app's own version says what it is.
+        assert!(older("1.2.0", "1.2.5") && !older("1.2.0", "1.2"));
         assert!(!older("1.12.0-beta.1", "1.12.0"));
         assert!(older("1.0", "2") && !older("2.0", "2"));
     }

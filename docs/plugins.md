@@ -676,8 +676,10 @@ needs = { simple = "1.12.0" }
 | `moonframe` | the same for Moonframe itself, for a plugin of any app: the oldest Moonframe it works with. An older one refuses to install it, or to update to it, and says why. A permission the app does not know does the same, without this |
 
 All are optional. Moonframe 1.11.0 and older refuse a `moonframe.toml` with any
-of them, and the ones before `needs` refuse one with that. A build from source,
-whose version ends in `.0`, counts as the newest of its line.
+of them, and the ones before `needs` refuse one with that. A Moonframe
+built from source, whose version ends in `.0`, counts as the newest of its line,
+and so does an app that states no version of its own. A plugin an app ships does
+not name that app: they are released together.
 
 An app can be released on an older Moonframe than the one in the repository, so
 ask for what you use: a permission the app does not know counts as needing a

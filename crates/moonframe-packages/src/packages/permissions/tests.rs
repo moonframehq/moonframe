@@ -193,6 +193,9 @@ fn a_manifest_asks_for_what_is_known_and_is_of_one_kind() {
         "{unknown}"
     );
     refused("[plugin]\npermission = ['chats.read']\n");
+    // Unnoticed, what it needs would never hold.
+    let named = refused("[plugin]\nneeds = { Simple = '1.12.0' }\n");
+    assert!(named.contains("`Simple`"), "{named}");
     refused("[plugin]\n[app]\nname = 'x'\n");
     refused("");
     // One that asks and brings nothing is no package.

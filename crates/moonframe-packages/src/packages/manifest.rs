@@ -102,13 +102,16 @@ fn apps_needed(plugin: &toml::Table) -> needs::Apps {
 /// is too old for, of which only what is known here is read. None for an app.
 pub(super) fn listed(folder: &Path) -> Result<Option<Plugin>, String> {
     let text = fs::read_to_string(folder.join(MANIFEST)).unwrap_or_default();
-    if needs_later(&text).is_none() {
-        return plugin(folder);
+    match later(&text) {
+        Some(later) => Ok(Some(later)),
+        None => plugin(folder),
     }
-    let file: toml::Table = toml::from_str(&text).map_err(|error| error.to_string())?;
-    let Some(says) = file.get("plugin").and_then(toml::Value::as_table) else {
-        return Ok(None);
-    };
+}
+
+/// The plugin whose manifest is `text`, if this app is too old for it.
+fn later(text: &str) -> Option<Plugin> {
+    let file: toml::Table = toml::from_str(text).ok()?;
+    let says = file.get("plugin")?.as_table()?;
     let word = |name: &str| Some(says.get(name)?.as_str()?.to_owned());
     let words = |name: &str| {
         let all = says.get(name).and_then(toml::Value::as_array);
@@ -116,7 +119,7 @@ pub(super) fn listed(folder: &Path) -> Result<Option<Plugin>, String> {
             .filter_map(|one| Some(one.as_str()?.to_owned()))
             .collect()
     };
-    Ok(Some(Plugin {
+    let plugin = Plugin {
         title: word("title"),
         description: word("description"),
         access: word("access"),
@@ -127,7 +130,13 @@ pub(super) fn listed(folder: &Path) -> Result<Option<Plugin>, String> {
         news: word("news"),
         moonframe: word("moonframe"),
         needs: apps_needed(says),
-    }))
+    };
+    needs::all_unmet(
+        plugin.moonframe.as_deref(),
+        &plugin.needs,
+        &plugin.permissions,
+    )
+    .map(|_| plugin)
 }
 
 impl ManifestFile {
@@ -167,6 +176,14 @@ pub(super) fn plugin(folder: &Path) -> Result<Option<Plugin>, String> {
             "{}: provides: `{}` is not a name of a-z, 0-9, - and _",
             folder.join(MANIFEST).display(),
             printable(job)
+        ));
+    }
+    let mut apps = plugin.iter().flat_map(|plugin| plugin.needs.keys());
+    if let Some(app) = apps.find(|app| !valid_name(app)) {
+        return Err(format!(
+            "{}: needs: `{}` is not an app's name, such as simple",
+            folder.join(MANIFEST).display(),
+            printable(app)
         ));
     }
     let wrong = plugin

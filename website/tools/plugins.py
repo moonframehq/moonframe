@@ -56,7 +56,8 @@ def problems(entry):
         yield "`permissions` is not a list of names"
     needs = entry.get("needs", {})
     if not (isinstance(needs, dict) and all(
-            isinstance(version, str) and VERSION.fullmatch(version) for version in needs.values())):
+            re.fullmatch(r"[a-z0-9_-]+", app) and isinstance(version, str) and VERSION.fullmatch(version)
+            for app, version in needs.items())):
         yield "`needs` is not the oldest version of each app"
     if ICONS <= entry.keys():
         yield "has both `icon` and `miniature`"

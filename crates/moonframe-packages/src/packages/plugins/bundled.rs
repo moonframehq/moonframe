@@ -724,6 +724,14 @@ access = "Web requests to Open-Meteo"
         let found = plugins::managed(&own, std::slice::from_ref(&later), &[]).unwrap();
         assert_eq!(found[0].problem, listing.too_new());
 
+        // Also one with a field only a later one reads, which an app too old
+        // for it would else leave out.
+        let manifest = "[plugin]\ntitle = 'Later'\npermissions = ['chats.hum']\nhums = true\n";
+        write(&later, "moonframe.toml", manifest.as_bytes());
+        let listing = bundled(std::slice::from_ref(&later)).pop().unwrap();
+        assert_eq!(listing.title, "Later");
+        assert!(listing.too_new().is_some());
+
         // One listed before its files changed says so without a path.
         let known = ship("chats.poke");
         assert_eq!(known.needs(), None);
@@ -803,6 +811,10 @@ access = "Web requests to Open-Meteo"
         for plugin in &simple_plugins {
             assert!(!plugin.description.is_empty(), "{}", plugin.title);
             assert_eq!(plugin.needs(), None, "{}", plugin.title);
+            // It is released with Simple, so a version of it could only be
+            // wrong: too high, it would ship and not install.
+            let needs = &plugin.needs;
+            assert!(!needs.contains_key("simple"), "{}", plugin.title);
             assert!(
                 plugin.miniature.is_some(),
                 "{} has no miniature",

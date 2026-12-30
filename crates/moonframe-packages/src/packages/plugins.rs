@@ -116,7 +116,7 @@ pub struct Listing {
     pub(super) permissions: Vec<String>,
     /// The oldest version of the apps it is for, by their names.
     #[serde(default)]
-    needs: needs::Apps,
+    pub(super) needs: needs::Apps,
     /// The icon it brings, and its view in miniature for one that brings
     /// none, both made at the review. What this app cannot read is as good
     /// as none: a later Moonframe may have written it.
@@ -288,6 +288,8 @@ impl Listing {
             .any(|version| !manifest::is_version(version))
         {
             Err("`version`, `moonframe` and `needs` must be versions such as 1.2.0")
+        } else if self.needs.keys().any(|app| !manifest::valid_name(app)) {
+            Err("`needs` names an app as its `moonframe.toml` does, such as simple")
         } else if self.news.as_deref().is_some_and(|text| !fits(text, NEWS)) {
             Err("`news` must be 1 to 300 plain characters")
         } else {
