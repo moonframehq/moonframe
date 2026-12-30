@@ -562,17 +562,19 @@ fn links_on_their_own_in_an_answer_are_buttons() {
 }
 
 #[test]
-fn a_new_chat_offers_the_examples_until_one_is_opened() {
+fn a_launcher_offers_the_examples_until_the_user_has_a_chat() {
     let view = r#"use "simple-chat" { app = app, seat = 1, launcher = true }"#;
-    let talk = "shell/agent-chat#talk-1";
+    let welcome = "shell/agent-chat#talk-1/simple-welcome#welcome";
     let (_user, mut ws) = simple(view, &[]);
     let see = format!("See {} examples", ids().len());
-    let offered = |ws: &Workspace| tree(ws, talk).lines().contains(&see);
+    let offered =
+        |ws: &Workspace| ws.slot(welcome).is_some() && tree(ws, welcome).lines().contains(&see);
     assert!(offered(&ws));
-    press(&mut ws, talk, &see);
-    assert_eq!(heard(&ws), ["examples".into()]);
+    press(&mut ws, welcome, &see);
+    // It asked for room as it showed.
+    assert_eq!(heard(&ws), ["welcome".into(), "examples".into()]);
     ws.set_host("chat", service(&["offers"]));
-    assert!(!offered(&ws));
+    assert!(offered(&ws));
 
     let with = |key: &str, value: Data| {
         let Data::Map(mut chat) = service(&[]) else {

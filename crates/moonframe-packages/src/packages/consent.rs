@@ -9,18 +9,125 @@
 //! allowed: `http` with other hosts is asked about again.
 
 use {
-    super::{Contents, contents::Asking},
+    crate::packages::{
+        Contents,
+        contents::Asking,
+        replaced::{Answers, REPLACES_FILE},
+    },
     moonframe_providers::Choices,
     std::{
         io::{self, BufRead as _, IsTerminal as _, Write as _},
-        path::Path,
-        sync::{Mutex, PoisonError},
+        path::{Path, PathBuf},
+        sync::{Mutex, OnceLock, PoisonError},
     },
 };
 
 /// The answers given in this command, by provider, capability and what it
 /// was asked to allow: what stands for a package an app ships beside it.
-static ANSWERED: Mutex<Vec<(String, String, String)>> = Mutex::new(Vec::new());
+type Key = (String, String, String);
+static ANSWERED: Mutex<Vec<Key>> = Mutex::new(Vec::new());
+
+/// Approval callbacks also serve linked folders, which take effect
+/// immediately. A download instead keeps its answers with the candidate.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Pending {
+    pub(super) replacements: OnceLock<Change<Answers>>,
+    choices: OnceLock<Change<Choices>>,
+    answered: OnceLock<Vec<Key>>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Change<T> {
+    user: PathBuf,
+    before: T,
+    after: T,
+}
+
+impl<T: PartialEq> Change<T> {
+    pub(super) fn new(user: &Path, before: T, after: T) -> Self {
+        Self {
+            user: user.to_owned(),
+            before,
+            after,
+        }
+    }
+
+    /// Write immediately before exposing the new files. If the swap fails,
+    /// restore only our own write, never a concurrent edit.
+    fn apply<R>(
+        change: Option<Self>,
+        file: &str,
+        read: fn(&Path) -> Result<T, String>,
+        write: fn(&T, &Path) -> Result<(), String>,
+        swap: impl FnOnce() -> Result<R, String>,
+    ) -> Result<R, String> {
+        let Some(Self {
+            user,
+            before,
+            after,
+        }) = change
+        else {
+            return swap();
+        };
+        let path = user.join(file);
+        let existed = path.try_exists().map_err(|error| error.to_string())?;
+        if read(&user)? != before {
+            return Err(format!("{file} changed during approval, try again"));
+        }
+        write(&after, &user)?;
+        swap().map_err(|problem| {
+            let restore = || {
+                if read(&user)? != after {
+                    return Err(format!("{file} changed during installation"));
+                }
+                if existed {
+                    return write(&before, &user);
+                }
+                std::fs::remove_file(&path).map_err(|error| error.to_string())
+            };
+            match restore() {
+                Ok(()) => problem,
+                Err(error) => format!("{problem}. Could not restore {file}: {error}"),
+            }
+        })
+    }
+}
+
+impl Pending {
+    pub(super) fn apply<R>(self, swap: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+        let result = Change::apply(
+            self.replacements.into_inner(),
+            REPLACES_FILE,
+            Answers::read,
+            Answers::write,
+            || {
+                Change::apply(
+                    self.choices.into_inner(),
+                    moonframe_providers::CAPABILITIES_FILE,
+                    Choices::read,
+                    Choices::write,
+                    swap,
+                )
+            },
+        )?;
+        if let Some(keys) = self.answered.into_inner() {
+            ANSWERED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(keys);
+        }
+        Ok(result)
+    }
+}
+
+impl Contents {
+    pub(super) fn prepare(&mut self, approve: crate::packages::Approve) -> Result<Pending, String> {
+        self.pending = Some(Box::default());
+        let result = approve(self);
+        let pending = self.pending.take().unwrap_or_default();
+        result.map(|()| *pending)
+    }
+}
 
 /// Asks `ask(package or provider, capability, what it does)` about each capability of
 /// `contents` not answered yet in `user`'s file, or answered about other
@@ -32,6 +139,8 @@ pub(super) fn choose(
     ask: &mut dyn FnMut(&str, &str, &str) -> Result<bool, String>,
 ) -> Result<(), String> {
     let mut choices = Choices::read(user)?;
+    let before = choices.clone();
+    let mut answered = Vec::new();
     let mut changed = false;
     for (_, part) in contents.parts() {
         for (asker, folder, asks) in part.asking_parts() {
@@ -64,16 +173,27 @@ pub(super) fn choose(
                 }
                 let on = yes || ask(&asker, capability, what)?;
                 choices.set(&asker, &place, capability, on, what);
-                ANSWERED
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(key);
+                answered.push(key);
                 changed = true;
             }
         }
     }
     if changed {
+        if let Some(pending) = &contents.pending {
+            pending
+                .choices
+                .set(Change::new(user, before, choices))
+                .map_err(|_| "already approved capabilities")?;
+            return pending
+                .answered
+                .set(answered)
+                .map_err(|_| "already recorded answers".into());
+        }
         choices.write(user)?;
+        ANSWERED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(answered);
     }
     Ok(())
 }

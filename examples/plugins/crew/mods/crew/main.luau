@@ -194,7 +194,7 @@ return mod<<State>> {
 	region = "home",
 	title = "Crew",
 	guarded = "package",
-	subscribe = { "app/turned-on", "simple/chats", "shell/closed-chat" },
+	subscribe = { "app/turned-on", "simple/chats", "shell/closed-chat", "shell/deleted-chats" },
 
 	agents = {
 		commands = {
@@ -254,6 +254,18 @@ return mod<<State>> {
 		elseif msg.topic == "shell/closed-chat" then
 			-- The user deleted it. Only the shell can say so.
 			return state, leave(state, msg.value)
+		elseif msg.topic == "shell/deleted-chats" then
+			-- Tell the card and settings once for the entire sweep.
+			local release = {}
+			local changed = false
+			for chat in msg.value do
+				if remove(state.proposed, chat) then changed = true end
+				if remove(state.members, chat) then table.insert(release, keep(chat, false)) end
+			end
+			if not changed and #release == 0 then return state end
+			local sends = said(state)
+			for _, request in release do table.insert(sends, request) end
+			return state, sends
 		elseif msg.menu then
 			state.menu = msg.menu
 		elseif msg.pick == "leave" then

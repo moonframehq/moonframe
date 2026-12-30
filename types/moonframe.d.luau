@@ -6484,7 +6484,8 @@ type UseAgentChatProps = {
 	read chip: { read icon: string?, read label: string, read msg: any }?,
 	read suggested: any,
 	read card: { read key: string, read element: any }?,
-	read setup: { read card: any, read waits: string? }?,
+	read setup: { read card: any, read waits: string?, read later: boolean? }?,
+	read empty: any,
 	read above: { any }?,
 	read tools: any,
 	read voice: any,
@@ -6944,6 +6945,7 @@ type UseChatComposerProps = {
 }
 type UseChatComposerFormatTool = any
 type UseChatComposerCandidate = any
+type UseChatConnectProps = { read setup: any, read open: boolean? }
 type UseChatControlsProps = {
 	read controls: any,
 	read picks: any,
@@ -10323,6 +10325,7 @@ type UseProps = {
 	["chat-actions"]: UseChatActionsProps,
 	["chat-box"]: UseChatBoxProps,
 	["chat-composer"]: UseChatComposerProps,
+	["chat-connect"]: UseChatConnectProps,
 	["chat-controls"]: UseChatControlsProps,
 	["chat-copy"]: UseChatCopyProps,
 	["chat-empty"]: UseChatEmptyProps,
