@@ -128,19 +128,57 @@ def profile_paths(user, profile):
     folder = user / "profiles" / profile
     entries = manifest(folder / "packages.toml").get("package", {})
     packages, apps, off = [], [], []
+    known = set()
+    linked_app = False
     for key, entry in sorted(entries.items()):
+        raw = Path(entry["url"]) if entry.get("link") else folder / "packages" / key
+        if raw.exists():
+            known.add(raw.resolve())
         if not entry.get("enabled", True):
             # One that comes with the app stays as the user left it.
             if entry.get("bundled"):
                 off.append(Path(key).name)
             continue
-        path = Path(entry["url"]) if entry.get("link") else folder / "packages" / key
-        path = path.resolve(strict=True)
+        path = raw.resolve(strict=True)
         data = manifest(path / "moonframe.toml") if (path / "moonframe.toml").is_file() else {}
-        (apps if "app" in data else packages).append(path)
+        if "app" in data:
+            apps.append(path)
+            linked_app = bool(entry.get("link"))
+        else:
+            packages.append(path)
     if len(apps) != 1:
         raise ValueError(f"profile {profile} must have exactly one enabled app package")
+    if linked_app:
+        packages.extend(linked_app_requires(apps[0], known))
     return apps[0], packages + shipped_on(apps[0], packages, off)
+
+
+def linked_app_requires(app, known):
+    """Unlisted ./ or ../ requirements of a linked app, inside its repository."""
+    file = app / "moonframe.toml"
+    requires = manifest(file).get("app", {}).get("requires", []) if file.is_file() else []
+    if not requires:
+        return []
+    git = subprocess.run(["git", "-C", str(app), "rev-parse", "--show-toplevel"],
+                         capture_output=True, text=True)
+    root = Path(git.stdout.strip()).resolve() if git.returncode == 0 else app
+    seen, extra = set(), []
+    for source in requires:
+        source = source.strip()
+        if not source.startswith(("./", "../")):
+            continue
+        path = (app / source).resolve()
+        if not path.is_dir() or not path.is_relative_to(root) or path == app:
+            continue
+        if path in known or path in seen:
+            continue
+        data = manifest(path / "moonframe.toml") if (path / "moonframe.toml").is_file() else {}
+        if "app" in data:
+            continue
+        seen.add(path)
+        extra.append(path)
+    extra.sort()
+    return extra
 
 
 def local_packages(app):

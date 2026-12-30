@@ -25,6 +25,7 @@ mod contents;
 mod create;
 mod git;
 mod install;
+mod linked_requires;
 mod manifest;
 pub(crate) mod permissions;
 pub mod plugins;
@@ -244,10 +245,13 @@ pub(crate) fn has_installed_app(user: &Path) -> bool {
 pub fn package_folders(user: &Path) -> Vec<PathBuf> {
     List::read(user)
         .map(|list| {
-            list.package
+            let mut folders: Vec<PathBuf> = list
+                .package
                 .iter()
                 .map(|(id, entry)| entry.folder(user, id))
-                .collect()
+                .collect();
+            folders.extend(linked_requires::from_list(&list, user));
+            folders
         })
         .unwrap_or_default()
 }
@@ -273,6 +277,7 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
     };
     let mut folders = Vec::new();
     let mut app: Option<AppLayer> = None;
+    let mut linked_app: Option<(PathBuf, App)> = None;
     for (id, entry) in list.package.iter().filter(|(_, entry)| entry.enabled) {
         let folder = entry.folder(user, id);
         if !folder.is_dir() {
@@ -289,12 +294,20 @@ pub fn enabled_layers(user: &Path, apps: bool) -> (Vec<PathBuf>, Option<AppLayer
             },
             Ok(Some(manifest)) => {
                 app = Some(AppLayer {
-                    path: folder,
-                    keep: manifest.keep,
+                    path: folder.clone(),
+                    keep: manifest.keep.clone(),
                 });
+                if entry.link {
+                    linked_app = Some((folder, manifest));
+                }
             },
             Err(problem) => tracing::warn!("{problem}"),
         }
+    }
+    if let Some((folder, manifest)) = linked_app {
+        folders.extend(linked_requires::unlisted_beside(
+            &list, user, &folder, &manifest,
+        ));
     }
     (folders, app)
 }

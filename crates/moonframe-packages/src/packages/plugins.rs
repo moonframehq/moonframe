@@ -412,11 +412,13 @@ pub(crate) fn needed_folders(own: &Path) -> Vec<PathBuf> {
     let (Ok(needed), Ok(list)) = (needed(own), List::read(own)) else {
         return Vec::new();
     };
-    (list.package.iter())
+    let mut folders: Vec<PathBuf> = (list.package.iter())
         .filter(|(id, entry)| entry.enabled && needed.contains(*id))
         .map(|(id, entry)| entry.folder(own, id))
         .filter(|folder| folder.is_dir())
-        .collect()
+        .collect();
+    folders.extend(super::linked_requires::from_list(&list, own));
+    folders
 }
 
 /// The folders whose packages are being changed: two installs in one folder

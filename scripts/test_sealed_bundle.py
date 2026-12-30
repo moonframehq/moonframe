@@ -359,6 +359,15 @@ enabled = false
         self.write(folder / "packages.toml", linked + off)
         self.assertEqual(profile_paths(self.root / "user", "test")[1], [])
 
+    def test_linked_profile_picks_up_unlisted_local_requires(self):
+        folder = self.root / "user/profiles/test"
+        kit = self.app / "kit"
+        kit.mkdir()
+        self.write(self.app / "moonframe.toml", '[app]\nname = "test"\nrequires = ["./kit"]\n')
+        linked = f'[package."local/test"]\nurl = {json.dumps(str(self.app))}\nlink = true\n'
+        self.write(folder / "packages.toml", linked)
+        self.assertEqual(profile_paths(self.root / "user", "test")[1], [kit.resolve()])
+
 
 if __name__ == "__main__":
     unittest.main()
