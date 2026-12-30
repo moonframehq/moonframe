@@ -116,6 +116,7 @@ impl<'w> Draw<'w> for Overlay {
         // through at once.
         if self.open && (self.backdrop || self.dismiss.is_some()) {
             layer = layer.occlude();
+            painter.catches = true;
             if let Some(msg) = &self.dismiss {
                 let action = Action::Send {
                     to: self.to.clone(),
@@ -147,6 +148,7 @@ impl<'w> Draw<'w> for Overlay {
             place: self.place,
             margin: look.base.margin,
         };
+        let sheet = painter.noting_layer(sheet);
         painter.overlays[index] = Some(
             super::confined::deferred(layer.child(sheet))
                 .with_priority(priority)

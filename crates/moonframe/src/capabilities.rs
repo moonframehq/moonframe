@@ -68,6 +68,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "media",
         "memories",
         "messaging",
+        "metrics",
         "moondata",
         "msgvault",
         "notes",
