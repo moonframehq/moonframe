@@ -62,28 +62,27 @@ impl Source<'_> {
 
     fn write_with(&self, to: &Path, replace: bool) -> Result<Vec<String>, String> {
         let (copy, left_out) = self.copy()?;
-        let bytes = zip(&copy).map_err(|error| error.to_string())?;
-        // What the other side would refuse is better refused here.
-        Copy::from_bytes(&bytes)?;
-        let write = |mut file: fs::File| {
-            file.write_all(&bytes)?;
-            Ok(file)
-        };
-        let saved = if replace {
-            save(to, write)
-        } else {
-            save_new(to, write)
-        };
-        saved.map_err(|error| {
-            if !replace && error.kind() == io::ErrorKind::AlreadyExists {
-                format!(
-                    "{}: already exists; pick that file directly to replace it",
-                    to.display()
-                )
-            } else {
-                format!("{}: {error}", to.display())
-            }
-        })?;
+        copy.save(to, replace)?;
+        Ok(left_out)
+    }
+
+    /// A UI is the whole point of this copy. Never save an empty conversation
+    /// without its window, or silently lose its code or saved values.
+    pub(crate) fn write_ui(&self, to: &Path, replace: bool) -> Result<Vec<String>, String> {
+        let (copy, mut left_out) = self.copy()?;
+        // A failed directory listing reports the directory, not its missing children.
+        let missing_code = left_out.iter().any(|name| {
+            matches!(name.as_str(), WINDOW | "window/components") || name.ends_with(".luau")
+        });
+        if !copy.has_window() || missing_code {
+            return Err("Could not include the saved UI’s code.".to_owned());
+        }
+        if self.state.is_some() && copy.state.is_none() {
+            return Err("The saved UI’s data is too large to share.".to_owned());
+        }
+        // Local metadata is never a window asset.
+        left_out.retain(|name| name != "window/saved.json");
+        copy.save(to, replace)?;
         Ok(left_out)
     }
 
@@ -136,6 +135,33 @@ impl Source<'_> {
             files: files.kept,
         };
         Ok((copy, files.left_out))
+    }
+}
+
+impl Copy {
+    fn save(&self, to: &Path, replace: bool) -> Result<(), String> {
+        let bytes = zip(self).map_err(|error| error.to_string())?;
+        // What the other side would refuse is better refused here.
+        Copy::from_bytes(&bytes)?;
+        let write = |mut file: fs::File| {
+            file.write_all(&bytes)?;
+            Ok(file)
+        };
+        let saved = if replace {
+            save(to, write)
+        } else {
+            save_new(to, write)
+        };
+        saved.map_err(|error| {
+            if !replace && error.kind() == io::ErrorKind::AlreadyExists {
+                format!(
+                    "{}: already exists; pick that file directly to replace it",
+                    to.display()
+                )
+            } else {
+                format!("{}: {error}", to.display())
+            }
+        })
     }
 }
 

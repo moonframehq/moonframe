@@ -1,0 +1,5 @@
+[plugin]
+access      = "Reads and changes Markdown files in Simple’s local documents folder"
+description = "Write Markdown with autosave, favorites, focus mode and typewriter scrolling"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"file-text","ink":"foreground"}},{"bar":{"width":0.42,"ink":"foreground"}},{"icon":{"name":"square-pen","ink":"muted-foreground"}}]]},{"lines":[[{"icon":{"name":"search","ink":"muted-foreground"}},{"bar":{"width":0.35,"ink":"muted-foreground/40"}}]]},{"lines":[[{"icon":{"name":"star","ink":"muted-foreground"}},{"bar":{"width":0.5,"ink":"muted-foreground/70"}}],[{"bar":{"width":0.82,"ink":"muted-foreground/40"}}]]}]}'
+title       = "Documents"

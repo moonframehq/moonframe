@@ -1,20 +1,23 @@
-# Plays the videos a chat's window shows (app/components/clip-editor): one at a
-# time, with its sound, cut as the user or the agent likes it, and saves it as a
-# movie. A native provider: Rust built into the app (crates/moonframe-media, the
-# `media` feature), which starts a player of its own, linking FFmpeg. See
-# docs/media.md.
+# Plays a library item or an editor's cut, one at a time, with sound.
+# The editor can also save its cut as a movie. The native media provider
+# (crates/moonframe-media) starts its own FFmpeg player. See docs/media.md.
 kind = "native"
 # While playing, the playhead moves 20 times a second: only the newest matters.
 publish = "latest"
 
 [settings]
-# Only the editor itself may ask, drawn by a chat's window or a saved one: to
-# play, to look, and to save a new movie in `folder` of the user's Movies. It
-# never says where, and replaces nothing. It opens the app's own files, that
-# folder's, and what the user gave its window or a chat (`givers`), never what
-# another window was given; for any other it asks them.
-components = ["saved-*/clip-editor", "window-*/clip-editor"]
-folder     = "Simple"
-givers     = ["shell/agent-chat"]
-# The player starts with the first video shown, not with the app.
+# These components must be drawn directly by the chat or saved window.
+# Media opens the app's own files, exports in Movies/Simple, and what the
+# user gave this window or the chat. Anything else needs a system pick.
+components = [
+  # keep-sorted start
+  "saved-*/clip-editor",
+  "saved-*/media-library",
+  "window-*/clip-editor",
+  "window-*/media-library",
+  # keep-sorted end
+]
+folder = "Simple"
+givers = ["shell/agent-chat"]
+# The player starts with the first playback request, not with the app.
 wait = true

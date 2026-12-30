@@ -212,6 +212,47 @@ fn every_control_of_every_window_works_confined() {
 }
 
 #[test]
+fn saved_hours_reach_the_right_client_in_the_report() {
+    let view = r#"ui.mount { "received:example-hours", id = "shown" }"#;
+    let (_user, mut ws) = simple(view, &["hours".to_owned()]);
+    let shown = "received:example-hours#shown";
+    let board = "received:example-hours#shown/data-dashboard#summary";
+    ws.take_outbox();
+    ws.take_requests();
+    press(&mut ws, shown, "Sketches");
+    let form = tree(&ws, shown);
+    let field = form
+        .nodes
+        .iter()
+        .find(|n| n.role == "textbox" && n.name == "Hours")
+        .unwrap_or_else(|| panic!("{}", form.lines()));
+    let Ok(Acting::Fill {
+        owner,
+        change: Some(change),
+        text,
+        ..
+    }) = ws.view_act(
+        shown,
+        &|_| true,
+        &field.reference,
+        &ViewAct::Fill("6".into()),
+    )
+    else {
+        panic!("Hours takes no input")
+    };
+    ws.send(&owner, &owner, crate::Input::message(&change, &text));
+    press(&mut ws, shown, "Save");
+    press(&mut ws, shown, "Report");
+    sound(&mut ws, "hours");
+    let report = tree(&ws, board).lines();
+    assert!(report.contains("Client · Finch Coffee · 8"), "{report}");
+    assert!(
+        report.contains("Finch Coffee Packaging Sketches 6"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_window_does_what_its_chat_says() {
     let open = |id: &str| {
         let shown = format!("received:example-{id}#shown");

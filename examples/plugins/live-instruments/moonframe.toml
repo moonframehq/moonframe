@@ -1,0 +1,5 @@
+[plugin]
+access      = "Runs the included Python 3 test signal locally. Uses no camera, media files or network."
+description = "Inspect a moving test pattern with exposure, RGB scopes and frame timing."
+miniature   = '{"mark":[{"icon":{"name":"activity","ink":"accent"}}]}'
+title       = "Live Instruments"

@@ -80,6 +80,7 @@ return component {
 					ui.text { "Examples", size = "large", weight = "semibold" },
 					ui.text { "Open one and try it. Nothing here uses your agent until you ask.", size = "small", tone = "muted", wrap = true },
 				},
+				ui.button { "App ideas", icon = "layout-template", small = true, msg = "recipes" },
 				unread and icon_button { icon = "check-check", size = "small", tooltip = "Mark all as read", msg = "read-examples" },
 				icon_button { icon = "eye-off", size = "small", tooltip = "Hide the examples", msg = { hide_examples = true } },
 			},

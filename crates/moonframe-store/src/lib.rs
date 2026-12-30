@@ -10,6 +10,7 @@
 //! `PRAGMA synchronous = NORMAL`, and checkpoints the WAL when idle or large.
 
 // keep-sorted start
+pub mod data_sources;
 mod json;
 pub mod personal;
 mod reader;
