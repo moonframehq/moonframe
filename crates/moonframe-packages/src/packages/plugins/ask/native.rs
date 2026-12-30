@@ -291,7 +291,7 @@ const KNOWN: &[Native] = &[
         name: "voice",
         title: "Use your microphone",
         icon: "mic",
-        what: "Listens to your microphone and reads answers aloud.",
+        what: "Listens to your microphone and reads answers aloud, on this computer by default.",
     },
     Native {
         name: "words",
@@ -333,7 +333,7 @@ const ACTION_ROLES: &[(&str, &str)] = &[
 
 /// What a native provider asks to do, in one or more plain-English [`Ask`] rows.
 pub(super) fn asks(from: Option<&str>, name: &str, settings: &Value) -> Vec<Ask> {
-    let (title, icon, base) = match KNOWN.iter().find(|one| one.name == name) {
+    let (title, icon, mut base) = match KNOWN.iter().find(|one| one.name == name) {
         Some(known) => (known.title, known.icon, known.what.to_owned()),
         None => (
             "Use a built-in feature",
@@ -348,7 +348,11 @@ pub(super) fn asks(from: Option<&str>, name: &str, settings: &Value) -> Vec<Ask>
     if let Some(table) = settings.as_object() {
         let mut handled = BTreeSet::new();
         if matches!(name, "voice" | "speech" | "words") {
-            speech::collect(name, table, &mut handled, &mut notes, &mut extra_rows);
+            let external_default =
+                speech::collect(name, table, &mut handled, &mut notes, &mut extra_rows);
+            if name == "voice" && external_default {
+                base = "Listens to your microphone and reads answers aloud.".to_owned();
+            }
         }
         gate_notes(table, &mut handled, &mut notes);
         other_notes(table, &handled, &mut notes);

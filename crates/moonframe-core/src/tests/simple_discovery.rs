@@ -1,4 +1,6 @@
 //! From a local prompt or the example gallery to the context sent to a new agent.
+mod cost;
+
 use {
     super::*,
     crate::{
@@ -18,22 +20,35 @@ fn simple() -> (tempfile::TempDir, Workspace) {
 
 fn simple_at(root: &Path) -> (tempfile::TempDir, Workspace) {
     let user = tempfile::tempdir().unwrap();
-    let roots = Roots::profile(
+    let mut ws = Workspace::open_for_window(
+        profile(root, user.path()),
+        false,
+        Some(Box::<Memory>::default()),
+        Default::default(),
+    );
+    connect(&mut ws);
+    (user, ws)
+}
+
+fn profile(root: &Path, user: &Path) -> Roots {
+    let packages = simple_manifest::packages(root, None).unwrap();
+    let mut roots = Roots::profile(
         root.join("app"),
-        [root.join("examples/projects")],
+        packages.iter().cloned(),
         Some(AppLayer {
             path: root.join("apps/simple"),
             keep: vec![],
         }),
         None,
-        user.path().to_owned(),
+        user.to_owned(),
     );
-    let mut ws = Workspace::open_for_window(
-        roots,
-        false,
-        Some(Box::<Memory>::default()),
-        Default::default(),
-    );
+    for path in packages {
+        roots = roots.trusting(&path);
+    }
+    roots
+}
+
+fn connect(ws: &mut Workspace) {
     let layers = ["app", "toolbox"]
         .map(|role| Data::map([("role", role.into()), ("path", format!("/{role}").into())]));
     ws.set_host(
@@ -61,7 +76,6 @@ fn simple_at(root: &Path) -> (tempfile::TempDir, Workspace) {
         ]),
     );
     ws.take_outbox();
-    (user, ws)
 }
 
 fn send(ws: &mut Workspace, prompt: &str) -> String {
@@ -202,6 +216,28 @@ fn press(ws: &mut Workspace, name: &str, label: &str) {
     };
     ws.dispatch(&owner, &action);
     assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+}
+
+#[test]
+fn only_the_view_using_the_catalogue_loads_it() {
+    let (_user, mut ws) = simple();
+    let loaded = |ws: &Workspace, owner: &str, component: &str| {
+        ws.slot(owner)
+            .unwrap()
+            .loaded_components()
+            .unwrap()
+            .iter()
+            .any(|name| name == component)
+    };
+    assert!(!loaded(&ws, SHELL, "chat-history"));
+    assert!(!loaded(&ws, "shell/app-chat#app-chat", "simple-chat"));
+    assert!(!loaded(&ws, TALK, "app-recipes"));
+    ws.send(SHELL, SHELL, "examples".into());
+    assert!(!loaded(&ws, HISTORY, "app-recipes"));
+    press(&mut ws, HISTORY, "App ideas");
+    assert!(loaded(&ws, IDEAS, "app-recipes"));
+    assert!(!loaded(&ws, HISTORY, "app-recipes"));
+    assert!(!loaded(&ws, SHELL, "app-recipes"));
 }
 
 #[test]

@@ -16,7 +16,7 @@ use {
         module::Module,
         workspace::capture::collect::{MAX_BYTES, check_view_budget},
     },
-    std::{collections::BTreeMap, mem, rc::Rc},
+    std::{collections::BTreeMap, mem, sync::Arc},
 };
 
 /// A checked candidate in a private VM. Dropping it cancels the preview.
@@ -37,7 +37,7 @@ struct Exchange {
     loads: u64,
     presentation: bool,
     revision: String,
-    source: Rc<str>,
+    source: Arc<str>,
     lists: BTreeMap<String, ListWindow>,
     module: Module,
     view: Node,
