@@ -40,7 +40,8 @@ pub struct Rehearsal {
 pub struct Rehearsed {
     /// What is wrong with it, after it drew or after the message.
     pub errors: Vec<String>,
-    /// What its parts keep once drawn, before the message.
+    /// What its parts keep once drawn, before the message: `Nil` for one that
+    /// is drawn and keeps nothing. One not drawn has what it was given.
     pub state: BTreeMap<String, Data>,
     /// What they keep after it, where there was one to send.
     pub after: Option<BTreeMap<String, Data>>,
@@ -72,18 +73,14 @@ pub fn rehearse(layers: &[PathBuf], stage: &Path, it: &Rehearsal) -> io::Result<
     if workspace.slot(&copy).is_none() {
         errors.push("it was not drawn".to_owned());
     }
-    let kept = |workspace: &Workspace| match workspace.window_state(&it.of, Some(&it.copy)) {
-        Some(Data::Map(state)) => state,
-        _ => BTreeMap::new(),
-    };
-    let state = kept(&workspace);
+    let state = workspace.states_or_nil(&it.of);
     let mut after = None;
     if errors.is_empty()
         && let Some((to, msg)) = &it.msg
     {
         workspace.send(to, to, msg.clone());
         errors = workspace.broken_in(&copy);
-        after = Some(kept(&workspace));
+        after = Some(workspace.states_or_nil(&it.of));
     }
     Ok(Rehearsed {
         errors,

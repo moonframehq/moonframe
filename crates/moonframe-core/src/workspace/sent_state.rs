@@ -164,6 +164,25 @@ impl Workspace {
         states
     }
 
+    /// [`Self::drawn_states`], with `Nil` too for a drawn part whose state
+    /// cannot be kept. A part that did not load is not there.
+    pub(crate) fn states_or_nil(&self, name: &str) -> BTreeMap<String, Data> {
+        let mut states = self.drawn_states(name);
+        let mods = self.mods.iter();
+        let instances = self
+            .instances
+            .iter()
+            .map(|(key, mounted)| (key, &mounted.slot));
+        for (key, slot) in mods.chain(instances) {
+            if let Some(part) = part_of(name, key)
+                && let Some(Err(_)) = slot.state()
+            {
+                states.insert(part, Data::Nil);
+            }
+        }
+        states
+    }
+
     /// The states of `name` by part: those `drawn`, else those `saved`, else
     /// what it was sent with. `None` when nothing is kept.
     fn kept_states(

@@ -287,6 +287,40 @@ fn a_repair_that_empties_what_was_there_is_refused() {
     assert_eq!(attempt(&app, &case, &edit(numbers))["ok"], true);
 }
 
+/// Such a window draws, and keeps nothing.
+#[test]
+fn a_repair_that_leaves_a_drawn_part_no_state_is_refused() {
+    let app = App::new();
+    app.file(
+        "window-1/main.luau",
+        r#"return mod {
+  init = function(previous) return previous or { note = "" } end,
+  view = function(state) return ui.text(state.note .. state.gone) end,
+}
+"#,
+    );
+    app.turn(&["Make a note"], 1);
+    let kept = json!({ "#shown": { "note": "mine" } });
+    let edit = |init: &str| {
+        format!(
+            "EDIT main.luau\n<<<<<<<\nreturn previous or {{ note = \"\" }}\n=======\n{init}\n>>>>>>>\n\
+             EDIT main.luau\n<<<<<<<\nstate.note .. state.gone\n=======\n\
+             if state then \"a note\" else \"none\"\n>>>>>>>\n"
+        )
+    };
+    let case = look(&app, &kept)["case"].clone();
+    // Nothing at all, and what cannot be saved.
+    for init in [
+        "return nil",
+        "return { note = previous.note, f = function() end }",
+    ] {
+        let done = attempt(&app, &case, &edit(init));
+        let error = done["error"].as_str().unwrap_or_default();
+        assert!(error.contains("`all` of its state"), "{init}: {done}");
+    }
+    assert!(app.text("window-1/main.luau").contains("state.gone"));
+}
+
 #[test]
 fn a_repair_that_drops_a_field_on_the_message_is_refused() {
     let app = App::new();

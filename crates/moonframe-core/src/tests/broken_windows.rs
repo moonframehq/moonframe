@@ -172,6 +172,28 @@ fn a_rehearsal_starts_as_a_live_reload_does_unless_told() {
     assert_eq!(part(&launched.state, "count"), Some(Data::Integer(7)));
 }
 
+/// A part that is drawn and keeps nothing is told from one not drawn.
+#[test]
+fn a_rehearsal_tells_a_part_without_state_from_one_not_drawn() {
+    const EMPTY: &str = r#"return mod {
+  init = function() return nil end,
+  view = function() return ui.text("empty") end,
+}"#;
+    let (_dir, ws) = app(HEARS);
+    let mut it = seen(&ws, &Data::Nil);
+    let closed = Data::map([("text", "kept".into())]);
+    it.state.insert("#shown/note#one".into(), closed.clone());
+    for files in [
+        EMPTY.to_owned(),
+        EMPTY.replace("nil", "{ f = function() end }"),
+    ] {
+        let done = rehearse(&[], staged(&files).path(), &it).unwrap();
+        assert!(done.errors.is_empty(), "{:?}", done.errors);
+        assert_eq!(done.state.get("#shown"), Some(&Data::Nil));
+        assert_eq!(done.state.get("#shown/note#one"), Some(&closed));
+    }
+}
+
 #[test]
 fn a_file_that_does_not_load_is_told_while_the_last_good_one_draws() {
     let (dir, mut ws) = app(HEARS);

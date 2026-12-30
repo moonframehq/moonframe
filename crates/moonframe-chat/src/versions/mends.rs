@@ -699,11 +699,19 @@ fn lost(
         part.strip_prefix(&copy)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     };
-    // A part it does not draw now keeps what it had, saved.
+    // A part it does not draw now keeps what it had, saved. One drawn that
+    // keeps nothing is there as `Nil`.
     before
         .iter()
         .filter(|(part, _)| own(part))
         .find_map(|(part, kept)| missing(kept, after.get(part)?, ""))
+        .map(|path| {
+            if path.is_empty() {
+                "all".into()
+            } else {
+                path
+            }
+        })
 }
 
 /// What of `before` is there `after`, with `Nil` for what is not.
@@ -779,12 +787,13 @@ fn number(value: &Data) -> Option<f64> {
     text.parse().ok()
 }
 
-/// A field that a part had `before` a message and has no more `after` it. What
-/// is in a field may go: the message may be to remove it.
+/// A field that a part had `before` a message and has no more `after` it, or
+/// `all` of it. What is in a field may go: the message may be to remove it.
 fn dropped(before: &BTreeMap<String, Data>, after: &BTreeMap<String, Data>) -> Option<String> {
     before.iter().find_map(|(part, kept)| {
-        let (Data::Map(kept), Some(now)) = (kept, after.get(part)) else {
-            return None;
+        let now = after.get(part)?;
+        let Data::Map(kept) = kept else {
+            return (*kept != Data::Nil && *now == Data::Nil).then(|| "all".to_owned());
         };
         kept.iter()
             .find(|(key, value)| {
