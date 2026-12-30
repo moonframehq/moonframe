@@ -272,7 +272,7 @@ return mod {
 		elseif msg == "save" then
 			if not state.draft or state.saving then return end
 			state.saves = (state.saves or 0) + 1
-			state.saving, state.failed = state.saves, nil
+			state.saving, state.failed, state.draft.menu = state.saves, nil, nil
 			return state, send(drafts.message(state.draft, state.saving))
 		elseif type(msg) ~= "table" then
 			return
@@ -349,7 +349,7 @@ return mod {
 					state.draft, state.failed = drafts.of(job, state.data, state.shell.current), nil
 				end
 			end
-		elseif state.draft and drafts.heard(state.draft, msg) then
+		elseif state.draft and not state.saving and drafts.heard(state.draft, msg) then
 			return state
 		elseif msg.select then
 			state.shows = msg.select

@@ -12,7 +12,11 @@ local MONTHS = {
 local UNITS: { any } = { { id = "days", seconds = 86400 }, { id = "hours", seconds = 3600 }, { id = "minutes", seconds = 60 } }
 -- Only for one an agent made that is no whole number of minutes.
 local ODD = { id = "seconds", seconds = 1 }
-local SHORTEST, LONGEST = 60, 2592000
+local REMINDER_MAX, SHORTEST, LONGEST = 512, 60, 2592000
+
+local function longer(text: string, than: number): boolean
+	return (utf8.len(text) or #text) > than
+end
 
 -- Days since March 1 of year 0, and back: months then end with the leap day.
 local function number(id: string): number
@@ -89,8 +93,10 @@ local function of(job: any, data: any, chat: string?): any
 	-- What it checks, for one that is no reminder. The form keeps it.
 	if not message then out.source, out.only = plan.action.input.source or "", d.when end
 	out.text = d.instruction or message or ""
-	-- What a reminder says beside what the agent is told, if that is its own.
-	if message and message ~= out.text and message ~= out.title then out.message = message end
+	-- What a reminder says beside what the agent is told, if it is not what `fill` makes from the form.
+	local generated = if d.kind == "wake_conversation" and longer(out.text, REMINDER_MAX) then out.title else out.text
+	if message and message ~= generated then out.message = message end
+	if d.kind == "wake_conversation" and t.kind ~= "at" and d.mode == "once" then out.mode = "once" end
 	if d.kind ~= "notify" then out.chat = job.chat end
 	out.lasts = d.expires_in or out.lasts
 	if t.kind == "calendar" then
@@ -173,19 +179,15 @@ local function blank(text: string): boolean
 	return string.match(text, "%S") == nil
 end
 
-local function longer(text: string, than: number): boolean
-	return (utf8.len(text) or #text) > than
-end
-
 -- Why it cannot be saved yet, or nil. An empty string says nothing: what is
 -- missing is plain to see.
 local function missing(draft: any, titles: { [string]: string }, today: string?): string?
 	local wakes = draft.kind == "wake_conversation"
 	if longer(draft.title, 128) then return "Use a shorter name, of at most 128 characters." end
-	if (wakes or not draft.source) and longer(draft.text, if wakes then 4096 else 512) then
-		return `Use fewer words: at most {if wakes then 4096 else 512} characters.`
+	if (wakes or not draft.source) and longer(draft.text, if wakes then 4096 else REMINDER_MAX) then
+		return `Use fewer words: at most {if wakes then 4096 else REMINDER_MAX} characters.`
 	end
-	if wakes and draft.message and longer(draft.message, 512) then return "Use fewer words for the reminder: at most 512 characters." end
+	if wakes and draft.message and longer(draft.message, REMINDER_MAX) then return `Use fewer words for the reminder: at most {REMINDER_MAX} characters.` end
 	if draft.kind ~= "notify" and not (draft.chat and titles[draft.chat]) then return "Choose one of your open chats." end
 	if draft.runs == "days" and #draft.days == 0 then return "Choose at least one day." end
 	if draft.runs == "once" and today and draft.date < today then return "That day is past. Choose a later one." end

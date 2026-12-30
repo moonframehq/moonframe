@@ -29,8 +29,9 @@ local function field(name: string, ...: any): Element
 	}
 end
 
-local function pick(draft: any, name: string, props: any): Element
-	props.open = draft.menu == name
+local function pick(draft: any, name: string, props: any, disabled: boolean?): Element
+	props.disabled = props.disabled or disabled == true
+	props.open = not props.disabled and draft.menu == name
 	props.toggle = { draft_menu = name }
 	props.dismiss = { draft_menu = false }
 	props.event = `draft_{name}`
@@ -46,6 +47,7 @@ end
 
 local function when(parts: any, drafts: any, props: Props): Element
 	local draft = props.draft
+	local saving = props.saving == true
 	local body: { any } = {}
 	if draft.runs == "days" then
 		local options = {}
@@ -57,14 +59,14 @@ local function when(parts: any, drafts: any, props: Props): Element
 				chips { chips = options, selected = draft.days, event = "draft_day" },
 				ui.button {
 					if every then "Weekdays only" else "Every day", small = true, variant = "ghost",
-					msg = { draft_days = if every then "weekdays" else "all" },
+					disabled = saving, msg = { draft_days = if every then "weekdays" else "all" },
 				},
 			},
 			time(draft),
 			draft.zone ~= props.zone and ui.row {
 				shrink = false, align = "center", style = { gap = 8 },
 				parts.note(`In {(string.gsub(draft.zone, "_", " "))} time.`),
-				props.zone and ui.button { "Use my time zone", small = true, variant = "outline", msg = { set = "zone", value = props.zone } },
+				props.zone and ui.button { "Use my time zone", small = true, variant = "outline", disabled = saving, msg = { set = "zone", value = props.zone } },
 			},
 		}
 	elseif draft.runs == "once" then
@@ -73,7 +75,7 @@ local function when(parts: any, drafts: any, props: Props): Element
 			ui.row {
 				shrink = false,
 				date_picker {
-					toggle = { draft_menu = "date" }, open = draft.menu == "date", dismiss = { draft_menu = false },
+					toggle = { draft_menu = "date" }, open = not saving and draft.menu == "date", dismiss = { draft_menu = false },
 					value = drafts.label(draft.date), selected = draft.date, event = "draft_date",
 					title = drafts.month_title(draft.month), weeks = drafts.weeks(draft.month, today),
 					previous = { draft_month = -1 }, next = { draft_month = 1 },
@@ -87,8 +89,8 @@ local function when(parts: any, drafts: any, props: Props): Element
 		body = {
 			ui.row {
 				shrink = false, align = "center", style = { gap = 8 },
-				number_field { id = "every", value = draft.every, min = 1, change = { set = "every" }, buttons = true },
-				pick(draft, "unit", { options = units, selected = draft.unit, width = 140 }),
+				number_field { id = "every", value = draft.every, min = 1, change = { set = "every" }, buttons = true, disabled = saving },
+				pick(draft, "unit", { options = units, selected = draft.unit, width = 140 }, saving),
 			},
 		}
 	else
@@ -123,19 +125,19 @@ local function chat(parts: any, props: Props): Element
 			pick(draft, "chat", {
 				icon = "message-circle", options = options, selected = draft.chat, disabled = #options == 0,
 				placeholder = if #options == 0 then "No open chat" else "Choose a chat", width = 320, max_height = 280,
-			}),
+			}, props.saving),
 		},
 		draft.kind == "wake_conversation" and parts.note "Its agent gets one turn each time, at most 10 a day, while Simple is open."
 	)
 end
 
-local function lasts(parts: any, draft: any): Element
+local function lasts(parts: any, draft: any, saving: boolean?): Element
 	local options: { any } = {}
 	if not table.find(TERMS, draft.lasts) then table.insert(options, { id = draft.lasts, label = parts.term(draft.lasts) }) end
 	for _, term in TERMS do table.insert(options, { id = term, label = parts.term(term) }) end
 	return field(
 		"Stops after",
-		ui.row { shrink = false, pick(draft, "lasts", { options = options, selected = draft.lasts, width = 160 }) },
+		ui.row { shrink = false, pick(draft, "lasts", { options = options, selected = draft.lasts, width = 160 }, saving) },
 		parts.note "Counted from when you save it."
 	)
 end
@@ -155,9 +157,10 @@ local function preview(parts: any, drafts: any, props: Props): string
 	local where = draft.chat and props.chats[draft.chat]
 	where = if where then `“{where}”` else "a chat"
 	local does = if draft.kind == "notify" then "tells you" elseif draft.kind == "chat" then `posts in {where}` else `asks {where}`
-	if not draft.source then return `{rule}, {if draft.kind == "notify" then "reminds you" else does}.` end
+	local stops = if draft.kind == "wake_conversation" and draft.runs ~= "once" and draft.mode == "once" then " Stops after asking once." else ""
+	if not draft.source then return `{rule}, {if draft.kind == "notify" then "reminds you" else does}.{stops}` end
 	local only = if draft.only == "changed" then " if something is new" elseif draft.only == "failure" then " if that fails" else ""
-	return `{rule}, checks {parts.source { action = { input = { source = draft.source } } }} and {does}{only}.`
+	return `{rule}, checks {parts.source { action = { input = { source = draft.source } } }} and {does}{only}.{stops}`
 end
 
 return component {
@@ -199,25 +202,26 @@ return component {
 		if draft.was == "chat" then table.insert(kinds, { id = "chat", label = "Post in a chat", icon = "message-circle" }) end
 		local why = drafts.missing(draft, props.chats, props.days[1] and props.days[1].id)
 		local off = draft.state and draft.state ~= "active"
-		local save = if props.saving then "Saving…" elseif off then "Save and turn on" else "Save"
+		local saving = props.saving == true
+		local save = if saving then "Saving…" elseif off then "Save and turn on" else "Save"
 		return ui.column {
 			class = "schedule-form", shrink = false,
-			field("Name", ui.input { id = "schedule-title", focus = draft.job_id == nil, change = { set = "title" }, value = draft.title, placeholder = "Plan the day" }),
+			field("Name", ui.input { id = "schedule-title", focus = draft.job_id == nil, disabled = saving, change = { set = "title" }, value = draft.title, placeholder = "Plan the day" }),
 			field("What it does", ui.row { shrink = false, segmented { event = "draft_kind", selected = draft.kind, options = kinds } }),
 			draft.kind ~= "notify" and chat(parts, props),
 			(wakes or not draft.source) and field(
 				if wakes then "What to ask" else "Reminder",
 				ui.input {
-					id = "schedule-text", change = { set = "text" }, value = draft.text, multiline = true, rows = 3, max_rows = 12,
+					id = "schedule-text", disabled = saving, change = { set = "text" }, value = draft.text, multiline = true, rows = 3, max_rows = 12,
 					placeholder = if wakes then "Look for new issues and sum them up." else "Pick the three things that matter today.",
 				}
 			),
 			wakes and draft.message and field(
 				"Reminder sent with it",
-				ui.input { id = "schedule-message", change = { set = "message" }, value = draft.message, multiline = true, rows = 2, max_rows = 6 }
+				ui.input { id = "schedule-message", disabled = saving, change = { set = "message" }, value = draft.message, multiline = true, rows = 2, max_rows = 6 }
 			),
 			when(parts, drafts, props),
-			wakes and draft.runs ~= "once" and lasts(parts, draft),
+			wakes and draft.runs ~= "once" and lasts(parts, draft, saving),
 			ui.row {
 				class = "schedule-preview", shrink = false, align = "center",
 				ui.icon { name = "calendar-clock", size = 15, tone = "muted" },
@@ -229,7 +233,7 @@ return component {
 				why and why ~= "" and parts.note(why),
 				ui.spacer(),
 				ui.button { "Cancel", variant = "ghost", msg = "cancel" },
-				ui.button { save, variant = "primary", msg = "save", disabled = why ~= nil or props.saving == true },
+				ui.button { save, variant = "primary", msg = "save", disabled = why ~= nil or saving },
 			},
 		}
 	end,
