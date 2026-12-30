@@ -8,7 +8,7 @@ use {
             note::{
                 Command, Connection, Event, Frame, Input, OPEN_TIMEOUT, PREFIX, Reply,
                 RevocationError, Session, dial, guest,
-                model::{LIMIT, Room},
+                model::{LIMIT, MAX_PEOPLE, Room},
                 owner, read, run_session, write,
             },
             wire::DEADLINE,
@@ -145,6 +145,24 @@ struct Panel {
 }
 
 impl Panel {
+    fn host(server: Server) -> Self {
+        let (commands, rx) = mpsc::channel(16);
+        let (tx, events) = mpsc::channel(16);
+        let task = tokio::spawn(async move {
+            let result = owner(&server, "Anna".into(), rx, &|event| {
+                tx.try_send(event).unwrap()
+            })
+            .await;
+            server.finish().await.unwrap();
+            result
+        });
+        Self {
+            commands,
+            events,
+            task,
+        }
+    }
+
     async fn frame(&mut self) -> Frame {
         match self.events.recv().await.unwrap() {
             Event::Frame(f) => f,
@@ -158,12 +176,14 @@ impl Panel {
 
     async fn offer(&mut self, relay: &Relay) -> Offer {
         self.commands.send(Command::Invite).await.unwrap();
-        let Event::Invitation(link) = self.events.recv().await.unwrap() else {
+        let Event::Invitation(invitation) = self.events.recv().await.unwrap() else {
             panic!("invite")
         };
+        let link = &invitation.link;
         let trusted = std::slice::from_ref(relay);
         assert!(Offer::decode(link.expose_secret(), trusted).is_err());
         let (offer, _) = Offer::decode_for(link.expose_secret(), trusted, PREFIX).unwrap();
+        assert!(invitation.finish(true));
         offer
     }
 
@@ -197,26 +217,76 @@ impl Panel {
 }
 
 #[tokio::test]
+async fn a_silent_first_relay_leaves_time_to_open_the_second() {
+    let relay = LocalRelay::new();
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    silent.set_nonblocking(true).unwrap();
+    let attempts = [silent.local_addr().unwrap(), relay.addr]
+        .into_iter()
+        .map(|addr| {
+            let endpoint = relay.config.endpoint.clone();
+            let pin = relay.config.pin;
+            async move {
+                let conn = client::connect(addr, pin).await?;
+                Server::start(endpoint, conn).await
+            }
+        });
+    let budget = Duration::from_secs(3);
+    let server = timeout(budget, Server::first_available(attempts, budget))
+        .await
+        .expect("no time left for fallback")
+        .unwrap();
+    assert!(
+        silent.recv_from(&mut [0; 2048]).is_ok(),
+        "skipped first relay"
+    );
+    server.finish().await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_copies_release_every_guest_slot_and_revoke_the_key() {
+    timeout(Duration::from_secs(15), async {
+        let relay = LocalRelay::new();
+        let server = relay.server().await;
+        let route = server.route;
+        let mut host = Panel::host(server);
+        host.frame().await;
+        for _ in 1..MAX_PEOPLE {
+            host.commands.send(Command::Invite).await.unwrap();
+            let Event::Invitation(invitation) = host.events.recv().await.unwrap() else {
+                panic!("failed copies exhausted guest capacity");
+            };
+            let (offer, _) = Offer::decode_for(
+                invitation.link.expose_secret(),
+                std::slice::from_ref(&relay.config),
+                PREFIX,
+            )
+            .unwrap();
+            let key = client::public(&offer.dial);
+            assert!(relay.hub.names_dial_key(route, &key));
+            assert!(!invitation.finish(false));
+            while relay.hub.names_dial_key(route, &key) {
+                tokio::task::yield_now().await;
+            }
+        }
+        let (mut guest, _) = host.invite(&relay, "Ben").await;
+        assert_eq!(guest.frame().await.people.len(), 2);
+        host.frame().await;
+        drop(host.commands);
+        assert!(matches!(host.task.await.unwrap(), Err(Error::Closed)));
+        assert!(guest.task.await.unwrap().is_err());
+    })
+    .await
+    .expect("failed invitation remained registered");
+}
+
+#[tokio::test]
 async fn encrypted_typing_presence_and_cursors_end_with_the_connection() {
     timeout(Duration::from_secs(12), async {
         let relay = LocalRelay::new();
         let server = relay.server().await;
         let route = server.route;
-        let (commands, rx) = mpsc::channel(16);
-        let (tx, events) = mpsc::channel(16);
-        let task = tokio::spawn(async move {
-            let result = owner(&server, "Anna".into(), rx, &|event| {
-                tx.try_send(event).unwrap()
-            })
-            .await;
-            server.finish().await.unwrap();
-            result
-        });
-        let mut host = Panel {
-            commands,
-            events,
-            task,
-        };
+        let mut host = Panel::host(server);
         assert_eq!(host.frame().await.people.len(), 1);
         host.input(edit("", "Ship Friday")).await;
         assert_eq!(host.frame().await.reply, Some(Reply::Applied));
@@ -328,9 +398,11 @@ fn departures(
     assert!(matches!(host.recv_timeout(wait), Ok(Event::Frame(_))));
     let join = |name| {
         owner.send(Command::Invite).unwrap();
-        let Event::Invitation(link) = host.recv_timeout(wait).unwrap() else {
+        let Event::Invitation(invitation) = host.recv_timeout(wait).unwrap() else {
             panic!("expected a one-use invitation")
         };
+        let link = invitation.link.clone();
+        assert!(invitation.finish(true));
         let (events, guest) = mpsc::channel();
         let session = start(name, Some(link), events);
         let Event::Frame(joined) = guest.recv_timeout(wait).unwrap() else {
@@ -359,7 +431,9 @@ fn departures(
     let (_cam, guest, joined) = join("Cam");
     assert_eq!(joined.text.as_deref(), Some("Friday"));
     let start = Instant::now();
-    drop(owner);
+    let done = owner.stop();
+    done.recv_timeout(prompt).expect("host cleanup");
+    assert!(matches!(host.try_recv(), Ok(Event::Ended)));
     assert!(matches!(guest.recv_timeout(prompt), Ok(Event::Ended)));
     eprintln!("Host ended the note in {:?}", start.elapsed());
 }
