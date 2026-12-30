@@ -10390,7 +10390,7 @@ dependencies = [
 [[package]]
 name = "moonkit-agent-talk"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "chrono",
  "moonkit-time",
@@ -10401,7 +10401,7 @@ dependencies = [
 [[package]]
 name = "moonkit-luau"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "mlua",
  "thiserror 2.0.21",
@@ -10410,7 +10410,7 @@ dependencies = [
 [[package]]
 name = "moonkit-page"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "serde",
  "serde_json",
@@ -10421,7 +10421,7 @@ dependencies = [
 [[package]]
 name = "moonkit-schedule"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -10433,7 +10433,7 @@ dependencies = [
 [[package]]
 name = "moonkit-time"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "serde",
 ]
@@ -10441,7 +10441,7 @@ dependencies = [
 [[package]]
 name = "moonkit-tokens"
 version = "0.1.0"
-source = "git+https://github.com/moonframehq/moonkit?rev=f4441723238523beeeaeca853cffdfcc09ef00fe#f4441723238523beeeaeca853cffdfcc09ef00fe"
+source = "git+https://github.com/moonframehq/moonkit?branch=main#f4441723238523beeeaeca853cffdfcc09ef00fe"
 dependencies = [
  "moonkit-time",
  "serde",
