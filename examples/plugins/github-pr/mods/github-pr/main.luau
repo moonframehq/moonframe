@@ -105,6 +105,7 @@ type State = {
 	folder: string?,
 	worktree: Worktree?,
 	inspected: string?,
+	inspected_branch: string?,
 	checks_collapsed: boolean,
 	others_collapsed: boolean,
 	confirm_merge: number?,
@@ -262,15 +263,34 @@ end
 local function sync_worktree(state: State): (State?, { Send }?)
 	local next_tree = resolve_worktree(state.folder, state.chat)
 	local next_path = if next_tree then next_tree.path else nil
+	local next_branch = if next_tree then next_tree.branch else nil
 	if same_worktree(state.worktree, next_tree) and next_path == state.inspected then
 		return nil, nil
 	end
+	local prev_branch = state.inspected_branch
 	state.worktree = next_tree
 	if next_path == state.inspected then
+		-- Branch populated for the first time after an initial folder-only open.
+		if not prev_branch or prev_branch == "" then
+			state.inspected_branch = next_branch
+			return state, nil
+		end
+		if next_branch == prev_branch then
+			return state, nil
+		end
+		-- Branch changed at the same worktree path: clear stale PR state and re-inspect.
+		state.inspected_branch = next_branch
+		state.confirm_merge = nil
+		state.suggest_note = nil
+		state.suggest_error = nil
+		if next_path then
+			return state, { send "provider:github-pr" { inspect = next_path, force = true, reset = true } }
+		end
 		return state, nil
 	end
 	local had_inspected = state.inspected ~= nil
 	state.inspected = next_path
+	state.inspected_branch = next_branch
 	state.confirm_merge = nil
 	state.suggest_note = nil
 	state.suggest_error = nil
@@ -669,6 +689,7 @@ return mod<<State>> {
 		state.folder = nil
 		state.worktree = nil
 		state.inspected = nil
+		state.inspected_branch = nil
 		state.checks_collapsed = state.checks_collapsed == true
 		state.others_collapsed = state.others_collapsed == true
 		state.confirm_merge = nil

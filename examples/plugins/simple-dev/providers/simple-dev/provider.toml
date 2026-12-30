@@ -6,3 +6,7 @@
 command = ["python3", "-IB", "simple_dev.py"]
 kind    = "process"
 publish = "latest"
+
+[settings]
+# Only the plugin's own mod may trigger local builds, checks, or launches.
+writers = ["simple-dev"]

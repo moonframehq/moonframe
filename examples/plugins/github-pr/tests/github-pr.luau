@@ -259,4 +259,36 @@ return {
 		app.send("github-pr", { do_merge = { path = WT, number = 412 } }, "window-1")
 		test.equal(#app.sent "github-pr", 0)
 	end,
+
+	["switching branches at the same worktree path clears merge confirmation and refreshes"] = function(test: PluginTest)
+		local app = setup(test)
+		app.topic("simple/chats", { current = "wt-chat", titles = {}, heard = 0 })
+		app.sent "github-pr"
+
+		local sample = test.json "providers/github-pr/published.json"
+		sample.path = WT
+		app.host("github-pr", sample)
+		app.send("github-pr", { ask_merge = 412 })
+		test.equal(app.state("github-pr").confirm_merge, 412)
+
+		-- Switch branch on the exact same worktree path.
+		app.host("projects", {
+			projects = {
+				{
+					path = REPO,
+					branch = "main",
+					worktrees = {
+						{ path = REPO, branch = "main" },
+						{ path = WT, branch = "feat/second-branch" },
+					},
+				},
+			},
+		})
+		test.equal(app.state("github-pr").confirm_merge, nil)
+		local sent = app.sent "github-pr"
+		test.equal(#sent, 1)
+		test.equal(sent[1].inspect, WT)
+		test.equal(sent[1].force, true)
+		test.equal(sent[1].reset, true)
+	end,
 }

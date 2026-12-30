@@ -8,3 +8,7 @@ kind    = "process"
 latest  = ["inspect"]
 publish = "latest"
 start   = "on-demand"
+
+[settings]
+# Only the plugin's own mod may ask it to inspect or merge PRs.
+writers = ["github-pr"]

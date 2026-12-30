@@ -84,4 +84,4 @@ export type MergeRequest = {
 	head_oid: string?,
 }
 
-export type Message = { inspect: string } | { inspect: string, force: boolean } | { clear: boolean } | { merge: MergeRequest }
+export type Message = { inspect: string } | { inspect: string, force: boolean, reset: boolean? } | { clear: boolean } | { merge: MergeRequest }

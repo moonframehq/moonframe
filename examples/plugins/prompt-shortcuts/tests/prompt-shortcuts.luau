@@ -28,7 +28,7 @@ return {
 		test.has(suggested.text, "Check failing CI checks")
 	end,
 
-	["panel-chat takes precedence over simple/chats and works when no chat is open"] = function(test: PluginTest)
+	["panel-chat open shows main chat destination and works when no chat is open"] = function(test: PluginTest)
 		local app = test.open "simple"
 		app.host("chat", {
 			available = true,
@@ -40,10 +40,12 @@ return {
 		app.topic("simple/chats", { current = "c1", titles = { c1 = "Main chat" }, heard = 0 })
 		app.topic("shell/panel-chat", "p1")
 		app.send(MOD, "toggle")
-		test.has(app.text(MOD), 'Inserts into "Panel chat"')
-		-- Clearing panel chat falls back to the main chat.
+		-- app:suggest routes to Simple's main chat (closing any app panel), never the panel chat.
+		test.has(app.text(MOD), 'Inserts into "Main chat" (switches to chat)')
+		test.lacks(app.text(MOD), "Panel chat")
+		-- Clearing panel chat returns to the normal main-chat footer.
 		app.topic("shell/panel-chat", false)
-		test.has(app.text(MOD), 'Inserts into "Main chat"')
+		test.has(app.text(MOD), 'Inserts into "Main chat" — you send')
 		-- Clearing both still allows inserting into a new chat without crashing.
 		app.topic("simple/chats", { current = nil, titles = {}, heard = 1 })
 		test.has(app.text(MOD), "No chat open")

@@ -377,8 +377,8 @@ class Provider:
         if msg.get("clear") is True and set(msg.keys()) == {"clear"}:
             self._emit({"available": True, "loading": False, "other_prs": []})
             return
-        if "inspect" in msg and set(msg.keys()) <= {"inspect", "force"}:
-            self._handle_inspect(msg.get("inspect"))
+        if "inspect" in msg and set(msg.keys()) <= {"inspect", "force", "reset"}:
+            self._handle_inspect(msg.get("inspect"), reset=msg.get("reset") is True)
             return
         if "merge" in msg and set(msg.keys()) == {"merge"}:
             self._handle_merge(msg.get("merge"))
@@ -387,6 +387,7 @@ class Provider:
         self,
         raw_path: Any,
         notice: str | None = None,
+        reset: bool = False,
     ) -> None:
         resolved, problem = validate_worktree_path(raw_path)
         if resolved is None:
@@ -399,7 +400,12 @@ class Provider:
             })
             return
 
-        path_str = str(resolved)
+        # Keep the caller's normalized path as the response key so symlinked
+        # checkouts still match the worktree path the mod compares against.
+        raw_clean = raw_path.strip() if isinstance(raw_path, str) else ""
+        if len(raw_clean) > 1:
+            raw_clean = raw_clean.rstrip("/\\") or "/"
+        path_str = raw_clean or str(resolved)
         gh_bin = self._locate_gh()
         if not gh_bin:
             self._emit({
@@ -412,7 +418,11 @@ class Provider:
             })
             return
 
-        same_path = self._snapshot.get("path") == path_str and self._snapshot.get("available") is True
+        same_path = (
+            not reset
+            and self._snapshot.get("path") == path_str
+            and self._snapshot.get("available") is True
+        )
         loading_snap: dict[str, Any] = {
             "available": True,
             "path": path_str,
@@ -557,7 +567,7 @@ class Provider:
             self._emit_merge_error(detail)
             return
 
-        self._handle_inspect(str(resolved), notice=f"Merged #{number}.")
+        self._handle_inspect(req.get("path"), notice=f"Merged #{number}.")
 
     def _emit_merge_error(self, message: str) -> None:
         snap = dict(self._snapshot)

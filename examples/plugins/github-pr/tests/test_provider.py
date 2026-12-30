@@ -339,6 +339,33 @@ class GithubPrProviderUnitTests(unittest.TestCase):
                     if proc.poll() is None:
                         proc.kill()
 
+    def test_symlinked_checkout_keeps_requested_path_and_reset_clears_stale_pr(self):
+        repo = self.make_repo()
+        with tempfile.TemporaryDirectory() as link_parent:
+            link_path = Path(link_parent) / "linked-repo"
+            link_path.symlink_to(repo)
+            published: list[dict] = []
+            seen_cwds: list[Path] = []
+
+            def runner(_gh, args, cwd, _timeout):
+                seen_cwds.append(cwd)
+                if args[:2] == ["pr", "view"]:
+                    return 0, json.dumps(SAMPLE_GH_PR), ""
+                return 0, "[]", ""
+
+            provider = github_pr.Provider(published.append, runner=runner, locate_gh=lambda: "/usr/bin/gh")
+            provider.receive(packet({"inspect": str(link_path)}))
+            self.assertEqual(published[-1]["path"], str(link_path))
+            self.assertEqual(seen_cwds[0], repo.resolve())
+            self.assertEqual(published[-1]["pr"]["number"], 412)
+
+            # Reset drops the previous branch's PR in the loading snapshot.
+            published.clear()
+            provider.receive(packet({"inspect": str(link_path), "force": True, "reset": True}))
+            self.assertTrue(published[0]["loading"])
+            self.assertNotIn("pr", published[0])
+            self.assertEqual(published[-1]["path"], str(link_path))
+
 
 if __name__ == "__main__":
     unittest.main()

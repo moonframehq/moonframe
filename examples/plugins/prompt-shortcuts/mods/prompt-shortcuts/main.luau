@@ -238,9 +238,11 @@ local function preview_line(body: string): string
 	return (string.gsub(body, "\n+", " "))
 end
 
--- Active chat title for the popover footer; only called while the popover is open.
+-- Destination chat title for the popover footer; only called while the popover
+-- is open. `app:suggest` always targets Simple's main chat (closing any app
+-- panel over it), so show `state.chat` rather than `state.panel`.
 local function active_chat_label(state: State, app: App): (string?, boolean)
-	local active_id = state.panel or state.chat
+	local active_id = state.chat
 	if not active_id then
 		return nil, false
 	end
@@ -360,10 +362,11 @@ local function list_view(state: State, app: App): Element
 		table.insert(rows, shortcut_row(item))
 	end
 	local title, has_chat = active_chat_label(state, app)
+	local leaving_app = state.panel ~= nil
 	local foot = if has_chat and title
-		then `Inserts into "{title}" — you send`
-		elseif has_chat then "Inserts into the active chat — you send"
-		else "No chat open — inserts into a new chat box"
+		then (if leaving_app then `Inserts into "{title}" (switches to chat) — you send` else `Inserts into "{title}" — you send`)
+		elseif has_chat then (if leaving_app then "Inserts into main chat (switches to chat) — you send" else "Inserts into the active chat — you send")
+		else (if leaving_app then "Switches to a new chat box — you send" else "No chat open — inserts into a new chat box")
 	return ui.column {
 		class = "prompt-shortcuts-panel",
 		ui.row {

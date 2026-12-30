@@ -36,7 +36,7 @@ import time
 
 sys.dont_write_bytecode = True
 
-ALLOWED_SENDERS = frozenset({"simple-dev", ""})
+ALLOWED_SENDERS = frozenset({"simple-dev"})
 ALLOWED_CHECKS = frozenset({"luau", "size_sort", "simple_tests"})
 ALLOWED_SHOT_MODES = frozenset({"window", "component"})
 COMPONENT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -261,6 +261,7 @@ class Engine:
 
         self._check_procs: dict[str, subprocess.Popen[str]] = {}
         self._check_stops: dict[str, bool] = {}
+        self._check_gen: dict[str, int] = {}
 
         self._shot_proc: subprocess.Popen[str] | None = None
         self._shot_stop = False
@@ -571,6 +572,8 @@ class Engine:
             existing = self._check_procs.get(check_id)
             if existing is not None and existing.poll() is None:
                 return
+            gen = self._check_gen.get(check_id, 0) + 1
+            self._check_gen[check_id] = gen
             self._check_stops[check_id] = False
             self._error = None
             self._checks[check_id] = {
@@ -586,13 +589,18 @@ class Engine:
 
         threading.Thread(
             target=self._run_check_worker,
-            args=(check_id, cwd, just_bin, cargo_bin),
+            args=(check_id, gen, cwd, just_bin, cargo_bin),
             daemon=True,
         ).start()
+
+    def _is_stale_check(self, check_id: str, gen: int) -> bool:
+        with self._lock:
+            return self._check_gen.get(check_id) != gen or self._check_stops.get(check_id, False) or self._shutdown
 
     def _run_check_step(
         self,
         check_id: str,
+        gen: int,
         argv: list[str],
         cwd: str,
         env: dict[str, str],
@@ -600,6 +608,8 @@ class Engine:
     ) -> int:
         def append(chunk: str, publish: bool = True) -> None:
             with self._lock:
+                if self._check_gen.get(check_id) != gen:
+                    return
                 entry = self._checks.get(check_id)
                 if entry is None:
                     return
@@ -607,40 +617,46 @@ class Engine:
             if publish:
                 self.publish()
 
+        if self._is_stale_check(check_id, gen):
+            return -1
         append(f"$ {header}\n", publish=True)
         proc = self._spawn(argv, cwd, env)
         with self._lock:
-            if self._check_stops.get(check_id) or self._shutdown:
+            if self._check_gen.get(check_id) != gen or self._check_stops.get(check_id) or self._shutdown:
                 terminate_process(proc)
                 return -1
             self._check_procs[check_id] = proc
         rc = self._stream_proc(proc, append)
         with self._lock:
-            self._check_procs.pop(check_id, None)
+            if self._check_gen.get(check_id) == gen and self._check_procs.get(check_id) is proc:
+                self._check_procs.pop(check_id, None)
         return rc
 
-    def _run_check_worker(self, check_id: str, cwd: str, just_bin: str, cargo_bin: str | None) -> None:
+    def _run_check_worker(self, check_id: str, gen: int, cwd: str, just_bin: str, cargo_bin: str | None) -> None:
         started = time.monotonic()
         env = tool_env()
         rc = 0
         try:
             if check_id == "luau":
-                rc = self._run_check_step(check_id, [just_bin, "types", "apps/simple"], cwd, env, "just types apps/simple")
+                rc = self._run_check_step(check_id, gen, [just_bin, "types", "apps/simple"], cwd, env, "just types apps/simple")
             elif check_id == "size_sort":
-                rc = self._run_check_step(check_id, [just_bin, "check-file-size"], cwd, env, "just check-file-size")
-                if rc == 0 and not self._check_stops.get(check_id):
-                    rc = self._run_check_step(check_id, [just_bin, "check-sorted"], cwd, env, "just check-sorted")
+                rc = self._run_check_step(check_id, gen, [just_bin, "check-file-size"], cwd, env, "just check-file-size")
+                if rc == 0 and not self._is_stale_check(check_id, gen):
+                    rc = self._run_check_step(check_id, gen, [just_bin, "check-sorted"], cwd, env, "just check-sorted")
             elif check_id == "simple_tests":
-                rc = self._run_simple_tests(check_id, cwd, just_bin, cargo_bin, env)
+                rc = self._run_simple_tests(check_id, gen, cwd, just_bin, cargo_bin, env)
         except OSError as error:
             with self._lock:
-                entry = self._checks.get(check_id)
-                if entry is not None:
-                    entry["output"] = append_bounded(entry["output"], f"{error}\n")
+                if self._check_gen.get(check_id) == gen:
+                    entry = self._checks.get(check_id)
+                    if entry is not None:
+                        entry["output"] = append_bounded(entry["output"], f"{error}\n")
             rc = 1
 
         elapsed = int((time.monotonic() - started) * 1000)
         with self._lock:
+            if self._check_gen.get(check_id) != gen:
+                return
             self._check_procs.pop(check_id, None)
             entry = self._checks.get(check_id)
             if entry is not None:
@@ -658,27 +674,32 @@ class Engine:
     def _run_simple_tests(
         self,
         check_id: str,
+        gen: int,
         cwd: str,
         just_bin: str,
         cargo_bin: str | None,
         env: dict[str, str],
     ) -> int:
-        binary = resolve_binary(cwd, prefer_debug=True)
-        if binary is None:
+        override_bin = os.environ.get("SIMPLE_DEV_MOONFRAME_BIN")
+        if override_bin and os.path.isfile(override_bin):
+            binary: str | None = override_bin
+        else:
             if not cargo_bin:
                 with self._lock:
-                    entry = self._checks.get(check_id)
-                    if entry is not None:
-                        entry["output"] = append_bounded(entry["output"], "`cargo` was not found in PATH.\n")
+                    if self._check_gen.get(check_id) == gen:
+                        entry = self._checks.get(check_id)
+                        if entry is not None:
+                            entry["output"] = append_bounded(entry["output"], "`cargo` was not found in PATH.\n")
                 return 1
             rc = self._run_check_step(
                 check_id,
+                gen,
                 [cargo_bin, "build", "--quiet", "--locked", "-p", "moonframe-app"],
                 cwd,
                 env,
                 "cargo build --quiet --locked -p moonframe-app",
             )
-            if rc != 0 or self._check_stops.get(check_id):
+            if rc != 0 or self._is_stale_check(check_id, gen):
                 return rc
             binary = resolve_binary(cwd, prefer_debug=True)
             if binary is None:
@@ -691,36 +712,42 @@ class Engine:
             })
             rc = self._run_check_step(
                 check_id,
+                gen,
                 [binary, "--user", tmp, "app", "link", os.path.join(cwd, "apps", "simple"), "--yes"],
                 cwd,
                 iso_env,
                 "moonframe --user <tmp> app link apps/simple --yes",
             )
-            if rc != 0 or self._check_stops.get(check_id):
+            if rc != 0 or self._is_stale_check(check_id, gen):
                 return rc
             rc = self._run_check_step(
                 check_id,
+                gen,
                 [binary, "--user", tmp, "--profile", "simple", "--check"],
                 cwd,
                 iso_env,
                 "moonframe --user <tmp> --profile simple --check",
             )
-            if rc != 0 or self._check_stops.get(check_id):
+            if rc != 0 or self._is_stale_check(check_id, gen):
                 return rc
 
         test_env = tool_env({"MOONFRAME": binary})
-        return self._run_check_step(check_id, [just_bin, "test-plugins"], cwd, test_env, "just test-plugins")
+        return self._run_check_step(check_id, gen, [just_bin, "test-plugins"], cwd, test_env, "just test-plugins")
 
     def _stop_check(self, check_id: object) -> None:
         if not isinstance(check_id, str) or check_id not in ALLOWED_CHECKS:
             return
         with self._lock:
+            gen = self._check_gen.get(check_id, 0)
             self._check_stops[check_id] = True
             proc = self._check_procs.get(check_id)
         if proc is not None:
             terminate_process(proc)
         with self._lock:
-            self._check_procs.pop(check_id, None)
+            if self._check_gen.get(check_id, 0) != gen:
+                return
+            if self._check_procs.get(check_id) is proc:
+                self._check_procs.pop(check_id, None)
             entry = self._checks.get(check_id)
             if entry is not None and entry["status"] == "running":
                 entry["status"] = "stopped"
