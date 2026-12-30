@@ -24,7 +24,7 @@ local function question(props: Props): string?
 				target = `{preset.name} ({preset.target})`
 			end
 		end
-		return `Add the MCP server {target} for every chat, here and in Sheprd?`
+		return `Add the MCP server {target} for every chat?`
 	end
 	if command == "use_version" then
 		for _, version in props.versions or {} do

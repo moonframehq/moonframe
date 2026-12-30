@@ -11,6 +11,7 @@
 use {
     crate::{http::Failure, kind::Kind},
     herdr_credentials::{Entry, Store},
+    moonframe_providers::signed,
     secrecy::{ExposeSecret, SecretString},
     serde_json::{Map, Value, json},
     std::{
@@ -93,6 +94,12 @@ pub fn now() -> u64 {
 #[derive(Debug)]
 pub struct StoreError(pub String);
 
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 impl From<herdr_credentials::Error> for StoreError {
     fn from(error: herdr_credentials::Error) -> Self {
         Self(error.to_string())
@@ -163,7 +170,7 @@ impl Saved {
     pub fn new(kind: Kind, directory: PathBuf, plaintext: bool) -> Self {
         Self {
             kind,
-            store: Store::for_policy(plaintext),
+            store: Store::for_owner(plaintext, signed::SIGNED),
             directory,
             unsaved: std::sync::Mutex::new(None),
         }
@@ -180,7 +187,18 @@ impl Saved {
         if self.store == Store::File {
             create_private(&self.directory)?;
         }
-        let record = herdr_credentials::read_entry(self.store, self.entry(), &self.directory)?;
+        let record = if self.moves() {
+            // A release from before kept it in the private file.
+            signed::adopt(
+                (&self.directory, self.entry().file),
+                || self.read_entry(self.store),
+                || self.read_entry(Store::File),
+                |record| self.save_entry(Some(record)),
+                || self.forget_file(),
+            )?
+        } else {
+            self.read_entry(self.store)?
+        };
         Ok(record
             .and_then(|record| serde_json::from_str::<Value>(record.expose_secret()).ok())
             .and_then(|value| match value {
@@ -196,7 +214,34 @@ impl Saved {
         }
         let record = (!records.is_empty())
             .then(|| SecretString::from(Value::Object(records.clone()).to_string()));
-        herdr_credentials::save_entry(self.store, self.entry(), &self.directory, record.as_ref())
+        if !self.moves() {
+            return self.save_entry(record.as_ref());
+        }
+        signed::change(
+            (&self.directory, self.entry().file),
+            record.is_none(),
+            || self.read_entry(self.store),
+            || self.read_entry(Store::File),
+            || self.save_entry(record.as_ref()),
+            || self.forget_file(),
+        )
+    }
+
+    fn read_entry(&self, store: Store) -> Result<Option<SecretString>, StoreError> {
+        herdr_credentials::read_entry(store, self.entry(), &self.directory)
+    }
+
+    fn save_entry(&self, record: Option<&SecretString>) -> Result<(), StoreError> {
+        herdr_credentials::save_entry(self.store, self.entry(), &self.directory, record)
+    }
+
+    /// Whether the private file may hold what now goes in the Keychain.
+    fn moves(&self) -> bool {
+        signed::ADOPTS && self.store == Store::Keyring
+    }
+
+    fn forget_file(&self) -> Result<(), StoreError> {
+        herdr_credentials::save_entry(Store::File, self.entry(), &self.directory, None)
     }
 
     /// What was saved for `host`: a token, or the choice of the CLI.

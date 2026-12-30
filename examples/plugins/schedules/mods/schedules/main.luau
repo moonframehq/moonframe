@@ -1,4 +1,6 @@
 local loading = use "loading"
+local schedule_draft = use "schedule-draft"
+local schedule_form = use "schedule-form"
 local schedule_hosts = use "schedule-hosts"
 local schedule_parts = use "schedule-parts"
 local schedule_request = use "schedule-request"
@@ -8,7 +10,7 @@ local segmented = use "segmented"
 
 -- Only this guarded activity sends decisions to the native chat provider.
 -- Approval always names an immutable daemon review and the identity on screen.
--- Run now, Pause, Resume and Delete are the user's own clicks and apply at once;
+-- Run now, Pause, Resume, Delete and the form's Save are the user's own and apply at once;
 -- the same asked by an agent comes as a review.
 local function send(msg: any)
 	return { { to = "provider:chat", msg = msg } }
@@ -21,32 +23,7 @@ local function note(text: string, tone: any?): Element
 	return ui.text { text, size = "small", tone = tone or "muted", wrap = true }
 end
 
-local function editor(s: any): Element
-	local chat = s.shell.current
-	return ui.column {
-		class = "schedule-card schedule-editor", shrink = false,
-		ui.text { "Every day", weight = "semibold" },
-		ui.input { id = "title", change = "title", value = s.title, placeholder = "Schedule name" },
-		ui.input { id = "message", change = "message", value = s.message, placeholder = "Reminder or agent instruction" },
-		ui.row {
-			align = "center",
-			ui.input { id = "time", change = "time", value = s.time, width = 84, placeholder = "09:00" },
-			ui.input { id = "zone", change = "zone", value = s.zone, grow = true, placeholder = "America/Los_Angeles" },
-		},
-		chat and ui.button {
-			if s.wake then "✓ Wake current chat for 30 days" else "Wake current chat for 30 days",
-			variant = "outline", small = true, msg = "wake",
-		},
-		note(if chat and s.wake then "The agent gets one turn each day while Simple is open." else "Deliver to the Schedules inbox, without running an agent."),
-		ui.row {
-			ui.spacer(),
-			ui.button { "Cancel", variant = "ghost", msg = "new" },
-			ui.button { "Review", msg = "draft", disabled = s.title == "" or s.message == "" },
-		},
-	}
-end
-
--- What a first schedule could be. Picking one fills in the editor.
+-- What a first schedule could be. Picking one fills in the form.
 local IDEAS: { any } = {
 	{ icon = "sun", title = "Plan the day", message = "Pick the three things that matter today.", time = "09:00" },
 	{ icon = "coffee", title = "Take a break", message = "Step away from the screen for ten minutes.", time = "15:00" },
@@ -269,7 +246,6 @@ return mod {
 	styles = {
 		[".schedule-page"] = { padding = { 22, 28 }, gap = 18 },
 		[".schedule-card"] = { background = "card", border = "all", border_color = "border", radius = 14, gap = 0, clip = true },
-		[".schedule-editor"] = { padding = 16, gap = 10 },
 		[".schedule-hold"] = { padding = 16, gap = 10, border_color = "warning/50" },
 		[".schedule-welcome"] = { width = 440, gap = 14, padding = { 24, 0 } },
 		[".schedule-mark"] = { width = 56, height = 56, radius = 16, background = "accent/12" },
@@ -279,21 +255,25 @@ return mod {
 	},
 
 	init = function()
-		return { data = {}, shell = {}, time = "09:00", title = "", message = "" }, {
+		return { data = {}, shell = {}, saves = 0 }, {
 			{ to = "provider:chat", msg = { scheduler = "refresh" } },
 			{ to = "provider:chat", msg = { scheduler = "elsewhere", op = "list" } },
 		}
 	end,
 
 	update = function(state: any, msg: any, props: any?)
+		local drafts: any = schedule_draft {}
 		if msg == "new" then
-			state.edit = not state.edit
-			state.wake = false
-		elseif msg == "wake" then
-			state.wake = not state.wake
-		elseif msg == "draft" then
-			state.edit = false
-			return state, send { scheduler = "create", chat = state.wake and state.shell.current or nil, title = state.title, message = state.message, time = state.time, zone = state.zone }
+			state.draft, state.failed = drafts.fresh(state.data, state.shell.current), nil
+		elseif msg == "cancel" then
+			local failed = state.failed
+			state.draft, state.saving, state.failed = nil, nil, nil
+			if failed then return state, send { scheduler = "dismiss" } end
+		elseif msg == "save" then
+			if not state.draft or state.saving then return end
+			state.saves = (state.saves or 0) + 1
+			state.saving, state.failed, state.draft.menu = state.saves, nil, nil
+			return state, send(drafts.message(state.draft, state.saving))
 		elseif type(msg) ~= "table" then
 			return
 		elseif msg.topic == "simple/chats" then
@@ -339,7 +319,19 @@ return mod {
 					return state, send { scheduler = "select", job_id = state.open }
 				end
 			end
-			state.zone = state.zone or state.data.zone
+			local saved = state.data.saved
+			if saved and state.saving and saved.token == state.saving then
+				state.saving = nil
+				if saved.ok then
+					state.draft = nil
+				elseif state.draft then
+					state.failed = state.data.error
+					-- Saving again is meant for what is there now.
+					for _, job in state.data.jobs or {} do
+						if job.job_id == state.draft.job_id then state.draft.revision = job.revision end
+					end
+				end
+			end
 			if not was and state.data.enabled and state.items then
 				return state, send { scheduler = "feeds", items = state.items }
 			end
@@ -348,11 +340,17 @@ return mod {
 			if not (props and props.shown) and was and newest and state.data.unread and (not before or before.time ~= newest.time) then
 				return state, { { to = "app:notify", msg = { id = "simple-schedule", title = "Schedules", body = "A new result is ready in Simple." } } }
 			end
-		elseif msg.msg == "title" or msg.msg == "message" or msg.msg == "time" or msg.msg == "zone" then
-			state[msg.msg] = msg.value or ""
 		elseif msg.idea then
-			state.edit, state.wake = true, false
-			state.title, state.message, state.time = msg.idea.title, msg.idea.message, msg.idea.time
+			state.draft, state.failed = drafts.fresh(state.data, state.shell.current), nil
+			state.draft.title, state.draft.text, state.draft.time = msg.idea.title, msg.idea.message, msg.idea.time
+		elseif msg.edit then
+			for _, job in state.data.jobs or {} do
+				if job.job_id == msg.edit then
+					state.draft, state.failed = drafts.of(job, state.data, state.shell.current), nil
+				end
+			end
+		elseif state.draft and not state.saving and drafts.heard(state.draft, msg) then
+			return state
 		elseif msg.select then
 			state.shows = msg.select
 		elseif msg.open then
@@ -383,6 +381,20 @@ return mod {
 		local data = state.data
 		-- Read so that the clock runs, which tells of midnight.
 		local _ = app.clock
+		local draft = data.enabled and state.draft
+		if draft then
+			return ui.column {
+				grow = true, scroll = true,
+				ui.row { grow = true, shrink = false, justify = "center", align = "stretch", ui.column {
+					class = "schedule-page", grow = true, max_width = 680,
+					ui.text { if draft.job_id then "Edit schedule" else "New schedule", size = "title", weight = "semibold" },
+					schedule_form {
+						draft = draft, chats = state.shell.titles or {}, zone = data.zone, days = data.days or {},
+						saving = state.saving ~= nil, error = state.failed,
+					},
+				} },
+			}
+		end
 		local narrow = (app.window.width or WIDE) < WIDE
 		local weekly = state.shows == "week"
 		local rows: { Element } = {}
@@ -416,9 +428,9 @@ return mod {
 		local supported = app.window.platform ~= "windows"
 		-- Not known yet whether it is on: neither page is right.
 		local waiting = supported and data.enabled == nil and not data.error and not state.starting
-		local empty = data.enabled and not state.edit and #rows == 0
+		local empty = data.enabled and #rows == 0
 		local count = data.enabled and summary(data)
-		if data.enabled and not state.edit and state.elsewhere then
+		if data.enabled and state.elsewhere then
 			table.insert(rows, schedule_hosts {
 				hosts = state.elsewhere.hosts,
 				dismissed = state.elsewhere.dismissed or empty,
@@ -438,13 +450,12 @@ return mod {
 					ui.spacer(),
 					data.error and ui.button { if data.refused then "Dismiss" else "Try again", small = true, variant = "ghost", msg = { scheduler = "dismiss" } },
 					data.enabled and not empty and segmented { small = true, selected = if weekly then "week" else "agenda", options = { { id = "agenda", label = "Agenda" }, { id = "week", label = "Week" } } },
-					data.enabled and not state.edit and not empty and ui.button { "New", small = true, icon = "plus", msg = "new" },
+					data.enabled and not empty and ui.button { "New", small = true, icon = "plus", msg = "new" },
 				},
 				data.error and note(data.error, "danger"),
 				not supported and note("Schedules require macOS or Linux."),
 				waiting and loading { block = true, text = "Loading schedules…" },
 				supported and not waiting and not data.enabled and off(state.starting == true),
-				data.enabled and state.edit and editor(state),
 				empty and first(),
 				table.unpack(rows),
 			} },

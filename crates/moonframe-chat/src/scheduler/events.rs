@@ -13,6 +13,8 @@ mod tests;
 
 #[cfg(feature = "events")]
 pub(super) use streams::Streams;
+#[cfg(all(test, feature = "events"))]
+pub(super) use tests::weather;
 
 /// A build without the `events` provider has no streams.
 #[cfg(not(feature = "events"))]

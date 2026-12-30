@@ -240,6 +240,16 @@ impl RenderOnce for Field {
             )),
             None => body,
         };
+        let body = if self.input.remote_carets.is_empty() {
+            body
+        } else {
+            let positions = self.input.remote_carets.iter().map(|&at| at..at).collect();
+            body.child(crate::input::marks::under(
+                editor.clone(),
+                positions,
+                cx.theme().warning,
+            ))
+        };
         if let Some(msg) = self.input.drop.clone().filter(|_| !self.input.disabled) {
             let drop = super::input_drop::FieldDrop {
                 app: self.app,

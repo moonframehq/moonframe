@@ -81,6 +81,7 @@ local function actions(props: Props): Element
 		j.state == "active" and ui.button { "Run now", small = true, variant = "outline", icon = "play", disabled = props.busy, msg = send "run_now" },
 		j.state == "active" and ui.button { "Pause", small = true, variant = "outline", icon = "pause", disabled = props.busy, msg = send "pause" },
 		j.state == "paused" and not j.spent and ui.button { "Resume", small = true, variant = "outline", icon = "play", disabled = props.busy, msg = send "resume" },
+		ui.button { "Edit", small = true, variant = "outline", icon = "pencil", disabled = props.busy, msg = { edit = j.job_id } },
 		ui.spacer(),
 		icon_button { icon = "trash-2", size = "small", tooltip = "Delete", disabled = props.busy, msg = { ask_delete = j.job_id } },
 	}
@@ -115,8 +116,8 @@ return component {
 	title = "Schedule Row",
 	category = "Simple",
 	icon = "calendar-clock",
-	description = "A schedule: when it runs next and what it does, opening onto its words, its history, and Run now, Pause and Delete.",
-	when = "Simple's Schedules page only. It hears `{ open = job_id }`, `{ ask_delete = job_id | false }` and `{ scheduler = \"run_now\" | \"pause\" | \"resume\" | \"delete\", job_id, revision }`.",
+	description = "A schedule: when it runs next and what it does, opening onto its words, its history, and Run now, Pause, Edit and Delete.",
+	when = "Simple's Schedules page only. It hears `{ open = job_id }`, `{ edit = job_id }`, `{ ask_delete = job_id | false }` and `{ scheduler = \"run_now\" | \"pause\" | \"resume\" | \"delete\", job_id, revision }`.",
 	props = {
 		["job"] = "the job, with its `plan`, `next`, `last` and `ends`, and whether it is `spent`: no run is left",
 		["zone"] = "the user's time zone",

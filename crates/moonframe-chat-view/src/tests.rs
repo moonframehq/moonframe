@@ -742,6 +742,10 @@ fn a_call_to_the_user_s_own_server_is_named_by_server_and_tool() {
         Some("Linear · create issue")
     );
     assert_eq!(
+        gateway_call("mcp__moonframe-gateway__linear__create_issue").as_deref(),
+        gateway_call("mcp__sheprd-gateway__linear__create_issue").as_deref(),
+    );
+    assert_eq!(
         gateway_call("sheprd-gateway__notion__search (query: x)").as_deref(),
         Some("Notion · search")
     );

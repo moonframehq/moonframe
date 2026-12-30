@@ -40,6 +40,18 @@ impl Source for Store {
     fn listen_elsewhere(&self) {}
 }
 
+/// The stream `weather/reading` with an event, told to the service in `home`,
+/// and what says which package it comes from.
+pub(in super::super) fn weather(home: &Home) -> (Streams, Arc<Mutex<String>>) {
+    let store = Store::default();
+    held(&store.0).push(event("weather/reading", 1));
+    let package = Arc::clone(&store.1);
+    let home = home.clone();
+    let tell = Box::new(move |op: &str, args| home.tell_streams(op, &args));
+    let news = mpsc::channel().1;
+    (Streams::with(Box::new(store), tell, news), package)
+}
+
 /// A store, the service's side of what it was told, and the way to publish.
 struct Rig {
     store: Store,

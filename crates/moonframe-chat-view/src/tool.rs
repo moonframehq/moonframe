@@ -152,10 +152,14 @@ fn title(tool: &Tool, limits: &Limits) -> String {
 }
 
 /// `Linear · create issue` for `mcp__sheprd-gateway__linear__create_issue`,
-/// as Claude names the tool, or `sheprd-gateway__linear__create_issue`.
+/// as Claude names the tool, or `sheprd-gateway__linear__create_issue`. An
+/// app's own gateway is `moonframe-gateway`.
 pub(crate) fn gateway_call(title: &str) -> Option<String> {
     let rest = title.strip_prefix("mcp__").unwrap_or(title);
-    let (server, tool) = rest.strip_prefix("sheprd-gateway__")?.split_once("__")?;
+    let (server, tool) = ["moonframe-gateway__", "sheprd-gateway__"]
+        .iter()
+        .find_map(|gateway| rest.strip_prefix(gateway))?
+        .split_once("__")?;
     let mut chars = server.chars();
     let server: String = chars.next()?.to_uppercase().chain(chars).collect();
     // Its arguments, where the agent put them after the name, stay out.

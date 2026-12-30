@@ -200,6 +200,7 @@ fn an_approved_schedule_reads_no_other_plugin_s_events() -> Result<()> {
     assert!(warned.contains("another plugin"), "{warned}");
     let kept = s.get("review", text(&review, "review_id"))?;
     assert_eq!(kept["package"], "packages/bob/weather");
+    assert!(review["taken_over"].is_null() && kept["taken_over"] == true);
 
     // The one approved is back.
     of(&s, "packages/ada/weather")?;

@@ -1,7 +1,10 @@
 //! `ui.input { marks }`: spans of the text a field holds painted under it,
 //! in the `text-mark` look, as a draft marks the names it mentions.
 
-use {super::*, gpui_kit::ScaledPixels};
+use {
+    super::*,
+    gpui_kit::{ScaledPixels, component::ActiveTheme as _},
+};
 
 const SHELL: &str = r##"
 return mod {
@@ -65,4 +68,41 @@ fn a_field_paints_its_marks_under_its_text(cx: &mut TestAppContext) {
     // No marks, nothing painted.
     window.click("clear");
     assert!(marked(&mut window).is_empty());
+}
+
+#[gpui_kit::test]
+fn remote_carets_appear_at_both_ends_and_vanish_on_departure(cx: &mut TestAppContext) {
+    let mut window = open(
+        cx,
+        r#"
+return mod {
+    init = function() return { log = "", positions = { 0, 5 } } end,
+    update = function(state) state.positions = nil end,
+    view = function(state)
+        return shell(state, ui.column {
+            ui.input { id = "note", multiline = true, value = "café", remote_carets = state.positions },
+            ui.row { class = "leave", msg = "leave", ui.text "Leave" },
+        })
+    end,
+}
+"#,
+    );
+    let carets = |window: &mut Window<'_>| {
+        window.cx.update(|window, cx| {
+            let color = cx.theme().warning;
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|q| q.background.as_solid() == Some(color))
+                .map(|q| q.bounds)
+                .collect::<Vec<_>>()
+        })
+    };
+    window.settle();
+    let positions = carets(&mut window);
+    assert_eq!(positions.len(), 2, "{positions:?}");
+    assert_ne!(positions[0].origin.x, positions[1].origin.x);
+    assert_eq!(positions[0].origin.y, positions[1].origin.y);
+    window.click("leave");
+    assert!(carets(&mut window).is_empty());
 }

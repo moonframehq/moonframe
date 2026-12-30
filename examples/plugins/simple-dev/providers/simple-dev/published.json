@@ -1,0 +1,11 @@
+{
+  "available": true,
+  "tools": {
+    "just": true,
+    "cargo": true
+  },
+  "dev": null,
+  "checks": {},
+  "shot": null,
+  "error": null
+}

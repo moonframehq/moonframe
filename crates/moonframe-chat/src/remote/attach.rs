@@ -119,13 +119,14 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
             settings: settings.as_deref(),
             asks,
             tools,
+            own_servers: moonframe_providers::mcp::has_own_servers(),
             plugins,
         });
         let said = machine.run(&script, SAID)?;
         let cwd = at(&goal.place, &said).ok_or_else(|| {
             Fault::Failed("the chat started, but not where it was asked to".to_owned())
         })?;
-        Ok((cwd, tools::gave(&said)))
+        Ok((cwd, tools::gave(&said), scripts::has_sheprds(&said)))
     });
     let mut state = lock(shared);
     if state.detached {
@@ -139,8 +140,8 @@ pub(super) fn launch(shared: &Shared, host: &Handle, id: &str, load: Option<&str
         return;
     };
     match started {
-        Ok((cwd, given)) => {
-            chat.cwd = cwd;
+        Ok((cwd, given, sheprds)) => {
+            (chat.cwd, chat.sheprds) = (cwd, sheprds);
             if let Some(on) = &mut chat.host {
                 on.tools.started(tools, given);
             }

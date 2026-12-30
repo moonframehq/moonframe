@@ -24,10 +24,12 @@ fn due(job: &V) -> Option<i64> {
         .min()
 }
 
-/// A review as an agent gets it: its `package` is for the service alone.
+/// A review as an agent gets it: its `package`, and whether that is another
+/// than was approved, are for the app alone.
 pub(super) fn shown(mut review: V) -> V {
     if let Some(review) = review.as_object_mut() {
         review.remove("package");
+        review.remove("taken_over");
     }
     review
 }
@@ -182,6 +184,7 @@ impl Store<'_> {
                 && approved["plan"]["action"] == p["action"]
                 && approved["package"] != package
             {
+                r["taken_over"] = json!(true);
                 r["warnings"] = json!([
                     "These events come from another plugin than the one you approved before."
                 ]);

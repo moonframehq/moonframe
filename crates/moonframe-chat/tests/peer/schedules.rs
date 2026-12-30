@@ -185,14 +185,17 @@ pub(super) fn wake(app: &mut App, folder: &Path, chat: &Value) {
         json!({"scheduler":"feeds","items":[{"id":"a","title":"Already seen"}]}),
     );
     // Serialize the initial source publication before proposing a watch.
-    let reminder = json!({"scheduler":"create","title":"Inbox check","time":"09:00","zone":"UTC","message":"hello"});
+    let reminder = json!({"scheduler":"save","token":1,"kind":"notify","title":"Inbox check","text":"hello",
+        "trigger":{"kind":"calendar","days":"daily","time":"09:00","zone":"UTC"}});
     ui(app, reminder);
-    let draft =
-        snapshot(app, |v| v["reviews"][0]["plan"]["title"] == "Inbox check")["reviews"][0].clone();
+    let made = snapshot(app, |v| v["jobs"][0]["plan"]["title"] == "Inbox check")["jobs"][0].clone();
+    app.seen.lock().unwrap().clear();
     ui(
         app,
-        json!({"scheduler":"decline","review_id":draft["review_id"]}),
+        json!({"scheduler":"delete","job_id":made["job_id"],"revision":made["revision"]}),
     );
+    snapshot(app, |v| v["jobs"] == json!([]));
+    app.seen.lock().unwrap().clear();
     let line = propose(
         folder,
         &json!({

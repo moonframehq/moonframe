@@ -1,7 +1,8 @@
 # Schedules
 
 [Simple](../../../apps/simple) ships with this plugin on. Choose **View → Schedules**
-to enable scheduling, review an agent’s proposal, create a reminder or see the week ahead.
+to enable scheduling, review an agent’s proposal, create or edit a schedule
+or see the week ahead.
 
 The guarded activity sends your decisions to Simple’s chat provider. The
 [local scheduler](../../../docs/scheduler.md) keeps time independently.

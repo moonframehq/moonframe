@@ -8,6 +8,7 @@ mod client;
 mod delivery;
 mod elsewhere;
 mod events;
+mod form;
 mod plugins;
 #[cfg(test)]
 mod tests;
@@ -191,14 +192,7 @@ impl Worker {
                 },
                 Event::Ui(m) => m,
             };
-            let data = self.update(&message).unwrap_or_else(|error| {
-                let mut data = previous.clone();
-                let op = message["scheduler"].as_str().unwrap_or_default();
-                data["error"] = json!(clicks::plainly(op, &error));
-                data["refused"] = json!(false);
-                data["connected"] = json!(self.listener.is_some());
-                data
-            });
+            let data = self.run_message(&message, &previous);
             retry = if self.listener.is_none() && self.home.dir.join("enabled").is_file() {
                 Some(retry.map_or(Duration::from_secs(1), |delay| {
                     (delay * 2).min(Duration::from_secs(30))
@@ -298,10 +292,69 @@ impl Worker {
         Ok(())
     }
 
+    /// Runs one UI or refresh message, falling back to `previous` on error.
+    /// Keeps the outcome of `"save"` even if reading the updated page fails
+    /// afterwards, so a completed save closes the form instead of inviting a
+    /// duplicate.
+    fn run_message(&mut self, m: &V, previous: &V) -> V {
+        let op = m["scheduler"].as_str().unwrap_or("refresh");
+        let mut saved = if op == "save" {
+            json!({"token":m["token"],"ok":false})
+        } else {
+            V::Null
+        };
+        let done = self.perform(m, op, &mut saved).and_then(|rpc| match rpc {
+            Some((mut rpc, events)) => self.snapshot(&mut rpc, op, saved.clone(), events),
+            None => Ok(json!({"enabled":false})),
+        });
+        done.unwrap_or_else(|error| self.fallback(previous, op, saved, &error))
+    }
+
+    fn fallback(&self, previous: &V, op: &str, saved: V, error: &anyhow::Error) -> V {
+        let mut data = previous.clone();
+        let fresh_refused = self
+            .refused
+            .as_deref()
+            .filter(|_| !matches!(op, "refresh" | "feeds"));
+        let phase = if saved["ok"] == true {
+            "refresh"
+        } else {
+            op
+        };
+        data["error"] = json!(
+            fresh_refused
+                .map(str::to_owned)
+                .unwrap_or_else(|| clicks::plainly(phase, error))
+        );
+        data["refused"] = json!(fresh_refused.is_some());
+        data["saved"] = saved;
+        data["connected"] = json!(self.listener.is_some());
+        data
+    }
+
+    #[cfg(test)]
     fn update(&mut self, m: &V) -> Result<V> {
         let op = m["scheduler"].as_str().unwrap_or("refresh");
+        let mut saved = V::Null;
+        match self.perform(m, op, &mut saved)? {
+            Some((mut rpc, events)) => self.snapshot(&mut rpc, op, saved, events),
+            None => Ok(json!({"enabled":false})),
+        }
+    }
+
+    /// Does `op`. Gives what to read the page with, and why the events of
+    /// plugins were not handed over, if they were not.
+    fn perform(
+        &mut self,
+        m: &V,
+        op: &str,
+        saved: &mut V,
+    ) -> Result<Option<(Rpc, Option<anyhow::Error>)>> {
+        if !matches!(op, "refresh" | "feeds") {
+            self.refused = None;
+        }
         if !self.connect(op == "enable")? {
-            return Ok(json!({"enabled":false}));
+            return Ok(None);
         }
         // Before the rest: an approval counts from the newest event there is.
         let events = self.streams.sync().err();
@@ -309,9 +362,6 @@ impl Worker {
             tracing::warn!("scheduler: events not handed over: {e:#}")
         }
         let mut rpc = self.home.rpc(McpRole::Agent)?;
-        if !matches!(op, "refresh" | "feeds") {
-            self.refused = None;
-        }
         match op {
             // `dismiss` is a refresh that also forgets why a click was refused.
             "refresh" | "enable" | "read" | "dismiss" => {},
@@ -343,17 +393,13 @@ impl Worker {
             },
             "select" => self.selected = m["job_id"].as_str().map(str::to_owned),
             "approve" | "decline" => self.decide(m, op)?,
-            "create" => {
-                let mut delivery = json!({"kind":"notify","when":"success"});
-                if let Some(chat) = m["chat"].as_str() {
-                    turn::identity(&lock(&self.shared), chat, None)?;
-                    let target = self.home.pair(chat)?;
-                    delivery = json!({"kind":"wake_conversation","when":"success","target":target,
-                        "instruction":m["message"],"mode":"repeat","expires_in":"30d","limits":{"turns":1,"wall_seconds":180}});
-                }
-                rpc.call("schedule_propose",json!({"request_id":request(),"plan":{
-                    "title":m["title"],"action":{"id":"reminder","version":1,"input":{"message":m["message"]}},
-                    "trigger":{"kind":"calendar","days":"daily","time":m["time"],"zone":m["zone"]},"delivery":delivery}}))?;
+            "save" => {
+                let done = self.save_form(&mut rpc, m);
+                *saved = json!({"token":m["token"],"ok":done.is_ok()});
+                self.refused = match done {
+                    Ok(notice) => notice.map(str::to_owned),
+                    Err(e) => Some(clicks::plainly(op, &e)),
+                };
             },
             "pause" | "resume" | "run_now" | "delete" => {
                 self.refused = match self.act(&mut rpc, op, m) {
@@ -363,6 +409,16 @@ impl Worker {
             },
             _ => bail!("Unknown scheduler operation"),
         }
+        Ok(Some((rpc, events)))
+    }
+
+    fn snapshot(
+        &mut self,
+        rpc: &mut Rpc,
+        op: &str,
+        saved: V,
+        events: Option<anyhow::Error>,
+    ) -> Result<V> {
         let problem = self.pump().err().or(events);
         // Replayed completion receipts can retire a recovered guard.
         if !lock(&self.shared).scheduler.recovered.is_empty() {
@@ -421,7 +477,8 @@ impl Worker {
             );
         }
         data["inbox"] = inbox;
-        self.agenda(&mut rpc, &mut data)?;
+        self.agenda(rpc, &mut data)?;
+        data["saved"] = saved;
         data["refused"] = json!(self.refused.is_some());
         if let Some(problem) = self.refused.clone().or(problem.map(|e| e.to_string())) {
             data["error"] = json!(problem);

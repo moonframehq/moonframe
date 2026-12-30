@@ -68,7 +68,7 @@ whose agent is signed out offers the same sign-in over its message box.
   `providers/chat`); it is sent nothing. A new window opens as the launcher.
 - On macOS, closing its last window leaves it open, its agents working: click
   its Dock icon to have the window back as it was. Cmd-Q quits.
-- On macOS, Settings, under General, opens a new chat from any app: from Simple's
+- On macOS, Settings, under Chats, opens a new chat from any app: from Simple's
   icon in the menu bar at the top of the screen, or by a shortcut you press there.
   Both are off at first, and work with every window closed, until you quit.
 - Earlier Chats has every chat by date under Recent, whatever its folder, then
@@ -259,11 +259,22 @@ whose agent is signed out offers the same sign-in over its message box.
   servers this chat gets and lists them, with a switch for each: it is for this
   chat alone, at once, also before its first message. A new chat gets them all.
   Settings, Connections adds and removes them, and turns one off for every chat:
-  Linear, Notion, Playwright, a URL or a command, or one found in Claude's or
-  Codex's settings. It is Sheprd's list (its gateway gives them to every chat of
-  `sheprd-acp`), so a server added here is in Sheprd too, and back.
-  Signing in is Sheprd's: it keeps the credentials, which an app here never
-  reads (`providers/mcp`). Ask the agent to "connect Linear" and the app
+  Linear, Notion, X, Playwright, a URL or a command, or one found in
+  Claude's, Codex's or Sheprd's settings. The list is Simple's own, and so are
+  the sign-ins: your browser signs in and comes back to Simple, or you type a
+  key in Settings, and Simple gives the servers to its chats itself
+  (`providers/mcp`). Sheprd has a list like it for its own chats; neither uses
+  the other's. A server found there is copied without its sign-in, so you
+  sign in again. One that is off in Sheprd is added off, and one Sheprd keeps
+  to some folders starts off in every chat. Signing out, or removing a server,
+  also has the service end the sign-in, where it can be told to. With an older
+  `sheprd-acp`, one without `--no-gateway`, a chat also gets the servers set up
+  in Sheprd, and says so over its message box. A chat on another computer
+  leaves out that computer's in the same way.
+  The switches decide what the agent is offered. They are no wall around an
+  agent with a shell, which runs as you and can start any program you can,
+  Simple's gateway too: turn a server off for every chat, or sign out, to be
+  sure. Ask the agent to "connect Linear" and the app
   asks you first. A chat started before a server was added may need
   starting again to see it.
 - A stop on the map can have a card: photos, a few words, facts, a warning.
@@ -416,7 +427,7 @@ whose agent is signed out offers the same sign-in over its message box.
   for you to send. Its row then shows that chat, whether it works or waits for
   you, and the button goes back to it (`components/work-chats.luau`).
 - **Settings…** (⌘, or the app menu;
-  Ctrl-, on Linux and Windows) has seven pages. They cover how a
+  Ctrl-, on Linux and Windows) has six pages. They cover how a
   new chat opens from other apps (macOS), what shows on the left
   ([the navigation](#the-navigation)) and how open chats show together
   ([the layout](#the-layout)), the environment of terminals and agents,
@@ -424,15 +435,17 @@ whose agent is signed out offers the same sign-in over its message box.
   Connections lists what you added, and only that (faded examples until then): [accounts](#accounts), this
   Mac's calendars, and MCP servers (which the plug under a chat also lists), with who
   may use each. **Add** shows what else there is, to search, and takes any MCP
-  server by its address or command.
-  The first five and what Add shows are Simple's own (`mods/settings-general`, `mods/settings-interface`,
-  `mods/settings-environment`, `mods/settings-security`, `mods/settings-chats`,
-  `mods/settings-connections`, with `region = "settings"`). Only you can change
+  server by its address or command. X takes an app of your own: its row says how to
+  make one, and signs in with its client ID, for all X lets an app do or, if you
+  tick it, only to read.
+  The four app pages and what Connections' Add and Plugins show are Simple's own (`mods/settings-chats`, `mods/settings-interface`,
+  `mods/settings-environment`, `mods/settings-security`, `mods/settings-connections`,
+  `mods/settings-plugins`, with `region = "settings"`). Only you can change
   Environment and Security. An agent can change the other settings in these
   mods when you ask.
   The app asks you first before what deletes chats, sets the shortcut, or
-  changes a server or who may use an account, and you sign in to accounts yourself. The last two are the
-  app's. Who may read what you do here is yours alone to change, and so is which
+  changes a server or who may use an account, and you sign in to accounts yourself. Connections and Plugins are the
+  app's, and the sidebar lists every page in alphanumeric order. Who may read what you do here is yours alone to change, and so is which
   plugins are added from elsewhere or removed; an agent can turn one on or off and
   [change it](#plugins). No installed package can bring a mod whose
   name starts with `settings-`.
