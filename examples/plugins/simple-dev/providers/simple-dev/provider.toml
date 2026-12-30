@@ -1,0 +1,8 @@
+# Runs allowlisted local development commands inside a validated moonframe
+# checkout when the `simple-dev` mod asks: an isolated dev Simple window, Luau
+# type checks, file-size and sort checks, targeted Simple checks/tests, and
+# window or component screenshots. Idle until asked (no polling, no timers, no
+# auto-run). Needs python3, just, and cargo.
+command = ["python3", "-IB", "simple_dev.py"]
+kind    = "process"
+publish = "latest"

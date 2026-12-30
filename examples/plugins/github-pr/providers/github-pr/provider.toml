@@ -1,0 +1,10 @@
+# Pull request status, CI checks, and open pull requests for the active git
+# worktree, read on demand through the GitHub CLI (`gh`) and shared as
+# `app["github-pr"]`. Starts on demand, stays quiet when idle or when no
+# worktree is active, runs `gh` with argument arrays (never a shell), and
+# merges only when explicitly requested by the `github-pr` mod.
+command = ["python3", "-I", "-S", "-B", "github_pr.py"]
+kind    = "process"
+latest  = ["inspect"]
+publish = "latest"
+start   = "on-demand"

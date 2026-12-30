@@ -14,6 +14,7 @@ use {
 
 const MOD: &str = "report-issue";
 const FORM: &str = include_str!("../../../../.github/ISSUE_TEMPLATE/bug_report.yml");
+const FEATURE_FORM: &str = include_str!("../../../../.github/ISSUE_TEMPLATE/feature_request.yml");
 
 fn click(ws: &mut Workspace, msg: Value) {
     tell(ws, MOD, MOD, msg);
@@ -239,4 +240,91 @@ fn a_report_is_of_the_chat_in_an_apps_panel_while_it_shows() {
     let given = panel(&mut ws, json!(false));
     assert_eq!(given["agent"], "Claude Code");
     assert_eq!(given["error"], "The chat could not start");
+}
+
+#[test]
+fn idea_and_feedback_fills_in_the_feature_form_with_no_chat_or_error_data() {
+    let (_user, mut ws) = simple(MOD);
+    host(
+        &mut ws,
+        "about",
+        json!({ "app": "1.11.7", "moonframe": "1.11.7", "system": "macOS 26.2, Apple M1 Pro, 32 GB RAM" }),
+    );
+    failed_chat(&mut ws);
+    click(&mut ws, json!("toggle"));
+    click(&mut ws, json!({ "kind": "feature" }));
+    write_text(&mut ws, "Jump between worktrees with a shortcut");
+
+    let address = link(&ws);
+    assert!(!address.contains("secret"), "{address}");
+    assert!(!words(&ws, MOD).contains("secret"));
+    let given = fields(&address);
+    assert_eq!(given["template"], "feature_request.yml");
+    assert_eq!(given["idea"], "Jump between worktrees with a shortcut");
+    for absent in ["version", "system", "agent", "error", "what"] {
+        assert!(
+            !given.contains_key(absent),
+            "unexpected {absent} in {given:?}"
+        );
+    }
+    for name in given.keys().filter(|name| *name != "template") {
+        assert!(
+            FEATURE_FORM.contains(&format!("\n    id: {name}\n")),
+            "no field {name}"
+        );
+    }
+    assert!(
+        FEATURE_FORM.contains(&format!("\n        - {}\n", given["app"])),
+        "{}",
+        given["app"]
+    );
+    for app in [
+        "Simple",
+        "Moonframe, the starter app",
+        "Another app made with Moonframe",
+    ] {
+        assert!(
+            FEATURE_FORM.contains(&format!("\n        - {app}\n")),
+            "missing option {app}"
+        );
+    }
+
+    // Switching back keeps what the user typed and fills the bug report form.
+    click(&mut ws, json!({ "kind": "bug" }));
+    let bug = fields(&link(&ws));
+    assert_eq!(bug["template"], "bug_report.yml");
+    assert_eq!(bug["what"], "Jump between worktrees with a shortcut");
+}
+
+#[test]
+fn command_palette_opens_report_issue_and_ignores_stale_topic_replays() {
+    let (_user, mut ws) = simple(MOD);
+    assert_eq!(state(&ws, MOD, "open"), Some(false.into()));
+
+    ws.send(SHELL, SHELL, data(json!("palette")));
+    let palette = "shell/simple-palette#palette";
+    ws.send(
+        SHELL,
+        palette,
+        data(json!({ "msg": "query", "value": "bug" })),
+    );
+    ws.send(SHELL, palette, data(json!({ "msg": "run" })));
+    assert!(ws.problems().is_empty(), "{:?}", ws.problems());
+    assert_eq!(state(&ws, MOD, "open"), Some(true.into()));
+    assert!(words(&ws, MOD).contains("Continue on GitHub"));
+
+    // Closing and replaying the same topic number does not reopen the popover.
+    click(&mut ws, json!("close"));
+    assert_eq!(state(&ws, MOD, "open"), Some(false.into()));
+    ws.send(SHELL, "topic:simple/report-issue", data(json!({ "n": 1 })));
+    assert_eq!(state(&ws, MOD, "open"), Some(false.into()));
+
+    // A fresh request can also open straight on Idea / feedback.
+    ws.send(
+        SHELL,
+        "topic:simple/report-issue",
+        data(json!({ "n": 2, "kind": "feature" })),
+    );
+    assert_eq!(state(&ws, MOD, "open"), Some(true.into()));
+    assert_eq!(state(&ws, MOD, "kind"), Some("feature".into()));
 }

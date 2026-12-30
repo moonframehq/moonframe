@@ -1,16 +1,21 @@
--- "Report issue" in the line under the chat, as in Sheprd's status bar. A
--- click shows what a report holds: the versions, the system, the agent and the
--- last error, which can be left out. **Continue on GitHub** opens the bug
--- report form there, filled in; nothing is posted until the user submits it.
+-- "Report issue" in the line under the chat, as in Sheprd's status bar, and
+-- also opened from the command palette (⌘K). A click shows a toggle between a
+-- bug report (versions, system, agent and last error, which can be left out)
+-- and an idea or feedback. **Continue on GitHub** opens the matching form
+-- there, filled in; nothing is posted until the user submits it.
 --
 -- It can't read chats: the app gives it only their list. What it says of a
 -- failed one is how it stands, never what was said in it.
 
 local checkbox = use "checkbox"
+local segmented = use "segmented"
+
+type Kind = "bug" | "feature"
 
 type State = {
 	open: boolean,
-	-- What the user wrote, kept while the panel is closed.
+	kind: Kind,
+	-- What the user wrote, kept while the panel is closed or switched.
 	text: string,
 	-- The user leaves the last error out.
 	without: boolean,
@@ -18,18 +23,22 @@ type State = {
 	-- goes first.
 	chat: string?,
 	panel: string?,
+	-- Last `simple/report-issue` request acted on, so reloads don't reopen it.
+	heard: number,
 }
 
 type Report = { title: string, rows: { { string } }, fields: { { string } }, problem: string? }
 
-local FORM = "https://github.com/moonframehq/moonframe/issues/new?template=bug_report.yml"
+local BUG_FORM = "https://github.com/moonframehq/moonframe/issues/new?template=bug_report.yml"
+local FEATURE_FORM = "https://github.com/moonframehq/moonframe/issues/new?template=feature_request.yml"
 -- The longest address `app:open` takes.
 local LONGEST = 2048
 -- The most of it an error may use, so that the user's own words have room.
 local ERROR_ROOM = 600
 
--- The apps the form lists (.github/ISSUE_TEMPLATE/bug_report.yml).
-local APPS: { [string]: boolean } = { Moonframe = true, Simple = true }
+-- The apps each form lists (.github/ISSUE_TEMPLATE/bug_report.yml, feature_request.yml).
+local BUG_APPS: { [string]: string } = { Moonframe = "Moonframe", Simple = "Simple" }
+local FEATURE_APPS: { [string]: string } = { Moonframe = "Moonframe, the starter app", Simple = "Simple" }
 local AGENTS: { [string]: string } = { claude = "Claude Code", codex = "Codex", copilot = "Copilot", gemini = "Gemini", opencode = "OpenCode", pi = "Pi" }
 local PLATFORMS: { [string]: string } = { macos = "macOS", linux = "Linux", windows = "Windows" }
 
@@ -92,8 +101,12 @@ local function last_error(app: App, chat: any): string?
 end
 
 local function report_of(state: State, app: App): Report
-	local about, service = app.about, app.chat
 	local title = app.title or "Moonframe"
+	if state.kind == "feature" then
+		local target = FEATURE_APPS[title] or "Another app made with Moonframe"
+		return { title = title, rows = { { "For", target } }, fields = { { "app", target } }, problem = nil }
+	end
+	local about, service = app.about, app.chat
 	local chat = shown_chat(state, service)
 	local agent = if chat then chat.agent else service and service.default
 	agent = if agent then AGENTS[agent] or agent else nil
@@ -103,7 +116,7 @@ local function report_of(state: State, app: App): Report
 		version = `{about.app} (Moonframe {about.moonframe})`
 	end
 	local rows = { { title, version or "…" }, { "System", system } }
-	local fields = { { "app", if APPS[title] then title else "Another app made with Moonframe" }, { "version", version or "" }, { "system", system } }
+	local fields = { { "app", BUG_APPS[title] or "Another app made with Moonframe" }, { "version", version or "" }, { "system", system } }
 	if agent then
 		table.insert(rows, { "Agent", agent })
 		table.insert(fields, { "agent", agent })
@@ -113,12 +126,13 @@ end
 
 -- The form's address, filled in, and in full what it holds only the start of.
 local function address(report: Report, state: State): (string, string?)
-	local url = FORM
+	local feature = state.kind == "feature"
+	local url = if feature then FEATURE_FORM else BUG_FORM
 	for _, field in report.fields do
 		url ..= `&{field[1]}={encode(field[2])}`
 	end
 	local cut: { string } = {}
-	if report.problem and not state.without then
+	if not feature and report.problem and not state.without then
 		local problem, whole = fitting(report.problem, ERROR_ROOM)
 		url ..= `&error={problem}`
 		if not whole then
@@ -126,8 +140,9 @@ local function address(report: Report, state: State): (string, string?)
 		end
 	end
 	if state.text ~= "" then
-		local text, whole = fitting(state.text, LONGEST - #url - #"&what=")
-		url ..= `&what={text}`
+		local key = if feature then "&idea=" else "&what="
+		local text, whole = fitting(state.text, LONGEST - #url - #key)
+		url ..= key .. text
 		if not whole then
 			table.insert(cut, 1, state.text)
 		end
@@ -153,13 +168,24 @@ local function panel(state: State, app: App): Element
 	local report = report_of(state, app)
 	local url, cut = address(report, state)
 	local go = { go = url }
+	local feature = state.kind == "feature"
 	return ui.column {
 		class = "report-issue-panel",
-		ui.text { "Report an issue", weight = "medium" },
+		ui.text { if feature then "Share an idea" else "Report an issue", weight = "medium" },
+		segmented {
+			selected = state.kind,
+			event = "kind",
+			small = true,
+			grow = true,
+			options = {
+				{ id = "bug", label = "Bug report" },
+				{ id = "feature", label = "Idea / feedback" },
+			},
+		},
 		ui.input {
 			id = "what",
 			value = state.text,
-			placeholder = "What went wrong?",
+			placeholder = if feature then "What would help?" else "What went wrong?",
 			multiline = true,
 			rows = 2,
 			max_rows = 6,
@@ -170,7 +196,7 @@ local function panel(state: State, app: App): Element
 			keys = { escape = "close" },
 		},
 		facts(report.rows),
-		report.problem and checkbox { checked = not state.without, label = "Include the last error", description = report.problem, msg = "error" },
+		not feature and report.problem and checkbox { checked = not state.without, label = "Include the last error", description = report.problem, msg = "error" },
 		ui.text {
 			if cut
 				then "This is too long for a link, so GitHub opens with the start of it. The button copies what was cut in full, for you to paste there."
@@ -188,7 +214,7 @@ return mod<<State>> {
 	title = "Report Issue",
 	-- The last of the line, at the corner.
 	order = 90,
-	subscribe = { "simple/chats", "shell/panel-chat" },
+	subscribe = { "simple/chats", "shell/panel-chat", "simple/report-issue" },
 
 	styles = {
 		[".report-issue"] = { padding = { 2, 6 }, gap = 5, radius = 6, color = "muted-foreground" },
@@ -200,7 +226,8 @@ return mod<<State>> {
 
 	init = function(previous: any): State
 		local state = previous or {}
-		return { open = false, text = state.text or "", without = false, chat = state.chat, panel = state.panel }
+		local kind: Kind = if state.kind == "feature" then "feature" else "bug"
+		return { open = false, kind = kind, text = state.text or "", without = false, chat = state.chat, panel = state.panel, heard = state.heard or 0 }
 	end,
 
 	update = function(state, msg): (State?, { any }?)
@@ -214,6 +241,11 @@ return mod<<State>> {
 			state.without = not state.without
 		elseif type(msg) ~= "table" then
 			return nil, nil
+		elseif msg.kind == "bug" or msg.kind == "feature" then
+			if msg.kind == state.kind then
+				return nil, nil
+			end
+			state.kind = msg.kind
 		elseif msg.topic == "simple/chats" then
 			local chat = msg.value and msg.value.current
 			if chat == state.chat then
@@ -226,6 +258,18 @@ return mod<<State>> {
 				return nil, nil
 			end
 			state.panel = panel
+		elseif msg.topic == "simple/report-issue" then
+			local value = msg.value
+			local n = if type(value) == "table" and type(value.n) == "number" then value.n else nil
+			if not n or n == state.heard then
+				return nil, nil
+			end
+			state.heard = n
+			state.open = true
+			state.without = false
+			if value.kind == "bug" or value.kind == "feature" then
+				state.kind = value.kind
+			end
 		elseif msg.msg == "type" then
 			state.text = msg.value or ""
 		elseif msg.go then

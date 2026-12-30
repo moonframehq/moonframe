@@ -6,9 +6,12 @@
 2. Anyone can then add it: **Plugins… → Add from Git…** and `owner/repo`, or
    `simple mod install owner/repo`. End it with `@` and a tag or a commit for that
    version.
-3. To have it in the list of reviewed plugins, add an entry to
-   `website/site/plugins.json` in <https://github.com/moonframehq/moonframe> and
-   open a pull request:
+3. To have it in the list of reviewed plugins, clone
+   <https://github.com/moonframehq/moonframe> to `~/code/moonframe` (or directly
+   under `~/code`, `~/dev`, `~/src`, `~/Projects`, or `~/work` so Simple's
+   Worktrees and Project Editor discover it automatically), add an entry to
+   `website/site/plugins.json`, check it with
+   `python3 website/tools/plugins.py --fetch`, and open a pull request:
 
    ```json
    {
@@ -26,5 +29,7 @@
    icon in the list.
 
 A plugin that uses only `status`, `status-right` and `right` can run in Moonframe's
-starter app too: `"apps": ["moonframe", "simple"]`. The whole guide is
+starter app too: `"apps": ["moonframe", "simple"]`. To contribute a bundled
+plugin under `examples/plugins/<name>` or develop Simple itself in that clone,
+read [simple-dev.md](simple-dev.md). The whole guide is
 <https://github.com/moonframehq/moonframe/blob/main/docs/plugins.md>.
