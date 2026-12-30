@@ -255,8 +255,8 @@ impl Workspace {
             .chain(self.mods.keys().map(String::as_str))
             .chain(self.instances.keys().map(String::as_str))
             .filter(|key| {
-                if let Some(package) = self.guarded_package(key) {
-                    return package != plugin.folder;
+                if let Some(source) = self.guarded_source(key) {
+                    return self.roots.package_of(source) != Some(plugin.folder);
                 }
                 self.withholds() && !own(key) && !self.list_only(key)
             })

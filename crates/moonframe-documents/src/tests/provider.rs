@@ -275,10 +275,16 @@ fn typing_cost() {
         let mut app = App::start(&fixture, &policy);
         app.send(SHOWN, &json!({"watch":true}));
         app.send(SHOWN, &json!({"open":"Draft"}));
+        let token = app.take().pop().unwrap().1;
+        let opened = if policy.get("readers").is_some() {
+            opened(&token["library"])
+        } else {
+            opened(&token)
+        };
         let mut samples = Vec::new();
         for i in 0..30 {
             app.take();
-            let msg = json!({"save":{"id":"Draft","text":format!("Line {i}")}});
+            let msg = json!({"save":{"id":"Draft","opened":opened,"text":format!("Line {i}")}});
             let start = Instant::now();
             app.send(SHOWN, &msg);
             samples.push(start.elapsed());
@@ -286,4 +292,48 @@ fn typing_cost() {
         samples.sort();
         println!("{label} median per edit {:?}", samples[samples.len() / 2]);
     }
+}
+
+#[test]
+fn a_second_editor_cannot_overwrite_the_first_before_or_after_debounce() {
+    let fixture = Fixture::new();
+    let mut app = App::start(&fixture, &settings());
+    app.take();
+    app.send(SHOWN, &json!({"watch":true}));
+    let first = opened(&app.snapshot());
+    let other = "documents";
+    app.send(other, &json!({"watch":true}));
+    app.take();
+    let save = |token: &str, text: &str| json!({"save":{"opened":token,"text":text}});
+    app.send(SHOWN, &save(&first, "first edit"));
+    app.send(SHOWN, &save(&first, "latest edit"));
+    app.send(other, &save(&first, "stale draft"));
+    app.provider.library.as_mut().unwrap().typed -= QUIET;
+    app.provider.tick(&app.host);
+    assert_eq!(fixture.text("Draft"), "latest edit");
+    let notifications: std::collections::BTreeMap<_, _> = app.take().into_iter().collect();
+    let fresh = &notifications[other]["library"];
+    assert_eq!(fresh["current"]["text"], "latest edit");
+    assert_eq!(opened(&notifications[SHOWN]["library"]), first);
+    assert_ne!(opened(fresh), first);
+    app.send(other, &save(&first, "still stale"));
+    assert!(fixture.journals().is_empty());
+    app.send(other, &save(&opened(fresh), "continued"));
+    app.send(SHOWN, &save(&first, "late"));
+    app.provider.library.as_mut().unwrap().typed -= QUIET;
+    app.provider.tick(&app.host);
+    assert_eq!(fixture.text("Draft"), "continued");
+}
+
+#[test]
+fn two_windows_with_the_same_activity_have_distinct_edit_authority() {
+    let mut access = access::Access::default();
+    let a = Some(1).into();
+    let b = Some(2).into();
+    access.watch(a, SHOWN);
+    access.watch(b, SHOWN);
+    let initial = access.opening(a, SHOWN, "draft").unwrap();
+    access.edited(a, SHOWN);
+    assert_eq!(access.opening(a, SHOWN, "draft").unwrap(), initial);
+    assert_ne!(access.opening(b, SHOWN, "draft").unwrap(), initial);
 }

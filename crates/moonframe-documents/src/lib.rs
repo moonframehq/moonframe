@@ -14,8 +14,8 @@
 //! - `current`: the open document, `{ id, text, opened, trashed }`. `text` is the file
 //!   as opened in Folio, or the latest draft for a private reader that may
 //!   remount between edits. `opened` identifies an opening
-//!   across restarts too. One too large to send has `too_large = true` and
-//!   no text.
+//!   across restarts too. Private openings change when another editor saves.
+//!   One too large to send has `too_large = true` and no text.
 //! - `folder`: where the files are
 //! - `hidden`: documents left out past [`MAX_DOCUMENTS`], the oldest
 //!
@@ -100,7 +100,7 @@ impl Provider {
         self.looked = Some(Instant::now());
         let (value, line) = library.published();
         if self.last.as_ref() != Some(&line) {
-            self.access.publish(host, &value);
+            self.access.publish(host, value);
             self.last = Some(line);
         }
     }
@@ -157,7 +157,7 @@ impl Native for Provider {
         if message.get("watch").and_then(Data::as_bool) == Some(true) {
             // Never run an action piggybacked on a read-only request.
             if self.access.private() {
-                self.access.watch(host, from);
+                self.access.watch(host.origin(), from);
                 self.last = None;
                 self.publish(host);
             }
@@ -169,19 +169,37 @@ impl Native for Provider {
         let Some(library) = &mut self.library else {
             return;
         };
-        let message = to_json(&message);
+        let mut message = to_json(&message);
+        let private_edit = self.access.private() && message["save"].is_object();
+        if private_edit {
+            let Some(current) = &library.current else {
+                return;
+            };
+            let save = &mut message["save"];
+            let Some(token) = self.access.opening(host.origin(), from, &current.opened) else {
+                return;
+            };
+            if save["opened"].as_str() != Some(&token) || !save["text"].is_string() {
+                return;
+            }
+            save["opened"] = current.opened.clone().into();
+        }
         if let Err(problem) = library.receive(&message) {
             self.last = None;
             self.access.error(host, &problem.to_string());
             return;
         }
-        if self.access.private() && message["save"].is_object() {
+        if private_edit {
             // The editor already has this text. Keep it for a fresh mount,
             // but rescan and send the list only after the debounced write.
             if let Some((path, text)) = &library.pending
                 && let Some(current) = library.current.as_mut().filter(|c| c.path == *path)
             {
                 current.text = Some(text.clone());
+                self.access.edited(host.origin(), from);
+                // Even undoing back to the last published text invalidates
+                // other editors' tokens.
+                self.last = None;
             }
             return;
         }

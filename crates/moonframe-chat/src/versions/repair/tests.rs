@@ -1,6 +1,3 @@
-#[path = "../../../../moonframe-core/tests/support/simple_manifest.rs"]
-mod simple_manifest;
-
 use {
     super::*,
     herdr_chat_protocol::{ClientMessage, Command, Entry, EntryId, Transcript, read_frame},
@@ -41,8 +38,7 @@ fn app() -> Editable {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut layers = vec![("toolbox".into(), root.join("app"))];
     layers.extend(
-        simple_manifest::packages(&root, None)
-            .unwrap()
+        crate::tests::simple_packages(&root)
             .into_iter()
             .map(|p| ("package".into(), p)),
     );

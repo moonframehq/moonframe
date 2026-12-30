@@ -40,9 +40,13 @@ local function entry(item: any, page: string, today: string): Element
 		}
 	end
 	if note and item.body and item.body ~= "" then
+		-- A note can exceed the byte limit for a text node. Only the row
+		-- gets a preview. Full-text search and editing use the original.
+		local cut = utf8.offset(item.body, 513)
+		local preview = if cut then string.sub(item.body, 1, cut - 1) .. "…" else item.body
 		return ui.column {
 			gap = "none", msg = { inspect = item.id }, row,
-			ui.text { item.body, truncate = true, class = "plan-preview" },
+			ui.text { preview, truncate = true, class = "plan-preview" },
 		}
 	end
 	return row

@@ -167,6 +167,8 @@ mod simple_launcher;
 mod simple_layouts;
 mod simple_learn;
 mod simple_mail;
+#[path = "../tests/support/simple_manifest.rs"]
+mod simple_manifest;
 mod simple_maps;
 mod simple_media;
 mod simple_messaging;

@@ -1,7 +1,5 @@
 //! The gallery and prompt builder both search this data, including in a
 //! sealed app where the example profiles themselves are absent.
-#[path = "../../tests/support/simple_manifest.rs"]
-mod simple_manifest;
 
 use {
     super::*,

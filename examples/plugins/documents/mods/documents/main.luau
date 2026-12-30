@@ -33,7 +33,8 @@ local function snapshot(state: State, incoming: any)
 	local last = library and library.current
 	local current = incoming.current
 	-- A snapshot can cross an edit on its way to the provider. Only a new
-	-- opening may replace the editor's text.
+	-- opening may replace the editor's text. Another window's save rotates
+	-- our opening token, so its new draft also replaces the host-owned field.
 	if last and current and last.opened == current.opened and not current.too_large then
 		current.text = last.text
 	end

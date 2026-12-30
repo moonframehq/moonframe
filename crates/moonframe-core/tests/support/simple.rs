@@ -1,12 +1,9 @@
 //! Simple's plugin selection, shared by the shell benchmark and regression tests.
 
 use {
-    super::{AppLayer, Roots, Workspace},
+    super::{AppLayer, Roots, Workspace, simple_manifest},
     std::path::Path,
 };
-
-#[path = "simple_manifest.rs"]
-mod simple_manifest;
 
 /// Read each checkout's own defaults, including when benchmarking main.
 pub(super) fn defaults(repo: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {

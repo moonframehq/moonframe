@@ -179,6 +179,13 @@ fn a_window_can_place_the_pane_but_cannot_drive_or_read_it() {
         lines.contains("private-1.rs") && !lines.contains("untrusted"),
         "{lines}"
     );
+    let direct = crate::TextOf::Mod(pane.clone());
+    assert!(ws.drawn_text(&direct).unwrap().contains("private-1.rs"));
+    assert!(ws.may_read_text(&pane, &pane));
+    for target in [direct, crate::TextOf::Mod(WINDOW.into())] {
+        let visible = ws.drawn_text_for(WINDOW, &target).unwrap();
+        assert!(!visible.contains("private-"), "{visible}");
+    }
     assert!(ws.agent_view(&pane).is_err());
     let visible = ws.agent_views();
     let view = ws

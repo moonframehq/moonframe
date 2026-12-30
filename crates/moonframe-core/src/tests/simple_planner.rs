@@ -234,6 +234,33 @@ fn calendar_opens_days_and_events_and_only_accepts_its_own_drops() {
 }
 
 #[test]
+fn a_long_note_has_short_agenda_and_notes_previews_but_a_complete_editor() {
+    let (_user, mut ws) = opened();
+    let body = format!("Reading {} appendix", "本".repeat(6500));
+    tell(
+        &mut ws,
+        PROVIDER,
+        FULL,
+        snapshot(json!([
+            {"id":"long","kind":"note","title":"Books","body":body,"date":TODAY}
+        ])),
+    );
+    assert!(drawn(&ws).contains("Reading 本"));
+    click(&mut ws, json!({"page":"notes"}));
+    type_in(&mut ws, "plan-notes", "appendix", false);
+    assert!(drawn(&ws).contains("Reading 本"));
+    click(&mut ws, json!({"inspect":"long"}));
+    let full = control(ws.slot(FULL).unwrap().view().unwrap(), &|node| {
+        let Node::Input(input) = node else {
+            return None;
+        };
+        (input.id.as_deref() == Some("plan-body"))
+            .then(|| input.value.as_deref() == Some(body.as_str()))
+    });
+    assert_eq!(full, Some(true));
+}
+
+#[test]
 fn notes_are_searchable_and_delete_needs_confirmation() {
     let (_user, mut ws) = opened();
     click(&mut ws, json!({"page":"notes"}));

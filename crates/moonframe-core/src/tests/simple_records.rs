@@ -126,6 +126,40 @@ fn row(ws: &Workspace, id: &str) -> Data {
 }
 
 #[test]
+fn long_notes_keep_their_full_text_but_bound_each_view_preview() {
+    let dir = window();
+    let mut ws = open(dir.path(), &Memory::default());
+    let note = format!("Start {} end", "🌲".repeat(5000));
+    click(&mut ws, "Oak");
+    fill(&mut ws, "Notes", &note);
+    click(&mut ws, "Close");
+    for view in ["List", "Board", "Table"] {
+        click(&mut ws, view);
+        let lines = ws.drawn_text(&crate::TextOf::Mod(RECORDS.into())).unwrap();
+        assert!(
+            lines.contains("Start 🌲") && !lines.contains(" end"),
+            "{view}: {lines}"
+        );
+        assert_eq!(
+            row(&ws, "oak").get("notes").and_then(Data::as_str),
+            Some(note.as_str())
+        );
+    }
+    click(&mut ws, "Oak");
+    // The accessibility tree also shortens long values. Inspect the actual field.
+    fn notes(node: &Node) -> Option<&str> {
+        match node {
+            Node::Stack(stack) => stack.children.iter().find_map(notes),
+            Node::Input(input) if input.multiline => input.value.as_deref(),
+            _ => None,
+        }
+    }
+    let editor = ws.slot(RECORDS).unwrap().view().unwrap();
+    assert_eq!(notes(editor).map(str::len), Some(note.len()));
+    assert!(notes(editor).is_some_and(|text| text == note));
+}
+
+#[test]
 fn inspector_edits_reach_every_view() {
     let dir = window();
     let mut ws = open(dir.path(), &Memory::default());

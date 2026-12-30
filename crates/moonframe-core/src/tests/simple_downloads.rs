@@ -103,7 +103,7 @@ fn reply(ws: &mut Workspace, expected: Value, mut answer: Value) {
     assert!(sent(ws, "torrent").is_empty());
 }
 
-fn open(writable: bool) -> Opened {
+fn login(writable: bool) -> Opened {
     let (user, mut ws) = simple("downloads");
     host(&mut ws, "torrent", page(true));
     assert!(sent(&mut ws, "torrent").is_empty());
@@ -115,16 +115,38 @@ fn open(writable: bool) -> Opened {
     );
     assert!(words(&ws, SHOWN).contains("Connect"));
     assert!(!words(&ws, SHOWN).contains("Private archive"));
+    (user, ws)
+}
+
+fn credential(ws: &Workspace, name: &str) -> Input {
+    find(ws.slot(SHOWN).unwrap().view().unwrap(), &|node| {
+        let Node::Input(field) = node else {
+            return None;
+        };
+        (field.change.as_ref()?.get("credential")?.as_str()? == name).then(|| field.clone())
+    })
+    .unwrap()
+}
+
+#[test]
+fn disconnect_during_sign_in_replaces_both_host_owned_fields() {
+    let (_user, mut ws) = login(true);
+    let ids =
+        |ws: &Workspace| ["username", "password"].map(|name| credential(ws, name).id.unwrap());
+    let before = ids(&ws);
+    click(&mut ws, "connect", None);
+    click(&mut ws, "disconnect", None);
+    for (old, new) in before.into_iter().zip(ids(&ws)) {
+        assert_ne!(old, new);
+    }
+}
+
+fn open(writable: bool) -> Opened {
+    let (user, mut ws) = login(writable);
     // Host-owned fields send keystrokes directly to Rust. The activity
     // receives no edit, and even a live view tree hides the secret.
     for (name, text) in [("username", "demo"), ("password", "fake-secret")] {
-        let field = find(ws.slot(SHOWN).unwrap().view().unwrap(), &|node| {
-            let Node::Input(field) = node else {
-                return None;
-            };
-            (field.change.as_ref()?.get("credential")?.as_str()? == name).then(|| field.clone())
-        })
-        .unwrap();
+        let field = credential(&ws, name);
         assert_eq!(field.secret, name == "password");
         assert!(field.value.is_none());
         assert_eq!(field.to.as_deref(), Some(PROVIDER));

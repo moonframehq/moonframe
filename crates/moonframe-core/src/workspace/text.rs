@@ -54,7 +54,7 @@ impl Workspace {
         if self.list_only(asker) && !self.list_only(owner) {
             return false;
         }
-        let Some(package) = self.guarded_package(owner) else {
+        let Some(guarded) = self.guarded_source(owner) else {
             return true;
         };
         let Some(source) = self
@@ -63,18 +63,25 @@ impl Workspace {
         else {
             return false;
         };
-        self.roots.package_of(source) == Some(package)
+        self.roots.together(source, guarded)
     }
 
     /// A component's text belongs to the activity that draws it, including
     /// when the component itself comes from the shared library. A chat
-    /// permission grants no access to another package's private activity.
-    pub(super) fn guarded_package(&self, owner: &str) -> Option<&Path> {
-        let slot = self.slot(owner.split('/').next()?)?;
+    /// permission grants no access to another layer's private activity.
+    /// App-owned guarded panes have a source but no package identifier.
+    pub(super) fn guarded_source(&self, owner: &str) -> Option<&Path> {
+        let root = owner.split('/').next()?;
+        // Shell text follows the chat grant above. Each pane it mounts is
+        // checked independently, including guarded panes shipped by the app.
+        if root == SHELL {
+            return None;
+        }
+        let slot = self.slot(root)?;
         if slot.module.as_ref()?.guarded() == Guard::Open {
             return None;
         }
-        self.roots.package_of(slot.source()?)
+        slot.source()
     }
 }
 

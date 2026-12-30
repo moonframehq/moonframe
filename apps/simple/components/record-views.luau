@@ -131,6 +131,14 @@ local function display(value: any): string
 	return if value == nil then "" else tostring(value)
 end
 
+-- Only shorten ordinary text nodes. Search, storage and the inspector use
+-- the complete field, including multi-line notes larger than a text node.
+local function preview(text: string): string
+	if #text <= 512 then return text end
+	local cut = utf8.offset(text, 513)
+	return if cut then string.sub(text, 1, cut - 1) .. "…" else text
+end
+
 local function matches(row: Row, fields: { Field }, query: string): boolean
 	for _, field in fields do
 		if string.find(string.lower(display(row[field.key])), query, 1, true) then
@@ -276,7 +284,7 @@ local function editor(field: Field, index: number, row: Row, state: State): Elem
 		end
 		return ui.column {
 			gap = "small", heading,
-			value ~= nil and not table.find(field.options, value) and ui.text { display(value), tone = "muted" },
+			value ~= nil and not table.find(field.options, value) and ui.text { preview(display(value)), tone = "muted" },
 			ui.row { wrap = true, gap = "small", table.unpack(choices) },
 		}
 	end
@@ -322,7 +330,7 @@ end
 
 local function title(row: Row, fields: { Field }): string
 	local text = display(row[fields[1].key])
-	return if text == "" then "Untitled" else text
+	return if text == "" then "Untitled" else preview(text)
 end
 
 local function summary(row: Row, fields: { Field }, omit: Field?): string?
@@ -331,12 +339,12 @@ local function summary(row: Row, fields: { Field }, omit: Field?): string?
 		if index == 1 or field == omit then
 			continue
 		end
-		local value = display(row[field.key])
+		local value = preview(display(row[field.key]))
 		if value ~= "" then
 			table.insert(parts, if field.kind == "check" then `{field.label or field.key}: {value}` else value)
 		end
 	end
-	return if #parts > 0 then table.concat(parts, "  ·  ") else nil
+	return if #parts > 0 then preview(table.concat(parts, "  ·  ")) else nil
 end
 
 local function grid(rows: { Row }, fields: { Field }, state: State): Element
@@ -351,7 +359,7 @@ local function grid(rows: { Row }, fields: { Field }, state: State): Element
 			local row = rows[index]
 			local cells: Row = { id = row.id }
 			for i, field in fields do
-				cells[tostring(i)] = if i == 1 then title(row, fields) else display(row[field.key])
+				cells[tostring(i)] = if i == 1 then title(row, fields) else preview(display(row[field.key]))
 			end
 			return cells
 		end,
