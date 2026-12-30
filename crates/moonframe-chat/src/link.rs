@@ -227,6 +227,11 @@ pub(crate) fn session(
                         if matches!(change, Change::Draft { .. }) {
                             continue;
                         }
+                        if matches!(change, Change::Push { entry } if matches!(entry.kind, herdr_chat_protocol::EntryKind::User { .. }))
+                            || matches!(change, Change::Queue { queued } if !queued.is_empty())
+                        {
+                            state.sharing.observe_prompt(id);
+                        }
                         if matches!(change, Change::Commands { .. }) {
                             state.learn_commands(id, true);
                         }

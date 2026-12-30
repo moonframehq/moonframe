@@ -71,8 +71,8 @@
 //! - `{ resume = chat }` starts an ended chat again on its agent session;
 //!   `{ close = chat }` ends its program and forgets it.
 //! - `{ favorite = chat, on = bool }` marks it as one to keep (see `keep`).
-//! - `{ live_link = chat }` shares new messages with a read-only guest. Only the
-//!   shell may start or stop a link (`{ stop_sharing = chat }`). See `share`.
+//! - `{ live_link = chat }` starts a read-only link. The shell and its panel also accept
+//!   `{ copy_live_link = chat, generation }` or `{ stop_sharing = chat, generation }`.
 //! - `{ export = chat, note?, title?, to?, show? }` zips all of it (see `export`).
 //! - `send_copy`, `read_copy`, `open_copy`, `show_copy` and `delete_copy`:
 //!   chats to send to someone, and theirs (see `copies`).
