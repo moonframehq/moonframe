@@ -51,8 +51,6 @@ struct Allowance {
 
 pub(crate) struct Engine {
     store: Store,
-    /// The package noted of each mod, as far as this engine noted it.
-    settled: BTreeMap<String, String>,
     live: Vec<Live>,
     rates: BTreeMap<String, Allowance>,
     /// Something was published since [`Self::take_news`].
@@ -67,7 +65,6 @@ impl Engine {
         }
         Self {
             store,
-            settled: BTreeMap::new(),
             live,
             rates: BTreeMap::new(),
             news: false,
@@ -204,7 +201,6 @@ impl Engine {
         };
         from_json(&telling(&event, 1, 1, 1)).map_err(|error| error.to_string())?;
         self.allow(owner, now)?;
-        self.settle(owner, package)?;
         let by = Publisher {
             owner,
             package: package.unwrap_or_default(),
@@ -314,16 +310,7 @@ impl Engine {
         let Some(package) = package else {
             return Ok(());
         };
-        if self
-            .settled
-            .get(owner)
-            .is_some_and(|known| known == package)
-        {
-            return Ok(());
-        }
-        self.store.settle(owner, package)?;
-        self.settled.insert(owner.to_owned(), package.to_owned());
-        Ok(())
+        self.store.settle(owner, package)
     }
 
     /// What the followers are to be told at `now`, and when to look again.

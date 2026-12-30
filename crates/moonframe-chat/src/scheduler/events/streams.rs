@@ -18,7 +18,8 @@ const TRIES: usize = 3;
 pub(super) trait Source: Send + Sync {
     /// Each stream, with the package it comes from.
     fn streams(&self) -> Result<BTreeMap<String, String>, String>;
-    fn latest(&self, stream: &str) -> Result<Option<Published>, String>;
+    /// Its newest event with the package that one is from, read together.
+    fn latest(&self, stream: &str) -> Result<Option<(Published, String)>, String>;
 }
 
 struct Stored;
@@ -28,7 +29,7 @@ impl Source for Stored {
         moonframe_events::streams()
     }
 
-    fn latest(&self, stream: &str) -> Result<Option<Published>, String> {
+    fn latest(&self, stream: &str) -> Result<Option<(Published, String)>, String> {
         moonframe_events::latest(stream)
     }
 }
@@ -148,11 +149,16 @@ impl Shared {
         let mut newest = vec![];
         for stream in streams {
             match self.source.latest(stream) {
-                Ok(event) => newest.push((stream, event)),
+                // Approved for another plugin of that name.
+                Ok(Some((_, package)))
+                    if known.all.get(stream).is_some_and(|of| *of != package) =>
+                {
+                    return Ok(false);
+                },
+                Ok(event) => newest.push((stream, event.map(|(event, _)| event))),
                 Err(e) => outcome = Err(anyhow::Error::msg(e).context(format!("Events {stream}"))),
             }
         }
-        // An event is kept after its package is noted, so this comes last.
         if !newest.is_empty() && self.source.streams().map_err(anyhow::Error::msg)? != known.all {
             return Ok(false);
         }

@@ -53,7 +53,7 @@ fn a_known_key_adds_nothing_even_after_a_restart() {
         seq: 1,
         again: true
     });
-    assert_eq!(store.latest("weather/reading").unwrap().unwrap().seq, 2);
+    assert_eq!(store.latest("weather/reading").unwrap().unwrap().0.seq, 2);
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn old_events_go_but_the_newest_stays() {
         .follow("dash", "dash", "weather/reading", true, true, later)
         .unwrap();
     assert_eq!(place.seen, 2);
-    assert_eq!(store.latest("weather/reading").unwrap().unwrap().seq, 3);
+    assert_eq!(store.latest("weather/reading").unwrap().unwrap().0.seq, 3);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn another_package_under_the_name_gets_neither_events_nor_places() {
     store
         .settle("weather", "packages/github.com/ana/weather")
         .unwrap();
-    assert_eq!(store.latest("weather/reading").unwrap().unwrap().seq, 2);
+    assert_eq!(store.latest("weather/reading").unwrap().unwrap().0.seq, 2);
 
     store
         .settle("weather", "packages/github.com/bo/weather")
@@ -314,7 +314,7 @@ fn reading_makes_no_file() {
     let read = Store::peek(&path).unwrap().unwrap();
     let streams = read.streams().unwrap();
     assert!(streams.keys().eq(["weather/reading"]));
-    let event = read.latest("weather/reading").unwrap().unwrap();
+    let (event, _) = read.latest("weather/reading").unwrap().unwrap();
     assert_eq!(event, Event {
         stream: "weather/reading".to_owned(),
         seq: 1,
@@ -368,4 +368,34 @@ fn the_place_of_one_that_is_told_events_is_kept() {
     assert_eq!(seq(&store.next("dash", "weather/reading", now).unwrap()), 2);
     let gone = store.next("gone", "weather/reading", now).unwrap();
     assert_eq!(gone, Next::Nothing);
+}
+
+/// Two copies of the app may have different packages of one name.
+#[test]
+fn an_event_is_never_kept_beside_one_of_another_package() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut one, mut two) = (open(&folder), open(&folder));
+    let add = |store: &mut Store, package, data| {
+        let by = Publisher {
+            owner: "weather",
+            package,
+        };
+        store
+            .publish(by, "weather/reading", data, None, NOW)
+            .unwrap();
+        let (event, from) = store.latest("weather/reading").unwrap().unwrap();
+        assert_eq!(
+            (from.as_str(), event.data.as_str()),
+            (package, Some(package))
+        );
+        event.seq
+    };
+    assert_eq!(add(&mut one, "a", "\"a\""), 1);
+    assert_eq!(add(&mut two, "b", "\"b\""), 2);
+    // The first copy noted its package long ago.
+    assert_eq!(add(&mut one, "a", "\"a\""), 3);
+    one.follow("dash", "dash", "weather/reading", true, true, NOW)
+        .unwrap();
+    let told = one.next("dash", "weather/reading", NOW).unwrap();
+    assert_eq!(seq(&told), 3);
 }

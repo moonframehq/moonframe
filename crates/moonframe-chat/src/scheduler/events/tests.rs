@@ -12,7 +12,12 @@ use {
 };
 
 #[derive(Clone, Default)]
-struct Store(Arc<Mutex<Vec<Published>>>, Arc<Mutex<String>>);
+struct Store(
+    Arc<Mutex<Vec<Published>>>,
+    Arc<Mutex<String>>,
+    /// Whose the newest event is at the next look, if not the package's above.
+    Arc<Mutex<Option<String>>>,
+);
 
 impl Source for Store {
     fn streams(&self) -> Result<BTreeMap<String, String>, String> {
@@ -24,9 +29,12 @@ impl Source for Store {
             .collect())
     }
 
-    fn latest(&self, stream: &str) -> Result<Option<Published>, String> {
+    fn latest(&self, stream: &str) -> Result<Option<(Published, String)>, String> {
+        let other = held(&self.2).take();
+        let package = other.unwrap_or_else(|| held(&self.1).clone());
         let all = held(&self.0);
-        Ok(all.iter().rev().find(|e| e.stream == stream).cloned())
+        let newest = all.iter().rev().find(|e| e.stream == stream);
+        Ok(newest.map(|event| (event.clone(), package)))
     }
 }
 
@@ -153,6 +161,30 @@ fn another_plugin_under_the_same_name_is_said_before_its_events() {
     assert_eq!(
         (op.as_str(), &told["packages"]["weather/reading"]),
         ("streams", &json!("packages/b"))
+    );
+    assert_eq!(rig.next().1["seq"], 2);
+}
+
+/// Another copy of the app may have another package of the name, and publish
+/// between two looks at the store.
+#[test]
+fn an_event_goes_only_with_the_package_it_was_read_with() {
+    let rig = rig(&["weather/reading"]);
+    *held(&rig.store.1) = "a".into();
+    rig.event("weather/reading", 1);
+    rig.streams.sync().unwrap();
+    assert_eq!(
+        (rig.next().0, rig.next().0),
+        ("streams".into(), "stream".into())
+    );
+
+    *held(&rig.store.2) = Some("b".into());
+    rig.event("weather/reading", 2);
+    // Not handed over as it was read: the packages are said again first.
+    let (op, said) = rig.next();
+    assert_eq!(
+        (op.as_str(), &said["packages"]["weather/reading"]),
+        ("streams", &json!("a"))
     );
     assert_eq!(rig.next().1["seq"], 2);
 }

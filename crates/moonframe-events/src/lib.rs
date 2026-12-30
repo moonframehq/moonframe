@@ -79,8 +79,9 @@ fn announce(event: &Event) {
         .retain(|watcher| watcher.send(event.clone()).is_ok());
 }
 
-/// The newest event of a stream; opens the store read-only.
-pub fn latest(stream: &str) -> Result<Option<Event>, String> {
+/// The newest event of a stream, with the package that published it, as
+/// [`streams`] names it; opens the store read-only.
+pub fn latest(stream: &str) -> Result<Option<(Event, String)>, String> {
     match store::Store::peek(&file())? {
         Some(store) => store.latest(stream),
         None => Ok(None),

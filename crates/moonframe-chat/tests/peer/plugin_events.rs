@@ -38,7 +38,7 @@ impl Weather {
         let deadline = Instant::now() + Duration::from_secs(30);
         while moonframe_events::latest("weather/reading")
             .unwrap()
-            .is_none_or(|event| event.seq < seq)
+            .is_none_or(|(event, _)| event.seq < seq)
         {
             assert!(Instant::now() < deadline, "event {seq} was not kept");
             thread::sleep(Duration::from_millis(10));

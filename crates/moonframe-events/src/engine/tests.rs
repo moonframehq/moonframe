@@ -271,7 +271,7 @@ fn only_the_owner_publishes() {
         let answer = ask(&mut engine, from, message, NOW);
         assert_eq!(answer["ok"], by.is_some(), "{from}: {answer}");
         if let Some(by) = by {
-            let event = engine
+            let (event, _) = engine
                 .store
                 .latest(&format!("{by}/{name}"))
                 .unwrap()

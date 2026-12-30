@@ -191,38 +191,9 @@ impl Store {
         Ok(done)
     }
 
-    /// Notes that `owner` comes from `package`. When it came from another one
-    /// before, that one's events, keys and places are not the new one's: they
-    /// go, and the numbers go on, so who follows is told what it missed.
+    /// Notes that `owner` comes from `package`, as [`settle`] does.
     pub(crate) fn settle(&mut self, owner: &str, package: &str) -> Result<(), String> {
-        self.change(|tx| {
-            let before: Option<String> = tx
-                .query_row("SELECT package FROM mods WHERE name = ?1", [owner], |row| {
-                    row.get(0)
-                })
-                .optional()
-                .map_err(told)?;
-            if before.as_deref() == Some(package) {
-                return Ok(());
-            }
-            if before.is_some() {
-                for sql in [
-                    "DELETE FROM events WHERE stream IN (SELECT name FROM streams WHERE owner = ?1)",
-                    "DELETE FROM keys WHERE stream IN (SELECT name FROM streams WHERE owner = ?1)",
-                    "UPDATE streams SET bytes = 0 WHERE owner = ?1",
-                    "DELETE FROM follows WHERE owner = ?1",
-                ] {
-                    tx.execute(sql, [owner]).map_err(told)?;
-                }
-            }
-            tx.execute(
-                "INSERT INTO mods (name, package) VALUES (?1, ?2)
-                 ON CONFLICT (name) DO UPDATE SET package = ?2",
-                [owner, package],
-            )
-            .map_err(told)?;
-            Ok(())
-        })
+        self.change(|tx| settle(tx, owner, package))
     }
 
     /// Adds an event to `stream`, one of `by`'s.
@@ -235,6 +206,11 @@ impl Store {
         now: i64,
     ) -> Result<Published, String> {
         self.change(|tx| {
+            // With the event: another copy of the app may have another package
+            // of this name, and publish in between.
+            if !by.package.is_empty() {
+                settle(tx, by.owner, by.package)?;
+            }
             if let Some(key) = key {
                 let known: Option<i64> = tx
                     .query_row(
@@ -386,7 +362,7 @@ impl Store {
             let Some(place) = place(tx, follower, stream)? else {
                 return Ok(Next::Nothing);
             };
-            let Some(event) = event(
+            let Some((event, _)) = event(
                 tx,
                 "WHERE e.stream = ?1 AND e.seq > ?2 ORDER BY e.seq LIMIT 1",
                 params![stream, place.seen],
@@ -445,7 +421,8 @@ impl Store {
             .map_err(told)
     }
 
-    pub(crate) fn latest(&self, stream: &str) -> Result<Option<Event>, String> {
+    /// The newest event of `stream`, with the package it came from.
+    pub(crate) fn latest(&self, stream: &str) -> Result<Option<(Event, String)>, String> {
         event(
             &self.0,
             "WHERE e.stream = ?1 ORDER BY e.seq DESC LIMIT 1",
@@ -508,16 +485,17 @@ fn place(db: &Connection, follower: &str, stream: &str) -> Result<Option<Place>,
     .map_err(told)
 }
 
+/// The event `which` names, with the package its stream's newest came from.
 fn event(
     db: &Connection,
     which: &str,
     params: impl rusqlite::Params,
-) -> Result<Option<Event>, String> {
+) -> Result<Option<(Event, String)>, String> {
     let sql = format!(
-        "SELECT e.stream, e.seq, s.owner, e.at, e.data
+        "SELECT e.stream, e.seq, s.owner, e.at, e.data, s.package
          FROM events e JOIN streams s ON s.name = e.stream {which}"
     );
-    let found: Option<(Event, String)> = db
+    let found: Option<(Event, String, String)> = db
         .prepare_cached(&sql)
         .and_then(|mut one| {
             one.query_row(params, |row| {
@@ -530,17 +508,50 @@ fn event(
                         data: serde_json::Value::Null,
                     },
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             })
             .optional()
         })
         .map_err(told)?;
     found
-        .map(|(event, data)| {
+        .map(|(event, data, package)| {
             let data = serde_json::from_str(&data).map_err(|error| error.to_string())?;
-            Ok(Event { data, ..event })
+            Ok((Event { data, ..event }, package))
         })
         .transpose()
+}
+
+/// Notes that `owner` comes from `package`. When it came from another one
+/// before, that one's events, keys and places are not the new one's: they go,
+/// and the numbers go on, so who follows is told what it missed.
+fn settle(tx: &Transaction<'_>, owner: &str, package: &str) -> Result<(), String> {
+    let before: Option<String> = tx
+        .query_row("SELECT package FROM mods WHERE name = ?1", [owner], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(told)?;
+    if before.as_deref() == Some(package) {
+        return Ok(());
+    }
+    if before.is_some() {
+        for sql in [
+            "DELETE FROM events WHERE stream IN (SELECT name FROM streams WHERE owner = ?1)",
+            "DELETE FROM keys WHERE stream IN (SELECT name FROM streams WHERE owner = ?1)",
+            "UPDATE streams SET bytes = 0 WHERE owner = ?1",
+            "DELETE FROM follows WHERE owner = ?1",
+        ] {
+            tx.execute(sql, [owner]).map_err(told)?;
+        }
+    }
+    tx.execute(
+        "INSERT INTO mods (name, package) VALUES (?1, ?2)
+         ON CONFLICT (name) DO UPDATE SET package = ?2",
+        [owner, package],
+    )
+    .map_err(told)?;
+    Ok(())
 }
 
 /// Sees that `owner` may have `stream` beside those it has.
