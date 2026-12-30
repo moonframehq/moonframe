@@ -258,8 +258,10 @@ fn idea_and_feedback_fills_in_the_feature_form_with_no_chat_or_error_data() {
     let address = link(&ws);
     assert!(!address.contains("secret"), "{address}");
     assert!(!words(&ws, MOD).contains("secret"));
+    assert!(!words(&ws, MOD).contains("For"));
     let given = fields(&address);
     assert_eq!(given["template"], "feature_request.yml");
+    assert!(!given["app"].is_empty());
     assert_eq!(given["idea"], "Jump between worktrees with a shortcut");
     for absent in ["version", "system", "agent", "error", "what"] {
         assert!(

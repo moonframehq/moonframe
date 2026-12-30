@@ -104,7 +104,7 @@ local function report_of(state: State, app: App): Report
 	local title = app.title or "Moonframe"
 	if state.kind == "feature" then
 		local target = FEATURE_APPS[title] or "Another app made with Moonframe"
-		return { title = title, rows = { { "For", target } }, fields = { { "app", target } }, problem = nil }
+		return { title = title, rows = {}, fields = { { "app", target } }, problem = nil }
 	end
 	local about, service = app.about, app.chat
 	local chat = shown_chat(state, service)
@@ -195,7 +195,7 @@ local function panel(state: State, app: App): Element
 			submit = if cut then nil else go,
 			keys = { escape = "close" },
 		},
-		facts(report.rows),
+		#report.rows > 0 and facts(report.rows),
 		not feature and report.problem and checkbox { checked = not state.without, label = "Include the last error", description = report.problem, msg = "error" },
 		ui.text {
 			if cut
