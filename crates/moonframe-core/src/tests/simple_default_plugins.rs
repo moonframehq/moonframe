@@ -14,6 +14,8 @@ use {
     serde_json::json,
 };
 
+const WELCOME: &str = "shell/agent-chat#talk-1/simple-welcome#welcome";
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -406,11 +408,9 @@ fn simple_hides_missing_plugin_entries_and_examples() {
 
     // Only examples whose plugins are present appear in starters and Examples.
     ws.set_host("chat", sample_examples());
-    let talk = format!(
-        "{:?}",
-        ws.slot("shell/agent-chat#talk-1").unwrap().view().unwrap()
-    );
-    assert!(talk.contains("See 1 examples"), "{talk}");
+    let talk = format!("{:?}", ws.slot(WELCOME).unwrap().view().unwrap());
+    assert!(talk.contains("Compare two job offers"), "{talk}");
+    assert!(!talk.contains("Plan a weekend in Big Sur"), "{talk}");
     ws.send(SHELL, SHELL, "examples".into());
     let history = format!(
         "{:?}",
@@ -429,11 +429,9 @@ fn simple_hides_missing_plugin_entries_and_examples() {
     assert!(palette.contains("\"Agents\""), "{palette}");
 
     ws.set_host("chat", sample_examples());
-    let talk = format!(
-        "{:?}",
-        ws.slot("shell/agent-chat#talk-1").unwrap().view().unwrap()
-    );
-    assert!(talk.contains("See 3 examples"), "{talk}");
+    let talk = format!("{:?}", ws.slot(WELCOME).unwrap().view().unwrap());
+    assert!(talk.contains("Plan a weekend in Big Sur"), "{talk}");
+    assert!(talk.contains("Find any chat you had"), "{talk}");
     ws.send(SHELL, SHELL, "examples".into());
     let history = format!(
         "{:?}",
