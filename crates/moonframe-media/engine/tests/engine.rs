@@ -654,3 +654,70 @@ fn a_file_is_held_only_for_the_message_that_names_it() {
     assert_eq!(state["open"], json!(false));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn frame_stepping_and_variable_playback_rate() {
+    let Some(dir) = fixtures("rate-step") else {
+        return;
+    };
+    let mut engine = Engine::start(&dir.join("cache"));
+    let file = dir.join("pattern.mp4");
+    engine.send(json!({ "clip": { "path": file } }));
+    let state = engine.state("clip opened", |state| state["open"] == json!(true));
+    assert_eq!(state["fps"], json!(25.0));
+    assert_eq!(state["frame"], json!(0));
+    assert_eq!(state["rate"], json!(1.0));
+
+    // Step forward twice, then back once: deterministic frame indices and paused.
+    engine.send(json!({ "step": 1 }));
+    let s1 = engine.state("step +1", |state| state["frame"] == json!(1));
+    assert_eq!(s1["playing"], json!(false));
+    assert!(
+        (s1["playhead"].as_f64().unwrap() - 0.04).abs() < 1e-3,
+        "{s1:#}"
+    );
+
+    engine.send(json!({ "step": 1 }));
+    let s2 = engine.state("step +1 again", |state| state["frame"] == json!(2));
+    assert!(
+        (s2["playhead"].as_f64().unwrap() - 0.08).abs() < 1e-3,
+        "{s2:#}"
+    );
+
+    engine.send(json!({ "step": -1 }));
+    let s3 = engine.state("step -1", |state| state["frame"] == json!(1));
+    assert!(
+        (s3["playhead"].as_f64().unwrap() - 0.04).abs() < 1e-3,
+        "{s3:#}"
+    );
+
+    // 2x playback advances timeline faster than wall-clock time.
+    engine.send(json!({ "rate": 2.0 }));
+    let r2 = engine.state("rate 2x", |state| state["rate"] == json!(2.0));
+    assert_eq!(r2["rate"], json!(2.0));
+    let start_at = r2["playhead"].as_f64().unwrap();
+    let started = Instant::now();
+    engine.send(json!("play"));
+    let advanced = engine.state("2x moved 1.0s", |state| {
+        state["playhead"].as_f64().unwrap_or(0.) >= start_at + 1.0
+    });
+    let elapsed = started.elapsed().as_secs_f64();
+    assert!(
+        elapsed < 0.9,
+        "2x playback should cover 1.0s in ~0.5s, took {elapsed:.2}s ({advanced:#})"
+    );
+
+    // Stepping while playing pauses on the stepped frame.
+    let playing_frame = advanced["frame"].as_i64().unwrap();
+    engine.send(json!({ "step": 1 }));
+    let stepped = engine.state("step pauses", |state| state["playing"] == json!(false));
+    assert!(stepped["frame"].as_i64().unwrap() >= playing_frame);
+
+    // Slow silent rate (0.25x) works and close resets rate to 1.0.
+    engine.send(json!({ "rate": 0.25 }));
+    engine.state("rate 0.25x", |state| state["rate"] == json!(0.25));
+    engine.send(json!("close"));
+    let closed = engine.state("closed resets rate", |state| state["open"] == json!(false));
+    assert_eq!(closed["rate"], json!(1.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -71,10 +71,12 @@ impl<S: Into<String>> FromIterator<S> for Components {
 
 /// Whether `listed`, `<mod>/<component>`, names the component a message is
 /// from: `window-*/trip-map` does `window-1#shown/trip-map#trip`, where the
-/// `*` is a number. The mod draws it itself, so another mod that draws the
-/// same component does not borrow the right. An external entry
-/// (`acme:notes`) and a scratch window (`scratch:notes`) may bring a mod and
-/// a component of any name, so they never match.
+/// `*` is a number, and `**/clip-editor` matches any installed app or plugin
+/// mod drawing `clip-editor` directly or inside its own subcomponents. The
+/// mod draws it itself, so another mod that draws the same component does
+/// not borrow the right. An external entry (`acme:notes`), a received copy
+/// (`received:c1`), and a scratch window (`scratch:notes`) may bring a mod
+/// and a component of any name, so they never match.
 fn names(listed: &str, from: &str) -> bool {
     let bare = |key: &str| key.split('#').next().unwrap_or(key).to_owned();
     let (Some((owner, component)), Some((from_owner, from_component))) =
@@ -82,13 +84,25 @@ fn names(listed: &str, from: &str) -> bool {
     else {
         return false;
     };
-    // One drawn deeper (`a/b#1/c#2`) belongs to what is between: the list
-    // has to name each on the way.
-    let deep: Vec<String> = from_component.split('/').map(bare).collect();
-    if from.contains(':') || deep.join("/") != component {
+    if from.contains(':') {
         return false;
     }
     let from_owner = bare(from_owner);
+    if from_owner.is_empty() {
+        return false;
+    }
+    // One drawn deeper (`a/b#1/c#2`) belongs to what is between: the list
+    // has to name each on the way, unless `owner` is `**` (any installed mod
+    // drawing the named leaf component).
+    let deep: Vec<String> = from_component.split('/').map(bare).collect();
+    if owner == "**" {
+        return !component.contains('/')
+            && !component.is_empty()
+            && deep.last().is_some_and(|leaf| leaf == component);
+    }
+    if deep.join("/") != component {
+        return false;
+    }
     match owner.strip_suffix('*') {
         Some(prefix) => from_owner.strip_prefix(prefix).is_some_and(|number| {
             !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
@@ -122,6 +136,32 @@ mod tests {
             "window-1/home#h",
             "window-x/home#h/player#b",
             "acme:window-1/home#h/player#b",
+        ] {
+            assert!(!listed.allows(from), "{from}");
+        }
+    }
+
+    #[test]
+    fn wildcard_owner_allows_installed_mods_at_any_depth_and_rejects_confined() {
+        let listed: Components = ["**/clip-editor"].into_iter().collect();
+        for from in [
+            "window-1#shown/clip-editor#a",
+            "saved-2#shown/clip-editor#a",
+            "studio#shown/clip-editor#main",
+            "studio#shown/studio-film#film/clip-editor#main",
+            "in-activity/clip-editor#one",
+        ] {
+            assert!(listed.allows(from), "{from}");
+        }
+        for from in [
+            "studio",
+            "clip-editor",
+            "/clip-editor#a",
+            "studio#shown/clip-editor#a/other#b",
+            "studio#shown/other#a",
+            "acme:studio#shown/clip-editor#a",
+            "received:c1#shown/clip-editor#a",
+            "scratch:notes/clip-editor#a",
         ] {
             assert!(!listed.allows(from), "{from}");
         }

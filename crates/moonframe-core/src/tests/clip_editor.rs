@@ -704,3 +704,238 @@ fn a_file_the_user_never_gave_is_theirs_to_pick() {
     say(&mut ws, ask("/song.m4a"));
     assert!(shown(&ws).contains("Open “song.m4a”?"));
 }
+
+#[test]
+fn review_controls_step_frames_change_rate_loop_and_mute() {
+    let (_dir, mut ws) =
+        loaded(r#"clip_editor { id = "one", path = "/a.mp4", title = "Cut 05", review = true }"#);
+    plays(&mut ws, 2.0);
+    ws.set_host(
+        "media",
+        map(&[
+            ("ready", true.into()),
+            ("ring", "mf-media-1-1".into()),
+            (
+                "clip",
+                ws.slot(EDITOR)
+                    .unwrap()
+                    .state()
+                    .unwrap()
+                    .unwrap()
+                    .get("me")
+                    .unwrap()
+                    .clone(),
+            ),
+            ("playing", false.into()),
+            ("playhead", 2.0.into()),
+            ("fps", 24.0.into()),
+            ("frame", Data::Integer(48)),
+            ("rate", 1.0.into()),
+        ]),
+    );
+    let view = shown(&ws);
+    assert!(view.contains("24 fps · Frame 48"), "{view}");
+    assert!(view.contains("0:02:00 / 0:12:00"), "{view}");
+    assert!(view.contains("Comment"), "{view}");
+
+    let sent = say(
+        &mut ws,
+        map(&[
+            ("step", 1.0.into()),
+            ("at", 2.0.into()),
+            ("fps", 24.0.into()),
+        ]),
+    );
+    assert!(
+        sent.iter()
+            .any(|m| m.get("step") == Some(&Data::Integer(1)))
+    );
+    assert!(
+        sent.iter()
+            .any(|m| m.get("cut").and_then(|c| c.get("play")) == Some(&false.into()))
+    );
+
+    let sent = say(&mut ws, map(&[("set_rate", 1.5.into())]));
+    assert_eq!(sent, [map(&[("rate", 1.5.into())])]);
+
+    let sent = say(&mut ws, "toggle-mute".into());
+    assert_eq!(sent, [map(&[("volume", Data::Integer(0))])]);
+    let sent = say(&mut ws, "toggle-mute".into());
+    assert_eq!(sent, [map(&[("volume", Data::Integer(1))])]);
+
+    assert!(say(&mut ws, map(&[("mark_in", 2.0.into())])).is_empty());
+    let sent = say(&mut ws, map(&[("mark_out", 6.0.into())]));
+    let loop_range = sent[0].get("loop").expect("loop set");
+    assert_eq!(loop_range.get("from").and_then(Data::as_f64), Some(2.0));
+    assert_eq!(loop_range.get("to").and_then(Data::as_f64), Some(6.0));
+    let sent = say(&mut ws, "clear-loop".into());
+    assert_eq!(sent, [map(&[("loop", false.into())])]);
+}
+
+#[test]
+fn markers_seek_and_emit_on_moment_and_on_comment_to_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"local clip_editor = use "clip-editor"
+return mod {
+    init = function() return { moments = {}, comments = {} } end,
+    update = function(state, msg)
+        if type(msg) ~= "table" then return end
+        if msg.moment then
+            table.insert(state.moments, msg)
+        elseif msg.comment then
+            table.insert(state.comments, msg)
+        end
+    end,
+    view = function()
+        return clip_editor {
+            id = "one",
+            path = "/a.mp4",
+            title = "JD Film",
+            review = true,
+            markers = {
+                { id = "b1", label = "B01 - Intro", from = 1.0, to = 4.0 },
+                { id = "b2", label = "B02 - The embrace", from = 5.0, to = 9.0 },
+            },
+            on_moment = { moment = true },
+            on_comment = { comment = true },
+        }
+    end,
+}"#;
+    write(dir.path(), "main.luau", source);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut ws = Workspace::open(crate::Roots::new([root, dir.path().to_owned()]), false);
+    let still = map(&[
+        ("path", "/a.mp4".into()),
+        ("at", 0.0.into()),
+        ("file", "/still.png".into()),
+        ("width", 1280.0.into()),
+        ("height", 720.0.into()),
+        ("duration", 12.0.into()),
+    ]);
+    say(&mut ws, map(&[("still", still)]));
+    ws.take_outbox();
+
+    let sent = say(
+        &mut ws,
+        map(&[("pick_marker", "b2".into()), ("fps", 24.0.into())]),
+    );
+    assert_eq!(
+        sent[0]
+            .get("cut")
+            .and_then(|c| c.get("at"))
+            .and_then(Data::as_f64),
+        Some(5.0)
+    );
+    assert!(shown(&ws).contains("B02 - The embrace"));
+
+    let shell_state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    let Some(Data::List(moments)) = shell_state.get("moments") else {
+        panic!("expected moments: {shell_state:?}");
+    };
+    assert_eq!(moments.len(), 1);
+    assert_eq!(moments[0].get("at").and_then(Data::as_f64), Some(5.0));
+    assert_eq!(moments[0].get("frame").and_then(Data::as_f64), Some(120.0));
+    assert_eq!(
+        moments[0].get("timecode").and_then(Data::as_str),
+        Some("0:05:00")
+    );
+    assert_eq!(
+        moments[0]
+            .get("marker")
+            .and_then(|m| m.get("id"))
+            .and_then(Data::as_str),
+        Some("b2")
+    );
+
+    // Add a frame note at the current beat and verify `on_comment` reaches parent.
+    say(
+        &mut ws,
+        map(&[
+            ("hold", true.into()),
+            ("at", 5.0.into()),
+            ("fps", 24.0.into()),
+        ]),
+    );
+    say(
+        &mut ws,
+        map(&[(
+            "still",
+            map(&[
+                ("path", "/a.mp4".into()),
+                ("at", 5.0.into()),
+                ("file", "/held.png".into()),
+            ]),
+        )]),
+    );
+    say(
+        &mut ws,
+        map(&[
+            ("typed", true.into()),
+            ("value", "Hold 6 frames longer".into()),
+        ]),
+    );
+    say(&mut ws, "add".into());
+
+    let shell_state = ws.slot(SHELL).unwrap().state().unwrap().unwrap();
+    let Some(Data::List(comments)) = shell_state.get("comments") else {
+        panic!("expected comments: {shell_state:?}");
+    };
+    assert_eq!(comments.len(), 1);
+    assert_eq!(
+        comments[0].get("note").and_then(Data::as_str),
+        Some("Hold 6 frames longer")
+    );
+    assert_eq!(
+        comments[0].get("still").and_then(Data::as_str),
+        Some("/held.png")
+    );
+    assert_eq!(
+        comments[0]
+            .get("marker")
+            .and_then(|m| m.get("label"))
+            .and_then(Data::as_str),
+        Some("B02 - The embrace")
+    );
+}
+
+#[test]
+fn compare_renders_synchronized_still_beside_active_video() {
+    let (_dir, mut ws) = loaded(
+        r#"clip_editor { id = "one", path = "/a.mp4", title = "Cut 05", review = true, compare = { label = "Cut 04", path = "/b.mp4" } }"#,
+    );
+    let sent = say(
+        &mut ws,
+        map(&[("toggle_compare", true.into()), ("at", 3.0.into())]),
+    );
+    let req = sent
+        .iter()
+        .find_map(|m| m.get("still"))
+        .expect("compare still requested");
+    assert_eq!(req.get("path").and_then(Data::as_str), Some("/b.mp4"));
+    assert_eq!(req.get("at").and_then(Data::as_f64), Some(3.0));
+
+    say(
+        &mut ws,
+        map(&[(
+            "still",
+            map(&[
+                ("path", "/b.mp4".into()),
+                ("at", 3.0.into()),
+                ("file", "/comp.png".into()),
+            ]),
+        )]),
+    );
+    let view = shown(&ws);
+    assert!(
+        view.contains("/comp.png") && view.contains("Cut 04") && view.contains("Cut 05"),
+        "{view}"
+    );
+    // Seeking while comparing refreshes the comparison still at the new timestamp.
+    let sent = say(&mut ws, map(&[("seek", 7.0.into())]));
+    let req = sent
+        .iter()
+        .find_map(|m| m.get("still"))
+        .expect("compare still refreshed on seek");
+    assert_eq!(req.get("path").and_then(Data::as_str), Some("/b.mp4"));
+    assert_eq!(req.get("at").and_then(Data::as_f64), Some(7.0));
+}

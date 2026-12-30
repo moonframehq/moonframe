@@ -53,6 +53,7 @@ default = [
   "calendars",
   "chat",
   "chat-ui",
+  "collections",
   "connections",
   "crash",
   "diagram",
@@ -147,6 +148,7 @@ chat-ui-nav = ["moonframe-rune?/chat-ui-nav", "moonframe/chat-ui-nav"]
 chat-ui-people = ["moonframe-rune?/chat-ui-people", "moonframe/chat-ui-people"]
 chat-ui-primitives = ["moonframe/chat-ui-primitives"]
 chat-ui-voice = ["moonframe-rune?/chat-ui-voice", "moonframe/chat-ui-voice"]
+collections = ["moonframe/collections"]
 connections = ["moonframe/connections"]
 crash = ["moonframe/crash"]
 desktop = [

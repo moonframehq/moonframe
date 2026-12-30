@@ -520,8 +520,11 @@ Call one with `local name = use "name"`, then `name { ... }` wherever an element
 | [`chat-waiting`](#chat-waiting) | Data | Between an agent conversation from `app.chat`'s view and its composer; `agent-chat` draws it already. For one run's question use `agent-run`; for a plain confirmation use `confirm`. |
 | [`chat-warm`](#chat-warm) | Data | `agent-chat` draws it with `warm = true`; use it beside a composer of your own that starts chats on the `chat` provider. |
 | [`chat-working`](#chat-working) | Data | Under an agent conversation drawn from `app.chat`'s view; `agent-chat` draws it already. For one run's status use `agent-run`; for a plain spinner use `loading`. |
+| [`clip-controls`](#clip-controls) | Data | Inside `clip-editor` only. |
+| [`clip-cut`](#clip-cut) | Data | Inside `clip-editor` only. |
 | [`clip-editor`](#clip-editor) | Data | Show or make a video: a recording of what an agent changed, a demo cut from several. Beside a chat, give it the whole window. For frames another process makes live use `video-viewer`; for sound use `audio-clip`. Needs the `media` provider (macOS), and the mod that draws it in that provider's `components`. |
 | [`clip-notes`](#clip-notes) | Data | Notes on moments of a video. `clip-editor` draws it already. |
+| [`clip-stage`](#clip-stage) | Data | Inside `clip-editor` only. |
 | [`cluster-map`](#cluster-map) | Data | Many things (tens to hundreds) in a few groups, where how much, how lately and what touches what matter more than exact figures: the work of agents by project, files by module, people by team. The same data always draws the same map. For parts of a system and what flows between them use `system-map`; for exact figures use `table` or `bar-chart`; for a diagram someone edits use `diagram-board`. |
 | [`code-view`](#code-view) | Data | Show code or a log read-only: a file at a line, a snippet in a comment, a test's output. For changes use `diff-view`; for a live shell use `terminal`. |
 | [`comment-card`](#comment-card) | Data | Comments in a pull request conversation, review threads, notes left by agents or people. Stack them in a column. For a numbered review note with a remove button use `note-card`; for events in order use `timeline`. |
@@ -3241,6 +3244,42 @@ local chat_working = use "chat-working"
 chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind = "subagent", label = "Explore the chat crates", running_for = "1m 05s", stoppable = true }, { call_id = "b", kind = "shell", label = "npm run dev", running_for = "3m 12s", stoppable = false } }, open = true, step = "Running cargo test", working = true, working_for = "42s" }
 ```
 
+#### `clip-controls`
+
+**Clip Controls.** Transport bar, editorial review controls (frame step, SMPTE, speed, loop, mute, Comment, Compare), and beat/marker strip for `clip-editor`.
+
+**When:** Inside `clip-editor` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `at` | playhead position in seconds |
+| `fps` | frame rate |
+| `frame` | integer frame index at playhead |
+| `length` | total cut length in seconds |
+| `playing` | whether playback is running |
+| `ready` | whether the cut is ready to play |
+| `review` | true shows frame stepping, SMPTE timecode, speed picker, loop, mute, and Comment/Compare buttons |
+
+**Styles:** `.clip-controls-markers` `.clip-controls-review`
+
+```lua
+local clip_controls = use "clip-controls"
+
+clip_controls { active_marker = "b02", at = 44.25, busy = false, fps = 24, frame = 1062, length = 184, markers = { { from = 44.25, id = "b02", label = "B02 - The embrace", to = 52 } }, muted = false, plain = true, playing = false, rate = 1, ready = true, redo = 0, review = true, saving = false, selected = 0, tracks = false, undo = 0 }
+```
+
+#### `clip-cut`
+
+**Clip Cut.** Pure cut-model helpers for `clip-editor` (shots, titles, music, timeline edits, undo history); draws nothing.
+
+**When:** Inside `clip-editor` only.
+
+```lua
+local clip_cut = use "clip-cut"
+
+clip_cut { shows = true }
+```
+
 #### `clip-editor`
 
 **Clip Editor.** A video to watch, trim, mark up and save. One clip has a thin strip to trim it; several clips, titles or music have a timeline. It fills the space it gets.
@@ -3250,10 +3289,15 @@ chat_working { activities = { { call_id = "a", detail = "Reading lib.rs", kind =
 | Prop | Meaning |
 | --- | --- |
 | `clips` | instead of `path`: the shots in order, { path, from?, to?, name? }, `from` and `to` in the file's seconds; a file may come several times |
+| `compare` | optional second cut to compare side by side: { label?, path } (renders as a synchronized still beside the active video) |
 | `id` | an id of its own in the window |
+| `markers` | named beats or scenes, { { id, label, from, to? } }: adds a marker selector with In/Out loop controls |
 | `media` | stands in for `app.media`, for a preview |
 | `music` | a sound file under it all: { path, volume? = 0.3, at?, from?, length? }, `at` in the cut's seconds, `from` in the file's; or a list of these |
+| `on_comment` | message template sent to the parent mod when a frame note is added, with `{ at, frame, fps, timecode, shot?, marker?, note, mark?, still? }` merged |
+| `on_moment` | message template sent to the parent mod on pause, seek, frame step, or marker pick with `{ at, frame, fps, timecode, shot?, marker? }` merged |
 | `path` | the video file, an absolute path (.mp4, .mov, .mkv), for one played whole |
+| `review` | true adds editorial review controls: frame stepping, SMPTE timecode, fps/frame readout, playback speed, loop, mute, Comment, and Compare |
 | `timeline` | true opens on the timeline even for one clip |
 | `title` | what it shows: its saved file's name, and said with the notes |
 | `titles` | words over the picture: { text, at, length? = 3 }, `at` in the cut's seconds |
@@ -3286,6 +3330,29 @@ clip_editor { id = "demo", title = "The calculator",
 local clip_notes = use "clip-notes"
 
 clip_notes { notes = { { at = 4, mark = { height = 0.2, width = 0.3, x = 0.6, y = 0.1 }, path = "/Users/you/clips/calculator.mp4", source = 6, text = "Make the total larger" } }, title = "The calculator" }
+```
+
+#### `clip-stage`
+
+**Clip Stage.** The video frame of `clip-editor`: live playback, poster, draw-to-circle note overlay, or side-by-side comparison still.
+
+**When:** Inside `clip-editor` only.
+
+| Prop | Meaning |
+| --- | --- |
+| `active` | whether the media provider is playing this editor's cut |
+| `at` | playhead position in seconds |
+| `height` | stage height in pixels |
+| `playing` | whether playback is running |
+| `ready` | whether the cut is ready to play |
+| `width` | stage width in pixels |
+
+**Styles:** `.clip-stage-divider` `.clip-stage-tag`
+
+```lua
+local clip_stage = use "clip-stage"
+
+clip_stage { active = false, at = 0, height = 180, holding = false, playing = false, ready = false, trouble = "Preview", width = 320 }
 ```
 
 #### `cluster-map`

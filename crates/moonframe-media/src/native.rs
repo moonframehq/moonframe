@@ -80,8 +80,9 @@ const MOST_WAITING: usize = 256;
 /// Never to say where a movie goes, nor to open a document.
 const WATCHES: &[&str] = &[
     // keep-sorted start
-    "again", "clip", "close", "cut", "pause", "play", "probe", "save", "seek", "show", "still",
-    "toggle", "volume", "watching",
+    "again", "clip", "close", "cut", "loop", "pause", "peaks", "play", "probe", "rate", "save",
+    "scrub", "seek", "show", "step", "still", "toggle", "volume",
+    "watching",
     // keep-sorted end
 ];
 

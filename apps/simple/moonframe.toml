@@ -234,6 +234,7 @@ providers = [
   "boards",
   "calendars",
   "chat",
+  "collections",
   "connections",
   "diskmap",
   "feeds",

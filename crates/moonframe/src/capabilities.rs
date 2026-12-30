@@ -34,6 +34,7 @@ pub(crate) fn compiled() -> std::collections::BTreeMap<String, bool> {
         "chat-ui-people",
         "chat-ui-primitives",
         "chat-ui-voice",
+        "collections",
         "connections",
         "crash",
         "desktop",

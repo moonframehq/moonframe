@@ -37,13 +37,16 @@ ui.video { source = app.media.ring } ◄──────── frame ring ─�
 - Only the mods named in `askers` may send it anything: it reads the files
   they name and writes the movies they export. Any other mod is refused
   with `{ media = { error = ... } }`.
-- `components` lists components instead (`window-*/clip-editor`, and
-  `window-*/page/clip-editor` for one that another draws). They may only play
-  a clip or a small cut, look at it and save it: `clip`, `cut`, `play`,
-  `pause`, `toggle`, `seek`, `volume`, `watching`, `probe`, `still`, `save`,
-  `show`, `again` and `close`. They never say where a movie goes: `save`
-  writes a new file in `folder` (a setting) of the user's Movies, and replaces
-  nothing. Simple lists its editor this way.
+- `components` lists components instead (`window-*/clip-editor`,
+  `window-*/page/clip-editor` for one that another draws, or `**/clip-editor`
+  for any installed app or plugin mod drawing the built-in component at any
+  depth — never confined `received:*`, `scratch:*`, or `acme:*` entries). They
+  may only play a clip or a small cut, look at it and save it: `clip`, `cut`,
+  `play`, `pause`, `toggle`, `seek`, `scrub`, `step`, `rate`, `loop`, `volume`,
+  `watching`, `probe`, `peaks`, `still`, `save`, `show`, `again` and `close`.
+  They never say where a movie goes: `save` writes a new file in `folder` (a
+  setting) of the user's Movies, and replaces nothing. Simple lists its editor
+  as `**/clip-editor`.
 - What they name may have been written by an agent, so they open only the
   app's own files, the movies saved in that `folder`, and what the user gave
   (picked, dropped or pasted, this run: `moonframe_providers::given`) to the
@@ -96,6 +99,8 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
 | `"again"` | Looks for the engine, and the FFmpeg it needs, now: the user installed something. |
 | `"play"`, `"pause"`, `"toggle"` | At the end, play starts again from 0 (or the loop's start). |
 | `{ seek = t }`, `{ scrub = t }` | Moves the playhead; paused, the frame there is drawn. Of several waiting, only the last is done. |
+| `{ step = n }` | Pauses and steps by `n` whole frames (`-1` or `1`), clamped to the document's frames. |
+| `{ rate = r }` | Playback speed, clamped to `0.25`–`4.0` (`1` by default). Preserves audio pitch across `0.5`–`2.0` and mutes cleanly outside that range. Resets to `1` on `"close"` or switching clips. |
 | `{ loop = { from = a, to = b } }`, `{ loop = false }` | Plays `a .. b` over and over. |
 | `{ volume = 0.8 }` | 0 to 1. |
 | `{ preview = 1920 }` | The preview's longer side in pixels (1280 by default). |
@@ -118,7 +123,9 @@ ui.video { source = app.media and app.media.ring or "", color = "rec709" }
   clip = nil,                -- the file open with `clip`, or the `id` of the `cut`
   playing = false,
   playhead = 12.48,          -- seconds
+  frame = 312,               -- integer frame index at playhead
   duration = 63.2, fps = 25, -- the document's
+  rate = 1,                  -- playback speed (0.25 to 4.0)
   loop = { from = 2, to = 4 },
   volume = 1,
   preview = { width = 1280, height = 720, written = 312, skipped = 0 },

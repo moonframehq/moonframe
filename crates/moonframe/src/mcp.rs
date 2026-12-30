@@ -7,6 +7,7 @@
 //!   moonframe mcp app --socket PATH [--window NAME --pass-file FILE]
 //!   moonframe mcp boards --socket PATH --window NAME --pass-file FILE
 //!   moonframe mcp calendars --socket PATH
+//!   moonframe mcp collections --socket PATH --window NAME --pass-file FILE
 //!   moonframe mcp diagrams [--dir FOLDER] [--agent NAME] [--run ID]
 //!   moonframe mcp edit [--dir FOLDER] [--agent NAME]
 //!   moonframe mcp cabinet --dir FOLDER --token TOKEN
@@ -76,6 +77,8 @@ fn run(words: &[String]) -> ExitCode {
         Some("accounts") => accounts(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "boards")]
         Some("boards") => boards(&words.map(String::as_str).collect::<Vec<_>>()),
+        #[cfg(feature = "collections")]
+        Some("collections") => collections(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(any(feature = "acp", feature = "chat"))]
         Some("app") => app(&words.map(String::as_str).collect::<Vec<_>>()),
         #[cfg(feature = "calendars")]
@@ -168,6 +171,7 @@ fn run(words: &[String]) -> ExitCode {
                 (cfg!(any(feature = "acp", feature = "chat")), "app"),
                 (cfg!(feature = "boards"), "boards"),
                 (cfg!(feature = "calendars"), "calendars"),
+                (cfg!(feature = "collections"), "collections"),
                 (cfg!(feature = "diagram"), "diagrams"),
                 (cfg!(feature = "tracks"), "edit"),
                 (cfg!(feature = "fs"), "cabinet"),
@@ -236,6 +240,34 @@ fn boards(words: &[&str]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("moonframe mcp boards: {e}");
+            ExitCode::FAILURE
+        },
+    }
+}
+
+/// Runs the collections' server, for the chat of one window.
+#[cfg(feature = "collections")]
+fn collections(words: &[&str]) -> ExitCode {
+    let ["--socket", socket, "--window", window, "--pass-file", file] = words else {
+        eprintln!(
+            "moonframe mcp collections: takes `--socket PATH --window NAME --pass-file FILE`"
+        );
+        return ExitCode::from(2);
+    };
+    let (input, output) = (std::io::stdin(), std::io::stdout());
+    let served = std::fs::read_to_string(file).and_then(|pass| {
+        moonframe_collections::mcp::serve(
+            socket.as_ref(),
+            window,
+            &pass,
+            input.lock(),
+            output.lock(),
+        )
+    });
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("moonframe mcp collections: {e}");
             ExitCode::FAILURE
         },
     }
@@ -484,6 +516,8 @@ pub(crate) fn offer() {
         servers.extend(moonframe_accounts::servers(&exe, window));
         #[cfg(feature = "boards")]
         servers.extend(moonframe_boards::servers(&exe, window, _numbered));
+        #[cfg(feature = "collections")]
+        servers.extend(moonframe_collections::servers(&exe, window));
         #[cfg(feature = "msgvault")]
         servers.extend(moonframe_msgvault::servers(&exe, window));
         servers

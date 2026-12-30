@@ -480,6 +480,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
         &["managers"],
     ),
     (
+        "collections",
+        include_str!("../../../apps/simple/providers/collections/provider.toml"),
+        &["managers"],
+    ),
+    (
         "git",
         include_str!("../../../app/providers/git/provider.toml"),
         &["writers"],
@@ -497,6 +502,11 @@ const GATED: &[(&str, &str, &[&str])] = &[
     (
         "location",
         include_str!("../../../examples/plugins/location/providers/location/provider.toml"),
+        &["components"],
+    ),
+    (
+        "media",
+        include_str!("../../../examples/plugins/media/providers/media/provider.toml"),
         &["components"],
     ),
     (
@@ -596,7 +606,13 @@ pub fn writers_over(user: &Path, shipped: &[PathBuf]) -> Vec<String> {
             toml::Value::Array(names) if key == COMPONENTS => names
                 .iter()
                 .filter_map(|name| name.as_str()?.split_once('/'))
-                .flat_map(|(owner, name)| [owner.to_owned(), format!("{COMPONENTS}/{name}")])
+                .flat_map(|(owner, name)| {
+                    let owner = (!matches!(owner, "*" | "**")).then(|| owner.to_owned());
+                    let leaf = name.rsplit('/').next().unwrap_or(name);
+                    owner
+                        .into_iter()
+                        .chain(std::iter::once(format!("{COMPONENTS}/{leaf}")))
+                })
                 .collect(),
             // A list of mod names, or a table keyed by them (acp's `allow`).
             toml::Value::Array(names) => names

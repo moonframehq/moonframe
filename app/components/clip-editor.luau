@@ -5,10 +5,12 @@
 -- One plays at a time in the app: another that starts takes the picture, and
 -- this one shows its poster.
 
+local clip_controls = use "clip-controls"
+local clip_cut: any = use "clip-cut"
+local cut_model: any = clip_cut {}
 local clip_notes = use "clip-notes"
-local clip_notice = use "clip-notice"
+local clip_stage = use "clip-stage"
 local clip_strip = use "clip-strip"
-local icon_button = use "icon-button"
 local run_command = use "run-command"
 
 type Shot = { id: string, path: string, from: number, to: number?, name: string? }
@@ -18,6 +20,8 @@ type Cut = { shots: { Shot }, titles: { Title }, music: { Music }, off: { [strin
 type Mark = { x: number, y: number, width: number, height: number }
 type Note = { at: number, path: string, source: number, text: string, mark: Mark? }
 type Still = { path: string, at: number, file: string?, width: number?, height: number?, duration: number?, error: string? }
+type Marker = { id: string, label: string, from: number, to: number? }
+type Compare = { label: string?, path: string }
 
 type Props = {
 	id: string?,
@@ -27,6 +31,11 @@ type Props = {
 	titles: { any }?,
 	music: any,
 	timeline: boolean?,
+	review: boolean?,
+	markers: { Marker }?,
+	compare: Compare?,
+	on_moment: any?,
+	on_comment: any?,
 	media: any,
 	to: string?,
 }
@@ -41,13 +50,25 @@ type State = {
 	redo: { Cut },
 	lengths: { [string]: number },
 	next: number,
-	-- Where it was left, in seconds of the cut.
+	-- Where it was left, in seconds of the cut, and last known fps.
 	at: number,
+	fps: number,
 	poster: Still?,
 	selected: { string },
 	timeline: boolean?,
 	-- The cut as an end of the strip was pressed.
 	trim: Cut?,
+	-- Editorial review state: speed, mute, loop range, active beat, compare still.
+	rate: number,
+	muted: boolean,
+	looping: { from: number, to: number }?,
+	loop_in: number?,
+	loop_out: number?,
+	marker: string?,
+	menu: string?,
+	comparing: boolean,
+	compare_wants: { path: string, at: number }?,
+	compare_still: Still?,
 	-- The picture held to draw on, while there is one.
 	held: Still?,
 	-- Which file and second of it that is.
@@ -73,308 +94,15 @@ type State = {
 
 -- The timeline's rows and ruler, and the least a shot lasts.
 local RULER, VIDEO_ROW, TITLE_ROW, MUSIC_ROW = 29, 46, 28, 42
-local LEAST = 0.2
-local MOST_UNDO = 30
+local LEAST: number = cut_model.LEAST
 local MOST_NOTES = 40
 -- A drag shorter than this, in fractions of the picture, is a click.
 local CLICK = 0.015
 -- The timeline's rows, and what each is called in the provider's cut.
-local TITLES, VIDEO, MUSIC = "T1", "V1", "A1"
-
-local function clock(seconds: number): string
-	local whole = math.max(0, math.floor(seconds + 0.001))
-	return string.format("%d:%02d", whole // 60, whole % 60)
-end
-local function percent(fraction: number): string
-	return `{math.floor(fraction * 100 + 0.5)}%`
-end
-local function file_name(path: string): string
-	return string.match(path, "([^/]+)%.%w+$") or path
-end
-
--- The cut ----------------------------------------------------------------------
-local function copy(cut: Cut): Cut
-	local shots, titles, music = {}, {}, {}
-	for index, shot in cut.shots do
-		shots[index] = table.clone(shot)
-	end
-	for index, title in cut.titles do
-		titles[index] = table.clone(title)
-	end
-	for index, piece in cut.music do
-		music[index] = table.clone(piece)
-	end
-	return { shots = shots, titles = titles, music = music, off = table.clone(cut.off), locked = table.clone(cut.locked) }
-end
-
--- The agent's cut, and a text that is the same while it is.
-local function read(props: Props): (Cut, string)
-	local cut: Cut = { shots = {}, titles = {}, music = {}, off = {}, locked = {} }
-	local said = {}
-	for index, clip in props.clips or { { path = props.path } } do
-		if type(clip.path) == "string" then
-			local from, to = tonumber(clip.from) or 0, tonumber(clip.to)
-			table.insert(cut.shots, { id = `s{index}`, path = clip.path, from = math.max(0, from), to = to, name = clip.name })
-			table.insert(said, `{clip.path}|{from}|{to}|{clip.name}`)
-		end
-	end
-	for index, title in props.titles or {} do
-		if type(title.text) == "string" then
-			local at, length = tonumber(title.at) or 0, tonumber(title.length) or 3
-			table.insert(cut.titles, { id = `t{index}`, text = title.text, at = math.max(0, at), length = math.max(LEAST, length) })
-			table.insert(said, `{title.text}|{at}|{length}`)
-		end
-	end
-	local music: any = if type(props.music) == "table" then props.music else {}
-	for index, asked in if music.path then { music } else music :: { any } do
-		if type(asked.path) == "string" then
-			local at, from, length = tonumber(asked.at) or 0, tonumber(asked.from) or 0, tonumber(asked.length)
-			local piece: Music = { id = `m{index}`, path = asked.path, volume = tonumber(asked.volume), at = math.max(0, at), from = math.max(0, from), length = length and math.max(LEAST, length) }
-			table.insert(cut.music, piece)
-			table.insert(said, `{piece.path}|{piece.volume}|{at}|{from}|{length}`)
-		end
-	end
-	return cut, table.concat(said, "\n")
-end
-
-local function ends(state: State, shot: Shot): number
-	return shot.to or state.lengths[shot.path] or shot.from
-end
-local function lasts(state: State, shot: Shot): number
-	return math.max(0, ends(state, shot) - shot.from)
-end
-local function total(state: State, cut: Cut): number
-	local sum = 0
-	for _, shot in cut.shots do
-		sum += lasts(state, shot)
-	end
-	return sum
-end
--- The shot that plays at `at`, its place in the list and where it starts.
-local function under(state: State, at: number): (Shot?, number, number)
-	local start = 0
-	for index, shot in state.cut.shots do
-		local long = lasts(state, shot)
-		if at < start + long or index == #state.cut.shots then
-			return shot, index, start
-		end
-		start += long
-	end
-	return nil, 0, 0
-end
--- When the second `source` of a file plays now, the nearest to `at` if it
--- does several times; `at` once it is cut out.
-local function place(state: State, path: string, source: number, at: number): number
-	local best, start = nil, 0
-	for _, shot in state.cut.shots do
-		local now = start + source - shot.from
-		if shot.path == path and source >= shot.from - 0.001 and source <= ends(state, shot) + 0.001 then
-			if best == nil or math.abs(now - at) < math.abs(best - at) then
-				best = now
-			end
-		end
-		start += lasts(state, shot)
-	end
-	return best or math.min(at, start)
-end
-
-local function moved_shot(state: State, cut: Cut, index: number, start: number)
-	local before = 0
-	for at = 1, index - 1 do
-		before += lasts(state, cut.shots[at])
-	end
-	local shot = table.remove(cut.shots, index) :: Shot
-	-- The edge that leads the way it went, against the middle of the others.
-	local edge = if start < before then start else start + lasts(state, shot)
-	local place, sum = 1, 0
-	for _, other in cut.shots do
-		local long = lasts(state, other)
-		if edge > sum + long / 2 then
-			place += 1
-		end
-		sum += long
-	end
-	table.insert(cut.shots, place, shot)
-end
-
--- Does what a gesture on the timeline means (moonframe-edit's operations) to
--- this cut, whose shots always follow each other.
-local function apply(state: State, cut: Cut, op: any)
-	-- Titles and music lie where they were put; shots follow each other.
-	local loose = { { track = TITLES, clips = cut.titles }, { track = MUSIC, clips = cut.music } } :: { { track: string, clips: { any } } }
-	local function find(id: string?): (any, { any }, number)
-		for _, on in loose do
-			for index, clip in on.clips do
-				if clip.id == id then
-					return clip, on.clips, index
-				end
-			end
-		end
-		return nil, {}, 0
-	end
-	-- A locked track keeps what it has, however that is asked.
-	local function held(id: string?): boolean
-		for _, on in loose do
-			if select(2, find(id)) == on.clips then
-				return cut.locked[on.track] == true
-			end
-		end
-		return cut.locked[VIDEO] == true
-	end
-	local function shift(id: string, start: number?, by: number?)
-		if held(id) then
-			return
-		end
-		local clip = find(id)
-		if clip then
-			clip.at = math.max(0, start or clip.at + (by or 0))
-			return
-		end
-		local sum = 0
-		for index, shot in cut.shots do
-			if shot.id == id then
-				moved_shot(state, cut, index, start or sum + (by or 0))
-				return
-			end
-			sum += lasts(state, shot)
-		end
-	end
-	local function drop(id: string)
-		if held(id) then
-			return
-		end
-		local clip, list, at = find(id)
-		if clip then
-			table.remove(list, at)
-			return
-		end
-		for index, shot in cut.shots do
-			if shot.id == id and #cut.shots > 1 then
-				table.remove(cut.shots, index)
-				return
-			end
-		end
-	end
-	-- Until when a title or a piece of music goes on.
-	local function stops(clip: any): number
-		return clip.at + (clip.length or math.max(LEAST, total(state, cut) - clip.at))
-	end
-	if op.op == "move" then
-		shift(op.clip, op.start, nil)
-	elseif op.op == "shift" then
-		for _, id in op.clips do
-			shift(id, nil, op.by)
-		end
-	elseif op.op == "remove" then
-		drop(op.clip)
-	elseif op.op == "remove_clips" then
-		for _, id in op.clips do
-			drop(id)
-		end
-	elseif (op.op == "trim" or op.op == "split") and held(op.clip) then
-		return
-	elseif op.op == "trim" then
-		local sum = 0
-		for _, shot in cut.shots do
-			local long = lasts(state, shot)
-			if shot.id == op.clip then
-				if op.edge == "start" then
-					shot.from = math.clamp(shot.from + op.to - sum, 0, math.max(0, ends(state, shot) - LEAST))
-				else
-					shot.to = math.clamp(shot.from + op.to - sum, shot.from + LEAST, math.max(shot.from + LEAST, state.lengths[shot.path] or math.huge))
-				end
-				return
-			end
-			sum += long
-		end
-		local clip = find(op.clip)
-		if clip and op.edge == "start" then
-			-- Music starts no earlier than its file.
-			local stop = stops(clip)
-			local first = if clip.from then math.max(0, clip.at - clip.from) else 0
-			local at = math.clamp(op.to, math.min(first, stop - LEAST), stop - LEAST)
-			clip.from = clip.from and clip.from + at - clip.at
-			clip.length = stop - at
-			clip.at = at
-		elseif clip then
-			clip.length = math.max(LEAST, op.to - clip.at)
-		end
-	elseif op.op == "split" then
-		local clip, list, where = find(op.clip)
-		if clip then
-			local on, left = op.at - clip.at, stops(clip) - op.at
-			if on < LEAST or left < LEAST then
-				return
-			end
-			local after = table.clone(clip)
-			state.next += 1
-			after.id, after.at = `c{state.next}`, op.at
-			-- Its own length from here on, wherever it is moved.
-			after.from, after.length = after.from and after.from + on, left
-			clip.length = on
-			table.insert(list, where + 1, after)
-			return
-		end
-		local sum = 0
-		for index, shot in cut.shots do
-			local long = lasts(state, shot)
-			if shot.id == op.clip or (op.clip == nil and op.at < sum + long) then
-				local at = shot.from + op.at - sum
-				if at < shot.from + LEAST or at > shot.from + long - LEAST then
-					return
-				end
-				local after = table.clone(shot)
-				state.next += 1
-				after.id, after.from, after.to, shot.to = `c{state.next}`, at, ends(state, shot), at
-				table.insert(cut.shots, index + 1, after)
-				return
-			end
-			sum += long
-		end
-	elseif op.op == "set_track" and type(op.props) == "table" then
-		for key, value in op.props do
-			if key == "locked" then
-				cut.locked[op.track] = value == true or nil :: any
-			elseif key == "hidden" or key == "muted" then
-				cut.off[op.track] = value == true or nil :: any
-			end
-		end
-	end
-end
-
-local function same(one: Cut, two: Cut): boolean
-	local function flat(cut: Cut): string
-		local said = {}
-		for _, piece in cut.music do
-			table.insert(said, `{piece.id}|{piece.path}|{piece.volume}|{piece.at}|{piece.from}|{piece.length}`)
-		end
-		for _, shot in cut.shots do
-			table.insert(said, `{shot.id}|{shot.path}|{shot.name}|{shot.from}|{shot.to}`)
-		end
-		for _, title in cut.titles do
-			table.insert(said, `{title.id}|{title.text}|{title.at}|{title.length}`)
-		end
-		for _, id in { TITLES, VIDEO, MUSIC } do
-			table.insert(said, `{cut.off[id]}|{cut.locked[id]}`)
-		end
-		return table.concat(said, "\n")
-	end
-	return flat(one) == flat(two)
-end
-
--- Makes `cut` the one shown, unless nothing changed; the last can be undone.
-local function change(state: State, cut: Cut): boolean
-	if same(state.cut, cut) then
-		return false
-	end
-	table.insert(state.undo, state.cut)
-	if #state.undo > MOST_UNDO then
-		table.remove(state.undo, 1)
-	end
-	state.cut, state.redo = cut, {}
-	state.at = math.min(state.at, total(state, cut))
-	return true
-end
+local TITLES: string, VIDEO: string, MUSIC: string = cut_model.TITLES, cut_model.VIDEO, cut_model.MUSIC
+local file_name, smpte, frame_index = cut_model.file_name, cut_model.smpte, cut_model.frame_index
+local copy, read, ends, lasts, total = cut_model.copy, cut_model.read, cut_model.ends, cut_model.lasts, cut_model.total
+local under, place, apply, change, swap, document = cut_model.under, cut_model.place, cut_model.apply, cut_model.change, cut_model.swap, cut_model.document
 
 -- What is asked of the provider --------------------------------------------------
 local function ask(props: Props, msg: any): any
@@ -431,35 +159,73 @@ local function asks(state: State): string?
 	end
 	return nil
 end
--- The user picked `new` for `old`, in every cut there is to go back to.
-local function swap(state: State, old: string, new: string)
-	local function into(cut: Cut)
-		for _, list in { cut.shots, cut.music } :: { { any } } do
-			for _, clip in list do
-				if clip.path == old then
-					clip.path = new
-				end
-			end
+
+local function find_marker(markers: { Marker }?, id: string?): (Marker?, number)
+	if not markers or not id then
+		return nil, 0
+	end
+	for index, marker in markers do
+		if marker.id == id then
+			return marker, index
 		end
 	end
-	into(state.cut)
-	for _, cuts in { state.undo, state.redo } do
-		for _, cut in cuts do
-			into(cut)
+	return nil, 0
+end
+
+-- The marker covering `at` (or the explicitly selected one), for callbacks.
+local function marker_for(props: Props, state: State, at: number): Marker?
+	local markers = props.markers
+	if not markers or #markers == 0 then
+		return nil
+	end
+	local chosen = find_marker(markers, state.marker)
+	if chosen and at >= chosen.from - 0.05 and (chosen.to == nil or at <= chosen.to + 0.05) then
+		return chosen
+	end
+	local best: Marker? = nil
+	for _, marker in markers do
+		if marker.from <= at + 0.05 and (marker.to == nil or at <= marker.to + 0.05) then
+			best = marker
 		end
 	end
+	return best
+end
+
+-- Clones a callback template (`on_moment` / `on_comment`) and attaches the
+-- current moment metadata, ready to send to `"parent"`.
+local function parent_event(template: any, props: Props, state: State, at: number, extra: { [string]: any }?): any?
+	if type(template) ~= "table" then
+		return nil
+	end
+	local fps = if state.fps > 0 then state.fps else 30
+	local shot, _, start = under(state, at)
+	local marker = marker_for(props, state, at)
+	local payload: { [string]: any } = table.clone(template)
+	payload.at = at
+	payload.frame = frame_index(at, fps)
+	payload.fps = fps
+	payload.timecode = smpte(at, fps)
+	payload.shot = if shot
+		then { id = shot.id, path = shot.path, name = shot.name, source = math.max(0, shot.from + at - start) }
+		else nil
+	payload.marker = if marker
+		then { id = marker.id, label = marker.label, from = marker.from, to = marker.to }
+		else nil
+	for key, value in extra or {} do
+		payload[key] = value
+	end
+	return { to = "parent", msg = payload }
+end
+
+local function compare_request(props: Props, state: State, at: number): any?
+	if not state.comparing or type(props.compare) ~= "table" or type(props.compare.path) ~= "string" then
+		return nil
+	end
+	state.compare_wants = { path = props.compare.path, at = at }
+	return still(props, props.compare.path, at, 960)
 end
 
 -- What is drawn -------------------------------------------------------------------
--- A ring two pixels thick, over the picture.
-local function ring(mark: Mark): Element
-	return ui.column {
-		class = "clip-editor-ring",
-		area = { left = mark.x, top = mark.y, width = mark.width, height = mark.height },
-		ui.column { class = "clip-editor-ring", grow = true },
-	}
-end
-
 local function problem(media: any, poster: Still?): string?
 	if media == nil then
 		return "This app can't play videos"
@@ -469,26 +235,6 @@ local function problem(media: any, poster: Still?): string?
 		return "Getting the player ready. The first time takes a minute."
 	end
 	return poster and poster.error
-end
-
--- In the picture's place: a file that the user has to pick to be opened.
-local function choose(path: string): Element
-	return clip_notice {
-		icon = "film", title = `Open “{string.match(path, "([^/]+)$") or path}”?`,
-		message = "It isn't a file you gave this app. Pick it to use it here.",
-		actions = { { label = "Choose the file…", icon = "folder", msg = "choose" } },
-	}
-end
-
--- In the picture's place: what is missing, and a way to get it.
-local function offer(later: boolean?): Element
-	if later then
-		return clip_notice { message = "This video needs FFmpeg", actions = { { label = "Install it", msg = "install" } } }
-	end
-	return clip_notice {
-		icon = "film", title = "Videos need FFmpeg", message = "A free video tool. It isn't on this Mac yet.",
-		actions = { { label = "Install FFmpeg", icon = "download", msg = "install" }, { label = "Not now", msg = "later" } },
-	}
 end
 
 -- The install command, typed in a shell. Homebrew installs FFmpeg, so
@@ -507,42 +253,6 @@ local function installer(install: any, state: State): Element
 	}
 end
 
--- The cut as `ui.tracks` draws it.
-local function document(state: State, media: any): any
-	local cut = state.cut
-	local shots, titles = {}, {}
-	local sources: { [string]: any } = {}
-	local start = 0
-	for index, shot in cut.shots do
-		local long = math.max(LEAST, lasts(state, shot))
-		sources[shot.path] = { path = shot.path, duration = state.lengths[shot.path], video = true }
-		shots[index] = { id = shot.id, media = shot.path, start = start, ["in"] = shot.from, duration = long, name = shot.name or file_name(shot.path) }
-		start += long
-	end
-	for index, title in cut.titles do
-		titles[index] = { id = title.id, start = title.at, duration = title.length, text = title.text }
-	end
-	local tracks = { { id = VIDEO, kind = "video", name = "Video", hidden = cut.off[VIDEO], locked = cut.locked[VIDEO], clips = shots } } :: { any }
-	if #titles > 0 then
-		table.insert(tracks, 1, { id = TITLES, kind = "title", name = "Titles", hidden = cut.off[TITLES], locked = cut.locked[TITLES], clips = titles })
-	end
-	local music = {}
-	for _, piece in cut.music do
-		-- What is heard of it: to the end of the cut or of the file.
-		local file = media and media.files and media.files[piece.path]
-		local whole = file and file.duration
-		local long = math.min(piece.length or math.huge, start - piece.at, if whole then whole - piece.from else math.huge)
-		sources[piece.path] = sources[piece.path] or { path = piece.path, duration = whole, audio = true }
-		if long > 0 then
-			table.insert(music, { id = piece.id, media = piece.path, start = piece.at, ["in"] = piece.from, duration = long, name = file_name(piece.path) })
-		end
-	end
-	if #cut.music > 0 then
-		table.insert(tracks, { id = MUSIC, kind = "audio", name = "Music", muted = cut.off[MUSIC], locked = cut.locked[MUSIC], clips = music })
-	end
-	return { version = 1, fps = (media and media.clip == state.me and media.fps) or 30, width = 1920, height = 1080, sample_rate = 48000, media = sources, tracks = tracks }
-end
-
 local PROPS = {
 	["id"] = "an id of its own in the window",
 	["path"] = "the video file, an absolute path (.mp4, .mov, .mkv), for one played whole",
@@ -551,6 +261,11 @@ local PROPS = {
 	["music"] = "a sound file under it all: { path, volume? = 0.3, at?, from?, length? }, `at` in the cut's seconds, `from` in the file's; or a list of these",
 	["title"] = "what it shows: its saved file's name, and said with the notes",
 	["timeline"] = "true opens on the timeline even for one clip",
+	["review"] = "true adds editorial review controls: frame stepping, SMPTE timecode, fps/frame readout, playback speed, loop, mute, Comment, and Compare",
+	["markers"] = "named beats or scenes, { { id, label, from, to? } }: adds a marker selector with In/Out loop controls",
+	["compare"] = "optional second cut to compare side by side: { label?, path } (renders as a synchronized still beside the active video)",
+	["on_moment"] = "message template sent to the parent mod on pause, seek, frame step, or marker pick with `{ at, frame, fps, timecode, shot?, marker? }` merged",
+	["on_comment"] = "message template sent to the parent mod when a frame note is added, with `{ at, frame, fps, timecode, shot?, marker?, note, mark?, still? }` merged",
 	["media"] = "stands in for `app.media`, for a preview",
 	["to"] = "where its requests go (default \"provider:media\"; \"parent\" sends them to the mod, as a demo does)",
 }
@@ -589,7 +304,10 @@ clip_editor { id = "demo", title = "The calculator",
 		local state: State = {
 			me = kept.me or string.format("%s-%08x", props.id or "clip", math.random(0, 0x7fffffff)),
 			cut = kept.cut or cut, given = kept.given or given, undo = kept.undo or {}, redo = kept.redo or {}, lengths = kept.lengths or {}, next = kept.next or 0,
-			at = kept.at or 0, holding = false, selected = {}, timeline = kept.timeline, words = kept.words or "", notes = kept.notes or {},
+			at = kept.at or 0, fps = kept.fps or 30,
+			rate = kept.rate or 1, muted = kept.muted == true, looping = kept.looping, loop_in = kept.loop_in, loop_out = kept.loop_out, marker = kept.marker,
+			comparing = kept.comparing == true,
+			holding = false, selected = {}, timeline = kept.timeline, words = kept.words or "", notes = kept.notes or {},
 			width = kept.width, height = kept.height, tries = kept.tries or 1, later = kept.later,
 		}
 		return state, learn(props, state)
@@ -602,6 +320,16 @@ clip_editor { id = "demo", title = "The calculator",
 				return state, nil
 			end
 			return state, { play(props, state, state.cut, how) }
+		end
+		local function finish_moment(sends: { any }, at: number)
+			local comp = compare_request(props, state, at)
+			if comp then
+				table.insert(sends, comp)
+			end
+			local ev = parent_event(props.on_moment, props, state, at, nil)
+			if ev then
+				table.insert(sends, ev)
+			end
 		end
 		-- Holds the picture at `at`, or the one `note` is about, to draw on.
 		local function hold(at: number, note: Note?): { any }
@@ -617,6 +345,9 @@ clip_editor { id = "demo", title = "The calculator",
 			state.wants = wants
 			return { ask(props, "pause"), still(props, wants.path, wants.at, 1920) }
 		end
+		if type(msg) == "table" and type(msg.fps) == "number" and msg.fps > 0 then
+			state.fps = msg.fps
+		end
 		-- The button sends the name, Return a table with the name and the text.
 		if msg == "add" or (type(msg) == "table" and msg.msg == "add") then
 			local words = string.match(state.words, "^%s*(.-)%s*$") or ""
@@ -624,12 +355,15 @@ clip_editor { id = "demo", title = "The calculator",
 			if words == "" or #state.notes >= MOST_NOTES or not held then
 				return nil, nil
 			end
-			table.insert(state.notes, { at = state.at, path = held.path, source = held.at, text = words, mark = state.mark })
+			local mark = state.mark
+			local still_file = state.held and state.held.file or nil
+			table.insert(state.notes, { at = state.at, path = held.path, source = held.at, text = words, mark = mark })
 			table.sort(state.notes, function(a: Note, b: Note)
 				return a.at < b.at
 			end)
 			state.words, state.mark, state.holding = "", nil, false
-			return state, nil
+			local ev = parent_event(props.on_comment, props, state, state.at, { note = words, mark = mark, still = still_file })
+			return state, if ev then { ev } else nil
 		elseif msg == "install" then
 			-- What ran out is not typed again: a new shell has it typed.
 			if state.ran == "failed" or state.ran == "done" then
@@ -683,6 +417,15 @@ clip_editor { id = "demo", title = "The calculator",
 			return state, { ask(props, { save = false }) }
 		elseif msg == "show" then
 			return nil, { ask(props, "show") }
+		elseif msg == "toggle-mute" then
+			state.muted = not state.muted
+			return state, { ask(props, { volume = if state.muted then 0 else 1 }) }
+		elseif msg == "clear-loop" then
+			state.looping, state.loop_in, state.loop_out = nil, nil, nil
+			return state, { ask(props, { loop = false }) }
+		elseif msg == "close-menu" then
+			state.menu = nil
+			return state, nil
 		elseif type(msg) ~= "table" then
 			return nil, nil
 		elseif type(msg.still) == "table" then
@@ -698,8 +441,11 @@ clip_editor { id = "demo", title = "The calculator",
 			end
 			local first = state.cut.shots[1]
 			local wants = state.wants
+			local c_wants = state.compare_wants
 			if state.holding and state.held == nil and wants and got.path == wants.path and math.abs(got.at - wants.at) < 0.001 then
 				state.held = got
+			elseif state.comparing and c_wants and got.path == c_wants.path and math.abs(got.at - c_wants.at) < 0.001 then
+				state.compare_still = got
 			elseif first and got.path == first.path then
 				state.poster = got
 			end
@@ -762,10 +508,120 @@ clip_editor { id = "demo", title = "The calculator",
 		elseif msg.toggle ~= nil then
 			state.holding, state.mark = false, nil
 			if msg.toggle then
-				return state, { play(props, state, state.cut, { play = true }) }
+				local sends: { any } = { play(props, state, state.cut, { play = true }) }
+				if math.abs(state.rate - 1) > 0.01 then
+					table.insert(sends, ask(props, { rate = state.rate }))
+				end
+				if state.looping then
+					table.insert(sends, ask(props, { loop = state.looping }))
+				end
+				return state, sends
 			end
 			state.at = msg.at or state.at
-			return state, { ask(props, "pause") }
+			local sends: { any } = { ask(props, "pause") }
+			finish_moment(sends, state.at)
+			return state, sends
+		elseif type(msg.step) == "number" then
+			state.holding, state.mark = false, nil
+			local length = total(state, state.cut)
+			local fps = if state.fps > 0 then state.fps else 30
+			local base = if type(msg.at) == "number" then msg.at else state.at
+			local delta = math.floor(msg.step + (if msg.step >= 0 then 0.5 else -0.5))
+			local next_frame = math.max(0, frame_index(base, fps) + delta)
+			state.at = math.clamp(next_frame / fps, 0, length)
+			local sends: { any } = { play(props, state, state.cut, { play = false }), ask(props, { step = delta }) }
+			finish_moment(sends, state.at)
+			return state, sends
+		elseif type(msg.menu) == "string" then
+			state.menu = if state.menu == msg.menu then nil else msg.menu
+			return state, nil
+		elseif type(msg.set_rate) == "number" then
+			state.menu = nil
+			state.rate = math.clamp(msg.set_rate, 0.25, 4)
+			return state, { ask(props, { rate = state.rate }) }
+		elseif msg.toggle_loop then
+			if state.looping then
+				state.looping = nil
+				return state, { ask(props, { loop = false }) }
+			end
+			local marker = find_marker(props.markers, state.marker)
+			local length = if type(msg.length) == "number" and msg.length > 0 then msg.length else total(state, state.cut)
+			local from_at: number? = nil
+			local to_at: number? = nil
+			local cur_in, cur_out = state.loop_in, state.loop_out
+			if marker and marker.to and marker.to > marker.from then
+				from_at, to_at = marker.from, marker.to
+			elseif cur_in and cur_out and cur_out > cur_in then
+				from_at, to_at = cur_in, cur_out
+			elseif length > 0 then
+				from_at, to_at = 0, length
+			end
+			if from_at and to_at and to_at > from_at then
+				state.looping = { from = from_at, to = to_at }
+				return state, { ask(props, { loop = state.looping }) }
+			end
+			return state, nil
+		elseif type(msg.mark_in) == "number" then
+			local mark_in = math.max(0, msg.mark_in)
+			state.loop_in = mark_in
+			local cur_out = state.loop_out
+			if cur_out and cur_out > mark_in then
+				state.looping = { from = mark_in, to = cur_out }
+				return state, { ask(props, { loop = state.looping }) }
+			end
+			return state, nil
+		elseif type(msg.mark_out) == "number" then
+			local mark_out = math.max(0, msg.mark_out)
+			state.loop_out = mark_out
+			local from_at = state.loop_in or 0
+			if mark_out > from_at then
+				state.loop_in = from_at
+				state.looping = { from = from_at, to = mark_out }
+				return state, { ask(props, { loop = state.looping }) }
+			end
+			return state, nil
+		elseif msg.pick_marker ~= nil or type(msg.step_marker) == "number" then
+			state.menu = nil
+			local markers = props.markers or {}
+			local chosen: Marker? = nil
+			if type(msg.step_marker) == "number" and #markers > 0 then
+				local _, current_index = find_marker(markers, state.marker)
+				local next_index = if current_index == 0
+					then (if msg.step_marker > 0 then 1 else #markers)
+					else ((current_index - 1 + msg.step_marker) % #markers) + 1
+				chosen = markers[next_index]
+			elseif type(msg.pick_marker) == "string" then
+				chosen = find_marker(markers, msg.pick_marker)
+			end
+			if not chosen then
+				state.marker = nil
+				local sends: { any } = {}
+				if state.looping and state.loop_in == nil then
+					state.looping = nil
+					table.insert(sends, ask(props, { loop = false }))
+				end
+				finish_moment(sends, state.at)
+				return state, sends
+			end
+			state.marker = chosen.id
+			state.at = math.clamp(chosen.from, 0, total(state, state.cut))
+			local sends: { any } = { play(props, state, state.cut, { at = state.at }) }
+			if chosen.to and chosen.to > chosen.from and state.looping then
+				state.looping = { from = chosen.from, to = chosen.to }
+				table.insert(sends, ask(props, { loop = state.looping }))
+			end
+			finish_moment(sends, state.at)
+			return state, sends
+		elseif msg.toggle_compare then
+			state.comparing = not state.comparing
+			local at = if type(msg.at) == "number" then msg.at else state.at
+			if state.comparing then
+				state.compare_still = nil
+				local req = compare_request(props, state, at)
+				return state, if req then { req } else nil
+			end
+			state.compare_wants, state.compare_still = nil, nil
+			return state, nil
 		elseif msg.trim then
 			local shot = state.cut.shots[1]
 			local value, length = msg.value, shot and state.lengths[shot.path]
@@ -774,7 +630,11 @@ clip_editor { id = "demo", title = "The calculator",
 			end
 			if not msg.edge then
 				state.at = math.clamp(value - shot.from, 0, lasts(state, shot))
-				return state, { play(props, state, state.cut, { at = state.at }) }
+				local sends: { any } = { play(props, state, state.cut, { at = state.at }) }
+				if msg.phase == "up" or msg.phase == nil then
+					finish_moment(sends, state.at)
+				end
+				return state, sends
 			end
 			if msg.phase == "down" or state.trim == nil then
 				state.trim = copy(state.cut)
@@ -811,7 +671,9 @@ clip_editor { id = "demo", title = "The calculator",
 			return state, nil
 		elseif msg.seek then
 			state.at = math.clamp(msg.seek, 0, total(state, state.cut))
-			return state, { play(props, state, state.cut, { at = state.at }) }
+			local sends: { any } = { play(props, state, state.cut, { at = state.at }) }
+			finish_moment(sends, state.at)
+			return state, sends
 		elseif msg.play then
 			-- Its own cut, whichever is open.
 			return state, { play(props, state, state.cut, { play = "toggle" }) }
@@ -843,6 +705,7 @@ clip_editor { id = "demo", title = "The calculator",
 			end
 			local sends = hold(place(state, note.path, note.source, note.at), note)
 			state.mark = note.mark
+			finish_moment(sends, state.at)
 			return state, sends
 		end
 		return nil, nil
@@ -855,66 +718,42 @@ clip_editor { id = "demo", title = "The calculator",
 		local playing = active and media.playing == true
 		local length = total(state, state.cut)
 		local at: number = if active and not state.holding and not state.trim then media.playhead or 0 else state.at
+		local fps: number = if active and type(media.fps) == "number" and media.fps > 0 then media.fps else state.fps
+		local frame: number = if active and type(media.frame) == "number" and not state.holding and not state.trim then media.frame else frame_index(at, fps)
+		local rate: number = if active and type(media.rate) == "number" and media.rate > 0 then media.rate else state.rate
 		local install = if media ~= nil and media.state == "missing" then media.install else nil
 		local trouble = problem(media, poster) or (active and media.error) or nil
 		local wants = if install then nil else asks(state)
 		local ready = trouble == nil and install == nil and wants == nil and length > 0
 		local plain = #state.cut.shots == 1 and #state.cut.titles == 0 and #state.cut.music == 0
 		local tracks = not plain or state.timeline == true or (state.timeline == nil and props.timeline == true)
+		local has_markers = type(props.markers) == "table" and #props.markers > 0
+		local compare_label: string? = if type(props.compare) == "table" and type(props.compare.path) == "string"
+			then (props.compare.label or file_name(props.compare.path))
+			else nil
 
 		local timeline = RULER + VIDEO_ROW + (if #state.cut.titles > 0 then TITLE_ROW else 0) + (if #state.cut.music > 0 then MUSIC_ROW else 0)
 
 		-- As large as leaves the rest in sight under it.
 		local wide = math.max(240, (state.width or 760) - 40)
 		local shape = if poster and poster.width and poster.height then poster.height / poster.width else 9 / 16
-		local under_it = (if tracks then timeline + 12 else 38) + 44 + 32 + (if #state.notes > 0 then 46 else 0)
+		local extra_rows = (if props.review then 44 else 0) + (if has_markers then 44 else 0)
+		local under_it = (if tracks then timeline + 12 else 38) + 44 + 32 + extra_rows + (if #state.notes > 0 then 46 else 0)
 		local tall = math.max(150, (state.height or 640) - under_it)
 		local width = math.floor(math.min(wide, tall / shape))
 		local height = math.floor(width * shape)
 
-		local picture: Element
-		if install then
-			picture = offer(state.later)
-		elseif wants then
-			picture = choose(wants)
-		elseif state.holding then
-			local held = state.held
-			picture = ui.column {
-				grow = true, gap = "none", cursor = "crosshair", pointer = { draw = true },
-				if held and held.file
-					then ui.image { held.file, width = width, height = height, fit = "contain", overlay = { state.mark and ring(state.mark) } }
-					else clip_notice { message = (held and held.error) or "Holding the picture…" },
-			}
-		elseif active and not trouble then
-			picture = ui.video {
-				id = props.id or "clip", source = media.ring or "", color = media.color or "rec709",
-				width = width, height = height, filter = "linear",
-				-- Said while it plays: a video nobody sees stops.
-				stats = if playing then { alive = true, at = at } else nil,
-			}
-		else
-			local file = poster and poster.file
-			picture = ui.column {
-				grow = true, gap = "none", msg = if ready then { toggle = true } else nil,
-				if file and not trouble then ui.image { file, width = width, height = height, fit = "contain" } else clip_notice { message = trouble, icon = if trouble then "film" else nil },
-				ready and ui.row {
-					float = "fill", align = "center", justify = "center",
-					ui.row { class = "clip-editor-start", width = 48, height = 48, align = "center", justify = "center", ui.icon "play" },
-				},
-			}
-		end
 		local rows: { any } = {
-			ui.row { shrink = false, justify = "center", ui.column { class = if install or wants then "clip-editor-offer" else "clip-editor-frame", width = width, height = height, shrink = false, gap = "none", style = { clip = true }, picture } },
+			clip_stage {
+				id = props.id, title = props.title, width = width, height = height,
+				ready = ready, active = active, playing = playing, at = at,
+				media = media, poster = poster, trouble = trouble, install = install, wants = wants, later = state.later,
+				holding = state.holding, held = state.held, mark = state.mark, words = state.words,
+				comparing = state.comparing and compare_label ~= nil, compare_label = compare_label, compare_still = state.compare_still,
+			},
 		}
 
-		if state.holding then
-			table.insert(rows, ui.row {
-				shrink = false, align = "center", gap = "small",
-				ui.input { id = "note", value = state.words, grow = true, focus = true, placeholder = if state.mark then `What should change at {clock(state.at)}?` else "Drag on the picture to circle something, then say what should change", change = { typed = true }, submit = "add" },
-				ui.button { "Add note", small = true, variant = "primary", msg = "add", disabled = string.match(state.words, "%S") == nil },
-				ui.button { "Cancel", small = true, variant = "ghost", msg = "watch" },
-			})
-		elseif not install then
+		if not state.holding and not install then
 			local shot = state.cut.shots[1]
 			local file = shot and media and media.files and media.files[shot.path]
 			local whole = shot and state.lengths[shot.path]
@@ -928,30 +767,15 @@ clip_editor { id = "demo", title = "The calculator",
 			local running = media and media.export
 			local export = if state.saving and running and running.id == state.me then running else nil
 			local busy = export == nil and running ~= nil and running.state == "running"
-			local saving = state.saving and (running == nil or (export ~= nil and export.state == "running"))
-			local out: Element
-			if saving then
-				out = ui.row { shrink = false, align = "center", gap = "small", ui.text { `Saving… {percent((export and export.progress) or 0)}`, size = "small", tone = "muted" }, ui.button { "Cancel", small = true, variant = "ghost", msg = "stop" } }
-			elseif export and export.state == "done" then
-				out = ui.row { shrink = false, align = "center", gap = "small", ui.text { "Saved in Movies", size = "small", tone = "muted" }, ui.button { "Show", small = true, variant = "outline", msg = "show" }, ui.button { "Save again", small = true, variant = "ghost", msg = "save", disabled = not ready or busy, tooltip = if busy then "Another video is being saved" else nil } }
-			else
-				out = ui.button { "Save video", icon = "download", small = true, variant = "primary", msg = "save", disabled = not ready or busy, tooltip = if busy then "Another video is being saved" else nil }
-			end
-			local function tool(icon: string, tooltip: string, msg: any, off: boolean?, on: boolean?): Element
-				return icon_button { icon = icon, tooltip = tooltip, size = "small", msg = msg, disabled = not ready or off == true, active = on }
-			end
-			table.insert(rows, ui.row {
-				shrink = false, align = "center", gap = "small",
-				icon_button { icon = if playing then "pause" else "play", tooltip = if playing then "Pause" else "Play", disabled = not ready, msg = { toggle = not playing, at = at } },
-				ui.text { `{clock(at)} / {clock(length)}`, size = "small", tone = "muted" },
-				ui.spacer(),
-				(#state.undo > 0 or #state.redo > 0) and tool("undo-2", "Undo", "undo", #state.undo == 0),
-				(#state.undo > 0 or #state.redo > 0) and tool("redo-2", "Redo", "redo", #state.redo == 0),
-				tool("pencil", "Draw on this picture and say what should change", { hold = true, at = at }),
-				tool("scissors", "Cut here", { split = at }),
-				tracks and tool("trash-2", "Delete what is selected", "delete", #state.selected == 0),
-				plain and tool("chart-gantt", if tracks then "Hide the timeline" else "Show the timeline", if tracks then "strip" else "tracks", false, tracks),
-				out,
+			local saving = state.saving == true and (running == nil or (export ~= nil and export.state == "running"))
+			table.insert(rows, clip_controls {
+				at = at, length = length, fps = fps, frame = frame,
+				ready = ready, playing = playing, tracks = tracks, plain = plain,
+				undo = #state.undo, redo = #state.redo, selected = #state.selected,
+				saving = saving, busy = busy, export_state = export,
+				review = props.review, rate = rate, muted = state.muted, looping = state.looping,
+				compare_label = compare_label, comparing = state.comparing,
+				markers = props.markers, active_marker = state.marker, loop_in = state.loop_in, loop_out = state.loop_out, menu = state.menu,
 			})
 			if tracks and length > 0 then
 				table.insert(rows, ui.column {

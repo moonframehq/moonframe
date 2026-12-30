@@ -46,6 +46,7 @@ pub fn named(message: &mut Value, real: &Map<String, Value>) {
             for (key, value) in fields {
                 match (key.as_str(), value) {
                     ("path", value) => rename(value),
+                    ("peaks", value) if value.is_string() => rename(value),
                     ("probe", Value::Array(paths)) => paths.iter_mut().for_each(rename),
                     ("probe", value) => rename(value),
                     (_, value) => named(value, real),
@@ -198,6 +199,7 @@ mod tests {
         let mut message = json!({
             "cut": { "shots": [{ "path": "/a" }], "music": [{ "path": "/b" }], "titles": [{ "text": "/a" }] },
             "probe": ["/a", "/c"],
+            "peaks": "/b",
         });
         named(&mut message, real.as_object().unwrap());
         assert_eq!(
@@ -209,6 +211,7 @@ mod tests {
             "/real/b"
         );
         assert_eq!(file(message["probe"][0].as_str().unwrap()), "/real/a");
+        assert_eq!(file(message["peaks"].as_str().unwrap()), "/real/b");
         assert_eq!(message["probe"][1], json!("/c"));
         assert_eq!(message["cut"]["titles"][0]["text"], json!("/a"));
     }

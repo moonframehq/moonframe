@@ -886,6 +886,31 @@ Settings stay Simple's, so there is always a way out.
 [Chat List](../../examples/plugins/chat-list) is one, to turn on in **Plugins…** or
 to start your own from.
 
+### Studio workspaces (`topbar`, `agents`, live `pin`, and `collections`)
+
+An `activity` plugin can compose a multi-surface creative workspace in pure
+Luau (see [Studio](../../examples/plugins/studio)):
+
+- `tab.props.navigation = "own"` and `tab.props.topbar = "own"` let the app draw
+  its own left navigation and top workspace tab strip inside Simple's chrome
+  while it is open, keeping Simple's window controls, back button, pin, link,
+  and chat toggle intact.
+- `tab.props.agents` declares named personas (`{ id, name, icon, about, brief, starters }`)
+  for Simple's side chat panel (`app-chat`), with a persona switcher, starter
+  hero, and isolated per-persona session history.
+- Publishing `pin = { id?, icon?, label, text }` (or `pin = false`) on
+  `simple/app-chat` attaches a live, removable context pill above the chat
+  composer that updates in place as the user scrubs or inspects items without
+  disturbing their draft.
+- `provider:collections` (`crates/moonframe-collections`) gives each mod its own
+  isolated SQLite namespace for structured records (`put`, `patch`, `delete`,
+  `get`, `list`, `watch`) shared live across all views of the mod and, when
+  explicitly granted (`{ grant = { chat = "window-N" } }`), with agents via
+  `moonframe mcp collections`.
+- Built-in `clip-editor` supports `review = true` (frame-step, speed `0.5×–2×`,
+  loop, mute, `Comment (M)`), beat `markers`, `compare`, and `on_moment` /
+  `on_comment` callbacks, usable directly from installed plugins.
+
 ### A layout
 
 A mod with `region = "layout"` is one more choice for [the layout](#the-layout).

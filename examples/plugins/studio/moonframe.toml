@@ -1,0 +1,4 @@
+[plugin]
+description = "Multi-surface creative studio with custom navigation, workspace tabs, editorial video review, named agents, and shared collections"
+miniature   = '{"page":[{"lines":[[{"icon":{"name":"clapperboard","ink":"foreground"}},{"bar":{"width":0.42,"ink":"foreground"}}]]},{"lines":[[{"icon":{"name":"folder","ink":"muted-foreground"}},{"bar":{"width":0.28,"ink":"muted-foreground"}},{"icon":{"name":"film","ink":"foreground"}},{"bar":{"width":0.36,"ink":"foreground"}}],[{"icon":{"name":"sparkles","ink":"muted-foreground"}},{"bar":{"width":0.62,"ink":"muted-foreground/60"}}]]}]}'
+title       = "Studio"

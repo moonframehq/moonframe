@@ -1,0 +1,20 @@
+# Collections: SQLite-backed structured workspace records (projects, artifacts,
+# cuts, beats, comments, and custom kinds) shared across a plugin's mods
+# (`navigation`, `topbar`, `activity`, `right`) and its permitted agents.
+#
+# `app.collections = { available, error? }` says only whether the store is
+# ready, never record contents, since every mod reads `app`. A mod watches its
+# own namespace with `app:send("provider:collections", { watch = true })` (or a
+# filter table) and writes via `{ put / patch / delete / get / list = ... }`.
+# Agents in a chat granted access via `{ grant = { chat = "window-N" } }` get
+# scoped `collection_*` MCP tools (`moonframe mcp collections`).
+#
+# A native provider: Rust built into the app (crates/moonframe-collections,
+# the `collections` feature).
+interval = 60.0
+kind     = "native"
+start    = "always"
+
+[settings]
+# Mods that may inspect or drop any namespace (not the windows agents write).
+managers = ["shell"]

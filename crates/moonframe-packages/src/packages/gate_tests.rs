@@ -255,3 +255,31 @@ fn a_mod_that_takes_the_place_of_a_trusted_instance_is_named() {
         assert!(!plugins::asks(&own, &trusted).is_empty());
     }
 }
+
+#[test]
+fn a_plugin_shadowing_clip_editor_asks_while_a_normal_plugin_mod_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("studio/mods/studio/main.luau", "return mod {}");
+    write("studio/components/clip-editor.luau", "return component {}");
+    let studio = Contents::read(&dir.path().join("studio"), "studio").unwrap();
+    let simple = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/simple");
+    let trusted = writers_over(&dir.path().join("user"), &[simple]);
+    assert_eq!(
+        studio.writers(&trusted).collect::<Vec<_>>(),
+        ["components/clip-editor"],
+        "only the shadowed component is flagged, not the plugin's own mod"
+    );
+    let asked = plugins::asks(&studio, &trusted);
+    assert!(
+        asked
+            .iter()
+            .any(|line| line.what.starts_with("components/clip-editor:")
+                && line.what.ends_with("play and save videos for you")),
+        "{asked:?}"
+    );
+}

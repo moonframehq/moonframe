@@ -214,7 +214,10 @@ One that uses only `status`, `status-right` and `right` can list both apps:
 `"apps": ["moonframe", "simple"]`. A mod in a region an app lacks does not show
 there. In Simple the user can drag tabs and status items into another order. See
 [Simple's README](../apps/simple/README.md#plugins) for what it
-shares with plugins.
+shares with plugins, including multi-surface `activity` workspaces
+(`navigation = "own"`, `topbar = "own"`, `tab.props.agents`, live `pin` context
+chips, and `provider:collections` structured storage — see
+[Studio](../examples/plugins/studio)).
 
 ## Showing itself
 

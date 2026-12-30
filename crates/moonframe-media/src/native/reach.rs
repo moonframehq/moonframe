@@ -76,13 +76,16 @@ fn real(path: &Path, folders: &[PathBuf], who: &Who) -> Option<String> {
     may.then(|| real.to_str().map(str::to_owned)).flatten()
 }
 
-/// Every file in `message`: each `path` at any depth, and what `probe` lists.
+/// Every file in `message`: each `path` at any depth, and what `probe` or a
+/// bare string `peaks` names.
 fn named<'a>(message: &'a Value, paths: &mut Vec<&'a str>) {
     match message {
         Value::Object(fields) => {
             for (key, value) in fields {
                 match value {
-                    Value::String(path) if key == "path" || key == "probe" => paths.push(path),
+                    Value::String(path) if matches!(key.as_str(), "path" | "probe" | "peaks") => {
+                        paths.push(path);
+                    },
                     Value::Array(list) if key == "probe" => {
                         paths.extend(list.iter().filter_map(Value::as_str));
                     },
@@ -137,6 +140,8 @@ mod tests {
             json!({ "still": { "path": private, "at": 1 } }),
             json!({ "probe": private }),
             json!({ "probe": [at("own/a.mp4"), private] }),
+            json!({ "peaks": private }),
+            json!({ "peaks": { "path": private, "rate": 50 } }),
             json!({ "cut": { "shots": [{ "path": at("own/a.mp4") }, { "path": private }] } }),
             json!({ "cut": { "shots": [], "music": { "path": private } } }),
         ] {
@@ -172,5 +177,29 @@ mod tests {
             let link = at("own/link.mov");
             assert_eq!(refused(json!({ "probe": [link] })), [link]);
         }
+    }
+
+    #[test]
+    fn plugin_file_grants_stay_isolated_by_calling_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("take.mov");
+        std::fs::write(&file, "").unwrap();
+        let real = file.canonicalize().unwrap();
+        let path = real.to_string_lossy().into_owned();
+        given::give("studio#shown/studio-film#film/clip-editor#main", &real);
+        let givers = Components::default();
+        let clip = json!({ "clip": { "path": path } });
+        let asks = |from: &str| {
+            vetted(&clip, &[], &Who {
+                from,
+                givers: &givers,
+            })
+            .is_ok()
+        };
+        assert!(asks("studio#shown/clip-editor#main"));
+        assert!(asks("studio#shown/studio-film#other/clip-editor#b"));
+        assert!(!asks("other#shown/clip-editor#main"));
+        assert!(!asks("window-3#shown/clip-editor#main"));
+        assert!(!asks("acme:studio#shown/clip-editor#main"));
     }
 }

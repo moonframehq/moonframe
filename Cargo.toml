@@ -27,6 +27,7 @@ members = [
   "crates/moonframe-calendars",
   "crates/moonframe-chat",
   "crates/moonframe-chat-view",
+  "crates/moonframe-collections",
   "crates/moonframe-connections",
   "crates/moonframe-core",
   "crates/moonframe-desktop",
@@ -222,6 +223,7 @@ moonframe-boards      = { path = "crates/moonframe-boards" }
 moonframe-calendars   = { path = "crates/moonframe-calendars" }
 moonframe-chat        = { path = "crates/moonframe-chat" }
 moonframe-chat-view   = { path = "crates/moonframe-chat-view" }
+moonframe-collections = { path = "crates/moonframe-collections" }
 moonframe-connections = { path = "crates/moonframe-connections" }
 moonframe-core        = { path = "crates/moonframe-core" }
 moonframe-desktop     = { path = "crates/moonframe-desktop" }
