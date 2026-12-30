@@ -714,7 +714,7 @@ impl Drop for Chats {
         drop(state);
         setup::wait(setup);
         for mut chat in recordings {
-            program::end_chat(&mut chat);
+            end_chat(&mut chat);
         }
         // A prompt sent just before still reaches its chat.
         connection::finish(lines);
