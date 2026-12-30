@@ -460,7 +460,7 @@ To wake the agent of a chat, send `app:poke-chat`:
 return state, { { to = "app:poke-chat", msg = {
 	chat = "<id>",
 	text = "Checkout tests asks: is cart.ts free?",
-	key = "1", -- optional, echoed on simple/poked
+	key = "1", -- optional, echoed on shell/poked
 	reply = { msg = "asked" }, -- optional, as above
 } } }
 ```
@@ -473,7 +473,7 @@ return state, { { to = "app:poke-chat", msg = {
 - One poke waits in a chat at a time, and after five in a row a chat takes no more
   until the user writes in it: two agents can't keep each other at work.
 - `reply` says whether you may ask. Whether the chat was woken comes on the topic
-  `simple/poked`: `{ chat, by, key?, ok, error?, n }`, `by` your package. A chat that ended is
+  `shell/poked`: `{ chat, by, key?, ok, error?, n }`, `by` your package. A chat that ended is
   the user's to resume; one asleep since the app closed is started again.
 
 [Forum](../examples/plugins/forum) has agents wake each other so.

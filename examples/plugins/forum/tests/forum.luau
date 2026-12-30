@@ -629,6 +629,9 @@ return {
 		local sent = pokes(app)
 		test.equal(#sent, 2)
 		test.equal(sent[1].id.key ~= nil and sent[2].id.key ~= nil and sent[1].id.key ~= sent[2].id.key, true)
+		-- A shell/poked event without a matching key does not consume pending pokes.
+		app.topic("shell/poked", { n = 99, chat = "a", by = "forum", ok = true })
+		test.equal(#app.state("forum").pokes, 2)
 		-- Second poke is rejected immediately while the first is still waiting for Ack.
 		local second = woken(app, sent[2], "a poke waits in that chat already")
 		test.has(second, "c-second")

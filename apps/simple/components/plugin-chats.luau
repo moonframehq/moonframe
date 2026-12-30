@@ -1,6 +1,6 @@
 -- Passes a plugin's chat requests on for Simple's shell (`app/suggested`,
 -- `app/keep-chat`, `app/keepers`, `app/poke-chat`) and publishes poke results
--- on `simple/poked`. It draws nothing.
+-- on `shell/poked`. It draws nothing.
 
 local function step(state: any, msg: any, close_history: (any) -> { any }?): { any }?
 	if msg.topic == "app/suggested" then
@@ -17,7 +17,7 @@ local function step(state: any, msg: any, close_history: (any) -> { any }?): { a
 		-- For the plugin that asked. `n`: a topic keeps its last value.
 		state.poked = (state.poked or 0) + 1
 		local asked: any = msg.reply
-		return { { to = "topic:simple/poked", msg = { n = state.poked, chat = asked.chat, by = asked.by, key = asked.key, ok = msg.ok, error = msg.error } } }
+		return { { to = "topic:shell/poked", msg = { n = state.poked, chat = asked.chat, by = asked.by, key = asked.key, ok = msg.ok, error = msg.error } } }
 	end
 	return nil
 end

@@ -179,12 +179,9 @@ local function keep(state: State, msg: any): (State?, { any }?)
 		return state, { { to = "app:poke-chat", msg = wake } }
 	elseif msg.asked and not msg.ok then
 		return went(state, function(one: any) return one.key == msg.asked end, msg.error)
-	elseif msg.topic == "simple/poked" and type(msg.value) == "table" and msg.value.by == MINE then
+	elseif msg.topic == "shell/poked" and type(msg.value) == "table" and msg.value.by == MINE and msg.value.key ~= nil then
 		local key = msg.value.key
-		local is = if key ~= nil
-			then function(one: any) return one.key == key end
-			else function(one: any) return one.chat == msg.value.chat end
-		return went(state, is, if msg.value.ok then nil else msg.value.error or "the app did not say why")
+		return went(state, function(one: any) return one.key == key end, if msg.value.ok then nil else msg.value.error or "the app did not say why")
 	elseif msg.tool == "read" then
 		return state, { { to = "app:answer", msg = { call = msg.call, text = desk.read(state, chats, msg) } } }
 	end
@@ -320,9 +317,9 @@ return mod<<State>> {
 	-- the shell mounts has to reach it.
 	guarded = "package",
 	agents = { tools = desk.TOOLS },
-	subscribe = { "provider/chat", "provider/projects", "simple/chats", "simple/poked" },
+	subscribe = { "provider/chat", "provider/projects", "simple/chats", "shell/poked" },
 
-	init = function(previous: any, props: any): (State, { any })
+	init = function(previous: any, props: any, restored: boolean): (State, { any })
 		local state = previous or {}
 		if props and props.shown then
 			state.finding, state.clearing, state.reveal = false, false, nil
@@ -339,8 +336,8 @@ return mod<<State>> {
 		state.posts = state.posts or {}
 		state.seen = state.seen or {}
 		state.last = state.last or 0
-		-- Those not answered yet; a call does not outlive the app.
-		state.pokes = {}
+		-- Those not answered yet; a call does not outlive the app, but stays across a reload.
+		state.pokes = if restored or type(state.pokes) ~= "table" then {} else state.pokes
 		state.sent = state.sent or 0
 		state.threads = state.threads or {}
 		state.last_thread = state.last_thread or 0
@@ -368,7 +365,7 @@ return mod<<State>> {
 		elseif msg.topic == "provider/chat" then
 			chats = msg.value and msg.value.chats or {}
 			return nil, nil
-		elseif msg.topic == "provider/projects" or msg.topic == "simple/poked" then
+		elseif msg.topic == "provider/projects" or msg.topic == "shell/poked" then
 			return nil, nil
 		elseif msg.topic == "simple/chats" then
 			state.heard = msg.value and msg.value.heard or state.heard
