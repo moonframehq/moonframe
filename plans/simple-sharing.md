@@ -351,7 +351,8 @@ changes. The owner saves the merged document and publishes it to the window.
 Dropping the grant cuts off that editor, including edits still in the queue.
 Removing a document ends every grant to it.
 One guest edit writes at most 64 KiB, a document past 2 MiB takes no more guest
-edits, and no edit nests it deeper than 32 tables and lists.
+edits (one that tries is disconnected and told why), and no edit nests it
+deeper than 32 tables and lists.
 
 This runs inside one process. Live Links remain read-only. A remote session
 still needs authenticated edit grants and transport, plus the guest UI.

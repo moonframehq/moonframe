@@ -3,7 +3,7 @@
 
 use {
     crate::{
-        DocId, Document, Limits,
+        DocId, Document, Error, Limits,
         syncer::{Command, Syncer},
     },
     std::{
@@ -18,12 +18,15 @@ use {
 
 const MAX_EDITORS: usize = 16;
 const QUEUE: usize = 32;
-/// The largest change one guest edit may send.
+/// The most one guest edit may write, weighed before it changes the copy.
 pub(crate) const EDIT_BYTES: usize = 64 << 10;
+/// The largest delta it may send: what it writes, and the encoding around it.
+const DELTA_BYTES: usize = 2 * EDIT_BYTES;
 /// Past this size a document takes no more guest edits. Below what
 /// [`Editors::join`] sends, so guests can't leave it too large to share.
 const DOC_BYTES: usize = 2 << 20;
 const CLOSED: &str = "this editing session has ended";
+const FULL: &str = "the document is full: it takes no more guest edits";
 
 /// Owner's permission for one editor on one document. Drop it to revoke,
 /// including work already waiting on the sync thread.
@@ -31,6 +34,8 @@ pub struct Grant(Arc<Lease>);
 
 struct Lease {
     active: AtomicBool,
+    /// Why it ended: the document had no room for this editor's change.
+    full: AtomicBool,
     tx: SyncSender<Frame>,
 }
 
@@ -39,6 +44,11 @@ impl Lease {
         self.active.store(false, Ordering::Release);
         // Wake an idle editor. A full queue already wakes it.
         let _ = self.tx.try_send(Frame::Closed);
+    }
+
+    fn close_full(&self) {
+        self.full.store(true, Ordering::Release);
+        self.close();
     }
 }
 
@@ -103,6 +113,7 @@ impl Invitations {
         let (tx, incoming) = mpsc::sync_channel(QUEUE);
         let grant = Grant(Arc::new(Lease {
             active: AtomicBool::new(true),
+            full: AtomicBool::new(false),
             tx,
         }));
         let lease = Arc::downgrade(&grant.0);
@@ -130,9 +141,19 @@ impl Port {
     }
 
     pub(crate) fn check(&self) -> Result<(), String> {
-        active(&self.lease)
-            .map(drop)
-            .ok_or_else(|| CLOSED.to_owned())
+        let Some(lease) = self.lease.upgrade() else {
+            return Err(CLOSED.to_owned());
+        };
+        if lease.active.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let full = lease.full.load(Ordering::Acquire);
+        Err(if full {
+            FULL
+        } else {
+            CLOSED
+        }
+        .to_owned())
     }
 
     pub(crate) fn ready(&self) -> Result<(), String> {
@@ -145,7 +166,7 @@ impl Port {
 
     pub(crate) fn submit(&mut self, bytes: Vec<u8>, weight: usize) -> Result<(), String> {
         self.check()?;
-        if bytes.len().max(weight) > EDIT_BYTES {
+        if bytes.len() > DELTA_BYTES || weight > EDIT_BYTES {
             return Err("edit too large".to_owned());
         }
         self.commands
@@ -190,7 +211,9 @@ impl Editors {
         let (Some(lease), Some(document)) = (active(&sub.lease), document) else {
             return;
         };
-        if self.subscribers.len() >= MAX_EDITORS {
+        // An owner's refused edit leaves an empty document in memory, which
+        // doesn't make it one to invite to.
+        if self.subscribers.len() >= MAX_EDITORS || document.len_ops() == 0 {
             return;
         }
         let Ok(snapshot) = document.snapshot() else {
@@ -214,13 +237,24 @@ impl Editors {
         let Some(lease) = active(&submission.lease) else {
             return false;
         };
-        let Some(doc) = doc.filter(|doc| self.fits(&submission, doc)) else {
+        let Some(doc) = doc else {
             lease.close();
             return false;
         };
-        let Ok(changed) = doc.apply(&submission.bytes) else {
-            lease.close();
+        if !self.fits(&submission, doc) {
+            lease.close_full();
             return false;
+        }
+        let changed = match doc.apply(&submission.bytes) {
+            Ok(changed) => changed,
+            Err(Error::TooManyOps { .. }) => {
+                lease.close_full();
+                return false;
+            },
+            Err(_) => {
+                lease.close();
+                return false;
+            },
         };
         if changed {
             self.broadcast(&submission.doc, &submission.bytes, Some(&submission));

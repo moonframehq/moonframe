@@ -259,15 +259,16 @@ fn a_guest_cannot_grow_a_document_past_what_can_be_shared() -> TestResult {
             .collect()
     };
     let mut accepted = 0;
-    loop {
+    let refusal = loop {
         let edit = from_json(&json!({"doc":"plan","insert":["notes"],"value":note()}))?;
-        if guest.edit(&edit).is_err() || guest.receive(WAIT).is_err() {
-            break;
+        if let Err(error) = guest.edit(&edit).and_then(|_| guest.receive(WAIT)) {
+            break error;
         }
         accepted += 1;
         assert!(accepted < 200, "never refused");
-    }
+    };
     assert!(accepted > 10);
+    assert!(refusal.contains("full"), "{refusal}");
     let (_new, mut next) = owner.shared.invitations.invite("trip", "plan")?;
     receive(&mut next, Change::Opened)?;
     Ok(())
@@ -353,6 +354,37 @@ fn an_owners_edits_count_against_the_guests_cutoff() -> TestResult {
         guest.receive(WAIT).is_err(),
         "the document is past the cutoff"
     );
+    Ok(())
+}
+
+#[test]
+fn an_edit_just_under_the_limit_is_sent_with_its_encoding() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell("trip", json!({"doc":"plan","set":["n"],"value":0}))?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    receive(&mut guest, Change::Opened)?;
+    // The most a string at this path can be without weighing over 64 KiB.
+    let paste = "x".repeat((64 << 10) - 33);
+    assert!(guest.edit(&from_json(
+        &json!({"doc":"plan","set":["n"],"value":paste})
+    )?)?);
+    receive(&mut guest, Change::Accepted)?;
+    assert_eq!(owner.settled()?["trip"]["plan"], value(&guest)?);
+    Ok(())
+}
+
+#[test]
+fn a_refused_owner_edit_leaves_nothing_to_invite_to() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut owner = rig(dir.path())?;
+    owner.tell(
+        "trip",
+        json!({"doc":"plan","set":["no","such"],"value":1,"id":"refused"}),
+    )?;
+    owner.reply("refused")?;
+    let (_grant, mut guest) = owner.shared.invitations.invite("trip", "plan")?;
+    assert!(guest.receive(WAIT).is_err());
     Ok(())
 }
 
