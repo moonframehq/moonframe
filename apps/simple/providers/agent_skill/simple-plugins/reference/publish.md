@@ -35,9 +35,11 @@
 
 ## Optional review
 
-To request a listing, open a pull request adding the plugin to
-`website/site/plugins.json` in <https://github.com/moonframehq/moonframe>.
-Use the public commit returned by the publish command.
+To request a listing, clone <https://github.com/moonframehq/moonframe> to
+`~/code/moonframe`. Worktrees and Project Editor also discover repositories
+directly under `~/dev`, `~/src`, `~/Projects` and `~/work`. Add the plugin to
+`website/site/plugins.json` using the public commit returned by the publish
+command. Run `python3 website/tools/plugins.py --fetch` and open a pull request.
 
 ```json
 {
@@ -55,5 +57,7 @@ there is nothing to declare. `simple mod icon <folder>` prints a `miniature`
 to use as its icon in the list.
 
 A plugin that uses only `status`, `status-right` and `right` can run in Moonframe's
-starter app too: `"apps": ["moonframe", "simple"]`. The whole guide is
+starter app too: `"apps": ["moonframe", "simple"]`. To contribute a bundled
+plugin under `examples/plugins/<name>` or develop Simple itself in that clone,
+read [simple-dev.md](simple-dev.md). The whole guide is
 <https://github.com/moonframehq/moonframe/blob/main/docs/plugins.md>.

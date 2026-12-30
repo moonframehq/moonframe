@@ -378,6 +378,20 @@ local function navigations(app: any): string
 	return out
 end
 
+local function plugin_skill(app: any): { path: string, dev: string, command: string? }?
+	if not (app.agent_skill and app.agent_skill.available) then
+		return nil
+	end
+	local target = (app.acp and app.acp.target) or {}
+	for _, layer in target.layers or {} do
+		if layer.role == "app" then
+			local base = `{layer.path}/providers/agent_skill/simple-plugins`
+			return { path = `{base}/SKILL.md`, dev = `{base}/reference/simple-dev.md`, command = target.command }
+		end
+	end
+	return nil
+end
+
 local function brief(app: any, name: string, seed: any): string
 	local acp = app.acp or {}
 	local target = acp.target or {}
@@ -695,7 +709,7 @@ return component {
 			title = if service and not props.loading then "This chat was deleted" else ""
 		end
 		-- A chat of a worktree, new or started, has no window to write.
-		local tree = if props.folder and not props.chat then tree_chat { folder = props.folder, projects = app.projects } else nil
+		local tree = if props.folder and not props.chat then tree_chat { folder = props.folder, projects = app.projects, skill = plugin_skill(app) } else nil
 		local windowless = tree ~= nil or props.window == 0
 		local voice: any = nil
 		if app.voice and table.find(app.mods, "voice-settings") then

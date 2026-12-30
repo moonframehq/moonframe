@@ -5,9 +5,21 @@ description: Build, try, fix and publish plugins for Simple, the small desktop c
 
 # Plugins for Simple
 
-A plugin is a folder of text files, a package. Its views are Luau modules
-called mods; when it needs the network, files or a program, a provider gets
-the data and the mod draws it. The app reloads as files are saved.
+A plugin is a folder. Its views are Luau modules called mods. When it needs
+the network, files or a program, a provider gets the data and the mod draws
+it. The app reloads as files are saved.
+
+## Two tracks
+
+1. **Standalone plugin** (most plugins). Start in a private folder or its
+   own repository. Test live with `simple mod link`. Follow
+   [reference/publish.md](reference/publish.md) only if the user asks to
+   share it publicly or submit it for review.
+2. **Bundled plugin or hacking on Simple itself** (`examples/plugins/<name>` or
+   `apps/simple/`): clone <https://github.com/moonframehq/moonframe> to
+   `~/code/moonframe` (or directly inside `~/code`, `~/dev`, `~/src`,
+   `~/Projects`, or `~/work` so Simple's Worktrees and Project Editor discover
+   it automatically) and follow [reference/simple-dev.md](reference/simple-dev.md).
 
 ## 1. Pick what it is made of
 
@@ -58,6 +70,9 @@ has it open.
    spaces, e.g. `"$HOME/Simple Plugins/next-train"`. Check `simple mod list`
    for an existing plugin before creating another. If they want a repository,
    `simple mod new <folder>` starts one with a sample `main.luau`.
+   Put that repository directly under `~/code`, `~/dev`, `~/src`, `~/Projects`,
+   or `~/work` for automatic discovery in Worktrees and Project Editor.
+
    A plugin with a provider or two mods is laid out like this instead, with no
    `main.luau` at its root:
 

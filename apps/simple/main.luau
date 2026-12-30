@@ -86,7 +86,7 @@ type State = {
 	chats: { Chat },
 	history: boolean,
 	-- How often ⌘F was pressed over an app.
-	finds: number?,
+	finds: number?, reports: number?,
 	-- The place Earlier Chats opens on, when not the usual one.
 	place: string?,
 	words: string?, -- what it opens on a search for
@@ -508,6 +508,9 @@ local function step(state: State, msg: any): (State?, { any }?)
 		return state, nil
 	elseif msg == "open-copy" then
 		return state, { { to = "open-copy#open", msg = "pick" } }
+	elseif msg == "report-issue" then
+		state.roomy, state.reports = true, (state.reports or 0) + 1
+		return state, { { to = "app:grow", msg = CHAT }, { to = "topic:simple/report-issue", msg = { n = state.reports } } }
 	elseif msg == "export-debug" or msg == "send-copy" then
 		local shown = current(state)
 		if shown then
