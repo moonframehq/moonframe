@@ -79,9 +79,11 @@ moonframe = { git = "https://github.com/moonframehq/moonframe", branch = "main" 
 opt-level = 2
 ```
 
-`Cargo.lock` pins the commit (`cargo update -p moonframe` moves it). The
-library needs the toolchain in [rust-toolchain.toml](../rust-toolchain.toml)
-or newer.
+`Cargo.lock` pins the commit (`cargo update -p moonframe` moves it). It pins
+[moonkit](https://github.com/moonframehq/moonkit) too, which Moonframe takes from
+its main branch: if Moonframe does not build after an update, move moonkit as
+well, with `cargo update -p moonkit-time`. The library needs the toolchain in
+[rust-toolchain.toml](../rust-toolchain.toml) or newer.
 
 Features: `acp`, `alacritty`, `browser`, `chat`, `docs`, `forge`, `git`,
 `herdr-core`, `markdown`, `prose`, `shell`, `studio`, `tokio`, `updates`, `usage` and

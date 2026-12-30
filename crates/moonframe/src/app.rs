@@ -162,6 +162,8 @@ pub(crate) struct MoonframeApp {
     /// Saves what mods keep across launches; `None` keeps nothing.
     /// The pages `ui.browser` elements show.
     pub(crate) browsers: Browsers,
+    #[cfg(any(feature = "acp", feature = "chat"))]
+    pictures: crate::page_pictures::Pictures,
     /// The text `ui.input` fields edit.
     pub(crate) inputs: Inputs,
     /// The app's own views `ui.view` elements show.
@@ -387,6 +389,8 @@ impl MoonframeApp {
         let mut app = Self {
             #[cfg(feature = "terminal")]
             terminals,
+            #[cfg(any(feature = "acp", feature = "chat"))]
+            pictures: Default::default(),
             browsers: Browsers::new(crate::browser::wake_on_report(cx))
                 .keeping_storage(
                     folders
