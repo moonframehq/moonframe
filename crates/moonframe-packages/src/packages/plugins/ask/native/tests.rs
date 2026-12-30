@@ -469,8 +469,17 @@ fn a_voice_command_nobody_picked_can_run_without_a_built_in_engine() {
     );
 
     let server = serde_json::json!({ "kind": "remote", "url": "http://127.0.0.1:9" });
-    let (_, server) = voice(serde_json::json!({ "mine": server }));
-    assert!(server.starts_with("Can run by default"), "{server}");
+    let (_, only) = voice(serde_json::json!({ "mine": server }));
+    assert!(only.starts_with("Can run by default"), "{only}");
+    let (_, beside) = voice(serde_json::json!({
+        "mine": server, "parakeet": { "kind": "parakeet" }
+    }));
+    assert!(beside.starts_with("If you pick it, or"), "{beside}");
+    // The app refuses a TinyASR with no languages, and goes on to the command.
+    let (_, refused) = voice(serde_json::json!({
+        "evil": command, "tiny": { "kind": "tinyasr", "languages": [] }
+    }));
+    assert!(refused.starts_with("Can run by default:"), "{refused}");
     // Kinds of the other section are none here, so they are shown as they are.
     let odd = asks(
         None,

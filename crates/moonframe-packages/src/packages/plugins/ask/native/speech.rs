@@ -77,24 +77,26 @@ pub(super) fn collect(
     let mut standard_services = BTreeSet::new();
     let mut standard_uses_keys = false;
     let mut custom_services = BTreeSet::new();
-    let mut remote_preferred = false;
+    let mut remote = When::Picked;
     // Command line -> when the first of the engines running it does.
     let mut commands: BTreeMap<String, When> = BTreeMap::new();
     // Until the user picks, voice uses what it prefers, then a model of the
     // app's, then anything that is not a service.
+    // Only a model with no settings of its own is sure to be one.
+    let model = |engine: &Value| {
+        matches!(
+            engine.get("kind").and_then(Value::as_str),
+            Some("parakeet" | "tinyasr")
+        ) && engine
+            .as_object()
+            .is_some_and(|all| all.keys().all(|key| matches!(&**key, "kind" | "title")))
+    };
     let unpicked = if provider_name != "voice" {
         When::Picked
     } else if table
         .get("engines")
         .and_then(Value::as_object)
-        .is_some_and(|all| {
-            all.values().any(|engine| {
-                matches!(
-                    engine.get("kind").and_then(Value::as_str),
-                    Some("parakeet" | "tinyasr")
-                )
-            })
-        })
+        .is_some_and(|all| all.values().any(model))
     {
         When::Fallback
     } else {
@@ -132,10 +134,11 @@ pub(super) fn collect(
             match obj.get("kind").and_then(Value::as_str) {
                 Some(kind) if built_in(section, kind) => {},
                 Some("remote") => {
-                    // One with an address may be on this computer, so no
-                    // service to voice.
-                    remote_preferred |=
-                        is_preferred || (when == When::Default && obj.contains_key("url"));
+                    // One with an address may be on this computer, which
+                    // voice then uses unpicked too.
+                    if is_preferred || obj.contains_key("url") {
+                        remote = remote.max(when);
+                    }
                     collect_remote(
                         obj,
                         &mut standard_services,
@@ -181,15 +184,17 @@ pub(super) fn collect(
         }
     }
 
-    let leaves = remote_preferred || commands.values().any(|when| *when == When::Default);
+    let leaves = remote == When::Default || commands.values().any(|when| *when == When::Default);
     let mut targets: Vec<String> = standard_services.into_iter().collect();
     targets.extend(custom_services);
     if !targets.is_empty() {
-        let pick = match (remote_preferred, targets.len() == 1) {
-            (true, true) => "Can run by default",
-            (true, false) => "Can run by default or if you pick one",
-            (false, true) => "Only if you pick it",
-            (false, false) => "Only if you pick one",
+        let pick = match (remote, targets.len() == 1) {
+            (When::Default, true) => "Can run by default",
+            (When::Default, false) => "Can run by default or if you pick one",
+            (When::Fallback, true) => "If you pick it, or no built-in engine can run",
+            (When::Fallback, false) => "If you pick one, or no built-in engine can run",
+            (When::Picked, true) => "Only if you pick it",
+            (When::Picked, false) => "Only if you pick one",
         };
         let payload = if provider_name == "voice" {
             "audio or text"
