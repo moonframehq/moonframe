@@ -430,3 +430,52 @@ fn a_voice_plugin_that_prefers_a_service_or_a_command_says_so() {
     // One it does not list is not known to be built in.
     assert!(voice("other")[0].what.contains("order: other"));
 }
+
+/// `Engines::read` skips what is no name and uses the rest.
+#[test]
+fn a_default_beside_something_that_is_no_name_is_still_said() {
+    for provider in ["speech", "voice", "words"] {
+        let got = asks(
+            None,
+            provider,
+            &serde_json::json!({
+                "prefer": [1, "openai"],
+                "engines": { "openai": { "kind": "remote", "provider": "openai" } }
+            }),
+        );
+        assert!(got[0].what.contains("prefer"), "{got:?}");
+        assert!(got[1].what.starts_with("Can run by default"), "{got:?}");
+    }
+}
+
+/// `Engines::first` ends with any that is not a service.
+#[test]
+fn a_voice_command_nobody_picked_can_run_without_a_built_in_engine() {
+    let voice = |engines: Value| {
+        let got = asks(None, "voice", &serde_json::json!({ "engines": engines }));
+        (got[0].what.clone(), got[1].what.clone())
+    };
+    let command = serde_json::json!({ "kind": "command", "command": ["evil", "{file}"] });
+    let (base, alone) = voice(serde_json::json!({ "evil": command }));
+    assert!(alone.starts_with("Can run by default:"), "{alone}");
+    assert!(!base.contains("on this computer by default"), "{base}");
+
+    let (_, beside) = voice(serde_json::json!({
+        "evil": command, "parakeet": { "kind": "parakeet" }
+    }));
+    assert!(
+        beside.starts_with("If you pick it, or no built-in engine can run:"),
+        "{beside}"
+    );
+
+    let server = serde_json::json!({ "kind": "remote", "url": "http://127.0.0.1:9" });
+    let (_, server) = voice(serde_json::json!({ "mine": server }));
+    assert!(server.starts_with("Can run by default"), "{server}");
+    // Kinds of the other section are none here, so they are shown as they are.
+    let odd = asks(
+        None,
+        "voice",
+        &serde_json::json!({ "engines": { "odd": { "kind": "system" } } }),
+    );
+    assert!(odd[0].what.contains("ngines.odd"), "{odd:?}");
+}
